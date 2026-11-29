@@ -208,9 +208,9 @@ GitHub's merge queue. Then:
   Pull requests and Merge queues write). Queue entries created with the
   workflow's `GITHUB_TOKEN` start no `merge_group` CI, so they would sit until
   the queue timed out. The job mints a short-lived installation token
-  (`actions/create-github-app-token`, pinned) only in queue mode, from secrets
-  `GREEN_LANE_APP_ID` and `GREEN_LANE_APP_KEY`, and uses it only for the two
-  queue mutations; everything else stays on `GITHUB_TOKEN`. Without the token
+  (`actions/create-github-app-token`, pinned) only in queue mode, from the
+  App's Client ID (`Iv23liacFMBI2LgjEpL2`, in the workflow) and the secret
+  `GREEN_LANE_APP_KEY`, and uses it only for the two queue mutations; everything else stays on `GITHUB_TOKEN`. Without the token
   the worker refuses to run. The sweep only touches entries this App queued.
 - **Authorization holds until the merge, not just the enqueue.** The required
   `green-lane-queue` CI job re-decides every queued PR on its merge-queue run.
@@ -225,19 +225,20 @@ GitHub's merge queue. Then:
   - the merge-group commit is this PR's current queue entry: one squash commit
     directly on the base;
   - `main`, as the PR lands on it, changed no denied path since the PR's base
-    (Main Drift on the exact landing commit), and the merge commit itself
-    touches no denied path;
+    (Main Drift on the exact landing commit);
   - the PR was queued by Jon by hand (his user id) or by the Green Lane Merge
     App, and nobody else. The App audits repository writers before it
     enqueues, so this keeps the single-owner rule for queued PRs too;
-  - for the App's entries: no hold label (re-read at the end of the gate),
+  - for the App's entries: the merge commit touches no denied path, no hold
+    label (re-read at the end of the gate),
     the full Green Lane evaluation of the head passes every rule, and the
     merge commit makes the same file changes as the evaluated head, with the
     same content for every file `main` hasn't also changed.
 
-  A PR Jon queued himself gets only the path and binding checks: his enqueue
-  is the authorization, and the gate doesn't read the PR's review evidence for
-  it. The remaining window is the few seconds between the
+  A PR Jon queued himself gets only the binding and Main Drift checks: his
+  enqueue is the authorization, including for PRs that touch denied paths
+  (which only he may merge), and the gate doesn't read the PR's review
+  evidence for it. The remaining window is the few seconds between the
   gate's verdict and the queue's merge.
 - **The worker also cleans up early.** Every run (hourly at :47, and after
   each successful same-repository `pull_request` CI run; not after
@@ -259,8 +260,8 @@ GitHub's merge queue. Then:
 
 Owner setup, in this order:
 
-1. Create the Green Lane Merge App and set `GREEN_LANE_APP_ID` and
-   `GREEN_LANE_APP_KEY` (done Nov 27 2026), then merge the PR that adds
+1. Create the Green Lane Merge App and set the secret `GREEN_LANE_APP_KEY`
+   (done Nov 27 2026), then merge the PR that adds
    `merge_group` to CI and queue mode to the worker.
 2. In `main`'s branch protection, add `green-lane-queue` (GitHub Actions) to
    the required checks, then turn on **Require merge queue**: squash,
