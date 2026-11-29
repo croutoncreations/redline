@@ -30,6 +30,43 @@ The command requires a local desktop browser and an HTTP loopback API URL. For a
 use `redline pair` instead. Opening the bare dashboard URL in a browser shows these sign-in
 instructions; API requests continue to require authentication.
 
+## Managed accounts
+
+`redline account add <id> --provider claude`, `redline account add-profile <id> --dir <path>`,
+and `redline account edit <id>` accept
+`--weekly-policy session_only` and `--session-reserve 0.50` for Claude seats without
+a reported weekly cap. The reserve protects that fraction of every 5-hour window
+(`[0,1)`, default 0.50); it requires `session_only`. Other policy values are rejected;
+`--weekly-policy ''` restores the default hold and clears a saved session reserve.
+Changes require a service restart. Main-config accounts must be edited in YAML.
+See [session-only scheduling](scheduling.md#claude-team-seats-without-a-reported-weekly-cap)
+for the hidden-weekly-cap risk and model-budget gates.
+
+OpenAI API credits accounts are added and keyed only on the machine running Redline:
+`redline account add-openai-credits <id> [--org org-…] [--label L] [--min-balance USD]
+[--pacing firesale|even] [--firesale-window 72h] [--session-key-file PATH] [--api-key-file PATH]
+[--session-key-stdin]`, then `set-session-key <id>` and `set-api-key <id>` read a key from
+standard input; `clear-keys <id>` removes both. Keys are never printed and never pass through
+the HTTP API. See [OpenAI API credits](scheduling.md#openai-api-credits).
+
+Claude API credits accounts (subscription credit in a linked Claude Console organization) are
+added in one command from the login's `sessionKey` cookie:
+`pbpaste | redline account add-claude-credits <id> --session-key-stdin [--label L]`. Redline
+looks up the one Console organization with API access on that login, saves it as the account's
+organization and the key in the secret store, and prints the organization's UUID and name; a
+rejected key, a login with no API organization, or one with several (listed by UUID and name)
+is refused with what to do, and nothing is saved. The command takes the same flags as
+`add-openai-credits`: `[--organization-id UUID] [--min-balance USD] [--pacing firesale|even]
+[--firesale-window 72h] [--session-key-file PATH] [--api-key-file PATH]`; with
+`--organization-id` there is no lookup. `set-session-key`, `set-api-key` and `clear-keys`
+work for both vendors: the Claude session key is the `sessionKey` cookie (`sk-ant-sid…`) from
+platform.claude.com, and the API key is a personal (`sk-ant-usr…`) or service account
+(`sk-ant-svc…`) key, or a legacy workspace key (`sk-ant-api…`), from the linked Console
+organization. It must be scoped to one workspace, ideally a dedicated `redline` workspace with a
+spend limit. A key of the
+wrong kind or vendor is refused. See
+[Claude (Anthropic) API credits](scheduling.md#claude-anthropic-api-credits).
+
 ## Device sessions (owner only)
 
 ```bash
@@ -127,7 +164,17 @@ redline reset redeem --provider claude-main --dry-run
 redline reset redeem --provider codex-main --dry-run --json
 redline reset redeem --provider claude-main
 redline reset redeem --provider codex-main --yes --json
+redline reset redeem --provider claude-main --kind auto    # the kind that fits the limit you've hit
+redline reset redeem --provider claude-main --kind fable   # a specific kind
 ```
+
+`--kind` (Claude only) chooses which kind of reset to spend instead of Claude's own next one:
+`auto`, `full`, `fable`, `weekly`, `session`, `opus`, or `sonnet`. Redline reads the account's
+resets fresh at its limit (one request, the same read Claude Code's `/limit-reset` makes) and
+picks the way Claude Code does. `auto` takes the kind made for the limit you've reached: a Fable
+reset when only the Fable allowance is used up, which saves full resets, and a full reset when the
+weekly limit is used up. A Fable reset is the last choice there, because it gives back only what
+Fable used of the week. If the kind you name can't be used, the error says why and which kinds can.
 
 A dry run sends a nonexistent ID, never a real grant or credit. Run it first, then make the first
 real redemption manually. Real redemption prompts on a TTY with the provider, reset ID, expiry,
@@ -156,6 +203,7 @@ redline task enable add-tests
 redline task disable add-tests
 redline task retry add-tests
 redline task dispatch add-tests
+redline task delete add-tests
 redline candidates --provider codex-main
 ```
 
@@ -167,6 +215,8 @@ A non-matching `--default-profile` requires `--allow-default-profile`. Other fla
 `--priority` (50 default), `--min-interval`, `--firesale-interval` (optional positive provider-firesale
 cooldown), and `--disabled` to save a draft. YAML uses `firesale_min_interval` for that cooldown.
 Task updates are available through the API, MCP, or dashboard, not a CLI update command.
+`task delete <id>` permanently deletes a task. Running tasks and tasks with run or scheduler
+history cannot be deleted (the API returns `409 Conflict`); disable tasks with history instead.
 
 ### Queue work for later
 
@@ -247,7 +297,7 @@ redline notification test --event all
 The test command sends synthetic data only; it never contacts providers or redeems a reset.
 Defaults: `reset.expiring`, first Codex account or otherwise first configured account (sorted by
 ID). Supported types: `run.started`, `run.completed`, `run.failed`, `scheduler.error`,
-`reset.expiring`, `reset.redeemed`, `reset.redeem_failed`, `firesale.started`, `firesale.ended`.
+`reset.expiring`, `reset.redeemed`, `reset.redeem_failed`, `firesale.started`, `firesale.ended`, `account.needs_login`, `account.session_key_needed`.
 `all` sends one of each about a second apart. Output includes the title/message and delivery
 status; `--json` returns the delivery record (an array for `all`). Failed deliveries exit 1.
 Explicit tests bypass `notifications.events`, but require `notifications.enabled: true` and the
@@ -264,12 +314,21 @@ The desktop has no built-in push provider. See [push notifications](push-notific
 ```bash
 redline --config redline.yaml pair --qr
 redline --config redline.yaml pair --qr --host macbook-pro.example.ts.net --port 8443
+redline --config redline.yaml pair --qr --relay-only
 ```
 
-`--qr` is required. Without `--host`, the Tailscale MagicDNS name is discovered automatically; either
-way the host must be listed in `api.trusted_hosts`. `--port` defaults to 443.
+`--qr` is required. Without `--host`, the running service uses the first entry in
+`api.trusted_hosts` (it does not auto-detect the Tailscale name); an explicit `--host` must be listed
+in `api.trusted_hosts` or the command fails. `--port` defaults to 443 and is overridden by a port
+written on the matching `trusted_hosts` entry. `--relay-only` omits the direct tailnet route and
+fails if the relay route is not currently usable; `--host` and `--port` then do not affect the
+code and are not checked against `api.trusted_hosts`, though `--port` must still be 1–65535. The code includes a relay route whenever the relay
+is connected, and the command prints the relay status before the QR code.
 
-See [Mobile dashboard setup](mobile.md).
+The relay is managed with `redline relay status|activate <key> [--label LABEL]|devices|device
+deactivate <id>|setup --url URL|off|deactivate`.
+
+See [Mobile dashboard setup](mobile.md) for the full pairing and relay flow.
 
 ## Related
 

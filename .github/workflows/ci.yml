@@ -3,6 +3,11 @@ name: CI
 on:
   workflow_dispatch: # Post-merge CI for the live pilot (GITHUB_TOKEN suppresses push events).
   pull_request:
+  # Merge queue: GitHub tests each queued PR combined with the latest main
+  # (and any PRs ahead of it) on a temporary gh-readonly-queue/main/* branch
+  # and only merges when the required checks pass there.
+  merge_group:
+    types: [checks_requested]
   push:
     branches: [main]
 
@@ -23,12 +28,62 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Check for tracked Firebase secrets
+        run: bash scripts/check-no-firebase-secrets.sh
       - name: Download actionlint
         run: |
           bash <(curl -s https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
           echo "$PWD" >> "$GITHUB_PATH"
       - name: Run actionlint
         run: actionlint
+
+  # Green Lane merge-queue gate (required once the merge queue is on). On
+  # merge_group runs it re-decides whether the queued PR may land: full Green
+  # Lane evaluation of the PR head, Main Drift against the exact landing
+  # commit, and a check that the merge commit is this PR's queue entry. It is
+  # built from the merge group's base (trusted main), never from the merge
+  # group, so a queued PR can't change the code that judges it. It waits for
+  # the other required jobs so its verdict is as late as possible, and runs
+  # even if they fail (a skipped required check would count as passing).
+  green-lane-queue:
+    needs: [actionlint, go, homebrew, dashboard, linux-smoke, windows-smoke, macos, macos-intel]
+    if: ${{ always() }}
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'merge_group'
+        with:
+          ref: ${{ github.event.merge_group.base_sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        if: github.event_name == 'merge_group'
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build the gate from main
+        if: github.event_name == 'merge_group'
+        run: go build -o "$RUNNER_TEMP/green-lane-check" ./cmd/green-lane-check
+      - name: Re-decide the queued PR
+        if: github.event_name == 'merge_group'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          REPO_NAME: ${{ github.event.repository.name }}
+          QUEUE_GATE: 'true'
+        run: '"$RUNNER_TEMP/green-lane-check"'
+      - name: Not a merge-queue run
+        if: github.event_name != 'merge_group'
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          # A manual run on a queue branch must not post a passing check.
+          case "$REF" in refs/heads/gh-readonly-queue/*) echo "::error::green-lane-queue only passes on merge_group events"; exit 1;; esac
+          echo "green-lane-queue only checks merge_group runs"
 
   go:
     runs-on: blacksmith-2vcpu-ubuntu-2404
@@ -56,6 +111,23 @@ jobs:
             done
           done
 
+  relay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: relay/package-lock.json
+      - run: npm ci
+        working-directory: relay
+      # The relay is the untrusted part of the system. These tests assert that
+      # it forwards frames it cannot read and that its entitlement check cannot
+      # be talked out of by the caller, so a regression here is a security
+      # regression rather than a broken feature.
+      - run: npm test
+        working-directory: relay
   # The same checks gate publishing in release.yml; running them here catches
   # .goreleaser.yaml or cask template regressions before a tag is pushed.
   homebrew:
@@ -101,6 +173,43 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run test:dashboard
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+      # The Go core is compiled into the app through gomobile, and this is the
+      # only place the two are built together. Four bugs on the mobile branch
+      # shipped with every Go test green because the fault lived in the
+      # binding: a file gomobile silently skipped, a type it proxied narrower
+      # than declared, a stale AAR beside newer Go. Two Gradle guards exist for
+      # exactly that -- checkCoreFreshness and checkNoTestOnlyDeclarations --
+      # and until this job they ran only on a developer's machine, only when
+      # that developer happened to build the APK.
+      - name: Test Android release versioning
+        run: tests/android/release-version.sh
+      - name: Install gomobile at the version go.mod pins
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Build the Go core for Android
+        run: |
+          gomobile init
+          ./scripts/build-mobile-core.sh android
+          mkdir -p mobile/android/app/libs
+          cp mobile/build/redlinecore.aar mobile/android/app/libs/redlinecore.aar
+      - name: Guards, unit tests, and a debug build
+        working-directory: mobile/android
+        run: ./gradlew --no-daemon --console=plain checkNoTestOnlyDeclarations checkCoreFreshness testDebugUnitTest assembleDebug
 
   linux-smoke:
     runs-on: blacksmith-2vcpu-ubuntu-2404
@@ -277,6 +386,8 @@ jobs:
         run: REDLINE_ARM64_SKIP_BUILD=1 REDLINE_ARM64_APP_PATH=dist/Redline.app tests/macos/arm64-build.sh
       - name: Check appcast enclosure URLs
         run: tests/macos/appcast-enclosure-urls.sh
+      - name: Test hdiutil verify retry
+        run: tests/macos/dmg-verify-retry.sh
       - name: Exercise release packaging and update feed
         run: tests/macos/release-packaging.sh
       - name: Validate Tart release rehearsal commands

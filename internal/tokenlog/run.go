@@ -27,6 +27,15 @@ type runUsage struct {
 	CacheWrite               int64 `json:"cache_write"`
 }
 
+// hasNegative reports whether any raw counter is negative. It must run before
+// subtraction, clamping or alias selection, which would otherwise hide a
+// malformed counter from nonzeroObservations.
+func (u runUsage) hasNegative() bool {
+	return u.InputTokens < 0 || u.CachedInputTokens < 0 || u.OutputTokens < 0 ||
+		u.CacheReadInputTokens < 0 || u.CacheCreationInputTokens < 0 ||
+		u.Input < 0 || u.Output < 0 || u.CacheRead < 0 || u.CacheWrite < 0
+}
+
 type claudeModelUsage struct {
 	InputTokens              int64 `json:"inputTokens"`
 	OutputTokens             int64 `json:"outputTokens"`
@@ -34,8 +43,17 @@ type claudeModelUsage struct {
 	CacheCreationInputTokens int64 `json:"cacheCreationInputTokens"`
 }
 
+// cursorUsage is the usage block on cursor-agent's terminal result record.
+type cursorUsage struct {
+	InputTokens      int64 `json:"inputTokens"`
+	OutputTokens     int64 `json:"outputTokens"`
+	CacheReadTokens  int64 `json:"cacheReadTokens"`
+	CacheWriteTokens int64 `json:"cacheWriteTokens"`
+}
+
 type runRecord struct {
 	Type       string                      `json:"type"`
+	Subtype    string                      `json:"subtype"`
 	Usage      runUsage                    `json:"usage"`
 	ModelUsage map[string]claudeModelUsage `json:"modelUsage"`
 	Model      string                      `json:"model"`
@@ -60,13 +78,32 @@ func LoadRunArtifact(path, harnessType, runID, configuredModel string, observedA
 			continue
 		}
 		switch harnessType {
+		case "cursor-agent":
+			if record.Type != "result" {
+				continue
+			}
+			var terminal struct {
+				Usage cursorUsage `json:"usage"`
+			}
+			if json.Unmarshal(scanner.Bytes(), &terminal) != nil {
+				continue
+			}
+			// The terminal record carries run totals. Cursor reports cache
+			// reads separately from inputTokens.
+			result = []capacity.TokenObservation{{
+				Provider: "cursor", Source: "redline-run", SourceID: runID,
+				ObservedAt: observedAt.UTC(), Model: configuredModel,
+				InputTokens: terminal.Usage.InputTokens, OutputTokens: terminal.Usage.OutputTokens,
+				CacheReadTokens: terminal.Usage.CacheReadTokens, CacheCreationTokens: terminal.Usage.CacheWriteTokens,
+				Confidence: "high",
+			}}
 		case "claude-code":
 			if record.Type != "result" {
 				continue
 			}
 			result = claudeRunObservations(record, runID, configuredModel, observedAt)
 		case "codex-cli":
-			if record.Type != "turn.completed" {
+			if record.Type != "turn.completed" || record.Usage.hasNegative() {
 				continue
 			}
 			// Overwrite rather than accumulate. turn.completed.usage is
@@ -91,7 +128,7 @@ func LoadRunArtifact(path, harnessType, runID, configuredModel string, observedA
 				Confidence: "high",
 			}}
 		case "hermes":
-			if record.Type != "hermes.result" {
+			if record.Type != "hermes.result" || record.Usage.hasNegative() {
 				continue
 			}
 			model := record.Model
@@ -182,7 +219,10 @@ func claudeRunObservations(record runRecord, runID, configuredModel string, obse
 func nonzeroObservations(items []capacity.TokenObservation) []capacity.TokenObservation {
 	result := items[:0]
 	for _, item := range items {
-		if item.InputTokens+item.OutputTokens+item.CacheReadTokens+item.CacheCreationTokens > 0 {
+		if item.InputTokens < 0 || item.OutputTokens < 0 || item.CacheReadTokens < 0 || item.CacheCreationTokens < 0 {
+			continue
+		}
+		if item.InputTokens > 0 || item.OutputTokens > 0 || item.CacheReadTokens > 0 || item.CacheCreationTokens > 0 {
 			result = append(result, item)
 		}
 	}
@@ -199,12 +239,18 @@ func (r RunUsageRecorder) RecordRunUsage(
 	observedAt time.Time,
 ) (int, error) {
 	if r.Store == nil || outputFile == "" ||
-		(profile.HarnessType != "claude-code" && profile.HarnessType != "codex-cli" && profile.HarnessType != "hermes") {
+		(profile.HarnessType != "claude-code" && profile.HarnessType != "codex-cli" &&
+			profile.HarnessType != "cursor-agent" && profile.HarnessType != "hermes") {
 		return 0, nil
 	}
 	observations, err := LoadRunArtifact(outputFile, profile.HarnessType, run.ID, profile.Model, observedAt)
 	if err != nil {
 		return 0, err
+	}
+	// A run belongs to exactly one provider account; its tokens are that
+	// account's, never pooled with another account of the same provider.
+	for index := range observations {
+		observations[index].Account = run.ProviderAccountID
 	}
 	return r.Store.SaveTokenObservations(ctx, observations)
 }

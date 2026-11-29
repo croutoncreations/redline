@@ -48,6 +48,103 @@ function dashboardFixture() {
   };
 }
 
+// Shape served by GET /v1/dashboard as cursor_usage. Values mirror the
+// sanitized OpenUsage snapshot used by the Go tests; times are shifted so the
+// report is fresh at FIXTURE_NOW. Synthetic, not live quota.
+function cursorUsageFixture() {
+  return {
+    id: 'cursor', label: 'Cursor', plan: 'Pro', source: 'openusage',
+    fetched_at: '2026-07-20T18:58:00Z', expires_at: '2026-07-20T19:03:00Z', stale: false,
+    meters: [
+      { key: 'autoUsage', label: 'Cursor Models', group: 'monthly', unit: 'percent', used: 0, limit: 100, resets_at: '2026-08-02T04:16:45Z', window_seconds: 2592000 },
+      { key: 'apiUsage', label: 'Other Models', group: 'monthly', unit: 'percent', used: 100, limit: 100, resets_at: '2026-08-02T04:16:45Z', window_seconds: 2592000 },
+      { key: 'grokBot', label: 'Grok Bot', group: 'weekly', unit: 'percent', used: 58.008217, limit: 100, resets_at: '2026-07-23T04:22:34.248Z', window_seconds: 604800 },
+    ],
+    balances: [{ key: 'credits', label: 'Credits', unit: 'usd', available: 22.23 }],
+  };
+}
+
+// A provider: cursor account as /v1/dashboard serves it: the account window is
+// the monthly subscription (period_seconds a month) and each pool is a
+// model-scoped monthly allowance. Synthetic values.
+function cursorProviderFixture() {
+  const reset = '2026-08-02T04:16:45Z';
+  return {
+    id: 'cursor-main', provider: 'cursor', policy: 'standard', policy_source: 'global', default_policy: 'standard',
+    max_concurrent_runs: 1, active_runs: 0, usage_source: { active: 'openusage' },
+    latest_decision: { decision: 'WAIT', policy: 'standard', mode: 'pace_threshold', reason: 'no pace threshold matched', pace_gap: .04 },
+    snapshot: {
+      provider: 'cursor', observed_at: FIXTURE_NOW, source: 'openusage',
+      weekly: { remaining: 0.95, resets_at: reset, period_seconds: 2592000 },
+      allowances: [
+        { key: 'model:cursor_models:monthly', source_label: 'Cursor Models', scope: 'model', role: 'monthly', remaining: 1, resets_at: reset, period_duration_seconds: 2592000 },
+        { key: 'model:other_models:monthly', source_label: 'Other Models', scope: 'model', role: 'monthly', remaining: 0, resets_at: reset, period_duration_seconds: 2592000 },
+      ],
+    },
+  };
+}
+
+// A provider: openai-api-credits account as /v1/dashboard serves it: the
+// promotional balance mirrored as the account window, and the dollar detail
+// under snapshot.credits. $62.40 of a $100 grant left, expiring in 2d5h,
+// plus $7.25 of paid credit. Synthetic values; no real org, key or email.
+function apiCreditsProviderFixture() {
+  const observedMs = new Date(FIXTURE_NOW).getTime();
+  const expiry = new Date(observedMs + (2 * 24 + 5) * 3600 * 1000).toISOString();
+  const start = new Date(observedMs + (2 * 24 + 5 - 30 * 24) * 3600 * 1000).toISOString();
+  const rechargeStart = new Date(observedMs - 40 * 86400 * 1000).toISOString();
+  const rechargeExpiry = new Date(observedMs + 325 * 86400 * 1000).toISOString();
+  // Sampled a minute before the frozen clock, so it reads "1 min ago", never
+  // a sample from the future.
+  const creditsObservedAt = new Date(observedMs - 60 * 1000).toISOString();
+  return {
+    id: 'credits-main', provider: 'openai-api-credits', label: 'Linked org', account_status: 'ok',
+    policy: 'standard', policy_source: 'global', default_policy: 'standard',
+    max_concurrent_runs: 1, active_runs: 0, usage_source: { active: 'native' },
+    latest_decision: { decision: 'RUN', policy: 'standard', mode: 'api_credits', unlocked_tier: 'firesale', pace_gap: .55,
+      reason: '$62.40 of promotional credit expires in 2 days; running queued work before it lapses' },
+    snapshot: {
+      provider: 'openai-api-credits', observed_at: creditsObservedAt, source: 'native',
+      weekly: { remaining: 0.624, resets_at: expiry, period_seconds: 2592000 },
+      allowances: [{ key: 'weekly', source_label: 'Weekly', scope: 'account', role: 'weekly', remaining: 0.624, resets_at: expiry, period_duration_seconds: 2592000 }],
+      credits: {
+        promo_remaining: 62.4, promo_granted: 100, next_expiring: 62.4, effective_at: start, expires_at: expiry,
+        paid_available: 7.25, min_promo_balance: 5, pacing: 'firesale', firesale_window_seconds: 259200,
+        grants: [
+          { kind: 'promo', amount: 100, remaining: 62.4, effective_at: start, expires_at: expiry },
+          { kind: 'auto_recharge', amount: 10, remaining: 7.25, effective_at: rechargeStart, expires_at: rechargeExpiry },
+        ],
+      },
+    },
+  };
+}
+
+// The same account once every promotional grant is spent: no account window,
+// only the paid credit that is never scheduled.
+function apiCreditsNoPromoFixture() {
+  const item = apiCreditsProviderFixture();
+  const paid = item.snapshot.credits.grants[1];
+  item.latest_decision = { decision: 'WAIT', policy: 'standard', mode: 'api_credits', reason: 'no promotional API credit is available' };
+  item.snapshot = {
+    provider: 'openai-api-credits', observed_at: item.snapshot.observed_at, source: 'native', weekly_unavailable: true,
+    credits: { promo_remaining: 0, promo_granted: 0, next_expiring: 0, paid_available: 7.25, min_promo_balance: 5,
+      pacing: 'firesale', firesale_window_seconds: 259200, grants: [paid] },
+  };
+  return item;
+}
+
+// A provider: anthropic-api-credits account (Claude subscription API credit
+// in a linked Claude Console organization), shaped exactly like the OpenAI
+// one: $62.40 of a $100 subscription credit left, plus $7.25 purchased.
+// Synthetic values; no real org, key or email.
+function claudeCreditsProviderFixture() {
+  const item = apiCreditsProviderFixture();
+  item.id = 'claude-credits'; item.provider = 'anthropic-api-credits'; item.label = 'Console org';
+  item.snapshot.provider = 'anthropic-api-credits';
+  item.snapshot.credits.grants[1] = { ...item.snapshot.credits.grants[1], kind: 'purchase', amount: 10, expires_at: undefined };
+  return item;
+}
+
 function profileFixture() {
   return [
     { id: 'codex-devx', provider_account_id: 'codex-main', harness_type: 'codex-cli', model: 'gpt-5.5', workspace_provider: 'devx', repository: '/repo/redline' },
@@ -61,6 +158,7 @@ function profileOptionsFixture() {
     harnesses: [
       { id: 'codex-cli', label: 'Codex CLI', installed: true, version: '0.144.6', authentication: 'authenticated', models: { codex: [{ id: 'gpt-5.5', label: 'GPT-5.5', source: 'codex_cache' }] } },
       { id: 'claude-code', label: 'Claude Code', installed: true, version: '2.1.211', authentication: 'authenticated', models: { claude: [{ id: 'claude-opus-4-8', label: 'Claude Opus 4.8', source: 'pi_config', context_window: '200K', max_output: '32K' }] } },
+      { id: 'cursor-agent', label: 'Cursor CLI', installed: true, version: '2026.10.01-e373342', authentication: 'authenticated', models: { cursor: [{ id: 'auto', label: 'Auto', source: 'cursor_cli' }, { id: 'composer-2.5', label: 'Composer 2.5', source: 'cursor_cli' }, { id: 'claude-opus-5-5-high', label: 'Claude Opus 5.5 1M High', source: 'cursor_cli' }] } },
       { id: 'pi', label: 'Pi', installed: true, version: '0.80.10', models: {
         codex: [{ id: 'openai-codex/gpt-5.6-sol', label: 'GPT-5.6 Sol', source: 'pi_config', context_window: '1M', max_output: '128K' }],
         claude: [{ id: 'anthropic-cli/claude-fable-5', label: 'Claude Fable 5', source: 'pi_config', context_window: '200K', max_output: '32K' }, { id: 'anthropic-cli/claude-opus-4-8', label: 'Claude Opus 4.8', source: 'pi_config', context_window: '200K', max_output: '32K' }],
@@ -424,4 +522,4 @@ async function loadMobileDashboard(page, options = {}) {
   return state;
 }
 
-module.exports = { assets, loadDashboard, loadMobileDashboard, candidatesFixture, dashboardFixture, profileFixture, profileOptionsFixture, taskTemplatesFixture, capacityFixture };
+module.exports = { assets, loadDashboard, loadMobileDashboard, candidatesFixture, dashboardFixture, cursorUsageFixture, cursorProviderFixture, apiCreditsProviderFixture, apiCreditsNoPromoFixture, claudeCreditsProviderFixture, profileFixture, profileOptionsFixture, taskTemplatesFixture, capacityFixture };
