@@ -321,7 +321,8 @@ redline --config redline.yaml pair --qr --relay-only
 `api.trusted_hosts` (it does not auto-detect the Tailscale name); an explicit `--host` must be listed
 in `api.trusted_hosts` or the command fails. `--port` defaults to 443 and is overridden by a port
 written on the matching `trusted_hosts` entry. `--relay-only` omits the direct tailnet route and
-fails if the relay route is not currently usable. The code includes a relay route whenever the relay
+fails if the relay route is not currently usable; `--host` and `--port` are then ignored and not
+checked against `api.trusted_hosts`. The code includes a relay route whenever the relay
 is connected, and the command prints the relay status before the QR code.
 
 The relay is managed with `redline relay status|activate <key> [--label LABEL]|devices|device
