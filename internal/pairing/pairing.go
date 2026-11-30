@@ -233,9 +233,13 @@ func chooseDirect(trustedHosts []string, options Options, hasRelay bool) (host s
 	}
 	if options.Host != "" {
 		wanted := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(options.Host), "."))
-		_, wantedPort := splitHostPort(wanted)
-		if wantedPort < 0 || wantedPort > 65535 {
-			return "", 0, "", &CallerError{Err: errors.New("pairing host port must be between 1 and 65535")}
+		wantedPort := 0
+		if _, portText, splitErr := net.SplitHostPort(wanted); splitErr == nil {
+			parsed, convErr := strconv.Atoi(portText)
+			if convErr != nil || parsed < 1 || parsed > 65535 {
+				return "", 0, "", &CallerError{Err: errors.New("pairing host port must be between 1 and 65535")}
+			}
+			wantedPort = parsed
 		}
 		trustedHost, trustedPort, ok := trusted(trustedHosts, wanted)
 		if !ok {
