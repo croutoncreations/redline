@@ -94,6 +94,10 @@ jobs:
           PR_NUMBER: ${{ steps.pr.outputs.number }}
           EXPECTED_HEAD_SHA: ${{ steps.pr.outputs.head }}
           EXPECTED_BASE_SHA: ${{ steps.pr.outputs.base }}
+          # Same policy as the live worker, so the published verdict matches
+          # what green-lane-live.yml will decide.
+          REQUIRE_AUTOMATED_REVIEW: 'true'
+          MERGE_QUEUE: ${{ vars.GREEN_LANE_MERGE_QUEUE }}
         run: '"$RUNNER_TEMP/green-lane-check" > result.json'
       - name: Publish current evaluation
         if: always() && steps.pr.outputs.number != ''
