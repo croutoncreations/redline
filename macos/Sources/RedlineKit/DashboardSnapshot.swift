@@ -258,6 +258,41 @@ public struct ProviderSummary: Codable, Sendable, Identifiable {
     /// balance); nil when not sent.
     public let latestDecisionTier: String?
     public let weeklyPolicy: String?
+    /// A publicly announced Codex reset whose deadline had not passed when
+    /// the service answered. Tracker evidence, not proof this account
+    /// refills; nil from an older service or when none is pending.
+    public let pendingReset: PendingReset?
+
+    public struct PendingReset: Codable, Sendable, Equatable {
+        /// "PROMISED" or "SCHEDULED".
+        public let kind: String
+        public let expectedBy: String
+        public let source: String?
+        public let url: String?
+        public let firesale: Bool
+
+        public init(kind: String, expectedBy: String, source: String? = nil, url: String? = nil, firesale: Bool = false) {
+            self.kind = kind
+            self.expectedBy = expectedBy
+            self.source = source
+            self.url = url
+            self.firesale = firesale
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case kind, source, url, firesale
+            case expectedBy = "expected_by"
+        }
+
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            kind = try container.decodeIfPresent(String.self, forKey: .kind) ?? ""
+            expectedBy = try container.decode(String.self, forKey: .expectedBy)
+            source = try container.decodeIfPresent(String.self, forKey: .source)
+            url = try container.decodeIfPresent(String.self, forKey: .url)
+            firesale = try container.decodeIfPresent(Bool.self, forKey: .firesale) ?? false
+        }
+    }
 
     public init(
         id: String,
@@ -272,7 +307,8 @@ public struct ProviderSummary: Codable, Sendable, Identifiable {
         latestDecision: String? = nil,
         latestDecisionReason: String? = nil,
         latestDecisionTier: String? = nil,
-        weeklyPolicy: String? = nil
+        weeklyPolicy: String? = nil,
+        pendingReset: PendingReset? = nil
     ) {
         self.id = id
         self.provider = provider
@@ -287,6 +323,7 @@ public struct ProviderSummary: Codable, Sendable, Identifiable {
         self.latestDecisionReason = latestDecisionReason
         self.latestDecisionTier = latestDecisionTier
         self.weeklyPolicy = weeklyPolicy
+        self.pendingReset = pendingReset
     }
 
     enum CodingKeys: String, CodingKey {
@@ -296,6 +333,7 @@ public struct ProviderSummary: Codable, Sendable, Identifiable {
         case accountStatus = "account_status"
         case latestDecision = "latest_decision"
         case weeklyPolicy = "weekly_policy"
+        case pendingReset = "pending_reset"
     }
 
     private struct LatestDecision: Codable {
@@ -330,6 +368,7 @@ public struct ProviderSummary: Codable, Sendable, Identifiable {
         latestDecisionReason = latest?.reason
         latestDecisionTier = latest?.unlockedTier
         weeklyPolicy = try container.decodeIfPresent(String.self, forKey: .weeklyPolicy)
+        pendingReset = (try? container.decodeIfPresent(PendingReset.self, forKey: .pendingReset)) ?? nil
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -346,6 +385,7 @@ public struct ProviderSummary: Codable, Sendable, Identifiable {
         try container.encodeIfPresent(label, forKey: .label)
         try container.encodeIfPresent(accountStatus, forKey: .accountStatus)
         try container.encodeIfPresent(weeklyPolicy, forKey: .weeklyPolicy)
+        try container.encodeIfPresent(pendingReset, forKey: .pendingReset)
         if latestDecision != nil || latestDecisionReason != nil {
             try container.encode(LatestDecision(decision: latestDecision, reason: latestDecisionReason, unlockedTier: latestDecisionTier), forKey: .latestDecision)
         }
@@ -353,6 +393,17 @@ public struct ProviderSummary: Codable, Sendable, Identifiable {
 
     /// The provider's local login is gone; only signing in again fixes it.
     public var signedOut: Bool { usageSourceReason == "signed_out" }
+
+    /// The pending reset's deadline when it is still ahead of `now`; a
+    /// cached snapshot must not keep promising a reset that has passed.
+    public func pendingResetDeadline(now: Date = Date()) -> Date? {
+        guard let pendingReset else { return nil }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        guard let at = fractional.date(from: pendingReset.expectedBy) ?? ISO8601DateFormatter().date(from: pendingReset.expectedBy),
+              at > now else { return nil }
+        return at
+    }
 
     /// The Cursor CLI and the Cursor app are signed in to different
     /// accounts, so Cursor is not scheduled until they match.

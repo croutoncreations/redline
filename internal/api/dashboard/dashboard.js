@@ -403,6 +403,30 @@ function resetExpiryLines(group, expiries) {
   const last = hidden.length ? `, last ${resetExpiryText(hidden[hidden.length - 1][0])}` : '';
   return [...lines.slice(0, MAX_EXPIRY_LINES), { soon: false, text: `+${hiddenResets} more${last}` }];
 }
+// A publicly announced Codex reset whose deadline has not passed. It is a
+// tracker report of a global reset, not proof this account refills, so it is
+// worded as "expected" and never replaces the account's own reset times.
+function pendingReset(item) {
+  const p = item?.pending_reset;
+  return p && p.expected_by && new Date(p.expected_by) > Date.now() ? p : null;
+}
+// expected_by is the announced deadline, so the reset is due *by* then, not
+// at it: "Announced reset by 4:00 PM (in 3 hrs)".
+function pendingResetText(p) {
+  return `Announced reset by ${shortTime(p.expected_by)} (${relative(p.expected_by)})${p.firesale ? ' · firesale running' : ''}`;
+}
+function pendingResetNote(item) {
+  const p = pendingReset(item);
+  return p ? `<span class="pending-reset" data-testid="pending-reset">${escapeHTML(pendingResetText(p))}</span>` : '';
+}
+function pendingResetDetail(item) {
+  const p = pendingReset(item);
+  if (!p) return '';
+  const who = p.source ? `@${p.source}` : 'a public post';
+  // Tracker data is untrusted: only an https link is ever made clickable.
+  const link = /^https:\/\//i.test(p.url || '') ? ` · <a href="${escapeHTML(p.url)}" target="_blank" rel="noopener noreferrer" aria-label="View the announcement by ${escapeHTML(who)} (opens in a new tab)">view post</a>` : '';
+  return `<div class="pending-reset-detail" data-testid="pending-reset-detail"><div class="meter-head"><span>Announced reset</span><b>unconfirmed</b></div><div class="reset">${p.kind === 'SCHEDULED' ? 'Scheduled' : 'Promised'} to land by ${escapeHTML(shortTime(p.expected_by))} (${escapeHTML(relative(p.expected_by))})${p.firesale ? ' · firesale running' : ''}</div><div class="reset">Announced by ${escapeHTML(who)}${link} · not confirmed for this account</div></div>`;
+}
 function bankedResets(snap) {
   const count = snap?.banked_resets;
   if (count == null) return '';
@@ -710,6 +734,8 @@ function providerCompact(item) {
     });
     const resets = bankedResets(snap);
     if (resets) windows.push(resets);
+    const pending = pendingResetDetail(item);
+    if (pending) windows.push(pending);
     const decisionDetail = `<span class="decision-detail ${escapeHTML(pressure.tone)}"><b>${escapeHTML(pressure.label)}</b><span>${escapeHTML(pressure.detail)}${item.latest_decision_at ? ` · checked ${escapeHTML(relative(item.latest_decision_at))}` : ''}</span></span>`;
     details = `${decisionDetail}${policyControl(item, provider)}${concurrencyStatus(item)}<div class="meters">${windows.join('')}</div>`;
   }
@@ -718,7 +744,7 @@ function providerCompact(item) {
   // a monthly subscription, so a monthly provider does not show or load it.
   const evidence = monthly ? '' : cached ? renderCapacityEvidence(cached) : '<span class="capacity-loading">Open to load empirical capacity evidence.</span>';
   const sourceError = item.usage_source?.last_error && !signedOut(item) ? `<span class="source-error">${escapeHTML(item.usage_source.last_error)}</span>` : '';
-  return `<div class="provider-compact${stale ? ' stale' : ''}" data-provider-id="${escapeHTML(item.id)}"><button class="provider-trigger" type="button" aria-label="Show ${escapeHTML([title(provider), label].filter(Boolean).join(' '))} usage details"><span class="provider-logo ${escapeHTML(provider)}">${icon ? `<img src="/assets/${icon}" alt="">` : `<span aria-hidden="true">${escapeHTML(providerName(provider).charAt(0))}</span>`}</span><span class="provider-summary"><span class="provider-copy-line"><strong class="provider-name" title="${escapeHTML([providerName(provider), label, plan].filter(Boolean).join(' · '))}"><span class="provider-name-text">${escapeHTML(providerName(provider))}${label ? ` <span class="provider-account">${escapeHTML(label)}</span>` : ''}</span>${plan ? `<small class="cursor-plan provider-plan">${escapeHTML(plan)}</small>` : ''}</strong><b>${stale ? 'Usage unavailable' : weekly ? `${value}% ${periodWord}` : shortHeadline !== null ? `${shortHeadline}% 5h` : '—'}</b></span><span class="provider-window-line"><span>${escapeHTML(shortWindow)}</span><span>${escapeHTML(weeklyReset)}</span></span><span class="provider-pressure ${escapeHTML(pressure.tone)}">${escapeHTML(pressure.label)}</span>${shortHeadline !== null ? `<progress class="compact-progress ${tone}" max="100" value="${shortHeadline}" aria-label="${shortHeadline}% 5-hour remaining"></progress>` : notReported ? '' : `<progress class="compact-progress ${tone}" max="100" value="${stale ? 0 : value}" aria-label="${stale ? 'Usage unavailable' : `${value}% ${periodWord} remaining`}"></progress>`}</span></button><span class="provider-detail"><span class="detail-head"><strong>${stale ? `Last known usage${label ? ` · ${escapeHTML(label)}` : ''}` : `${escapeHTML(title(provider))}${label ? ` ${escapeHTML(label)}` : ''} capacity`}</strong><span>${escapeHTML(title(source))} · ${snap ? `sampled ${escapeHTML(relative(snap.observed_at))}` : 'offline'}</span></span>${item.error ? `<span class="source-error">${escapeHTML(item.error)}</span>` : ''}${sourceError}${details}${monthly ? '' : `<span class="capacity-evidence" data-capacity-evidence${cached ? ' data-loaded="true"' : ''}>${evidence}</span>`}</span></div>`;
+  return `<div class="provider-compact${stale ? ' stale' : ''}" data-provider-id="${escapeHTML(item.id)}"><button class="provider-trigger" type="button" aria-label="Show ${escapeHTML([title(provider), label].filter(Boolean).join(' '))} usage details${pendingReset(item) ? `. ${escapeHTML(pendingResetText(pendingReset(item)))}` : ''}"><span class="provider-logo ${escapeHTML(provider)}">${icon ? `<img src="/assets/${icon}" alt="">` : `<span aria-hidden="true">${escapeHTML(providerName(provider).charAt(0))}</span>`}</span><span class="provider-summary"><span class="provider-copy-line"><strong class="provider-name" title="${escapeHTML([providerName(provider), label, plan].filter(Boolean).join(' · '))}"><span class="provider-name-text">${escapeHTML(providerName(provider))}${label ? ` <span class="provider-account">${escapeHTML(label)}</span>` : ''}</span>${plan ? `<small class="cursor-plan provider-plan">${escapeHTML(plan)}</small>` : ''}</strong><b>${stale ? 'Usage unavailable' : weekly ? `${value}% ${periodWord}` : shortHeadline !== null ? `${shortHeadline}% 5h` : '—'}</b></span><span class="provider-window-line"><span>${escapeHTML(shortWindow)}</span><span>${escapeHTML(weeklyReset)}</span></span><span class="provider-pressure ${escapeHTML(pressure.tone)}">${escapeHTML(pressure.label)}</span>${shortHeadline !== null ? `<progress class="compact-progress ${tone}" max="100" value="${shortHeadline}" aria-label="${shortHeadline}% 5-hour remaining"></progress>` : notReported ? '' : `<progress class="compact-progress ${tone}" max="100" value="${stale ? 0 : value}" aria-label="${stale ? 'Usage unavailable' : `${value}% ${periodWord} remaining`}"></progress>`}${pendingResetNote(item)}</span></button><span class="provider-detail"><span class="detail-head"><strong>${stale ? `Last known usage${label ? ` · ${escapeHTML(label)}` : ''}` : `${escapeHTML(title(provider))}${label ? ` ${escapeHTML(label)}` : ''} capacity`}</strong><span>${escapeHTML(title(source))} · ${snap ? `sampled ${escapeHTML(relative(snap.observed_at))}` : 'offline'}</span></span>${item.error ? `<span class="source-error">${escapeHTML(item.error)}</span>` : ''}${sourceError}${details}${monthly ? '' : `<span class="capacity-evidence" data-capacity-evidence${cached ? ' data-loaded="true"' : ''}>${evidence}</span>`}</span></div>`;
 }
 // ── Cursor usage (display only) ─────────────────────────────────────────────
 // Cursor's monthly model pools, Grok Bot's weekly allowance, on-demand spend and

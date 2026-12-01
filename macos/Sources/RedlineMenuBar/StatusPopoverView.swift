@@ -291,6 +291,23 @@ struct StatusPopoverView: View {
                     .foregroundStyle(banked.expiringSoon ? .orange : .secondary)
                     .help("One-time resets granted by the provider. Spending one refills an exhausted usage limit; redeem it from the provider's app or CLI.")
             }
+            if let pending = pendingResetSummary(provider) {
+                // Informational, not a warning: blue, with no exclamation mark.
+                VStack(alignment: .leading, spacing: 1) {
+                    Label(pending.text, systemImage: "clock.arrow.circlepath")
+                        .foregroundStyle(.blue)
+                    HStack(spacing: 4) {
+                        Text(pending.source).foregroundStyle(.secondary)
+                        if let link = pending.link {
+                            Button("View post") { NSWorkspace.shared.open(link) }
+                                .buttonStyle(.link)
+                                .help("Open the announcement in your browser")
+                        }
+                    }
+                }
+                .font(.system(size: 10))
+                .help(pending.help)
+            }
             Button {
                 Task { await model.setPaused(!provider.paused, providerID: provider.id) }
             } label: {
@@ -655,6 +672,23 @@ struct StatusPopoverView: View {
         formatter.setLocalizedDateFormatFromTemplate("MMMd")
         let soon = expires.timeIntervalSinceNow < 3 * 86400
         return ("\(count) \(noun) · expires \(formatter.string(from: expires))", soon)
+    }
+
+    /// A publicly announced Codex reset still ahead. Worded as "expected":
+    /// trackers report a global reset, not that this account will refill.
+    /// "Announced reset by 4:00 PM (in 3h)": the deadline is when the reset is
+    /// due *by*. Trackers report a global reset, not that this account refills.
+    private func pendingResetSummary(_ provider: ProviderSummary) -> (text: String, source: String, link: URL?, help: String)? {
+        guard let reset = provider.pendingReset, let at = provider.pendingResetDeadline() else { return nil }
+        let formatter = DateFormatter()
+        formatter.setLocalizedDateFormatFromTemplate("jmm")
+        var text = "Announced reset by \(formatter.string(from: at)) (\(relativeReset(reset.expectedBy) ?? "soon"))"
+        if reset.firesale { text += " · firesale running" }
+        let who = reset.source.map { "@\($0)" } ?? "a public post"
+        // Tracker data is untrusted: only an https link is offered.
+        let link = reset.url.flatMap(URL.init(string:)).flatMap { $0.scheme?.lowercased() == "https" ? $0 : nil }
+        return (text, "Announced by \(who) · not confirmed for this account", link,
+                "\(reset.kind == "SCHEDULED" ? "Scheduled" : "Promised") to land by this time. Usage numbers stay the authority.")
     }
 
     private func relativeReset(_ timestamp: String?) -> String? {

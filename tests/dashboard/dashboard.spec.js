@@ -76,6 +76,41 @@ test('shows banked resets with their expiry, and nothing when the provider does 
   await expect(page.locator('[data-provider-id="claude-main"] .banked-resets')).toHaveCount(0);
 });
 
+test('an announced Codex reset is noted on the card and in its details, and a passed one is not', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  const [claude, codex] = dashboard.providers;
+  codex.pending_reset = { kind: 'PROMISED', expected_by: '2026-07-20T21:00:00Z', source: 'thsottiaux', url: 'https://x.com/thsottiaux/status/1', announcement_key: 'announcement:1', firesale: true };
+  await loadDashboard(page, { dashboard });
+
+  const note = page.locator('[data-provider-id="codex-main"] [data-testid="pending-reset"]');
+  await expect(note).toBeVisible();
+  // The deadline is when the reset is due by, not when it happens.
+  await expect(note).toContainText(/^Announced reset by .* \(in 2 hrs\) · firesale running$/);
+  await expect(page.locator('[data-provider-id="claude-main"] [data-testid="pending-reset"]')).toHaveCount(0);
+
+  // Screen readers hear it too: the card's button label carries it.
+  await page.getByRole('button', { name: /Show Codex usage details\. Announced reset by/ }).click();
+  const detail = page.locator('[data-provider-id="codex-main"] [data-testid="pending-reset-detail"]');
+  await expect(detail).toContainText('Announced reset');
+  await expect(detail).toContainText('unconfirmed');
+  await expect(detail).toContainText('Promised to land by');
+  await expect(detail).toContainText('Announced by @thsottiaux');
+  await expect(detail).toContainText('not confirmed for this account');
+  await expect(detail.locator('a')).toHaveAttribute('href', 'https://x.com/thsottiaux/status/1');
+
+  // Feed data is untrusted: a non-https link is never made clickable.
+  codex.pending_reset.url = 'javascript:alert(1)';
+  await loadDashboard(page, { dashboard });
+  await page.getByRole('button', { name: /Show Codex usage details/ }).click();
+  await expect(page.locator('[data-provider-id="codex-main"] [data-testid="pending-reset-detail"]')).toContainText('Announced by @thsottiaux');
+  await expect(page.locator('[data-provider-id="codex-main"] [data-testid="pending-reset-detail"] a')).toHaveCount(0);
+
+  codex.pending_reset.expected_by = '2026-07-20T18:00:00Z';
+  await loadDashboard(page, { dashboard });
+  await expect(page.locator('[data-provider-id="codex-main"] [data-testid="pending-reset"]')).toHaveCount(0);
+  expect(claude.pending_reset).toBeUndefined();
+});
+
 test('an untouched five hour window reads as full and starting on first use', async ({ page }) => {
   const dashboard = dashboardFixture();
   const [claude] = dashboard.providers;

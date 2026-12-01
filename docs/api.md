@@ -325,6 +325,12 @@ real manual sale.
   time without fetching trackers. It adds `firesale: {active, mode, announcement_key, deadline,
   started_at, providers}`; times are RFC3339 UTC or null when inactive. Dashboard JSON includes
   this same state under `reset_signal` when monitoring is enabled.
+- Each Codex account in dashboard `providers[]` carries `pending_reset: {kind, expected_by,
+  window_certainty, source, url, announcement_key, firesale}` while the viable announcement is
+  PROMISED or SCHEDULED with a future deadline; it is absent otherwise. `expected_by` is the
+  deadline (the reset is due by then), and `firesale` is true when this account is in that
+  announcement's firesale. It is tracker evidence, not an account reset time. See
+  [reset signals](reset-signal-preview.md#expected-reset-note-on-account-cards).
 - `POST /v1/reset-signals/firesale` accepts `{"announcement_key":"announcement:123","action":"start"}`
   or `"action":"stop"`, returning the firesale object. Both owner and device principals may
   start/stop firesales (bearer or cookie); demo mode refuses with **409**. Both actions are idempotent.
