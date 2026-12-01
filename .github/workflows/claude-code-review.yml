@@ -79,8 +79,11 @@ jobs:
             if [ "$c" = "success" ]; then prev="$sha"; break; fi
           done <<<"$runs"
           mode="full"
+          # A merge of main since the last review would pull main's changes into the
+          # delta, so that case (like rewritten history) gets a full review instead.
           if [ -n "$prev" ] && [ "$prev" != "$HEAD_SHA" ] && git cat-file -e "$prev^{commit}" 2>/dev/null \
-             && git merge-base --is-ancestor "$prev" "$HEAD_SHA"; then
+             && git merge-base --is-ancestor "$prev" "$HEAD_SHA" \
+             && [ -z "$(git rev-list --merges "$prev..$HEAD_SHA")" ]; then
             git diff "$prev..$HEAD_SHA" > "$out/delta.diff"
             mode="delta"
           fi
@@ -102,6 +105,7 @@ jobs:
             --model claude-opus-5-5
             --max-turns 40
             --allowedTools "Read,Glob,Grep,Edit(./.claude-review/summary.md),mcp__github_inline_comment__create_inline_comment"
+            --disallowedTools "Bash,Write,NotebookEdit,WebFetch,WebSearch,Task,Agent"
           prompt: |
             REPO: ${{ github.repository }}
             PR NUMBER: ${{ github.event.pull_request.number }}
