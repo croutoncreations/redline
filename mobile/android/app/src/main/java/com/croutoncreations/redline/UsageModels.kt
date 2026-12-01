@@ -182,7 +182,61 @@ data class ProviderUsage(
      * windows; null for every other provider.
      */
     val credits: CreditsView? = null,
+    /**
+     * A publicly announced Codex reset whose deadline is still ahead. Tracker
+     * evidence of a global reset, not proof this account refills; it is never
+     * shown as the allowance's own reset. Null from an older desktop.
+     */
+    @SerialName("pending_reset") val pendingReset: PendingReset? = null,
 )
+
+/** An anticipated reset, already filtered to ones still ahead by the core. */
+@Serializable
+data class PendingReset(
+    /** "PROMISED" or "SCHEDULED". */
+    val kind: String = "",
+    @SerialName("expected_by") val expectedBy: String = "",
+    @SerialName("expected_in_seconds") val expectedInSeconds: Long = 0,
+    /** The announcing account's handle, when known. */
+    val source: String = "",
+    val url: String = "",
+    /** This account is running a firesale ahead of the reset. */
+    val firesale: Boolean = false,
+)
+
+/**
+ * Seconds until the announced deadline, measured now rather than when the
+ * core built the view: an offline screen keeps its last view, and a frozen
+ * countdown would outlive the deadline. Null once it has passed or when the
+ * time cannot be read, in which case the note is not shown.
+ */
+fun pendingResetSecondsLeft(reset: PendingReset, now: java.time.Instant = java.time.Instant.now()): Long? {
+    val at = runCatching { java.time.Instant.parse(reset.expectedBy) }.getOrNull() ?: return null
+    val seconds = java.time.Duration.between(now, at).seconds
+    return if (seconds > 0) seconds else null
+}
+
+/**
+ * One line for an account card: "Announced reset by 4:00 PM (in 3h)", plus
+ * "firesale running" when one is. The deadline is when the reset is due *by*;
+ * it is never worded as the allowance resetting.
+ */
+fun pendingResetLine(
+    reset: PendingReset,
+    secondsLeft: Long,
+    formatTime: (String) -> String = { formatResetAt(it) },
+): String = buildString {
+    append("Announced reset by ")
+    val at = formatTime(reset.expectedBy)
+    append(at.ifEmpty { "deadline" })
+    append(" (in ").append(formatCountdown(secondsLeft)).append(")")
+    if (reset.firesale) append(" · firesale running")
+}
+
+/** Who announced it, and that it is not confirmed for this account. */
+fun pendingResetSourceLine(reset: PendingReset): String =
+    "Announced by " + (if (reset.source.isNotBlank()) "@${reset.source}" else "a public post") +
+        " · not confirmed for this account"
 
 /**
  * An API credits account (OpenAI or Claude). Only promotional credit is capacity: the
