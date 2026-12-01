@@ -636,6 +636,29 @@ internal fun ProviderDetails(
                 Spacer(Modifier.height(8.dp))
                 Text(problem, color = Danger, fontSize = 12.sp)
             }
+            // An announced reset is near the top: it changes how the meters
+            // below should be read, so it should not hide under them.
+            provider.pendingReset?.let { reset ->
+                // Measured at draw time, ticking each minute, so an offline
+                // screen neither freezes the countdown nor outlives the deadline.
+                MinuteTick()
+                val secondsLeft = pendingResetSecondsLeft(reset) ?: return@let
+                val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+                val link = reset.url.takeIf { it.startsWith("https://", ignoreCase = true) }
+                Spacer(Modifier.height(8.dp))
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Line)
+                        .then(if (link != null) Modifier.clickable(onClickLabel = "View the announcement") { uriHandler.openUri(link) } else Modifier)
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .semantics(mergeDescendants = true) {},
+                ) {
+                    Text(pendingResetLine(reset, secondsLeft), color = TextPrimary, fontSize = 12.sp)
+                    Text(pendingResetSourceLine(reset), color = TextMuted, fontSize = 11.sp)
+                }
+            }
             // On a carousel page, out-of-date numbers read as last known: "was"
             // values and a fixed last-reported reset, never a live countdown.
             // The single-account card keeps its existing presentation.

@@ -129,6 +129,42 @@ type ProviderUsage struct {
 	// desktop that does not send its policy, in which case no zones are drawn
 	// rather than guessed.
 	Scheduling *SchedulingView `json:"scheduling,omitempty"`
+	// PendingReset is a publicly announced Codex reset that has not landed.
+	// It is a tracker report of a global reset, not proof this account will
+	// refill, and is never shown as the allowance's own reset time.
+	PendingReset *PendingReset `json:"pending_reset,omitempty"`
+}
+
+// PendingReset is an anticipated reset with a deadline still ahead.
+type PendingReset struct {
+	// Kind is "PROMISED" or "SCHEDULED".
+	Kind       string    `json:"kind"`
+	ExpectedBy time.Time `json:"expected_by"`
+	// ExpectedInSeconds counts down to ExpectedBy; always positive.
+	ExpectedInSeconds int64  `json:"expected_in_seconds"`
+	Source            string `json:"source,omitempty"`
+	URL               string `json:"url,omitempty"`
+	Firesale          bool   `json:"firesale,omitempty"`
+}
+
+type pendingResetPayload struct {
+	Kind       string    `json:"kind"`
+	ExpectedBy time.Time `json:"expected_by"`
+	Source     string    `json:"source"`
+	URL        string    `json:"url"`
+	Firesale   bool      `json:"firesale"`
+}
+
+// pendingReset drops a reset whose deadline has passed, so a cached payload
+// cannot keep promising one.
+func pendingReset(p *pendingResetPayload, now time.Time) *PendingReset {
+	if p == nil || !p.ExpectedBy.After(now) {
+		return nil
+	}
+	return &PendingReset{
+		Kind: p.Kind, ExpectedBy: p.ExpectedBy, ExpectedInSeconds: int64(p.ExpectedBy.Sub(now).Seconds()),
+		Source: p.Source, URL: p.URL, Firesale: p.Firesale,
+	}
 }
 
 // ResetCredits is an account's balance of one-off limit resets.
@@ -319,6 +355,7 @@ type dashboardPayload struct {
 			UnlockedTier       string    `json:"unlocked_tier"`
 			ProjectedTriggerAt time.Time `json:"projected_trigger_at"`
 		} `json:"latest_decision,omitempty"`
+		PendingReset *pendingResetPayload `json:"pending_reset,omitempty"`
 	} `json:"providers"`
 }
 
@@ -352,6 +389,7 @@ func renderUsage(payload dashboardPayload, now time.Time) UsageView {
 			Paused:        item.Paused,
 			Stale:         item.SnapshotStale,
 			Error:         item.Error,
+			PendingReset:  pendingReset(item.PendingReset, now),
 		}
 		if provider.Label == "" {
 			provider.Label = item.ID

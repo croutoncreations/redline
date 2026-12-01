@@ -26,6 +26,36 @@ function shortTime(value) {
   return value ? new Intl.DateTimeFormat(undefined, {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}).format(new Date(value)) : '—';
 }
 
+// A publicly announced Codex reset with a deadline that has not passed. It is
+// a tracker report of a global reset, not proof this account refills, so it is
+// worded as "expected" and never replaces the account's own reset times.
+function pendingReset(item) {
+  const p = item?.pending_reset;
+  return p && p.expected_by && new Date(p.expected_by) > Date.now() ? p : null;
+}
+// expected_by is the announced deadline, so the reset is due *by* then, not
+// at it: "Announced reset by 4:00 PM (in 3 hrs)".
+function pendingResetText(p) {
+  return `Announced reset by ${shortTime(p.expected_by)} (${relative(p.expected_by)})${p.firesale ? ' · firesale running' : ''}`;
+}
+function pendingResetNote(item) {
+  const p = pendingReset(item);
+  if (!p) return '';
+  return `<div class="m-pending-reset" data-testid="pending-reset">${esc(pendingResetText(p))}</div>`;
+}
+function pendingResetDetail(item) {
+  const p = pendingReset(item);
+  if (!p) return '';
+  const who = p.source ? `@${p.source}` : 'a public post';
+  // Tracker data is untrusted: only an https link is ever made clickable.
+  const link = /^https:\/\//i.test(p.url || '') ? ` · <a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" aria-label="View the announcement by ${esc(who)} (opens in a new tab)">view post</a>` : '';
+  return `<div class="m-pending-reset-detail" data-testid="pending-reset-detail">
+    <div class="m-meter-head"><span>Announced reset</span><b>unconfirmed</b></div>
+    <div class="m-reset">${esc(p.kind === 'SCHEDULED' ? 'Scheduled' : 'Promised')} to land by ${esc(shortTime(p.expected_by))}${p.firesale ? ' · firesale running' : ''}</div>
+    <div class="m-reset">Announced by ${esc(who)}${link} · not confirmed for this account</div>
+  </div>`;
+}
+
 // Banked resets by kind, as Claude Code names them. Null unless the live
 // details account for the whole aggregate count, so a partial or stale
 // breakdown is never shown.
@@ -338,6 +368,7 @@ function renderUsageProvider(item) {
         <span class="m-ring-cell">${ring(weekly?.remaining ?? null, 58, stale)}<small>${monthly ? 'Monthly' : 'Weekly'}</small><em>${weekly ? `${weekly.reset_inferred ? '~ ' : ''}${relative(weekly.resets_at)}` : snap?.weekly_unavailable ? 'not reported' : 'not available'}</em></span>
       </span>`}
     </button>
+    ${pendingResetNote(item)}
     <div id="m-provider-detail-${esc(item.id)}" class="m-provider-detail" ${isOpen ? '' : 'hidden'} data-testid="provider-detail-${esc(item.id)}">
       ${detailHTML}
     </div>
@@ -479,6 +510,8 @@ function renderUsageDetail(item, opts = {}) {
         <div class="m-reset">${esc(detail)}</div>
       </div>`);
     }
+    const pendingDetail = pendingResetDetail(item);
+    if (pendingDetail) windows.push(pendingDetail);
     metersHTML = `<div class="m-meters"${outOfDate ? ' data-testid="stale-meters"' : ''}>${windows.join('')}</div>`;
   } else {
     metersHTML = `<p class="m-inline-muted">${esc(item.error || 'No usage data available.')}</p>`;
@@ -875,7 +908,8 @@ function renderOverviewRow(item, index) {
     ? {signed_out: 'Signed out', stale: 'Out of date', error: 'Usage unavailable', no_data: 'No usage yet'}[accountState(item)]
     : state.text;
   const plan = snap?.plan || item.snapshot?.plan || '';
-  const spoken = [accountName(item), plan ? `${plan} plan` : '', state.text, session.spoken, weekly.spoken, credits?.text || '']
+  const pending = pendingReset(item);
+  const spoken = [accountName(item), plan ? `${plan} plan` : '', state.text, session.spoken, weekly.spoken, credits?.text || '', pending ? pendingResetText(pending) : '']
     .filter(Boolean).join('. ');
   const cell = (w) => `<span class="m-acct-cell${w.percent == null ? ' muted' : ''}">
       <b>${esc(w.value)}</b><em>${esc(w.compactReset || w.reset || ' ')}</em></span>`;
@@ -883,7 +917,7 @@ function renderOverviewRow(item, index) {
       aria-label="${esc(spoken)}. Open ${esc(accountName(item))}">
     <span class="m-acct-name">
       <span class="m-acct-title">${esc(accountName(item))}</span>
-      <span class="m-acct-sub">${plan ? `<span class="m-acct-plan">${esc(plan)}</span>` : ''}<span class="m-acct-state ${esc(state.tone)}">${esc(compactState)}</span></span>
+      <span class="m-acct-sub">${plan ? `<span class="m-acct-plan">${esc(plan)}</span>` : ''}<span class="m-acct-state ${esc(state.tone)}">${esc(compactState)}</span>${pending ? '<span class="m-acct-pending" data-testid="overview-pending-reset">reset announced</span>' : ''}</span>
     </span>
     ${cell(session)}${cell(weekly)}
     <span class="m-acct-go" aria-hidden="true">›</span>
@@ -897,7 +931,7 @@ function renderAccountPage(item) {
       <span class="m-acct-title">${esc(accountName(item))}</span>
       <span class="m-acct-sub">${plan ? `<span class="m-acct-plan">${esc(plan)}</span>` : ''}<span class="m-acct-id">ID ${esc(item.id)}</span></span>
       <span class="m-acct-state ${esc(state.tone)}">${esc(state.text)}</span>
-    </div>${renderUsageDetail(item, {accountPage: true})}`;
+    </div>${pendingResetNote(item)}${renderUsageDetail(item, {accountPage: true})}`;
 }
 
 function renderFamily(group) {

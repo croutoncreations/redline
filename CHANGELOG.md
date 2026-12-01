@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- Codex account cards note an announced reset that is still pending: "Announced reset by 4:00 PM
+  (in 3 hrs)" on the web dashboard, the `/m` mobile dashboard, the Android app and the macOS menu
+  bar, with the announcer, a link to the post, "not confirmed for this account", and "firesale
+  running" when one is. It appears only
+  for a promised or scheduled reset with a deadline (with `reset_signals.enabled`), disappears
+  when the deadline passes, and never replaces the account's own reset times. The dashboard API
+  adds `providers[].pending_reset`.
 - `pbpaste | redline account add-claude-credits <id> --session-key-stdin` adds a Claude API
   credits account in one command, even beside an existing one: Redline finds the login's one
   Console organization with API access from the session key, saves it as `organization_id`,

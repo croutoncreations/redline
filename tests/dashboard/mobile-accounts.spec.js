@@ -49,6 +49,25 @@ function multiAccountDashboard({ extraClaude = 0 } = {}) {
 const carousel = (page) => page.getByTestId('account-carousel');
 const position = (page) => page.getByTestId('carousel-position');
 
+test('several Codex accounts carry an announced reset on their rows and pages', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  const base = dashboard.providers[1];
+  const pending = { kind: 'PROMISED', expected_by: at(2), source: 'thsottiaux', announcement_key: 'a' };
+  dashboard.providers = [
+    dashboard.providers[0],
+    { ...base, id: 'codex-main', label: 'Personal', pending_reset: { ...pending, firesale: true } },
+    { ...base, id: 'codex-work', label: 'Work', pending_reset: { ...pending, firesale: false } },
+  ];
+  await loadMobileDashboard(page, { dashboard });
+  const codex = page.locator('[data-family="codex"]');
+  await expect(codex.getByTestId('overview-pending-reset')).toHaveCount(2);
+  await expect(codex.getByTestId('overview-row').first()).toHaveAttribute('aria-label', /Announced reset by .* firesale running/);
+  await codex.getByTestId('overview-row').nth(1).click();
+  const note = codex.getByTestId('carousel-page-2').getByTestId('pending-reset');
+  await expect(note).toBeVisible();
+  await expect(note).toContainText(/^Announced reset by .* \(in 2 hrs\)$/);
+});
+
 test('several Claude accounts become one carousel that opens on the Overview', async ({ page }) => {
   await loadMobileDashboard(page, { dashboard: multiAccountDashboard() });
   await expect(carousel(page)).toHaveCount(1);

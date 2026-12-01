@@ -220,8 +220,24 @@ The response includes the report, current viable announcement (if any), last pol
 and `firesale: {active, mode, announcement_key, deadline, started_at, providers}`. Deadlines and
 start times are RFC3339 UTC (null when inactive).
 The dashboard JSON includes an optional `reset_signal` with the same state when monitoring is
-enabled; there is no dashboard UI yet. Before the first poll, no report or poll timestamp is
-present. Feed snapshots are process-local; announcement delivery deduplication and active firesales
+enabled. Before the first poll, no report or poll timestamp is
+present.
+
+### Expected-reset note on account cards
+
+While the current viable announcement is `PROMISED` or `SCHEDULED` with a future `WindowEnd`
+(the same rule that allows a firesale), each Codex account in `GET /v1/dashboard` carries
+`pending_reset: {kind, expected_by, window_certainty, source, url, announcement_key, firesale}`,
+where `firesale` is true while that account runs a firesale for this announcement. The web
+dashboard, the `/m` mobile dashboard, the Android app and the macOS menu bar show it on the
+account's card as "Announced reset by <time> (in …)" (the deadline is when the reset is due by),
+with the announcer, a link to the post (https only) and "not confirmed for this account".
+Predictions, intent, completed resets and promises without a deadline
+never produce the note. Clients hide it once `expected_by` has passed, even from a cached payload.
+It is evidence about a global reset, not a reset time for the account: the allowance's own reset
+times are unchanged.
+
+Feed snapshots are process-local; announcement delivery deduplication and active firesales
 survive restarts. A feed's last successful snapshot is retained through failed or Retry-After-
 deferred polls and replaced on success. TTL, source-age, and window checks still apply, so a
 retained expired snapshot cannot authorize a new firesale.

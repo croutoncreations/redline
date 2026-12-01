@@ -3,6 +3,8 @@
   --bg: #0d0f12; --panel: #15191d; --panel-2: #1a1f24; --line: #2a3036;
   --text: #f2f0ed; --muted: #91989e; --accent: #f0524d; --accent-soft: #3b2021;
   --amber: #efbd62; --green: #72d9a4; --radius: 13px;
+  /* Informational, not a warning: announced (unconfirmed) resets. */
+  --info: #8ec5ff;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -12,7 +14,7 @@
   :root {
     --bg: #f5f5f5; --panel: #ffffff; --panel-2: #f0f0f0; --line: #d8d8d8;
     --text: #111214; --muted: #666b70; --accent: #d93a35; --accent-soft: #fce8e7;
-    --amber: #b07d00; --green: #2a7a55;
+    --amber: #b07d00; --green: #2a7a55; --info: #1f5f99;
   }
 }
 * { box-sizing: border-box; }
@@ -197,6 +199,11 @@ button { color: inherit; font: inherit; }
 .m-meter-bar.danger::-moz-progress-bar { background: #ff7b72; }
 .m-reset { color: var(--muted); font: 8px ui-monospace, monospace; margin-top: 4px; }
 .m-banked-resets { border-top: 1px dashed var(--line); padding-top: 10px; }
+.m-pending-reset { margin: 0 14px 10px; padding: 6px 10px; border-radius: 8px; border-left: 3px solid var(--info); font-size: 12px; color: var(--text); background: var(--panel-2); }
+.m-pending-reset-detail { border-top: 1px dashed var(--line); padding-top: 10px; }
+.m-pending-reset-detail .m-meter-head b { font-weight: 400; color: var(--muted); }
+.m-pending-reset-detail a { color: var(--info); display: inline-block; padding: 6px 2px; margin: -6px 0; }
+.m-acct-pending { font-size: 10px; color: var(--info); }
 .m-banked-resets.soon .m-reset { color: var(--amber); }
 .m-banked-resets summary { list-style: none; cursor: pointer; padding-right: 30px; position: relative; }
 .m-banked-resets summary::-webkit-details-marker { display: none; }
