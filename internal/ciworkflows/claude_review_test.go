@@ -32,10 +32,15 @@ func TestClaudeReviewToolSurface(t *testing.T) {
 		}
 		found = true
 		args := step.With["claude_args"]
+		// --tools is the positive whitelist of built-in tools; the deny list is a
+		// backstop for anything a future CLI might still expose.
+		if !strings.Contains(args, `--tools "Read,Glob,Grep,Edit"`) {
+			t.Errorf("built-in tools must be whitelisted: %s", args)
+		}
 		if !strings.Contains(args, `--allowedTools "Read,Glob,Grep,Edit(./.claude-review/summary.md),mcp__github_inline_comment__create_inline_comment"`) {
 			t.Errorf("allowed tools changed: %s", args)
 		}
-		for _, tool := range []string{"Bash", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Task", "Agent"} {
+		for _, tool := range []string{"Bash", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Task", "Agent", "Workflow", "Skill", "ToolSearch"} {
 			if !strings.Contains(args, "--disallowedTools") || !strings.Contains(args[strings.Index(args, "--disallowedTools"):], tool) {
 				t.Errorf("%s must be explicitly disallowed: %s", tool, args)
 			}
