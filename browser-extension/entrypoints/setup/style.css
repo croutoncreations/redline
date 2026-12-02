@@ -127,3 +127,47 @@ footer {
     padding: 20px;
   }
 }
+
+[hidden] {
+  display: none !important;
+}
+.install-links {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.install-links a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 8px;
+}
+a.primary {
+  background: #c83f3a;
+  border-color: #ef5e57;
+}
+a.primary:hover {
+  background: #de4943;
+}
+summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: #aab0b6;
+  padding: 12px 0;
+}
+details {
+  border-top: 1px solid #2a3036;
+  margin-top: 24px;
+}
+label {
+  color: #aab0b6;
+  font-size: 13px;
+}
+select {
+  margin-left: 8px;
+  padding: 6px 10px;
+  color: #f2f0ed;
+  background: #1a1f24;
+  border: 1px solid #3a424a;
+  border-radius: 6px;
+}

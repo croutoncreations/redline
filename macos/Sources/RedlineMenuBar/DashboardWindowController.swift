@@ -97,6 +97,7 @@ final class DashboardWindowController: NSWindowController, WKNavigationDelegate,
         case .pairDevice: actions.pairDevice()
         case .checkForUpdates: actions.checkForUpdates()
         case .showAppSetup: actions.showAppSetup()
+        case .showBrowserExtensionSettings: actions.showBrowserExtensionSettings()
         case .openInBrowser: openInBrowser()
         case .openMoreTools: NSWorkspace.shared.open(ProductLinks.moreTools)
         case .openBuilderUpdates: NSWorkspace.shared.open(ProductLinks.builderUpdates)
@@ -274,4 +275,5 @@ struct DashboardMenuActions {
     let pairDevice: () -> Void
     let checkForUpdates: () -> Void
     let showAppSetup: () -> Void
+    let showBrowserExtensionSettings: () -> Void
 }

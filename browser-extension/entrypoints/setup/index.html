@@ -25,14 +25,12 @@
           setup. The extension and Redline must run on the same computer under
           the same OS account.
         </p>
-        <div class="links">
+        <div class="links install-links">
           <a id="download" target="_blank" rel="noopener noreferrer"
             >Get Redline</a
           ><a id="getting-started" target="_blank" rel="noopener noreferrer"
             >Installation guide</a
           >
-        </div>
-        <div class="links">
           <a id="cli-install" target="_blank" rel="noopener noreferrer"
             >CLI &amp; Linux installation</a
           >
@@ -45,43 +43,62 @@
       </section>
       <section>
         <span class="step">2</span>
-        <h2>Connect the browser’s local helper</h2>
-        <p>
-          Installing Redline alone does not register the browser helper. Follow
-          the helper guide to build its native host and register it for this
-          browser. The browser starts the host locally; no dashboard token or
-          network port is needed.
-        </p>
-        <div class="links">
-          <a id="helper-guide" target="_blank" rel="noopener noreferrer"
-            >Local helper instructions</a
-          >
+        <h2>Connect your browser</h2>
+        <div id="mac-setup" hidden>
+          <p>
+            The macOS app includes everything you need. Open Redline’s
+            <strong>Browser Extension</strong> settings, enable browser
+            integration, then choose <strong>Connect</strong>. Your extension
+            details are filled in for you.
+          </p>
+          <label id="browser-choice"
+            >Your browser
+            <select id="browser">
+              <option value="chrome">Chrome</option>
+              <option value="chromium">Chromium</option>
+            </select>
+          </label>
+          <div class="links">
+            <a id="open-settings" class="primary">Open Redline settings</a>
+          </div>
+          <p class="hint">
+            Nothing opens? Install a Redline version with browser integration,
+            open it once, and try again. You can also choose
+            <strong>Browser Extension…</strong> from Redline’s menu. Integration
+            stays off until you enable it.
+          </p>
         </div>
-        <p>
-          From the repository’s <code>browser-extension</code> folder, after
-          building the host:
-        </p>
-        <pre id="install-command"></pre>
-        <p id="chromium-hint" class="hint">
-          Using Chromium? Replace <code>--browser chrome</code> with
-          <code>--browser chromium</code> in this command.
-        </p>
-        <p class="hint">
-          Replace <code>/absolute/path/redline.yaml</code> with the
-          configuration used by your running Redline service. Quote paths that
-          contain spaces. The macOS app normally uses
-          <code>~/Library/Application Support/Redline/redline.yaml</code>. Do
-          not register against an example configuration.
-        </p>
+        <details id="advanced" open>
+          <summary>Advanced setup · Linux &amp; source builds</summary>
+          <p>
+            For Linux or a source build without the bundled helper, follow the
+            helper guide to build and register the native host. No dashboard
+            token or network port is needed.
+          </p>
+          <div class="links">
+            <a id="helper-guide" target="_blank" rel="noopener noreferrer"
+              >Local helper instructions</a
+            >
+          </div>
+          <p>
+            From the repository’s <code>browser-extension</code> folder, after
+            building the host:
+          </p>
+          <pre id="install-command"></pre>
+          <p id="chromium-hint" class="hint">
+            Using Chromium? Replace <code>--browser chrome</code> with
+            <code>--browser chromium</code> in this command.
+          </p>
+          <p class="hint">
+            Replace <code>/absolute/path/redline.yaml</code> with the
+            configuration used by your running Redline service. Quote paths that
+            contain spaces.
+          </p>
+        </details>
         <dl>
           <dt>This extension’s ID</dt>
           <dd id="extension-id"></dd>
         </dl>
-        <p class="hint">
-          Keep the extension folder and host binary in place. If the extension
-          ID changes, register the helper again. Host installation currently
-          supports macOS and Linux.
-        </p>
       </section>
       <section>
         <span class="step">3</span>

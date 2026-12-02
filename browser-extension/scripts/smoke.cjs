@@ -57,6 +57,25 @@ const os = require("os");
       "href",
       "https://github.com/croutoncreations/redline/blob/main/README.md#cli-and-headless-service-macos-linux-windows",
     );
+    // Render the macOS path on isolated Chromium/Linux; no custom URL is opened.
+    await guide.evaluate(() => {
+      document.getElementById("mac-setup").hidden = false;
+      document.getElementById("advanced").open = false;
+    });
+    await expect(guide.locator("#open-settings")).toHaveAttribute(
+      "href",
+      `redline://settings/browser-extension?browser=chrome&extension_id=${id}`,
+    );
+    for (const width of [780, 420]) {
+      await guide.setViewportSize({ width, height: 1000 });
+      const buttons = await guide.locator(".install-links a").all();
+      const boxes = await Promise.all(
+        buttons.map((button) => button.boundingBox()),
+      );
+      if (boxes.some((box) => !box || Math.abs(box.y - boxes[0].y) > 1))
+        throw new Error("Install buttons must share a row");
+    }
+    await guide.setViewportSize({ width: 780, height: 1000 });
     await guide.screenshot({
       path: path.join(dir, "onboarding-guide.png"),
       fullPage: true,

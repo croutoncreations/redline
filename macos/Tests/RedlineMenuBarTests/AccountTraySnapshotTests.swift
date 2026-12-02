@@ -67,7 +67,7 @@ struct AccountTraySnapshotTests {
 
     private static let actions = StatusPopoverActions(
         showDashboard: {}, openBrowser: {}, showRunLogs: { _ in }, reconnectProvider: { _ in },
-        checkForUpdates: {}, enableNotifications: {}, showAgentPermissionHelp: {}, showAppSetup: {},
+        checkForUpdates: {}, enableNotifications: {}, showAgentPermissionHelp: {}, showAppSetup: {}, showBrowserExtensionSettings: {},
         pairDevice: {}, manageSubscription: {}, quit: {}
     )
 

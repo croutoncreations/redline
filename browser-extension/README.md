@@ -8,16 +8,28 @@ No Redline HTTP API changes, API token, or listening socket are required.
 
 ## First-time setup
 
-If the popup cannot reach the local helper, it introduces Redline and offers
-**Get Redline** and **Connect local helper**. The included setup guide explains
-both installation stages and shows the actual browser extension ID in the
-registration command. An existing helper with a missing/unreadable configuration
-gets configuration-specific guidance, rather than a claim that Redline is absent.
-The guide is always available under **First-time setup** in the popup.
+Install and open the Redline macOS app, then open **First-time setup** in the
+extension. Choose **Open Redline settings**, turn on **Enable browser integration**,
+and click **Connect**. The app includes the signed native helper and supplies its
+actual service configuration; no build or terminal command is required for the helper.
+The extension ID and browser are filled in by the link. Select Chromium in the
+guide if needed. You can also reach **Browser Extension…** from Redline’s menu.
 
-The extension cannot determine whether the desktop app is installed when its
-native host is not registered. Installing Redline alone does not register this
-source-built helper; follow the registration steps below as well.
+Integration is off by default. Opening a `redline://settings/browser-extension`
+link only opens settings: it cannot enable integration or approve an extension.
+Only explicitly approved IDs are allowlisted. Turning integration off removes
+app-managed registrations; saved approvals can be reused when you enable it again.
+Remove an individual approval to revoke that extension. The app refreshes its
+launcher on startup if Redline has moved or updated. No accounts or sessions are
+sent through the deep link.
+
+If the helper is unavailable, the popup offers **Get Redline** and **Connect local
+helper** without assuming the app is absent. The setup guide shows app installation
+links side by side. On macOS, command instructions are collapsed under Advanced;
+on Linux, they are expanded. An older macOS app without browser integration needs
+an update or the manual registration below. The app and extension must run under
+the same OS account. The extension itself currently loads unpacked or as a temporary
+Firefox add-on, as described below; browser-store distribution is separate.
 
 ## Build
 
@@ -40,7 +52,7 @@ npm run build:host
   `npm run zip:firefox` produces the submission ZIP. The fixed Firefox ID is
   `redline-session-helper@redline.local`.
 
-## Register the local helper (macOS / Linux)
+## Advanced: register a source-built helper (macOS / Linux)
 
 The browser and Redline must run as the **same OS user on the same machine**.
 Pass the **actual service configuration path**, not `config.example.yaml`.
