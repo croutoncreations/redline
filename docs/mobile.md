@@ -251,7 +251,8 @@ choice is kept on the phone, and both layouts read the same data.
   a source error, or numbers out of date for a known reason. Waiting, paused, low and used-up
   accounts stay with the others; their badge and rings say so.
 - Cursor's usage card becomes two tiles, **Grok models** (the monthly pools as nested rings) and
-  **Grok Bot**; tap either for the full card with on-demand spend and credits. The ring layout
+  **Grok Bot**. Tap either for its detail: each meter as a bar with its pace, then on-demand
+  spend, credits and what Cursor did not report; ‹ › step between the two. The ring layout
   names Cursor "Grok", the name it is moving to; configuration and the classic layout still say
   `cursor`.
 

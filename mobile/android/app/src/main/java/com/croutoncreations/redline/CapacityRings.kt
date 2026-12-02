@@ -110,6 +110,23 @@ internal fun CapacityRings(
     // An account that drops out of the view closes its detail for good, so it
     // does not pop back open by itself if the account reappears later.
     if (detailId != null && detail == null && state.view != null) detailId = null
+    // Grok (Cursor) tiles open their own detail, keyed by tile.
+    var grokDetail by rememberSaveable { mutableStateOf<String?>(null) }
+    val cursor = state.view?.cursor
+    val grokTiles = cursor?.let(::cursorTiles).orEmpty()
+    val grokTile = grokDetail?.let { key -> grokTiles.firstOrNull { it.key == key } }
+    if (grokDetail != null && grokTile == null && state.view != null) grokDetail = null
+    if (cursor != null && grokTile != null) {
+        BackHandler { grokDetail = null }
+        GrokDetail(
+            cursor = cursor,
+            tile = grokTile,
+            tiles = grokTiles,
+            onBack = { grokDetail = null },
+            onSelect = { grokDetail = it },
+        )
+        return
+    }
     if (detail != null) {
         BackHandler { detailId = null }
         val siblings = accounts.filter { it.provider.equals(detail.provider, ignoreCase = true) }
@@ -174,7 +191,7 @@ internal fun CapacityRings(
                     item(key = "cursor-usage") { CursorUsageCard(cursor) }
                 } else {
                     item(key = "cursor-tiles") {
-                        Box(inset) { CursorTilesRow(cursor, tiles, LocalDensity.current.fontScale >= 1.3f) }
+                        Box(inset) { CursorTilesRow(cursor, tiles, LocalDensity.current.fontScale >= 1.3f) { grokDetail = it } }
                     }
                 }
             }
@@ -635,21 +652,18 @@ private fun WideReadout(label: String, window: RingWindow?, missing: String?, ou
 // ---------------------------------------------------------------------------
 
 @Composable
-private fun CursorTilesRow(cursor: CursorUsage, tiles: List<CursorTile>, stacked: Boolean) {
-    var open by rememberSaveable { mutableStateOf(false) }
+private fun CursorTilesRow(cursor: CursorUsage, tiles: List<CursorTile>, stacked: Boolean, onOpen: (String) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (stacked) {
-            tiles.forEach { CursorRingTile(cursor, it) { open = !open } }
+            tiles.forEach { CursorRingTile(cursor, it) { onOpen(it.key) } }
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
                 tiles.forEach { tile ->
-                    Box(Modifier.weight(1f).fillMaxHeight()) { CursorRingTile(cursor, tile) { open = !open } }
+                    Box(Modifier.weight(1f).fillMaxHeight()) { CursorRingTile(cursor, tile) { onOpen(tile.key) } }
                 }
                 if (tiles.size == 1) Spacer(Modifier.weight(1f))
             }
         }
-        // The full card (on-demand spend, credits, errors) is one tap away.
-        if (open) CursorUsageCard(cursor)
     }
 }
 
@@ -692,19 +706,7 @@ private fun CursorRingTile(cursor: CursorUsage, tile: CursorTile, onClick: () ->
             }
             Spacer(Modifier.height(8.dp))
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                NestedRing(windows, if (windows.size > 2) 120.dp else 104.dp)
-                val first = windows.first()
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clearAndSetSemantics {}) {
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Text(
-                            "${first.remainingPercent}",
-                            color = if (first.outOfDate) TextMuted else if (first.remainingPercent < 35) toneFor(first.remainingPercent) else TextPrimary,
-                            fontSize = 22.sp, fontWeight = FontWeight.Bold,
-                        )
-                        Text("%", color = TextMuted, fontSize = 11.sp, modifier = Modifier.padding(bottom = 3.dp))
-                    }
-                    Text(tile.group.heading.lowercase(), color = TextMuted, fontSize = 11.sp)
-                }
+                GrokRing(tile, windows, if (windows.size > 2) 120.dp else 104.dp)
             }
             Spacer(Modifier.height(8.dp))
             Text(tile.title, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -724,6 +726,29 @@ private fun CursorRingTile(cursor: CursorUsage, tile: CursorTile, onClick: () ->
             if (meters.size > 1 && meters.first().resetsInSeconds > 0) {
                 Text("↻ ${formatCountdown(meters.first().resetsInSeconds)}", color = TextMuted, fontSize = 12.sp)
             }
+        }
+    }
+}
+
+/** A Grok tile's nested rings with the outer meter's number in the middle. */
+@Composable
+private fun GrokRing(tile: CursorTile, windows: List<RingWindow>, size: Dp) {
+    // Same 1.1x cap as the account rings: the canvas does not grow with the font.
+    val fontScale = LocalDensity.current.fontScale
+    val cap = fontScale.coerceAtMost(1.1f) / fontScale
+    Box(contentAlignment = Alignment.Center) {
+        NestedRing(windows, size)
+        val first = windows.first()
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clearAndSetSemantics {}) {
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(
+                    "${first.remainingPercent}",
+                    color = if (first.outOfDate) TextMuted else if (first.remainingPercent < 35) toneFor(first.remainingPercent) else TextPrimary,
+                    fontSize = (size.value * 0.19f * cap).sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
+                )
+                Text("%", color = TextMuted, fontSize = (size.value * 0.095f * cap).sp, modifier = Modifier.padding(bottom = (size.value * 0.025f).dp))
+            }
+            Text(tile.group.heading.lowercase(), color = TextMuted, fontSize = (size.value * 0.095f * cap).coerceAtLeast(9f).sp, maxLines = 1)
         }
     }
 }
@@ -1088,6 +1113,133 @@ private fun AccountDetail(
     }
 }
 
+/**
+ * A Grok (Cursor) tile's detail: the tile's rings large, each of its meters
+ * as a bar on the shared scale, then what the tiles leave out (on-demand
+ * spend, credits, what is not reported). Usage only: Cursor has no actions.
+ */
+@Composable
+private fun GrokDetail(
+    cursor: CursorUsage,
+    tile: CursorTile,
+    tiles: List<CursorTile>,
+    onBack: () -> Unit,
+    onSelect: (String) -> Unit,
+) {
+    val index = tiles.indexOfFirst { it.key == tile.key }
+    val limited = tile.group.meters.filter { it.hasLimit }
+    val windows = limited.map { cursorWindow(it, cursor.stale)!! }
+    Column(Modifier.fillMaxSize()) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp)) {
+            NavButton("←", "Back to capacity", true, quiet = true, onClick = onBack)
+            Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                Text("Capacity", color = TextMuted, fontSize = 11.sp)
+                val position = if (tiles.size > 1) " · ${index + 1} of ${tiles.size}" else ""
+                Text("Grok$position", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            }
+            if (tiles.size > 1) {
+                NavButton("‹", "Previous", index > 0) { onSelect(tiles[index - 1].key) }
+                NavButton("›", "Next", index < tiles.lastIndex) { onSelect(tiles[index + 1].key) }
+            }
+        }
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp).padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column {
+                Text(tile.title, color = TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (cursor.plan.isNotBlank()) PlanChip(cursor.plan)
+                    Text(
+                        cursor.state, fontSize = 12.sp,
+                        color = when (cursor.tone) { "healthy" -> Good; "near" -> Warn; else -> TextMuted },
+                    )
+                }
+                if (cursor.updatedLabel.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(cursor.updatedLabel, color = TextMuted, fontSize = 12.sp)
+                }
+                cursor.errors.forEach { error ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(error, color = Danger, fontSize = 13.sp)
+                }
+            }
+            DetailCard(border = if (cursor.errors.isNotEmpty()) Danger.copy(alpha = 0.55f) else Line) {
+                Box(
+                    Modifier.fillMaxWidth().semantics(mergeDescendants = true) {
+                        contentDescription = "Grok, ${tile.title}. " + limited.zip(windows).joinToString(". ") { (m, w) -> windowSentence(m.label, w) }
+                    },
+                    contentAlignment = Alignment.Center,
+                ) { GrokRing(tile, windows, 196.dp) }
+                if (limited.size > 1) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "Rings from the outside in: " + limited.take(3).joinToString(", ") { it.label },
+                        color = TextMuted, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+            DetailCard {
+                Row {
+                    Eyebrow(tile.group.heading.ifBlank { "Usage" })
+                    Spacer(Modifier.weight(1f))
+                    Text("same 0–100% scale", color = TextMuted, fontSize = 11.sp)
+                }
+                tile.group.meters.forEachIndexed { i, meter ->
+                    Spacer(Modifier.height(if (i == 0) 12.dp else 16.dp))
+                    val window = cursorWindow(meter, cursor.stale)
+                    if (window != null) {
+                        DetailMeter(MeterSpec(meter.label, window, emptyList(), meter.resetsAt, glyph = null), indent = false)
+                    } else {
+                        // No limit: the spend as reported, never a bar.
+                        KeyValue(meter.label, meter.valueLabel.ifBlank { "—" })
+                        Text(cursorMeterDetail(meter), color = TextMuted, fontSize = 12.sp)
+                    }
+                }
+            }
+            // What no tile shows: groups without a limit (on-demand spend) and
+            // the credit balances.
+            val tileKeys = tiles.map { it.key }.toSet()
+            val others = cursor.groups.filter { it.key !in tileKeys && it.meters.isNotEmpty() }
+            if (others.isNotEmpty() || cursor.balances.isNotEmpty()) {
+                DetailCard {
+                    others.forEachIndexed { i, group ->
+                        if (i > 0) Spacer(Modifier.height(12.dp))
+                        Eyebrow(group.heading)
+                        group.meters.forEach { meter ->
+                            KeyValue((if (cursor.stale) "Last known " else "") + meter.label, meter.valueLabel.ifBlank { "—" })
+                            Text(cursorMeterDetail(meter), color = TextMuted, fontSize = 12.sp)
+                        }
+                    }
+                    if (cursor.balances.isNotEmpty()) {
+                        if (others.isNotEmpty()) Spacer(Modifier.height(12.dp))
+                        Eyebrow("Credits")
+                        cursor.balances.forEach { balance ->
+                            KeyValue((if (cursor.stale) "Last known " else "") + balance.label, balance.valueLabel)
+                            val expires = formatResetAt(balance.nextExpiresAt)
+                            if (expires.isNotEmpty()) Text("Next expires $expires", color = TextMuted, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+            if (cursor.note.isNotBlank() || cursor.notReported.isNotEmpty()) {
+                DetailCard {
+                    Eyebrow("About this card")
+                    if (cursor.note.isNotBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(cursor.note, color = TextMuted, fontSize = 13.sp)
+                    }
+                    if (cursor.notReported.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text("Not reported: ${cursor.notReported.joinToString(", ")}", color = TextMuted, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun NavButton(glyph: String, label: String, enabled: Boolean, quiet: Boolean = false, onClick: () -> Unit) {
     Box(
@@ -1185,7 +1337,7 @@ private fun detailMeters(account: ProviderUsage, weekly: RingWindow?, session: R
 
 /** A full-width bar on the shared 0–100 scale, with notch, gap and scheduler marks. */
 @Composable
-private fun DetailMeter(spec: MeterSpec) {
+private fun DetailMeter(spec: MeterSpec, indent: Boolean = true) {
     val (label, window, marks, resetsAt, glyph) = spec
     val absolute = if (window.outOfDate || window.notStarted) "" else formatResetAt(resetsAt)
     val reset = when {
@@ -1206,7 +1358,7 @@ private fun DetailMeter(spec: MeterSpec) {
             if (glyph != null) {
                 WindowGlyph(glyph)
                 Spacer(Modifier.width(8.dp))
-            } else {
+            } else if (indent) {
                 Spacer(Modifier.width(22.dp))
             }
             Text(label, color = TextPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)

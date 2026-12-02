@@ -10,6 +10,10 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
@@ -82,7 +86,13 @@ class CapacityRingsScreenshotTest {
                     "weekly", "Weekly",
                     listOf(CursorMeter(label = "Grok Bot", hasLimit = true, remainingPercent = 72, elapsedPercent = 50, resetsInSeconds = 300_000)),
                 ),
+                CursorGroup(
+                    "on_demand", "On-demand",
+                    listOf(CursorMeter(label = "On-demand spend", valueLabel = "\$12.40 spent")),
+                ),
             ),
+            balances = listOf(CursorBalance(label = "Credit grants", valueLabel = "\$20.00")),
+            note = "Monthly pools schedule Cursor jobs; Grok Bot, on-demand spend and credits never do.",
         ),
     )
 
@@ -92,16 +102,35 @@ class CapacityRingsScreenshotTest {
         compose.waitForIdle()
         capture("rings-top")
         assertTrue(shows("Needs attention"))
-        assertTrue(shows("\$86.99"))
         // The chip is read as a sentence rather than its glyphs.
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Work"))
         assertTrue(
             compose.onAllNodes(hasContentDescription("2 banked resets, one expires in 18h", substring = true))
                 .fetchSemanticsNodes().isNotEmpty(),
         )
+        // At large font sizes tiles go to one column; scroll before looking.
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasContentDescription("Crouton Creations", substring = true))
+        assertTrue(compose.onAllNodesWithText("\$86.99", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Grok Bot"))
         compose.waitForIdle()
         capture("rings-cursor")
         assertTrue(shows("Grok models"))
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasContentDescription("cursor-main", substring = true))
         assertTrue(shows("Mo"))
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Grok Bot"))
+
+        // A Grok tile opens its own detail: every meter, then what tiles leave out.
+        compose.onAllNodesWithContentDescription("Grok, Grok models", substring = true)[0].performClick()
+        compose.waitForIdle()
+        capture("rings-grok-detail")
+        assertTrue(shows("Other Models"))
+        assertTrue(shows("same 0–100% scale"))
+        compose.onNodeWithText("Credit grants", substring = true).performScrollTo()
+        assertTrue(shows("\$12.40 spent"))
+        // ‹ › step to Grok Bot.
+        compose.onAllNodesWithContentDescription("Next")[0].performClick()
+        compose.waitForIdle()
+        capture("rings-grok-bot-detail")
+        assertTrue(shows("2 of 2"))
     }
 }
