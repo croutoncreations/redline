@@ -942,7 +942,9 @@ function renderFamily(group) {
   if (index < 0 && selected) accountCarouselPage.set(provider, '');
   const name = providerLabel(provider);
   const icon = provider === 'claude' || isClaudeCredits(provider) ? '/assets/claude.svg' : provider === 'codex' ? '/assets/codex.svg' : '';
-  const position = page === 0 ? 'Overview · swipe or use › for each account' : `Account ${page} of ${accounts.length}`;
+  // Keep the overview cue compact enough to stay on one line at large text
+  // sizes. The adjacent arrow buttons already expose the non-swipe path.
+  const position = page === 0 ? 'Overview · swipe' : `Account ${page} of ${accounts.length}`;
   const pages = [
     `<div class="m-acct-page" data-page="0" ${page === 0 ? '' : 'hidden'} data-testid="carousel-page-0"
         role="group" aria-roledescription="slide" aria-label="Overview">

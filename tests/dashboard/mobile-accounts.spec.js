@@ -73,7 +73,7 @@ test('several Claude accounts become one carousel that opens on the Overview', a
   await expect(carousel(page)).toHaveCount(1);
   // Codex keeps its own card.
   await expect(page.locator('[data-provider-id="codex-main"]')).toBeVisible();
-  await expect(position(page)).toHaveText(/^Overview/);
+  await expect(position(page)).toHaveText('Overview · swipe');
   await expect(carousel(page)).toContainText('Claude · 3 accounts · 1 dispatching · 1 needs attention');
   // Rows in the service's order, each with its own numbers; nothing blended.
   const rows = page.getByTestId('overview-row');
