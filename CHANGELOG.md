@@ -25,6 +25,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- Healthy allowance bars and a provider that is ready to **Run now** are green on the desktop and
+  mobile web dashboards, instead of sharing the red used for failures and nearly exhausted
+  allowance. Amber still marks capacity that is getting low; red now means trouble.
+- The repository's Green Lane automation can hand approved pull requests to GitHub's merge queue,
+  which retests the exact landing commit and rechecks authorization immediately before merge. Its
+  read-only GitHub calls and reconciliation pass now retry transient service failures instead of
+  leaving a pull request blocked until the next scheduled run.
 - Adding a second API credits account without an organization now says how to give it one:
   for Claude, the one-command form above; for OpenAI, `--org org-…` (Settings › Organization ›
   General on platform.openai.com).
@@ -36,6 +43,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- An explicit pairing host such as `mac.example.ts.net:8443` keeps that port in the phone's QR
+  code instead of silently falling back to `--port`, `api.port` or 443. A port pinned on the
+  matching `api.trusted_hosts` entry still takes precedence, and invalid ports are refused.
+- A generic Firebase `404 NOT_FOUND` no longer makes the relay report a phone as permanently
+  unregistered and delete its healthy push registration. Redline removes the registration only
+  when Firebase returns the structured `UNREGISTERED` error for an invalid or expired token.
+- Keyboard users can move through the mobile dashboard's Usage, Queue and Runs tabs with Left,
+  Right, Home and End; only the selected tab is in the normal tab order. On the desktop job form,
+  assistive technology now names the **Run when** help and reads a visible firesale warning as the
+  scheduling field's description.
 - The mobile web account carousel keeps a stable height at large text sizes. Its overview cue no
   longer wraps onto an extra line while individual account pages remain on one line.
 - API credits cards on every surface (desktop and mobile web dashboards, menu bar, Android): the
@@ -48,6 +65,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - "Send test notification" could report fewer phones woken than were, when an earlier wake to
   a phone was still being sent. The test now waits for the follow-up wake that carries it and
   counts every phone it wakes (#276).
+- Malformed negative run-token counters are ignored instead of entering capacity estimates.
+  Oversized numeric `Retry-After` values from a provider now saturate at the longest supported
+  delay instead of wrapping negative and making Redline poll again after its local minimum.
 
 ## [0.1.14] - 2026-11-26
 
