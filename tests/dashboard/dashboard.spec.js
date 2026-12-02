@@ -377,7 +377,7 @@ test('creates a scheduled job with tier and recurrence settings', async ({ page 
   expect(state.requests.find(item => item.path === '/v1/tasks').body).toMatchObject({ priority: 82, dispatch_tier: 'expiring', type: 'recurring', min_interval: '7d', require_repo_change: true, enabled: true });
 });
 
-test('announces priority help immediately in the keyboard job-creation flow', async ({ page }) => {
+test('announces job scheduling help in the keyboard job-creation flow', async ({ page }) => {
   await loadDashboard(page);
   await page.getByRole('button', { name: '+ New job' }).click();
   await expect(page.locator('#task-dialog')).toBeVisible();
@@ -395,6 +395,15 @@ test('announces priority help immediately in the keyboard job-creation flow', as
   await page.keyboard.press('Tab');
   await expect(page.locator('#task-priority')).toBeFocused();
   await expect(page.locator('#task-priority')).toHaveAccessibleName('Priority');
+
+  await page.keyboard.press('Tab');
+  const runWhenHelp = page.getByRole('note', { name: /^Run when help:/ });
+  await expect(runWhenHelp).toBeFocused();
+  await expect(runWhenHelp).toHaveAccessibleName("Run when help: How much capacity surplus must build up before this job runs. Standard surplus runs earliest; Near expiry waits until allowance is close to resetting unused. Firesale runs only when the policy's firesale trigger fires (a large surplus about to expire).");
+
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#task-tier')).toBeFocused();
+  await expect(page.locator('#task-tier')).toHaveAccessibleName('Run when');
 });
 
 test('creates a firesale job with an optional faster interval', async ({ page }) => {
