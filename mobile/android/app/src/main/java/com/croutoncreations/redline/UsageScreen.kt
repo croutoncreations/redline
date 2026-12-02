@@ -71,9 +71,11 @@ fun UsageScreen(
     accountSelection: AccountSelection? = null,
     onOpenSettings: (() -> Unit)? = null,
     firesale: FiresaleControls? = null,
+    /** The ring-tile layout; false keeps the classic cards and carousels. */
+    rings: Boolean = false,
 ) {
     CompositionLocalProvider(LocalFiresale provides firesale) {
-        UsageScreenContent(state, onRetry, onUnpair, onControlProvider, onViewQueue, onOpenAccounts, accountSelection, onOpenSettings)
+        UsageScreenContent(state, onRetry, onUnpair, onControlProvider, onViewQueue, onOpenAccounts, accountSelection, onOpenSettings, rings)
     }
 }
 
@@ -87,6 +89,7 @@ private fun UsageScreenContent(
     onOpenAccounts: (() -> Unit)?,
     accountSelection: AccountSelection?,
     onOpenSettings: (() -> Unit)?,
+    rings: Boolean,
 ) {
     Surface(color = Background, modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -96,6 +99,7 @@ private fun UsageScreenContent(
                 // a refresh over existing data should not blank the screen.
                 state.loading && !state.hasData -> CenteredProgress()
                 !state.hasData && state.failure != null -> FailureMessage(state.failure, onRetry)
+                state.view != null && rings -> CapacityRings(state, onRetry, onControlProvider, onViewQueue)
                 state.view != null -> RefreshableProviderList(
                     state,
                     onRetry,
@@ -1146,7 +1150,7 @@ private fun UsageScreenPreview() {
  * depend on the clock but no new data will arrive to refresh them.
  */
 @Composable
-private fun MinuteTick() {
+internal fun MinuteTick() {
     var minute by remember { mutableStateOf(0L) }
     androidx.compose.runtime.LaunchedEffect(Unit) {
         while (true) {
