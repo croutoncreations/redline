@@ -1433,7 +1433,10 @@ function syncFiresaleWarning() {
   const profile = profiles.find(item => item.id === $('#task-profile').value);
   const provider = latestDashboard?.providers.find(item => item.id === profile?.provider_account_id);
   const policy = policyCatalog[provider?.policy];
-  $('#task-firesale-warning').hidden = $('#task-tier').value !== 'firesale' || policy?.firesale_trigger != null;
+  const hidden = $('#task-tier').value !== 'firesale' || policy?.firesale_trigger != null;
+  $('#task-firesale-warning').hidden = hidden;
+  if (hidden) $('#task-tier').removeAttribute('aria-describedby');
+  else $('#task-tier').setAttribute('aria-describedby', 'task-firesale-warning');
 }
 function syncNewTaskActivation() {
   const creating = !$('#task-id').value;
