@@ -448,6 +448,7 @@ test('warns when a firesale job uses a provider policy without a firesale trigge
   await page.locator('#task-tier').selectOption('firesale');
   await expect(warning).toBeVisible();
   await expect(warning).toContainText('no firesale trigger');
+  await expect(page.locator('#task-tier')).toHaveAccessibleDescription(/no firesale trigger/);
   await expect(page.locator('#task-tier').locator('..').locator('.help')).toHaveAttribute('data-help', /Firesale runs only when the policy's firesale trigger fires \(a large surplus about to expire\)\./);
   await page.locator('#task-profile').selectOption('pi-custom');
   await expect(warning).toBeHidden();
@@ -455,6 +456,7 @@ test('warns when a firesale job uses a provider policy without a firesale trigge
   await expect(warning).toBeVisible();
   await page.locator('#task-tier').selectOption('behind');
   await expect(warning).toBeHidden();
+  await expect(page.locator('#task-tier')).not.toHaveAttribute('aria-describedby');
 });
 
 test('hides and clears the firesale interval for one-off jobs', async ({ page }) => {
