@@ -46,7 +46,7 @@ jobs:
   # the other required jobs so its verdict is as late as possible, and runs
   # even if they fail (a skipped required check would count as passing).
   green-lane-queue:
-    needs: [actionlint, go, homebrew, dashboard, linux-smoke, windows-smoke, macos, macos-intel]
+    needs: [actionlint, go, homebrew, dashboard, browser-extension, linux-smoke, windows-smoke, macos, macos-intel]
     if: ${{ always() }}
     runs-on: blacksmith-2vcpu-ubuntu-2404
     permissions:
@@ -173,6 +173,30 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run test:dashboard
+
+  browser-extension:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            browser-extension/package-lock.json
+      - run: npm ci
+      - run: npm ci
+        working-directory: browser-extension
+      - run: npx playwright install --with-deps chromium
+      - name: Typecheck, unit tests, browser builds, and native host
+        run: npm run verify --prefix browser-extension
+      - name: Exercise compiled extension onboarding and session flows
+        run: npm run test:browser --prefix browser-extension
 
   android:
     runs-on: ubuntu-latest

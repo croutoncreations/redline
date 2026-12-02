@@ -46,6 +46,8 @@ Jobs are called *tasks* in the CLI and API; the dashboard and this page say *job
   its expiry, and starts queued jobs on it before it lapses, only while it is above a floor you
   set; purchased credit is never counted. A running job isn't stopped, so use a spend-limited
   project or workspace key as the hard cap. See [API credits](docs/scheduling.md#openai-api-credits).
+  The [browser session helper](browser-extension/README.md) connects dashboard sessions
+  to Redline from Chrome or Firefox without copying credentials by hand.
 - **Works with your agents.** Codex CLI, Claude Code, Pi, Hermes, or any command. Redline does
   not replace your harness; it decides when to launch it.
 - **Isolated by design.** Jobs run in Git worktrees or DevX sessions, and completed runs keep

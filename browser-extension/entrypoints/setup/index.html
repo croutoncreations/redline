@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Connect Redline Session Helper</title>
+  </head>
+  <body>
+    <main>
+      <header>
+        <p class="eyebrow">REDLINE · SESSION HELPER</p>
+        <h1>Make your API credits easier to manage.</h1>
+        <p>
+          Redline watches AI allowance and API credit balances and helps
+          schedule queued work before unused capacity expires. The extension
+          saves your signed-in dashboard sessions to Redline’s secure local
+          store.
+        </p>
+      </header>
+      <section>
+        <span class="step">1</span>
+        <h2>Install and open Redline</h2>
+        <p>
+          If Redline is already installed, open it once and finish its initial
+          setup. The extension and Redline must run on the same computer under
+          the same OS account.
+        </p>
+        <div class="links">
+          <a id="download" target="_blank" rel="noopener noreferrer"
+            >Get Redline</a
+          ><a id="getting-started" target="_blank" rel="noopener noreferrer"
+            >Installation guide</a
+          >
+        </div>
+        <div class="links">
+          <a id="cli-install" target="_blank" rel="noopener noreferrer"
+            >CLI &amp; Linux installation</a
+          >
+        </div>
+        <p class="hint">
+          macOS: download the app from the official releases page. Linux: use
+          the CLI installation instructions in the guide. Automatic job
+          scheduling starts off; connecting this extension does not enable it.
+        </p>
+      </section>
+      <section>
+        <span class="step">2</span>
+        <h2>Connect the browser’s local helper</h2>
+        <p>
+          Installing Redline alone does not register the browser helper. Follow
+          the helper guide to build its native host and register it for this
+          browser. The browser starts the host locally; no dashboard token or
+          network port is needed.
+        </p>
+        <div class="links">
+          <a id="helper-guide" target="_blank" rel="noopener noreferrer"
+            >Local helper instructions</a
+          >
+        </div>
+        <p>
+          From the repository’s <code>browser-extension</code> folder, after
+          building the host:
+        </p>
+        <pre id="install-command"></pre>
+        <p id="chromium-hint" class="hint">
+          Using Chromium? Replace <code>--browser chrome</code> with
+          <code>--browser chromium</code> in this command.
+        </p>
+        <p class="hint">
+          Replace <code>/absolute/path/redline.yaml</code> with the
+          configuration used by your running Redline service. Quote paths that
+          contain spaces. The macOS app normally uses
+          <code>~/Library/Application Support/Redline/redline.yaml</code>. Do
+          not register against an example configuration.
+        </p>
+        <dl>
+          <dt>This extension’s ID</dt>
+          <dd id="extension-id"></dd>
+        </dl>
+        <p class="hint">
+          Keep the extension folder and host binary in place. If the extension
+          ID changes, register the helper again. Host installation currently
+          supports macOS and Linux.
+        </p>
+      </section>
+      <section>
+        <span class="step">3</span>
+        <h2>Check sessions, then sign in</h2>
+        <p>
+          Return to the extension and choose <strong>Check sessions</strong>.
+          Existing credit accounts appear automatically. Choose a dashboard,
+          sign in, review the detected organization, and save its session. An
+          unknown organization can be added only after you confirm.
+        </p>
+        <p class="hint">
+          Keychain reads are quiet. If access is needed, the popup offers
+          <strong>Unlock &amp; check sessions</strong>. Sessions stay in
+          Redline’s local store; no password is entered into this extension.
+        </p>
+      </section>
+      <footer>
+        Already installed everything? Return to the extension and check sessions
+        again. Reopen this guide anytime under First-time setup.
+      </footer>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

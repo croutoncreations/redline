@@ -86,6 +86,25 @@ server-sent-event fixtures. It covers task/profile workflows, dynamic harness an
 run logs, live updates, responsive layout, and loading/error states without touching a live queue or
 using provider quota.
 
+### Browser session helper
+
+The WXT extension under `browser-extension/` requires Node 22.22.2+, 24.15+ or 26+
+(CI uses 26), plus the repository Go toolchain. Its native host tests use synthetic
+credentials and private temporary stores; browser tests use an isolated Chromium
+profile and a mocked native transport.
+
+```bash
+npm ci
+npm ci --prefix browser-extension
+npx playwright install chromium
+npm run verify --prefix browser-extension
+npm run test:browser --prefix browser-extension
+```
+
+Both Chrome and Firefox builds, extension/native tests and the compiled-browser
+onboarding/session flows run in the `browser-extension` CI job. See the
+[extension guide](browser-extension/README.md) for installation and manual live-login checks.
+
 ## macOS app
 
 The native menu-bar shell lives under `macos/`. It adopts an already-running Redline service or

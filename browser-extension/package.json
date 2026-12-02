@@ -1,0 +1,31 @@
+{
+  "name": "redline-session-helper",
+  "version": "0.1.3",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wxt",
+    "dev:firefox": "wxt -b firefox --mv3",
+    "build": "wxt build",
+    "build:firefox": "wxt build -b firefox --mv3",
+    "zip": "wxt zip",
+    "zip:firefox": "wxt zip -b firefox --mv3",
+    "typecheck": "wxt prepare && tsc --noEmit",
+    "test": "vitest run && node --test scripts/*.test.mjs",
+    "build:host": "go build -o .output/redline-browser-host ./native",
+    "install:host": "node scripts/install-host.mjs",
+    "verify": "npm run typecheck && npm test && npm run build && npm run build:firefox && npm run build:host && go test ./native",
+    "test:browser": "node scripts/smoke.cjs && node scripts/flow-smoke.cjs",
+    "icons": "node scripts/generate-icons.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^26.0.0",
+    "jsdom": "^31.0.1",
+    "typescript": "^6.0.2",
+    "vitest": "^5.1.2",
+    "wxt": "0.21.5"
+  },
+  "engines": {
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+  }
+}
