@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -196,6 +197,64 @@ func TestWriteOutputsCannotInjectLines(t *testing.T) {
 	writeOutputs(&buf, Outcome{Message: "boom\npass=true"})
 	if strings.Count(buf.String(), "\n") != 4 || strings.Contains(buf.String(), "\npass=true") {
 		t.Errorf("message escaped onto its own line:\n%s", buf.String())
+	}
+}
+
+func TestCmdRunMalformedPlanNamesPlanAndRecovery(t *testing.T) {
+	planPath := filepath.Join(t.TempDir(), "broken-plan.json")
+	if err := os.WriteFile(planPath, []byte("not json\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	if code := run([]string{"run", "-plan", planPath}, io.Discard, &stderr); code != 1 {
+		t.Fatalf("exit code = %d, want 1; stderr:\n%s", code, stderr.String())
+	}
+	for _, want := range []string{
+		"read repro plan " + fmt.Sprintf("%q", planPath),
+		"invalid character",
+		"regenerate it with the plan subcommand",
+	} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("stderr missing %q:\n%s", want, stderr.String())
+		}
+	}
+}
+
+func TestApplyOverlayErrorNamesPathBlobAndRepository(t *testing.T) {
+	r := newFixtureRepo(t)
+	overlay := OverlayFile{Path: "internal/calc/broken_test.go", Blob: "deadbeef", Mode: "100644"}
+	err := applyOverlay(r.dir, t.TempDir(), []OverlayFile{overlay})
+	if err == nil {
+		t.Fatal("applyOverlay succeeded with a missing blob")
+	}
+	for _, want := range []string{
+		overlay.Path,
+		overlay.Blob,
+		r.dir,
+		"regenerate the repro plan",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error missing %q: %v", want, err)
+		}
+	}
+}
+
+func TestGoTestCreateErrorNamesOutputPackageAndWorktree(t *testing.T) {
+	blocker := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(blocker, []byte("block"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tree := filepath.Join(t.TempDir(), "base")
+	out := filepath.Join(blocker, "base-0.json")
+	pkg := PackagePlan{Dir: "internal/calc", Tests: []string{"TestAdd"}}
+	err := goTest(tree, pkg, out, io.Discard)
+	if err == nil {
+		t.Fatal("goTest succeeded with an output path below a regular file")
+	}
+	for _, want := range []string{out, pkg.Dir, tree, "create go test result file"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error missing %q: %v", want, err)
+		}
 	}
 }
 
