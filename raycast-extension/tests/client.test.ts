@@ -281,3 +281,67 @@ test("opens an authenticated local dashboard, without surfacing URL launch error
     await f.close();
   }
 });
+
+test("opens exact job and run links on the configured service with encoded IDs", async () => {
+  const f = await fixture((_req, res) => res.end("{}"));
+  try {
+    for (const kind of ["jobs", "runs"] as const) {
+      const id = "review/auth café 🦊?#%";
+      await f.client.openDashboard(
+        async (opened) => {
+          const url = new URL(opened);
+          assert.equal(url.origin, f.origin);
+          assert.equal(url.pathname, "/");
+          assert.equal(url.hash, `#/${kind}/${encodeURIComponent(id)}`);
+          assert.equal(url.searchParams.get("access_token"), TOKEN);
+          url.searchParams.delete("access_token");
+          assert(!url.toString().includes(TOKEN));
+        },
+        { kind, id },
+      );
+    }
+    await assert.rejects(
+      f.client.openDashboard(
+        async (url) => {
+          throw new Error(url);
+        },
+        { kind: "runs", id: "run-1" },
+      ),
+      (error) => error instanceof Error && !error.message.includes(TOKEN),
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test("dashboard links work with Tinycast's non-normalizing URL hash setter", async () => {
+  const f = await fixture((_req, res) => res.end("{}"));
+  const NativeURL = globalThis.URL;
+  // Model the Tinycast 0.17 URL shim: hash is stored verbatim, then appended to href.
+  class LauncherURL extends NativeURL {
+    private fragment = "";
+    override get hash() {
+      return this.fragment;
+    }
+    override set hash(value: string) {
+      this.fragment = value;
+    }
+    override toString() {
+      return super.toString() + this.fragment;
+    }
+  }
+  try {
+    globalThis.URL = LauncherURL;
+    await f.client.openDashboard(
+      async (opened) => {
+        const url = new NativeURL(opened);
+        assert.equal(url.searchParams.get("access_token"), TOKEN);
+        assert.equal(url.hash, "#/jobs/release-notes");
+      },
+      { kind: "jobs", id: "release-notes" },
+    );
+  } finally {
+    globalThis.URL = NativeURL;
+    await f.close();
+  }
+});

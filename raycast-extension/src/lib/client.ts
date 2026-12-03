@@ -213,10 +213,13 @@ export class RedlineClient {
 
   async openDashboard(
     openURL: (url: string) => Promise<unknown>,
+    target?: { kind: "jobs" | "runs"; id: string },
   ): Promise<void> {
     await this.request("/v1/health");
     const token = await this.credential();
     const url = new URL(this.origin);
+    // Tinycast's URL shim needs the leading # explicitly; Node adds it automatically.
+    if (target) url.hash = `#/${target.kind}/${encodeURIComponent(target.id)}`;
     url.searchParams.set("access_token", token);
     try {
       // Same local cookie bootstrap as the native app and `redline dashboard`.

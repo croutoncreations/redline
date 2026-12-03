@@ -56,7 +56,8 @@ Redline's [mobile dashboard](mobile.md) or other supported clients.
   you to enable them in Redline. An enabled job may start immediately if automatic dispatch is
   on and admission rules permit it.
 - **Search Redline Jobs:** search job definitions and the latest 100 runs, filter by state,
-  read result summaries, open delivery links, and inspect recent logs. Open Redline for full
+  read result summaries, open delivery links, and inspect recent logs. Press Enter to open the
+  exact job's management dialog or run's result and logs in the browser dashboard. Open Redline for full
   history and editing.
 - **Redline Status:** inspect remaining allowance, reset times, active runs, and the reason
   Redline is waiting or running. Pause/resume affects one provider's automatic dispatch;

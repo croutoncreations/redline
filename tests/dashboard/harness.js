@@ -367,10 +367,16 @@ async function loadDashboard(page, options = {}) {
     const readMatch = url.pathname.match(/^\/v1\/runs\/([^/]+)\/read$/);
     if (readMatch && method === 'POST') { state.requests.push({ method, path: url.pathname }); return json(200, { read: true }); }
     if (url.pathname === '/v1/runs/read-all' && method === 'POST') { state.requests.push({ method, path: url.pathname }); return json(200, { read: true }); }
+    const runMatch = url.pathname.match(/^\/v1\/runs\/([^/]+)$/);
+    if (runMatch && method === 'GET') {
+      const id = decodeURIComponent(runMatch[1]);
+      const run = state.runDetails?.[id] || state.dashboard.runs.find(item => item.id === id);
+      return run ? json(200, run) : json(404, { error: 'run not found' });
+    }
     return json(404, { error: `unhandled ${method} ${url.pathname}` });
   });
 
-  await page.goto('http://redline.test/');
+  await page.goto('http://redline.test/' + (state.hash || ''));
 	if (state.waitForReady) {
 		await expect(page.getByRole('heading', { name: 'Scheduled jobs' })).toBeVisible();
 		await expect(page.locator('#tasks-body').getByText('Audit authentication')).toBeVisible();

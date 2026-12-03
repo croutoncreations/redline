@@ -59,7 +59,7 @@ function RunLogs({ run }: { run: Run }) {
       actions={
         <ActionPanel>
           <RefreshAction reload={resource.reload} />
-          <DashboardAction />
+          <DashboardAction target={{ kind: "runs", id: run.id }} />
         </ActionPanel>
       }
     />
@@ -167,6 +167,7 @@ export default function SearchJobs() {
                 detail={<List.Item.Detail markdown={markdown} />}
                 actions={
                   <ActionPanel>
+                    <DashboardAction target={{ kind: "jobs", id: job.id }} />
                     <Action.Push
                       title="View Job"
                       icon={Icon.Eye}
@@ -175,13 +176,14 @@ export default function SearchJobs() {
                           markdown={markdown}
                           actions={
                             <ActionPanel>
-                              <DashboardAction />
+                              <DashboardAction
+                                target={{ kind: "jobs", id: job.id }}
+                              />
                             </ActionPanel>
                           }
                         />
                       }
                     />
-                    <DashboardAction />
                     <RefreshAction reload={resource.reload} />
                     <Action.CopyToClipboard
                       title="Copy Job ID"
@@ -240,6 +242,7 @@ export default function SearchJobs() {
                 detail={<List.Item.Detail markdown={markdown} />}
                 actions={
                   <ActionPanel>
+                    <DashboardAction target={{ kind: "runs", id: run.id }} />
                     <Action.Push
                       title="View Run Result"
                       icon={Icon.Eye}
@@ -254,7 +257,9 @@ export default function SearchJobs() {
                                 icon={Icon.Terminal}
                                 target={<RunLogs run={run} />}
                               />
-                              <DashboardAction />
+                              <DashboardAction
+                                target={{ kind: "runs", id: run.id }}
+                              />
                             </ActionPanel>
                           }
                         />
@@ -266,7 +271,6 @@ export default function SearchJobs() {
                       icon={Icon.Terminal}
                       target={<RunLogs run={run} />}
                     />
-                    <DashboardAction />
                     <RefreshAction reload={resource.reload} />
                   </ActionPanel>
                 }

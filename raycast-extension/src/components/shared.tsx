@@ -44,14 +44,22 @@ async function openApp() {
   }
 }
 
-export function DashboardAction() {
+export function DashboardAction({
+  target,
+}: {
+  target?: { kind: "jobs" | "runs"; id: string };
+} = {}) {
   return (
     <Action
-      title="Open Redline Dashboard"
+      title={
+        target
+          ? `Open ${target.kind === "jobs" ? "Job" : "Run"} in Redline`
+          : "Open Redline Dashboard"
+      }
       icon={Icon.AppWindow}
       onAction={async () => {
         try {
-          await getClient().openDashboard(open);
+          await getClient().openDashboard(open, target);
         } catch (error) {
           await reportError(error);
         }

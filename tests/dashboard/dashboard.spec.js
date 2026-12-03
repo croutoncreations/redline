@@ -3,6 +3,87 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { loadDashboard, dashboardFixture, profileFixture, profileOptionsFixture } = require('./harness');
 
+test('a job permalink opens its exact management dialog without changing it', async ({ page }) => {
+  const state = await loadDashboard(page, { hash: '#/jobs/audit-auth' });
+  await expect(page.locator('#task-dialog')).toBeVisible();
+  await expect(page.locator('#task-id')).toHaveValue('audit-auth');
+  await expect(page.locator('#task-name')).toHaveValue('Audit authentication');
+  await expect(page.locator('#task-prompt')).toHaveValue('Inspect one bounded area.');
+  expect(state.requests).toEqual([]);
+  await page.locator('#close-task').click();
+  await page.evaluate(next => window.__redlineEventSources[0].emit('dashboard', next), state.dashboard);
+  await expect(page.locator('#task-dialog')).not.toBeVisible();
+  await page.reload();
+  await expect(page.locator('#task-dialog')).toBeVisible();
+});
+
+test('a run permalink fetches results outside recent history and shows its logs', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  const run = { ...dashboard.runs[0], id: 'older/run café?#%', summary: 'Archived run result with its delivery link.' };
+  dashboard.runs = [];
+  const state = await loadDashboard(page, {
+    dashboard,
+    hash: '#/runs/' + encodeURIComponent(run.id),
+    runDetails: { [run.id]: run },
+  });
+  await expect(page.locator('#logs-dialog')).toBeVisible();
+  await expect(page.locator('#log-context')).toContainText(run.id);
+  await expect(page.locator('#run-result')).toContainText(run.summary);
+  await expect(page.locator('#run-result a')).toHaveAttribute('href', run.artifacts[0].url);
+  await expect(page.locator('#log-content')).toContainText('ok');
+  expect(state.requests.map(item => item.path)).toEqual(['/v1/runs/' + encodeURIComponent(run.id) + '/read']);
+});
+
+test('permalink hash navigation switches dialogs, supports Back, and closes on the dashboard URL', async ({ page }) => {
+  await loadDashboard(page, { hash: '#/jobs/audit-auth' });
+  await expect(page.locator('#task-dialog')).toBeVisible();
+  await page.evaluate(() => { location.hash = '/runs/run-1'; });
+  await expect(page.locator('#logs-dialog')).toBeVisible();
+  await expect(page.locator('#task-dialog')).not.toBeVisible();
+  await page.goBack();
+  await expect(page.locator('#task-dialog')).toBeVisible();
+  await expect(page.locator('#logs-dialog')).not.toBeVisible();
+  await page.evaluate(() => { location.hash = ''; });
+  await expect(page.locator('#task-dialog')).not.toBeVisible();
+});
+
+for (const [hash, error] of [
+  ['#/jobs/deleted-job', 'Could not open job: task not found'],
+  ['#/runs/missing-run', 'Could not open run: run not found'],
+  ['#/jobs/%E0%A4%A', 'Could not open Redline link:'],
+  ['#/jobs/', 'Invalid link'],
+]) {
+  test(`an unavailable or malformed permalink fails visibly: ${hash}`, async ({ page }) => {
+    const state = await loadDashboard(page, { hash });
+    await expect(page.locator('#error-banner')).toContainText(error);
+    await expect(page.locator('#task-dialog')).not.toBeVisible();
+    await expect(page.locator('#logs-dialog')).not.toBeVisible();
+    expect(state.requests).toEqual([]);
+    await page.evaluate(next => window.__redlineEventSources[0].emit('dashboard', next), state.dashboard);
+    await expect(page.locator('#error-banner')).toContainText(error);
+  });
+}
+
+test('a slow job link cannot reopen its dialog after navigating to another run', async ({ page }) => {
+  const state = await loadDashboard(page, { pauseDashboard: true, waitForReady: false, hash: '#/jobs/audit-auth' });
+  let releaseJob;
+  const gate = new Promise(resolve => { releaseJob = resolve; });
+  let requested = false;
+  await page.route('**/v1/tasks/audit-auth', async route => {
+    requested = true;
+    await gate;
+    await route.fulfill({ json: state.tasks['audit-auth'] });
+  });
+  state.releaseDashboard();
+  await expect.poll(() => requested).toBe(true);
+  await page.evaluate(() => { location.hash = '/runs/run-1'; });
+  await expect(page.locator('#logs-dialog')).toBeVisible();
+  releaseJob();
+  await page.waitForResponse('**/v1/tasks/audit-auth');
+  await expect(page.locator('#task-dialog')).not.toBeVisible();
+  await expect(page.locator('#log-context')).toContainText('run-1');
+});
+
 
 test('renders operational state and applies live dashboard events', async ({ page }) => {
   const state = await loadDashboard(page);

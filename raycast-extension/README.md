@@ -32,7 +32,9 @@ You can pass instructions through the command's optional text argument or a deep
 
 ### Search Redline Jobs
 
-Search current job definitions and the latest 100 runs by job name, profile, account, run ID, and result summary. Filter queued, running, completed, failed, or disabled work. Read result previews, copy summaries and IDs, open HTTP/HTTPS delivery links, and inspect bounded stdout/stderr tails. Use **Open Redline Dashboard** for full history, job editing, profile editing, and local artifact management.
+Search current job definitions and the latest 100 runs by job name, profile, account, run ID, and result summary. Filter queued, running, completed, failed, or disabled work. Press Enter on a result to **Open Job in Redline** or **Open Run in Redline**, directly at that job's management dialog or that run's result and logs. Result previews, summaries, delivery links, and bounded stdout/stderr tails remain available in the action menu.
+
+These links require a Redline service with dashboard permalink support. Clean links use `/#/jobs/<encoded-job-id>` and `/#/runs/<encoded-run-id>` on the configured service. Run links also fetch older runs outside the dashboard's recent-history list. Links do not change job settings or dispatch work; opening a completed run marks it read, just like opening it from the dashboard. The native app's internal run window is separate; links open the web dashboard in your browser.
 
 ### Redline Status
 
