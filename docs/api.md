@@ -201,9 +201,10 @@ DELETE /v1/firesales/{account}
 
 `/v1/runs/completions?baseline=true` returns `{"cursor": n, "runs": []}` to start watching
 only future completions. Then request `?after=n&limit=100`, process the returned `runs` in
-completion order, and use the returned `cursor` for the next page. `limit` defaults to 100 and is
-capped at 100. The cursor is a durable, transactionally allocated completion sequence, not a wall
-clock; it covers tied timestamps, delayed commits, and service-recovered failed runs. A client
+completion order, and use the returned `cursor` for the next page. `limit` defaults to 100 and
+must be an integer from 1 through 100; out-of-range values return **400**. The cursor is a durable,
+transactionally allocated completion sequence, not a wall clock; it covers tied timestamps,
+delayed commits, and service-recovered failed runs. A client
 that restarts without saving its cursor should request a new baseline; it won't replay old runs.
 
 Run log responses are tail-bounded to 64 KiB and may only resolve regular files beneath the

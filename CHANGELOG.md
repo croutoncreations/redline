@@ -47,6 +47,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- The mobile web account carousel keeps a stable height at large text sizes. Its overview cue no
+  longer wraps onto an extra line while individual account pages remain on one line.
 - API credits cards on every surface (desktop and mobile web dashboards, menu bar, Android): the
   summary row for credit that is shown but never scheduled is now "Other credit" instead of
   "Paid credit", since for Claude it is mostly another promotional program. Credit expiry dates
