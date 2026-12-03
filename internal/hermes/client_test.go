@@ -990,3 +990,48 @@ func TestListJobsRejectsOversizedGatewayResponse(t *testing.T) {
 		t.Fatalf("err = %v, want an oversized-response error", err)
 	}
 }
+
+// The JSON decoder can finish after a small leading value, so trailing bytes
+// past the bound must still count toward it rather than being ignored.
+func TestListJobsRejectsOversizedTrailingWhitespace(t *testing.T) {
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"jobs":[]}`))
+		chunk := []byte(strings.Repeat(" ", 64<<10))
+		for written := 0; written < 32<<20; written += len(chunk) {
+			if _, err := w.Write(chunk); err != nil {
+				return
+			}
+		}
+	}))
+	defer gateway.Close()
+	client := hermes.Client{HTTPClient: func(_ context.Context, _ domain.RuntimeConnection) (*http.Client, string, error) {
+		return gateway.Client(), gateway.URL, nil
+	}}
+
+	_, err := client.ListJobs(t.Context(), domain.RuntimeConnection{ID: "remote", Runtime: "hermes", Transport: "gateway"})
+	if err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("err = %v, want an oversized-response error", err)
+	}
+}
+
+// Draining trailing bytes must not reject an ordinary response that ends with
+// a little whitespace.
+func TestListJobsAcceptsResponseWithSmallTrailingWhitespace(t *testing.T) {
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"jobs":[{"id":"job-1","name":"nightly"}]}` + "\n\n  "))
+	}))
+	defer gateway.Close()
+	client := hermes.Client{HTTPClient: func(_ context.Context, _ domain.RuntimeConnection) (*http.Client, string, error) {
+		return gateway.Client(), gateway.URL, nil
+	}}
+
+	jobs, err := client.ListJobs(t.Context(), domain.RuntimeConnection{ID: "remote", Runtime: "hermes", Transport: "gateway"})
+	if err != nil {
+		t.Fatalf("ListJobs: %v", err)
+	}
+	if len(jobs) != 1 || jobs[0].ID != "job-1" {
+		t.Fatalf("jobs = %+v, want one job-1", jobs)
+	}
+}

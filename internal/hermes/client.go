@@ -887,6 +887,13 @@ const maxGatewayResponseBytes = 16 << 20
 func decodeBoundedJSON(body io.Reader, result any) error {
 	limited := &io.LimitedReader{R: body, N: maxGatewayResponseBytes + 1}
 	err := json.NewDecoder(limited).Decode(result)
+	if err == nil {
+		// The decoder can stop after the first JSON value, leaving trailing
+		// bytes unread. Drain them through the same limiter so they count
+		// toward the bound; reading stops at the cap, so memory stays bounded.
+		// A read error here is irrelevant: only the byte count matters.
+		_, _ = io.Copy(io.Discard, limited)
+	}
 	if limited.N <= 0 {
 		return fmt.Errorf("response exceeds %d bytes", maxGatewayResponseBytes)
 	}
