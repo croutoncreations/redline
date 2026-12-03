@@ -88,6 +88,17 @@ using provider quota.
 
 ## macOS app
 
+### Raycast extension
+
+The optional launcher extension lives in `raycast-extension/`. Run `npm ci` and
+`npm run check` there for type checking, client tests, linting, and a standalone build.
+`npm run dev` imports it into Raycast. The same built folder can be added to Tinycast.
+See [extension development and setup](raycast-extension/README.md) and
+[native launcher verification](docs/raycast.md). The dedicated extension CI workflow also
+exercises the client against the real Go demo API without provider credentials.
+
+### Menu-bar app
+
 The native menu-bar shell lives under `macos/`. It adopts an already-running Redline service or
 starts the Go service embedded in its app bundle, so the install remains a single application
 rather than separate UI and daemon packages.

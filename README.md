@@ -275,6 +275,7 @@ See [docs/green-lane-shadow.md](docs/green-lane-shadow.md) for:
 | [Runs, logs, and notifications](docs/runs-and-notifications.md) | [Hermes integration](docs/hermes.md) |
 | [Public reset-signal preview](docs/reset-signal-preview.md) | [Scheduling and allowance model](docs/scheduling.md) |
 | [MCP and agent access](docs/mcp.md) | [Native macOS app](docs/native-macos.md) |
+| [Raycast extension](raycast-extension/README.md) | [Raycast and Tinycast setup](docs/raycast.md) |
 | [Mobile dashboard](docs/mobile.md) · [launchd](docs/launchd.md) | [Outcome metrics](docs/launch-metrics.md) |
 | [Troubleshooting](docs/troubleshooting.md) | [Changelog](CHANGELOG.md) · [Releasing](docs/releasing.md) |
 | [Agent-assisted install](docs/agent-install.md) | [LLM and coding-agent index](llms.txt) |

@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- Optional Raycast extension with Queue Redline Job, Search Redline Jobs, and Redline Status:
+  capture one-off jobs with explicit profiles and disabled drafts, inspect recent results and
+  delivery links, and view allowance and scheduler explanations with per-provider pause/resume.
+  Every disconnected command includes Redline download and setup instructions. The extension
+  connects to the existing local API and leaves dispatch decisions with the service.
+
 - Codex account cards note an announced reset that is still pending: "Announced reset by 4:00 PM
   (in 3 hrs)" on the web dashboard, the `/m` mobile dashboard, the Android app and the macOS menu
   bar, with the announcer, a link to the post, "not confirmed for this account", and "firesale

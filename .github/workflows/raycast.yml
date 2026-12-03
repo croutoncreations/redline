@@ -1,0 +1,45 @@
+name: Raycast extension
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'raycast-extension/**'
+      - 'internal/api/**'
+      - 'internal/domain/**'
+      - 'internal/decision/**'
+      - '.github/workflows/raycast.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'raycast-extension/**'
+      - 'internal/api/**'
+      - 'internal/domain/**'
+      - 'internal/decision/**'
+      - '.github/workflows/raycast.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  extension:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: raycast-extension/package-lock.json
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: npm ci
+        working-directory: raycast-extension
+      - run: npm run check
+        working-directory: raycast-extension
+      - name: Exercise the Go service contract without provider credentials
+        run: |
+          go build -o "$RUNNER_TEMP/redline-raycast-smoke" ./cmd/redline
+          REDLINE_BIN="$RUNNER_TEMP/redline-raycast-smoke" npm --prefix raycast-extension run test:service
