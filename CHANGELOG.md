@@ -48,6 +48,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - "Send test notification" could report fewer phones woken than were, when an earlier wake to
   a phone was still being sent. The test now waits for the follow-up wake that carries it and
   counts every phone it wakes (#276).
+- A failed Hermes Gateway WebSocket connection could put the session token or WebSocket ticket,
+  percent-encoded, into the error shown for runs and runtime discovery. This affected
+  credentials containing characters that URL queries encode, such as `+`, `/` or `=`. The error
+  now names only the Gateway host and the cause. Upgrading does not rewrite run history or
+  notifications already sent: if one shows `token=` followed by anything but `[REDACTED]`, rotate
+  that Hermes session token.
 
 ## [0.1.14] - 2026-11-26
 
