@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.BoxWithConstraintsScope
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -508,8 +509,12 @@ internal fun CursorUsageCard(cursor: CursorUsage) {
 @Composable
 private fun CursorMeterRow(meter: CursorMeter, lastKnown: Boolean) {
     val label = (if (lastKnown) "Last known " else "") + meter.label
+    // Same rule as the provider meters: old numbers against the present clock
+    // say nothing true, so no mark for them.
+    val showPace = meter.hasLimit && meter.elapsedPercent > 0 && !lastKnown
     Column(modifier = Modifier.semantics {
-        contentDescription = "$label: ${meter.valueLabel}. ${cursorMeterDetail(meter)}"
+        contentDescription = "$label: ${meter.valueLabel}. ${cursorMeterDetail(meter)}" +
+            if (showPace) paceSentence(paceOf(meter.remainingPercent, meter.elapsedPercent)) else ""
     }) {
         Row {
             Text(label, color = TextPrimary, fontSize = 13.sp)
@@ -524,14 +529,21 @@ private fun CursorMeterRow(meter: CursorMeter, lastKnown: Boolean) {
         }
         if (meter.hasLimit) {
             Spacer(Modifier.height(6.dp))
-            // What is left, the same direction and colours as the provider
-            // meters above it.
-            LinearProgressIndicator(
-                progress = { meter.remainingPercent / 100f },
-                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
-                color = toneFor(meter.remainingPercent),
-                trackColor = Line,
-            )
+            // What is left, the same direction, colours and pace mark as the
+            // provider meters above it.
+            BoxWithConstraints(Modifier.fillMaxWidth().height(14.dp)) {
+                LinearProgressIndicator(
+                    progress = { meter.remainingPercent / 100f },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .align(Alignment.Center)
+                        .clip(RoundedCornerShape(3.dp)),
+                    color = toneFor(meter.remainingPercent),
+                    trackColor = Line,
+                )
+                if (showPace) PaceMark(meter.elapsedPercent, maxWidth)
+            }
         }
         Spacer(Modifier.height(4.dp))
         Text(cursorMeterDetail(meter), color = TextMuted, fontSize = 11.sp)
@@ -551,6 +563,10 @@ private fun ProviderCard(
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (provider.credits != null) {
+                    CreditsGlyph()
+                    Spacer(Modifier.width(8.dp))
+                }
                 Text(
                     providerDisplayName(provider.provider),
                     color = TextPrimary,
@@ -620,6 +636,29 @@ internal fun ProviderDetails(
                 Spacer(Modifier.height(8.dp))
                 Text(problem, color = Danger, fontSize = 12.sp)
             }
+            // An announced reset is near the top: it changes how the meters
+            // below should be read, so it should not hide under them.
+            provider.pendingReset?.let { reset ->
+                // Measured at draw time, ticking each minute, so an offline
+                // screen neither freezes the countdown nor outlives the deadline.
+                MinuteTick()
+                val secondsLeft = pendingResetSecondsLeft(reset) ?: return@let
+                val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+                val link = reset.url.takeIf { it.startsWith("https://", ignoreCase = true) }
+                Spacer(Modifier.height(8.dp))
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Line)
+                        .then(if (link != null) Modifier.clickable(onClickLabel = "View the announcement") { uriHandler.openUri(link) } else Modifier)
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .semantics(mergeDescendants = true) {},
+                ) {
+                    Text(pendingResetLine(reset, secondsLeft), color = TextPrimary, fontSize = 12.sp)
+                    Text(pendingResetSourceLine(reset), color = TextMuted, fontSize = 11.sp)
+                }
+            }
             // On a carousel page, out-of-date numbers read as last known: "was"
             // values and a fixed last-reported reset, never a live countdown.
             // The single-account card keeps its existing presentation.
@@ -628,6 +667,8 @@ internal fun ProviderDetails(
             // "today"); without fresh data nothing else recomposes the page,
             // so a minute tick keeps those judgements true while it sits open.
             if (staleNumbers) MinuteTick()
+
+            provider.credits?.let { CreditsHeadline(it) }
 
             provider.session?.let {
                 Spacer(Modifier.height(12.dp))
@@ -673,7 +714,26 @@ internal fun ProviderDetails(
             }
             // A seat with no weekly limit already says dispatch holds, just
             // above; a red "Waiting" line would only repeat it as alarm.
-            provider.scheduling?.takeIf { !staleNumbers && !(provider.weeklyNotReported && !it.admits) }?.let { scheduling ->
+            // A credits account says its decision in the dashboards' words,
+            // and nothing at all when signed out or stale.
+            provider.credits?.takeIf { it.decisionLabel.isNotEmpty() }?.let { credits ->
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(creditsDecisionTone(provider)),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        listOf(credits.decisionLabel, credits.decisionReason).filter { it.isNotEmpty() }.joinToString(" · "),
+                        color = TextMuted,
+                        fontSize = 11.sp,
+                    )
+                }
+            }
+            provider.scheduling?.takeIf { provider.credits == null && !staleNumbers && !(provider.weeklyNotReported && !it.admits) }?.let { scheduling ->
                 val line = schedulingLine(scheduling)
                 if (line.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))
@@ -689,6 +749,7 @@ internal fun ProviderDetails(
                     }
                 }
             }
+            provider.credits?.let { CreditsBreakdown(it) }
             // Worth showing beside an exhausted window, because spending one is
             // what gets work moving again. Labelled in full: a bare number here
             // would read as yet another usage meter. A credit's own deadline
@@ -873,6 +934,30 @@ private fun BoxWithConstraintsScope.SchedulerLine(x: Dp, maxWidth: Dp, color: Co
     )
 }
 
+/** What TalkBack says for a pace mark, appended to the meter's sentence. */
+private fun paceSentence(pace: Pace): String = when (pace) {
+    Pace.AHEAD -> ". Ahead of pace"
+    Pace.BEHIND -> ". Behind pace"
+    Pace.ON_PACE -> ". On pace"
+}
+
+/**
+ * Where the bar's edge would be if the window were spent evenly: a white
+ * line taller than the bar, shared by every meter so it reads the same.
+ */
+@Composable
+private fun PaceMark(elapsedPercent: Int, maxWidth: androidx.compose.ui.unit.Dp) {
+    val mark = paceMarkPercent(elapsedPercent)
+    Box(
+        Modifier
+            .offset(x = (maxWidth * mark / 100f - 1.dp).coerceIn(0.dp, maxWidth - 2.dp))
+            .width(2.dp)
+            .fillMaxHeight()
+            .clip(RoundedCornerShape(1.dp))
+            .background(TextPrimary),
+    )
+}
+
 /** The scheduler's lines on one meter. Empty draws nothing. */
 data class MeterZones(
     val reservePercent: Int = 0,
@@ -915,15 +1000,7 @@ private fun Meter(
             }
             if (absolute.isNotEmpty()) append(", at $absolute")
             // The pace mark is visual; this is its sentence.
-            if (showPace) {
-                append(
-                    when (pace) {
-                        Pace.AHEAD -> ". Ahead of pace"
-                        Pace.BEHIND -> ". Behind pace"
-                        Pace.ON_PACE -> ". On pace"
-                    },
-                )
-            }
+            if (showPace) append(paceSentence(pace))
         }
     }) {
         Row {
@@ -998,17 +1075,7 @@ private fun Meter(
             // that is about the clock rather than the policy. Pace remains in
             // the accessibility sentence; the visual mark is always white so
             // every meter has the same easily scanned landmark.
-            if (showPace) {
-                val mark = paceMarkPercent(elapsedPercent)
-                Box(
-                    Modifier
-                        .offset(x = (maxWidth * mark / 100f - 1.dp).coerceIn(0.dp, maxWidth - 2.dp))
-                        .width(2.dp)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(1.dp))
-                        .background(TextPrimary),
-                )
-            }
+            if (showPace) PaceMark(elapsedPercent, maxWidth)
         }
         Spacer(Modifier.height(4.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1141,3 +1208,131 @@ private fun BankedResetKinds(provider: ProviderUsage, kinds: List<ResetKindGroup
 }
 
 const val BANKED_RESET_KINDS_TAG = "banked-reset-kinds"
+
+/**
+ * The neutral tile beside "OpenAI API credits" and "Claude API credits": a
+ * dollar sign. The Android app draws no provider artwork for any account.
+ */
+@Composable
+private fun CreditsGlyph() {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(22.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(Line)
+            // Decorative: the provider name beside it is what is read.
+            .clearAndSetSemantics {},
+    ) {
+        Text("$", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+    }
+}
+
+/**
+ * A credits account's dollar headline, the promotional credit bar and when it
+ * lapses. Dollars throughout: never a percent headline, never a week or month.
+ */
+@Composable
+internal fun CreditsHeadline(credits: CreditsView) {
+    val line = creditsExpiryLine(credits)
+    Column(
+        modifier = Modifier
+            .testTag(CREDITS_HEADLINE_TAG)
+            .semantics(mergeDescendants = true) {
+                contentDescription = listOf(credits.headline, credits.promoLabel.takeIf { !credits.signedOut }.orEmpty(), line)
+                    .filter { it.isNotEmpty() }.joinToString(". ")
+            },
+    ) {
+        Spacer(Modifier.height(10.dp))
+        Text(
+            credits.headline,
+            color = when {
+                credits.signedOut -> Danger
+                credits.stale -> TextMuted
+                else -> TextPrimary
+            },
+            fontSize = 22.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = FontFamily.Monospace,
+        )
+        if (!credits.signedOut) {
+            Spacer(Modifier.height(8.dp))
+            Row {
+                Text("Promotional credit", color = TextPrimary, fontSize = 13.sp)
+                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.weight(1f))
+                Text(
+                    credits.promoLabel,
+                    color = if (credits.stale) TextMuted else TextPrimary,
+                    fontSize = 13.sp,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            LinearProgressIndicator(
+                progress = { credits.remainingPercent / 100f },
+                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                color = if (credits.stale) TextMuted.copy(alpha = 0.5f) else toneFor(credits.remainingPercent),
+                trackColor = Line,
+            )
+        }
+        if (line.isNotEmpty()) {
+            Spacer(Modifier.height(4.dp))
+            Text(line, color = if (credits.signedOut) Danger else TextMuted, fontSize = 11.sp)
+        }
+    }
+}
+
+/**
+ * The credits decision's dot, as the accounts carousel colours dispatch: green
+ * when it admits work, amber when the decision is unknown or the balance is out
+ * of date or signed out, otherwise grey. A hold is not an error, so never red.
+ */
+internal fun creditsDecisionTone(provider: ProviderUsage): Color = when {
+    provider.scheduling?.admits == true -> Good
+    provider.scheduling?.decision == "UNKNOWN" -> Warn
+    provider.isOutOfDate || provider.accountStatus == "signed_out" -> Warn
+    provider.credits?.let { it.stale || it.signedOut } == true -> Warn
+    else -> TextMuted
+}
+
+/**
+ * Under the scheduler's line: when jobs start, other credit (shown, never
+ * scheduled) and every grant with money left.
+ */
+@Composable
+internal fun CreditsBreakdown(credits: CreditsView) {
+    Column(Modifier.fillMaxWidth()) {
+        if (credits.ruleLine.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Text(credits.ruleLine, color = TextMuted, fontSize = 11.sp)
+        }
+        if (credits.paidLabel.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.semantics(mergeDescendants = true) {}) {
+                Text("Other credit", color = TextMuted, fontSize = 11.sp)
+                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.weight(1f))
+                Text(credits.paidLabel, color = TextPrimary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+            }
+        }
+        if (credits.grants.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            Text("GRANTS", color = TextMuted, fontSize = 10.sp, letterSpacing = 1.sp)
+            credits.grants.forEach { grant ->
+                Spacer(Modifier.height(6.dp))
+                Column(Modifier.semantics(mergeDescendants = true) {}) {
+                    Row {
+                        Text(grant.label, color = TextPrimary, fontSize = 12.sp)
+                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.weight(1f))
+                        Text(grant.amountLabel, color = TextPrimary, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                    }
+                    Text(creditGrantExpiry(grant), color = TextMuted, fontSize = 11.sp)
+                }
+            }
+        }
+    }
+}
+
+const val CREDITS_HEADLINE_TAG = "credits-headline"

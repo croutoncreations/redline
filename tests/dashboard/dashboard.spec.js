@@ -76,6 +76,41 @@ test('shows banked resets with their expiry, and nothing when the provider does 
   await expect(page.locator('[data-provider-id="claude-main"] .banked-resets')).toHaveCount(0);
 });
 
+test('an announced Codex reset is noted on the card and in its details, and a passed one is not', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  const [claude, codex] = dashboard.providers;
+  codex.pending_reset = { kind: 'PROMISED', expected_by: '2026-07-20T21:00:00Z', source: 'thsottiaux', url: 'https://x.com/thsottiaux/status/1', announcement_key: 'announcement:1', firesale: true };
+  await loadDashboard(page, { dashboard });
+
+  const note = page.locator('[data-provider-id="codex-main"] [data-testid="pending-reset"]');
+  await expect(note).toBeVisible();
+  // The deadline is when the reset is due by, not when it happens.
+  await expect(note).toContainText(/^Announced reset by .* \(in 2 hrs\) · firesale running$/);
+  await expect(page.locator('[data-provider-id="claude-main"] [data-testid="pending-reset"]')).toHaveCount(0);
+
+  // Screen readers hear it too: the card's button label carries it.
+  await page.getByRole('button', { name: /Show Codex usage details\. Announced reset by/ }).click();
+  const detail = page.locator('[data-provider-id="codex-main"] [data-testid="pending-reset-detail"]');
+  await expect(detail).toContainText('Announced reset');
+  await expect(detail).toContainText('unconfirmed');
+  await expect(detail).toContainText('Promised to land by');
+  await expect(detail).toContainText('Announced by @thsottiaux');
+  await expect(detail).toContainText('not confirmed for this account');
+  await expect(detail.locator('a')).toHaveAttribute('href', 'https://x.com/thsottiaux/status/1');
+
+  // Feed data is untrusted: a non-https link is never made clickable.
+  codex.pending_reset.url = 'javascript:alert(1)';
+  await loadDashboard(page, { dashboard });
+  await page.getByRole('button', { name: /Show Codex usage details/ }).click();
+  await expect(page.locator('[data-provider-id="codex-main"] [data-testid="pending-reset-detail"]')).toContainText('Announced by @thsottiaux');
+  await expect(page.locator('[data-provider-id="codex-main"] [data-testid="pending-reset-detail"] a')).toHaveCount(0);
+
+  codex.pending_reset.expected_by = '2026-07-20T18:00:00Z';
+  await loadDashboard(page, { dashboard });
+  await expect(page.locator('[data-provider-id="codex-main"] [data-testid="pending-reset"]')).toHaveCount(0);
+  expect(claude.pending_reset).toBeUndefined();
+});
+
 test('an untouched five hour window reads as full and starting on first use', async ({ page }) => {
   const dashboard = dashboardFixture();
   const [claude] = dashboard.providers;
@@ -342,6 +377,35 @@ test('creates a scheduled job with tier and recurrence settings', async ({ page 
   expect(state.requests.find(item => item.path === '/v1/tasks').body).toMatchObject({ priority: 82, dispatch_tier: 'expiring', type: 'recurring', min_interval: '7d', require_repo_change: true, enabled: true });
 });
 
+test('announces job scheduling help in the keyboard job-creation flow', async ({ page }) => {
+  await loadDashboard(page);
+  await page.getByRole('button', { name: '+ New job' }).click();
+  await expect(page.locator('#task-dialog')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Close' }).focus();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+
+  const help = page.getByRole('note', { name: /^Priority help:/ });
+  await expect(help).toBeFocused();
+  await expect(help).toHaveAccessibleName('Priority help: When several jobs are eligible at the same time, the one with the highest priority is dispatched first.');
+
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#task-priority')).toBeFocused();
+  await expect(page.locator('#task-priority')).toHaveAccessibleName('Priority');
+
+  await page.keyboard.press('Tab');
+  const runWhenHelp = page.getByRole('note', { name: /^Run when help:/ });
+  await expect(runWhenHelp).toBeFocused();
+  await expect(runWhenHelp).toHaveAccessibleName("Run when help: How much capacity surplus must build up before this job runs. Standard surplus runs earliest; Near expiry waits until allowance is close to resetting unused. Firesale runs only when the policy's firesale trigger fires (a large surplus about to expire).");
+
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#task-tier')).toBeFocused();
+  await expect(page.locator('#task-tier')).toHaveAccessibleName('Run when');
+});
+
 test('creates a firesale job with an optional faster interval', async ({ page }) => {
   const state = await loadDashboard(page);
   await page.getByRole('button', { name: '+ New job' }).click();
@@ -384,6 +448,7 @@ test('warns when a firesale job uses a provider policy without a firesale trigge
   await page.locator('#task-tier').selectOption('firesale');
   await expect(warning).toBeVisible();
   await expect(warning).toContainText('no firesale trigger');
+  await expect(page.locator('#task-tier')).toHaveAccessibleDescription(/no firesale trigger/);
   await expect(page.locator('#task-tier').locator('..').locator('.help')).toHaveAttribute('data-help', /Firesale runs only when the policy's firesale trigger fires \(a large surplus about to expire\)\./);
   await page.locator('#task-profile').selectOption('pi-custom');
   await expect(warning).toBeHidden();
@@ -391,6 +456,7 @@ test('warns when a firesale job uses a provider policy without a firesale trigge
   await expect(warning).toBeVisible();
   await page.locator('#task-tier').selectOption('behind');
   await expect(warning).toBeHidden();
+  await expect(page.locator('#task-tier')).not.toHaveAttribute('aria-describedby');
 });
 
 test('hides and clears the firesale interval for one-off jobs', async ({ page }) => {
@@ -1435,4 +1501,18 @@ test('scheduler instructions safely render unknown paths and support Windows hos
   await expect(page.locator('#scheduler-config-path img')).toHaveCount(0);
   await expect(page.locator('#scheduler-restart-command')).toContainText("tester's".replace("'", "''"));
   await expect(page.locator('#scheduler-config-fallback')).toBeHidden();
+});
+
+// A meter shows how much allowance is left: green while healthy, amber below
+// 35% and red below 15%. Red is for trouble, so a healthy bar is never red.
+test('allowance bars are green when healthy, amber when low and red when nearly gone', async ({ page }) => {
+  await loadDashboard(page);
+  const fill = await page.evaluate(() => Object.fromEntries([...document.styleSheets].flatMap(sheet => [...sheet.cssRules])
+    .filter(rule => rule.selectorText && /progress-value/.test(rule.selectorText))
+    .flatMap(rule => rule.selectorText.split(',').map(selector => [selector.trim(), rule.style.background || rule.style.backgroundColor]))));
+  for (const bar of ['.compact-progress', '.meter-progress']) {
+    expect(fill[`${bar}::-webkit-progress-value`]).toBe('var(--green)');
+    expect(fill[`${bar}.warn::-webkit-progress-value`]).toBe('var(--amber)');
+  }
+  expect(fill['.meter-progress.danger::-webkit-progress-value']).toBe('rgb(255, 123, 114)');
 });

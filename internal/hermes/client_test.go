@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -738,6 +739,52 @@ func TestWebSocketFailureDoesNotExposeSessionToken(t *testing.T) {
 	})
 	if err == nil || strings.Contains(err.Error(), secret) {
 		t.Fatalf("error leaked secret: %v", err)
+	}
+}
+
+// A dial that dies in transport makes net/http quote the request URL, with the
+// credential percent-encoded in its query. Hermes errors are stored on the run
+// and shown to clients, so neither form of the credential may appear in them.
+func TestWebSocketTransportErrorDoesNotExposeQueryCredential(t *testing.T) {
+	// Characters that query encoding rewrites, as in standard base64.
+	const secret = "fake+credential/with =="
+	for name, credential := range map[string]string{
+		"session token":    `{"session_token":"` + secret + `"}`,
+		"websocket ticket": `{"username":"redline","password":"fake-password"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			const variable = "REDLINE_TEST_HERMES_TRANSPORT_REDACT"
+			t.Setenv(variable, credential)
+			mux := http.NewServeMux()
+			mux.HandleFunc("POST /auth/password-login", func(w http.ResponseWriter, _ *http.Request) {
+				writeJSON(w, map[string]any{"ok": true})
+			})
+			mux.HandleFunc("POST /api/auth/ws-ticket", func(w http.ResponseWriter, _ *http.Request) {
+				writeJSON(w, map[string]any{"ticket": secret})
+			})
+			mux.HandleFunc("/api/ws", func(http.ResponseWriter, *http.Request) {
+				panic(http.ErrAbortHandler) // drop the connection without replying
+			})
+			server := httptest.NewServer(mux)
+			defer server.Close()
+
+			_, err := (hermes.Client{}).Run(t.Context(), hermes.RunRequest{
+				RunID: "run-redact", Prompt: "Reply with exactly OK.",
+				Connection: domain.RuntimeConnection{
+					ID: "redact", Runtime: "hermes", Transport: "gateway", URL: server.URL,
+					CredentialSource: "environment", CredentialRef: variable,
+				},
+				Context: domain.AgentContext{Profile: "default"},
+			})
+			if err == nil || !strings.Contains(err.Error(), "open Hermes WebSocket at "+strings.TrimPrefix(server.URL, "http://")) {
+				t.Fatalf("error = %v, want a WebSocket dial failure", err)
+			}
+			for _, leaked := range []string{secret, url.QueryEscape(secret)} {
+				if strings.Contains(err.Error(), leaked) {
+					t.Fatalf("error exposes the credential: %v", err)
+				}
+			}
+		})
 	}
 }
 
