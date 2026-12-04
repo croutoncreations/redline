@@ -85,7 +85,23 @@ jobs:
           case "$REF" in refs/heads/gh-readonly-queue/*) echo "::error::green-lane-queue only passes on merge_group events"; exit 1;; esac
           echo "green-lane-queue only checks merge_group runs"
 
+  # The required "go" check (branch protection and Green Lane). The Go work is
+  # split across go-core and go-api, so this only passes when both succeeded.
+  # It runs even if they fail (a skipped required check would count as passing).
   go:
+    needs: [go-core, go-api]
+    if: ${{ always() }}
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    steps:
+      - name: Require every Go job to succeed
+        env:
+          GO_CORE_RESULT: ${{ needs.go-core.result }}
+          GO_API_RESULT: ${{ needs.go-api.result }}
+        run: |
+          echo "go-core: $GO_CORE_RESULT, go-api: $GO_API_RESULT"
+          [[ "$GO_CORE_RESULT" == success && "$GO_API_RESULT" == success ]]
+
+  go-core:
     runs-on: blacksmith-2vcpu-ubuntu-2404
     steps:
       - uses: actions/checkout@v4
