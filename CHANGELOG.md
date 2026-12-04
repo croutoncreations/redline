@@ -68,6 +68,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Malformed negative run-token counters are ignored instead of entering capacity estimates.
   Oversized numeric `Retry-After` values from a provider now saturate at the longest supported
   delay instead of wrapping negative and making Redline poll again after its local minimum.
+- A failed Hermes Gateway WebSocket connection could put the session token or WebSocket ticket,
+  percent-encoded, into the error shown for runs and runtime discovery. This affected
+  credentials containing characters that URL queries encode, such as `+`, `/` or `=`. The error
+  now names only the Gateway host and the cause. Upgrading does not rewrite run history or
+  notifications already sent: if one shows `token=` followed by anything but `[REDACTED]`, rotate
+  that Hermes session token.
 
 ## [0.1.14] - 2026-11-26
 
