@@ -22,6 +22,12 @@ internal val AccentSoft = Color(0xFF3B2021)
 internal val Good = Color(0xFF72D9A4)
 internal val Warn = Color(0xFFEFBD62)
 internal val Danger = Color(0xFFF0524D)
+/**
+ * Spare capacity: allowance above the even-spend pace that can still be used
+ * before the reset. Distinct from Good so "healthy" and "spare" never blur,
+ * and used only for that gap.
+ */
+internal val Spare = Color(0xFF62C9D0)
 
 /** Matches the web dashboard's thresholds so both surfaces agree. */
 internal fun toneFor(percent: Int): Color = when {
