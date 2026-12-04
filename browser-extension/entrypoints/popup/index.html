@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Redline sessions</title>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <!-- Redline gauge, simplified from macos/.../AppIcon.svg for 28px. -->
+        <svg class="mark" viewBox="0 0 1024 1024" aria-hidden="true">
+          <rect
+            x="16"
+            y="16"
+            width="992"
+            height="992"
+            rx="230"
+            fill="#1d1f23"
+          />
+          <g transform="translate(512 512) scale(1.24) translate(-512 -508)">
+            <path
+              d="M231 519 A310 310 0 0 1 793 519"
+              fill="none"
+              stroke="#f7f7f8"
+              stroke-width="88"
+              stroke-linecap="round"
+              opacity=".95"
+            />
+            <path
+              d="M719.4 419.6 A310 310 0 0 1 793 519"
+              fill="none"
+              stroke="#ef3f45"
+              stroke-width="88"
+              stroke-linecap="round"
+            />
+            <path d="M477.6 625.9 L656.5 443.6 L546.4 674.1 Z" fill="#f7f7f8" />
+            <circle cx="512" cy="650" r="72" fill="#f7f7f8" />
+            <circle cx="512" cy="650" r="30" fill="#ef3f45" />
+          </g>
+        </svg>
+        <div>
+          <strong>Redline</strong>
+          <span>Session helper</span>
+        </div>
+      </div>
+      <button id="refresh" class="ghost" type="button">Check sessions</button>
+    </header>
+    <main>
+      <section
+        id="onboarding"
+        class="panel onboarding"
+        aria-labelledby="onboarding-title"
+        hidden
+      >
+        <h2 id="onboarding-title">Connect to Redline</h2>
+        <p>
+          Redline watches your AI allowance and API credits, then helps run
+          queued work before unused capacity expires. This extension connects
+          your dashboard sessions to Redline on this computer.
+        </p>
+        <p id="onboarding-detail"></p>
+        <div class="row-actions">
+          <a
+            id="install-redline"
+            class="action-link primary"
+            target="_blank"
+            rel="noopener noreferrer"
+            >Get Redline</a
+          >
+          <a
+            id="setup-helper"
+            class="action-link secondary"
+            target="_blank"
+            rel="noopener noreferrer"
+            >Connect local helper</a
+          >
+        </div>
+        <p class="hint">
+          Already installed Redline? Connect the helper, then check sessions
+          again.
+        </p>
+      </section>
+      <section
+        id="keystore"
+        class="panel keystore"
+        aria-labelledby="keystore-title"
+        hidden
+      >
+        <h2 id="keystore-title">Unlock your Keychain</h2>
+        <p id="keystore-description"></p>
+        <div class="row-actions">
+          <button id="unlock" class="primary" type="button">
+            Unlock &amp; check sessions
+          </button>
+        </div>
+        <p class="hint">
+          macOS may ask you to approve individual saved items. Canceling stops
+          the remaining requests.
+        </p>
+      </section>
+      <div id="error" class="banner error" role="alert" hidden></div>
+      <div id="message" class="banner info" role="status" hidden></div>
+
+      <section
+        id="progress"
+        class="panel waiting"
+        aria-labelledby="progress-title"
+        hidden
+      >
+        <div class="waiting-head">
+          <span class="pulse" aria-hidden="true"></span>
+          <h2 id="progress-title">Watching for sign-in</h2>
+        </div>
+        <p id="progress-text"></p>
+        <div class="row-actions">
+          <button id="retry" class="secondary" type="button">
+            Retry Console capture
+          </button>
+          <button id="cancel" class="ghost" type="button">
+            Cancel capture
+          </button>
+        </div>
+      </section>
+
+      <section id="review" aria-labelledby="review-title" hidden>
+        <div class="section-head">
+          <h2 id="review-title">Ready to save</h2>
+          <button id="dismiss" class="ghost" type="button">
+            Dismiss captured sessions
+          </button>
+        </div>
+        <p id="capture-hint" class="hint" hidden></p>
+        <div id="candidates"></div>
+      </section>
+
+      <section aria-labelledby="accounts-title">
+        <div class="section-head">
+          <h2 id="accounts-title">Credit accounts</h2>
+        </div>
+        <ul id="accounts" class="list" aria-live="polite"></ul>
+        <p id="accounts-empty" class="empty" hidden>
+          No credit accounts loaded yet. Check sessions once the local helper is
+          set up.
+        </p>
+      </section>
+
+      <section aria-labelledby="connect-title">
+        <div class="section-head">
+          <h2 id="connect-title">Connect a dashboard</h2>
+        </div>
+        <div class="connect">
+          <button id="anthropic" class="secondary" type="button">
+            Claude Console ↗
+          </button>
+          <button id="openai" class="secondary" type="button">
+            OpenAI Platform ↗
+          </button>
+        </div>
+      </section>
+    </main>
+    <footer>
+      <p>
+        Sessions go straight to Redline’s local secret store, never extension
+        storage.
+      </p>
+      <details>
+        <summary>First-time setup</summary>
+        <p>
+          <a id="setup-guide" target="_blank" rel="noopener noreferrer"
+            >Open the setup guide</a
+          >
+          to install Redline or connect its local helper. Both must run on the
+          same computer under the same OS account.
+        </p>
+      </details>
+    </footer>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

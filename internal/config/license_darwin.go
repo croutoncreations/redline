@@ -33,17 +33,37 @@ static CFMutableDictionaryRef redline_query(const char *service, const char *acc
 	return query;
 }
 
-static OSStatus redline_license_load(const char *service, const char *account, void **output, CFIndex *length) {
+// Legacy login-Keychain controls are required for existing Redline items.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+static OSStatus redline_license_load(const char *service, const char *account, void **output, CFIndex *length, int allowInteraction) {
 	*output = NULL;
 	*length = 0;
 	CFMutableDictionaryRef query = redline_query(service, account);
 	if (query == NULL) return errSecAllocate;
 	CFDictionarySetValue(query, kSecReturnData, kCFBooleanTrue);
 	CFDictionarySetValue(query, kSecMatchLimit, kSecMatchLimitOne);
+	// These items live in the legacy login Keychain. Set both its interaction
+	// policy and the SecItem query policy; restore the process policy before
+	// returning. All config Keychain operations share the Go mutex below.
+	Boolean previousInteraction = true;
+	if (!allowInteraction) {
+		OSStatus policyStatus = SecKeychainGetUserInteractionAllowed(&previousInteraction);
+		if (policyStatus == errSecSuccess) policyStatus = SecKeychainSetUserInteractionAllowed(false);
+		if (policyStatus != errSecSuccess) { CFRelease(query); return policyStatus; }
+		CFDictionarySetValue(query, kSecUseAuthenticationUI, kSecUseAuthenticationUIFail);
+	}
 	CFTypeRef result = NULL;
 	OSStatus status = SecItemCopyMatching(query, &result);
+	if (!allowInteraction) {
+		OSStatus restoreStatus = SecKeychainSetUserInteractionAllowed(previousInteraction);
+		if (status == errSecSuccess && restoreStatus != errSecSuccess) status = restoreStatus;
+	}
 	CFRelease(query);
-	if (status != errSecSuccess) return status;
+	if (status != errSecSuccess) {
+		if (result != NULL) CFRelease(result);
+		return status;
+	}
 	if (result == NULL || CFGetTypeID(result) != CFDataGetTypeID()) {
 		if (result != NULL) CFRelease(result);
 		return errSecDecode;
@@ -61,6 +81,8 @@ static OSStatus redline_license_load(const char *service, const char *account, v
 	*length = size;
 	return errSecSuccess;
 }
+
+#pragma clang diagnostic pop
 
 static OSStatus redline_license_replace(const char *service, const char *account, const void *bytes, CFIndex length) {
 	CFDataRef data = CFDataCreate(kCFAllocatorDefault, bytes, length);
@@ -156,6 +178,12 @@ func keychainStatusError(operation string, status C.OSStatus) error {
 	if status == C.errSecItemNotFound {
 		return ErrLicenseNotFound
 	}
+	if status == C.errSecUserCanceled {
+		return fmt.Errorf("%s Keychain: %w: %w: %w (OSStatus %d)", operation, ErrLicenseStoreUnavailable, ErrKeychainInteractionRequired, ErrKeychainAccessCanceled, int32(status))
+	}
+	if status == C.errSecInteractionNotAllowed || status == C.errSecInteractionRequired || status == C.errSecAuthFailed {
+		return fmt.Errorf("%s Keychain: %w: %w (OSStatus %d)", operation, ErrLicenseStoreUnavailable, ErrKeychainInteractionRequired, int32(status))
+	}
 	return fmt.Errorf("%s hosted relay license in Keychain: %w (OSStatus %d)", operation, ErrLicenseStoreUnavailable, int32(status))
 }
 
@@ -200,7 +228,11 @@ func (s keychainLicenseStore) Load(ctx context.Context) (string, error) {
 	defer C.free(unsafe.Pointer(account))
 	var output unsafe.Pointer
 	var length C.CFIndex
-	status := C.redline_license_load(service, account, &output, &length)
+	allowInteraction := C.int(1)
+	if !KeychainInteractionAllowed(ctx) {
+		allowInteraction = 0
+	}
+	status := C.redline_license_load(service, account, &output, &length, allowInteraction)
 	if status != C.errSecSuccess {
 		return "", keychainStatusError("read", status)
 	}

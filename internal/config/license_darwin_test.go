@@ -59,6 +59,9 @@ func TestSyntheticKeychainLicenseLifecycle(t *testing.T) {
 	if got, err := store.Load(ctx); err != nil || got != "synthetic-not-a-license" {
 		t.Fatalf("Load = %q, %v", got, err)
 	}
+	if got, err := store.Load(WithoutKeychainInteraction(ctx)); err != nil || got != "synthetic-not-a-license" {
+		t.Fatalf("noninteractive synthetic Load failed: %v", err)
+	}
 	if err := store.Replace(ctx, "replacement-synthetic-value"); err != nil {
 		t.Fatal(err)
 	}
@@ -70,5 +73,24 @@ func TestSyntheticKeychainLicenseLifecycle(t *testing.T) {
 	}
 	if _, err := store.Load(ctx); !errors.Is(err, ErrLicenseNotFound) {
 		t.Fatalf("Load after Clear error = %v", err)
+	}
+}
+
+func TestDarwinKeychainAuthorizationErrorsPreserveLockedAndCanceled(t *testing.T) {
+	for _, err := range []error{
+		keychainStatusError("read", -25308),
+		keychainStatusError("read", -25315),
+		keychainStatusError("read", -25293),
+	} {
+		if !errors.Is(err, ErrKeychainInteractionRequired) || !errors.Is(err, ErrLicenseStoreUnavailable) || errors.Is(err, ErrLicenseNotFound) {
+			t.Fatalf("authorization error mapping: %v", err)
+		}
+	}
+	canceled := keychainStatusError("read", -128)
+	if !errors.Is(canceled, ErrKeychainAccessCanceled) || !errors.Is(canceled, ErrKeychainInteractionRequired) {
+		t.Fatal("cancellation was not classified")
+	}
+	if errors.Is(keychainStatusError("read", -50), ErrKeychainInteractionRequired) {
+		t.Fatal("unrelated Keychain error was classified as locked")
 	}
 }

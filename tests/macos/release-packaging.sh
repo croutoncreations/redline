@@ -68,7 +68,8 @@ test "$(plutil -extract SUEnableAutomaticChecks raw "${app_path}/Contents/Info.p
 test -s "${app_path}/Contents/Resources/AppIcon.icns"
 for executable in \
   "${app_path}/Contents/MacOS/RedlineMenuBar" \
-  "${app_path}/Contents/Resources/bin/redline"; do
+  "${app_path}/Contents/Resources/bin/redline" \
+  "${app_path}/Contents/Resources/bin/redline-browser-host"; do
   slices="$(lipo -archs "${executable}")"
   [[ " ${slices} " == *" arm64 "* ]]
   [[ " ${slices} " == *" x86_64 "* ]]
@@ -78,6 +79,7 @@ for architecture in arm64 x86_64; do
     grep -F '/System/Library/Frameworks/Security.framework/' >/dev/null
 done
 codesign --verify --deep --strict "${app_path}"
+"${repository_root}/tests/macos/browser-helper.sh" "${app_path}"
 signature_details="$(codesign -dvv "${app_path}" 2>&1)"
 [[ "${signature_details}" == *"runtime"* ]]
 

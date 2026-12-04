@@ -1,0 +1,467 @@
+/* Palette: mobile/android Theme.kt and internal/api/dashboard/mobile.css. */
+:root {
+  --bg: #0d0f12;
+  --panel: #15191d;
+  --raised: #1a1f24;
+  --line: #2a3036;
+  --line-strong: #3a424a;
+  --text: #f2f0ed;
+  --muted: #91989e;
+  --accent: #f0524d;
+  --accent-soft: #3b2021;
+  --good: #72d9a4;
+  --warn: #efbd62;
+  --radius: 12px;
+  --gap: 16px;
+  font-family:
+    Inter,
+    ui-sans-serif,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text);
+  background: var(--bg);
+  color-scheme: dark;
+  font-synthesis: none;
+}
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+body {
+  margin: 0;
+  width: 420px;
+  background: var(--bg);
+}
+h2,
+p,
+ul {
+  margin: 0;
+}
+code {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+/* Header */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--line);
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.mark {
+  width: 28px;
+  height: 28px;
+  flex: none;
+}
+.brand div {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+.brand strong {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.brand span {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* Layout: one consistent gap between every block. */
+main {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: var(--gap);
+}
+main > section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 28px;
+}
+h2 {
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* Banners */
+.banner {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  border-left-width: 3px;
+  background: var(--panel);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.banner.info {
+  border-left-color: var(--good);
+}
+.banner.error {
+  border-color: #5a2a2b;
+  border-left-color: var(--accent);
+  background: var(--accent-soft);
+  color: #ffd6d4;
+}
+
+/* Waiting panel */
+.panel {
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.waiting-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.waiting h2 {
+  color: var(--warn);
+}
+.waiting p {
+  color: var(--muted);
+  font-size: 12px;
+}
+.pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--warn);
+  box-shadow: 0 0 0 0 #efbd6266;
+  animation: pulse 1.8s ease-out infinite;
+}
+@keyframes pulse {
+  to {
+    box-shadow: 0 0 0 7px #efbd6200;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pulse {
+    animation: none;
+  }
+}
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.hint {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* Cards: candidates and accounts share structure. */
+#candidates,
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.candidate {
+  background: var(--raised);
+  border-color: var(--line-strong);
+}
+.candidate.match {
+  border-color: #2f5a45;
+}
+.card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.title {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.title strong {
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.meta {
+  font-size: 11px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.org {
+  font-size: 10.5px;
+  color: #b5bcc2;
+  overflow-wrap: anywhere;
+}
+.card p {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* Status pill */
+.status {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 160px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font-size: 11px;
+  font-weight: 550;
+  white-space: nowrap;
+  color: var(--warn);
+}
+.status::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+.status.valid,
+.status.ready {
+  color: var(--good);
+}
+.status.saved {
+  color: var(--muted);
+}
+.status.expired,
+.status.missing,
+.status.unavailable {
+  color: var(--accent);
+}
+.status.new {
+  color: var(--warn);
+}
+
+/* Buttons */
+button {
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--raised);
+  color: var(--text);
+  cursor: pointer;
+}
+button:hover:not([aria-disabled="true"]) {
+  background: #232a31;
+}
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #101315;
+  font-weight: 700;
+}
+button.primary:hover:not([aria-disabled="true"]) {
+  background: #f46560;
+}
+button.ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+  padding: 6px 8px;
+}
+button.ghost:hover:not([aria-disabled="true"]) {
+  background: var(--raised);
+  color: var(--text);
+}
+.topbar button.ghost {
+  border-color: var(--line);
+  color: var(--text);
+}
+button[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: progress;
+}
+button:focus-visible,
+input:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.card > button,
+.card form button {
+  align-self: stretch;
+}
+.account > button {
+  align-self: flex-start;
+}
+.connect {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+/* Form */
+form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 550;
+  color: #c4c9cd;
+}
+label small {
+  font-weight: 400;
+  color: var(--muted);
+}
+input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+input:user-invalid {
+  border-color: var(--accent);
+}
+
+.empty {
+  padding: 14px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* Footer */
+footer {
+  padding: 12px 16px 16px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11px;
+}
+summary {
+  margin-top: 8px;
+  cursor: pointer;
+  color: #c4c9cd;
+  width: fit-content;
+}
+details p {
+  margin-top: 6px;
+}
+
+/* Provider marks use the same card identity layout for accounts and captures. */
+.identity {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+.provider-logo {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  margin-top: 1px;
+  object-fit: contain;
+}
+.provider-logo.openai {
+  filter: invert(1);
+}
+.keystore {
+  border-color: #5b4c2e;
+}
+.keystore h2,
+.status.locked {
+  color: var(--warn);
+}
+.keystore p {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.onboarding {
+  border-color: var(--line-strong);
+}
+.onboarding p {
+  color: var(--muted);
+  font-size: 12px;
+}
+.onboarding h2 {
+  color: var(--text);
+}
+.action-link {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  color: var(--text);
+}
+.action-link.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #101315;
+  font-weight: 700;
+}
+.action-link.secondary {
+  background: var(--raised);
+}
+.action-link:hover {
+  filter: brightness(1.1);
+}
+a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+footer a {
+  color: var(--text);
+}
