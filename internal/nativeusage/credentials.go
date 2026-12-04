@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/croutoncreations/redline/internal/homepath"
 )
 
 var errCredentialsChanged = errors.New("credentials changed concurrently")
@@ -108,7 +110,7 @@ func (d *DefaultCredentials) AccessClaudeProfile(ctx context.Context, dir string
 	}
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		// No directory, no profile: nothing was ever signed in there.
-		return Credential{}, profileSignedOutError{dir: displayDir(dir)}
+		return Credential{}, profileSignedOutError{dir: homepath.Abbreviate(dir)}
 	}
 	open := d.ClaudeProfileStore
 	if open == nil {
@@ -120,22 +122,22 @@ func (d *DefaultCredentials) AccessClaudeProfile(ctx context.Context, dir string
 	}
 	file, err := readClaudeCredentials(ctx, store)
 	if errors.Is(err, ErrSignedOut) {
-		return Credential{}, profileSignedOutError{dir: displayDir(dir)}
+		return Credential{}, profileSignedOutError{dir: homepath.Abbreviate(dir)}
 	}
 	if err != nil {
 		// The store's own error may carry the full credential path (a
 		// file store's PathError), which would reach phones as last_error.
 		var pathErr *os.PathError
 		if errors.As(err, &pathErr) {
-			return Credential{}, fmt.Errorf("read Claude Code profile %s login: %v", displayDir(dir), pathErr.Err)
+			return Credential{}, fmt.Errorf("read Claude Code profile %s login: %v", homepath.Abbreviate(dir), pathErr.Err)
 		}
 		return Credential{}, err
 	}
 	if file.ClaudeAIOAuth.ExpiresAt > 0 && time.UnixMilli(int64(file.ClaudeAIOAuth.ExpiresAt)).Sub(d.now()) <= 5*time.Minute {
 		if file.ClaudeAIOAuth.RefreshToken == "" {
-			return Credential{}, profileSignedOutError{dir: displayDir(dir)}
+			return Credential{}, profileSignedOutError{dir: homepath.Abbreviate(dir)}
 		}
-		return Credential{}, profileNeedsSessionError{dir: displayDir(dir)}
+		return Credential{}, profileNeedsSessionError{dir: homepath.Abbreviate(dir)}
 	}
 	return Credential{AccessToken: file.ClaudeAIOAuth.AccessToken}, nil
 }
@@ -166,7 +168,7 @@ func (d *DefaultCredentials) ProfileLoginState(ctx context.Context, dir string) 
 		if errors.As(err, &pathErr) {
 			err = pathErr.Err
 		}
-		return ProfileLogin{}, fmt.Errorf("inspect Claude Code profile %s: %v", displayDir(dir), err)
+		return ProfileLogin{}, fmt.Errorf("inspect Claude Code profile %s: %v", homepath.Abbreviate(dir), err)
 	}
 	open := d.ClaudeProfileStore
 	if open == nil {
@@ -183,7 +185,7 @@ func (d *DefaultCredentials) ProfileLoginState(ctx context.Context, dir string) 
 	if err != nil {
 		var pathErr *os.PathError
 		if errors.As(err, &pathErr) {
-			return ProfileLogin{}, fmt.Errorf("read Claude Code profile %s login: %v", displayDir(dir), pathErr.Err)
+			return ProfileLogin{}, fmt.Errorf("read Claude Code profile %s login: %v", homepath.Abbreviate(dir), pathErr.Err)
 		}
 		return ProfileLogin{}, err
 	}
@@ -196,23 +198,15 @@ func (d *DefaultCredentials) ProfileLoginState(ctx context.Context, dir string) 
 
 // ProfileNeedsSession is the error AccessClaudeProfile returns for an
 // expired profile token, for sources and tests outside this package.
-func ProfileNeedsSession(dir string) error { return profileNeedsSessionError{dir: displayDir(dir)} }
+func ProfileNeedsSession(dir string) error {
+	return profileNeedsSessionError{dir: homepath.Abbreviate(dir)}
+}
 
 // IsProfileNeedsSession reports whether err is a profile's access token
 // expiring with a refresh token Claude Code can still use.
 func IsProfileNeedsSession(err error) bool {
 	var target profileNeedsSessionError
 	return errors.As(err, &target)
-}
-
-// displayDir shows a path under the home folder as "~/…" in messages.
-func displayDir(dir string) string {
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		if rest, ok := strings.CutPrefix(dir, filepath.Clean(home)+string(filepath.Separator)); ok {
-			return "~/" + rest
-		}
-	}
-	return dir
 }
 
 func NewDefaultCredentials() *DefaultCredentials {

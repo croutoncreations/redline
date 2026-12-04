@@ -196,7 +196,7 @@ func (s *Server) redemptionAccountError(provider config.Provider) error {
 			"bind the account to its Claude Code profile (redline account add-profile) or redeem in Claude Code (/limit-reset)",
 			store.ErrConflict, card, name)
 	}
-	if name == "claude" && config.NormalizeClaudeConfigDir(provider.ClaudeConfigDir) != "" {
+	if provider.ClaudeProfileDir() != "" {
 		return nil
 	}
 	// SkipBankedResetProviders is set when the default login's reset lookup

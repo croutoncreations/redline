@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/croutoncreations/redline/internal/homepath"
 )
 
 // ClaudeProfile is what Redline learns about a Claude Code profile directory
@@ -53,14 +55,14 @@ func InspectClaudeProfile(ctx context.Context, dir string) (ClaudeProfile, error
 	profile := ClaudeProfile{Dir: dir}
 	data, err := os.ReadFile(filepath.Join(dir, ".claude.json"))
 	if errors.Is(err, os.ErrNotExist) {
-		return profile, fmt.Errorf("%s is not a Claude Code profile (no .claude.json)", displayDir(dir))
+		return profile, fmt.Errorf("%s is not a Claude Code profile (no .claude.json)", homepath.Abbreviate(dir))
 	}
 	if err != nil {
 		return profile, fmt.Errorf("read Claude Code profile metadata: %w", err)
 	}
 	var metadata profileMetadata
 	if err := json.Unmarshal(data, &metadata); err != nil {
-		return profile, fmt.Errorf("Claude Code profile metadata in %s is not valid JSON", displayDir(dir))
+		return profile, fmt.Errorf("Claude Code profile metadata in %s is not valid JSON", homepath.Abbreviate(dir))
 	}
 	if account := metadata.OAuthAccount; account != nil {
 		if uuid := strings.TrimSpace(account.AccountUUID); uuid != "" {

@@ -2,6 +2,7 @@ package harness_test
 
 import (
 	"context"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -67,6 +68,24 @@ func TestSignedOutProfileRunNamesThatProfilesSignIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !harness.IsAuthenticationFailure(result.Failure) || !strings.Contains(result.Failure, "CLAUDE_CONFIG_DIR=/Users/someone/.claude-cc-alpha claude auth login") {
+		t.Fatalf("failure = %q", result.Failure)
+	}
+}
+
+func TestSignedOutProfileUnderHomeIsShownWithATilde(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	result, err := harness.Adapter{Runner: claudeSignedOutRunner{}}.Run(context.Background(), harness.Request{
+		RunID: "run-signed-out-home", OutputDirectory: t.TempDir(),
+		Task:      domain.Task{ID: "task", Prompt: "p"},
+		Profile:   domain.ExecutionProfile{HarnessType: "claude-code", ClaudeConfigDir: filepath.Join(home, ".claude-cc-alpha")},
+		Workspace: domain.Workspace{Directory: "/tmp/work"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(result.Failure, "CLAUDE_CONFIG_DIR=~/.claude-cc-alpha claude auth login") || strings.Contains(result.Failure, home) {
 		t.Fatalf("failure = %q", result.Failure)
 	}
 }

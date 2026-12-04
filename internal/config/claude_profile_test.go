@@ -150,3 +150,22 @@ func TestOpenUsageCardsAndProfilesAreNeverMixed(t *testing.T) {
 		}
 	}
 }
+
+func TestClaudeProfileDirIsOnlyAClaudeAccountsOwnDirectory(t *testing.T) {
+	home, _ := os.UserHomeDir()
+	alpha := filepath.Join(home, ".claude-cc-alpha")
+	for _, test := range []struct {
+		provider config.Provider
+		want     string
+	}{
+		{config.Provider{Provider: "claude", ClaudeConfigDir: "~/.claude-cc-alpha/"}, alpha},
+		{config.Provider{Provider: " Claude ", ClaudeConfigDir: alpha}, alpha},
+		{config.Provider{Provider: "claude"}, ""},
+		{config.Provider{Provider: "claude", ClaudeConfigDir: "  "}, ""},
+		{config.Provider{Provider: "codex", ClaudeConfigDir: alpha}, ""},
+	} {
+		if got := test.provider.ClaudeProfileDir(); got != test.want {
+			t.Errorf("%+v: ClaudeProfileDir() = %q, want %q", test.provider, got, test.want)
+		}
+	}
+}
