@@ -81,11 +81,11 @@ func cmdRun(args []string, stderr io.Writer) int {
 	}
 	plan, err := readPlan(*planPath)
 	if err != nil {
-		fmt.Fprintf(stderr, "read plan: %v\n", err)
+		fmt.Fprintf(stderr, "read repro plan %q: %v; regenerate it with the plan subcommand\n", *planPath, err)
 		return 1
 	}
 	if err := runRepro(*repo, plan, *out, stderr); err != nil {
-		fmt.Fprintf(stderr, "run: %v\n", err)
+		fmt.Fprintf(stderr, "run repro from repository %q using plan %q and result directory %q: %v\n", *repo, *planPath, *out, err)
 		return 1
 	}
 	return 0
