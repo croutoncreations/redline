@@ -1246,17 +1246,33 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {
-	configured, ok := s.config.Providers[r.PathValue("provider")]
+	providerID := r.PathValue("provider")
+	configured, ok := s.config.Providers[providerID]
 	if !ok {
 		writeJSON(w, http.StatusNotFound, problem{Error: "provider is not configured"})
 		return
 	}
-	snapshot, _, err := s.store.LatestSnapshotFromSource(r.Context(), r.PathValue("provider"), configured.Provider, s.usageSources.Status(r.PathValue("provider")).Active)
+	source := s.usageSources.Status(providerID)
+	snapshot, _, err := s.store.LatestSnapshotFromSource(r.Context(), providerID, configured.Provider, source.Active)
+	if errors.Is(err, store.ErrNotFound) {
+		writeJSON(w, http.StatusNotFound, problem{Error: noSnapshotMessage(providerID, source.LastError)})
+		return
+	}
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, snapshot)
+}
+
+// noSnapshotMessage explains a configured account that has nothing to report
+// yet, including why when collecting it has already failed.
+func noSnapshotMessage(providerID, lastError string) string {
+	message := fmt.Sprintf("no usage snapshot yet for provider account %q", providerID)
+	if lastError == "" {
+		return message + fmt.Sprintf("; run `redline usage refresh --provider %s` to collect one", providerID)
+	}
+	return message + ": " + openusage.RedactEmails(lastError) + "; run `redline account list` for how to connect it"
 }
 
 func (s *Server) providerCalibration(w http.ResponseWriter, r *http.Request) {

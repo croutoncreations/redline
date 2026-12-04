@@ -2056,6 +2056,69 @@ func TestServiceProviderStatusAndDecision(t *testing.T) {
 	}
 }
 
+// A configured account that has never been read must say so, and why. The bare
+// store error ("record not found for provider account") reads like a missing
+// config entry to someone running Redline before signing in to a provider.
+func TestServiceProviderStatusWithoutSnapshotExplainsWhy(t *testing.T) {
+	t.Parallel()
+	server, _ := newAPIServerConfigured(t, "not json", func(cfg *config.Config) {
+		// Pinned so a failed fetch never falls back to this machine's logins.
+		provider := cfg.Providers["codex-main"]
+		provider.UsageSource = "openusage"
+		cfg.Providers["codex-main"] = provider
+	})
+	statusError := func() string {
+		t.Helper()
+		resp, err := http.Get(server.URL + "/v1/providers/codex-main/status")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("status code = %d, want 404", resp.StatusCode)
+		}
+		var body struct {
+			Error string `json:"error"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		return body.Error
+	}
+
+	want := `no usage snapshot yet for provider account "codex-main"; run ` +
+		"`redline usage refresh --provider codex-main` to collect one"
+	if got := statusError(); got != want {
+		t.Fatalf("before any fetch: error = %q, want %q", got, want)
+	}
+
+	resp, err := http.Post(server.URL+"/v1/providers/codex-main/refresh", "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var refresh struct {
+		Error string `json:"error"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&refresh); err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode < 400 || refresh.Error == "" {
+		t.Fatalf("refresh: status=%d error=%q, want a collection failure", resp.StatusCode, refresh.Error)
+	}
+
+	got := statusError()
+	for _, part := range []string{
+		`no usage snapshot yet for provider account "codex-main": `,
+		"decode OpenUsage response",
+		"run `redline account list` for how to connect it",
+	} {
+		if !strings.Contains(got, part) {
+			t.Errorf("after a failed fetch: error %q does not say %q", got, part)
+		}
+	}
+}
+
 func TestServiceHealth(t *testing.T) {
 	t.Parallel()
 	server, _ := newAPIServer(t, claudePayload)

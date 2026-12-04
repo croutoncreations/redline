@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/croutoncreations/redline/internal/keychaintest"
 )
 
 func TestDarwinLicenseStoreUsesSecurityFrameworkBoundary(t *testing.T) {
@@ -37,6 +39,7 @@ func TestDarwinKeychainStatusMappingDistinguishesMissingAndUnavailable(t *testin
 }
 
 func TestSyntheticKeychainLicenseLifecycle(t *testing.T) {
+	keychaintest.Require(t)
 	service := fmt.Sprintf("ai.redline.test.%d.%d", os.Getpid(), time.Now().UnixNano())
 	account := "isolated-synthetic-item"
 	store := newKeychainLicenseStore(service, account)
