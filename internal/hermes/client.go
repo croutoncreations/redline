@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -1015,8 +1016,7 @@ func dialGateway(
 	parsed.RawQuery = query.Encode()
 	socket, _, err := websocket.Dial(ctx, parsed.String(), nil)
 	if err != nil {
-		message := strings.ReplaceAll(err.Error(), queryValue, "[REDACTED]")
-		return nil, fmt.Errorf("open Hermes WebSocket: %s", message)
+		return nil, fmt.Errorf("open Hermes WebSocket at %s: %s", parsed.Host, redactDialError(err, queryValue))
 	}
 	socket.SetReadLimit(4 << 20)
 	readCtx, cancel := context.WithCancel(context.Background())
@@ -1026,6 +1026,22 @@ func dialGateway(
 	}
 	go gateway.readLoop()
 	return gateway, nil
+}
+
+// redactDialError describes a failed WebSocket dial without the request URL,
+// whose query carries the session token or ticket. net/http quotes that URL
+// percent-encoded, so replacing the raw credential alone would miss it. The
+// result is flattened to text so no caller can unwrap back to the URL.
+func redactDialError(err error, credential string) string {
+	var requestErr *url.Error
+	if errors.As(err, &requestErr) {
+		err = requestErr.Err
+	}
+	// The underlying cause can still echo what the Gateway sent back.
+	return strings.NewReplacer(
+		credential, "[REDACTED]",
+		url.QueryEscape(credential), "[REDACTED]",
+	).Replace(err.Error())
 }
 
 func (g *gatewayClient) call(ctx context.Context, method string, params any, result any) error {
