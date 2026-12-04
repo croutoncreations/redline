@@ -547,7 +547,7 @@ func runNotifications(client apiclient.Client, args []string, stdout, stderr io.
 		return runNotificationTest(client, args[1:], stdout, stderr)
 	}
 	if len(args) != 1 || args[0] != "list" {
-		fmt.Fprintln(stderr, "usage: redline notification <list|test [--event TYPE|all] [--provider ID] [--json]>")
+		fmt.Fprintln(stderr, "usage: redline notification <list|test [--event TYPE|all] [--provider ID] [--push] [--json]>")
 		return 1
 	}
 	var deliveries []domain.NotificationDelivery

@@ -59,7 +59,7 @@ usage_monitor:
 # Try: redline notification test --event all (requires enabled: true).
 notifications:
   enabled: false
-  command: ./scripts/redline-notify
+  command: "" # or your own hook, e.g. /absolute/path/to/your-notify-hook
   timeout: 30s
   events: [run.started, run.completed, run.failed, scheduler.error, reset.expiring, reset.redeemed, reset.redeem_failed, firesale.started, firesale.ended, account.needs_login, account.session_key_needed]
 
