@@ -125,7 +125,7 @@ func (r *Redeemer) credential(ctx context.Context, name string, provider config.
 	if r.credentials == nil {
 		return Credential{}, fmt.Errorf("native credentials are unavailable")
 	}
-	if profile := profileDir(name, provider); profile != "" {
+	if profile := provider.ClaudeProfileDir(); profile != "" {
 		reader, ok := r.credentials.(ProfileCredentials)
 		if !ok {
 			return Credential{}, fmt.Errorf("claude profile credentials are unavailable")

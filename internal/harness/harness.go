@@ -17,6 +17,7 @@ import (
 	"github.com/croutoncreations/redline/internal/artifacts"
 	"github.com/croutoncreations/redline/internal/domain"
 	"github.com/croutoncreations/redline/internal/hermes"
+	"github.com/croutoncreations/redline/internal/homepath"
 	redprocess "github.com/croutoncreations/redline/internal/process"
 )
 
@@ -126,7 +127,7 @@ func (a Adapter) Run(ctx context.Context, request Request) (Result, error) {
 			result.Failure = "Claude Code is signed out. The Claude API key saved for this account was rejected; run " +
 				"`pbpaste | redline account set-api-key " + shellWord(request.Profile.ProviderAccountID) + "` with a key from the linked Console org, then retry this job."
 		} else if dir := request.Profile.ClaudeConfigDir; dir != "" && strings.HasPrefix(result.Failure, "Claude Code is signed out.") {
-			result.Failure = "Claude Code is signed out. Run `CLAUDE_CONFIG_DIR=" + displayHome(dir) + " claude auth login`, then retry this job."
+			result.Failure = "Claude Code is signed out. Run `CLAUDE_CONFIG_DIR=" + homepath.Abbreviate(dir) + " claude auth login`, then retry this job."
 		}
 	}
 	return result, nil
@@ -287,16 +288,6 @@ func (a Adapter) runHermes(
 		"actual_model": runResult.Model, "actual_provider": runResult.Provider,
 	}
 	return result, nil
-}
-
-// displayHome shows a path under the home folder as "~/…".
-func displayHome(dir string) string {
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		if rest, ok := strings.CutPrefix(dir, filepath.Clean(home)+string(filepath.Separator)); ok {
-			return "~/" + rest
-		}
-	}
-	return dir
 }
 
 // openAIRoutingVariables would sign a run in as another OpenAI organization
