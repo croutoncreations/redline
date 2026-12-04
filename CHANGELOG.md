@@ -113,6 +113,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Check for Updates no longer opens Sparkle's update prompt behind the Redline dashboard
   window, where it looked as though nothing happened. The app comes forward and the update
   window is raised above the dashboard.
+- A notification arriving while a wake to a phone was still being sent could start a second,
+  overlapping wake to the same phone. Redline now sends one wake per phone at a time and merges
+  whatever arrives meanwhile into a single follow-up.
+- Links picked up from a run's summary as delivery artifacts keep a closing bracket that belongs
+  to the URL, such as `https://en.wikipedia.org/wiki/Function_(mathematics)`. It was trimmed as
+  punctuation, which broke the link.
+- On the desktop job form, assistive technology now names the **Priority** help along with its
+  explanation, and calls the number field just "Priority".
+- `GET /v1/notifications` refuses a negative `after_id` with HTTP 400 instead of accepting it
+  and replaying deliveries from the beginning.
 
 ## [0.1.13] - 2026-11-11
 
