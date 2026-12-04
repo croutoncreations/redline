@@ -20,14 +20,18 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.croutoncreations.red
 launchctl kickstart -k gui/$(id -u)/com.croutoncreations.redline
 ```
 
-Inspect the service and API:
+Inspect the service and API. Every API request needs the `api-token` that the service creates
+beside its configuration, so point the CLI at the same file the plist names:
 
 ```bash
 launchctl print gui/$(id -u)/com.croutoncreations.redline
-curl -fsS http://127.0.0.1:7436/v1/health
-redline scheduler status
-redline health
+redline --config /absolute/path/redline.yaml health
+redline --config /absolute/path/redline.yaml scheduler status
 ```
+
+Without `--config`, the CLI finds the token only if `redline.yaml` is in the current directory or
+the standard location; pass it to the other `redline` commands on this page too. For direct HTTP
+calls, see [API authentication](api.md#authentication).
 
 To reload a changed plist, first use `launchctl bootout gui/$(id -u)/com.croutoncreations.redline`,
 then bootstrap it again. A normal process exit is restarted because the agent uses `KeepAlive`;

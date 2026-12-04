@@ -54,6 +54,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   now names only the Gateway host and the cause. Upgrading does not rewrite run history or
   notifications already sent: if one shows `token=` followed by anything but `[REDACTED]`, rotate
   that Hermes session token.
+- `redline status` for a configured account that has no usage snapshot yet now says so, with the
+  collection failure when there is one and what to run next, instead of
+  `record not found for provider account`.
+- The README's headless quickstart downloaded `config.example.yaml` from `main`, which the 0.1.13
+  release refuses to start with. It now downloads the copy matching the latest release. It also
+  says how to register the MCP server when the config is not in the standard location, and the
+  launchd guide's health check no longer calls the API without a token.
 
 ## [0.1.14] - 2026-11-26
 
