@@ -13,6 +13,7 @@ public enum DashboardMenu {
         case pairDevice
         case checkForUpdates
         case showAppSetup
+        case showBrowserExtensionSettings
         case openInBrowser
         case openMoreTools
         case openBuilderUpdates
@@ -48,6 +49,7 @@ public enum DashboardMenu {
         .command(title: "Open in Browser", action: .openInBrowser),
         .command(title: "Check for Updates…", action: .checkForUpdates),
         .command(title: "App Setup…", action: .showAppSetup),
+        .command(title: "Browser Extension…", action: .showBrowserExtensionSettings),
         .separator,
         .command(title: "More tools from Crouton Creations…", action: .openMoreTools),
         .command(title: "Get builder updates…", action: .openBuilderUpdates),

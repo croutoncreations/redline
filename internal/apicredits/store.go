@@ -112,6 +112,12 @@ func (s keychainSecretStore) Load(ctx context.Context, account, kind string) (st
 	if errors.Is(err, config.ErrLicenseNotFound) {
 		return "", ErrSecretNotFound
 	}
+	if errors.Is(err, config.ErrKeychainAccessCanceled) {
+		return "", errors.Join(errors.New(keychainUnavailable), config.ErrKeychainInteractionRequired, config.ErrKeychainAccessCanceled)
+	}
+	if errors.Is(err, config.ErrKeychainInteractionRequired) {
+		return "", errors.Join(errors.New(keychainUnavailable), config.ErrKeychainInteractionRequired)
+	}
 	if err != nil {
 		return "", errors.New(keychainUnavailable)
 	}

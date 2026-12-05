@@ -26,4 +26,5 @@ while IFS= read -r executable; do
 done < <(find "${app_path}" -type f -perm -111 -print0 | xargs -0 file | sed -n 's/: Mach-O.*$//p')
 
 codesign --verify --deep --strict "${app_path}"
+"${repository_root}/tests/macos/browser-helper.sh" "${app_path}"
 printf 'ARM64 macOS build contains no Intel executable slices.\n'

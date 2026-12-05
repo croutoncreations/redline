@@ -60,3 +60,35 @@ type notFoundItem struct{}
 func (notFoundItem) Load(context.Context) (string, error)  { return "", config.ErrLicenseNotFound }
 func (notFoundItem) Replace(context.Context, string) error { return nil }
 func (notFoundItem) Clear(context.Context) error           { return nil }
+
+type authorizationItem struct {
+	ctx      context.Context
+	canceled bool
+}
+
+func (i *authorizationItem) Load(ctx context.Context) (string, error) {
+	i.ctx = ctx
+	if i.canceled {
+		return "", errors.Join(config.ErrLicenseStoreUnavailable, config.ErrKeychainInteractionRequired, config.ErrKeychainAccessCanceled)
+	}
+	return "", errors.Join(config.ErrLicenseStoreUnavailable, config.ErrKeychainInteractionRequired)
+}
+func (*authorizationItem) Replace(context.Context, string) error { return nil }
+func (*authorizationItem) Clear(context.Context) error           { return nil }
+
+func TestKeychainStorePreservesQuietReadAndAuthorizationClassification(t *testing.T) {
+	item := &authorizationItem{}
+	store := keychainSecretStore{service: "svc", open: func(string, string) (config.LicenseStore, bool) { return item, true }}
+	_, err := store.Load(config.WithoutKeychainInteraction(context.Background()), "acct", SecretSessionKey)
+	if !errors.Is(err, config.ErrKeychainInteractionRequired) || errors.Is(err, ErrSecretNotFound) {
+		t.Fatalf("locked error: %v", err)
+	}
+	if config.KeychainInteractionAllowed(item.ctx) {
+		t.Fatal("secret store lost noninteractive read policy")
+	}
+	item.canceled = true
+	_, err = store.Load(context.Background(), "acct", SecretSessionKey)
+	if !errors.Is(err, config.ErrKeychainAccessCanceled) || !errors.Is(err, config.ErrKeychainInteractionRequired) {
+		t.Fatal("canceled error was masked")
+	}
+}

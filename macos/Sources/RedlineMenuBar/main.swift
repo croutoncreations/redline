@@ -5,6 +5,9 @@ import RedlineKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBarController: MenuBarController?
     private var installationCoordinator: AppInstallationCoordinator?
+    private var browserIntegration: BrowserIntegrationWindowController?
+    private var pendingBrowserSettingsLink: BrowserSettingsLink?
+    private var firstRunSetupDeferred = false
     private var installationFailure: String?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -19,6 +22,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         installationCoordinator = installation
         let configURL = installation?.configURL ?? standardConfigURL
+        if let helper = Bundle.main.resourceURL?.appending(path: "bin/redline-browser-host") {
+            let model = BrowserIntegrationModel(registration: BrowserHostRegistration(
+                home: FileManager.default.homeDirectoryForCurrentUser, helper: helper, config: configURL,
+                secretsDirectory: ProcessInfo.processInfo.environment["REDLINE_SECRETS_DIR"]
+            ))
+            model.restore()
+            let browserIntegration = BrowserIntegrationWindowController(model: model)
+            browserIntegration.onClose = { [weak self] in
+                Task { @MainActor in
+                    guard let self, self.firstRunSetupDeferred else { return }
+                    self.firstRunSetupDeferred = false
+                    self.presentFirstRunSetup()
+                }
+            }
+            self.browserIntegration = browserIntegration
+            if model.failed { browserIntegration.show() }
+            if let link = pendingBrowserSettingsLink {
+                browserIntegration.show(link: link)
+                pendingBrowserSettingsLink = nil
+            }
+        }
         let apiToken: String
         do {
             apiToken = try APICredentialStore.loadOrCreateToken(for: configURL)
@@ -43,7 +67,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             showAppSetup: { [weak self, weak installation] in
                 if let installation { installation.presentSetup() }
                 else { self?.presentInstallationFailure() }
-            }
+            },
+            showBrowserExtensionSettings: { [weak self] in self?.browserIntegration?.show() }
         )
         installation?.onMigrationCompleted = { [weak controller] in
             await controller?.reconnectAfterServiceMigration()
@@ -52,12 +77,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.start()
         Task {
             try? await Task.sleep(for: .milliseconds(900))
-            if let installation {
-                if installation.presentFirstRunIfNeeded() {
-                    controller.showDashboard()
-                }
+            if installation == nil { presentInstallationFailure(); return }
+            if self.browserIntegration?.isVisible == true {
+                self.firstRunSetupDeferred = true
+                return
             }
-            else { presentInstallationFailure() }
+            presentFirstRunSetup()
         }
         if ProcessInfo.processInfo.arguments.contains("--show-dashboard") {
             Task {
@@ -79,6 +104,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let link = urls.compactMap({ BrowserSettingsLink(url: $0) }).last else { return }
+        if let browserIntegration { browserIntegration.show(link: link) }
+        else { pendingBrowserSettingsLink = link }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         menuBarController?.stop()
     }
@@ -91,6 +122,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             menuBarController?.showDashboard()
         }
         return true
+    }
+
+    private func presentFirstRunSetup() {
+        if let installationCoordinator {
+            if installationCoordinator.presentFirstRunIfNeeded() { menuBarController?.showDashboard() }
+        } else { presentInstallationFailure() }
     }
 
     private var standardConfigURL: URL {

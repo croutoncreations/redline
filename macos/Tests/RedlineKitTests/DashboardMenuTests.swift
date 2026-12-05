@@ -39,6 +39,8 @@ struct DashboardMenuTests {
         let titles = DashboardMenu.items.compactMap(\.title)
         #expect(titles.contains("Pair a Device…"))
         #expect(titles.contains("App Setup…"))
+        #expect(titles.contains("Browser Extension…"))
+        #expect(DashboardMenu.items.contains(.command(title: "Browser Extension…", action: .showBrowserExtensionSettings)))
         #expect(titles.contains("Check for Updates…"))
     }
 

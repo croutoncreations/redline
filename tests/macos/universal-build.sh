@@ -13,7 +13,8 @@ REDLINE_SIGN_IDENTITY="-" \
 app_path="${test_root}/Redline.app"
 for executable in \
   "${app_path}/Contents/MacOS/RedlineMenuBar" \
-  "${app_path}/Contents/Resources/bin/redline"; do
+  "${app_path}/Contents/Resources/bin/redline" \
+  "${app_path}/Contents/Resources/bin/redline-browser-host"; do
   slices="$(lipo -archs "${executable}")"
   [[ " ${slices} " == *" arm64 "* ]]
   [[ " ${slices} " == *" x86_64 "* ]]
@@ -26,6 +27,7 @@ while IFS= read -r executable; do
 done < <(find "${app_path}" -type f -print0 | xargs -0 file | sed -n 's/: Mach-O.*$//p')
 
 codesign --verify --deep --strict "${app_path}"
+"${repository_root}/tests/macos/browser-helper.sh" "${app_path}"
 service="${app_path}/Contents/Resources/bin/redline"
 for architecture in arm64 x86_64; do
   output="$(/usr/bin/arch -"${architecture}" "${service}" unsupported-command 2>&1 || true)"

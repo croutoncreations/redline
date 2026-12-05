@@ -5,6 +5,7 @@ import RedlineKit
 final class MenuBarController: NSObject {
     private let client: RedlineAPIClient
     private let supervisor: ServiceSupervisor
+    private let showBrowserExtensionSettings: @MainActor () -> Void
     private let showAppSetup: @MainActor () -> Void
     private let installationIssue: @MainActor () -> InstallationIssue?
     private let statusItem: NSStatusItem
@@ -18,7 +19,8 @@ final class MenuBarController: NSObject {
         actions: DashboardMenuActions(
             pairDevice: { [weak self] in self?.pairDeviceWindow.show() },
             checkForUpdates: { [weak self] in self?.updates.checkForUpdates() },
-            showAppSetup: { [weak self] in self?.showAppSetup() }
+            showAppSetup: { [weak self] in self?.showAppSetup() },
+            showBrowserExtensionSettings: { [weak self] in self?.showBrowserExtensionSettings() }
         )
     )
     private lazy var runLogWindow = RunLogWindowController(client: client)
@@ -39,6 +41,7 @@ final class MenuBarController: NSObject {
             enableNotifications: { [weak self] in self?.notifications.enable() },
             showAgentPermissionHelp: { [weak self] in self?.showAgentPermissionHelp() },
             showAppSetup: showAppSetup,
+            showBrowserExtensionSettings: showBrowserExtensionSettings,
             pairDevice: { [weak self] in self?.pairDeviceWindow.show() },
             manageSubscription: { [weak self] in self?.manageSubscription() },
             quit: { NSApplication.shared.terminate(nil) }
@@ -51,13 +54,15 @@ final class MenuBarController: NSObject {
         apiToken: String,
         supervisor: ServiceSupervisor,
         installationIssue: @escaping @MainActor () -> InstallationIssue? = { nil },
-        showAppSetup: @escaping @MainActor () -> Void = {}
+        showAppSetup: @escaping @MainActor () -> Void = {},
+        showBrowserExtensionSettings: @escaping @MainActor () -> Void = {}
     ) {
         client = RedlineAPIClient(baseURL: apiURL, token: apiToken)
         dashboardURL = APICredentialStore.authenticatedDashboardURL(baseURL: apiURL, token: apiToken)
         self.supervisor = supervisor
         self.installationIssue = installationIssue
         self.showAppSetup = showAppSetup
+        self.showBrowserExtensionSettings = showBrowserExtensionSettings
         popoverModel = PopoverViewModel(client: client)
         updates = NativeUpdateController()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)

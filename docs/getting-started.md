@@ -127,3 +127,14 @@ The HTTP API listens only on `127.0.0.1` and requires a local credential. Redlin
 to the network.
 
 Next: [Troubleshooting](troubleshooting.md) · [MCP and agent access](mcp.md)
+
+### Browser extension for API credit sessions
+
+The macOS app bundles the browser session helper. In the extension’s **First-time
+setup**, choose **Open Redline settings**, enable browser integration, and click
+**Connect**. The link fills in this browser’s extension ID. You can also open
+**Browser Extension…** from the Redline menu. Integration starts off and only
+approved extension IDs can connect; turn it off or remove an approval on that page
+to revoke access. No terminal commands are needed to connect the macOS helper.
+See the [extension guide](../browser-extension/README.md) for installing the
+extension itself and advanced Linux/source setup.

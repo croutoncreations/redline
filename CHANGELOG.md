@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- A Chrome and Firefox browser extension connects OpenAI and Claude API credit dashboard
+  sessions to Redline without manually copying credentials. It verifies organizations before
+  saving, follows account switches, prompts before adding unknown organizations, and uses
+  Redline’s existing local secret store through a native helper. The popup introduces Redline
+  and includes installation/setup guidance when the local connection is unavailable. Keychain
+  reads on opening the popup are quiet; an explicit unlock action handles protected items.
+
 - Codex account cards note an announced reset that is still pending: "Announced reset by 4:00 PM
   (in 3 hrs)" on the web dashboard, the `/m` mobile dashboard, the Android app and the macOS menu
   bar, with the announcer, a link to the post, "not confirmed for this account", and "firesale

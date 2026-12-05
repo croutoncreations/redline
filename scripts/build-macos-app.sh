@@ -69,16 +69,18 @@ version_package="github.com/croutoncreations/redline/internal/version"
 git_commit="$(git -C "${repository_root}" rev-parse --short HEAD 2>/dev/null || printf unknown)"
 build_date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 go_ldflags="-s -w -X ${version_package}.Version=${version} -X ${version_package}.Commit=${git_commit} -X ${version_package}.Date=${build_date}"
-if [[ "${build_arch}" == "universal" ]]; then
-  CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 CC="clang -arch arm64" go build -trimpath -ldflags "${go_ldflags}" -o "${temporary_root}/redline-arm64" "${repository_root}/cmd/redline"
-  CGO_ENABLED=1 GOOS=darwin GOARCH=amd64 CC="clang -arch x86_64" go build -trimpath -ldflags "${go_ldflags}" -o "${temporary_root}/redline-x86_64" "${repository_root}/cmd/redline"
-  lipo -create \
-    "${temporary_root}/redline-arm64" \
-    "${temporary_root}/redline-x86_64" \
-    -output "${temporary_root}/redline"
-else
-  CGO_ENABLED=1 GOOS=darwin GOARCH="${go_arch}" CC="clang -arch ${build_arch}" go build -trimpath -ldflags "${go_ldflags}" -o "${temporary_root}/redline" "${repository_root}/cmd/redline"
-fi
+build_go_component() {
+  local name="$1" package="$2" flags="$3"
+  if [[ "${build_arch}" == "universal" ]]; then
+    CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 CC="clang -arch arm64" go build -trimpath -ldflags "${flags}" -o "${temporary_root}/${name}-arm64" "${repository_root}/${package}"
+    CGO_ENABLED=1 GOOS=darwin GOARCH=amd64 CC="clang -arch x86_64" go build -trimpath -ldflags "${flags}" -o "${temporary_root}/${name}-x86_64" "${repository_root}/${package}"
+    lipo -create "${temporary_root}/${name}-arm64" "${temporary_root}/${name}-x86_64" -output "${temporary_root}/${name}"
+  else
+    CGO_ENABLED=1 GOOS=darwin GOARCH="${go_arch}" CC="clang -arch ${build_arch}" go build -trimpath -ldflags "${flags}" -o "${temporary_root}/${name}" "${repository_root}/${package}"
+  fi
+}
+build_go_component redline cmd/redline "${go_ldflags}"
+build_go_component redline-browser-host browser-extension/native "-s -w"
 
 if [[ -e "${app_path}" ]]; then
   rm -rf "${app_path}"
@@ -91,6 +93,7 @@ fi
 mkdir -p "${app_path}/Contents/MacOS" "${app_path}/Contents/Resources/bin" "${app_path}/Contents/Frameworks"
 cp "${swift_bin_path}/RedlineMenuBar" "${app_path}/Contents/MacOS/RedlineMenuBar"
 cp "${temporary_root}/redline" "${app_path}/Contents/Resources/bin/redline"
+cp "${temporary_root}/redline-browser-host" "${app_path}/Contents/Resources/bin/redline-browser-host"
 ditto "${sparkle_framework}" "${app_path}/Contents/Frameworks/Sparkle.framework"
 if [[ "${build_arch}" != "universal" ]]; then
   while IFS= read -r -d '' candidate; do
@@ -125,11 +128,15 @@ if ! architecture_matches "${swift_arch}" || ! architecture_matches "${service_a
   printf 'Architecture mismatch: app=%s service=%s expected=%s\n' "${swift_arch}" "${service_arch}" "${build_arch}" >&2
   exit 1
 fi
-for required_arch in ${service_arch}; do
-  if ! otool -arch "${required_arch}" -L "${app_path}/Contents/Resources/bin/redline" | grep -F '/System/Library/Frameworks/Security.framework/' >/dev/null; then
-    printf 'Embedded service slice %s is missing Security.framework linkage.\n' "${required_arch}" >&2
-    exit 1
-  fi
+for component in redline redline-browser-host; do
+  component_path="${app_path}/Contents/Resources/bin/${component}"
+  component_arch="$(lipo -archs "${component_path}")"
+  for required_arch in ${component_arch}; do
+    if ! otool -arch "${required_arch}" -L "${component_path}" | grep -F '/System/Library/Frameworks/Security.framework/' >/dev/null; then
+      printf 'Embedded %s slice %s is missing Security.framework linkage.\n' "${component}" "${required_arch}" >&2
+      exit 1
+    fi
+  done
 done
 while IFS= read -r -d '' candidate; do
   if file "${candidate}" | grep -q 'Mach-O'; then
@@ -155,6 +162,7 @@ plutil -insert CFBundlePackageType -string APPL "${info_plist}"
 plutil -insert CFBundleShortVersionString -string "${version}" "${info_plist}"
 plutil -insert CFBundleVersion -string "${build_number}" "${info_plist}"
 plutil -insert LSMinimumSystemVersion -string 13.0 "${info_plist}"
+plutil -insert CFBundleURLTypes -json '[{"CFBundleURLName":"ai.redline.mac.settings","CFBundleTypeRole":"Editor","CFBundleURLSchemes":["redline"]}]' "${info_plist}"
 plutil -insert LSUIElement -bool true "${info_plist}"
 plutil -insert NSAppTransportSecurity -xml '<dict><key>NSAllowsLocalNetworking</key><true/></dict>' "${info_plist}"
 plutil -insert NSHumanReadableCopyright -string "Copyright © 2026 Redline" "${info_plist}"
@@ -178,6 +186,7 @@ fi
 # same identity as Redline. Then seal the embedded service and outer app.
 codesign "${sign_options[@]}" --deep --preserve-metadata=entitlements "${app_path}/Contents/Frameworks/Sparkle.framework"
 codesign "${sign_options[@]}" "${app_path}/Contents/Resources/bin/redline"
+codesign "${sign_options[@]}" "${app_path}/Contents/Resources/bin/redline-browser-host"
 if [[ "${sign_identity}" == "-" ]]; then
   local_entitlements="${temporary_root}/Redline.local.entitlements"
   plutil -create xml1 "${local_entitlements}"

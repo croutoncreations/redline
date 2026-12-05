@@ -10,6 +10,7 @@ struct StatusPopoverActions {
     let enableNotifications: @MainActor () -> Void
     let showAgentPermissionHelp: @MainActor () -> Void
     let showAppSetup: @MainActor () -> Void
+    let showBrowserExtensionSettings: @MainActor () -> Void
     let pairDevice: @MainActor () -> Void
     let manageSubscription: @MainActor () -> Void
     let quit: @MainActor () -> Void
@@ -537,6 +538,7 @@ struct StatusPopoverView: View {
                 Button("Check for Updates…", action: actions.checkForUpdates)
                 Button("Agent Permissions…", action: actions.showAgentPermissionHelp)
                 Button("App Setup…", action: actions.showAppSetup)
+                Button("Browser Extension…", action: actions.showBrowserExtensionSettings)
                 Divider()
                 Link("More tools from Crouton Creations…", destination: ProductLinks.moreTools)
                 Link("Get builder updates…", destination: ProductLinks.builderUpdates)
