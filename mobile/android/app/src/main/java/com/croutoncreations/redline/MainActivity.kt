@@ -194,7 +194,11 @@ class MainActivity : ComponentActivity() {
 
             var tab by remember { mutableStateOf(Tab.CAPACITY) }
             val usageState by usageModel.state.collectAsState()
+            val display = remember { DisplayPreferences(this) }
+            var ringsLayout by remember { mutableStateOf(display.ringsLayout) }
             PushSettings(push, isPaired, settingsOpen,
+                ringsLayout = ringsLayout,
+                onRingsLayout = { ringsLayout = it; display.ringsLayout = it },
                 host = android.net.Uri.parse(settings.baseUrl).host ?: "Paired Mac (relay-only)",
                 connection = when {
                     usageState.failure != null -> "Unavailable · last route ${if (usageState.transport == Transport.Relay) "relay" else "direct"}"
@@ -303,6 +307,7 @@ class MainActivity : ComponentActivity() {
                             accountSelection = accountSelection,
                             onOpenSettings = { setSettingsOpen(true) },
                             onUnpair = unpair,
+                            rings = ringsLayout,
                         )
 
                         Tab.QUEUE -> QueueScreen(
