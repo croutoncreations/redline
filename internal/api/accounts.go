@@ -159,7 +159,7 @@ func (s *Server) accountsSnapshot() (accountsResponse, error) {
 		seen[id] = true
 		view := accountView{ID: id, Provider: provider.Provider, Label: provider.Label, UsageSource: provider.EffectiveUsageSource(),
 			OpenUsageURL: provider.OpenUsageURL, OpenUsageCard: provider.OpenUsageCard, Origin: "config", Running: true,
-			ClaudeConfigDir: displayProfileDir(provider.ClaudeConfigDir),
+			ClaudeConfigDir: config.DisplayClaudeConfigDir(provider.ClaudeConfigDir),
 			WeeklyPolicy:    provider.WeeklyPolicy, SessionReserve: provider.SessionReserve,
 			SignIn: signInGuidance(provider.Provider, provider.OpenUsageCard, provider.ClaudeConfigDir)}
 		if s.config.ManagedAccounts[id] {
@@ -190,7 +190,7 @@ func (s *Server) accountsSnapshot() (accountsResponse, error) {
 		provider := account.ProviderConfig()
 		view := accountView{ID: account.ID, Provider: provider.Provider, Label: account.Label, UsageSource: provider.EffectiveUsageSource(),
 			OpenUsageURL: account.OpenUsageURL, OpenUsageCard: account.OpenUsageCard, Origin: "managed", Disabled: account.Disabled,
-			ClaudeConfigDir: displayProfileDir(account.ClaudeConfigDir),
+			ClaudeConfigDir: config.DisplayClaudeConfigDir(account.ClaudeConfigDir),
 			WeeklyPolicy:    account.WeeklyPolicy, SessionReserve: account.SessionReserve,
 			SignIn: signInGuidance(provider.Provider, account.OpenUsageCard, account.ClaudeConfigDir)}
 		_, wasDisabledAtStart := s.config.DisabledAccounts[account.ID]
@@ -518,13 +518,6 @@ func loopbackURL(raw string) bool {
 }
 
 func contextBackground() context.Context { return context.Background() }
-
-func displayProfileDir(dir string) string {
-	if strings.TrimSpace(dir) == "" {
-		return ""
-	}
-	return config.DisplayClaudeConfigDir(dir)
-}
 
 // errStore marks a database failure inside an account change, which is a
 // server error rather than a refused request.
