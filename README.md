@@ -19,6 +19,8 @@ capacity to spare - with an explanation for every decision.
 </p>
 
 <p align="center">
+  <a href="https://croutonhq.com/redline"><strong>Product page and setup guide</strong></a>
+  ·
   <a href="https://croutoncreations.com/brand/redline/redline-promo-1080p.mp4"><strong>▶ Watch the 1-minute video</strong></a>
   ·
   <a href="https://croutoncreations.com/blog/introducing-redline?utm_source=redline&utm_medium=github&utm_campaign=redline"><strong>Read why I built it</strong></a>
