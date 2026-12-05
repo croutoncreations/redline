@@ -55,6 +55,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   notifications already sent: if one shows `token=` followed by anything but `[REDACTED]`, rotate
   that Hermes session token.
 
+### Security
+
+- Builds now use Go 1.26.11, which fixes GO-2026-6859 (a `net/http` HTTP/1 server crash from a
+  `MaxBytesReader` header race); `govulncheck` reported it reachable. Building from source
+  requires Go 1.26.11 or later.
+- Updated the MCP Go SDK to 1.9.0. `redline mcp` now refuses a request sent before `initialize`
+  with the JSON-RPC "Invalid Request" error code (`-32600`) instead of `0`.
+
 ## [0.1.14] - 2026-11-26
 
 ### Upgrade notes
