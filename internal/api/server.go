@@ -83,6 +83,7 @@ type HermesDiscoverer interface {
 }
 
 type Server struct {
+	efficiencyCapacity efficiencyCapacityCache
 	config             config.Config
 	store              *store.DB
 	now                func() time.Time
@@ -520,6 +521,8 @@ func newServer(
 	mux.HandleFunc("GET /v1/scheduler/decisions", server.listDecisions)
 	mux.HandleFunc("GET /v1/scheduler/attempts", server.listAttempts)
 	mux.HandleFunc("GET /v1/metrics/launch", server.launchMetrics)
+	mux.HandleFunc("GET /v1/metrics/rollovers", server.rolloverMetrics)
+	mux.HandleFunc("GET /v1/metrics/efficiency", server.efficiencyMetrics)
 	mux.HandleFunc("GET /v1/runs", server.listRuns)
 	mux.HandleFunc("GET /v1/runs/completions", server.listRunCompletions)
 	mux.HandleFunc("GET /v1/runs/{run}/events", server.listRunEvents)
@@ -534,6 +537,7 @@ func newServer(
 	mux.HandleFunc("POST /v1/notifications/test", server.testNotification)
 	mux.HandleFunc("GET /{$}", server.dashboardPage)
 	mux.HandleFunc("GET /dashboard", server.dashboardPage)
+	mux.HandleFunc("GET /efficiency", server.dashboardPage)
 	mux.HandleFunc("GET /m", server.dashboardPage)
 	mux.HandleFunc("GET /pair", server.pairingPage)
 	mux.HandleFunc("GET /sw.js", server.mobileServiceWorker)
