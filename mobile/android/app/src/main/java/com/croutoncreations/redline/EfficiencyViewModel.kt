@@ -162,7 +162,7 @@ class EfficiencyViewModel(
                         mutableState.update { it.copy(loading = false, notSupported = true, error = null) }
                     } else {
                         mutableState.update {
-                            it.copy(loading = false, error = error.message ?: "Couldn't reach your Mac")
+                            it.copy(loading = false, notSupported = false, error = error.message ?: "Couldn't reach your Mac")
                         }
                     }
                 },

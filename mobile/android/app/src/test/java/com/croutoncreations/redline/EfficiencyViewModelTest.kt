@@ -97,6 +97,17 @@ class EfficiencyViewModelTest {
     }
 
     @Test
+    fun anOrdinaryFailureAfterA404IsNotReportedAsAnOldDesktop() = runTest(dispatcher) {
+        val source = Source().apply { error = IllegalStateException("404"); missing = true }
+        val model = EfficiencyViewModel(source, dispatcher)
+        model.refresh(); runCurrent()
+        source.error = IllegalStateException("Connection refused"); source.missing = false
+        model.refresh(); runCurrent()
+        assertFalse(model.state.value.notSupported)
+        assertEquals("Connection refused", model.state.value.error)
+    }
+
+    @Test
     fun aFailedRefreshKeepsTheDataAndSaysWhy() = runTest(dispatcher) {
         val source = Source()
         val model = EfficiencyViewModel(source, dispatcher)
