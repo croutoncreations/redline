@@ -401,3 +401,17 @@ func attributeRuns(windows []Window, account Account) {
 		}
 	}
 }
+
+// LastShown is the rollover that ends the last window Build reports: the
+// newest one observed before now, skipping early resets when they are left
+// out. Its readings are all the last window's curve needs.
+func LastShown(rollovers []store.Rollover, now time.Time, excludeEarly bool) (store.Rollover, bool) {
+	for index := len(rollovers) - 1; index >= 0; index-- {
+		rollover := rollovers[index]
+		if !rollover.NewWindowObservedAt.Before(now) || (excludeEarly && rollover.Kind == store.RolloverEarly) {
+			continue
+		}
+		return rollover, true
+	}
+	return store.Rollover{}, false
+}

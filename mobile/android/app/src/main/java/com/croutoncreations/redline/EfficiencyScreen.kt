@@ -125,7 +125,7 @@ private fun EfficiencyHeader(state: EfficiencyUiState, onSetIncludeEarly: (Boole
         Column(Modifier.weight(1f)) {
             Eyebrow("Efficiency", Accent)
             Text(
-                state.range.title,
+                state.reportRange.title,
                 color = TextPrimary,
                 fontSize = 22.sp,
                 fontWeight = FontWeight.Bold,
@@ -322,7 +322,7 @@ private fun DetailHeader(
             }
             Column {
                 Eyebrow(
-                    listOfNotNull(account?.let { providerDisplayName(it.provider) }, state.range.titleFor(unitOf(state, account))).joinToString(" · "),
+                    listOfNotNull(account?.let { providerDisplayName(it.provider) }, state.reportRange.titleFor(unitOf(state, account))).joinToString(" · "),
                     Accent,
                 )
                 Text(
@@ -601,12 +601,12 @@ private fun LazyListScope.weeklyItems(group: EfficiencyGroup, range: EfficiencyR
     when (efficiencyLayout(range, accounts.size)) {
         EfficiencyLayout.FILL_CHARTS -> accounts.forEach { account ->
             item(key = "fill-${account.providerAccountId}") {
-                FillCard(account, period = group.period, height = if (accounts.size == 1) 210.dp else 170.dp)
+                FillCard(account, period = group.period, height = if (accounts.size == 1) 210.dp else 170.dp) { onOpen(account.providerAccountId) }
             }
         }
         EfficiencyLayout.HISTORY_BARS -> accounts.forEach { account ->
             item(key = "history-${account.providerAccountId}") {
-                HistoryCard(account, group.unit, height = if (accounts.size == 1) 150.dp else 110.dp)
+                HistoryCard(account, group.unit, height = if (accounts.size == 1) 150.dp else 110.dp) { onOpen(account.providerAccountId) }
             }
         }
         EfficiencyLayout.RANKED_LIST -> item(key = "ranked") {
@@ -732,15 +732,16 @@ private fun AccountHeading(account: EfficiencyAccount, subtitle: String, modifie
 }
 
 @Composable
-private fun FillCard(account: EfficiencyAccount, period: String, height: Dp) {
+private fun FillCard(account: EfficiencyAccount, period: String, height: Dp, onOpen: () -> Unit) {
     val window = account.lastWindow
     Panel {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.openableRow(account, onOpen), verticalAlignment = Alignment.CenterVertically) {
             val subtitle = window?.let {
                 "${shortDate(it.startedAt)} – ${shortDate(it.endedAt)}${if (it.isEarly) " · early" else ""}"
             } ?: "${account.windows} windows"
             AccountHeading(account, subtitle, Modifier.weight(1f))
             UsedFigure(account.used, 20.sp)
+            Chevron()
         }
         if (window != null) {
             Spacer(Modifier.height(8.dp))
@@ -757,12 +758,13 @@ private fun FillCard(account: EfficiencyAccount, period: String, height: Dp) {
 }
 
 @Composable
-private fun HistoryCard(account: EfficiencyAccount, unit: String, height: Dp) {
+private fun HistoryCard(account: EfficiencyAccount, unit: String, height: Dp, onOpen: () -> Unit) {
     Panel {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.openableRow(account, onOpen), verticalAlignment = Alignment.CenterVertically) {
             val windows = "${account.windows} ${if (account.windows == 1) "window" else "windows"}"
             AccountHeading(account, "$windows · ${amountText(account.lost, unit, lastWindow = false)} lost", Modifier.weight(1f))
             UsedFigure(account.used, 20.sp)
+            Chevron()
         }
         Spacer(Modifier.height(10.dp))
         HistoryChart(

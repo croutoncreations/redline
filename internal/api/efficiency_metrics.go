@@ -46,10 +46,12 @@ func (s *Server) efficiencyCapacityFor(ctx context.Context, accountID string, no
 	}
 	cache.mu.Unlock()
 	var estimate *capacity.AccountingEstimate
-	if result, err := s.capacityEstimate(ctx, accountID); err == nil && result.Weekly != nil {
+	result, err := s.capacityEstimate(ctx, accountID)
+	if err != nil {
+		return nil // a failed or cancelled read must not cache "uncalibrated"
+	}
+	if result.Weekly != nil {
 		estimate = result.Weekly.Accounting
-	} else if err != nil && ctx.Err() != nil {
-		return nil // a cancelled request must not cache "uncalibrated"
 	}
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
@@ -176,14 +178,9 @@ func (s *Server) efficiencyHistory(ctx context.Context, accountID, provider stri
 	if err != nil || len(rollovers) == 0 {
 		return rollovers, nil, err
 	}
-	last := rollovers[len(rollovers)-1]
-	if excludeEarly {
-		for index := len(rollovers) - 1; index >= 0; index-- {
-			if rollovers[index].Kind != store.RolloverEarly {
-				last = rollovers[index]
-				break
-			}
-		}
+	last, ok := efficiency.LastShown(rollovers, now, excludeEarly)
+	if !ok {
+		return rollovers, nil, nil
 	}
 	period := time.Duration(last.PeriodSeconds) * time.Second
 	if period <= 0 {

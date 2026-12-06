@@ -403,19 +403,20 @@ func TestStoredRolloversGiveTheSameReport(t *testing.T) {
 		Capacity: &capacity.AccountingEstimate{Unit: unit, EstimatedCapacityLow: price * 10, EstimatedCapacityHigh: price * 10},
 		Runs:     []efficiency.Run{run("r1", reset.Add(-24*time.Hour), 1_000_000), run("r2", earlyAt.Add(-time.Hour), 1_000_000)}}
 	rollovers := store.DetectRollovers(observations, time.Time{}, now)
-	last := rollovers[len(rollovers)-1]
-	var lastWindowReadings []store.WeeklyObservation
-	for _, observation := range observations {
-		if !observation.ObservedAt.Before(last.WindowEndedAt.Add(-8*24*time.Hour)) && observation.ObservedAt.Before(last.NewWindowObservedAt) {
-			lastWindowReadings = append(lastWindowReadings, observation)
-		}
-	}
-	summarised := full
-	summarised.Observations, summarised.Rollovers = lastWindowReadings, rollovers
 	for _, in := range []efficiency.Input{
 		{Now: now, Range: efficiency.RangeLast}, {Now: now, Range: efficiency.RangeAll},
 		{Now: now, Range: efficiency.RangeAll, ExcludeEarly: true}, {Now: now, Range: efficiency.Range4},
 	} {
+		// Like the API: only the readings the last window shown needs.
+		last, _ := efficiency.LastShown(rollovers, now, in.ExcludeEarly)
+		var lastWindowReadings []store.WeeklyObservation
+		for _, observation := range observations {
+			if !observation.ObservedAt.Before(last.WindowEndedAt.Add(-8*24*time.Hour)) && observation.ObservedAt.Before(last.NewWindowObservedAt.Add(time.Second)) {
+				lastWindowReadings = append(lastWindowReadings, observation)
+			}
+		}
+		summarised := full
+		summarised.Observations, summarised.Rollovers = lastWindowReadings, rollovers
 		in.Accounts = []efficiency.Account{full}
 		want, _ := json.Marshal(efficiency.Build(in))
 		in.Accounts = []efficiency.Account{summarised}
@@ -428,4 +429,22 @@ func TestStoredRolloversGiveTheSameReport(t *testing.T) {
 
 func sortByTime(observations []store.WeeklyObservation) {
 	sort.SliceStable(observations, func(i, j int) bool { return observations[i].ObservedAt.Before(observations[j].ObservedAt) })
+}
+
+func TestLastShownSkipsResetsBuildLeavesOut(t *testing.T) {
+	at := func(days int) time.Time { return now.Add(time.Duration(days) * 24 * time.Hour) }
+	rollovers := []store.Rollover{
+		{Kind: store.RolloverScheduled, NewWindowObservedAt: at(-9)},
+		{Kind: store.RolloverEarly, NewWindowObservedAt: at(-2)},
+		{Kind: store.RolloverScheduled, NewWindowObservedAt: at(1)}, // observed after now
+	}
+	if last, ok := efficiency.LastShown(rollovers, now, false); !ok || !last.NewWindowObservedAt.Equal(at(-2)) {
+		t.Fatalf("last = %v, %v", last.NewWindowObservedAt, ok)
+	}
+	if last, ok := efficiency.LastShown(rollovers, now, true); !ok || !last.NewWindowObservedAt.Equal(at(-9)) {
+		t.Fatalf("last without early = %v, %v", last.NewWindowObservedAt, ok)
+	}
+	if _, ok := efficiency.LastShown(rollovers[2:], now, false); ok {
+		t.Fatal("a reset observed after now must not be shown")
+	}
 }

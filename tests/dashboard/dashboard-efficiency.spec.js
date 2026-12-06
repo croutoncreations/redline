@@ -463,3 +463,14 @@ test.describe('narrow viewport detail', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(412);
   });
 });
+
+// One or two weekly accounts render as cards, not a ranked list; their names
+// must still open the account detail.
+for (const [query, accounts] of [['', 1], ['', 2], ['range=all', 1], ['range=12', 2]]) {
+  test(`card names open the account detail (${query || 'last'}, ${accounts} account${accounts === 1 ? '' : 's'})`, async ({ page }) => {
+    await openEfficiency(page, { query, efficiency: { accounts } });
+    await page.locator('.eff-card').getByRole('link', { name: 'Claude · main' }).click();
+    await expect(page).toHaveURL(/account=claude-main/);
+    await expect(page.getByRole('link', { name: 'All accounts' })).toBeVisible();
+  });
+}

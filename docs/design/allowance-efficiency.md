@@ -37,7 +37,7 @@ Redline jobs put to work. Shown on the web dashboard **Efficiency** page and the
 
 ```json
 {
-  "range": "last", "since": "...", "until": "...", "exclude_early": false,
+  "range": "last",
   "groups": [{
     "period": "weekly", "unit": "wk",
     "totals": {"windows": 3, "early_windows": 0, "used": 0.6, "lost": 1.2, "redline": 0.1},

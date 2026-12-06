@@ -261,8 +261,9 @@ data class FillPoint(val t: Double, val used: Double, val you: Double)
 /**
  * The last window's cumulative usage, split into you and Redline.
  *
- * Each step's new usage goes to Redline only as far as Redline's own total
- * grew, so neither band ever shrinks, matching the web chart.
+ * Usage never shrinks; Redline is its own running total capped at usage, and
+ * the rest is you. A run that finishes after the reading that already counted
+ * its tokens moves usage from you to Redline, like the web chart.
  */
 internal fun fillSeries(window: EfficiencyWindow): List<FillPoint> {
     if (window.curve.isEmpty()) return emptyList()
@@ -271,16 +272,13 @@ internal fun fillSeries(window: EfficiencyWindow): List<FillPoint> {
     val span = max(1.0, end - start)
     var prevUsed = 0.0
     var prevRl = 0.0
-    var prevYou = 0.0
     return window.curve.map { point ->
         val t = ((instantOf(point.at).toEpochMilli() - start) / span).coerceIn(0.0, 1.0)
         val used = max(prevUsed, point.used.coerceIn(0.0, 1.0))
-        val rl = min(max(prevRl, point.redline), prevRl + (used - prevUsed))
-        val you = max(prevYou, used - rl)
+        val rl = min(used, max(prevRl, point.redline))
         prevUsed = used
-        prevRl = used - you
-        prevYou = you
-        FillPoint(t, used, you)
+        prevRl = rl
+        FillPoint(t, used, used - rl)
     }
 }
 

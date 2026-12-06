@@ -449,7 +449,7 @@
       const cards = list.map(account => {
         const w = single || narrow ? inner : Math.floor((width - 14) / 2) - 42;
         const detail = single ? ` · ${date(account.last_window.started_at)} – ${date(account.last_window.ended_at)}` : ` · ended ${date(account.last_window.ended_at)}${account.last_window.kind === 'early' ? ' (early)' : ''}`;
-        return `<article class="panel eff-card" data-account="${esc(account.provider_account_id)}"><div class="eff-card-head">${accountHead(account, group.unit, detail)}<div class="eff-figure"><b class="${tone(account.used)}">${pct(account.used)}%</b><small>used · ${pct(1 - account.used)}% lost</small></div></div>
+        return `<article class="panel eff-card" data-account="${esc(account.provider_account_id)}"><div class="eff-card-head">${accountHead(account, group.unit, detail, 'cards')}<div class="eff-figure"><b class="${tone(account.used)}">${pct(account.used)}%</b><small>used · ${pct(1 - account.used)}% lost</small></div></div>
           ${single ? '<p class="eff-note">How the week’s allowance filled up. Whatever is still empty at the reset expires.</p>' : ''}
           ${fillChart(account, w, single ? 260 : narrow ? 190 : 200, false)}${single ? legend(false, unmeasured(list)) : ''}</article>`;
       }).join('');
@@ -460,7 +460,7 @@
         ${narrow ? leaderboard(list, group.unit, true) + legend(false, unmeasured(list)) : rankedTable(list, group.unit, true, true)}</section>`;
     }
     if (n <= 2) {
-      return list.map(account => `<article class="panel eff-card" data-account="${esc(account.provider_account_id)}"><div class="eff-card-head">${accountHead(account, group.unit, ` · ${account.windows} windows${account.early_windows ? ` · ${account.early_windows} ended early` : ''}`)}
+      return list.map(account => `<article class="panel eff-card" data-account="${esc(account.provider_account_id)}"><div class="eff-card-head">${accountHead(account, group.unit, ` · ${account.windows} windows${account.early_windows ? ` · ${account.early_windows} ended early` : ''}`, 'cards')}
         <div class="eff-figures"><div class="eff-figure"><b class="${tone(account.used)}">${pct(account.used)}%</b><small>used</small></div><div class="eff-figure"><b class="bad">${fixed(account.lost, 1)}</b><small>${longUnit(group.unit)} lost</small></div><div class="eff-figure"><b class="${known(account.redline) ? 'good' : 'eff-unknown'}">${known(account.redline) ? fixed(account.redline, 1) : '—'}</b><small>${longUnit(group.unit)} by Redline</small></div></div></div>
         ${timeline(account, inner, narrow ? (n === 1 ? 150 : 110) : (n === 1 ? 230 : 150), state.early)}</article>`).join('') + legend(earlyOn, unmeasured(list));
     }

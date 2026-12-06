@@ -189,8 +189,25 @@ class EfficiencyModelsTest {
         assertEquals(0.9, points.last().used, 1e-9)
         points.zipWithNext().forEach { (a, b) ->
             assertTrue(b.used >= a.used)
-            assertTrue(b.you >= a.you)
+            assertTrue(b.used - b.you >= a.used - a.you)
         }
+    }
+
+    @Test
+    fun fillSeriesKeepsRedlineMeasuredAfterUsageLevelsOff() {
+        // A run can finish after the reading that already counted its tokens.
+        val window = EfficiencyWindow(
+            startedAt = "2026-07-01T00:00:00Z", endedAt = "2026-07-08T00:00:00Z",
+            used = 0.8, lost = 0.2, redline = 0.3,
+            curve = listOf(
+                EfficiencyCurvePoint("2026-07-01T00:00:00Z", 0.0, 0.0),
+                EfficiencyCurvePoint("2026-07-04T00:00:00Z", 0.8, 0.0),
+                EfficiencyCurvePoint("2026-07-08T00:00:00Z", 0.8, 0.3),
+            ),
+        )
+        val last = fillSeries(window).last()
+        assertEquals(0.8, last.used, 1e-9)
+        assertEquals(0.5, last.you, 1e-9)
     }
 
     @Test

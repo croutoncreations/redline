@@ -73,12 +73,13 @@ window that rolled over in the report window and how much allowance was still un
   consecutive stored usage readings. Readings with no weekly limit or marked stale by their source are skipped.
   A rollover belongs to the report window when the first reading of the new window falls in `[since, until)`.
 - **Leftover.** `final_remaining` (0–1) and `final_remaining_percent` are the weekly value at the last reading of the old
-  window. `observation_gap_seconds` is how long before the reset that reading was taken. Use in that gap is not seen, so
+  window. `observation_gap_seconds` is how long before the reset that reading was taken; for an `early` rollover it is the
+  time from that reading to the first reading of the new window. Use in that gap is not seen, so
   the value is an upper bound on what was forfeited. At the default 5-minute polling interval the gap is normally small.
 - **Kinds.** `scheduled` rollovers reached their reset time. `early` ones started a new window before the old reset time
   (a redeemed banked reset or a provider reset). What was left when an early reset replaced the window was still paid for
   and unused, so it counts as lost like any other leftover. The summary (`average_*`, `min_*`, `max_*`, and
-  `total_final_remaining`, in weeks of allowance) covers every rollover listed, with `early_rollovers` counting the early
+  `total_final_remaining`, in weeks of allowance, or months for a monthly account) covers every rollover listed, with `early_rollovers` counting the early
   ones. `exclude_early=true` (`--exclude-early`) leaves early rollovers out of both the lists and the summaries.
 - **Coverage.** The report reads the usage snapshots Redline already keeps, so it covers past weeks without new tracking.
   Accounts with a monthly allowance (Cursor) report monthly rollovers.

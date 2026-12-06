@@ -8,6 +8,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
@@ -82,6 +85,30 @@ class EfficiencyScreenshotTest {
     }
 
     /** Opens an account by tapping its row, the way a person would. */
+    private fun opensDetailsFor(label: String) = SemanticsMatcher("opens details for $label") {
+        it.config.getOrNull(SemanticsActions.OnClick)?.label == "Open details for $label"
+    }
+
+    @Test
+    fun cardsForOneOrTwoAccountsOpenTheDetail() {
+        var current by mutableStateOf(EfficiencyUiState())
+        var opened: String? = null
+        compose.setContent {
+            EfficiencyScreen(state = current, onSelectRange = {}, onSetIncludeEarly = {}, onRefresh = {}, onOpenAccount = { opened = it })
+        }
+        for (range in listOf(EfficiencyRange.LAST, EfficiencyRange.ALL)) {
+            for (accounts in listOf(1, 2)) {
+                opened = null
+                val report = fixture("${range.wire}-$accounts")
+                current = EfficiencyUiState(range = range, report = report)
+                compose.waitForIdle()
+                val first = report.weekly!!.accounts.first()
+                compose.onNode(opensDetailsFor(first.label)).performClick()
+                assertEquals("${range.wire}-$accounts", first.providerAccountId, opened)
+            }
+        }
+    }
+
     private fun tapRow(label: String) {
         compose.onNode(hasContentDescription("$label:", substring = true)).performClick()
         compose.waitForIdle()
