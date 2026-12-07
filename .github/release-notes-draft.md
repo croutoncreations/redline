@@ -1,47 +1,32 @@
-# Draft release notes (0.1.9)
+# Draft release notes (Unreleased)
 
 ## What changed
 
-This release rolls up 0.1.8 (CLI-only) and 0.1.9. If you used the 0.1.8 CLI, upgrade: its
-timestamp migration could take many minutes on large databases; 0.1.9 finishes in seconds.
+There are no breaking changes or migration steps in the current Unreleased changes.
 
-- **New: `redline later "<text>"`** queues a one-off task for the repository you are in. It
-  only runs when usage is behind pace and above the reserve. `redline task add` also takes flags
-  (`--name`, `--prompt`, `--profile`, `--priority`, …) so scripts and hooks can queue work without
-  YAML, and `redline run watch --jsonl` streams newly finished runs.
-- New `redline_task_delete` MCP tool, and `redline_task_create` can save disabled drafts.
-- **New: banked quota resets.** When Claude or Codex grants your account a one-time reset of an
-  exhausted usage limit, Redline shows how many you hold and when the next one expires, on the
-  dashboard, the mobile page, and the menu bar.
-- Native usage collection now backs off after a provider rate-limits it, and remembers the
-  lockout across restarts. Anthropic tightened its usage endpoint in late September and
-  lengthens the penalty when asked again too soon.
-- **Breaking for source builds:** Redline now requires Go 1.26 or later. Upgrade the local Go
-  toolchain before building or contributing. Prebuilt CLI archives, the macOS app, and Homebrew
-  installs need no migration.
-- The local SQLite database and its sidecars are now owner-only on macOS, Linux, and Windows, and
-  existing databases are tightened automatically at startup. Task `prompt_file` symlinks can no
-  longer escape their workspace, and quickstart-created `redline.yaml` and `api-token` files are
-  ignored by Git at the repository root.
-- Stored timestamps now sort chronologically in SQLite. An automatic migration repairs existing
-  data so scheduling, run and dispatch-attempt ordering, and launch-metrics ranges use the correct
-  records.
-- The MCP run tools now preserve the newest terminal events when truncating results and honor the
-  requested run-list limit.
-- Terminal pairing QR codes are scannable again, including their required blank quiet zone.
-- Pi cache-token aliases are reconciled instead of added together, preventing inflated usage from
-  unnecessarily throttling scheduling.
-- The dashboards now keep unread-run badges accurate and use `1 hr` and `1 day` at relative-time
-  boundaries. Activity summaries also fall back cleanly when a run output cannot be read.
-- Hermes Gateway errors now include the failing operation, endpoint, status, response details, and
-  invalid-URL reason where available. `task add` and `profile add` errors name the definition
-  file that failed.
-- Oversized custom day durations are rejected instead of being stored as ~292 years, unknown
-  Codex models are no longer priced by partial name match, and `modernc.org/libc` moves off a
-  retracted version that could crash when parsing `"nan"`.
-- The onboarding wizard no longer lets you go back while a profile is saving.
-- The bug-hunt starter template checks open pull requests before choosing a bug and before
-  pushing, so unattended runs skip fixes already in flight.
+- **Announced Codex resets are visible on every account surface.** The desktop and mobile web
+  dashboards, Android app and macOS menu bar show the promised deadline, announcer and source
+  link, whether the reset is confirmed for that account, and whether its firesale is running.
+  The note expires with the deadline and never replaces the account's real reset times.
+- **Claude API credits accounts are easier to add.** Pipe a Console `sessionKey` to
+  `redline account add-claude-credits <id> --session-key-stdin`; Redline finds and saves the one
+  eligible Console organization, or lists the choices without saving anything. Personal and
+  service-account API keys now work alongside legacy workspace keys when they are scoped to one
+  workspace.
+- Healthy allowance bars and **Run now** states are green on the web dashboards. Amber still
+  means capacity is getting low, while red is reserved for failures and nearly exhausted limits.
+- Explicit pairing hosts retain their ports in phone QR codes, and a generic Firebase 404 no
+  longer deletes a healthy phone's push registration.
+- Keyboard navigation now follows the expected tab pattern on the mobile dashboard, and the
+  desktop job form exposes its **Run when** help and firesale warning correctly to assistive
+  technology. The mobile account carousel also stays the same height at large text sizes.
+- API credits cards call nonschedulable grants **Other credit**, show grant expiries in UTC, and
+  use a neutral Android status dot for an ordinary scheduling hold.
+- Test notifications now count every phone woken even when a previous wake is still in flight.
+- Malformed negative token counts and oversized provider retry delays can no longer distort
+  capacity observations or make usage polling resume too soon.
+- Green Lane can use GitHub's merge queue to recheck an approved pull request against its exact
+  landing commit, and transient GitHub failures are retried during reconciliation.
 
 ## Install or update
 
