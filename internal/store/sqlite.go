@@ -832,6 +832,27 @@ CREATE UNIQUE INDEX IF NOT EXISTS manual_firesales_active ON manual_firesales(pr
 	if err := recordMigration(ctx, tx, 45, "rollover summary"); err != nil {
 		return err
 	}
+	// Migration 46: rollovers a few seconds before the reset estimate are
+	// scheduled, and two transitions seen at the same time are both kept
+	// (keyed by the window's end too). Rebuild the derived summary under the
+	// new rules, and index observed_at for the oldest-snapshot lookup.
+	var applied46 int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = 46`).Scan(&applied46); err != nil {
+		return fmt.Errorf("read migration 46: %w", err)
+	}
+	if applied46 == 0 {
+		if _, err := tx.ExecContext(ctx, resetRolloverSummary+rolloverSchema); err != nil {
+			return fmt.Errorf("rebuild rollover summary: %w", err)
+		}
+		if hasSnapshots {
+			if _, err := tx.ExecContext(ctx, oldestSnapshotIndex); err != nil {
+				return fmt.Errorf("index snapshot times: %w", err)
+			}
+		}
+		if err := recordMigration(ctx, tx, 46, "rollover summary rules"); err != nil {
+			return err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit migration: %w", err)
 	}

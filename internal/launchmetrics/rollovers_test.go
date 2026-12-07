@@ -99,3 +99,19 @@ func TestDetectRolloversCarriesTheEndedWindowsPeriod(t *testing.T) {
 		t.Fatalf("rollovers = %#v", rollovers)
 	}
 }
+
+// A new window seen a few seconds before the old reset estimate is reset-time
+// jitter, not an early reset.
+func TestDetectRolloversToleratesResetJitterWhenClassifying(t *testing.T) {
+	reset := time.Date(2026, 11, 8, 12, 0, 3, 0, time.UTC)
+	observations := []store.WeeklyObservation{
+		{ObservedAt: reset.Add(-time.Hour), Remaining: 0.2, ResetsAt: reset},
+		{ObservedAt: reset.Add(-2 * time.Second), Remaining: 1, ResetsAt: reset.Add(7 * 24 * time.Hour)},
+		// Ten minutes early is a real early reset.
+		{ObservedAt: reset.Add(7*24*time.Hour - 10*time.Minute), Remaining: 1, ResetsAt: reset.Add(14 * 24 * time.Hour)},
+	}
+	rollovers := launchmetrics.DetectRollovers(observations, time.Time{}, reset.Add(30*24*time.Hour))
+	if len(rollovers) != 2 || rollovers[0].Kind != launchmetrics.RolloverScheduled || rollovers[1].Kind != launchmetrics.RolloverEarly {
+		t.Fatalf("rollovers = %#v", rollovers)
+	}
+}

@@ -7,6 +7,10 @@ import "time"
 // by seconds between polls; a real rollover moves it by a whole period.
 const rolloverShift = time.Hour
 
+// rolloverJitter is how far before the old reset estimate a new window can be
+// seen and still count as scheduled: estimates drift by seconds between polls.
+const rolloverJitter = time.Minute
+
 // RolloverKind says whether the old window ran out its clock or was replaced
 // before its scheduled end (a redeemed banked reset or a provider reset).
 type RolloverKind string
@@ -54,7 +58,7 @@ func DetectRollovers(observations []WeeklyObservation, since, until time.Time) [
 		if previous != nil && current.ResetsAt.Sub(previous.ResetsAt) >= rolloverShift &&
 			!current.ObservedAt.Before(since) && current.ObservedAt.Before(until) {
 			kind := RolloverScheduled
-			if current.ObservedAt.Before(previous.ResetsAt) {
+			if current.ObservedAt.Before(previous.ResetsAt.Add(-rolloverJitter)) {
 				kind = RolloverEarly
 			}
 			gap := previous.ResetsAt.Sub(previous.ObservedAt)

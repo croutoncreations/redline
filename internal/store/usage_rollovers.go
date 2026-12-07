@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS usage_rollovers (
     new_window_resets_at TEXT NOT NULL,
     new_window_remaining REAL NOT NULL,
     period_seconds INTEGER NOT NULL,
-    PRIMARY KEY(provider_account_id, provider, new_window_observed_at)
+    PRIMARY KEY(provider_account_id, provider, new_window_observed_at, window_ended_at)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS usage_rollover_cursors (
     provider_account_id TEXT NOT NULL,
@@ -47,6 +47,16 @@ CREATE TABLE IF NOT EXISTS usage_rollover_cursors (
     dirty INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY(provider_account_id, provider)
 ) WITHOUT ROWID;`
+
+// resetRolloverSummary empties the summary so it is rebuilt with the
+// current detection rules; bump it with a new migration after any change to
+// DetectRollovers or the summary's key.
+const resetRolloverSummary = `
+DROP TABLE IF EXISTS usage_rollovers;
+DROP TABLE IF EXISTS usage_rollover_cursors;`
+
+// oldestSnapshotIndex lets MIN(observed_at) read one index entry.
+const oldestSnapshotIndex = `CREATE INDEX IF NOT EXISTS idx_usage_snapshots_observed_at ON usage_snapshots(observed_at)`
 
 // rolloverIndexes are created when their tables exist (a legacy database at
 // an early version can lack them).
@@ -127,7 +137,7 @@ func (d *DB) ListRollovers(ctx context.Context, account, provider string) ([]Rol
 	rows, err := d.db.QueryContext(ctx, `SELECT kind, window_ended_at, final_remaining, last_observed_at,
 new_window_observed_at, new_window_resets_at, new_window_remaining, period_seconds
 FROM usage_rollovers WHERE provider_account_id = ? AND provider = ?
-ORDER BY new_window_observed_at`, account, provider)
+ORDER BY new_window_observed_at, window_ended_at`, account, provider)
 	if err != nil {
 		return nil, fmt.Errorf("list rollovers: %w", err)
 	}
