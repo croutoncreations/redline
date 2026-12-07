@@ -44,7 +44,7 @@ import org.junit.Test
 /**
  * The accounts carousel with synthetic fixture accounts (no real account or
  * credential is involved): opens on the Overview, navigates every documented
- * way, keeps its height on every page, and stays readable at large font.
+ * way, fits the page showing, and stays readable at large font.
  */
 class AccountsCarouselTest {
 
@@ -99,20 +99,19 @@ class AccountsCarouselTest {
     }
 
     @Test
-    fun heightAndTheCardBelowDoNotMoveBetweenPages() {
+    fun theCardBelowSitsJustUnderThePageShowing() {
         show(CarouselFixtures.threeAccounts, belowTag = "below")
-        val tops = mutableListOf<Float>()
-        val heights = mutableListOf<Float>()
-        for (page in 0..3) {
+        // The pages differ in height, yet the gap between the page's last
+        // element and the card below is the same on every one: no page
+        // carries blank space sized for a taller one.
+        val gaps = (0..3).map { page ->
             if (page > 0) {
                 compose.onNodeWithTag(CAROUSEL_NEXT_TAG).performClick()
                 compose.waitForIdle()
             }
-            heights += compose.onNodeWithTag(CAROUSEL_TAG).getBoundsInRoot().let { (it.bottom - it.top).value }
-            tops += compose.onNodeWithTag("below").getBoundsInRoot().top.value
+            belowTop() - pageContentBottom()
         }
-        assertTrue("carousel heights differ: $heights", heights.distinct().size == 1)
-        assertTrue("card below moved: $tops", tops.distinct().size == 1)
+        assertTrue("blank space differs between pages: $gaps", gaps.max() - gaps.min() <= 2f)
     }
 
     @Test
@@ -181,18 +180,9 @@ class AccountsCarouselTest {
     }
 
     @Test
-    fun largeFontKeepsFullLabelsAndAStableHeight() {
-        show(CarouselFixtures.threeAccounts, fontScale = 2f, belowTag = "below")
+    fun largeFontKeepsFullLabels() {
+        show(CarouselFixtures.threeAccounts, fontScale = 2f)
         shown("Client — Northwind long-running engagement")
-        val tops = mutableListOf<Float>()
-        for (page in 0..3) {
-            if (page > 0) {
-                compose.onNodeWithTag(CAROUSEL_NEXT_TAG).performClick()
-                compose.waitForIdle()
-            }
-            tops += compose.onNodeWithTag("below").getBoundsInRoot().top.value
-        }
-        assertTrue("card below moved at 2x font: $tops", tops.distinct().size == 1)
     }
 
     @Test
@@ -285,18 +275,17 @@ class AccountsCarouselTest {
 
     @Test
     fun largeFontStaleAccountWithCreditsWrapsWithoutClipping() {
-        show(CarouselFixtures.staleWithCredits, fontScale = 1.6f, belowTag = "below")
-        val before = compose.onNodeWithTag("below").getBoundsInRoot().top
+        show(CarouselFixtures.staleWithCredits, fontScale = 1.6f)
         compose.onNodeWithTag(CAROUSEL_NEXT_TAG).performClick()
         compose.waitForIdle()
         shown("Last known: 2 available · 1 since expired")
         shown("Credit deadlines: expired", substring = true)
         shown("Last reported reset ${fixedTimeLabel(CarouselFixtures.staleWeeklyResetAt)}", substring = true)
         // Every text node, including those inside merged rows, lies within
-        // the pager's fixed height and is neither ellipsized nor cut by a line
+        // the visible card and is neither ellipsized nor cut by a line
         // limit. Unclipped bounds (position + size): boundsInRoot is clipped
         // to ancestors and could never fall outside.
-        val pagerNode = compose.onNodeWithTag(CAROUSEL_PAGER_TAG).fetchSemanticsNode()
+        val pagerNode = compose.onNodeWithTag(CAROUSEL_TAG).fetchSemanticsNode()
         val pagerTop = pagerNode.positionInRoot.y
         val pagerBottom = pagerTop + pagerNode.size.height
         val pagerLeft = pagerNode.positionInRoot.x
@@ -329,14 +318,20 @@ class AccountsCarouselTest {
                 assertTrue("wider than its box: $text ($widest > ${layout.size.width})", widest <= layout.size.width + 1f)
             }
         }
-        assertEquals("card below moved", before, compose.onNodeWithTag("below").getBoundsInRoot().top)
         if (hold) Thread.sleep(15_000)
     }
 
     @Test
-    fun manyAccountsUseAChooserAndListAttentionFirst() {
+    fun manyAccountsUseAChooserAndListTheDesktopsFirstFew() {
         show(CarouselFixtures.many)
         shown("Choose account ▾")
+        // Three rows: the out-of-date account (sixth in this list, as an older
+        // desktop that sends ID order would place it), then the first two in
+        // the desktop's order.
+        listOf("Staging", "Personal", "Client").forEach { shown(it) }
+        val next = compose.onAllNodesWithText("Side project")
+        val nextShown = (0 until next.fetchSemanticsNodes().size).any { runCatching { next[it].assertIsDisplayed() }.isSuccess }
+        assertTrue("a fourth account is listed on the Overview", !nextShown)
         shown("4 more · use › or the account list above")
         click("Choose account ▾")
         click("Research · Pro")
@@ -395,6 +390,25 @@ class AccountsCarouselTest {
     }
 
     private fun hasText(text: String) = SemanticsMatcher.expectValue(SemanticsProperties.Text, listOf(androidx.compose.ui.text.AnnotatedString(text)))
+
+    private fun belowTop(): Float = compose.onNodeWithTag("below").fetchSemanticsNode().positionInRoot.y
+
+    /**
+     * The bottom of the lowest element on the page showing, in pixels: the
+     * pager's descendants that lie within the card's width (neighbouring
+     * pages sit a page width away).
+     */
+    private fun pageContentBottom(): Float {
+        val pager = compose.onNodeWithTag(CAROUSEL_PAGER_TAG).fetchSemanticsNode()
+        val left = pager.positionInRoot.x
+        val right = left + pager.size.width
+        fun descendants(node: androidx.compose.ui.semantics.SemanticsNode): List<androidx.compose.ui.semantics.SemanticsNode> =
+            node.children.flatMap { listOf(it) + descendants(it) }
+        val unmerged = compose.onNodeWithTag(CAROUSEL_PAGER_TAG, useUnmergedTree = true).fetchSemanticsNode()
+        return descendants(unmerged)
+            .filter { it.positionInRoot.x >= left && it.positionInRoot.x < right && it.size.height > 0 }
+            .maxOf { it.positionInRoot.y + it.size.height }
+    }
 
     private fun show(accounts: List<ProviderUsage>, fontScale: Float = 1f, belowTag: String? = null) {
         compose.setContent {
