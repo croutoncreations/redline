@@ -256,7 +256,8 @@ Example result:
 ```
 
 Outcomes are `redeemed`, `nothing_to_reset`, `unavailable`, `cooldown`, `gone`, `failed`, and
-`dry_run_ok`. `cooldown_until` is an optional RFC3339 timestamp; `resets_left` is optional.
+`dry_run_ok`. The redemption history can also contain `unknown`, recorded when an ambiguous
+request is finalized at expiry. `cooldown_until` is an optional RFC3339 timestamp; `resets_left` is optional.
 Refill verification compares weekly remaining allowance and the reset boundary after a usage
 refresh. Unverified redemption still returns `redeemed` with a note. HTTP errors cover invalid
 requests, unknown providers, transport/storage failures, and **409** for an in-progress redemption
