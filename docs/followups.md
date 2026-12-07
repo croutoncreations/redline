@@ -1,0 +1,127 @@
+# Follow-ups
+
+A follow-up is a job that a finished run proposes. An audit or walkthrough finds five things worth
+doing; instead of burying them in a report, it proposes five follow-ups. You review them in the
+dashboard, the phone app or the CLI and queue the ones you want with one tap. Nothing runs until you
+queue it.
+
+Each follow-up has two parts:
+
+- **The finding**, written for you: what was found, a few lines of evidence, and why it matters.
+- **The agent prompt**, written for the job that will do the work. You can read and edit it before
+  queueing. Redline adds a short provenance footer (source job, run, report link) and your optional note.
+
+## For job authors: proposing follow-ups
+
+Every run gets `REDLINE_FOLLOWUPS_FILE` in its environment: a path in the run's artifact folder. To
+propose follow-ups, write JSON there before the run ends. Redline reads it once the run finishes.
+Nothing else in the run's output can create a follow-up, so log text can't inject one.
+
+```json
+{
+  "version": 1,
+  "report_url": "https://example.com/reports/toneclone-onboarding-2026-12-08",
+  "summary": "Signup works end to end; 2 friction points and 1 bug.",
+  "followups": [
+    {
+      "id": "slow-confirmation-email",
+      "title": "Confirmation email takes 3+ minutes to arrive",
+      "finding": {
+        "summary": "The confirmation email took over 2 minutes on 4 of 5 attempts.",
+        "evidence": ["Attempts: 2m12s, 2m48s, 3m41s, 1m05s, 2m30s"],
+        "impact": "New users wait on a blank 'check your email' screen; some give up."
+      },
+      "severity": "high",
+      "kind": "investigate",
+      "size": "medium",
+      "prompt": "Find out why signup confirmation emails take 2-4 minutes. Check the send path ..."
+    }
+  ]
+}
+```
+
+| Field | Rules |
+|---|---|
+| `version` | Must be `1`. |
+| `report_url` | Optional. Must be `https`. Shown as "Report" on every item from this run. |
+| `summary` | Optional one-line summary of the run, up to 600 characters. |
+| `followups[].id` | Required. Stable key, lowercase letters, digits and hyphens, up to 64 characters. Use the same id for the same finding on every run; see below. |
+| `title` | Required, up to 80 characters. |
+| `finding.summary` | Required, up to 600 characters. Plain text. |
+| `finding.evidence` | Optional, up to 8 lines of up to 300 characters. |
+| `finding.impact` | Optional, up to 300 characters. |
+| `severity` | `critical`, `high`, `medium` or `low`. |
+| `kind`, `size` | Optional labels, for example `fix` / `investigate` / `docs`, `small` / `medium` / `large`. |
+| `repository` or `profile` | Where the work happens. Must be a repository or profile Redline already has. If neither is given, the job runs in the proposing job's repository. |
+| `prompt` | Required, up to 16 KiB. A complete brief for an agent with no other context. |
+
+At most 10 items per run. The file may be up to 256 KiB. Invalid items are rejected one by one, with
+their reasons recorded on the run as a `followups.proposed` event; the valid ones are kept.
+
+### Writing good follow-ups
+
+- **One finding, one follow-up.** Five independent findings are five items, so each can be queued,
+  snoozed or dismissed on its own. Combine findings only when they are one change.
+- **Write the finding for a person deciding in ten seconds.** Lead with the problem, not the method.
+- **Write the prompt for an agent starting cold.** Say what to change, where, how to verify it and what
+  "done" means. Don't rely on the report.
+- **Keep ids stable.** If the same problem is still there on the next run, propose it again with the
+  same `id`. While the earlier item is still open, Redline refreshes it ("seen again") instead of
+  adding a duplicate.
+- **Propose nothing when there is nothing to do.** No file, or an empty `followups` list, is fine.
+
+## Reviewing and queueing
+
+- **Badge.** The unread count shows in the dashboard topbar, the mobile Inbox tab, the Android app and
+  the Mac menu bar. It counts open follow-ups you haven't acted on. Opening the inbox doesn't clear
+  it; acting on an item or **Mark all as read** does.
+- **Queue** creates a one-off task on your default account. The caret next to it picks another
+  account. Accounts are listed with their weekly allowance left; ones that can't run now are shown
+  with the reason. **Queue now** also makes one budget-checked dispatch attempt, like **Run now**.
+- **Review** shows the finding beside the prompt. Edit the prompt; it's saved as a draft, marked
+  *Edited*, with **Reset to proposed** to go back.
+- **Snooze** hides an item for 1, 3 or 7 days, and its expiry pauses while snoozed. **Dismiss** closes
+  it. Both can be undone, and dismissed or expired items can be restored.
+- **Queue all / Dismiss all** act on one run's open items.
+
+## Settings
+
+**Settings → Follow-ups** (or `PATCH /v1/settings/followups`):
+
+| Setting | Default | |
+|---|---|---|
+| Default account | Any account with surplus | `any` picks the repository's profile whose account has the most weekly allowance left. `source` uses the proposing run's profile. Or pick one account. |
+| Expiry | 30 days | 7, 14, 30, 90 days or never. Untouched items expire after this; expired items can be restored. |
+| Expiry by severity | Critical and high never expire | Overrides the default for a severity. |
+| Expiry per job | None | `task_ttl_days: {"<task id>": 14}` overrides the default for one job's items (not the severity overrides). |
+| Push | High and critical | `high`, `all` or `off`. |
+
+## Notifications
+
+Each run that proposes follow-ups sends one `followup.proposed` event, never one per item. It is
+recorded in `/v1/notifications` and passed to your notification hook. Unlike other events it is on by
+default, because it feeds the inbox badges; list `-followup.proposed` in `notifications.events` to
+turn it off. Phones are woken only when the push setting covers the run's most severe item. When a
+run proposes exactly one high or critical item, the Android notification offers **Queue**.
+
+Event data: `count`, `critical`, `high`, `medium`, `low`, `titles` (up to three, one per line), `push`
+(`"true"` or `"false"`), `task_name`, and `report_url` and `followup_id` when present.
+
+## CLI and MCP
+
+```sh
+redline followups                     # open items, most severe first (* = unread)
+redline followups show fu_…
+redline followups queue fu_… [--profile P] [--note "…"] [--now]
+redline followups dismiss fu_… [--reason "…"]
+redline followups snooze fu_… --for 3d
+redline followups restore fu_…
+redline followups read --all
+```
+
+The MCP server has `redline_followups_list` and `redline_followup_queue`, so an agent session can
+answer "what did last night's audits find?" and queue what you agree to.
+
+## API
+
+See [api.md](api.md#follow-ups).

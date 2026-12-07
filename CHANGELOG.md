@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- **Follow-ups.** Audit and walkthrough jobs can propose follow-up jobs by writing them to
+  `REDLINE_FOLLOWUPS_FILE`, one per finding. Each pairs a finding for you with an agent prompt
+  you can edit. They wait in an inbox with an unread badge on the dashboard, the mobile web app,
+  the Android app and the Mac menu bar, until you queue them with one tap (on your default account
+  or one you pick), snooze, dismiss or let them expire. Also in the CLI (`redline followups`), the
+  MCP server and the API. See [Follow-ups](docs/followups.md).
+
 - An **Efficiency** page on the web dashboard and an **Efficiency** tab in the Android app show how
   much of each account's allowance was used, how much expired unused at reset, and how much Redline
   jobs put to work, for the last window, the last 4 or 12 weeks (months for monthly quotas), or all time. Accounts are ranked from most
