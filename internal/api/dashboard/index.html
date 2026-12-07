@@ -28,6 +28,17 @@
         </div>
       </div>
       <span id="updated-at" class="updated">Not yet synced</span>
+      <div class="inbox-wrap">
+        <button id="inbox-button" class="inbox-button" type="button" aria-label="Inbox, no unread follow-ups" aria-haspopup="dialog" aria-expanded="false" aria-controls="inbox-popover" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 13h4l1.5 3h5L16 13h4"/><path d="M5.5 6.5 4 13v5a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5l-1.5-6.5a1 1 0 0 0-1-.8H6.5a1 1 0 0 0-1 .8Z"/></svg>
+          <span id="inbox-badge" class="inbox-badge" aria-hidden="true" hidden></span>
+        </button>
+        <div id="inbox-popover" class="inbox-popover" role="dialog" aria-label="Follow-ups" hidden>
+          <div class="pop-head"><strong>Follow-ups</strong><span id="inbox-pop-count" class="pop-count"></span></div>
+          <div id="inbox-pop-list" class="pop-list"></div>
+          <div class="pop-foot"><button id="inbox-pop-read" class="link-button" type="button">Mark all as read</button><span><button id="inbox-pop-settings" class="link-button muted-link" type="button">Settings</button><button id="inbox-pop-open" class="link-button" type="button">Open inbox →</button></span></div>
+        </div>
+      </div>
       <button id="refresh" class="refresh" type="button" title="Refresh dashboard" aria-label="Refresh dashboard">↻</button>
     </div>
   </header>
@@ -80,10 +91,19 @@
       </div>
     </section>
 
+    <section id="inbox-panel" class="panel inbox-panel" aria-labelledby="inbox-title" hidden>
+      <div class="section-head">
+        <div><p class="eyebrow">NEEDS A DECISION</p><h2 id="inbox-title">Inbox</h2></div>
+        <div class="section-actions"><span id="inbox-count" class="count"></span><button id="inbox-read-all" class="quiet-button" type="button">Mark all as read</button><button id="inbox-collapse" class="ghost-button" type="button" aria-expanded="true" aria-controls="inbox-body">Collapse ▴</button></div>
+      </div>
+      <div id="inbox-filter" class="inbox-filter" hidden></div>
+      <div id="inbox-body" class="inbox-body"></div>
+    </section>
+
     <section class="panel queue-panel">
       <div class="section-head">
         <div><p class="eyebrow">DISPATCH QUEUE</p><h1>Scheduled jobs</h1></div>
-        <div class="section-actions"><span id="task-count" class="count">0 jobs</span><button id="manage-profiles" class="quiet-button" type="button">Profiles</button><button id="new-task" class="primary-button" type="button">+ New job</button></div>
+        <div class="section-actions"><span id="task-count" class="count">0 jobs</span><button id="manage-profiles" class="quiet-button" type="button">Profiles</button><button id="open-settings" class="quiet-button" type="button" hidden>Settings</button><button id="new-task" class="primary-button" type="button">+ New job</button></div>
       </div>
       <div class="table-wrap"><table>
         <thead><tr><th>Priority</th><th>Job</th><th>Run when</th><th>Route</th><th>Recurrence</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr></thead>
@@ -278,6 +298,56 @@
     <div class="log-toolbar"><div class="log-tabs"><button class="active" data-stream="stdout">stdout</button><button data-stream="stderr">stderr</button></div><div class="log-view-tabs" aria-label="Log display"><button class="active" data-log-view="formatted">Formatted</button><button data-log-view="raw">Raw</button></div></div>
     <pre id="log-content">Select a stream.</pre>
   </dialog>
+  <dialog id="followup-dialog" class="followup-dialog" aria-labelledby="fu-dialog-title">
+    <div class="dialog-head"><div><p id="fu-dialog-eyebrow" class="eyebrow">FOLLOW-UP</p><h2 id="fu-dialog-title">Follow-up</h2></div><div class="dialog-actions"><span class="fu-nav"><button id="fu-prev" class="link-button muted-link" type="button">‹ prev</button><button id="fu-next" class="link-button muted-link" type="button">next ›</button></span><button id="close-followup" class="close-button" type="button" aria-label="Close">×</button></div></div>
+    <div id="fu-dialog-error" class="form-error fu-dialog-error" role="alert" hidden></div>
+    <div class="fu-review">
+      <section class="fu-finding" aria-labelledby="fu-finding-label">
+        <p id="fu-finding-label" class="fu-label">WHAT IT FOUND <span>for you</span></p>
+        <div id="fu-finding"></div>
+      </section>
+      <section class="fu-prompt-pane" aria-labelledby="fu-prompt-label">
+        <div class="fu-label"><label id="fu-prompt-label" for="fu-prompt">AGENT PROMPT <span>what the job runs</span></label><span id="fu-edited" class="fu-edited" hidden><b>Edited</b> · <button id="fu-toggle-diff" class="link-button" type="button" aria-expanded="false" aria-controls="fu-diff">view diff</button> · <button id="fu-reset" class="link-button" type="button">reset to proposed</button></span></div>
+        <textarea id="fu-prompt" class="fu-prompt" spellcheck="false"></textarea>
+        <div id="fu-diff" class="fu-diff" aria-label="Changes from the proposed prompt" hidden></div>
+        <p class="fu-footer-note">Added automatically, not editable: your note and the provenance footer.</p>
+        <pre id="fu-provenance" class="fu-provenance" aria-label="Text appended to the prompt"></pre>
+        <label class="field"><span>Note for this job <small>optional</small></span><input id="fu-note" autocomplete="off" placeholder="e.g. Prioritise the resend link if the root cause is on Supabase's side."></label>
+      </section>
+    </div>
+    <div class="form-footer fu-dialog-foot">
+      <div><button id="fu-dismiss" class="ghost-button" type="button">Dismiss</button><span class="menu-wrap"><button id="fu-snooze" class="quiet-button" type="button" aria-haspopup="menu" aria-expanded="false">Snooze ▾</button></span><button id="fu-save" class="quiet-button" type="button">Save draft</button></div>
+      <div><label class="fu-run-on"><span>Run on</span><select id="fu-target"></select></label><button id="fu-queue-now" class="quiet-button" type="button" title="Queue and try to start it right away (still budget-checked)">Queue now</button><button id="fu-queue" class="primary-button" type="button">Queue job</button></div>
+    </div>
+  </dialog>
+
+  <dialog id="settings-dialog" class="task-dialog settings-dialog" aria-labelledby="settings-title">
+    <form id="settings-form" novalidate>
+      <div class="dialog-head"><div><p class="eyebrow">SETTINGS</p><h2 id="settings-title">Settings</h2></div><button id="close-settings" type="button" aria-label="Close">×</button></div>
+      <div class="settings-body">
+        <div id="settings-error" class="form-error" role="alert" hidden></div>
+        <section class="settings-section" aria-labelledby="settings-followups-title">
+          <h3 id="settings-followups-title">Follow-ups</h3>
+          <div class="srow"><div><label for="fu-set-target">Default account</label><small>Used by Queue and by the Android notification action. Each Queue button's ▾ can pick another account.</small></div><select id="fu-set-target"></select></div>
+          <div class="srow"><div><label for="fu-set-ttl">Expire untouched follow-ups after</label><small>The clock restarts when a later run finds the same thing again. Snoozing pauses it.</small></div><select id="fu-set-ttl"><option value="7">7 days</option><option value="14">14 days</option><option value="30">30 days</option><option value="90">90 days</option><option value="0">Never</option></select></div>
+          <fieldset class="srow-wide"><legend>By severity</legend><small>Override the default for important items.</small>
+            <div class="sev-ttl">
+              <label><span>CRITICAL</span><select id="fu-set-ttl-critical" data-severity="critical"></select></label>
+              <label><span>HIGH</span><select id="fu-set-ttl-high" data-severity="high"></select></label>
+              <label><span>MEDIUM</span><select id="fu-set-ttl-medium" data-severity="medium"></select></label>
+              <label><span>LOW</span><select id="fu-set-ttl-low" data-severity="low"></select></label>
+            </div>
+          </fieldset>
+          <div class="srow"><div><label for="fu-set-push">Push notifications</label><small>One per run, never per item.</small></div><select id="fu-set-push"><option value="high">High &amp; critical</option><option value="all">All follow-ups</option><option value="off">Off</option></select></div>
+          <label class="check-field srow-check"><input id="fu-set-review" type="checkbox"><span><b>Require review before queueing</b><small>Queue buttons in the inbox become Review, so every prompt is read before it runs.</small></span></label>
+        </section>
+      </div>
+      <div class="form-footer"><span id="settings-status" class="subtle" role="status"></span><div><button id="cancel-settings" class="quiet-button" type="button">Cancel</button><button id="save-settings" class="primary-button" type="submit">Save settings</button></div></div>
+    </form>
+  </dialog>
+
+  <div id="fu-menu" class="fu-menu" role="menu" hidden></div>
+  <div id="fu-toast" class="fu-toast" role="status" aria-live="polite" hidden></div>
   <script src="/assets/efficiency.js" defer></script>
   <script src="/assets/dashboard.js" defer></script>
 </body>

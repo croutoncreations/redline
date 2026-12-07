@@ -9,7 +9,7 @@ module.exports = defineConfig({
   projects: [
     {
       name: 'desktop',
-      testMatch: /dashboard(?:-cursor(?:-provider)?|-accounts|-api-credits|-claude-credits|-efficiency)?\.spec\.js|screenshots\.spec\.js/,
+      testMatch: /dashboard(?:-cursor(?:-provider)?|-accounts|-api-credits|-claude-credits|-efficiency)?\.spec\.js|screenshots\.spec\.js|followups\.spec\.js/,
       use: {
         browserName: 'chromium',
         headless: true,

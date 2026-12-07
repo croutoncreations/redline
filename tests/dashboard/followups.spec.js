@@ -1,0 +1,437 @@
+// Follow-ups on the web dashboard: topbar inbox, inbox panel, review dialog,
+// activity chips, job markers and settings. The API is faked statefully here
+// (shapes from internal/api/followups.go) and plugged into the harness.
+const { test, expect } = require('@playwright/test');
+const fs = require('node:fs');
+const path = require('node:path');
+const { loadDashboard, dashboardFixture } = require('./harness');
+
+const NOW = new Date('2026-07-20T19:00:00Z').getTime();
+const ago = (minutes) => new Date(NOW - minutes * 60000).toISOString();
+const ahead = (days) => new Date(NOW + days * 86400000).toISOString();
+const TONE_RUN = 'run_7c1e93ab0f20', LIBRARY_RUN = 'run_a9d4410be3c7';
+const TONE_REPORT = 'https://agentlibrary.croutonhq.com/reports/toneclone-onboarding-2026-07-20';
+
+const CONFIRMATION_PROMPT = [
+  '## Goal',
+  'Find out why signup confirmation emails take 2-4 minutes to arrive, and fix it if the cause is in our code or config.',
+  '',
+  '## Where to look',
+  '- backend/auth/*: signup handler and any queue in front of the email',
+  '- Supabase Auth SMTP settings and rate limits (read-only)',
+  '',
+  '## Done means',
+  '- Root cause identified with evidence, and either a ready-for-review PR with a test, or a written finding.',
+].join('\n');
+
+function followup(overrides) {
+  const base = {
+    run_id: TONE_RUN, task_id: 'tone-audit', task_name: 'ToneClone onboarding audit', kind: 'fix', size: 'small',
+    repository: '/Users/jfox/projects/toneclone', profile_id: 'toneclone-cc-katie', source_profile_id: 'toneclone-cc-katie',
+    source_account_id: 'katie', report_url: TONE_REPORT, state: 'proposed', read: false, seen_count: 1, edited: false,
+    created_at: ago(41), updated_at: ago(41), expires_at: ahead(29),
+  };
+  const item = { ...base, ...overrides };
+  item.finding = { evidence: [], impact: '', ...overrides.finding };
+  item.proposed_prompt ||= `Fix: ${item.title}.`;
+  item.prompt ||= item.proposed_prompt;
+  return item;
+}
+
+function followupsFixture() {
+  return [
+    followup({ id: 'fu_01confirm', key: 'confirmation-email', title: 'Confirmation email takes 3+ minutes to arrive', severity: 'high', kind: 'investigate', size: 'medium',
+      finding: { summary: '4 of 5 attempts over 2 min; one at 3m41s. Signup feels broken without a "check your inbox" hint.',
+        evidence: ['Arrival times: 2m12s, 2m48s, 3m41s, 1m05s, 2m30s (5 runs, 08:33-08:52 UTC)', 'Sender: auth provider (Supabase), not SES; no retries logged on our side', 'Screenshot 06: the waiting screen with no resend link', 'Last audit (Jul 13) measured 40s average: regressed'],
+        impact: 'Signup completion. Likely costs first-run conversions; hits every new user.' },
+      proposed_prompt: CONFIRMATION_PROMPT, prompt: CONFIRMATION_PROMPT }),
+    followup({ id: 'fu_02button', key: 'create-account-disabled', title: '"Create account" stays disabled with no hint after an invalid email', severity: 'medium',
+      finding: { summary: 'No inline error; the button just greys out (screenshot 04).', evidence: ['Seen on 3 of 3 attempts, Chrome 131 at 1440x900'], impact: 'First-run users can stall at signup.' } }),
+    followup({ id: 'fu_03quickstart', key: 'cli-quickstart', title: 'CLI quickstart still says `toneclone login` (now `auth login`)', severity: 'low', kind: 'docs', read: true, seen_count: 3,
+      created_at: ago(60 * 24 * 26), updated_at: ago(60 * 24 * 26), expires_at: ahead(4),
+      finding: { summary: 'Docs drift; the old command prints an error with no suggestion.' } }),
+    followup({ id: 'fu_04pricing', key: 'pricing-anchor', title: 'Pricing link on the welcome screen opens a 404 anchor', severity: 'low', read: true,
+      finding: { summary: 'The "See plans" link points at /pricing#plans, which no longer exists.' } }),
+    followup({ id: 'fu_05tour', key: 'tour-overlap', title: 'Product tour tooltip covers the "Next" button at 1280px', severity: 'medium', read: true,
+      finding: { summary: 'Tooltip 3 of 5 overlaps its own Next button; users have to press Escape to continue.' } }),
+    followup({ id: 'fu_06library', run_id: LIBRARY_RUN, task_id: 'library-audit', task_name: 'Agent Library audit', key: 'search-empty', title: 'Search returns nothing for multi-word queries',
+      severity: 'medium', repository: '/Users/jfox/projects/agent-library', profile_id: 'library-cc-jon', source_profile_id: 'library-cc-jon', source_account_id: 'jon',
+      report_url: '', created_at: ago(180), updated_at: ago(180), finding: { summary: '"onboarding audit" returns 0 results; each word alone returns 12.' } }),
+    followup({ id: 'fu_07libci', run_id: LIBRARY_RUN, task_id: 'library-audit', task_name: 'Agent Library audit', key: 'add-ci', title: 'Add CI for the Agent Library site', severity: 'low', read: true,
+      repository: '/Users/jfox/projects/agent-library', profile_id: 'library-cc-jon', source_profile_id: 'library-cc-jon', source_account_id: 'jon',
+      report_url: '', created_at: ago(180), updated_at: ago(180), finding: { summary: 'No workflows yet; typecheck and build would run in under 2 min.' } }),
+  ];
+}
+
+function targetsFixture(item) {
+  const repo = item.repository.split('/').pop();
+  return {
+    default_profile_id: `${repo}-cc-steve`, default_target: 'any',
+    targets: [
+      { profile_id: `${repo}-cc-steve`, account_id: 'claude-steve', account_label: 'steve', harness_type: 'claude-code', weekly_remaining: .97, known: true, available: true, source: false },
+      { profile_id: `${repo}-cc-jon`, account_id: 'claude-jon', account_label: 'jon', harness_type: 'claude-code', weekly_remaining: .96, known: true, available: true, source: false },
+      { profile_id: `${repo}-cc-katie`, account_id: 'claude-katie', account_label: 'katie', harness_type: 'claude-code', weekly_remaining: .78, known: true, available: true, source: item.source_profile_id === `${repo}-cc-katie` },
+      { profile_id: `${repo}-cc-frank`, account_id: 'claude-frank', account_label: 'frank', harness_type: 'claude-code', weekly_remaining: 0, known: false, available: false, reason: 'signed out', source: false },
+    ],
+  };
+}
+
+function dashboardWithRuns() {
+  const dashboard = dashboardFixture();
+  dashboard.tasks.push(
+    { id: 'tone-audit', name: 'ToneClone onboarding audit', priority: 60, type: 'recurring', state: 'queued', enabled: true, execution_profile_id: 'toneclone-cc-katie', provider_account_id: 'claude-main', harness_type: 'claude-code', min_interval: 604800000000000, dispatch_tier: 'behind' },
+    { id: 'library-audit', name: 'Agent Library audit', priority: 50, type: 'recurring', state: 'queued', enabled: true, execution_profile_id: 'library-cc-jon', provider_account_id: 'claude-main', harness_type: 'claude-code', min_interval: 604800000000000, dispatch_tier: 'behind' },
+  );
+  dashboard.runs.unshift(
+    { id: TONE_RUN, task_id: 'tone-audit', provider_account_id: 'claude-main', state: 'completed', started_at: ago(47), completed_at: ago(41), summary: 'Signup reached in 6m; 5 friction points. Report published to Agent Library.', outcome: 'completed', artifacts: [{ type: 'report', label: 'Report', url: TONE_REPORT }] },
+    { id: LIBRARY_RUN, task_id: 'library-audit', provider_account_id: 'claude-main', state: 'completed', started_at: ago(190), completed_at: ago(180), activity_read_at: ago(100), summary: 'Search and navigation checked; 2 findings.', outcome: 'completed' },
+  );
+  dashboard.unread_runs = 2;
+  return dashboard;
+}
+
+// A stateful stand-in for the follow-ups API.
+function followupsAPI(fu) {
+  const open = (item) => item.state === 'proposed' || item.state === 'snoozed';
+  const summary = () => {
+    const live = fu.items.filter(item => item.state === 'proposed');
+    const bySeverity = { critical: 0, high: 0, medium: 0, low: 0 };
+    live.forEach(item => { bySeverity[item.severity] += 1; });
+    const unread = live.filter(item => !item.read);
+    return { open: live.length, unread: unread.length, unread_high: unread.filter(item => item.severity === 'high' || item.severity === 'critical').length, snoozed: fu.items.filter(item => item.state === 'snoozed').length, by_severity: bySeverity };
+  };
+  const rank = { critical: 0, high: 1, medium: 2, low: 3 };
+  const queue = (item, body, dashboard) => {
+    const profile = body.profile_id || targetsFixture(item).default_profile_id;
+    if (body.prompt) { item.prompt = body.prompt; item.edited = body.prompt !== item.proposed_prompt; }
+    Object.assign(item, { state: 'queued', read: true, queued_profile_id: profile, queued_task_id: `followup-${item.id.slice(3)}` });
+    const task = { id: item.queued_task_id, name: `Follow-up: ${item.title}`, priority: 80, type: 'one_off', state: 'queued', enabled: true, execution_profile_id: profile, provider_account_id: 'claude-main', harness_type: 'claude-code', dispatch_tier: 'behind' };
+    dashboard.tasks.unshift(task);
+    return task;
+  };
+  return async ({ url, method, request, json, state }) => {
+    const p = url.pathname;
+    if (!p.startsWith('/v1/followups') && !p.startsWith('/v1/settings/followups') && !/^\/v1\/runs\/[^/]+\/followups\//.test(p)) return false;
+    const body = method === 'GET' ? null : (request.postDataJSON() || {});
+    fu.requests.push({ method, path: p, query: url.search, body });
+    if (fu.unavailable) { await json(404, { error: 'not found' }); return true; }
+    if (p === '/v1/followups' && method === 'GET') {
+      const states = (url.searchParams.get('state') || 'open').split(',').flatMap(value => value === 'open' ? ['proposed', 'snoozed'] : [value]);
+      const run = url.searchParams.get('run');
+      const items = fu.items.filter(item => states.includes(item.state) && (!run || item.run_id === run))
+        .sort((a, b) => rank[a.severity] - rank[b.severity] || new Date(b.created_at) - new Date(a.created_at));
+      await json(200, { items, summary: summary() }); return true;
+    }
+    if (p === '/v1/followups/summary') { await json(200, summary()); return true; }
+    if (p === '/v1/followups/read' && method === 'POST') {
+      fu.items.filter(item => open(item) && (body.all || item.run_id === body.run || (body.ids || []).includes(item.id))).forEach(item => { item.read = true; });
+      await json(200, summary()); return true;
+    }
+    if (p === '/v1/settings/followups') {
+      if (method === 'PATCH') Object.assign(fu.settings, body);
+      await json(200, fu.settings); return true;
+    }
+    const runMatch = p.match(/^\/v1\/runs\/([^/]+)\/followups\/(queue-all|dismiss-all)$/);
+    if (runMatch) {
+      const items = fu.items.filter(item => item.run_id === runMatch[1] && open(item));
+      if (runMatch[2] === 'queue-all') { items.forEach(item => queue(item, {}, state.dashboard)); await json(200, { queued: items.map(item => item.id), failed: [] }); }
+      else { items.forEach(item => { item.state = 'dismissed'; item.read = true; }); await json(200, { dismissed: items.length, failed: [] }); }
+      return true;
+    }
+    const match = p.match(/^\/v1\/followups\/([^/]+)(?:\/([a-z-]+))?$/);
+    const item = match && fu.items.find(entry => entry.id === match[1]);
+    if (!item) { await json(404, { error: 'follow-up not found' }); return true; }
+    const action = match[2];
+    if (!action && method === 'GET') { await json(200, item); return true; }
+    if (!action && method === 'PATCH') { item.prompt = body.prompt; item.edited = body.prompt !== item.proposed_prompt; await json(200, item); return true; }
+    if (action === 'targets') { await json(200, targetsFixture(item)); return true; }
+    if (action === 'reset-prompt') { item.prompt = item.proposed_prompt; item.edited = false; await json(200, item); return true; }
+    if (action === 'queue') {
+      if (!open(item)) { await json(409, { error: 'follow-up is no longer open' }); return true; }
+      const task = queue(item, body, state.dashboard);
+      await json(200, { followup: item, task }); return true;
+    }
+    if (action === 'undo') {
+      state.dashboard.tasks = state.dashboard.tasks.filter(task => task.id !== item.queued_task_id);
+      Object.assign(item, { state: 'proposed', queued_task_id: undefined, queued_profile_id: undefined });
+      await json(200, item); return true;
+    }
+    if (action === 'dismiss') { Object.assign(item, { state: 'dismissed', read: true }); await json(200, item); return true; }
+    if (action === 'restore') { Object.assign(item, { state: 'proposed', read: false }); await json(200, item); return true; }
+    if (action === 'snooze') { Object.assign(item, { state: 'snoozed', read: true, snoozed_until: ahead(Number(String(body.for).replace('d', '')) || 1) }); await json(200, item); return true; }
+    await json(404, { error: `unhandled ${method} ${p}` }); return true;
+  };
+}
+
+async function loadWithFollowups(page, options = {}) {
+  const fu = { items: followupsFixture(), requests: [], settings: { default_target: 'any', ttl_days: 30, ttl_days_by_severity: { critical: 0, high: 0 }, push: 'high', require_review: false, task_ttl_days: {} }, ...options.fu };
+  const state = await loadDashboard(page, { dashboard: dashboardWithRuns(), extraRoutes: [followupsAPI(fu)], ...options.dashboard });
+  return { state, fu };
+}
+const inbox = (page) => page.locator('#inbox-panel');
+const row = (page, title) => inbox(page).locator('.fu-row', { hasText: title });
+
+test('the topbar inbox shows the unread count, lists the newest items and marks all as read', async ({ page }) => {
+  const { fu } = await loadWithFollowups(page);
+  const button = page.getByRole('button', { name: 'Inbox, 3 unread follow-ups' });
+  await expect(button).toBeVisible();
+  await expect(page.locator('#inbox-badge')).toHaveText('3');
+  await button.click();
+  const popover = page.getByRole('dialog', { name: 'Follow-ups' });
+  await expect(popover).toBeVisible();
+  await expect(popover).toContainText('3 unread · 7 open');
+  await expect(popover.locator('.pop-item').first()).toContainText('Confirmation email takes 3+ minutes to arrive');
+  await expect(popover.locator('.pop-item.unread')).toHaveCount(3);
+  await popover.getByRole('button', { name: 'Mark all as read' }).click();
+  await expect(page.getByRole('button', { name: 'Inbox, no unread follow-ups' })).toBeVisible();
+  await expect(page.locator('#inbox-badge')).toBeHidden();
+  expect(fu.requests.find(request => request.path === '/v1/followups/read').body).toEqual({ all: true });
+  // Marking read keeps every item open in the inbox.
+  await expect(inbox(page).locator('.fu-row')).toHaveCount(7);
+  await page.keyboard.press('Escape');
+  await expect(popover).toBeHidden();
+  await expect(page.locator('#inbox-button')).toBeFocused();
+});
+
+test('the inbox panel groups open follow-ups by source run with severity, finding and tags', async ({ page }) => {
+  await loadWithFollowups(page);
+  await expect(inbox(page)).toBeVisible();
+  await expect(inbox(page).getByRole('heading', { name: 'Inbox' })).toBeVisible();
+  await expect(page.locator('#inbox-count')).toHaveText('3 unread · 7 open');
+  const groups = inbox(page).locator('.fu-group');
+  await expect(groups).toHaveCount(2);
+  await expect(groups.nth(0).locator('.group-head')).toContainText('ToneClone onboarding audit');
+  await expect(groups.nth(0).locator('.group-head')).toContainText('katie · 41 mins ago');
+  await expect(groups.nth(0).getByRole('link', { name: 'Open report ↗' })).toHaveAttribute('href', TONE_REPORT);
+  await expect(groups.nth(0).getByRole('button', { name: 'Queue all 5' })).toBeVisible();
+  await expect(groups.nth(1).locator('.group-head')).toContainText('Agent Library audit');
+  const high = row(page, 'Confirmation email');
+  await expect(high.locator('.sev')).toHaveText('High');
+  await expect(high).toHaveClass(/unread/);
+  await expect(high).toContainText('4 of 5 attempts over 2 min');
+  await expect(high.locator('.tag')).toHaveText(['toneclone', 'investigate', 'medium job']);
+  const quickstart = row(page, 'CLI quickstart');
+  await expect(quickstart).toHaveClass(/read/);
+  await expect(quickstart).toContainText('seen 3×');
+  await expect(quickstart).toContainText('expires in 4 days');
+  // Severity first within the run.
+  await expect(groups.nth(0).locator('.sev')).toHaveText(['High', 'Medium', 'Medium', 'Low', 'Low']);
+});
+
+test('Queue queues on the default account, marks the job row as a follow-up and can be undone', async ({ page }) => {
+  const { fu } = await loadWithFollowups(page);
+  const high = row(page, 'Confirmation email');
+  await high.getByRole('button', { name: /^Queue “Confirmation email/ }).click();
+  await expect(high.locator('.acted-chip')).toHaveText('Queued · steve');
+  const queueRequest = fu.requests.find(request => request.path === '/v1/followups/fu_01confirm/queue');
+  expect(queueRequest.body).toEqual({});
+  const toast = page.getByRole('status').filter({ hasText: 'Queued “Confirmation email' });
+  await expect(toast).toContainText('on steve');
+  const jobRow = page.locator('#tasks-body tr', { hasText: 'Confirmation email takes 3+ minutes to arrive' });
+  await expect(jobRow.locator('.from-chip')).toHaveText('↳ follow-up');
+  await expect(jobRow).not.toContainText('Follow-up:');
+  await expect(page.locator('#inbox-badge')).toHaveText('2');
+  await toast.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(() => fu.requests.some(request => request.path === '/v1/followups/fu_01confirm/undo')).toBe(true);
+  await expect(high.getByRole('button', { name: /^Queue “Confirmation email/ })).toBeVisible();
+  await expect(page.locator('#tasks-body')).not.toContainText('Confirmation email');
+});
+
+test('the Queue caret opens an account picker with weekly allowance, reasons and the source run', async ({ page }) => {
+  const { fu } = await loadWithFollowups(page);
+  const high = row(page, 'Confirmation email');
+  await high.getByRole('button', { name: /Choose an account for “Confirmation email/ }).click();
+  const menu = page.getByRole('menu', { name: /Queue “Confirmation email/ });
+  await expect(menu).toBeVisible();
+  await expect(menu).toContainText('RUN ON (TONECLONE)');
+  const options = menu.getByRole('menuitemradio');
+  await expect(options).toHaveCount(5);
+  await expect(options.nth(0)).toContainText('Any account with surplus');
+  await expect(options.nth(0)).toContainText('default · picks steve right now');
+  await expect(options.nth(0)).toBeFocused();
+  await expect(options.nth(1)).toContainText('97% weekly left');
+  await expect(options.nth(3)).toContainText('source run · toneclone-cc-katie');
+  await expect(options.nth(4)).toContainText('signed out');
+  await expect(options.nth(4)).toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await expect(options.nth(2)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(high.locator('.acted-chip')).toHaveText('Queued · jon');
+  expect(fu.requests.find(request => request.path === '/v1/followups/fu_01confirm/queue').body).toEqual({ profile_id: 'toneclone-cc-jon' });
+});
+
+test('Snooze, Dismiss with undo, and run-level Queue all / Dismiss all', async ({ page }) => {
+  const { fu } = await loadWithFollowups(page);
+  await row(page, 'Create account').getByRole('button', { name: 'Snooze' }).click();
+  await page.getByRole('menuitem', { name: '3 days' }).click();
+  expect(fu.requests.find(request => request.path === '/v1/followups/fu_02button/snooze').body).toEqual({ for: '3d' });
+  await expect(row(page, 'Create account').locator('.acted-chip')).toHaveText('Snoozed');
+
+  await row(page, 'Pricing link').getByRole('button', { name: 'Dismiss' }).click();
+  await expect(row(page, 'Pricing link').locator('.acted-chip')).toHaveText('Dismissed');
+  await page.locator('#fu-toast').getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(() => fu.requests.some(request => request.path === '/v1/followups/fu_04pricing/restore')).toBe(true);
+  await expect(row(page, 'Pricing link').getByRole('button', { name: 'Dismiss' })).toBeVisible();
+
+  const library = inbox(page).locator('.fu-group', { hasText: 'Agent Library audit' });
+  await library.getByRole('button', { name: 'Queue all 2' }).click();
+  await expect(library.locator('.acted-chip')).toHaveText(['Queued', 'Queued']);
+  await expect(page.locator('#fu-toast')).toContainText('Queued 2 follow-ups.');
+  const tone = inbox(page).locator('.fu-group', { hasText: 'ToneClone onboarding audit' });
+  await tone.getByRole('button', { name: 'Dismiss all' }).click();
+  await expect.poll(() => fu.requests.some(request => request.path === `/v1/runs/${TONE_RUN}/followups/dismiss-all`)).toBe(true);
+});
+
+test('collapsing the inbox is remembered across reloads', async ({ page }) => {
+  await loadWithFollowups(page);
+  await page.getByRole('button', { name: 'Collapse the inbox' }).click();
+  await expect(page.locator('#inbox-body')).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Show 7 open follow-ups' })).toHaveAttribute('aria-expanded', 'false');
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Show 7 open follow-ups' })).toBeVisible();
+  await expect(page.locator('#inbox-body')).toBeHidden();
+  await page.getByRole('button', { name: 'Show 7 open follow-ups' }).click();
+  await expect(row(page, 'Confirmation email')).toBeVisible();
+});
+
+test('the review dialog shows the finding beside an editable prompt, saves drafts and queues with a note', async ({ page }) => {
+  const { fu } = await loadWithFollowups(page);
+  await row(page, 'Confirmation email').getByRole('button', { name: 'Review' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Confirmation email takes 3+ minutes to arrive' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('FOLLOW-UP · 1 OF 5 FROM TONECLONE ONBOARDING AUDIT');
+  await expect(dialog.locator('.fu-finding')).toContainText('Sender: auth provider (Supabase)');
+  await expect(dialog.locator('.fu-finding')).toContainText('Signup completion. Likely costs first-run conversions');
+  await expect(dialog.getByRole('link', { name: 'Full report ↗' })).toHaveAttribute('href', TONE_REPORT);
+  const prompt = dialog.getByRole('textbox', { name: /AGENT PROMPT/ });
+  await expect(prompt).toHaveValue(CONFIRMATION_PROMPT);
+  await expect(dialog.locator('#fu-edited')).toBeHidden();
+  await expect(dialog.locator('#fu-provenance')).toContainText(`Proposed by Redline job "ToneClone onboarding audit" (run ${TONE_RUN}).`);
+  await expect(dialog.locator('#fu-provenance')).toContainText(`Report: ${TONE_REPORT}`);
+
+  const edited = CONFIRMATION_PROMPT.replace('(read-only)', "(read-only)\n- Check SES sandbox limits first; don't change the sender domain.");
+  await prompt.fill(edited);
+  await expect(dialog.locator('#fu-edited')).toContainText('Edited');
+  await dialog.getByRole('button', { name: 'view diff' }).click();
+  await expect(dialog.locator('.diff-add')).toHaveText(/Check SES sandbox limits first/);
+  await dialog.getByLabel('Note for this job').fill('Prioritise the resend link.');
+  await expect.poll(() => fu.requests.find(request => request.method === 'PATCH')?.body).toEqual({ prompt: edited });
+  await expect(dialog.locator('#fu-provenance')).toContainText('## Note from the owner\nPrioritise the resend link.');
+
+  await dialog.getByRole('button', { name: 'reset to proposed' }).click();
+  await expect(prompt).toHaveValue(CONFIRMATION_PROMPT);
+  await expect(dialog.locator('#fu-edited')).toBeHidden();
+  await prompt.fill(edited);
+
+  await expect(dialog.getByLabel('Run on').locator('option')).toHaveCount(5);
+  await expect(dialog.getByLabel('Run on').locator('option').nth(4)).toHaveAttribute('disabled', '');
+  await dialog.getByLabel('Run on').selectOption('toneclone-cc-jon');
+  await dialog.getByRole('button', { name: 'Queue now' }).click();
+  await expect(dialog).toBeHidden();
+  expect(fu.requests.find(request => request.path === '/v1/followups/fu_01confirm/queue').body).toEqual({ prompt: edited, note: 'Prioritise the resend link.', profile_id: 'toneclone-cc-jon', now: true });
+  await expect(row(page, 'Confirmation email').locator('.acted-chip')).toHaveText('Queued · jon');
+});
+
+test('closing the review dialog saves the draft and next steps through the run', async ({ page }) => {
+  const { fu } = await loadWithFollowups(page);
+  await row(page, 'Confirmation email').getByRole('button', { name: 'Review' }).click();
+  const dialog = page.locator('#followup-dialog');
+  await dialog.getByRole('textbox', { name: /AGENT PROMPT/ }).fill('Just look at the SMTP queue.');
+  await dialog.getByRole('button', { name: 'next ›' }).click();
+  await expect(dialog.locator('#fu-dialog-title')).toHaveText('"Create account" stays disabled with no hint after an invalid email');
+  expect(fu.requests.filter(request => request.method === 'PATCH').map(request => request.body)).toEqual([{ prompt: 'Just look at the SMTP queue.' }]);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+});
+
+test('activity rows show a follow-ups chip that filters the inbox to that run', async ({ page }) => {
+  const { fu } = await loadWithFollowups(page);
+  const chip = page.getByRole('button', { name: '5 follow-ups, 2 new. Show them in the inbox' });
+  await expect(chip).toBeVisible();
+  await expect(chip).toHaveText('5 follow-ups · 2 new');
+  await expect(page.locator('#runs-list')).toContainText('2 follow-ups · 1 new');
+  expect(fu.requests.some(request => request.query.includes('state=proposed,snoozed,queued,dismissed,expired') && request.query.includes(`run=${TONE_RUN}`))).toBe(true);
+  await chip.click();
+  await expect(page.locator('#inbox-filter')).toContainText('Showing follow-ups from ToneClone onboarding audit');
+  await expect(inbox(page).locator('.fu-group')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Show all' }).click();
+  await expect(inbox(page).locator('.fu-group')).toHaveCount(2);
+});
+
+test('follow-ups refresh on live dashboard events without a request storm', async ({ page }) => {
+  const { state, fu } = await loadWithFollowups(page);
+  const lists = () => fu.requests.filter(request => request.path === '/v1/followups' && !request.query.includes('run=')).length;
+  const before = lists();
+  fu.items.push(followup({ id: 'fu_08new', key: 'new', title: 'Onboarding email has a broken logo', severity: 'high', finding: { summary: 'The logo URL 404s.' } }));
+  for (let i = 0; i < 5; i++) await page.evaluate(next => window.__redlineEventSources[0].emit('dashboard', next), state.dashboard);
+  await page.clock.runFor(11000);
+  await expect(page.locator('#inbox-badge')).toHaveText('4');
+  expect(lists() - before).toBe(1);
+});
+
+test('Settings has a Follow-ups section that saves the default account, expiry, push and review', async ({ page }) => {
+  const { fu } = await loadWithFollowups(page);
+  await page.getByRole('button', { name: 'Settings' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Settings' });
+  await expect(dialog.getByRole('heading', { name: 'Follow-ups' })).toBeVisible();
+  const target = dialog.getByLabel('Default account');
+  await expect(target).toHaveValue('any');
+  await expect(target.locator('option')).toHaveText(['Any account with surplus', 'Same account as the source run', 'claude-main', 'codex-main']);
+  await expect(dialog.getByLabel('Expire untouched follow-ups after')).toHaveValue('30');
+  await expect(dialog.locator('#fu-set-ttl-critical')).toHaveValue('0');
+  await expect(dialog.locator('#fu-set-ttl-medium')).toHaveValue('');
+  await expect(dialog.locator('#fu-set-ttl-medium').locator('option').first()).toHaveText('Default (30d)');
+  await expect(dialog.getByLabel('Push notifications')).toHaveValue('high');
+  await target.selectOption('source');
+  await dialog.getByLabel('Expire untouched follow-ups after').selectOption('14');
+  await dialog.locator('#fu-set-ttl-low').selectOption('7');
+  await dialog.getByLabel('Push notifications').selectOption('all');
+  await dialog.getByLabel(/Require review before queueing/).check();
+  await dialog.getByRole('button', { name: 'Save settings' }).click();
+  await expect(dialog).toBeHidden();
+  expect(fu.requests.find(request => request.method === 'PATCH' && request.path === '/v1/settings/followups').body).toEqual({
+    default_target: 'source', ttl_days: 14, ttl_days_by_severity: { critical: 0, high: 0, low: 7 }, push: 'all', require_review: true,
+  });
+  // Require review turns every list Queue into Review.
+  await expect(row(page, 'Confirmation email').getByRole('button', { name: /^Queue/ })).toHaveCount(0);
+  await expect(row(page, 'Confirmation email').getByRole('button', { name: 'Review' })).toHaveCount(1);
+});
+
+test('without the follow-ups API the dashboard looks as before', async ({ page }) => {
+  await loadWithFollowups(page, { fu: { unavailable: true } });
+  await expect(page.locator('#inbox-button')).toBeHidden();
+  await expect(inbox(page)).toBeHidden();
+  await expect(page.locator('.fu-chip')).toHaveCount(0);
+});
+
+// Visual proof for review against docs/design/followups/screenshots. Runs only
+// when REDLINE_PROOF_DIR is set.
+test('follow-up screenshots', async ({ page }) => {
+  const dir = process.env.REDLINE_PROOF_DIR;
+  test.skip(!dir, 'REDLINE_PROOF_DIR is not set');
+  fs.mkdirSync(dir, { recursive: true });
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await loadWithFollowups(page);
+  await page.screenshot({ path: path.join(dir, 'followups-01-inbox-panel.png'), fullPage: true });
+  await page.locator('#inbox-button').click();
+  await page.screenshot({ path: path.join(dir, 'followups-02-popover.png') });
+  await page.keyboard.press('Escape');
+  await row(page, 'Confirmation email').getByRole('button', { name: /Choose an account/ }).click();
+  await page.screenshot({ path: path.join(dir, 'followups-03-account-picker.png') });
+  await page.keyboard.press('Escape');
+  await row(page, 'Confirmation email').getByRole('button', { name: 'Review' }).click();
+  const dialog = page.locator('#followup-dialog');
+  await dialog.getByRole('textbox', { name: /AGENT PROMPT/ }).fill(CONFIRMATION_PROMPT.replace('(read-only)', "(read-only)\n- Check SES sandbox limits first; don't change the sender domain."));
+  await dialog.getByLabel('Note for this job').fill('Prioritise the resend link if the root cause is on Supabase\'s side.');
+  await dialog.getByRole('button', { name: 'view diff' }).click();
+  await page.screenshot({ path: path.join(dir, 'followups-04-review-dialog.png') });
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.screenshot({ path: path.join(dir, 'followups-05-settings.png') });
+  await page.keyboard.press('Escape');
+  await row(page, 'Confirmation email').getByRole('button', { name: /^Queue “/ }).click();
+  await page.screenshot({ path: path.join(dir, 'followups-06-queued-job-marker.png'), fullPage: true });
+  await page.setViewportSize({ width: 412, height: 915 });
+  await page.screenshot({ path: path.join(dir, 'followups-07-narrow.png'), fullPage: true });
+});
