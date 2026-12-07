@@ -17,28 +17,37 @@ class PushNotifications(private val context: Context) {
             NotificationChannel("resets", "Resets", NotificationManager.IMPORTANCE_HIGH),
             NotificationChannel("firesale", "Firesale", NotificationManager.IMPORTANCE_HIGH),
             NotificationChannel("jobs", "Jobs", NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel("followups", "Follow-ups", NotificationManager.IMPORTANCE_DEFAULT),
         ))
     }
 
     fun post(delivery: PushDelivery, pairingIdentity: String) {
-        val builder = builder(delivery.id, delivery.channel, delivery.displayTitle, delivery.message)
-        val action = delivery.firesaleAction
+        if (!delivery.shouldPost) return
+        val builder = builder(delivery.id, delivery.channel, delivery.displayTitle, delivery.message, delivery.opensInbox)
+        // The launcher badge: Android shows the count of the notification
+        // that carries it, so a follow-ups alert badges with what it proposed.
+        delivery.badgeCount?.let { builder.setNumber(it) }
+        val action = delivery.notificationAction
         // The policy's ordering is shared with the JVM tests and the renderer.
         for (label in delivery.actionLabels) {
-            val intent = if (label == "Open") open(delivery.id) else {
-                checkNotNull(action)
-                val intent = Intent(context, NotificationActionReceiver::class.java).apply {
-                    data = uri(delivery.id, action.action)
-                    putExtra("id", delivery.id)
-                    putExtra("channel", delivery.channel)
-                    putExtra("title", delivery.displayTitle)
-                    putExtra("target", action.target)
-                    putExtra("kind", action.kind)
-                    putExtra("until", action.until)
-                    putExtra("action", action.action)
-                    putExtra("pairing", pairingIdentity)
+            val intent = when (label) {
+                "Open" -> open(delivery.id)
+                PushDelivery.OPEN_INBOX -> openInbox(delivery.id)
+                else -> {
+                    checkNotNull(action)
+                    val intent = Intent(context, NotificationActionReceiver::class.java).apply {
+                        data = uri(delivery.id, action.action)
+                        putExtra("id", delivery.id)
+                        putExtra("channel", delivery.channel)
+                        putExtra("title", delivery.displayTitle)
+                        putExtra("target", action.target)
+                        putExtra("kind", action.kind)
+                        putExtra("until", action.until)
+                        putExtra("action", action.action)
+                        putExtra("pairing", pairingIdentity)
+                    }
+                    PendingIntent.getBroadcast(context, requestCode(delivery.id, action.action), intent, flags)
                 }
-                PendingIntent.getBroadcast(context, requestCode(delivery.id, action.action), intent, flags)
             }
             builder.addAction(0, label, intent)
         }
@@ -46,17 +55,30 @@ class PushNotifications(private val context: Context) {
     }
 
     fun result(id: Long, channel: String, title: String, text: String) {
-        notify(id, builder(id, channel, title, text).addAction(0, "Open", open(id)))
+        val inbox = channel == "followups"
+        val builder = builder(id, channel, title, text, inbox)
+        if (inbox) builder.addAction(0, PushDelivery.OPEN_INBOX, openInbox(id)) else builder.addAction(0, "Open", open(id))
+        notify(id, builder)
     }
 
-    private fun builder(id: Long, channel: String, title: String, text: String): NotificationCompat.Builder {
+    /**
+     * Removes every follow-ups notification, and with it the launcher badge,
+     * once the inbox has been marked read on this phone.
+     */
+    fun cancelFollowups() {
+        manager.activeNotifications
+            .filter { it.notification.channelId == "followups" }
+            .forEach { manager.cancel(it.tag, it.id) }
+    }
+
+    private fun builder(id: Long, channel: String, title: String, text: String, inbox: Boolean = false): NotificationCompat.Builder {
         channels()
         return NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.redline_mark)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setContentIntent(open(id))
+            .setContentIntent(if (inbox) openInbox(id) else open(id))
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
     }
@@ -73,6 +95,15 @@ class PushNotifications(private val context: Context) {
             flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
         return PendingIntent.getActivity(context, requestCode(id, "open"), intent, flags)
+    }
+
+    /** Opens the Inbox tab through the redline://inbox deep link. */
+    private fun openInbox(id: Long): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            data = Uri.parse(INBOX_DEEP_LINK)
+            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        return PendingIntent.getActivity(context, requestCode(id, "inbox"), intent, flags)
     }
 
     private fun uri(id: Long, action: String): Uri = Uri.parse("redline://notification/$id/$action")

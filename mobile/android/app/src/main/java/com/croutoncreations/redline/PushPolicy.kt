@@ -22,8 +22,36 @@ data class PushDelivery(
     val channel: String get() = when {
         eventType.startsWith("reset.") -> "resets"
         eventType.startsWith("firesale.") -> "firesale"
+        isFollowups -> "followups"
         else -> "jobs"
     }
+
+    private val isFollowups: Boolean get() = eventType == FOLLOWUP_PROPOSED
+
+    /**
+     * Follow-up proposals are recorded for the inbox badge even when they are
+     * not worth a push, so a device woken for another event can still read
+     * one. Only the ones the desktop marked push-worthy are shown.
+     */
+    val shouldPost: Boolean get() = !isFollowups || data["push"] == "true"
+
+    /** Tapping the notification opens the Inbox tab rather than the app's last screen. */
+    val opensInbox: Boolean get() = isFollowups
+
+    /** The launcher badge for a follow-ups notification: how many the run proposed. */
+    val badgeCount: Int? get() = if (isFollowups) data["count"]?.toIntOrNull() else null
+
+    /**
+     * One-tap Queue, offered only when the run proposed exactly one important
+     * item, so the tap cannot be ambiguous. The desktop sends followup_id only
+     * then. It always queues on the default account.
+     */
+    private val followupAction: PushAction? get() =
+        if (!isFollowups) null
+        else data["followup_id"]?.takeIf { it.isNotBlank() }?.let { PushAction("queue", it, "Queue", "followup") }
+
+    /** The one action button this delivery offers beside opening the app. */
+    val notificationAction: PushAction? get() = if (isFollowups) followupAction else firesaleAction
 
     val displayTitle: String get() =
         if (data["test"] == "true" && !title.startsWith("Test", ignoreCase = true)) "Test: $title" else title
@@ -40,8 +68,18 @@ data class PushDelivery(
         else -> null
     }
 
-    val actionLabels: List<String> get() = listOfNotNull(firesaleAction?.label, "Open")
+    val actionLabels: List<String> get() = listOfNotNull(notificationAction?.label, if (opensInbox) OPEN_INBOX else "Open")
+
+    companion object {
+        const val FOLLOWUP_PROPOSED = "followup.proposed"
+        const val OPEN_INBOX = "Open inbox"
+    }
 }
+
+/** The deep link a follow-ups notification opens: the Inbox tab. */
+const val INBOX_DEEP_LINK = "redline://inbox"
+
+fun isInboxDeepLink(uri: String?): Boolean = uri?.trimEnd('/') == INBOX_DEEP_LINK
 
 /** A missing cursor is different from an initialised empty desktop (id zero). */
 class PushCursor(var lastSeenId: Long?) {

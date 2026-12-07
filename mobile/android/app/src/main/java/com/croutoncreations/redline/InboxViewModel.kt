@@ -1,0 +1,318 @@
+package com.croutoncreations.redline
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** Where follow-ups come from. Every call returns the desktop's JSON. */
+interface InboxSource {
+    fun listFollowupsJson(states: String): String
+    fun followupSummaryJson(): String
+    fun markAllFollowupsReadJson(): String
+    fun followupTargetsJson(id: String): String
+    fun queueFollowupJson(id: String, profileId: String, prompt: String, note: String): String
+    fun dismissFollowupJson(id: String): String
+    fun snoozeFollowupJson(id: String, duration: String): String
+    fun saveFollowupPromptJson(id: String, prompt: String): String
+    fun resetFollowupPromptJson(id: String): String
+    fun undoFollowupJson(id: String): String
+    fun isUnauthorized(error: Throwable): Boolean
+
+    /** The desktop's own reason for refusing an action, when it gave one. */
+    fun errorMessage(error: Throwable): String = error.message ?: "Couldn't reach your Mac"
+
+    fun isEntitlementRefused(error: Throwable): Boolean = false
+    fun isHostOffline(error: Throwable): Boolean = false
+    fun isTooManyPhones(error: Throwable): Boolean = false
+}
+
+/** A snackbar line; [undoId] offers Undo for a queue that has not started yet. */
+data class InboxMessage(val text: String, val undoId: String? = null)
+
+enum class ReviewTab { FINDING, PROMPT }
+
+/** The review screen for one follow-up; [draft] is the prompt being edited. */
+data class InboxReview(
+    val id: String,
+    val tab: ReviewTab = ReviewTab.FINDING,
+    val draft: String,
+    val note: String = "",
+    val profileId: String = "",
+)
+
+data class InboxUiState(
+    val loading: Boolean = false,
+    val filter: InboxFilter = InboxFilter.OPEN,
+    val list: FollowupList? = null,
+    val summary: FollowupSummary = FollowupSummary(),
+    val failure: UsageUiState.Failure? = null,
+    val working: Set<String> = emptySet(),
+    val message: InboxMessage? = null,
+    val targets: Map<String, FollowupTargets> = emptyMap(),
+    val sheetFor: String? = null,
+    val review: InboxReview? = null,
+) {
+    val groups: List<FollowupGroup> get() = groupFollowupsByRun(list?.items.orEmpty())
+
+    /** The bottom-bar badge: open follow-ups nobody has acted on or marked read. */
+    val badge: Int get() = summary.unread
+
+    val reviewItem: Followup? get() = review?.let { open -> list?.items?.find { it.id == open.id } }
+
+    /** Shows "Edited" once the draft differs from what the run proposed. */
+    val reviewEdited: Boolean get() {
+        val item = reviewItem ?: return false
+        return review!!.draft != item.proposedPrompt
+    }
+}
+
+class InboxViewModel(
+    private val source: InboxSource,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) : ViewModel() {
+
+    private val _state = MutableStateFlow(InboxUiState())
+    val state: StateFlow<InboxUiState> = _state.asStateFlow()
+
+    private var loadJob: Job? = null
+
+    fun refresh() {
+        val filter = _state.value.filter
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
+            _state.update { it.copy(loading = true) }
+            val result = runCatching {
+                boundedLoad(ioDispatcher) {
+                    redlineJson.decodeFromString(FollowupList.serializer(), source.listFollowupsJson(filter.states))
+                }
+            }
+            coroutineContext.ensureActive()
+            result.fold(
+                onSuccess = { list ->
+                    _state.update {
+                        it.copy(loading = false, list = list, summary = list.summary, failure = null)
+                    }
+                },
+                onFailure = { error -> applyFailure(error) },
+            )
+        }
+    }
+
+    /**
+     * Reloads only the counts, so the tab badge stays current while another
+     * tab is on screen. A failure keeps the last badge: the visible tab
+     * already reports an unreachable desktop.
+     */
+    fun refreshSummary() {
+        viewModelScope.launch {
+            val result = runCatching {
+                boundedLoad(ioDispatcher) {
+                    redlineJson.decodeFromString(FollowupSummary.serializer(), source.followupSummaryJson())
+                }
+            }
+            result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+            result.getOrNull()?.let { summary -> _state.update { it.copy(summary = summary) } }
+        }
+    }
+
+    fun selectFilter(filter: InboxFilter) {
+        if (filter == _state.value.filter) return
+        _state.update { it.copy(filter = filter, list = null) }
+        refresh()
+    }
+
+    /** Clears the badge for everything open. Nothing is queued or dismissed. */
+    fun markAllRead() {
+        act("all", onSuccess = { raw ->
+            val summary = redlineJson.decodeFromString(FollowupSummary.serializer(), raw)
+            _state.update { state ->
+                state.copy(
+                    summary = summary,
+                    list = state.list?.copy(items = state.list.items.map { it.copy(read = true) }),
+                )
+            }
+            refresh()
+        }) { source.markAllFollowupsReadJson() }
+    }
+
+    /**
+     * Queues on [profileId], or the desktop's default when blank. A blank
+     * [prompt] runs the follow-up's current prompt (the saved draft if any).
+     */
+    fun queue(id: String, profileId: String = "", prompt: String = "", note: String = "") {
+        act(id, onSuccess = { raw ->
+            val result = redlineJson.decodeFromString(FollowupQueueResult.serializer(), raw)
+            val profile = result.task.executionProfileId.ifBlank { profileId }
+            val label = _state.value.targets[id]?.labelFor(profile) ?: profile
+            applyItem(result.followup)
+            _state.update {
+                it.copy(
+                    message = InboxMessage(if (label.isBlank()) "Queued" else "Queued on $label", undoId = id),
+                    sheetFor = null,
+                    review = if (it.review?.id == id) null else it.review,
+                )
+            }
+            refresh()
+        }) { source.queueFollowupJson(id, profileId, prompt, note) }
+    }
+
+    fun undo(id: String) {
+        _state.update { it.copy(message = null) }
+        act(id, onSuccess = { raw ->
+            applyItem(redlineJson.decodeFromString(Followup.serializer(), raw))
+            _state.update { it.copy(message = InboxMessage("Back in the inbox")) }
+            refresh()
+        }) { source.undoFollowupJson(id) }
+    }
+
+    fun dismiss(id: String) {
+        act(id, onSuccess = { raw ->
+            applyItem(redlineJson.decodeFromString(Followup.serializer(), raw))
+            _state.update {
+                it.copy(message = InboxMessage("Dismissed"), review = if (it.review?.id == id) null else it.review)
+            }
+            refresh()
+        }) { source.dismissFollowupJson(id) }
+    }
+
+    fun snooze(id: String, duration: String) {
+        val label = followupSnoozeChoices.find { it.first == duration }?.second ?: duration
+        act(id, onSuccess = { raw ->
+            applyItem(redlineJson.decodeFromString(Followup.serializer(), raw))
+            _state.update {
+                it.copy(message = InboxMessage("Snoozed for $label"), review = if (it.review?.id == id) null else it.review)
+            }
+            refresh()
+        }) { source.snoozeFollowupJson(id, duration) }
+    }
+
+    /** Opens the account picker and loads the accounts this follow-up can run on. */
+    fun openAccounts(id: String) {
+        _state.update { it.copy(sheetFor = id) }
+        loadTargets(id)
+    }
+
+    fun closeAccounts() = _state.update { it.copy(sheetFor = null) }
+
+    fun dismissMessage() = _state.update { it.copy(message = null) }
+
+    fun openReview(id: String) {
+        val item = _state.value.list?.items?.find { it.id == id } ?: return
+        _state.update { it.copy(review = InboxReview(id = id, draft = item.prompt.ifBlank { item.proposedPrompt })) }
+        loadTargets(id)
+    }
+
+    fun closeReview() = _state.update { it.copy(review = null) }
+
+    fun selectReviewTab(tab: ReviewTab) = updateReview { it.copy(tab = tab) }
+    fun editPrompt(text: String) = updateReview { it.copy(draft = text) }
+    fun editNote(text: String) = updateReview { it.copy(note = text) }
+    fun chooseReviewAccount(profileId: String) = updateReview { it.copy(profileId = profileId) }
+
+    /** Saves the edited prompt as the follow-up's draft, without queueing. */
+    fun savePrompt() {
+        val review = _state.value.review ?: return
+        act(review.id, onSuccess = { raw ->
+            applyItem(redlineJson.decodeFromString(Followup.serializer(), raw))
+            _state.update { it.copy(message = InboxMessage("Draft saved")) }
+        }) { source.saveFollowupPromptJson(review.id, review.draft) }
+    }
+
+    /** Drops the edit and goes back to the prompt the run proposed. */
+    fun resetPrompt() {
+        val review = _state.value.review ?: return
+        act(review.id, onSuccess = { raw ->
+            val item = redlineJson.decodeFromString(Followup.serializer(), raw)
+            applyItem(item)
+            updateReview { it.copy(draft = item.prompt.ifBlank { item.proposedPrompt }) }
+        }) { source.resetFollowupPromptJson(review.id) }
+    }
+
+    /** Queues from the review screen with the prompt, note and account as shown. */
+    fun queueReviewed() {
+        val review = _state.value.review ?: return
+        val item = _state.value.reviewItem ?: return
+        val prompt = if (review.draft != item.prompt) review.draft else ""
+        queue(review.id, review.profileId, prompt, review.note.trim())
+    }
+
+    private fun updateReview(change: (InboxReview) -> InboxReview) =
+        _state.update { state -> state.review?.let { state.copy(review = change(it)) } ?: state }
+
+    private fun loadTargets(id: String) {
+        viewModelScope.launch {
+            val result = runCatching {
+                boundedLoad(ioDispatcher) {
+                    redlineJson.decodeFromString(FollowupTargets.serializer(), source.followupTargetsJson(id))
+                }
+            }
+            result.exceptionOrNull()?.let { error ->
+                if (error is CancellationException) throw error
+                _state.update { it.copy(message = InboxMessage(source.errorMessage(error))) }
+            }
+            result.getOrNull()?.let { targets -> _state.update { it.copy(targets = it.targets + (id to targets)) } }
+        }
+    }
+
+    /**
+     * Shows the follow-up's new state at once rather than after the reload:
+     * an item that has left the current list (queued, snoozed, dismissed)
+     * disappears, anything else is replaced in place.
+     */
+    private fun applyItem(item: Followup) {
+        val states = _state.value.filter.states.split(",")
+        _state.update { state ->
+            val list = state.list ?: return@update state
+            val items = if (item.state in states) {
+                list.items.map { if (it.id == item.id) item else it }
+            } else {
+                list.items.filterNot { it.id == item.id }
+            }
+            state.copy(list = list.copy(items = items))
+        }
+    }
+
+    /**
+     * Runs one action on [key]. A refused action is a snackbar, not a
+     * full-screen failure: the list on screen is still right.
+     */
+    private fun act(key: String, onSuccess: (String) -> Unit, call: () -> String) {
+        if (key in _state.value.working) return
+        _state.update { it.copy(working = it.working + key) }
+        viewModelScope.launch {
+            val result = runCatching { boundedLoad(ioDispatcher) { call() } }
+            coroutineContext.ensureActive()
+            _state.update { it.copy(working = it.working - key) }
+            result.fold(
+                onSuccess = { raw -> onSuccess(raw) },
+                onFailure = { error ->
+                    if (error is CancellationException) throw error
+                    _state.update { it.copy(message = InboxMessage(source.errorMessage(error))) }
+                },
+            )
+        }
+    }
+
+    private fun applyFailure(error: Throwable) {
+        if (error is CancellationException) throw error
+        val failure = when {
+            source.isUnauthorized(error) -> UsageUiState.Failure.UNAUTHORIZED
+            source.isEntitlementRefused(error) -> UsageUiState.Failure.ENTITLEMENT_REFUSED
+            source.isHostOffline(error) -> UsageUiState.Failure.HOST_OFFLINE
+            source.isTooManyPhones(error) -> UsageUiState.Failure.TOO_MANY_PHONES
+            else -> UsageUiState.Failure.UNREACHABLE
+        }
+        // The last list survives a failed refresh, as on the other tabs.
+        _state.update { it.copy(loading = false, failure = failure) }
+    }
+}
