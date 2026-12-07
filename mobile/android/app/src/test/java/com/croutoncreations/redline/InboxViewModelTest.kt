@@ -1,0 +1,212 @@
+package com.croutoncreations.redline
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+private fun item(id: String, run: String, severity: String = "medium", read: Boolean = false, state: String = "proposed", edited: Boolean = false) =
+    """{"id":"$id","run_id":"$run","task_name":"Task $run","title":"Title $id","severity":"$severity",
+        "finding":{"summary":"found $id","evidence":["e1"],"impact":"i"},
+        "proposed_prompt":"proposed $id","prompt":"${if (edited) "edited" else "proposed"} $id","edited":$edited,
+        "state":"$state","read":$read,"seen_count":1,"extra_field":true}"""
+
+class InboxModelsTest {
+    @Test fun decodesTheDesktopsListAndIgnoresUnknownFields() {
+        val list = redlineJson.decodeFromString(
+            FollowupList.serializer(),
+            """{"items":[${item("a", "r1", "high")}],"summary":{"open":1,"unread":1,"unread_high":1,"snoozed":2,"by_severity":{"high":1}}}""",
+        )
+        val first = list.items.single()
+        assertEquals("high", first.severity)
+        assertEquals(listOf("e1"), first.finding.evidence)
+        assertTrue(first.isOpen)
+        assertEquals(1, list.summary.unread)
+        assertEquals(2, list.summary.snoozed)
+    }
+
+    @Test fun groupsByRunInTheDesktopsOrder() {
+        val items = listOf("a" to "r2", "b" to "r1", "c" to "r2", "d" to "r3").map { (id, run) ->
+            Followup(id = id, runId = run, taskName = "Task $run")
+        }
+        val groups = groupFollowupsByRun(items)
+        assertEquals(listOf("r2", "r1", "r3"), groups.map { it.runId })
+        assertEquals(listOf("a", "c"), groups.first().items.map { it.id })
+        assertEquals("Task r2", groups.first().taskName)
+        assertEquals("r9", groupFollowupsByRun(listOf(Followup(id = "x", runId = "r9"))).single().taskName)
+    }
+
+    @Test fun targetsDescribeEachAccount() {
+        val targets = redlineJson.decodeFromString(
+            FollowupTargets.serializer(),
+            """{"default_profile_id":"p1","default_target":"any","targets":[
+              {"profile_id":"p1","account_id":"steve","account_label":"Steve","harness_type":"claude","weekly_remaining":0.94,"known":true,"available":true,"source":true},
+              {"profile_id":"p2","account_id":"katie","harness_type":"claude","weekly_remaining":0,"known":false,"available":false,"reason":"paused"}]}""",
+        )
+        assertEquals("Steve", targets.defaultLabel)
+        assertEquals("94% weekly · source run", targets.targets[0].detail)
+        assertEquals("katie", targets.labelFor("p2"))
+        assertEquals("paused · weekly unknown", targets.targets[1].detail)
+        assertEquals("p3", targets.labelFor("p3"))
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class InboxViewModelTest {
+    private val dispatcher = StandardTestDispatcher()
+
+    @Before fun setUp() = Dispatchers.setMain(dispatcher)
+    @After fun tearDown() = Dispatchers.resetMain()
+
+    private class Source : InboxSource {
+        var items = mutableListOf(item("a", "r1", "high"), item("b", "r2"), item("c", "r1", read = true))
+        var unread = 2
+        val calls = mutableListOf<String>()
+        var refuse: String? = null
+
+        private fun list() = """{"items":[${items.joinToString(",")}],"summary":{"open":${items.size},"unread":$unread}}"""
+        private fun answer(call: String, body: () -> String): String {
+            calls += call
+            refuse?.let { throw IllegalStateException(it) }
+            return body()
+        }
+
+        override fun listFollowupsJson(states: String) = answer("list $states") { list() }
+        override fun followupSummaryJson() = answer("summary") { """{"open":3,"unread":$unread}""" }
+        override fun markAllFollowupsReadJson() = answer("read all") { unread = 0; """{"open":3,"unread":0}""" }
+        override fun followupTargetsJson(id: String) = answer("targets $id") {
+            """{"default_profile_id":"p1","targets":[{"profile_id":"p1","account_label":"steve","available":true},{"profile_id":"p2","account_label":"katie","available":true}]}"""
+        }
+        override fun queueFollowupJson(id: String, profileId: String, prompt: String, note: String) =
+            answer("queue $id|$profileId|$prompt|$note") {
+                items.removeAll { it.contains("\"id\":\"$id\"") }
+                """{"followup":${item(id, "r1", state = "queued")},"task":{"id":"followup-1","execution_profile_id":"${profileId.ifBlank { "p1" }}"}}"""
+            }
+        override fun dismissFollowupJson(id: String) = answer("dismiss $id") { item(id, "r1", state = "dismissed") }
+        override fun snoozeFollowupJson(id: String, duration: String) = answer("snooze $id $duration") { item(id, "r1", state = "snoozed") }
+        override fun saveFollowupPromptJson(id: String, prompt: String) = answer("save $id $prompt") { item(id, "r1", edited = true) }
+        override fun resetFollowupPromptJson(id: String) = answer("reset $id") { item(id, "r1") }
+        override fun undoFollowupJson(id: String) = answer("undo $id") { item(id, "r1") }
+        override fun isUnauthorized(error: Throwable) = false
+        override fun errorMessage(error: Throwable) = error.message ?: "?"
+    }
+
+    @Test fun loadsOpenItemsGroupedByRunWithTheUnreadBadge() = runTest(dispatcher) {
+        val source = Source()
+        val model = InboxViewModel(source, dispatcher)
+        model.refresh(); dispatcher.scheduler.advanceUntilIdle()
+        assertEquals("list proposed", source.calls.single())
+        assertEquals(listOf("r1", "r2"), model.state.value.groups.map { it.runId })
+        assertEquals(2, model.state.value.badge)
+
+        model.selectFilter(InboxFilter.DONE); dispatcher.scheduler.advanceUntilIdle()
+        assertEquals("list queued,dismissed,expired", source.calls.last())
+    }
+
+    @Test fun markAllReadClearsTheBadgeButKeepsTheItems() = runTest(dispatcher) {
+        val source = Source()
+        val model = InboxViewModel(source, dispatcher)
+        model.refresh(); dispatcher.scheduler.advanceUntilIdle()
+        model.markAllRead(); dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(0, model.state.value.badge)
+        assertEquals(3, model.state.value.list?.items?.size)
+        assertTrue("read all" in source.calls)
+    }
+
+    @Test fun queueOnTheDefaultOffersUndo() = runTest(dispatcher) {
+        val source = Source()
+        val model = InboxViewModel(source, dispatcher)
+        model.refresh(); dispatcher.scheduler.advanceUntilIdle()
+        model.queue("a"); dispatcher.scheduler.advanceUntilIdle()
+        assertTrue("queue a|||" in source.calls)
+        assertEquals(InboxMessage("Queued on p1", undoId = "a"), model.state.value.message)
+        assertFalse(model.state.value.list!!.items.any { it.id == "a" })
+
+        model.undo("a"); dispatcher.scheduler.advanceUntilIdle()
+        assertTrue("undo a" in source.calls)
+        assertEquals("Back in the inbox", model.state.value.message?.text)
+    }
+
+    @Test fun pickingAnAccountQueuesThereAndNamesIt() = runTest(dispatcher) {
+        val source = Source()
+        val model = InboxViewModel(source, dispatcher)
+        model.refresh(); dispatcher.scheduler.advanceUntilIdle()
+        model.openAccounts("b"); dispatcher.scheduler.advanceUntilIdle()
+        assertEquals("b", model.state.value.sheetFor)
+        assertEquals("steve", model.state.value.targets["b"]?.defaultLabel)
+        model.queue("b", profileId = "p2"); dispatcher.scheduler.advanceUntilIdle()
+        assertTrue("queue b|p2||" in source.calls)
+        assertEquals("Queued on katie", model.state.value.message?.text)
+        assertNull(model.state.value.sheetFor)
+    }
+
+    @Test fun snoozeAndDismissRemoveTheItemAndARefusalIsASnackbar() = runTest(dispatcher) {
+        val source = Source()
+        val model = InboxViewModel(source, dispatcher)
+        model.refresh(); dispatcher.scheduler.advanceUntilIdle()
+        source.items.removeAt(1)
+        model.snooze("b", "3d"); dispatcher.scheduler.advanceUntilIdle()
+        assertTrue("snooze b 3d" in source.calls)
+        assertEquals("Snoozed for 3 days", model.state.value.message?.text)
+        assertFalse(model.state.value.list!!.items.any { it.id == "b" })
+
+        source.refuse = "follow-up is queued"
+        model.dismiss("a"); dispatcher.scheduler.advanceUntilIdle()
+        assertEquals("follow-up is queued", model.state.value.message?.text)
+        assertNull(model.state.value.failure)
+        assertTrue(model.state.value.list!!.items.any { it.id == "a" })
+        assertTrue(model.state.value.working.isEmpty())
+    }
+
+    @Test fun reviewEditsSavesResetsAndQueuesTheEditedPromptWithANote() = runTest(dispatcher) {
+        val source = Source()
+        val model = InboxViewModel(source, dispatcher)
+        model.refresh(); dispatcher.scheduler.advanceUntilIdle()
+        model.openReview("a"); dispatcher.scheduler.advanceUntilIdle()
+        assertEquals("proposed a", model.state.value.review?.draft)
+        assertFalse(model.state.value.reviewEdited)
+
+        model.selectReviewTab(ReviewTab.PROMPT)
+        model.editPrompt("mine")
+        assertTrue(model.state.value.reviewEdited)
+        model.savePrompt(); dispatcher.scheduler.advanceUntilIdle()
+        assertTrue("save a mine" in source.calls)
+
+        model.resetPrompt(); dispatcher.scheduler.advanceUntilIdle()
+        assertEquals("proposed a", model.state.value.review?.draft)
+
+        model.editPrompt("final")
+        model.editNote(" check SES ")
+        model.chooseReviewAccount("p2")
+        model.queueReviewed(); dispatcher.scheduler.advanceUntilIdle()
+        assertTrue("queue a|p2|final|check SES" in source.calls)
+        assertNull(model.state.value.review)
+    }
+
+    @Test fun anUnchangedReviewQueuesTheSavedPrompt() = runTest(dispatcher) {
+        val source = Source()
+        val model = InboxViewModel(source, dispatcher)
+        model.refresh(); dispatcher.scheduler.advanceUntilIdle()
+        model.openReview("b"); dispatcher.scheduler.advanceUntilIdle()
+        model.queueReviewed(); dispatcher.scheduler.advanceUntilIdle()
+        assertTrue("queue b|||" in source.calls)
+    }
+
+    @Test fun summaryRefreshUpdatesTheBadgeOnly() = runTest(dispatcher) {
+        val source = Source()
+        source.unread = 5
+        val model = InboxViewModel(source, dispatcher)
+        model.refreshSummary(); dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(5, model.state.value.badge)
+        assertNull(model.state.value.list)
+    }
+}
