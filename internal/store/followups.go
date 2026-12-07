@@ -623,11 +623,15 @@ func (d *DB) UndoQueueFollowup(ctx context.Context, id string, now time.Time) er
 		return fmt.Errorf("begin undo queue: %w", err)
 	}
 	defer tx.Rollback()
-	var runs int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE task_id = ?`, item.QueuedTaskID).Scan(&runs); err != nil {
-		return fmt.Errorf("check follow-up job runs: %w", err)
+	var started int
+	if err := tx.QueryRowContext(ctx, `SELECT
+(SELECT COUNT(*) FROM runs WHERE task_id = ?) +
+(SELECT COUNT(*) FROM scheduler_decisions WHERE selected_task_id = ?) +
+(SELECT COUNT(*) FROM dispatch_attempts WHERE selected_task_id = ? OR requested_task_id = ?)`,
+		item.QueuedTaskID, item.QueuedTaskID, item.QueuedTaskID, item.QueuedTaskID).Scan(&started); err != nil {
+		return fmt.Errorf("check follow-up job history: %w", err)
 	}
-	if runs > 0 {
+	if started > 0 {
 		return fmt.Errorf("%w: the follow-up job has already started", ErrConflict)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM tasks WHERE id = ?`, item.QueuedTaskID); err != nil {

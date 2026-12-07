@@ -353,3 +353,23 @@ func TestQueueingCreatesOneOffTaskWithPromptNoteAndProvenance(t *testing.T) {
 		t.Fatalf("after undo = %+v", got)
 	}
 }
+
+func TestUndoIsRefusedOnceTheSchedulerHasPickedTheJob(t *testing.T) {
+	t.Parallel()
+	db := openTaskDB(t)
+	item := proposeOne(t, db, store.FollowupPolicy{})
+	task, err := db.QueueFollowup(t.Context(), item.ID, store.QueueFollowupRequest{ProfileID: "tc-katie"}, fuBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.RecordSchedulerDecision(t.Context(), domain.SchedulerDecision{
+		ProviderAccountID: "claude-katie", DecisionJSON: []byte(`{}`), SelectedTaskID: task.ID}, fuBase); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UndoQueueFollowup(t.Context(), item.ID, fuBase); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("undo after selection err = %v", err)
+	}
+	if got, _ := db.GetFollowup(t.Context(), item.ID); got.State != domain.FollowupQueued {
+		t.Fatalf("state = %s", got.State)
+	}
+}
