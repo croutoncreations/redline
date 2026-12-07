@@ -101,7 +101,12 @@
       if (id !== allTimeID) return;
       allTimeState = 'failed'; // the comparison card stays a plain summary
     }
-    if (!loading) render();
+    if (loading) return;
+    // Re-rendering replaces the list; keep focus on the account link it was on.
+    const focused = document.activeElement?.closest?.('a[data-eff-account]');
+    const keep = focused && body.contains(focused) ? { id: focused.dataset.effAccount, list: focused.dataset.effList } : null;
+    render();
+    if (keep) body.querySelector(`a[data-eff-account="${CSS.escape(keep.id)}"][data-eff-list="${CSS.escape(keep.list)}"]`)?.focus({ preventScroll: true });
   }
   const weeklyGroup = () => report?.groups?.find(group => group.period === 'weekly') || null;
   const monthlyGroup = () => report?.groups?.find(group => group.period === 'monthly') || null;

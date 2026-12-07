@@ -494,3 +494,20 @@ test('unmeasured history bars are not split into you and Redline', async ({ page
   await expect(page.locator('.eff-timeline rect[data-part="used"]').first()).toBeVisible();
   await expect(page.locator('.eff-legend').first()).toContainText('Used (not split)');
 });
+
+// Closing a detail before its all-time request finishes puts focus back on
+// the row; the request finishing afterwards must not take it away.
+test('focus stays on the account link when the background history arrives', async ({ page }) => {
+  const state = await openEfficiency(page);
+  let release;
+  state.efficiencyGate = new Promise(resolve => { release = resolve; });
+  await page.locator('tr[data-account="claude-main"] a[data-eff-account]').click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Claude · main');
+  await page.getByRole('link', { name: 'All accounts' }).first().click();
+  const link = page.locator('tr[data-account="claude-main"] a[data-eff-account]');
+  await expect(link).toBeFocused();
+  release();
+  await expect.poll(() => state.efficiencyRequests.filter(params => params.range === 'all').length).toBe(1);
+  await page.waitForTimeout(100);
+  await expect(link).toBeFocused();
+});
