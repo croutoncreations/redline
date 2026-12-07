@@ -39,9 +39,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Accounts are listed in the order to look at them, not by account ID:
   - first, accounts whose usage cannot be read (signed out, failing, out of date);
-  - then accounts with at least 10% left, soonest first by when it is lost (the window resets or a
-    banked reset expires);
-  - last, accounts that are nearly used up.
+  - then, soonest first, accounts about to lose allowance: their window resets with at least 10%
+    left, or a banked reset they can spend expires (however little of the window is left);
+  - last, accounts with neither.
 
   Paused accounts are ranked the same way, since their allowance can still be used by hand. The
   order comes from `/v1/dashboard`, so the web and `/m` dashboards, the Android app and the macOS

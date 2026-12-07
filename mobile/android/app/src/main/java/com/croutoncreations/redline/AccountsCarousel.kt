@@ -29,6 +29,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -145,11 +146,16 @@ internal fun AccountsCarousel(
             Spacer(Modifier.height(8.dp))
             PagerStrip(group.provider, accounts, pagerState, goTo)
             Spacer(Modifier.height(10.dp))
-            FittedHeightPager(pagerState, pageCount, ids) { index ->
-                if (index == 0) {
-                    OverviewPage(accounts, onOpen = { goTo(it) })
-                } else {
-                    AccountPage(group.provider, accounts[index - 1], onControlProvider, onViewQueue)
+            // Shared by each page and its measuring copy, so opening or
+            // closing a list resizes the card.
+            val resetKindsOpen = remember { mutableStateOf(emptyMap<String, Boolean>()) }
+            CompositionLocalProvider(LocalResetKindsOpen provides resetKindsOpen) {
+                FittedHeightPager(pagerState, pageCount, ids) { index ->
+                    if (index == 0) {
+                        OverviewPage(accounts, onOpen = { goTo(it) })
+                    } else {
+                        AccountPage(group.provider, accounts[index - 1], onControlProvider, onViewQueue)
+                    }
                 }
             }
         }

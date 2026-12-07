@@ -146,11 +146,18 @@ class AccountsCarouselTest {
         shown("All expire", substring = true)
         shown("1 paused")
         if (hold) captureForReview("banked-reset-kinds-expanded")
-        // Tapping folds it back to the summary.
+        // Tapping folds it back to the summary, and the card shrinks with it.
+        val open = compose.onNodeWithTag(CAROUSEL_TAG).fetchSemanticsNode().size.height
         compose.onNodeWithTag(BANKED_RESET_KINDS_TAG).performClick()
         compose.waitForIdle()
         assertTrue(compose.onAllNodesWithText("Full · 1 available").fetchSemanticsNodes().isEmpty())
         shown("Full 1 · Fable 3 (+1 held)")
+        val folded = compose.onNodeWithTag(CAROUSEL_TAG).fetchSemanticsNode().size.height
+        assertTrue("card did not shrink when the list folded: $open -> $folded", folded < open)
+        // And grows back when it opens again.
+        compose.onNodeWithTag(BANKED_RESET_KINDS_TAG).performClick()
+        compose.waitForIdle()
+        assertEquals(open, compose.onNodeWithTag(CAROUSEL_TAG).fetchSemanticsNode().size.height)
     }
 
     @Test

@@ -91,10 +91,19 @@ func pacedWindow(snapshot decision.UsageSnapshot, now time.Time) (decision.Usage
 }
 
 // resetExpiries are the deadlines of banked resets the account can spend.
-// Sources that report each reset give their own deadlines; older ones give
-// only a count and the deadlines.
+// The per-reset details are used where given, skipping resets that are
+// paused or not yet usable. The source's own soonest spendable deadline is
+// always included as well: a source can count a reset it could not list
+// (Claude omits one with no ID from the details), and that deadline must not
+// be lost.
 func resetExpiries(snapshot decision.UsageSnapshot, now time.Time) []time.Time {
+	if snapshot.BankedResets == nil || *snapshot.BankedResets <= 0 {
+		return nil
+	}
 	var expiries []time.Time
+	if snapshot.BankedResetsExpireAt != nil {
+		expiries = append(expiries, *snapshot.BankedResetsExpireAt)
+	}
 	if len(snapshot.BankedResetDetails) > 0 {
 		for _, reset := range snapshot.BankedResetDetails {
 			if reset.Spendable(now) && reset.ExpiresAt != nil {
@@ -103,12 +112,5 @@ func resetExpiries(snapshot decision.UsageSnapshot, now time.Time) []time.Time {
 		}
 		return expiries
 	}
-	if snapshot.BankedResets == nil || *snapshot.BankedResets <= 0 {
-		return nil
-	}
-	expiries = append(expiries, snapshot.BankedResetsExpiries...)
-	if snapshot.BankedResetsExpireAt != nil {
-		expiries = append(expiries, *snapshot.BankedResetsExpireAt)
-	}
-	return expiries
+	return append(expiries, snapshot.BankedResetsExpiries...)
 }

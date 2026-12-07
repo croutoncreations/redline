@@ -113,20 +113,41 @@ func TestPausedAccountsAreRankedNormally(t *testing.T) {
 	}, "b-paused", "a-later")
 }
 
+// withResets sets banked resets the way a source reports them: the count of
+// spendable resets beside each reset's details, with no aggregate deadline
+// unless one is given.
+func withResets(account dashboardProvider, available int, details ...decision.BankedReset) dashboardProvider {
+	account.Snapshot.BankedResets = &available
+	account.Snapshot.BankedResetDetails = details
+	return account
+}
+
 // A banked reset that lapses unspent is lost allowance too, even on an
-// account that has used up its week. One that is paused or not yet usable
-// cannot be spent, so it does not count.
+// account that has used up its week, and whatever is left of the window. One
+// that is paused or not yet usable cannot be spent, so it does not count.
 func TestABankedResetAboutToExpireRaisesTheAccount(t *testing.T) {
 	expiry, later := orderNow.Add(3*time.Hour), orderNow.Add(time.Hour)
-	expiring := weeklyAccount("c-reset-expiring", .02, 4*24*time.Hour)
-	expiring.Snapshot.BankedResetDetails = []decision.BankedReset{{ID: "r1", ResetsLeft: 1, ExpiresAt: &expiry}}
-	paused := weeklyAccount("a-reset-paused", .02, 4*24*time.Hour)
-	paused.Snapshot.BankedResetDetails = []decision.BankedReset{{ID: "r2", ResetsLeft: 1, Paused: true, ExpiresAt: &expiry}}
-	notStarted := weeklyAccount("d-reset-not-started", .02, 4*24*time.Hour)
-	notStarted.Snapshot.BankedResetDetails = []decision.BankedReset{{ID: "r3", ResetsLeft: 1, StartsAt: &later, ExpiresAt: &expiry}}
+	expiring := withResets(weeklyAccount("c-reset-expiring", .02, 4*24*time.Hour), 1,
+		decision.BankedReset{ID: "r1", ResetsLeft: 1, ExpiresAt: &expiry})
+	paused := withResets(weeklyAccount("a-reset-paused", .02, 4*24*time.Hour), 0,
+		decision.BankedReset{ID: "r2", ResetsLeft: 1, Paused: true, ExpiresAt: &expiry})
+	notStarted := withResets(weeklyAccount("d-reset-not-started", .02, 4*24*time.Hour), 1,
+		decision.BankedReset{ID: "r3", ResetsLeft: 1, StartsAt: &later, ExpiresAt: &expiry})
 	assertOrder(t, []dashboardProvider{
 		weeklyAccount("b-weekly", .70, 2*24*time.Hour), notStarted, paused, expiring,
 	}, "c-reset-expiring", "b-weekly", "a-reset-paused", "d-reset-not-started")
+}
+
+// Claude counts a reset it cannot list (one with no ID) and reports its
+// deadline only as the soonest expiry; that deadline still ranks the account.
+func TestAnUnlistedResetsDeadlineStillCounts(t *testing.T) {
+	soon, later := orderNow.Add(time.Hour), orderNow.Add(3*24*time.Hour)
+	unlisted := withResets(weeklyAccount("b-unlisted", .02, 5*24*time.Hour), 2,
+		decision.BankedReset{ID: "r1", ResetsLeft: 1, ExpiresAt: &later})
+	unlisted.Snapshot.BankedResetsExpireAt = &soon
+	assertOrder(t, []dashboardProvider{
+		weeklyAccount("a-tomorrow", .50, 24*time.Hour), unlisted,
+	}, "b-unlisted", "a-tomorrow")
 }
 
 // A Team seat with no weekly limit loses its 5-hour window at that reset.
