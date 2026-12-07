@@ -74,6 +74,8 @@ data class EfficiencyGroup(
 @Serializable
 data class EfficiencyReport(
     val range: String = "last",
+    /** The report left early windows out; only reports that agree are compared. */
+    @SerialName("exclude_early") val excludeEarly: Boolean = false,
     val groups: List<EfficiencyGroup> = emptyList(),
 ) {
     val weekly: EfficiencyGroup? get() = groups.firstOrNull { it.period == "weekly" && it.accounts.isNotEmpty() }
@@ -186,7 +188,7 @@ private fun splitOf(used: Double, redline: Double): EfficiencySplit {
 internal fun EfficiencyAccount.split(): EfficiencySplit =
     splitOf(used, if (windows > 0) (redline ?: 0.0) / windows else 0.0)
 
-/** One window's split; an unknown Redline share counts as yours. */
+/** One window's split; an unknown Redline share is 0 here and drawn as unsplit usage. */
 internal fun EfficiencyWindow.split(): EfficiencySplit = splitOf(used, redline ?: 0.0)
 
 /** "0.50 wk lost · +0.2 Redline"; Redline is named only when it did something. */
@@ -231,7 +233,10 @@ private fun EfficiencyReport.findAccount(id: String): Pair<EfficiencyGroup, Effi
 internal fun efficiencyDetail(report: EfficiencyReport, id: String, allTime: EfficiencyReport?): EfficiencyDetail? {
     val (group, account) = report.findAccount(id) ?: return null
     val range = EfficiencyRange.entries.firstOrNull { it.wire == report.range } ?: EfficiencyRange.LAST
-    val lifetime = if (range == EfficiencyRange.ALL) null else allTime?.findAccount(id)?.second
+    // An all-time report built with the other early-window choice (one left
+    // over after a failed refresh) would compare different sets of windows.
+    val comparable = allTime?.takeIf { it.excludeEarly == report.excludeEarly }
+    val lifetime = if (range == EfficiencyRange.ALL) null else comparable?.findAccount(id)?.second
     val allTimeHistory = lifetime?.history?.takeIf { range == EfficiencyRange.LAST && it.isNotEmpty() }
     return EfficiencyDetail(
         account = account,
@@ -290,6 +295,8 @@ data class HistoryBar(
     val redline: Double,
     val lost: Double,
     val early: Boolean,
+    /** False when the window's Redline share is unknown: [you] is total usage, not split. */
+    val measured: Boolean = true,
 )
 
 internal fun historyBars(history: List<EfficiencyWindow>): List<HistoryBar> {
@@ -306,8 +313,53 @@ internal fun historyBars(history: List<EfficiencyWindow>): List<HistoryBar> {
             redline = split.redline,
             lost = split.lost,
             early = window.isEarly,
+            measured = window.redline != null,
         )
     }
+}
+
+/** The fill chart's side margins in px, and whether the final-split column fits. */
+data class FillMargins(val left: Float, val right: Float, val showSide: Boolean)
+
+/**
+ * Margins grow with the font scale so labels aren't cut off, but the plot
+ * keeps at least 120dp: on a narrow screen at a large font scale the
+ * final-split column is dropped (the card's figures already give the split).
+ */
+internal fun fillMargins(width: Float, density: Float, textScale: Float): FillMargins {
+    val scale = maxOf(1f, textScale)
+    val left = 34f * density * scale
+    val right = 104f * density * scale
+    if (width - left - right >= 120f * density) return FillMargins(left, right, showSide = true)
+    val compactLeft = minOf(left, width * 0.25f)
+    return FillMargins(compactLeft, minOf(8f * density, width * 0.15f), showSide = false)
+}
+
+enum class FillPart { YOU, REDLINE, TOTAL, LOST }
+
+/** One band of the fill chart's final column, from [v0] to [v1] of the allowance. */
+data class FillSegment(val v0: Double, val v1: Double, val label: String, val part: FillPart)
+
+/**
+ * The final column's bands, bottom up. Without a measured Redline share the
+ * split is unknown, so usage is one "used in total" band, never "used by you".
+ */
+internal fun fillSegments(window: EfficiencyWindow, finalUsed: Double, finalYou: Double): List<FillSegment> =
+    if (window.redline == null) listOf(
+        FillSegment(0.0, finalUsed, "used in total", FillPart.TOTAL),
+        FillSegment(finalUsed, 1.0, "expired at reset", FillPart.LOST),
+    ) else listOf(
+        FillSegment(0.0, finalYou, "used by you", FillPart.YOU),
+        FillSegment(finalYou, finalUsed, "Redline jobs", FillPart.REDLINE),
+        FillSegment(finalUsed, 1.0, "expired at reset", FillPart.LOST),
+    )
+
+/** Legend keys: the you/Redline split only where some account was measured. */
+internal fun legendKeys(early: Boolean, unmeasured: Boolean, noneMeasured: Boolean): List<String> = buildList {
+    if (!noneMeasured) { add("Used by you"); add("Used by Redline jobs") }
+    if (unmeasured) add("Used (not split)")
+    add("Lost at reset")
+    if (early) add("Reset came early")
 }
 
 /** A month label at fraction [at] along a time axis. */

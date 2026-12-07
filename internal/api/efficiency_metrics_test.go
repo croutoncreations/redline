@@ -224,6 +224,9 @@ func TestEfficiencyCurveCoversTheLastShownWindowWhenEarlyResetsAreHidden(t *test
 
 	var report efficiency.Report
 	getJSON(t, server.URL+"/v1/metrics/efficiency?range=all&exclude_early=true", &report)
+	if !report.ExcludeEarly {
+		t.Fatal("the report must say early windows were left out")
+	}
 	last := report.Groups[0].Accounts[0].LastWindow
 	if last == nil || !last.EndedAt.Equal(r1.Add(7*day)) || len(last.Curve) < 4 {
 		t.Fatalf("last window = %#v", last)

@@ -27,6 +27,7 @@ internal val Danger = Color(0xFFF0524D)
 // (Good) what Redline jobs used, hatched red what expired at the reset.
 internal val UsedByYou = Color(0xFF5D8FBF)
 internal val UsedByYouText = Color(0xFF8EC5FF)
+internal val UsedTotal = Color(0xFF7D8790)
 internal val LostText = Color(0xFFFF8B86)
 internal val LostHatchDark = Color(0xFFA8322F)
 internal val Track = Color(0xFF2C3339)
