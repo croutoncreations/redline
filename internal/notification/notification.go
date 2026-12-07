@@ -35,11 +35,21 @@ type Service struct {
 }
 
 func (s Service) Notify(ctx context.Context, event domain.NotificationEvent) error {
-	if !s.Enabled || !s.Events[event.Type] {
+	if !s.Enabled || !s.subscribed(event.Type) {
 		return nil
 	}
 	_, err := s.deliver(ctx, event, false)
 	return err
+}
+
+// subscribed reports whether an event type is delivered. Follow-up
+// proposals feed the inbox badge in every app, so they are on unless the
+// events list opts out with "-followup.proposed".
+func (s Service) subscribed(eventType string) bool {
+	if eventType == domain.EventFollowupProposed {
+		return !s.Events["-"+eventType]
+	}
+	return s.Events[eventType]
 }
 
 // Test bypasses subscriptions, but never the global enabled setting.
@@ -78,7 +88,10 @@ func (s Service) deliver(ctx context.Context, event domain.NotificationEvent, te
 		return record, err
 	}
 	var pushResult *domain.PushResult
-	if s.Push != nil {
+	// A follow-up proposal wakes devices only when its settings say it is
+	// worth a push; it is still recorded for the inbox badge.
+	quiet := event.Type == domain.EventFollowupProposed && event.Data["push"] != "true" && !testPush
+	if s.Push != nil && !quiet {
 		kind := event.Type
 		if testPush {
 			kind = "test"

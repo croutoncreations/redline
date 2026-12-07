@@ -114,6 +114,8 @@ func kind(event string) string {
 		return "firesale"
 	case "test":
 		return "test"
+	case "followup":
+		return "followup"
 	default:
 		return "job"
 	}

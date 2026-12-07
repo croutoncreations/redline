@@ -120,7 +120,8 @@ func (e Executor) takeFollowups(ctx context.Context, run domain.Run, task domain
 	event := domain.NotificationEvent{
 		Version: 1, Type: domain.EventFollowupProposed, OccurredAt: e.now().UTC(),
 		ProviderAccountID: run.ProviderAccountID, TaskID: task.ID, RunID: run.ID,
-		Message: followupMessage(task.Name, count, important, result.titles),
+		Title:   followupTitle(count),
+		Message: followupMessage(task.Name, important, result.titles),
 		Data:    data,
 	}
 	if err := e.Notifier.Notify(ctx, event); err != nil {
@@ -128,18 +129,22 @@ func (e Executor) takeFollowups(ctx context.Context, run domain.Run, task domain
 	}
 }
 
-func followupMessage(taskName string, count, important int, titles []string) string {
-	head := fmt.Sprintf("%s: %d follow-up", taskName, count)
-	if count != 1 {
-		head += "s"
+func followupTitle(count int) string {
+	if count == 1 {
+		return "1 new follow-up"
 	}
+	return fmt.Sprintf("%d new follow-ups", count)
+}
+
+func followupMessage(taskName string, important int, titles []string) string {
+	text := taskName
 	if important > 0 {
-		head = fmt.Sprintf("%s: %d important, %d total", taskName, important, count)
+		text += fmt.Sprintf(": %d important", important)
 	}
 	if len(titles) > 0 {
-		head += ". " + titles[0]
+		text += ". " + titles[0]
 	}
-	return head
+	return text
 }
 
 func firstN(values []string, n int) []string {

@@ -145,3 +145,20 @@ func containsNotificationEnv(values []string, want string) bool {
 	}
 	return false
 }
+
+func TestFollowupProposalsAreRecordedEvenWhenNotListedInEvents(t *testing.T) {
+	store := &fakeNotificationStore{}
+	s := notification.Service{Enabled: true, Events: map[string]bool{domain.EventResetExpiring: true}, Store: store, Sink: notification.CommandSink{}}
+	event := domain.NotificationEvent{Type: domain.EventFollowupProposed, Data: map[string]string{"push": "false"}}
+	if err := s.Notify(t.Context(), event); err != nil || !store.created || store.status != "delivered" {
+		t.Fatalf("err=%v store=%+v", err, store)
+	}
+}
+
+func TestFollowupProposalsCanBeTurnedOffInEvents(t *testing.T) {
+	store := &fakeNotificationStore{}
+	s := notification.Service{Enabled: true, Events: map[string]bool{"-followup.proposed": true}, Store: store, Sink: notification.CommandSink{}}
+	if err := s.Notify(t.Context(), domain.NotificationEvent{Type: domain.EventFollowupProposed}); err != nil || store.created {
+		t.Fatalf("err=%v store=%+v", err, store)
+	}
+}

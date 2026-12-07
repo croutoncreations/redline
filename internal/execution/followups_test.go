@@ -57,6 +57,9 @@ func TestFinishedRunsProposalsBecomeFollowupsAndNotifyOnce(t *testing.T) {
 		t.Fatalf("followup.proposed events = %d", len(proposed))
 	}
 	event := proposed[0]
+	if event.Title != "2 new follow-ups" || event.Message != "Onboarding audit: 1 important. Fix A" {
+		t.Fatalf("title=%q message=%q", event.Title, event.Message)
+	}
 	if event.Data["count"] != "2" || event.Data["high"] != "1" || event.Data["push"] != "true" ||
 		!strings.Contains(event.Data["titles"], "Fix A") || event.Data["followup_id"] != "" {
 		t.Fatalf("event data = %+v", event.Data)
