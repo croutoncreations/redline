@@ -23,7 +23,7 @@ func fuRun(t *testing.T, db *store.DB, taskID, runID string) {
 	}
 	if _, err := db.GetTask(ctx, taskID); err != nil {
 		if err := db.CreateTask(ctx, domain.Task{ID: taskID, Name: "ToneClone onboarding audit",
-			ExecutionProfileID: profile.ID, Type: domain.Recurring, MinInterval: 24 * time.Hour}, fuBase); err != nil {
+			ExecutionProfileID: profile.ID, Type: domain.Recurring}, fuBase); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -91,5 +91,54 @@ func TestProposedFollowupsAreListedOpenWithBothParts(t *testing.T) {
 	}
 	if want := fuBase.Add(2*time.Minute + 30*24*time.Hour); first.ExpiresAt == nil || !first.ExpiresAt.Equal(want) {
 		t.Fatalf("expires_at = %v, want %v", first.ExpiresAt, want)
+	}
+}
+
+func TestRecurringFindingUpdatesTheOpenFollowupInsteadOfAddingOne(t *testing.T) {
+	t.Parallel()
+	db := openTaskDB(t)
+	policy := store.FollowupPolicy{TTL: 30 * 24 * time.Hour}
+	fuRun(t, db, "tc-audit", "run-1")
+	if _, err := db.ProposeFollowups(t.Context(), "run-1", []domain.FollowupProposal{emailProposal()}, policy, fuBase); err != nil {
+		t.Fatal(err)
+	}
+	first, _ := db.ListFollowups(t.Context(), store.FollowupFilter{State: domain.FollowupProposed})
+	if err := db.MarkFollowupsRead(t.Context(), store.FollowupSelection{IDs: []string{first[0].ID}}, fuBase); err != nil {
+		t.Fatal(err)
+	}
+
+	fuRun(t, db, "tc-audit", "run-2")
+	again := emailProposal()
+	again.Finding.Summary = "Still slow: 3 of 5 attempts over 2 minutes."
+	later := fuBase.Add(7 * 24 * time.Hour)
+	created, err := db.ProposeFollowups(t.Context(), "run-2", []domain.FollowupProposal{again}, policy, later)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created != 0 {
+		t.Fatalf("created = %d, want 0 (seen again)", created)
+	}
+	open, _ := db.ListFollowups(t.Context(), store.FollowupFilter{State: domain.FollowupProposed})
+	if len(open) != 1 {
+		t.Fatalf("open = %d, want 1", len(open))
+	}
+	item := open[0]
+	if item.SeenCount != 2 || item.RunID != "run-2" || item.Finding.Summary != again.Finding.Summary {
+		t.Fatalf("seen again should refresh the finding: %+v", item)
+	}
+	if item.Read {
+		t.Fatal("a finding seen again should be unread again")
+	}
+	if want := later.Add(30 * 24 * time.Hour); item.ExpiresAt == nil || !item.ExpiresAt.Equal(want) {
+		t.Fatalf("expiry clock should restart: %v, want %v", item.ExpiresAt, want)
+	}
+
+	// A dismissed finding that shows up again is a new item.
+	if err := db.DismissFollowup(t.Context(), item.ID, "not now", later); err != nil {
+		t.Fatal(err)
+	}
+	fuRun(t, db, "tc-audit", "run-3")
+	if created, err := db.ProposeFollowups(t.Context(), "run-3", []domain.FollowupProposal{emailProposal()}, policy, later.Add(time.Hour)); err != nil || created != 1 {
+		t.Fatalf("after dismissal: created=%d err=%v", created, err)
 	}
 }

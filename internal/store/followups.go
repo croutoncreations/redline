@@ -130,6 +130,26 @@ func (d *DB) ProposeFollowups(
 		if ttl > 0 {
 			ttlSeconds = int64(ttl / time.Second)
 		}
+		// The same finding from a later run of the same job refreshes the
+		// open item: newer evidence, unread again, expiry clock restarted.
+		var existing string
+		err = tx.QueryRowContext(ctx, `SELECT id FROM followups
+WHERE task_id = ? AND proposal_key = ? AND state IN ('proposed','snoozed')
+ORDER BY created_at DESC LIMIT 1`, taskID, p.Key).Scan(&existing)
+		if err == nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE followups SET run_id = ?, title = ?,
+finding_summary = ?, finding_evidence = ?, finding_impact = ?, severity = ?, kind = ?, size = ?,
+repository = ?, profile_id = ?, proposed_prompt = ?, report_url = ?, read_at = NULL,
+seen_count = seen_count + 1, expires_at = ?, ttl_seconds = ?, updated_at = ? WHERE id = ?`,
+				runID, p.Title, p.Finding.Summary, string(evidence), p.Finding.Impact, string(p.Severity),
+				p.Kind, p.Size, p.Repository, p.ProfileID, p.Prompt, p.ReportURL, expires, ttlSeconds,
+				formatTime(now), existing); err != nil {
+				return 0, fmt.Errorf("refresh follow-up: %w", err)
+			}
+			continue
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return 0, fmt.Errorf("find matching follow-up: %w", err)
+		}
 		id := newFollowupID()
 		if _, err := tx.ExecContext(ctx, `INSERT INTO followups(
 id, run_id, task_id, proposal_key, title, finding_summary, finding_evidence, finding_impact, severity,
@@ -267,4 +287,66 @@ func newFollowupID() string {
 	buf := make([]byte, 10)
 	_, _ = rand.Read(buf)
 	return "fu_" + hex.EncodeToString(buf)
+}
+
+// FollowupSelection picks follow-ups by id, by source run, or all open ones.
+type FollowupSelection struct {
+	IDs   []string
+	RunID string
+	All   bool
+}
+
+func (sel FollowupSelection) where() (string, []any, error) {
+	switch {
+	case len(sel.IDs) > 0:
+		marks := make([]string, len(sel.IDs))
+		args := make([]any, len(sel.IDs))
+		for i, id := range sel.IDs {
+			marks[i], args[i] = "?", id
+		}
+		return "id IN (" + strings.Join(marks, ",") + ")", args, nil
+	case sel.RunID != "":
+		return "run_id = ?", []any{sel.RunID}, nil
+	case sel.All:
+		return "1 = 1", nil, nil
+	}
+	return "", nil, fmt.Errorf("follow-ups are required: choose by id, run or all")
+}
+
+// MarkFollowupsRead clears the unread badge for the selected open
+// follow-ups without acting on them.
+func (d *DB) MarkFollowupsRead(ctx context.Context, sel FollowupSelection, now time.Time) error {
+	where, args, err := sel.where()
+	if err != nil {
+		return err
+	}
+	args = append([]any{formatTime(now), formatTime(now)}, args...)
+	if _, err := d.db.ExecContext(ctx, `UPDATE followups SET read_at = ?, updated_at = ?
+WHERE read_at IS NULL AND state IN ('proposed','snoozed') AND `+where, args...); err != nil {
+		return fmt.Errorf("mark follow-ups read: %w", err)
+	}
+	return nil
+}
+
+// DismissFollowup closes an open follow-up without queueing it.
+func (d *DB) DismissFollowup(ctx context.Context, id, reason string, now time.Time) error {
+	return d.transitionFollowup(ctx, id, `state = 'dismissed', dismissed_reason = ?`, []any{reason}, now)
+}
+
+// transitionFollowup acts on one open follow-up; acting also marks it read.
+func (d *DB) transitionFollowup(ctx context.Context, id, set string, args []any, now time.Time) error {
+	stamp := formatTime(now)
+	args = append(args, stamp, stamp, stamp, id)
+	result, err := d.db.ExecContext(ctx, `UPDATE followups SET `+set+`,
+read_at = COALESCE(read_at, ?), acted_at = ?, updated_at = ? WHERE id = ? AND state IN ('proposed','snoozed')`, args...)
+	if err != nil {
+		return fmt.Errorf("update follow-up: %w", err)
+	}
+	if changed, _ := result.RowsAffected(); changed == 0 {
+		if _, err := d.GetFollowup(ctx, id); err != nil {
+			return err
+		}
+		return fmt.Errorf("%w: follow-up %q is no longer open", ErrConflict, id)
+	}
+	return nil
 }
