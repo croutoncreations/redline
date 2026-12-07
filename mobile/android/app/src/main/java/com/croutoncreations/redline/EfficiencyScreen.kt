@@ -271,7 +271,12 @@ private fun EfficiencyBody(
             }
             report.monthly?.let { monthly -> monthlyItems(monthly, state.reportRange, onOpenAccount) }
             item(key = "legend") {
-                Legend(early = !lastWindow && state.includeEarly)
+                val weekly = report.weekly?.accounts.orEmpty()
+                val usesHistory = efficiencyLayout(range, weekly.size) == EfficiencyLayout.HISTORY_BARS
+                Legend(
+                    early = !lastWindow && state.includeEarly,
+                    measure = listLegendMeasure(weekly, report.monthly?.accounts.orEmpty(), weeklyHistory = weekly.isNotEmpty() && usesHistory),
+                )
             }
         }
     }
@@ -374,7 +379,11 @@ private fun EfficiencyDetailBody(
                 item(key = "detail-fill") { DetailFillPanel(detail, window) }
             }
             item(key = "detail-history") { DetailHistoryPanel(detail, state.allTimeLoading) }
-            item(key = "legend") { Legend(early = detail.history.any { it.isEarly }) }
+            item(key = "legend") {
+                // The detail draws the last window's fill chart and every window in its history.
+                val lastWindow = listOfNotNull(detail.account.lastWindow)
+                Legend(early = detail.history.any { it.isEarly }, measure = legendMeasure(lastWindow + detail.history))
+            }
         }
     }
 }
@@ -798,7 +807,7 @@ private fun RankedRow(rank: Int, account: EfficiencyAccount, onClick: () -> Unit
         Column(Modifier.weight(1f)) {
             Text(account.label, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(6.dp))
-            StackBar(account.split(), 7.dp)
+            StackBar(account.split(), 7.dp, measured = account.redline != null)
         }
         Spacer(Modifier.width(9.dp))
         UsedFigure(account.used, 14.sp, caption = null)
@@ -843,13 +852,13 @@ private fun LeaderRow(rank: Int?, account: EfficiencyAccount, detail: String, on
             Chevron()
         }
         Spacer(Modifier.height(9.dp))
-        StackBar(account.split(), 8.dp, Modifier.padding(start = 53.dp, end = 18.dp))
+        StackBar(account.split(), 8.dp, Modifier.padding(start = 53.dp, end = 18.dp), measured = account.redline != null)
     }
 }
 
-/** One horizontal bar: you, then Redline, then hatched lost. */
+/** One horizontal bar: you, Redline, then hatched lost; unmeasured usage is one grey band, not split. */
 @Composable
-private fun StackBar(split: EfficiencySplit, height: Dp, modifier: Modifier = Modifier) {
+private fun StackBar(split: EfficiencySplit, height: Dp, modifier: Modifier = Modifier, measured: Boolean = true) {
     Canvas(
         modifier
             .fillMaxWidth()
@@ -860,7 +869,7 @@ private fun StackBar(split: EfficiencySplit, height: Dp, modifier: Modifier = Mo
         val w = size.width
         val you = (w * split.you).toFloat()
         val rl = (w * split.redline).toFloat()
-        drawRect(UsedByYou, size = Size(you, size.height))
+        drawRect(if (measured) UsedByYou else UsedTotal, size = Size(you, size.height))
         drawRect(Good, topLeft = Offset(you, 0f), size = Size(rl, size.height))
         drawHatch(Offset(you + rl, 0f), Size(w - you - rl, size.height), stripe = 4.dp.toPx())
     }
@@ -911,8 +920,9 @@ private fun FillChart(window: EfficiencyWindow, period: String, modifier: Modifi
         // Chart text is in sp; grow the margins with the user's font size so
         // labels like "expired at reset" are not cut off at large scales.
         val textScale = maxOf(1f, fontScale)
-        val left = 34.dp.toPx() * textScale
-        val right = 104.dp.toPx() * textScale
+        val margins = fillMargins(size.width, density, textScale)
+        val left = margins.left
+        val right = margins.right
         val top = 14.dp.toPx()
         val bottom = 22.dp.toPx()
         val cw = size.width - left - right
@@ -955,8 +965,12 @@ private fun FillChart(window: EfficiencyWindow, period: String, modifier: Modifi
                 points.asReversed().forEach { p -> lineTo(x(p.t), y(lower(p))) }
                 close()
             }
-            drawPath(area({ it.you }, { 0.0 }), UsedByYou.copy(alpha = 0.9f))
-            drawPath(area({ it.used }, { it.you }), Good)
+            if (window.redline == null) {
+                drawPath(area({ it.used }, { 0.0 }), UsedTotal.copy(alpha = 0.9f))
+            } else {
+                drawPath(area({ it.you }, { 0.0 }), UsedByYou.copy(alpha = 0.9f))
+                drawPath(area({ it.used }, { it.you }), Good)
+            }
         }
 
         val finalUsed = points.lastOrNull()?.used ?: window.used
@@ -973,25 +987,35 @@ private fun FillChart(window: EfficiencyWindow, period: String, modifier: Modifi
         }
 
         // The final split, bottom up, with labels nudged apart when small.
+        if (!margins.showSide) return@Canvas
         val bx = left + cw + 10.dp.toPx()
         val bw = 14.dp.toPx()
-        drawRect(UsedByYou, Offset(bx, y(finalYou)), Size(bw, y(0.0) - y(finalYou)))
-        drawRect(Good, Offset(bx, y(finalUsed)), Size(bw, y(finalYou) - y(finalUsed)))
-        drawHatch(Offset(bx, y(1.0)), Size(bw, y(finalUsed) - y(1.0)))
-        data class Seg(val v0: Double, val v1: Double, val label: String, val color: Color)
+        val segments = fillSegments(window, finalUsed, finalYou)
+        segments.forEach { seg ->
+            val at = Offset(bx, y(seg.v1))
+            val extent = Size(bw, y(seg.v0) - y(seg.v1))
+            when (seg.part) {
+                FillPart.YOU -> drawRect(UsedByYou, at, extent)
+                FillPart.REDLINE -> drawRect(Good, at, extent)
+                FillPart.TOTAL -> drawRect(UsedTotal, at, extent)
+                FillPart.LOST -> drawHatch(at, extent)
+            }
+        }
         val gap = 24.dp.toPx() * textScale
         var floor = Float.MAX_VALUE
-        listOf(
-            Seg(0.0, finalYou, "used by you", UsedByYouText),
-            Seg(finalYou, finalUsed, "Redline jobs", Good),
-            Seg(finalUsed, 1.0, "expired at reset", LostText),
-        ).forEach { seg ->
+        segments.forEach { seg ->
+            val color = when (seg.part) {
+                FillPart.YOU -> UsedByYouText
+                FillPart.REDLINE -> Good
+                FillPart.TOTAL -> TextMuted
+                FillPart.LOST -> LostText
+            }
             if (seg.v1 - seg.v0 <= 0.015) return@forEach
             val mid = minOf((y(seg.v0) + y(seg.v1)) / 2, floor - gap)
             floor = mid
             val lx = bx + bw + 7.dp.toPx()
             text(measurer, percentText(seg.v1 - seg.v0), lx, mid - 5.dp.toPx() * textScale,
-                TextStyle(color = seg.color, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace))
+                TextStyle(color = color, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace))
             text(measurer, seg.label, lx, mid + 7.dp.toPx() * textScale, TextStyle(color = TextMuted, fontSize = 8.5.sp))
         }
     }
@@ -1017,7 +1041,7 @@ private fun HistoryChart(history: List<EfficiencyWindow>, modifier: Modifier) {
             val youH = (ch * bar.you).toFloat()
             val rlH = (ch * bar.redline).toFloat()
             val bottom = tickRoom + ch
-            drawRect(UsedByYou, Offset(x0, bottom - youH), Size(bw, youH))
+            drawRect(if (bar.measured) UsedByYou else UsedTotal, Offset(x0, bottom - youH), Size(bw, youH))
             drawRect(Good, Offset(x0, bottom - youH - rlH), Size(bw, rlH))
             drawHatch(Offset(x0, tickRoom), Size(bw, (ch * bar.lost).toFloat()))
             if (bar.early) drawRect(Warn, Offset(x0, 0f), Size(bw, 2.dp.toPx()))
@@ -1030,18 +1054,23 @@ private fun HistoryChart(history: List<EfficiencyWindow>, modifier: Modifier) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Legend(early: Boolean) {
+private fun Legend(early: Boolean, measure: LegendMeasure) {
+    val unmeasured = measure.unmeasured
+    val noneMeasured = measure.noneMeasured
     FlowRow(
         Modifier.fillMaxWidth().padding(horizontal = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        LegendItem("Used by you") { drawRect(UsedByYou) }
-        LegendItem("Used by Redline jobs") { drawRect(Good) }
-        LegendItem("Lost at reset") { drawHatch(Offset.Zero, size, stripe = 2.dp.toPx()) }
-        if (early) {
-            LegendItem("Reset came early") {
-                drawRect(Warn, Offset(0f, size.height / 2 - 1.5.dp.toPx()), Size(size.width, 3.dp.toPx()))
+        legendKeys(early, unmeasured, noneMeasured).forEach { key ->
+            when (key) {
+                "Used by you" -> LegendItem(key) { drawRect(UsedByYou) }
+                "Used by Redline jobs" -> LegendItem(key) { drawRect(Good) }
+                "Used (not split)" -> LegendItem(key) { drawRect(UsedTotal) }
+                "Lost at reset" -> LegendItem(key) { drawHatch(Offset.Zero, size, stripe = 2.dp.toPx()) }
+                else -> LegendItem(key) {
+                    drawRect(Warn, Offset(0f, size.height / 2 - 1.5.dp.toPx()), Size(size.width, 3.dp.toPx()))
+                }
             }
         }
     }

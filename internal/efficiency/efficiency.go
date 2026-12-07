@@ -164,14 +164,17 @@ type Group struct {
 }
 
 type Report struct {
-	Range  Range   `json:"range"`
-	Groups []Group `json:"groups"`
+	Range Range `json:"range"`
+	// ExcludeEarly says early windows were left out, so a client can tell
+	// which reports it may compare.
+	ExcludeEarly bool    `json:"exclude_early"`
+	Groups       []Group `json:"groups"`
 }
 
 // Build turns account readings into the efficiency report: a weekly group
 // first, then a monthly group, each present only when it has windows.
 func Build(in Input) Report {
-	report := Report{Range: in.Range, Groups: []Group{}}
+	report := Report{Range: in.Range, ExcludeEarly: in.ExcludeEarly, Groups: []Group{}}
 	groups := map[Period]*Group{
 		PeriodWeekly:  {Period: PeriodWeekly, Unit: "wk", Accounts: []AccountReport{}},
 		PeriodMonthly: {Period: PeriodMonthly, Unit: "mo", Accounts: []AccountReport{}},

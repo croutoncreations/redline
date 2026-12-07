@@ -7,6 +7,10 @@ import "time"
 // by seconds between polls; a real rollover moves it by a whole period.
 const rolloverShift = time.Hour
 
+// rolloverJitter is how far before the old reset estimate a new window can be
+// seen and still count as scheduled: estimates drift by seconds between polls.
+const rolloverJitter = time.Minute
+
 // RolloverKind says whether the old window ran out its clock or was replaced
 // before its scheduled end (a redeemed banked reset or a provider reset).
 type RolloverKind string
@@ -44,6 +48,14 @@ type Rollover struct {
 // which must be ordered oldest first. Only rollovers whose new window is
 // first observed in [since, until) are returned.
 func DetectRollovers(observations []WeeklyObservation, since, until time.Time) []Rollover {
+	rollovers, _ := detectRollovers(observations, since, until)
+	return rollovers
+}
+
+// detectRollovers is DetectRollovers that also returns the reading the next
+// one would be paired with (nil if none), so an incremental refresh resumes
+// exactly where a full pass would be.
+func detectRollovers(observations []WeeklyObservation, since, until time.Time) ([]Rollover, *WeeklyObservation) {
 	rollovers := make([]Rollover, 0)
 	var previous *WeeklyObservation
 	for index := range observations {
@@ -51,10 +63,16 @@ func DetectRollovers(observations []WeeklyObservation, since, until time.Time) [
 		if !usableForRollover(*current) {
 			continue
 		}
+		// Two sources can report at the same instant and disagree about the
+		// reset; a window seen for no time at all didn't end, so keep pairing
+		// with the earlier reading.
+		if previous != nil && current.ResetsAt.Sub(previous.ResetsAt) >= rolloverShift && current.ObservedAt.Equal(previous.ObservedAt) {
+			continue
+		}
 		if previous != nil && current.ResetsAt.Sub(previous.ResetsAt) >= rolloverShift &&
 			!current.ObservedAt.Before(since) && current.ObservedAt.Before(until) {
 			kind := RolloverScheduled
-			if current.ObservedAt.Before(previous.ResetsAt) {
+			if current.ObservedAt.Before(previous.ResetsAt.Add(-rolloverJitter)) {
 				kind = RolloverEarly
 			}
 			gap := previous.ResetsAt.Sub(previous.ObservedAt)
@@ -76,7 +94,7 @@ func DetectRollovers(observations []WeeklyObservation, since, until time.Time) [
 		}
 		previous = current
 	}
-	return rollovers
+	return rollovers, previous
 }
 
 // usableForRollover is whether a reading reports a live window: readings with

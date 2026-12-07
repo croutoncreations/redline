@@ -23,7 +23,7 @@
   // "4" and "12" count each account's own windows: weeks, or months for a
   // monthly quota. rangeLabel(range, 'mo') names a monthly section's range.
   const rangeLabel = (range, unit) => ({ last: 'last window', all: 'all time' }[range] || `last ${range} ${unit === 'mo' ? 'months' : 'weeks'}`);
-  const COLOR = { you: '#5d8fbf', redline: '#72d9a4', lostText: '#ff8b86', youText: '#8ec5ff', muted: '#91989e', early: '#efbd62', grid: '#20262b' };
+  const COLOR = { you: '#5d8fbf', total: '#7d8790', redline: '#72d9a4', lostText: '#ff8b86', youText: '#8ec5ff', muted: '#91989e', early: '#efbd62', grid: '#20262b' };
   const HATCH = 'url(#eff-hatch)';
   const body = document.getElementById('eff-body'), status = document.getElementById('eff-status');
   // Screen readers get one line per load; the report itself is not a live region.
@@ -101,7 +101,12 @@
       if (id !== allTimeID) return;
       allTimeState = 'failed'; // the comparison card stays a plain summary
     }
-    if (!loading) render();
+    if (loading) return;
+    // Re-rendering replaces the list; keep focus on the account link it was on.
+    const focused = document.activeElement?.closest?.('a[data-eff-account]');
+    const keep = focused && body.contains(focused) ? { id: focused.dataset.effAccount, list: focused.dataset.effList } : null;
+    render();
+    if (keep) body.querySelector(`a[data-eff-account="${CSS.escape(keep.id)}"][data-eff-list="${CSS.escape(keep.list)}"]`)?.focus({ preventScroll: true });
   }
   const weeklyGroup = () => report?.groups?.find(group => group.period === 'weekly') || null;
   const monthlyGroup = () => report?.groups?.find(group => group.period === 'monthly') || null;
@@ -225,20 +230,31 @@
   const CHEVRON = '<svg class="eff-chev" width="8" height="12" viewBox="0 0 8 12" aria-hidden="true" focusable="false"><path d="M1.75 1.5 6.25 6l-4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const accountLink = (account, list, content, cls = 'eff-row-link') => `<a class="${cls}" href="${esc(urlFor({ ...state, account: account.provider_account_id }))}" data-eff-account="${esc(account.provider_account_id)}" data-eff-list="${list}">${content}</a>`;
   const rlShare = account => known(account.redline) && account.windows ? Math.min(account.used, account.redline / account.windows) : 0;
-  // One stacked bar: used by you, used by Redline jobs, lost (hatched).
-  function stack(used, redline) {
+  // One stacked bar: used by you, used by Redline jobs, lost (hatched). An
+  // unmeasured Redline share shows total usage in neutral grey, not split.
+  function stack(used, redline, measured = true) {
     const you = Math.max(0, used - redline);
     return `<svg class="eff-stack" width="100%" height="100%" aria-hidden="true" focusable="false">
       <rect class="track" width="100%" height="100%"/>
-      <rect x="0" width="${(you * 100).toFixed(2)}%" height="100%" fill="${COLOR.you}"/>
+      <rect x="0" width="${(you * 100).toFixed(2)}%" height="100%" fill="${measured ? COLOR.you : COLOR.total}" data-part="${measured ? 'you' : 'used'}"/>
       <rect x="${(you * 100).toFixed(2)}%" width="${(redline * 100).toFixed(2)}%" height="100%" fill="${COLOR.redline}"/>
       <rect x="${(used * 100).toFixed(2)}%" width="${((1 - used) * 100).toFixed(2)}%" height="100%" fill="${HATCH}"/></svg>`;
   }
   // `unmeasured`: some account's Redline share is unknown, so say what its dash means.
-  const legend = (early, unmeasured) => `<div class="eff-legend"><span><i class="you"></i>Used by you</span><span><i class="rl"></i>Used by Redline jobs</span><span><i class="lost"></i>Lost at reset</span>${early ? '<span><i class="early"></i>Reset came early</span>' : ''}${unmeasured ? '<span class="eff-unknown-key">— not measured (no calibrated allowance yet)</span>' : ''}</div>`;
+  // Accounts with no measured Redline share show total usage in grey; when
+  // none is measured, the you/Redline keys are left out.
+  const legend = (early, unmeasured, noneMeasured = false) => `<div class="eff-legend">${noneMeasured ? '' : '<span><i class="you"></i>Used by you</span><span><i class="rl"></i>Used by Redline jobs</span>'}${unmeasured ? '<span><i class="total"></i>Used (not split)</span>' : ''}<span><i class="lost"></i>Lost at reset</span>${early ? '<span><i class="early"></i>Reset came early</span>' : ''}${unmeasured ? '<span class="eff-unknown-key">— not measured (no calibrated allowance yet)</span>' : ''}</div>`;
   // How many accounts the Redline figure covers, when it covers some but not all.
   const coverage = list => { const measured = list.filter(account => known(account.redline)).length; return measured && measured < list.length ? `measured on ${measured} of ${list.length} accounts` : ''; };
   const unmeasured = list => list.some(account => !known(account.redline));
+  const noneMeasured = list => list.every(account => !known(account.redline));
+  // Timelines draw each window; an account's total is unknown if any window
+  // is, so their legend follows the windows instead.
+  const windowsOf = list => list.flatMap(account => account.history || []);
+  const timelineLegend = (early, list) => {
+    const windows = windowsOf(list);
+    return legend(early, windows.some(window => !known(window.redline)), windows.every(window => !known(window.redline)));
+  };
   const redlineCell = (value, lastWindow, unit) => !known(value) ? '<span class="eff-unknown" title="Not measured: Redline needs a calibrated allowance to price its jobs">—</span>'
     : value > .005 ? `<span class="good">+${lastWindow ? `${pct(value)}%` : amount(value, unit)}</span>` : (lastWindow ? '0%' : `0 ${unit}`);
 
@@ -258,7 +274,11 @@
     const area = (top, bottom) => points.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)},${y(top(p)).toFixed(1)}`).join('') +
       points.slice().reverse().map(p => `L${x(p.t).toFixed(1)},${y(bottom(p)).toFixed(1)}`).join('') + 'Z';
     const final = points[points.length - 1], left = 1 - final.used, unit = account.unit;
-    const label = `${account.label}: ${pct(final.used)}% used (${pct(final.you)}% by you, ${pct(final.used - final.you)}% by Redline jobs), ${pct(left)}% expired at reset`;
+    // Without a measured Redline share the split is unknown: show total usage.
+    const measured = known(window.redline);
+    const label = measured
+      ? `${account.label}: ${pct(final.used)}% used (${pct(final.you)}% by you, ${pct(final.used - final.you)}% by Redline jobs), ${pct(left)}% expired at reset`
+      : `${account.label}: ${pct(final.used)}% used (Redline's share not measured), ${pct(left)}% expired at reset`;
     let axes = '', side = '';
     if (!mini) {
       // A week gets a tick a day; a month (Cursor) a tick a week, by date.
@@ -275,10 +295,13 @@
       // Top to bottom: expired, Redline jobs, used by you. Each label sits at
       // its segment's middle but is pushed down to keep clear of the one
       // above, so a thin slice never puts two labels on top of each other.
-      const segments = [
+      const segments = measured ? [
         [final.used, 1, HATCH, 'expired at reset', COLOR.lostText],
         [final.you, final.used, COLOR.redline, 'Redline jobs', COLOR.redline],
         [0, final.you, COLOR.you, 'used by you', COLOR.youText],
+      ] : [
+        [final.used, 1, HATCH, 'expired at reset', COLOR.lostText],
+        [0, final.used, COLOR.total, 'used in total', COLOR.muted],
       ];
       let nextTop = -Infinity;
       for (const [v0, v1, fill, text, color] of segments) {
@@ -295,8 +318,8 @@
       ${axes}
       <line x1="${L}" x2="${L + cw}" y1="${y(1)}" y2="${y(1)}" stroke="${COLOR.lostText}" stroke-dasharray="4 3" opacity=".7"/>
       ${mini ? '' : `<text x="${L + 4}" y="${y(1) - 4}" class="limit">100% of ${unit === 'mo' ? 'monthly' : 'weekly'} allowance</text>`}
-      <path d="${area(p => p.you, () => 0)}" fill="${COLOR.you}" opacity=".9"/>
-      <path d="${area(p => p.used, p => p.you)}" fill="${COLOR.redline}"/>
+      ${measured ? `<path d="${area(p => p.you, () => 0)}" fill="${COLOR.you}" opacity=".9"/>
+      <path d="${area(p => p.used, p => p.you)}" fill="${COLOR.redline}"/>` : `<path d="${area(p => p.used, () => 0)}" fill="${COLOR.total}" opacity=".9"/>`}
       ${mini ? `<rect x="${gap - 3}" y="${y(1)}" width="3" height="${Math.max(0, y(final.used) - y(1))}" fill="${HATCH}"/>`
         : `<rect x="${gap - 1}" y="${y(1)}" width="2" height="${Math.max(0, y(final.used) - y(1))}" fill="#f0524d"/>
          ${left > .08 ? `<text x="${gap - 8}" y="${(y(1) + y(final.used)) / 2 + 4}" class="never" text-anchor="end">${pct(left)}% never used ↘</text>` : ''}`}
@@ -313,9 +336,9 @@
     const x = at => (new Date(at).getTime() - t0) / span * width;
     const bars = windows.map(window => {
       const x0 = x(window.started_at), x1 = x(window.ended_at), bw = Math.max(1.5, x1 - x0 - (x1 - x0 > 8 ? 2 : .6));
-      const used = Math.min(1, window.used), redline = known(window.redline) ? Math.min(used, window.redline) : 0, you = used - redline;
+      const measured = known(window.redline), used = Math.min(1, window.used), redline = measured ? Math.min(used, window.redline) : 0, you = used - redline;
       return `<g><title>${esc(`${date(window.started_at)} – ${date(window.ended_at)}${window.kind === 'early' ? ' (early reset)' : ''}: ${pct(used)}% used, ${pct(1 - used)}% lost${known(window.redline) ? `, ${pct(redline)}% by Redline jobs` : ''}`)}</title>
-        <rect x="${x0}" y="${ch * (1 - you)}" width="${bw}" height="${ch * you}" fill="${COLOR.you}"/>
+        <rect x="${x0}" y="${ch * (1 - you)}" width="${bw}" height="${ch * you}" fill="${measured ? COLOR.you : COLOR.total}" data-part="${measured ? 'you' : 'used'}"/>
         <rect x="${x0}" y="${ch * (1 - used)}" width="${bw}" height="${ch * redline}" fill="${COLOR.redline}"/>
         <rect x="${x0}" y="0" width="${bw}" height="${ch * (1 - used)}" fill="${HATCH}"/>
         ${window.kind === 'early' && showEarly ? `<rect class="early-tick" x="${x0}" y="-3" width="${bw}" height="2" fill="${COLOR.early}"/>` : ''}</g>`;
@@ -371,7 +394,7 @@
       <tbody>${list.map((account, index) => `<tr data-account="${esc(account.provider_account_id)}" data-eff-row>
         <td class="rank">${index + 1}</td>
         <td><div class="eff-acct">${logo(account)}<div>${accountLink(account, 'ranked', `<strong>${esc(account.label)}</strong>`)}<small>${unit === 'mo' ? 'monthly' : 'weekly'} · ${esc(providerName(account.provider))}</small></div></div></td>
-        <td class="bar-col"><div class="eff-bar">${stack(account.used, rlShare(account))}</div></td>
+        <td class="bar-col"><div class="eff-bar">${stack(account.used, rlShare(account), known(account.redline))}</div></td>
         <td class="num ${tone(account.used)}" data-col="used">${pct(account.used)}%</td>
         <td class="num" data-col="lost">${lastWindow ? `${pct(1 - account.used)}%` : amount(account.lost, unit)}</td>
         <td class="num" data-col="redline">${redlineCell(account.redline, lastWindow, unit)}</td>
@@ -385,7 +408,7 @@
   function leaderboard(list, unit, lastWindow) {
     return `<ol class="eff-board">${list.map((account, index) => `<li data-account="${esc(account.provider_account_id)}">${accountLink(account, 'board', `<div class="top"><span class="rank">${index + 1}</span>${logo(account)}<div><strong>${esc(account.label)}</strong>
       <small>${lastWindow ? `ended ${date(account.last_window.ended_at)}${account.last_window.kind === 'early' ? ' · early' : ''} · ` : ''}${amount(account.lost, unit)} lost${known(account.redline) && account.redline >= .005 ? ` · <span class="good">+${amount(account.redline, unit).replace(` ${unit}`, '')} Redline</span>` : ''}</small></div>
-      <b class="num ${tone(account.used)}">${pct(account.used)}%</b>${CHEVRON}</div><div class="eff-bar">${stack(account.used, rlShare(account))}</div>`, 'eff-board-link')}</li>`).join('')}</ol>`;
+      <b class="num ${tone(account.used)}">${pct(account.used)}%</b>${CHEVRON}</div><div class="eff-bar">${stack(account.used, rlShare(account), known(account.redline))}</div>`, 'eff-board-link')}</li>`).join('')}</ol>`;
   }
 
   function hero(group, list) {
@@ -451,25 +474,25 @@
         const detail = single ? ` · ${date(account.last_window.started_at)} – ${date(account.last_window.ended_at)}` : ` · ended ${date(account.last_window.ended_at)}${account.last_window.kind === 'early' ? ' (early)' : ''}`;
         return `<article class="panel eff-card" data-account="${esc(account.provider_account_id)}"><div class="eff-card-head">${accountHead(account, group.unit, detail, 'cards')}<div class="eff-figure"><b class="${tone(account.used)}">${pct(account.used)}%</b><small>used · ${pct(1 - account.used)}% lost</small></div></div>
           ${single ? '<p class="eff-note">How the week’s allowance filled up. Whatever is still empty at the reset expires.</p>' : ''}
-          ${fillChart(account, w, single ? 260 : narrow ? 190 : 200, false)}${single ? legend(false, unmeasured(list)) : ''}</article>`;
+          ${fillChart(account, w, single ? 260 : narrow ? 190 : 200, false)}${single ? legend(false, unmeasured(list), noneMeasured(list)) : ''}</article>`;
       }).join('');
-      return n === 1 && !narrow ? cards : `<div class="eff-grid2">${cards}</div>${legend(false, unmeasured(list))}`;
+      return n === 1 && !narrow ? cards : `<div class="eff-grid2">${cards}</div>${legend(false, unmeasured(list), noneMeasured(list))}`;
     }
     if (last) {
-      return `<section class="panel eff-ranked" aria-labelledby="eff-ranked-title"><div class="eff-card-head"><h2 id="eff-ranked-title">Ranked by allowance used</h2>${narrow ? '' : legend(false, unmeasured(list))}</div>
-        ${narrow ? leaderboard(list, group.unit, true) + legend(false, unmeasured(list)) : rankedTable(list, group.unit, true, true)}</section>`;
+      return `<section class="panel eff-ranked" aria-labelledby="eff-ranked-title"><div class="eff-card-head"><h2 id="eff-ranked-title">Ranked by allowance used</h2>${narrow ? '' : legend(false, unmeasured(list), noneMeasured(list))}</div>
+        ${narrow ? leaderboard(list, group.unit, true) + legend(false, unmeasured(list), noneMeasured(list)) : rankedTable(list, group.unit, true, true)}</section>`;
     }
     if (n <= 2) {
       return list.map(account => `<article class="panel eff-card" data-account="${esc(account.provider_account_id)}"><div class="eff-card-head">${accountHead(account, group.unit, ` · ${account.windows} windows${account.early_windows ? ` · ${account.early_windows} ended early` : ''}`, 'cards')}
         <div class="eff-figures"><div class="eff-figure"><b class="${tone(account.used)}">${pct(account.used)}%</b><small>used</small></div><div class="eff-figure"><b class="bad">${fixed(account.lost, 1)}</b><small>${longUnit(group.unit)} lost</small></div><div class="eff-figure"><b class="${known(account.redline) ? 'good' : 'eff-unknown'}">${known(account.redline) ? fixed(account.redline, 1) : '—'}</b><small>${longUnit(group.unit)} by Redline</small></div></div></div>
-        ${timeline(account, inner, narrow ? (n === 1 ? 150 : 110) : (n === 1 ? 230 : 150), state.early)}</article>`).join('') + legend(earlyOn, unmeasured(list));
+        ${timeline(account, inner, narrow ? (n === 1 ? 150 : 110) : (n === 1 ? 230 : 150), state.early)}</article>`).join('') + timelineLegend(earlyOn, list);
     }
     if (narrow) {
-      return `<section class="panel eff-ranked" aria-labelledby="eff-board-title"><div class="eff-card-head"><h2 id="eff-board-title">Leaderboard</h2><span class="eff-note">avg used</span></div>${leaderboard(list, group.unit, false)}${legend(false, unmeasured(list))}</section>`;
+      return `<section class="panel eff-ranked" aria-labelledby="eff-board-title"><div class="eff-card-head"><h2 id="eff-board-title">Leaderboard</h2><span class="eff-note">avg used</span></div>${leaderboard(list, group.unit, false)}${legend(false, unmeasured(list), noneMeasured(list))}</section>`;
     }
     return `<section class="panel eff-heat" aria-labelledby="eff-heat-title"><div class="eff-card-head"><div><h2 id="eff-heat-title">Every week, every account</h2><p class="eff-sub">Each cell is a calendar week · greener = less lost · a number means several resets that week · white dot = Redline jobs ran</p></div>
         <div class="eff-legend"><span><i class="heat0"></i>0% lost</span><span><i class="heat30"></i>30%</span><span><i class="heat60"></i>60%+</span></div></div>${heatmap(list, inner)}</section>
-      <section class="panel eff-ranked" aria-labelledby="eff-board-title"><div class="eff-card-head"><h2 id="eff-board-title">Leaderboard · ${rangeLabel(state.range, group.unit)}</h2>${legend(false, unmeasured(list))}</div>${rankedTable(list, group.unit, false, false)}</section>`;
+      <section class="panel eff-ranked" aria-labelledby="eff-board-title"><div class="eff-card-head"><h2 id="eff-board-title">Leaderboard · ${rangeLabel(state.range, group.unit)}</h2>${legend(false, unmeasured(list), noneMeasured(list))}</div>${rankedTable(list, group.unit, false, false)}</section>`;
   }
 
   function monthlySection(group, width, narrow) {
@@ -479,8 +502,10 @@
     const figures = `<div class="eff-figures left"><div class="eff-figure"><b class="${tone(totals.used)}">${pct(totals.used)}%</b><small>used</small></div><div class="eff-figure"><b class="bad">${fixed(totals.lost, 2)} mo</b><small>lost</small></div><div class="eff-figure"><b class="${known(totals.redline) ? 'good' : 'eff-unknown'}">${known(totals.redline) ? `+${fixed(totals.redline, 2)} mo` : '—'}</b><small>by Redline</small></div></div>`;
     const content = last ? (narrow ? leaderboard(list, 'mo', true) : rankedTable(list, 'mo', true, true))
       : list.map(account => `<div class="eff-monthly-row" data-eff-row><div class="eff-monthly-account">${accountHead(account, 'mo', ` · ${account.windows} month${account.windows === 1 ? '' : 's'}`, 'monthly')}${CHEVRON}</div>${timeline(account, inner, 90, false)}</div>`).join('');
+    // Bars (last window) follow each account; timelines follow their windows.
+    const key = last ? legend(false, unmeasured(list), noneMeasured(list)) : timelineLegend(false, list);
     return `<section id="eff-monthly" class="eff-section" aria-labelledby="eff-monthly-title"><div class="eff-section-title"><h2 id="eff-monthly-title">Monthly quotas${state.range === 'last' ? '' : ` · ${rangeLabel(state.range, 'mo')}`}</h2><span class="eff-note">Measured against each account’s monthly allowance, kept out of the weekly totals above.</span></div>
-      <div class="panel"><div class="eff-card-head">${figures}${narrow ? '' : legend(false, unmeasured(list))}</div>${content}${narrow ? legend(false, unmeasured(list)) : ''}</div></section>`;
+      <div class="panel"><div class="eff-card-head">${figures}${narrow ? '' : key}</div>${content}${narrow ? key : ''}</div></section>`;
   }
 
   // ---------- account detail ----------
@@ -494,7 +519,7 @@
     const fill = `<article class="panel eff-card eff-detail-card" aria-labelledby="eff-fill-title"><div class="eff-card-head"><div><h2 id="eff-fill-title">${last ? 'Last window' : 'Latest window'} · ${date(lw.started_at)} – ${date(lw.ended_at)}${lw.kind === 'early' ? ' <span class="eff-pill">early reset</span>' : ''}</h2>
         <p class="eff-sub">How the ${monthly ? 'month' : 'week'}’s allowance filled up. Whatever is still empty at the reset expires.</p></div>
         <div class="eff-figure"><b class="${tone(lw.used)}">${pct(lw.used)}%</b><small>used · ${pct(1 - lw.used)}% lost</small></div></div>
-        ${fillChart(account, inner, narrow ? 200 : 250, false)}${legend(false, !known(lw.redline))}</article>`;
+        ${fillChart(account, inner, narrow ? 200 : 250, false)}${legend(false, !known(lw.redline), !known(lw.redline))}</article>`;
     return hero(scope, [account]) + callout(scope) + fill + detailHistory(account, inner, narrow);
   }
   function detailHistory(account, inner, narrow) {
@@ -515,7 +540,7 @@
     }
     const figures = `<div class="eff-figures"><div class="eff-figure"><b class="${tone(history.used)}">${pct(history.used)}%</b><small>avg used</small></div><div class="eff-figure"><b class="bad">${fixed(history.lost, 1)}</b><small>${longUnit(unit)} lost</small></div><div class="eff-figure"><b class="${known(history.redline) ? 'good' : 'eff-unknown'}">${known(history.redline) ? fixed(history.redline, 1) : '—'}</b><small>${longUnit(unit)} by Redline</small></div></div>`;
     const count = `${history.windows} window${history.windows === 1 ? '' : 's'}${history.early_windows ? ` · ${history.early_windows} ended by an early reset` : ''}`;
-    return wrap(`${head(`${intro} ${count}.`)}${figures}</div>${timeline(history, inner, narrow ? 150 : 210, state.early)}${legend(state.early && history.early_windows > 0, !known(history.redline))}`);
+    return wrap(`${head(`${intro} ${count}.`)}${figures}</div>${timeline(history, inner, narrow ? 150 : 210, state.early)}${timelineLegend(state.early && history.early_windows > 0, [history])}`);
   }
   // The account isn't in this report: say so and offer the way back.
   function detailMissing() {

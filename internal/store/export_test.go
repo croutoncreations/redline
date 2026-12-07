@@ -46,3 +46,14 @@ WHERE id > COALESCE((SELECT last_snapshot_id FROM usage_rollover_cursors WHERE p
 		account, provider).Scan(&count)
 	return count, err
 }
+
+// ExplainOldestSnapshotTime returns the query plan of the oldest-snapshot lookup.
+func (d *DB) ExplainOldestSnapshotTime(ctx context.Context) ([]string, error) {
+	return d.explain(ctx, oldestSnapshotQuery)
+}
+
+// ForgetMigration removes a migration's record so the next Open runs it again.
+func (d *DB) ForgetMigration(ctx context.Context, version int) error {
+	_, err := d.db.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version = ?`, version)
+	return err
+}

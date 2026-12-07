@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test');
-const { loadDashboard } = require('./harness');
+const { efficiencyFixture, loadDashboard } = require('./harness');
 
 // The Efficiency page: how much paid allowance each account used, lost at
 // reset, and how much Redline jobs put to work. Mocked API, synthetic data.
@@ -474,3 +474,64 @@ for (const [query, accounts] of [['', 1], ['', 2], ['range=all', 1], ['range=12'
     await expect(page.getByRole('link', { name: 'All accounts' })).toBeVisible();
   });
 }
+
+// Without a calibrated allowance Redline's share is unknown, so the charts
+// show total usage and never call it "used by you".
+test('an unmeasured window shows total usage, not usage by you', async ({ page }) => {
+  await openEfficiency(page, { efficiency: { accounts: 1, redlineNull: true } });
+  const chart = page.getByRole('img', { name: /Claude · main: 54% used \(Redline's share not measured\), 46% expired at reset/ });
+  await expect(chart).toContainText('used in total');
+  await expect(chart).not.toContainText('used by you');
+  await expect(chart).not.toContainText('Redline jobs');
+  const key = page.locator('.eff-legend').first();
+  await expect(key).toContainText('Used (not split)');
+  await expect(key).not.toContainText('Used by you');
+});
+
+test('unmeasured history bars are not split into you and Redline', async ({ page }) => {
+  await openEfficiency(page, { query: 'range=all', efficiency: { accounts: 1, redlineNull: true } });
+  await expect(page.locator('.eff-timeline rect[data-part="you"]')).toHaveCount(0);
+  await expect(page.locator('.eff-timeline rect[data-part="used"]').first()).toBeVisible();
+  await expect(page.locator('.eff-legend').first()).toContainText('Used (not split)');
+});
+
+// Closing a detail before its all-time request finishes puts focus back on
+// the row; the request finishing afterwards must not take it away.
+test('focus stays on the account link when the background history arrives', async ({ page }) => {
+  const state = await openEfficiency(page);
+  let release;
+  state.efficiencyGate = new Promise(resolve => { release = resolve; });
+  await page.locator('tr[data-account="claude-main"] a[data-eff-account]').click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Claude · main');
+  await page.getByRole('link', { name: 'All accounts' }).first().click();
+  const link = page.locator('tr[data-account="claude-main"] a[data-eff-account]');
+  await expect(link).toBeFocused();
+  // Mark the link on screen, so we can tell when the response re-renders it.
+  await link.evaluate(element => { element.dataset.beforeHistory = '1'; });
+  release();
+  await expect(page.locator('a[data-before-history]')).toHaveCount(0);
+  await expect(link).toBeFocused();
+});
+
+// Legends follow the bars actually drawn: an account whose total is unknown
+// can still have measured windows, which keep their blue and green.
+test('a timeline legend keeps the split keys while some windows are measured', async ({ page }) => {
+  const mixed = params => {
+    const report = efficiencyFixture({ accounts: 1, range: params.range });
+    const account = report.groups[0].accounts[0];
+    account.redline = null;
+    account.history[0].redline = null;
+    return report;
+  };
+  await openEfficiency(page, { query: 'range=all', efficiency: mixed });
+  const key = page.locator('.eff-legend').first();
+  await expect(key).toContainText('Used by you');
+  await expect(key).toContainText('Used (not split)');
+});
+
+test('an unmeasured last window in the detail lists only what it draws', async ({ page }) => {
+  await openEfficiency(page, { query: 'account=claude-main', efficiency: { accounts: 8, redlineNull: true } });
+  const fill = page.locator('.eff-card').filter({ has: page.locator('.eff-fill') }).first();
+  await expect(fill.locator('.eff-legend')).toContainText('Used (not split)');
+  await expect(fill.locator('.eff-legend')).not.toContainText('Used by you');
+});

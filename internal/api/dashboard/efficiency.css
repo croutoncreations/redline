@@ -85,7 +85,7 @@
 
 .eff-legend{display:flex;gap:6px 14px;font-size:11px;color:var(--muted);align-items:center;flex-wrap:wrap}
 .eff-legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
-.eff-legend i.you{background:var(--you)}.eff-legend i.rl{background:var(--green)}
+.eff-legend i.you{background:var(--you)}.eff-legend i.total{background:#7d8790}.eff-legend i.rl{background:var(--green)}
 .eff-legend i.lost{background:repeating-linear-gradient(135deg,#f0524d 0 3px,#a8322f 3px 6px)}
 .eff-legend i.early{background:var(--amber);height:3px;vertical-align:3px}
 .eff-legend i.heat0{background:rgb(46,110,80)}.eff-legend i.heat30{background:rgb(143,96,78)}.eff-legend i.heat60{background:rgb(240,82,77)}

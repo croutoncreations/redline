@@ -2,6 +2,7 @@ package com.croutoncreations.redline
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -366,5 +367,85 @@ class EfficiencyModelsTest {
             "Bravo: 60% used, 40% lost at reset, Redline use unknown",
             efficiencyDescription(bravo),
         )
+    }
+
+    @Test
+    fun anUnmeasuredWindowIsShownAsTotalUsageNotUsageByYou() {
+        val window = EfficiencyWindow(startedAt = "2026-07-01T00:00:00Z", endedAt = "2026-07-08T00:00:00Z", used = 0.6, lost = 0.4, redline = null)
+        assertEquals(
+            listOf(FillSegment(0.0, 0.6, "used in total", FillPart.TOTAL), FillSegment(0.6, 1.0, "expired at reset", FillPart.LOST)),
+            fillSegments(window, finalUsed = 0.6, finalYou = 0.6),
+        )
+        val measured = window.copy(redline = 0.1)
+        assertEquals(
+            listOf("used by you", "Redline jobs", "expired at reset"),
+            fillSegments(measured, finalUsed = 0.6, finalYou = 0.5).map { it.label },
+        )
+        val bars = historyBars(listOf(window, measured))
+        assertFalse(bars[0].measured)
+        assertTrue(bars[1].measured)
+    }
+
+    @Test
+    fun legendKeysFollowWhatWasMeasured() {
+        assertEquals(listOf("Used by you", "Used by Redline jobs", "Lost at reset"), legendKeys(early = false, unmeasured = false, noneMeasured = false))
+        assertEquals(listOf("Used by you", "Used by Redline jobs", "Used (not split)", "Lost at reset"), legendKeys(early = false, unmeasured = true, noneMeasured = false))
+        assertEquals(listOf("Used (not split)", "Lost at reset", "Reset came early"), legendKeys(early = true, unmeasured = true, noneMeasured = true))
+    }
+
+    @Test
+    fun fillMarginsShrinkSoTheChartAlwaysHasRoom() {
+        // Normal: full margins with the final-split column.
+        val roomy = fillMargins(width = 330f, density = 1f, textScale = 1f)
+        assertEquals(34f, roomy.left, 1e-3f)
+        assertEquals(104f, roomy.right, 1e-3f)
+        assertTrue(roomy.showSide)
+        // 264dp at font scale 2: scaled margins (276dp) would leave nothing to draw.
+        val tight = fillMargins(width = 264f, density = 1f, textScale = 2f)
+        assertFalse(tight.showSide)
+        assertTrue(264f - tight.left - tight.right >= 120f)
+    }
+
+    @Test
+    fun theAllTimeComparisonIsOnlyPairedWithAReportOfTheSameEarlySetting() {
+        val withEarly = report().copy(range = "last", excludeEarly = false)
+        val allTimeWithout = report().copy(range = "all", excludeEarly = true)
+        val detail = efficiencyDetail(withEarly, "acct-a", allTime = allTimeWithout)!!
+        assertNull(detail.allTimeUsed)
+        assertFalse(detail.historyIsAllTime)
+        val allTimeWith = allTimeWithout.copy(excludeEarly = false)
+        assertNotNull(efficiencyDetail(withEarly, "acct-a", allTime = allTimeWith)!!.allTimeUsed)
+        assertTrue(parseEfficiencyReport("""{"range":"all","exclude_early":true,"groups":[]}""").excludeEarly)
+    }
+
+    @Test
+    fun theLegendFollowsWhatIsDrawn() {
+        val measured = EfficiencyWindow(startedAt = "2026-07-01T00:00:00Z", endedAt = "2026-07-08T00:00:00Z", used = 0.6, lost = 0.4, redline = 0.1)
+        val unknown = measured.copy(redline = null)
+        // A history chart with one measured window keeps the you/Redline keys.
+        assertEquals(LegendMeasure(unmeasured = true, noneMeasured = false), legendMeasure(listOf(measured, unknown)))
+        assertEquals(LegendMeasure(unmeasured = true, noneMeasured = true), legendMeasure(listOf(unknown)))
+        assertEquals(LegendMeasure(unmeasured = false, noneMeasured = false), legendMeasure(listOf(measured)))
+    }
+
+    @Test
+    fun compactFillMarginsStillLeaveRoomWhenTheyCan() {
+        val narrow = fillMargins(width = 150f, density = 1f, textScale = 2f)
+        assertFalse(narrow.showSide)
+        assertTrue(150f - narrow.left - narrow.right >= 120f)
+    }
+
+    @Test
+    fun theListLegendMeasuresWeeklyHistoryAndMonthlyTotals() {
+        val unknown = EfficiencyWindow(startedAt = "2026-07-01T00:00:00Z", endedAt = "2026-07-08T00:00:00Z", used = 0.6, lost = 0.4, redline = null)
+        val measured = unknown.copy(redline = 0.1)
+        val weekly = EfficiencyAccount(providerAccountId = "w", label = "W", provider = "claude", windows = 1, used = 0.6, lost = 0.4, redline = null, history = listOf(unknown))
+        // Monthly total unknown (one window unpriced), so its row is grey, though one window was measured.
+        val monthly = weekly.copy(providerAccountId = "m", redline = null, history = listOf(measured, unknown))
+        assertEquals(LegendMeasure(unmeasured = true, noneMeasured = true), listLegendMeasure(listOf(weekly), listOf(monthly), weeklyHistory = true))
+        // Without history charts, both groups follow account totals.
+        assertEquals(LegendMeasure(unmeasured = true, noneMeasured = true), listLegendMeasure(listOf(weekly), listOf(monthly), weeklyHistory = false))
+        val measuredWeekly = weekly.copy(redline = 0.1, history = listOf(measured))
+        assertEquals(LegendMeasure(unmeasured = true, noneMeasured = false), listLegendMeasure(listOf(measuredWeekly), listOf(monthly), weeklyHistory = true))
     }
 }

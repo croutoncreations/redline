@@ -37,7 +37,7 @@ Redline jobs put to work. Shown on the web dashboard **Efficiency** page and the
 
 ```json
 {
-  "range": "last",
+  "range": "last", "exclude_early": false,
   "groups": [{
     "period": "weekly", "unit": "wk",
     "totals": {"windows": 3, "early_windows": 0, "used": 0.6, "lost": 1.2, "redline": 0.1},
@@ -79,6 +79,10 @@ The summary is derived data and can always be rebuilt from `usage_snapshots`:
   marked stale, makes the next refresh rebuild that account.
 - After a change to how rollovers are detected, add a migration that empties `usage_rollovers` and
   `usage_rollover_cursors`; each account is rebuilt on its next request.
+  Migration 46 did this when the one-minute jitter allowance and the `window_ended_at` key column were added.
+- Rows are keyed by account, the first new-window reading's time and the ended window's reset. Detection ignores a
+  second reading at the same instant whose reset is at least an hour later (two sources disagreeing about a rollover),
+  since that window was never observed; a smaller difference is jitter, and that reading is paired with next.
 
 On a 1.6 GB database (206k readings, 8 accounts, a year of history) a request takes about 0.1 s.
 Before the summary it took 0.7 s warm and 5–9 s cold.

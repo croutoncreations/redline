@@ -23,11 +23,13 @@ type WeeklyObservation struct {
 	PeriodSeconds int64
 }
 
+const oldestSnapshotQuery = `SELECT MIN(observed_at) FROM usage_snapshots`
+
 // OldestSnapshotTime is when the first usage snapshot was observed, or zero
 // when there are none.
 func (d *DB) OldestSnapshotTime(ctx context.Context) (time.Time, error) {
 	var oldest *string
-	if err := d.db.QueryRowContext(ctx, `SELECT MIN(observed_at) FROM usage_snapshots`).Scan(&oldest); err != nil {
+	if err := d.db.QueryRowContext(ctx, oldestSnapshotQuery).Scan(&oldest); err != nil {
 		return time.Time{}, fmt.Errorf("oldest usage snapshot: %w", err)
 	}
 	if oldest == nil {

@@ -71,8 +71,8 @@ func WithoutEarly(rollovers []Rollover) []Rollover {
 var RolloverMethodology = []string{
 	"A rollover is detected when an account's weekly resets_at moves forward by at least one hour between consecutive usable readings.",
 	"final_remaining is the weekly fraction left at the last reading before the rollover; usage after that reading is unseen, so it is an upper bound on forfeited allowance.",
-	"A rollover first observed before the old window's reset time is 'early' (a redeemed or provider-issued reset). Its leftover was paid for and unused, so it counts as lost like any other. exclude_early=true leaves early rollovers out of both the lists and the summaries.",
-	"Readings with no weekly limit or marked stale by their source are ignored. A rollover is included when its new window was first observed inside [since, until).",
+	"A rollover first observed more than a minute before the old window's reset time is 'early' (a redeemed or provider-issued reset). Its leftover was paid for and unused, so it counts as lost like any other. exclude_early=true leaves early rollovers out of both the lists and the summaries.",
+	"Readings with no weekly limit or marked stale by their source are ignored, as is a second reading at the same instant whose reset is at least an hour later. A rollover is included when its new window was first observed inside [since, until).",
 	"For accounts with a monthly allowance (Cursor) the account window is monthly, so each rollover is a month.",
 }
 
