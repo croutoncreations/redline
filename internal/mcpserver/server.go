@@ -336,6 +336,7 @@ func New(client apiclient.Client) *mcp.Server {
 		"Evaluate current usage and task eligibility without launching a task.", false, false, false), s.schedulerEvaluate)
 	mcp.AddTool(result, mutationTool("redline_scheduler_dispatch", "Dispatch scheduler task",
 		"Evaluate and, when admitted, launch the highest-priority eligible task. The launched harness runs to completion.", true, false, true), s.schedulerDispatch)
+	registerFollowupTools(result, s)
 	return result
 }
 

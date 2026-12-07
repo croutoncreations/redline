@@ -81,6 +81,8 @@ func TestServerExposesAgentToolsWithSafetyAnnotations(t *testing.T) {
 		"redline_provider_concurrency",
 		"redline_scheduler_evaluate",
 		"redline_scheduler_dispatch",
+		"redline_followups_list",
+		"redline_followup_queue",
 	}
 	names := make([]string, 0, len(result.Tools))
 	tools := make(map[string]*mcp.Tool, len(result.Tools))
@@ -99,6 +101,7 @@ func TestServerExposesAgentToolsWithSafetyAnnotations(t *testing.T) {
 		"redline_profile_get", "redline_runtime_connections_list", "redline_runtime_connection_get",
 		"redline_agent_contexts_list", "redline_agent_context_get",
 		"redline_runs_list", "redline_run_get", "redline_run_events", "redline_run_logs",
+		"redline_followups_list",
 	}
 	for _, name := range readOnly {
 		if tools[name].Annotations == nil || !tools[name].Annotations.ReadOnlyHint {
