@@ -271,12 +271,11 @@ private fun EfficiencyBody(
             }
             report.monthly?.let { monthly -> monthlyItems(monthly, state.reportRange, onOpenAccount) }
             item(key = "legend") {
-                // Bars and fill charts follow each account; history charts follow their windows.
-                val accounts = report.groups.flatMap { it.accounts }
-                val usesHistory = report.weekly?.let { efficiencyLayout(range, it.accounts.size) == EfficiencyLayout.HISTORY_BARS } == true
+                val weekly = report.weekly?.accounts.orEmpty()
+                val usesHistory = efficiencyLayout(range, weekly.size) == EfficiencyLayout.HISTORY_BARS
                 Legend(
                     early = !lastWindow && state.includeEarly,
-                    measure = if (usesHistory) legendMeasure(accounts.flatMap { it.history }) else legendMeasureOfAccounts(accounts),
+                    measure = listLegendMeasure(weekly, report.monthly?.accounts.orEmpty(), weeklyHistory = weekly.isNotEmpty() && usesHistory),
                 )
             }
         }

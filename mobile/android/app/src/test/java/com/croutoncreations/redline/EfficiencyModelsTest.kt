@@ -434,4 +434,18 @@ class EfficiencyModelsTest {
         assertFalse(narrow.showSide)
         assertTrue(150f - narrow.left - narrow.right >= 120f)
     }
+
+    @Test
+    fun theListLegendMeasuresWeeklyHistoryAndMonthlyTotals() {
+        val unknown = EfficiencyWindow(startedAt = "2026-07-01T00:00:00Z", endedAt = "2026-07-08T00:00:00Z", used = 0.6, lost = 0.4, redline = null)
+        val measured = unknown.copy(redline = 0.1)
+        val weekly = EfficiencyAccount(providerAccountId = "w", label = "W", provider = "claude", windows = 1, used = 0.6, lost = 0.4, redline = null, history = listOf(unknown))
+        // Monthly total unknown (one window unpriced), so its row is grey, though one window was measured.
+        val monthly = weekly.copy(providerAccountId = "m", redline = null, history = listOf(measured, unknown))
+        assertEquals(LegendMeasure(unmeasured = true, noneMeasured = true), listLegendMeasure(listOf(weekly), listOf(monthly), weeklyHistory = true))
+        // Without history charts, both groups follow account totals.
+        assertEquals(LegendMeasure(unmeasured = true, noneMeasured = true), listLegendMeasure(listOf(weekly), listOf(monthly), weeklyHistory = false))
+        val measuredWeekly = weekly.copy(redline = 0.1, history = listOf(measured))
+        assertEquals(LegendMeasure(unmeasured = true, noneMeasured = false), listLegendMeasure(listOf(measuredWeekly), listOf(monthly), weeklyHistory = true))
+    }
 }

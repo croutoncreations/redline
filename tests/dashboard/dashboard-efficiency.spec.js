@@ -506,9 +506,10 @@ test('focus stays on the account link when the background history arrives', asyn
   await page.getByRole('link', { name: 'All accounts' }).first().click();
   const link = page.locator('tr[data-account="claude-main"] a[data-eff-account]');
   await expect(link).toBeFocused();
+  // Mark the link on screen, so we can tell when the response re-renders it.
+  await link.evaluate(element => { element.dataset.beforeHistory = '1'; });
   release();
-  await expect.poll(() => state.efficiencyRequests.filter(params => params.range === 'all').length).toBe(1);
-  await page.waitForTimeout(100);
+  await expect(page.locator('a[data-before-history]')).toHaveCount(0);
   await expect(link).toBeFocused();
 });
 

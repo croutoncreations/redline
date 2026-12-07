@@ -363,9 +363,15 @@ data class LegendMeasure(val unmeasured: Boolean, val noneMeasured: Boolean)
 internal fun legendMeasure(windows: List<EfficiencyWindow>): LegendMeasure =
     LegendMeasure(unmeasured = windows.any { it.redline == null }, noneMeasured = windows.all { it.redline == null })
 
-/** A legend for rows and fill charts, which follow each account's total. */
-internal fun legendMeasureOfAccounts(accounts: List<EfficiencyAccount>): LegendMeasure =
-    LegendMeasure(unmeasured = accounts.any { it.redline == null }, noneMeasured = accounts.all { it.redline == null })
+/**
+ * The list screen's legend: weekly history charts draw each window, while
+ * weekly bars and every monthly row draw account totals.
+ */
+internal fun listLegendMeasure(weekly: List<EfficiencyAccount>, monthly: List<EfficiencyAccount>, weeklyHistory: Boolean): LegendMeasure {
+    val known = (if (weeklyHistory) weekly.flatMap { it.history }.map { it.redline != null } else weekly.map { it.redline != null }) +
+        monthly.map { it.redline != null }
+    return LegendMeasure(unmeasured = known.any { !it }, noneMeasured = known.none { it })
+}
 
 /** Legend keys: the you/Redline split only where some account was measured. */
 internal fun legendKeys(early: Boolean, unmeasured: Boolean, noneMeasured: Boolean): List<String> = buildList {
