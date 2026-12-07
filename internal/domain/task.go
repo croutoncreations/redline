@@ -196,6 +196,9 @@ const (
 	// session key is missing or was rejected; its work holds until a fresh
 	// one is pasted on the machine running Redline.
 	EventAccountSessionKeyNeeded = "account.session_key_needed"
+	// EventFollowupProposed: a finished run proposed follow-ups. One event
+	// per run, never per item.
+	EventFollowupProposed = "followup.proposed"
 )
 
 type NotificationEvent struct {
@@ -326,4 +329,6 @@ const (
 	RunEventCleanupFailed     = "cleanup.failed"
 	RunEventCompleted         = "run.completed"
 	RunEventFailed            = "run.failed"
+	RunEventFollowupsProposed = "followups.proposed"
+	RunEventFollowupsFailed   = "followups.failed"
 )

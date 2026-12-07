@@ -1,0 +1,139 @@
+package execution_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/croutoncreations/redline/internal/domain"
+	"github.com/croutoncreations/redline/internal/execution"
+	"github.com/croutoncreations/redline/internal/harness"
+	"github.com/croutoncreations/redline/internal/store"
+)
+
+// writingHarness writes a proposals file where the run was told to, as an
+// agent would.
+type writingHarness struct{ body string }
+
+func (h writingHarness) Run(_ context.Context, request harness.Request) (harness.Result, error) {
+	if err := os.WriteFile(harness.FollowupsFilePath(request.OutputDirectory, request.RunID), []byte(h.body), 0o600); err != nil {
+		return harness.Result{}, err
+	}
+	return harness.Result{ExitCode: 0}, nil
+}
+
+func TestFinishedRunsProposalsBecomeFollowupsAndNotifyOnce(t *testing.T) {
+	db, run, task, profile := admittedRepoRun(t)
+	notifier := &fakeNotifier{}
+	executor := execution.Executor{
+		Store: db, Workspaces: &fakeWorkspaces{workspace: domain.Workspace{Directory: t.TempDir()}},
+		Harness: writingHarness{body: `{"version":1,"report_url":"https://example.com/r","followups":[
+ {"id":"fix-a","title":"Fix A","finding":{"summary":"A is broken."},"severity":"high","repository":"/repos/redline","prompt":"Fix A."},
+ {"id":"fix-b","title":"Fix B","finding":{"summary":"B is slow."},"severity":"low","repository":"/repos/redline","prompt":"Fix B."},
+ {"id":"Nope","title":"x","finding":{"summary":"s"},"severity":"low","repository":"/repos/redline","prompt":"p"}]}`},
+		Notifier: notifier, OutputDirectory: t.TempDir(), Now: steppedClock(run.StartedAt),
+		Followups: execution.FollowupIntake{Store: db},
+	}
+	if err := executor.Execute(context.Background(), run, task, profile); err != nil {
+		t.Fatal(err)
+	}
+	items, err := db.ListFollowups(context.Background(), store.FollowupFilter{RunID: run.ID})
+	if err != nil || len(items) != 2 {
+		t.Fatalf("follow-ups = %+v err=%v", items, err)
+	}
+	if items[0].ReportURL != "https://example.com/r" {
+		t.Fatalf("report link = %q", items[0].ReportURL)
+	}
+	var proposed []domain.NotificationEvent
+	for _, event := range notifier.events {
+		if event.Type == domain.EventFollowupProposed {
+			proposed = append(proposed, event)
+		}
+	}
+	if len(proposed) != 1 {
+		t.Fatalf("followup.proposed events = %d", len(proposed))
+	}
+	event := proposed[0]
+	if event.Data["count"] != "2" || event.Data["high"] != "1" || event.Data["push"] != "true" ||
+		!strings.Contains(event.Data["titles"], "Fix A") || event.Data["followup_id"] != "" {
+		t.Fatalf("event data = %+v", event.Data)
+	}
+	events, _ := db.ListRunEvents(context.Background(), run.ID, 100)
+	found := false
+	for _, e := range events {
+		if e.Type == domain.RunEventFollowupsProposed && strings.Contains(string(e.Payload), "lowercase letters") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("rejected item should be recorded on the run: %+v", events)
+	}
+}
+
+func TestRunsWithoutAProposalsFileProposeNothing(t *testing.T) {
+	db, run, task, profile := admittedRun(t, domain.OneOff)
+	notifier := &fakeNotifier{}
+	executor := execution.Executor{
+		Store: db, Workspaces: &fakeWorkspaces{workspace: domain.Workspace{Directory: t.TempDir()}},
+		Harness: &fakeHarness{result: harness.Result{}}, Notifier: notifier,
+		OutputDirectory: t.TempDir(), Now: steppedClock(run.StartedAt),
+		Followups: execution.FollowupIntake{Store: db},
+	}
+	if err := executor.Execute(context.Background(), run, task, profile); err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range notifier.events {
+		if event.Type == domain.EventFollowupProposed {
+			t.Fatal("no file should mean no follow-up notification")
+		}
+	}
+}
+
+func TestSingleProposalNotificationCarriesItsIDForTheQueueAction(t *testing.T) {
+	db, run, task, profile := admittedRepoRun(t)
+	notifier := &fakeNotifier{}
+	executor := execution.Executor{
+		Store: db, Workspaces: &fakeWorkspaces{workspace: domain.Workspace{Directory: t.TempDir()}},
+		Harness: writingHarness{body: `{"version":1,"followups":[
+ {"id":"fix-a","title":"Fix A","finding":{"summary":"A is broken."},"severity":"critical","repository":"/repos/redline","prompt":"Fix A."}]}`},
+		Notifier: notifier, OutputDirectory: t.TempDir(), Now: steppedClock(run.StartedAt),
+		Followups: execution.FollowupIntake{Store: db},
+	}
+	if err := executor.Execute(context.Background(), run, task, profile); err != nil {
+		t.Fatal(err)
+	}
+	items, _ := db.ListFollowups(context.Background(), store.FollowupFilter{RunID: run.ID})
+	for _, event := range notifier.events {
+		if event.Type == domain.EventFollowupProposed && event.Data["followup_id"] != items[0].ID {
+			t.Fatalf("single high item should carry its id: %+v", event.Data)
+		}
+	}
+}
+
+func admittedRepoRun(t *testing.T) (*store.DB, domain.Run, domain.Task, domain.ExecutionProfile) {
+	t.Helper()
+	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	now := time.Date(2026, 12, 8, 8, 0, 0, 0, time.UTC)
+	profile := domain.ExecutionProfile{ID: "profile", ProviderAccountID: "claude-katie",
+		HarnessType: "claude-code", WorkspaceProvider: "git-worktree", Repository: "/repos/redline"}
+	task := domain.Task{ID: "audit", Name: "Onboarding audit", Prompt: "audit", Priority: 50,
+		ExecutionProfileID: profile.ID, Type: domain.Recurring}
+	if err := db.CreateProfile(context.Background(), profile, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateTask(context.Background(), task, now); err != nil {
+		t.Fatal(err)
+	}
+	run, err := db.AdmitTask(context.Background(), "run-audit", task.ID, profile.ProviderAccountID, "", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return db, run, task, profile
+}

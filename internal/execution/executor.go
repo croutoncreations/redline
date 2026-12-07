@@ -45,6 +45,7 @@ type Executor struct {
 	Harness         Harness
 	Notifier        Notifier
 	UsageRecorder   UsageRecorder
+	Followups       FollowupIntake
 	OutputDirectory string
 	Now             func() time.Time
 }
@@ -229,6 +230,8 @@ func (e Executor) Execute(
 	} else {
 		e.recordEvent(ctx, run.ID, domain.RunEventCleanupCompleted, map[string]any{"policy": profile.CleanupPolicy})
 	}
+
+	e.takeFollowups(ctx, run, task)
 
 	activityResult := activity.Build(activity.Input{
 		State: state, Error: agentError, OutputFile: harnessResult.OutputFile,

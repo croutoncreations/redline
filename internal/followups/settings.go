@@ -1,7 +1,10 @@
 package followups
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/croutoncreations/redline/internal/domain"
@@ -91,4 +94,45 @@ func (s Settings) ShouldPush(bySeverity map[domain.FollowupSeverity]int) bool {
 		return false
 	}
 	return bySeverity[domain.SeverityCritical] > 0 || bySeverity[domain.SeverityHigh] > 0
+}
+
+// SettingsStore is where settings live.
+type SettingsStore interface {
+	FollowupSettings(context.Context) ([]byte, bool, error)
+	SaveFollowupSettings(context.Context, []byte, time.Time) error
+}
+
+// LoadSettings returns the saved settings over the defaults. A missing or
+// unreadable document falls back to the defaults rather than blocking work.
+func LoadSettings(ctx context.Context, db SettingsStore) Settings {
+	settings := DefaultSettings()
+	raw, ok, err := db.FollowupSettings(ctx)
+	if err != nil {
+		log.Printf("redline follow-up settings: %v; using defaults", err)
+		return settings
+	}
+	if !ok {
+		return settings
+	}
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		log.Printf("redline follow-up settings are unreadable: %v; using defaults", err)
+		return DefaultSettings()
+	}
+	if err := settings.Validate(); err != nil {
+		log.Printf("redline follow-up settings are invalid: %v; using defaults", err)
+		return DefaultSettings()
+	}
+	return settings
+}
+
+// SaveSettings validates and stores settings.
+func SaveSettings(ctx context.Context, db SettingsStore, settings Settings, now time.Time) error {
+	if err := settings.Validate(); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(settings)
+	if err != nil {
+		return fmt.Errorf("encode follow-up settings: %w", err)
+	}
+	return db.SaveFollowupSettings(ctx, raw, now)
 }
