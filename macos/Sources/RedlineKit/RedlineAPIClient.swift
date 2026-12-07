@@ -112,6 +112,21 @@ public struct RedlineAPIClient: Sendable {
         _ = try await request(endpoint(["v1", "runs", "read-all"]), method: "POST", as: ReadResult.self)
     }
 
+    public func followupSummary() async throws -> FollowupSummary {
+        try await request(endpoint(["v1", "followups", "summary"]), method: "GET", as: FollowupSummary.self)
+    }
+
+    /// "Mark all follow-ups as read": clears the badge without acting on any item.
+    @discardableResult
+    public func markAllFollowupsRead() async throws -> FollowupSummary {
+        try await request(
+            endpoint(["v1", "followups", "read"]),
+            method: "POST",
+            as: FollowupSummary.self,
+            body: MarkFollowupsReadRequest(all: true)
+        )
+    }
+
     public func relayStatus() async throws -> RelayStatus {
         try await request(baseURL.appending(path: "v1/relay/status"), method: "GET", as: RelayStatus.self)
     }
@@ -233,6 +248,8 @@ public struct RedlineAPIClient: Sendable {
 private struct EmptyBody: Encodable {}
 
 private struct ReadResult: Codable { let read: Bool }
+
+private struct MarkFollowupsReadRequest: Encodable { let all: Bool }
 
 private struct PairingStatusAnswer: Codable { let status: String }
 

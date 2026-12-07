@@ -20,7 +20,10 @@ public struct NotificationDelivery: Decodable, Sendable {
     public var message: String { payload.message.flatMap { $0.isEmpty ? nil : $0 } ?? eventType }
     public var identifier: String { "redline-event-\(id)" }
     public var shouldNotify: Bool {
-        eventType.hasPrefix("reset.") || eventType.hasPrefix("firesale.") || eventType.hasPrefix("account.")
+        // Follow-ups follow the service's push rule (high/critical by default,
+        // or every proposal when the owner asked for all), not their own.
+        if eventType == "followup.proposed" { return payload.data?["push"] == "true" }
+        return eventType.hasPrefix("reset.") || eventType.hasPrefix("firesale.") || eventType.hasPrefix("account.")
     }
     public var hasSound: Bool {
         // A seat that needs signing in, or a credits account that needs a

@@ -5,7 +5,8 @@ enum GaugeIcon {
     static func image(
         activity: TrayState.Activity?,
         remainingPercent: Int?,
-        offline: Bool = false
+        offline: Bool = false,
+        followupDot: Bool = false
     ) -> NSImage {
         let image = NSImage(size: NSSize(width: 19, height: 19))
         image.lockFocus()
@@ -41,6 +42,13 @@ enum GaugeIcon {
 
         statusColor(activity: activity, offline: offline).setFill()
         NSBezierPath(ovalIn: NSRect(x: 1.5, y: 1.5, width: 4, height: 4)).fill()
+
+        // Unread high/critical follow-ups: a small accent dot in the top-right
+        // corner, clear of the status dot and the redline arc.
+        if followupDot {
+            NSColor.systemRed.setFill()
+            NSBezierPath(ovalIn: NSRect(x: 14.5, y: 14, width: 4, height: 4)).fill()
+        }
         image.isTemplate = false
         return image
     }
