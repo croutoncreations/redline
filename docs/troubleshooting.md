@@ -112,8 +112,11 @@ See [Redeeming banked resets](scheduling.md#redeeming-banked-resets) for setup a
 ## Notifications are not appearing
 
 Choose **Notifications…** in the menu-bar app. If macOS previously denied access, Redline links to
-the correct System Settings pane. Notifications cover job starts, completions, and failures; the
-Activity inbox remains the durable source of truth.
+the correct System Settings pane. Job start, completion, and failure alerts need nothing else.
+Reset, firesale, and account alerts also need `notifications.enabled: true` and each event listed
+in `notifications.events`; send a sample with `redline notification test`. See
+[notifications](runs-and-notifications.md#notifications). The Activity inbox remains the durable
+source of truth for runs.
 
 ## Redline appears to be running twice
 
