@@ -179,6 +179,17 @@ func (d *DB) CreateTask(ctx context.Context, task domain.Task, now time.Time) er
 		return fmt.Errorf("begin task creation: %w", err)
 	}
 	defer tx.Rollback()
+	if err := insertTask(ctx, tx, task, now); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit task creation: %w", err)
+	}
+	return nil
+}
+
+// insertTask adds a validated task inside an existing transaction.
+func insertTask(ctx context.Context, tx *sql.Tx, task domain.Task, now time.Time) error {
 	var sequence int64
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(queue_sequence), 0) + 1 FROM tasks`).Scan(&sequence); err != nil {
 		return fmt.Errorf("allocate queue sequence: %w", err)
@@ -188,7 +199,7 @@ func (d *DB) CreateTask(ctx context.Context, task domain.Task, now time.Time) er
 		state = domain.Queued
 	}
 	enabled := state != domain.Disabled
-	_, err = tx.ExecContext(ctx, `INSERT INTO tasks (
+	_, err := tx.ExecContext(ctx, `INSERT INTO tasks (
 id, name, prompt, prompt_file, priority, queue_sequence, execution_profile_id,
 runtime_job_id, task_type, min_interval_ns, firesale_min_interval_ns, dispatch_tier, require_repo_change, enabled, state,
 last_started_at, last_completed_at, last_successful_source_revision, created_at, updated_at
@@ -200,9 +211,6 @@ last_started_at, last_completed_at, last_successful_source_revision, created_at,
 	)
 	if err != nil {
 		return fmt.Errorf("create task: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit task creation: %w", err)
 	}
 	return nil
 }

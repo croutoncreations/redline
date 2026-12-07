@@ -1,6 +1,8 @@
 package store_test
 
 import (
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -300,4 +302,54 @@ func proposeOneMore(t *testing.T, db *store.DB, key string, policy store.Followu
 	}
 	items, _ := db.ListFollowups(t.Context(), store.FollowupFilter{RunID: "run-" + key})
 	return items[0]
+}
+
+func TestQueueingCreatesOneOffTaskWithPromptNoteAndProvenance(t *testing.T) {
+	t.Parallel()
+	db := openTaskDB(t)
+	item := proposeOne(t, db, store.FollowupPolicy{})
+	edited := item.ProposedPrompt + "\n- Check SES sandbox limits first."
+	_ = db.SaveFollowupPrompt(t.Context(), item.ID, edited, fuBase)
+	profile := domain.ExecutionProfile{ID: "tc-steve", ProviderAccountID: "claude-steve",
+		HarnessType: "claude-code", WorkspaceProvider: "git-worktree", Repository: "/repos/toneclone"}
+	if err := db.CreateProfile(t.Context(), profile, fuBase); err != nil {
+		t.Fatal(err)
+	}
+
+	task, err := db.QueueFollowup(t.Context(), item.ID, store.QueueFollowupRequest{
+		ProfileID: "tc-steve", Note: "Prioritise the resend link.", Footer: "Proposed by run run-1.",
+	}, fuBase.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task.Type != domain.OneOff || task.ExecutionProfileID != "tc-steve" || !strings.HasPrefix(task.Name, "Follow-up: ") {
+		t.Fatalf("task = %+v", task)
+	}
+	for _, part := range []string{edited, "Prioritise the resend link.", "Proposed by run run-1."} {
+		if !strings.Contains(task.Prompt, part) {
+			t.Fatalf("prompt missing %q:\n%s", part, task.Prompt)
+		}
+	}
+	stored, err := db.GetTask(t.Context(), task.ID)
+	if err != nil || stored.State != domain.Queued {
+		t.Fatalf("stored task = %+v err=%v", stored, err)
+	}
+	got, _ := db.GetFollowup(t.Context(), item.ID)
+	if got.State != domain.FollowupQueued || got.QueuedTaskID != task.ID || got.QueuedProfileID != "tc-steve" || !got.Read {
+		t.Fatalf("follow-up after queue = %+v", got)
+	}
+	// Queueing twice is a conflict, not a second job.
+	if _, err := db.QueueFollowup(t.Context(), item.ID, store.QueueFollowupRequest{ProfileID: "tc-steve"}, fuBase); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("second queue err = %v", err)
+	}
+	// Undo removes the job (it hasn't run) and reopens the follow-up.
+	if err := db.UndoQueueFollowup(t.Context(), item.ID, fuBase.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.GetTask(t.Context(), task.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("undone task should be gone, err=%v", err)
+	}
+	if got, _ := db.GetFollowup(t.Context(), item.ID); got.State != domain.FollowupProposed || got.QueuedTaskID != "" {
+		t.Fatalf("after undo = %+v", got)
+	}
 }

@@ -525,3 +525,125 @@ WHERE state = 'proposed' AND expires_at IS NOT NULL AND expires_at <= ?`, stamp,
 
 // MaxFollowupPromptBytes bounds a follow-up's agent prompt.
 const MaxFollowupPromptBytes = 16 * 1024
+
+// QueueFollowupRequest is how one follow-up becomes a job. The caller has
+// already resolved which profile it runs on.
+type QueueFollowupRequest struct {
+	ProfileID string
+	// Prompt, when set, is saved as the edited prompt before queueing.
+	Prompt string
+	Note   string
+	// Footer is the provenance block appended to the prompt.
+	Footer   string
+	Priority int
+	Tier     domain.DispatchTier
+}
+
+// QueueFollowup creates a one-off task from an open follow-up and marks the
+// follow-up queued, in one transaction.
+func (d *DB) QueueFollowup(ctx context.Context, id string, request QueueFollowupRequest, now time.Time) (domain.Task, error) {
+	if request.Prompt != "" {
+		if err := d.SaveFollowupPrompt(ctx, id, request.Prompt, now); err != nil {
+			return domain.Task{}, err
+		}
+	}
+	item, err := d.GetFollowup(ctx, id)
+	if err != nil {
+		return domain.Task{}, err
+	}
+	if item.State != domain.FollowupProposed && item.State != domain.FollowupSnoozed {
+		return domain.Task{}, fmt.Errorf("%w: follow-up %q is %s", ErrConflict, id, item.State)
+	}
+	if request.ProfileID == "" {
+		return domain.Task{}, fmt.Errorf("profile is required to queue a follow-up")
+	}
+	if _, err := d.GetProfile(ctx, request.ProfileID); err != nil {
+		return domain.Task{}, err
+	}
+	sections := []string{strings.TrimSpace(item.Prompt)}
+	if note := strings.TrimSpace(request.Note); note != "" {
+		sections = append(sections, "## Note from the owner\n"+note)
+	}
+	if footer := strings.TrimSpace(request.Footer); footer != "" {
+		sections = append(sections, "---\n"+footer)
+	}
+	tier := request.Tier
+	if tier == "" {
+		tier = domain.DispatchBehind
+	}
+	priority := request.Priority
+	if priority == 0 {
+		priority = 80
+	}
+	task := domain.Task{
+		ID:   "followup-" + strings.TrimPrefix(item.ID, "fu_"),
+		Name: followupTaskName(item.Title), Prompt: strings.Join(sections, "\n\n"),
+		Priority: priority, ExecutionProfileID: request.ProfileID, Type: domain.OneOff,
+		DispatchTier: tier, State: domain.Queued,
+	}
+	if err := validateTaskDefinition(task); err != nil {
+		return domain.Task{}, err
+	}
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.Task{}, fmt.Errorf("begin queue follow-up: %w", err)
+	}
+	defer tx.Rollback()
+	stamp := formatTime(now)
+	result, err := tx.ExecContext(ctx, `UPDATE followups SET state = 'queued', queued_task_id = ?,
+queued_profile_id = ?, snoozed_until = NULL, read_at = COALESCE(read_at, ?), acted_at = ?, updated_at = ?
+WHERE id = ? AND state IN ('proposed','snoozed')`, task.ID, request.ProfileID, stamp, stamp, stamp, id)
+	if err != nil {
+		return domain.Task{}, fmt.Errorf("mark follow-up queued: %w", err)
+	}
+	if changed, _ := result.RowsAffected(); changed == 0 {
+		return domain.Task{}, fmt.Errorf("%w: follow-up %q is no longer open", ErrConflict, id)
+	}
+	if err := insertTask(ctx, tx, task, now); err != nil {
+		return domain.Task{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.Task{}, fmt.Errorf("commit queue follow-up: %w", err)
+	}
+	return d.GetTask(ctx, task.ID)
+}
+
+// UndoQueueFollowup removes the job a follow-up queued, as long as it has
+// not started, and reopens the follow-up.
+func (d *DB) UndoQueueFollowup(ctx context.Context, id string, now time.Time) error {
+	item, err := d.GetFollowup(ctx, id)
+	if err != nil {
+		return err
+	}
+	if item.State != domain.FollowupQueued || item.QueuedTaskID == "" {
+		return fmt.Errorf("%w: follow-up %q is not queued", ErrConflict, id)
+	}
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin undo queue: %w", err)
+	}
+	defer tx.Rollback()
+	var runs int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE task_id = ?`, item.QueuedTaskID).Scan(&runs); err != nil {
+		return fmt.Errorf("check follow-up job runs: %w", err)
+	}
+	if runs > 0 {
+		return fmt.Errorf("%w: the follow-up job has already started", ErrConflict)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM tasks WHERE id = ?`, item.QueuedTaskID); err != nil {
+		return fmt.Errorf("remove follow-up job: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE followups SET state = 'proposed', queued_task_id = NULL,
+queued_profile_id = NULL, acted_at = NULL, updated_at = ? WHERE id = ?`, formatTime(now), id); err != nil {
+		return fmt.Errorf("reopen follow-up: %w", err)
+	}
+	return tx.Commit()
+}
+
+func followupTaskName(title string) string {
+	name := "Follow-up: " + title
+	if runes := []rune(name); len(runes) > 120 {
+		name = string(runes[:119]) + "…"
+	}
+	return name
+}
