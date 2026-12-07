@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 type stubFetcher struct {
@@ -149,5 +150,16 @@ func TestTrackerAlignsNextPollToReportExpiry(t *testing.T) {
 				t.Fatalf("nextDelay = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestSanitizeMessageTruncationKeepsValidUTF8(t *testing.T) {
+	// "é" is two bytes, so byte 197 falls inside a rune.
+	got := sanitizeMessage(strings.Repeat("é", 150))
+	if !utf8.ValidString(got) {
+		t.Fatalf("truncated message is not valid UTF-8: %q", got)
+	}
+	if !strings.HasSuffix(got, "...") || len(got) > 200 {
+		t.Fatalf("message not truncated to 200 bytes with ellipsis: %d bytes", len(got))
 	}
 }
