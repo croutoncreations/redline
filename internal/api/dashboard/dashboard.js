@@ -1904,4 +1904,29 @@ $('#scheduler-setup').addEventListener('click', () => {
 });
 $('#close-scheduler-setup').addEventListener('click', () => $('#scheduler-setup-dialog').close());
 
+// The "?" help icons keep their text in data-help, which only a CSS tooltip
+// shows. Give each a role and name so keyboard and screen-reader users hear the
+// help, and tie it to the field it sits in as that field's description. The
+// field keeps a clean name: the icon's own label would otherwise be read as
+// part of the control's name.
+let helpSeq = 0;
+function labelHelpIcons(root = document) {
+  root.querySelectorAll('.help[data-help]:not([aria-label])').forEach(icon => {
+    const holder = icon.parentElement;
+    const clone = holder.cloneNode(true);
+    clone.querySelectorAll('.help').forEach(node => node.remove());
+    const name = clone.textContent.replace(/\s+/g, ' ').trim();
+    icon.setAttribute('role', 'note');
+    icon.setAttribute('aria-label', `${name ? name + ' help' : 'Help'}: ${icon.dataset.help}`);
+    const control = holder.closest('label')?.querySelector('input,select,textarea');
+    if (name && control && !control.hasAttribute('aria-label') && !control.hasAttribute('aria-labelledby')) {
+      if (!icon.id) icon.id = `help-${++helpSeq}`;
+      control.setAttribute('aria-label', name);
+      control.setAttribute('aria-describedby', [control.getAttribute('aria-describedby'), icon.id].filter(Boolean).join(' '));
+    }
+  });
+}
+labelHelpIcons();
+new MutationObserver(() => labelHelpIcons()).observe(document.body, {childList: true, subtree: true});
+
 refresh(); connectLive();

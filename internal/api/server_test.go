@@ -159,6 +159,7 @@ func TestDashboardPageAndAssetsAreServed(t *testing.T) {
 		{path: "/assets/dashboard.js", contentType: "text/javascript", contains: "/v1/profile-options"},
 		{path: "/assets/dashboard.js", contentType: "text/javascript", contains: "include_models:true"},
 		{path: "/assets/dashboard.js", contentType: "text/javascript", contains: "/concurrency"},
+		{path: "/assets/dashboard.js", contentType: "text/javascript", contains: "labelHelpIcons"},
 		{path: "/", contentType: "text/html", contains: "profile-context-concurrency"},
 		{path: "/assets/claude.svg", contentType: "image/svg+xml", contains: "<title>Claude</title>"},
 		{path: "/assets/codex.svg", contentType: "image/svg+xml", contains: "<title>Codex</title>"},
