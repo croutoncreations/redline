@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- An **Efficiency** page on the web dashboard and an **Efficiency** tab in the Android app show how
+  much of each account's allowance was used, how much expired unused at reset, and how much Redline
+  jobs put to work, for the last window, the last 4 or 12 weeks (months for monthly quotas), or all time. Accounts are ranked from most
+  to least efficient; monthly quotas (Cursor) have their own section. Allowance left when a reset
+  came early counts as lost, with a toggle to leave those windows out. The data comes from
+  `GET /v1/metrics/efficiency`.
+- `redline metrics rollovers [--days 56] [--provider ID]` (`GET /v1/metrics/rollovers`) reports how
+  much weekly allowance each account still had when its window rolled over: the last reading before
+  each rollover, how long before the reset it was taken, and per-account average, min, max and total
+  leftover. It is computed from the usage history Redline already stores, so it covers past weeks
+  too. Allowance left when a reset came early (redeemed or provider-issued) counts as lost too,
+  since it was paid for and unused; `--exclude-early` (`exclude_early=true`) leaves those out.
 - Codex account cards note an announced reset that is still pending: "Announced reset by 4:00 PM
   (in 3 hrs)" on the web dashboard, the `/m` mobile dashboard, the Android app and the macOS menu
   bar, with the announcer, a link to the post, "not confirmed for this account", and "firesale

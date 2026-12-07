@@ -1172,7 +1172,8 @@ function render(data) {
   $('#updated-at').textContent = `Updated ${shortTime(data.generated_at)}`;
   renderHealth(data.health,data.attempts); renderFailure(data.tasks,data.runs,data.providers); renderTasks(data.tasks); renderRuns(data.runs,data.unread_runs || 0); renderAttempts(data.attempts);
   $('#error-banner').hidden = true;
-  considerFirstRun(data).catch(() => {});
+  // The first-run guide belongs to the control room, not the Efficiency page.
+  if (!document.body.classList.contains('efficiency-page')) considerFirstRun(data).catch(() => {});
 }
 async function openLogs(runID) {
   const run = latestRuns.find(item => item.id === runID);
@@ -1282,7 +1283,7 @@ async function apiRequest(path,options={}) {
   const response = await fetch(path,{...options,headers:{Accept:'application/json','Content-Type':'application/json',...(options.headers || {})}});
   if (response.status === 204) return null;
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+  if (!response.ok) throw Object.assign(new Error(data.error || `HTTP ${response.status}`),{status:response.status});
   return data;
 }
 async function loadTaskTemplates() {

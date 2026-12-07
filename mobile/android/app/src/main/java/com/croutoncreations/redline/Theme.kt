@@ -23,6 +23,14 @@ internal val Good = Color(0xFF72D9A4)
 internal val Warn = Color(0xFFEFBD62)
 internal val Danger = Color(0xFFF0524D)
 
+// Efficiency charts, from the approved mockup: blue is what you used, green
+// (Good) what Redline jobs used, hatched red what expired at the reset.
+internal val UsedByYou = Color(0xFF5D8FBF)
+internal val UsedByYouText = Color(0xFF8EC5FF)
+internal val LostText = Color(0xFFFF8B86)
+internal val LostHatchDark = Color(0xFFA8322F)
+internal val Track = Color(0xFF2C3339)
+
 /** Matches the web dashboard's thresholds so both surfaces agree. */
 internal fun toneFor(percent: Int): Color = when {
     percent < 15 -> Danger

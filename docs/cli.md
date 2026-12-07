@@ -101,6 +101,7 @@ redline token sync --provider claude-main
 redline --config redline.yaml token rotate --yes          # replaces the master token; after a restart every device session and legacy pairing is signed out
 redline capacity --provider claude-main
 redline metrics launch --days 21 --provider claude-main
+redline metrics rollovers --days 56 --provider claude-main   # weekly allowance left at each rollover
 ```
 
 ### Public reset-signal preview
@@ -277,7 +278,7 @@ in memory, so restarting a watcher begins at the latest completion, not the prev
 ## Machine-readable output
 
 `task list`, `profile list`, `run list`, `run show`, `run events`, `health`, `candidates`,
-`calibration`, `capacity`, `metrics launch`, `token sync`, `notification list`, `reset preview`,
+`calibration`, `capacity`, `metrics launch`, `metrics rollovers`, `token sync`, `notification list`, `reset preview`,
 `reset signals`, `reset firesale start|stop`, and the
 `scheduler status|history|attempts` commands print JSON on success. `status`, `decision`,
 `usage refresh`, `task add`, `later`, `reset redeem`, `notification test`, `scheduler evaluate|execute`, and `run logs` print JSON with

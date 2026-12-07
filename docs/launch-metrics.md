@@ -58,6 +58,49 @@ list to runs on that provider account.
 - **Interpretation.** Cache reads usually dominate the total and cost far less than fresh input. A token total is a volume
   measure, not an allowance, cost, or savings figure. Use the allowance estimates above for allowance-equivalent claims.
 
+## Weekly rollover leftovers
+
+```bash
+redline metrics rollovers --days 56
+redline metrics rollovers --provider claude-main
+redline metrics rollovers --exclude-early      # hide early (redeemed or provider-issued) rollovers
+```
+
+`GET /v1/metrics/rollovers?days=56&provider={account}` (default 56 days) reports, per account, every weekly
+window that rolled over in the report window and how much allowance was still unused when it did.
+
+- **Detection.** A rollover is counted when the account's weekly `resets_at` moves forward by at least an hour between
+  consecutive stored usage readings. Readings with no weekly limit or marked stale by their source are skipped.
+  A rollover belongs to the report window when the first reading of the new window falls in `[since, until)`.
+- **Leftover.** `final_remaining` (0–1) and `final_remaining_percent` are the weekly value at the last reading of the old
+  window. `observation_gap_seconds` is how long before the reset that reading was taken; for an `early` rollover it is the
+  time from that reading to the first reading of the new window. Use in that gap is not seen, so
+  the value is an upper bound on what was forfeited. At the default 5-minute polling interval the gap is normally small.
+- **Kinds.** `scheduled` rollovers reached their reset time. `early` ones started a new window before the old reset time
+  (a redeemed banked reset or a provider reset). What was left when an early reset replaced the window was still paid for
+  and unused, so it counts as lost like any other leftover. The summary (`average_*`, `min_*`, `max_*`, and
+  `total_final_remaining`, in weeks of allowance, or months for a monthly account) covers every rollover listed, with `early_rollovers` counting the early
+  ones. `exclude_early=true` (`--exclude-early`) leaves early rollovers out of both the lists and the summaries.
+- **Coverage.** The report reads the usage snapshots Redline already keeps, so it covers past weeks without new tracking.
+  Accounts with a monthly allowance (Cursor) report monthly rollovers.
+
+## Allowance efficiency
+
+`GET /v1/metrics/efficiency` feeds the dashboard **Efficiency** page and the Android **Efficiency** tab. For each
+subscription account it reports the share of each window's allowance that was used, the allowance lost at reset
+(windows ended by an early reset included, unless `exclude_early=true`), and the share used by Redline jobs.
+
+- `range` is `last` (each account's latest completed window; the default), `4`, `12` or `all`. `4` and `12` are
+  4 or 12 weeks for weekly accounts and 4 or 12 months for monthly ones (Cursor). A window belongs to a range when
+  it ended inside it.
+- Weekly accounts and monthly ones (Cursor) are reported in separate groups, in weeks and months of allowance.
+  Accounts with no account window (API credits) are left out.
+- The Redline share prices the run-scoped (`redline-run`) token evidence of Redline runs that completed inside the
+  window with the provider's accounting card, divides it by the calibrated weekly capacity (midpoint of the
+  estimate), and caps it at what the window used. Without a calibration it is `null` (unknown), never 0. It is an
+  estimate with the same caveats as the allowance conversion estimate above.
+- The response format is in [design/allowance-efficiency.md](design/allowance-efficiency.md).
+
 ## Capacity reclaimed estimate
 
 This is the weekly-allowance equivalent used by completed jobs admitted in `window_slots` mode - the discrete-window rule that identified weekly allowance exceeding the capacity of the remaining five-hour windows. Pace-threshold admissions are excluded.

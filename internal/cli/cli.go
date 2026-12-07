@@ -405,14 +405,23 @@ func prepareDemoState(requested string) (string, bool, error) {
 }
 
 func runMetrics(client apiclient.Client, args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 || args[0] != "launch" {
-		fmt.Fprintln(stderr, "usage: redline metrics launch [--days N] [--provider ID]")
+	if len(args) == 0 || (args[0] != "launch" && args[0] != "rollovers") {
+		fmt.Fprintln(stderr, "usage: redline metrics <launch|rollovers> [--days N] [--provider ID] [--exclude-early]")
 		return 1
 	}
-	flags := flag.NewFlagSet("metrics launch", flag.ContinueOnError)
+	report := args[0]
+	defaultDays := 21
+	if report == "rollovers" {
+		defaultDays = 56
+	}
+	flags := flag.NewFlagSet("metrics "+report, flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	days := flags.Int("days", 21, "report window in days")
+	days := flags.Int("days", defaultDays, "report window in days")
 	provider := flags.String("provider", "", "optional configured provider account")
+	var excludeEarly *bool
+	if report == "rollovers" {
+		excludeEarly = flags.Bool("exclude-early", false, "hide early (redeemed or provider-issued) rollovers")
+	}
 	if err := flags.Parse(args[1:]); err != nil || *days < 1 || *days > 365 {
 		if *days < 1 || *days > 365 {
 			fmt.Fprintln(stderr, "--days must be between 1 and 365")
@@ -423,12 +432,18 @@ func runMetrics(client apiclient.Client, args []string, stdout, stderr io.Writer
 	if *provider != "" {
 		values.Set("provider", *provider)
 	}
-	var report launchmetrics.Report
-	if err := client.Do(context.Background(), http.MethodGet, "/v1/metrics/launch?"+values.Encode(), nil, &report); err != nil {
+	if excludeEarly != nil && *excludeEarly {
+		values.Set("exclude_early", "true")
+	}
+	var result any = &launchmetrics.Report{}
+	if report == "rollovers" {
+		result = &launchmetrics.RolloverReport{}
+	}
+	if err := client.Do(context.Background(), http.MethodGet, "/v1/metrics/"+report+"?"+values.Encode(), nil, result); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	writeJSON(stdout, report)
+	writeJSON(stdout, result)
 	return 0
 }
 

@@ -186,6 +186,8 @@ GET  /v1/scheduler/status
 GET  /v1/usage-monitor/status
 GET  /v1/scheduler/attempts?provider={account}
 GET  /v1/metrics/launch?days={n}&provider={account}
+GET  /v1/metrics/rollovers?days={n}&provider={account}&exclude_early={bool}
+GET  /v1/metrics/efficiency?range={last|4|12|all}&provider={account}&exclude_early={bool}
 GET  /v1/runs
 GET  /v1/runs/completions?baseline=true
 GET  /v1/runs/completions?after={cursor}&limit={n}
