@@ -1,0 +1,571 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Redline follow-ups: mockups</title>
+<style>
+:root{--bg:#0d0f12;--panel:#15191d;--panel-2:#1a1f24;--line:#2a3036;--text:#f2f0ed;--muted:#91989e;--accent:#f0524d;--accent-soft:#3b2021;--amber:#efbd62;--green:#72d9a4;--info:#8ec5ff;--radius:13px;font-family:Inter,ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--text);background:#07080a}
+*{box-sizing:border-box}body{margin:0;padding:32px 24px 80px}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.page-head{max-width:1400px;margin:0 auto 28px}.page-head h1{margin:0 0 6px;font-size:22px}.page-head p{margin:0;color:var(--muted);font-size:13px;max-width:900px;line-height:1.5}
+.frame-label{max-width:1400px;margin:34px auto 10px;display:flex;align-items:baseline;gap:12px}.frame-label b{font:600 10px ui-monospace,monospace;letter-spacing:.16em;color:var(--accent)}.frame-label span{color:var(--muted);font-size:12px}
+.frame{max-width:1400px;margin:0 auto;border:1px solid #23292e;border-radius:14px;overflow:hidden;background:var(--bg)}
+.row{max-width:1400px;margin:0 auto;display:flex;gap:28px;flex-wrap:wrap;align-items:flex-start}
+.note{max-width:1400px;margin:10px auto 0;color:var(--muted);font-size:11.5px;line-height:1.55}
+.note b{color:#c9cdd0;font-weight:600}
+
+/* ── Desktop dashboard ── */
+.dash{background:radial-gradient(circle at 75% -20%,#2a1719 0,transparent 34rem),var(--bg);min-height:820px}
+.topbar{height:64px;padding:0 26px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;background:rgba(13,15,18,.9)}
+.brand{display:flex;gap:10px;align-items:center;letter-spacing:.13em}.brand strong{display:block;font-size:14px}.brand small{display:block;color:var(--muted);font-size:9px;margin-top:2px}
+.gauge{width:30px;height:27px;position:relative}.gauge:before{content:"";position:absolute;left:3px;top:5px;width:22px;height:12px;border:2px solid #70767b;border-bottom:0;border-radius:18px 18px 0 0}.gauge i{position:absolute;left:14px;top:17px;width:13px;height:2px;border-radius:2px;background:var(--text);transform:rotate(-43deg);transform-origin:0 50%}.gauge i:after{content:"";position:absolute;left:-3px;top:-2px;width:6px;height:6px;border-radius:50%;background:var(--accent)}
+.top-actions{display:flex;align-items:center;gap:16px}.pill{display:inline-flex;gap:6px;align-items:center;font:9px ui-monospace,monospace;letter-spacing:.1em;text-transform:uppercase}.pill i{width:6px;height:6px;border-radius:50%;background:var(--green);box-shadow:0 0 9px var(--green)}
+.updated{color:var(--muted);font:10px ui-monospace,monospace}
+.iconbtn{position:relative;width:34px;height:34px;border:1px solid var(--line);border-radius:8px;background:transparent;color:var(--text);display:grid;place-items:center;cursor:pointer}
+.iconbtn.hot{border-color:#794044;background:#25171a}
+.iconbtn svg{width:16px;height:16px}
+.badge{position:absolute;top:-6px;right:-7px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--accent);color:#fff;font:700 10px/18px ui-monospace,monospace;text-align:center;box-shadow:0 0 0 2px var(--bg)}
+.badge.amber{background:var(--amber);color:#211a08}
+main{padding:18px 26px 40px}
+.rail{display:flex;height:64px;border:1px solid var(--line);border-radius:11px;background:linear-gradient(110deg,#181d21,#14171b);margin-bottom:12px}
+.rail .p{flex:1;display:flex;gap:10px;align-items:center;padding:10px 14px;border-right:1px solid var(--line)}.rail .p:last-child{border-right:0}
+.rail .logo{width:28px;height:28px;border-radius:7px;background:#252a2f;display:grid;place-items:center;font:700 11px ui-monospace,monospace;color:#e7a073}
+.rail .t{flex:1}.rail .t div{display:flex;justify-content:space-between;font-size:11px;font-weight:600}.rail .t small{color:var(--muted);font:8px ui-monospace,monospace}
+.bar{height:3px;border-radius:3px;background:#30363c;margin-top:5px;overflow:hidden}.bar i{display:block;height:100%;background:var(--green)}
+.panel{background:linear-gradient(145deg,rgba(24,29,33,.99),rgba(18,22,26,.99));border:1px solid var(--line);border-radius:var(--radius);padding:20px 21px}
+.section-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
+.eyebrow{color:var(--accent);font:600 9px ui-monospace,monospace;letter-spacing:.16em;margin:0 0 6px}
+.section-head h2{margin:0;font-size:18px;letter-spacing:-.015em}
+.count{font:9px ui-monospace,monospace;color:var(--muted);border:1px solid var(--line);border-radius:99px;padding:5px 9px}
+.count.new{border-color:#685630;color:var(--amber);background:#2a2316}
+.actions{display:flex;gap:8px;align-items:center}
+.btn{border-radius:7px;padding:7px 11px;font-size:10.5px;font-weight:600;cursor:pointer;border:1px solid var(--line);background:transparent;color:#c4c8ca;white-space:nowrap}
+.btn.primary{border-color:#a33e3e;background:var(--accent);color:#fff}
+.btn.ghost{border-color:transparent;color:var(--muted);padding:7px 8px}
+.btn.small{padding:5px 9px;font-size:10px}
+.inbox-panel{margin-bottom:14px;border-color:#4a2a2d;box-shadow:inset 3px 0 0 var(--accent)}
+.group{border-top:1px solid rgba(42,48,54,.7);padding:14px 0 6px}.group:first-of-type{border-top:0;padding-top:4px}
+.group-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+.group-head .src{display:flex;align-items:center;gap:10px;min-width:0}
+.src-dot{width:7px;height:7px;border-radius:50%;background:var(--green);flex:none}
+.src strong{font-size:12px}.src .meta{color:var(--muted);font:9px ui-monospace,monospace}
+.src a{color:#e08a85;font:9px ui-monospace,monospace;text-decoration:none}
+.fu{display:grid;grid-template-columns:62px 1fr auto;gap:14px;align-items:center;padding:11px 12px;border-radius:9px;margin:0 -12px}
+.fu:hover{background:#ffffff05}
+.fu.new{background:linear-gradient(90deg,#2a1d1f66,transparent 60%)}
+.sev{justify-self:start;padding:3px 7px;border-radius:5px;font:600 8px ui-monospace,monospace;letter-spacing:.06em;text-transform:uppercase;border:1px solid}
+.sev.critical{color:#ffb0ab;border-color:#8a3a3d;background:#3a1a1c}.sev.high{color:#ff918b;border-color:#733a3d;background:#2c1a1c}.sev.medium{color:#efc978;border-color:#685630;background:#282218}.sev.low{color:#b9c1c7;border-color:#38414a;background:#1b2126}
+.fu-title{font-size:12px;font-weight:600;margin-bottom:3px;display:flex;align-items:center;gap:8px}
+.fu-title .again{color:var(--muted);font:8px ui-monospace,monospace;border:1px solid var(--line);border-radius:4px;padding:1px 5px;font-weight:400}
+.fu-reason{color:var(--muted);font-size:10.5px;line-height:1.45}
+.fu-meta{margin-top:5px;display:flex;gap:6px;flex-wrap:wrap}
+.tag{display:inline-block;padding:3px 6px;border:1px solid var(--line);border-radius:5px;font:8.5px ui-monospace,monospace;color:#bac0c3}
+.fu-actions{display:flex;gap:6px;align-items:center}
+.queued-chip{display:inline-flex;align-items:center;gap:6px;font:9px ui-monospace,monospace;color:var(--green);border:1px solid #2e5a45;background:#14241c;border-radius:6px;padding:5px 8px}
+.queued-chip:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--green)}
+.via{color:var(--muted);font:8.5px ui-monospace,monospace}.via u{color:#c4c8ca;text-decoration-color:#555}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+table{width:100%;border-collapse:collapse}th{color:var(--muted);font:8px ui-monospace,monospace;letter-spacing:.12em;text-transform:uppercase;padding:8px 10px;border-bottom:1px solid var(--line);text-align:left}td{padding:11px 10px;border-bottom:1px solid rgba(42,48,54,.58);font-size:11.5px}
+.p90{color:var(--accent);font:600 11px ui-monospace,monospace}
+.from{display:inline-flex;gap:5px;align-items:center;color:#c8a6f0;font:8px ui-monospace,monospace;border:1px solid #4a3a63;background:#211a2c;border-radius:5px;padding:3px 6px;margin-left:6px}
+.activity{display:grid;grid-template-columns:10px 1fr auto;gap:10px;padding:11px 2px;border-top:1px solid rgba(42,48,54,.58)}
+.activity:first-child{border-top:0}.adot{width:6px;height:6px;border-radius:50%;background:var(--green);margin-top:5px}
+.activity strong{font-size:11px;display:block;margin-bottom:3px}.activity p{font-size:10px;color:var(--muted);margin:0;line-height:1.45}.activity time{font:8px ui-monospace,monospace;color:var(--muted)}
+.fu-chip{display:inline-flex;align-items:center;gap:5px;margin-top:6px;border:1px solid #733a3d;background:#2c1a1c;color:#ff9a94;border-radius:6px;padding:4px 8px;font:9px ui-monospace,monospace;cursor:pointer}
+.fu-chip b{font-weight:700}
+
+/* popover for inbox bell */
+.popwrap{position:relative}
+.popover{position:absolute;right:-8px;top:46px;width:390px;border:1px solid var(--line);border-radius:12px;background:#171c20;box-shadow:0 26px 80px #000c;z-index:5;overflow:hidden}
+.popover:before{content:"";position:absolute;right:20px;top:-6px;width:10px;height:10px;background:#171c20;border-left:1px solid var(--line);border-top:1px solid var(--line);transform:rotate(45deg)}
+.pop-head{display:flex;justify-content:space-between;align-items:center;padding:13px 14px;border-bottom:1px solid var(--line)}
+.pop-head strong{font-size:12px}.pop-item{display:grid;grid-template-columns:8px 1fr auto;gap:10px;align-items:start;padding:11px 14px;border-bottom:1px solid #232a2f}
+.pop-item .d{width:7px;height:7px;border-radius:50%;margin-top:5px;background:var(--amber)}.pop-item .d.h{background:var(--accent)}
+.pop-item b{display:block;font-size:11px;margin-bottom:2px}.pop-item small{color:var(--muted);font:8.5px ui-monospace,monospace}
+.pop-foot{display:flex;justify-content:space-between;padding:10px 14px;font:9.5px ui-monospace,monospace;color:#e08a85}
+
+/* ── Phone frames ── */
+.phone{width:390px;height:844px;border-radius:44px;border:10px solid #1c1f23;background:var(--bg);position:relative;overflow:hidden;box-shadow:0 30px 90px #000a;flex:none}
+.phone .status{height:44px;display:flex;justify-content:space-between;align-items:center;padding:0 26px;font:600 12px ui-monospace,monospace;color:#ddd}
+.m-head{display:flex;justify-content:space-between;align-items:center;padding:6px 16px 10px;border-bottom:1px solid var(--line)}
+.m-head .brand strong{font-size:13px}
+.m-body{padding:14px 14px 90px;height:calc(100% - 44px - 50px);overflow:hidden}
+.m-title{margin:2px 2px 12px}.m-title .eyebrow{margin-bottom:5px}.m-title h2{margin:0;font-size:21px}
+.m-filter{display:flex;gap:6px;margin:0 2px 12px}.m-filter span{font:9.5px ui-monospace,monospace;padding:6px 10px;border-radius:99px;border:1px solid var(--line);color:var(--muted)}.m-filter span.on{background:#2a1a1c;border-color:#733a3d;color:#ffb0ab}
+.m-card{border:1px solid var(--line);border-radius:14px;background:var(--panel);padding:13px 14px;margin-bottom:10px;position:relative}
+.m-card.new:before{content:"";position:absolute;left:-1px;top:14px;bottom:14px;width:3px;border-radius:3px;background:var(--accent)}
+.m-src{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}.m-src span{color:var(--muted);font:8.5px ui-monospace,monospace}
+.m-card h3{margin:6px 0 5px;font-size:13.5px;line-height:1.3}
+.m-card p{margin:0 0 10px;color:var(--muted);font-size:11.5px;line-height:1.45}
+.m-acts{display:grid;grid-template-columns:1fr auto auto;gap:7px}.m-acts .caret{border-radius:0 7px 7px 0}
+.m-acts .btn{padding:9px 11px;font-size:11.5px;text-align:center}
+.swipe{position:relative;margin-bottom:10px;border-radius:14px;overflow:hidden}
+.swipe .under{position:absolute;inset:0;background:linear-gradient(90deg,#174a33,#14241c);display:flex;align-items:center;padding-left:20px;color:var(--green);font:700 11px ui-monospace,monospace;letter-spacing:.08em}
+.swipe .m-card{margin:0;transform:translateX(96px);box-shadow:-10px 0 24px #0008}
+.m-tabs{position:absolute;left:0;right:0;bottom:0;height:64px;border-top:1px solid var(--line);background:rgba(13,15,18,.96);display:grid;grid-template-columns:repeat(4,1fr)}
+.m-tab{display:grid;place-items:center;align-content:center;gap:4px;color:var(--muted);font:600 8.5px ui-monospace,monospace;letter-spacing:.1em;position:relative}
+.m-tab svg{width:20px;height:20px}.m-tab.on{color:var(--accent)}
+.m-tab .badge{top:6px;right:calc(50% - 22px)}
+.toast{position:absolute;left:14px;right:14px;bottom:76px;border:1px solid #2e5a45;background:#13201a;border-radius:12px;padding:11px 13px;display:flex;justify-content:space-between;align-items:center;font-size:11.5px;box-shadow:0 12px 30px #000a}
+.toast u{color:var(--green);font:600 10.5px ui-monospace,monospace;text-decoration:none}
+
+/* Android lock-screen notification */
+.lock{background:linear-gradient(160deg,#1b2733,#0e1217 60%);}
+.lock .clock{text-align:center;margin-top:60px;font-size:64px;font-weight:300;letter-spacing:-.02em}
+.lock .date{text-align:center;color:#c7ccd1;font-size:13px;margin-bottom:34px}
+.notif{margin:0 12px 10px;border-radius:22px;background:#e9edf1;color:#15191d;padding:14px 16px 12px}
+.notif .app{display:flex;align-items:center;gap:7px;font-size:11px;color:#4a5157;margin-bottom:6px}
+.notif .app i{width:16px;height:16px;border-radius:50%;background:var(--accent);display:inline-block}
+.notif h4{margin:0 0 3px;font-size:14px}.notif p{margin:0;font-size:12.5px;color:#3b4247;line-height:1.4}
+.notif .na{display:flex;gap:18px;margin-top:10px;padding-top:9px;border-top:1px solid #d3d8dc}
+.notif .na span{font-size:12.5px;font-weight:600;color:#a02b27}
+.notif.dim{opacity:.85;padding:11px 16px}
+
+/* macOS menu bar */
+.mac{width:420px;flex:none}
+.menubar{height:28px;border-radius:10px 10px 0 0;background:#2b2d31;display:flex;justify-content:flex-end;align-items:center;gap:16px;padding:0 14px;font-size:12px;color:#ddd}
+.mb-gauge{position:relative;width:20px;height:14px}.mb-gauge:before{content:"";position:absolute;left:1px;top:2px;width:16px;height:9px;border:1.6px solid #ddd;border-bottom:0;border-radius:12px 12px 0 0}.mb-gauge:after{content:"";position:absolute;right:-3px;top:-1px;width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 1.5px #2b2d31}
+.mac-pop{margin:8px 0 0 30px;width:360px;border-radius:12px;background:#1d2125;border:1px solid #33393f;box-shadow:0 20px 60px #000b;padding:12px}
+.mac-row{display:flex;justify-content:space-between;align-items:center;padding:9px 8px;border-radius:7px;font-size:12px}
+.mac-row:hover,.mac-row.hl{background:#2a2f34}
+.mac-row small{color:var(--muted);font:10px ui-monospace,monospace}
+.mac-sep{height:1px;background:#33393f;margin:6px 0}
+.mac-inbox{background:#2a1c1e;border:1px solid #5a2e31}
+.mac-inbox b{display:flex;align-items:center;gap:8px}.mac-inbox .badge{position:static;box-shadow:none}
+
+/* run detail */
+.detail{width:640px;flex:none;border:1px solid var(--line);border-radius:13px;background:#111519;overflow:hidden}
+.detail .dh{display:flex;justify-content:space-between;align-items:center;padding:16px 18px;border-bottom:1px solid var(--line)}
+.detail .dh h3{margin:0;font-size:15px}
+.detail .tabs{display:flex;gap:4px;padding:10px 18px 0}.detail .tabs span{border:1px solid var(--line);border-radius:6px;padding:6px 10px;font:9px ui-monospace,monospace;color:var(--muted)}.detail .tabs span.on{border-color:#8a3d40;color:#ff8c86;background:#2a181a}
+.detail .body{padding:14px 18px 18px}
+.summary-box{border:1px solid var(--line);border-radius:9px;background:#0c1013;padding:11px 13px;font-size:11px;color:#c9cdd0;line-height:1.5;margin-bottom:12px}
+.queue-dialog{width:440px;flex:none;border:1px solid var(--line);border-radius:13px;background:#111519;box-shadow:0 30px 100px #000a}
+.queue-dialog .dh{padding:16px 18px;border-bottom:1px solid var(--line)}.queue-dialog .dh h3{margin:0;font-size:15px}
+.queue-dialog .bd{padding:14px 18px;display:grid;gap:12px}
+.fld span{display:block;color:#b2b7ba;font-size:10px;font-weight:600;margin-bottom:5px}
+.fld .in{border:1px solid var(--line);border-radius:7px;background:#0c1013;padding:9px 10px;font-size:11px;color:var(--text)}
+.fld .in.ta{min-height:58px;color:var(--muted)}
+.radio{display:flex;gap:8px}.radio span{flex:1;border:1px solid var(--line);border-radius:7px;padding:8px 10px;font-size:10.5px;color:#c4c8ca}.radio span.on{border-color:#8e4042;background:#221618;color:#fff}
+.radio small{display:block;color:var(--muted);font:8.5px ui-monospace,monospace;margin-top:3px}
+.queue-dialog .ft{display:flex;justify-content:space-between;align-items:center;padding:12px 18px;border-top:1px solid var(--line)}
+.prov{border:1px dashed #3a4148;border-radius:7px;padding:8px 10px;font:9px/1.5 ui-monospace,monospace;color:var(--muted)}
+
+.split{display:inline-flex}.split .btn.primary:first-child{border-radius:7px 0 0 7px}.split .caret{border-radius:0 7px 7px 0;border:1px solid #a33e3e;border-left:1px solid #c94a46;background:#d9443f;color:#fff;padding:7px 7px;font-size:9px;cursor:pointer}
+.split.small .btn.primary:first-child{padding:5px 9px}.split.small .caret{padding:5px 6px}
+.picker{position:absolute;width:300px;border:1px solid var(--line);border-radius:11px;background:#171c20;box-shadow:0 22px 70px #000c;padding:6px;z-index:6}
+.picker .ph{padding:8px 10px 6px;color:var(--muted);font:8.5px ui-monospace,monospace;letter-spacing:.1em}
+.pk{display:grid;grid-template-columns:16px 1fr auto;gap:8px;align-items:center;padding:8px 10px;border-radius:7px;font-size:11px}
+.pk:hover,.pk.on{background:#24181a}.pk .r{width:12px;height:12px;border-radius:50%;border:1.5px solid #59616a}.pk.on .r{border-color:var(--accent);background:radial-gradient(var(--accent) 40%,transparent 45%)}
+.pk small{color:var(--muted);font:8.5px ui-monospace,monospace}.pk.dis{opacity:.45}
+.pk .ok{color:var(--green)}.pk .warn{color:var(--amber)}
+.pk-foot{border-top:1px solid var(--line);margin-top:4px;padding:8px 10px 4px;display:flex;justify-content:space-between;color:var(--muted);font:8.5px ui-monospace,monospace}
+.pk-foot u{color:#e08a85;text-decoration:none}
+.expiry{color:var(--amber);font:8.5px ui-monospace,monospace;border:1px solid #5a4a26;border-radius:4px;padding:1px 5px;font-weight:400}
+.fu.read .fu-title{font-weight:500;color:#d6d9db}
+.settings{width:520px;flex:none;border:1px solid var(--line);border-radius:13px;background:#111519;box-shadow:0 30px 100px #000a}
+.settings .dh{padding:16px 18px;border-bottom:1px solid var(--line)}.settings .dh h3{margin:0;font-size:15px}
+.settings .bd{padding:14px 18px;display:grid;gap:14px}
+.srow{display:grid;grid-template-columns:1fr 210px;gap:12px;align-items:center}.srow b{font-size:11px;font-weight:600;display:block}.srow small{color:var(--muted);font-size:9.5px;line-height:1.4;display:block;margin-top:2px}
+.sel{border:1px solid var(--line);border-radius:7px;background:#0c1013;padding:8px 10px;font-size:11px;display:flex;justify-content:space-between}
+.sel:after{content:"▾";color:var(--muted)}
+.sev-ttl{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}.sev-ttl div{border:1px solid var(--line);border-radius:7px;padding:7px 8px;font:9px ui-monospace,monospace;color:var(--muted)}.sev-ttl div b{display:block;color:var(--text);font-size:10.5px;margin-top:3px}
+.sheet{position:absolute;left:0;right:0;bottom:0;border-radius:22px 22px 0 0;background:#171c20;border-top:1px solid var(--line);padding:10px 14px 24px;box-shadow:0 -20px 60px #000c}
+.sheet .grab{width:40px;height:4px;border-radius:2px;background:#3a4148;margin:0 auto 12px}
+.sheet h4{margin:0 0 4px;font-size:14px}.sheet p{margin:0 0 10px;color:var(--muted);font-size:11px}
+.scrim{position:absolute;inset:0;background:#000a}
+.review{max-width:1400px;margin:0 auto;border:1px solid var(--line);border-radius:13px;background:#111519;box-shadow:0 30px 100px #000a;overflow:hidden}
+.rv-head{display:flex;justify-content:space-between;align-items:center;padding:16px 20px;border-bottom:1px solid var(--line)}.rv-head h3{margin:0;font-size:17px}
+.rv-body{display:grid;grid-template-columns:0.9fr 1.1fr;min-height:520px}
+.rv-finding{padding:18px 20px;border-right:1px solid var(--line);background:#13171b}
+.rv-prompt{padding:18px 20px;display:flex;flex-direction:column;gap:10px}
+.rv-label{font:600 9px ui-monospace,monospace;letter-spacing:.14em;color:var(--accent);display:flex;align-items:center;gap:8px;margin-bottom:12px}.rv-label span{color:var(--muted);letter-spacing:.04em;font-weight:400;text-transform:none}
+.rv-label .edited{margin-left:auto;font-style:normal;color:var(--amber);letter-spacing:.02em;font-weight:400}.rv-label .edited u{color:#e08a85;text-decoration:none}
+.rv-meta{display:flex;gap:6px;align-items:center;margin-bottom:12px}
+.rv-summary{margin:0 0 14px;font-size:12.5px;line-height:1.55;color:#d6d9db}
+.rv-sub{font:600 8.5px ui-monospace,monospace;letter-spacing:.12em;color:var(--muted);margin:4px 0 7px}
+.rv-ev{margin:0 0 14px;padding-left:16px;font-size:11.5px;line-height:1.6;color:#c4c8ca}.rv-ev b{color:var(--amber);font-weight:600}
+.rv-links{display:flex;gap:14px;align-items:center;flex-wrap:wrap;font:10px ui-monospace,monospace}.rv-links a{color:#e08a85;text-decoration:none}
+.editor{border:1px solid #3a2a2d;border-radius:9px;background:#0a0d0f;box-shadow:0 0 0 2px #f0524d14;flex:1}
+.editor pre{margin:0;padding:14px 16px;font:11px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;color:#cdd1d2;white-space:pre-wrap;height:auto;border:0;background:transparent}
+.editor .c{color:#e08a85}.editor .ins{background:#14301f;color:#a6e9c4;display:inline-block;width:100%}
+.rv-footer-note{color:var(--muted);font:9px ui-monospace,monospace}
+.rv-foot{display:flex;justify-content:space-between;align-items:center;padding:12px 20px;border-top:1px solid var(--line)}
+.m-seg{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--line);border-radius:9px;overflow:hidden;margin:0 0 12px}.m-seg span{padding:8px;text-align:center;font:600 10px ui-monospace,monospace;color:var(--muted)}.m-seg span.on{background:#2a1a1c;color:#ffb0ab}
+.m-editor{border:1px solid #3a2a2d;border-radius:10px;background:#0a0d0f;padding:11px 12px;font:10.5px/1.55 ui-monospace,monospace;color:#cdd1d2;white-space:pre-wrap;height:430px;overflow:hidden}
+.m-editor .c{color:#e08a85}.m-editor .ins{background:#14301f;color:#a6e9c4}
+.m-bottom{position:absolute;left:0;right:0;bottom:0;padding:10px 14px 18px;border-top:1px solid var(--line);background:#111519;display:grid;grid-template-columns:auto 1fr;gap:8px}
+</style>
+</head>
+<body>
+<div class="page-head">
+  <p class="eyebrow">REDLINE · DESIGN DRAFT · 2026-12-07</p>
+  <h1>Follow-ups: one tap from "this run found something" to "queued"</h1>
+  <p>Static mockups, in the dashboard's real colours and type, with realistic data from this week's audit jobs. Design notes are in <span class="mono">DESIGN.md</span>. Everything here is draft: copy, layout and the badge rule are open for changes.</p>
+</div>
+
+<!-- ───────────────────────────── 1. Desktop dashboard ───────────────────────────── -->
+<div class="frame-label" id="sec01"><b>01 · WEB DASHBOARD</b><span>Topbar bell with a count; Inbox panel above the queue only while something is open; queued follow-ups show "from" on the job row.</span></div>
+<div class="frame dash">
+  <header class="topbar">
+    <div class="brand"><div class="gauge"><i></i></div><div><strong>REDLINE</strong><small>control room</small></div></div>
+    <div class="top-actions">
+      <span class="pill"><i></i>LIVE</span><span class="pill"><i></i>HEALTHY</span>
+      <span class="updated">Updated Dec 8, 9:14 AM</span>
+      <div class="popwrap">
+        <button class="iconbtn hot" aria-label="Inbox, 3 unread follow-ups">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13h4l1.5 3h5L16 13h4"/><path d="M5.5 6.5 4 13v5a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5l-1.5-6.5a1 1 0 0 0-1-.8H6.5a1 1 0 0 0-1 .8Z"/></svg>
+          <span class="badge">3</span>
+        </button>
+      </div>
+      <button class="iconbtn" aria-label="Refresh" style="color:var(--accent)">↻</button>
+    </div>
+  </header>
+  <main>
+    <div class="rail">
+      <div class="p"><div class="logo">✳</div><div class="t"><div><span>Claude · 6 accounts</span><span class="mono" style="font-size:9px">avg 91% weekly</span></div><small>3 accounts well behind pace · surplus</small><div class="bar"><i style="width:91%"></i></div></div></div>
+      <div class="p"><div class="logo" style="color:#ddd">›_</div><div class="t"><div><span>Codex</span><span class="mono" style="font-size:9px">64% weekly</span></div><small>Paused · Claude-first</small><div class="bar"><i style="width:64%;background:var(--muted)"></i></div></div></div>
+      <div class="p" style="flex:.6"><div class="t"><small>RUNNING</small><div><span>2 jobs</span></div></div></div>
+    </div>
+
+    <section class="panel inbox-panel">
+      <div class="section-head">
+        <div><p class="eyebrow">NEEDS A DECISION</p><h2>Inbox</h2></div>
+        <div class="actions"><span class="count new">3 unread · 5 open</span><button class="btn">Mark all as read</button><button class="btn ghost">Collapse ▴</button></div>
+      </div>
+
+      <div class="group">
+        <div class="group-head">
+          <div class="src"><span class="src-dot"></span><div><strong>ToneClone onboarding audit</strong> <span class="meta">· katie · 41 min ago · signup reached, 3 friction points</span></div></div>
+          <div class="actions"><a class="via" href="#">Open report ↗</a><button class="btn small">Queue all 3</button><button class="btn ghost small">Dismiss all</button></div>
+        </div>
+        <div class="fu new">
+          <span class="sev high">High</span>
+          <div><div class="fu-title">Confirmation email takes 3+ minutes to arrive</div>
+            <div class="fu-reason">4 of 5 attempts over 2 min; one at 3m41s. Signup feels broken without a "check your inbox" hint.</div>
+            <div class="fu-meta"><span class="tag">toneclone</span><span class="tag">investigate</span><span class="tag">medium job</span></div></div>
+          <div class="fu-actions"><span class="split"><button class="btn primary">Queue</button><button class="caret" aria-label="Review or choose account">▾</button></span><button class="btn">Review</button><button class="btn">Snooze</button><button class="btn ghost">Dismiss</button></div>
+        </div>
+        <div class="fu new">
+          <span class="sev medium">Medium</span>
+          <div><div class="fu-title">"Create account" stays disabled with no hint after an invalid email</div>
+            <div class="fu-reason">No inline error; the button just greys out (screenshot 04).</div>
+            <div class="fu-meta"><span class="tag">toneclone</span><span class="tag">fix</span><span class="tag">small job</span></div></div>
+          <div class="fu-actions"><span class="split"><button class="btn primary">Queue</button><button class="caret" aria-label="Review or choose account">▾</button></span><button class="btn">Review</button><button class="btn">Snooze</button><button class="btn ghost">Dismiss</button></div>
+        </div>
+        <div class="fu read">
+          <span class="sev low">Low</span>
+          <div><div class="fu-title">CLI quickstart still says <span class="mono">toneclone login</span> (now <span class="mono">auth login</span>) <span class="again">seen 3×</span> <span class="expiry">expires in 4 days</span></div>
+            <div class="fu-reason">Docs drift; the old command prints an error with no suggestion.</div>
+            <div class="fu-meta"><span class="tag">toneclone</span><span class="tag">docs</span><span class="tag">small job</span></div></div>
+          <div class="fu-actions"><span class="split"><button class="btn primary">Queue</button><button class="caret" aria-label="Review or choose account">▾</button></span><button class="btn">Review</button><button class="btn">Snooze</button><button class="btn ghost">Dismiss</button></div>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="group-head">
+          <div class="src"><span class="src-dot" style="background:var(--amber)"></span><div><strong>Dependency &amp; security audit — croutoncreations.com</strong> <span class="meta">· joe · 3 h ago · opened PR #31 (1 critical, 6 high fixed)</span></div></div>
+          <div class="actions"><a class="via" href="#">PR #31 ↗</a></div>
+        </div>
+        <div class="fu new">
+          <span class="sev medium">Medium</span>
+          <div><div class="fu-title">Upgrade Next.js 15 → 16 (deferred major)</div>
+            <div class="fu-reason">Not needed for the advisories; app router and image config need small changes per the migration guide.</div>
+            <div class="fu-meta"><span class="tag">croutoncreations</span><span class="tag">fix</span><span class="tag">large job</span></div></div>
+          <div class="fu-actions"><span class="split"><button class="btn primary">Queue</button><button class="caret" aria-label="Review or choose account">▾</button></span><button class="btn">Review</button><button class="btn">Snooze</button><button class="btn ghost">Dismiss</button></div>
+        </div>
+        <div class="fu">
+          <span class="sev low">Low</span>
+          <div><div class="fu-title">Add CI for Claudini (no workflows yet)</div>
+            <div class="fu-reason">Spotted while checking shared tooling; typecheck, unit and build would run in under 2 min.</div>
+            <div class="fu-meta"><span class="tag">claudini</span><span class="tag">fix</span><span class="tag">small job</span></div></div>
+          <div class="fu-actions"><span class="queued-chip">Queued · jon</span><span class="via">just now · <u>Undo</u></span></div>
+        </div>
+      </div>
+    </section>
+
+    <div class="grid2">
+      <section class="panel">
+        <div class="section-head"><div><p class="eyebrow">DISPATCH QUEUE</p><h2>Scheduled jobs</h2></div><span class="count">402 jobs</span></div>
+        <table><thead><tr><th>Pri</th><th>Job</th><th>Route</th><th>Status</th></tr></thead><tbody>
+          <tr><td class="p90">P80</td><td><b>Add CI for Claudini</b><span class="from">↳ follow-up</span><div class="via" style="margin-top:3px">from dependency audit · one-off</div></td><td><span class="tag">claudini-cc-jon</span></td><td class="mono" style="font-size:9px;color:var(--green)">● QUEUED</td></tr>
+          <tr><td class="p90">P50</td><td><b>Find and fix one real bug — Nibit</b><div class="via" style="margin-top:3px">frank · every 1 day</div></td><td><span class="tag">nibit-cc-frank</span></td><td class="mono" style="font-size:9px;color:var(--green)">● QUEUED</td></tr>
+          <tr><td class="p90">P50</td><td><b>Live-site smoke — croutonhq.com</b><div class="via" style="margin-top:3px">jon · every 1 day</div></td><td><span class="tag">croutonhq-site-cc-jon</span></td><td class="mono" style="font-size:9px;color:var(--green)">● COMPLETED</td></tr>
+        </tbody></table>
+      </section>
+      <section class="panel">
+        <div class="section-head"><div><p class="eyebrow">RESULTS &amp; ARTIFACTS</p><h2>Activity</h2></div><span class="count">3 new</span></div>
+        <div class="activity"><span class="adot"></span><div><strong>ToneClone onboarding audit</strong><p>Signup reached in 6m; 3 friction points. Report published to Agent Library.</p><span class="fu-chip"><b>3</b> follow-ups · 2 new</span></div><time>41 min</time></div>
+        <div class="activity"><span class="adot" style="background:var(--amber)"></span><div><strong>Dependency &amp; security audit — croutoncreations.com</strong><p>Opened PR #31: next 15.2.4 → 15.5.9, 7 advisories fixed.</p><span class="fu-chip" style="border-color:var(--line);background:transparent;color:var(--muted)">2 follow-ups · 1 queued</span></div><time>3 h</time></div>
+        <div class="activity"><span class="adot"></span><div><strong>Live-site smoke — croutonhq.com</strong><p>All checks passed. No follow-ups.</p></div><time>5 h</time></div>
+      </section>
+    </div>
+  </main>
+</div>
+<p class="note"><b>Rules shown:</b> the Inbox panel only appears while follow-ups are open, and collapses to a one-line strip ("5 open follow-ups · Show") if you collapse it. "Queue" makes a one-off job on whichever account for that repo has surplus (here it landed on <i>jon</i>), with an Undo for a few seconds. "Seen 3×" means a recurring audit keeps finding the same thing; it updates the existing row instead of adding a new one.</p>
+
+<!-- ───────────────────────────── 1b. Bell popover + run detail + queue dialog ───────────────────────────── -->
+<div class="frame-label" id="sec02"><b>02 · QUICK LOOK &amp; ONE RUN, FIVE FOLLOW-UPS</b><span>The bell opens a compact list from anywhere. A report with 5 findings proposes 5 separate follow-ups, each acted on independently.</span></div>
+<div class="row">
+  <div style="position:relative;width:420px;height:420px;flex:none">
+    <div style="position:absolute;right:20px;top:0"><button class="iconbtn hot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13h4l1.5 3h5L16 13h4"/><path d="M5.5 6.5 4 13v5a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5l-1.5-6.5a1 1 0 0 0-1-.8H6.5a1 1 0 0 0-1 .8Z"/></svg><span class="badge">3</span></button></div>
+    <div class="popover" style="top:46px;right:0">
+      <div class="pop-head"><strong>Inbox · 3 unread · 5 open</strong><span class="via" style="color:#e08a85">Mark all as read</span></div>
+      <div class="pop-item"><span class="d h"></span><div><b>Confirmation email takes 3+ minutes</b><small>ToneClone onboarding · high · 41 min</small></div><button class="btn small primary">Queue</button></div>
+      <div class="pop-item"><span class="d"></span><div><b>"Create account" disabled with no hint</b><small>ToneClone onboarding · medium · 41 min</small></div><button class="btn small primary">Queue</button></div>
+      <div class="pop-item"><span class="d"></span><div><b>Upgrade Next.js 15 → 16</b><small>Dependency audit · medium · 3 h</small></div><button class="btn small primary">Queue</button></div>
+      <div class="pop-item"><span class="d" style="background:#5a6168"></span><div><b>CLI quickstart command renamed</b><small>ToneClone onboarding · low · seen 3×</small></div><button class="btn small primary">Queue</button></div>
+      <div class="pop-foot"><span>Open inbox →</span><span style="color:var(--muted)">Push: high &amp; critical</span></div>
+    </div>
+  </div>
+
+  <div class="detail" style="width:900px">
+    <div class="dh"><div><p class="eyebrow">RUN ARTIFACTS · TONECLONE ONBOARDING AUDIT · KATIE</p><h3>5 findings → 5 follow-ups</h3></div><span style="color:var(--muted);font-size:22px">×</span></div>
+    <div class="tabs"><span>Result</span><span class="on">Follow-ups · 5</span><span>stdout</span><span>stderr</span></div>
+    <div class="body">
+      <div class="summary-box">Signup reached in 6m 12s. 5 findings, no blockers. Each finding is its own follow-up so you can take some and leave others; each queued one becomes one focused job and one PR. <a href="#" style="color:#e08a85">Full report ↗</a></div>
+      <div class="fu new" style="margin:0"><span class="sev high">High</span><div><div class="fu-title">Confirmation email takes 3+ minutes to arrive <span class="expiry" style="color:var(--amber)">prompt edited</span></div><div class="fu-reason">4 of 5 attempts over 2 min; regressed from ~40s last week.</div></div><div class="fu-actions"><span class="split small"><button class="btn primary">Queue</button><button class="caret">▾</button></span><button class="btn small">Review</button></div></div>
+      <div class="fu" style="margin:0"><span class="sev medium">Medium</span><div><div class="fu-title">"Create account" disabled with no hint after an invalid email</div><div class="fu-reason">No inline error; screenshot 04.</div></div><div class="fu-actions"><span class="queued-chip">Queued · steve</span><span class="via">PR pending</span></div></div>
+      <div class="fu new" style="margin:0"><span class="sev medium">Medium</span><div><div class="fu-title">Persona setup asks for 3 writing samples with no example</div><div class="fu-reason">Stalled 90s on an empty textarea; the help link 404s.</div></div><div class="fu-actions"><span class="split small"><button class="btn primary">Queue</button><button class="caret">▾</button></span><button class="btn small">Review</button></div></div>
+      <div class="fu" style="margin:0"><span class="sev low">Low</span><div><div class="fu-title">Pricing page and in-app plan names disagree ("Pro" vs "Plus") <span class="again">same cause, 3 pages</span></div><div class="fu-reason">Combined into one: a single copy constant used on 3 pages.</div></div><div class="fu-actions"><span class="split small"><button class="btn primary">Queue</button><button class="caret">▾</button></span><button class="btn small">Review</button></div></div>
+      <div class="fu" style="margin:0;opacity:.55"><span class="sev low">Low</span><div><div class="fu-title">CLI quickstart still says <span class="mono">toneclone login</span></div><div class="fu-reason">Dismissed: "already fixed in #1041"</div></div><div class="fu-actions"><span class="via">Restore</span></div></div>
+      <p class="via" style="margin:12px 0 0">Not proposed (report only): button hover colour on dark mode; 2 typos on /about.</p>
+    </div>
+  </div>
+
+</div>
+
+<div class="frame-label" id="sec02b"><b>03 · REVIEW &amp; QUEUE</b><span>Two parts: the finding is for you; the agent prompt is what the job runs, and you can edit it first.</span></div>
+<div class="review">
+  <div class="rv-head">
+    <div><p class="eyebrow">FOLLOW-UP · 1 OF 5 FROM TONECLONE ONBOARDING AUDIT</p><h3>Confirmation email takes 3+ minutes to arrive</h3></div>
+    <div class="actions"><span class="via">‹ prev · next ›</span><span style="color:var(--muted);font-size:22px;margin-left:10px">×</span></div>
+  </div>
+  <div class="rv-body">
+    <div class="rv-finding">
+      <div class="rv-label">WHAT IT FOUND <span>for you</span></div>
+      <div class="rv-meta"><span class="sev high">High</span><span class="tag">toneclone</span><span class="tag">investigate</span><span class="tag">medium job</span></div>
+      <p class="rv-summary">After signing up, the confirmation email took longer than 2 minutes on 4 of 5 attempts, and 3m41s at worst. The page just says "Check your email" with no resend option or hint, so it feels broken. A real user would probably sign up again or give up.</p>
+      <div class="rv-sub">EVIDENCE</div>
+      <ul class="rv-ev">
+        <li>Arrival times: 2m12s, 2m48s, 3m41s, 1m05s, 2m30s (5 runs, Dec 8 08:33–08:52 UTC)</li>
+        <li>Sender: auth provider (Supabase), not SES; no retries logged on our side</li>
+        <li>Screenshot 06: the waiting screen with no resend link</li>
+        <li>Last audit (Dec 1) measured 40s average: <b>regressed</b></li>
+      </ul>
+      <div class="rv-sub">IMPACT</div>
+      <p class="rv-summary">Signup completion. Likely costs first-run conversions; hits every new user.</p>
+      <div class="rv-links"><a href="#">Full report in Agent Library ↗</a><a href="#">Source run 7c1e…f20 ↗</a><span class="via">seen 1× · expires in 30 days</span></div>
+    </div>
+    <div class="rv-prompt">
+      <div class="rv-label">AGENT PROMPT <span>what the job runs</span><em class="edited">Edited · <u>view diff</u> · <u>reset to proposed</u></em></div>
+      <div class="editor"><pre><span class="c">## Goal</span>
+Find out why signup confirmation emails take 2–4 minutes to arrive
+(regressed from ~40s on Dec 1), and fix it if the cause is in our code
+or config.
+
+<span class="c">## What was observed</span>
+- 5 signups via app.toneclone.ai on Dec 8, 08:33–08:52 UTC:
+  2m12s, 2m48s, 3m41s, 1m05s, 2m30s.
+- Sender is the auth provider (Supabase Auth), not SES.
+
+<span class="c">## Where to look</span>
+- backend/auth/*: signup handler and any queue in front of the email
+- Supabase Auth SMTP settings and rate limits (read-only; don't change
+  dashboard settings, report them)
+<span class="ins">- Check SES sandbox limits first; don't change the sender domain.</span>
+
+<span class="c">## Done means</span>
+- Root cause identified with evidence, and either a ready-for-review PR
+  with a test, or a written finding if the cause is outside the repo.
+- While waiting: add a "Resend email" link after 60s on the waiting
+  screen, as a separate commit.
+- Never merge; follow the testing policy.</pre></div>
+      <div class="rv-footer-note">Added automatically, not editable: provenance (source run, report link) · your note below</div>
+      <div class="fld"><span>Note for this job (optional)</span><div class="in" style="color:var(--muted)">Prioritise the resend link if the root cause is on Supabase's side.</div></div>
+    </div>
+  </div>
+  <div class="rv-foot">
+    <div class="actions"><button class="btn ghost">Dismiss</button><button class="btn">Snooze ▾</button><button class="btn">Save draft</button></div>
+    <div class="actions"><span class="via">Run on</span><div class="sel" style="width:250px;padding:7px 10px">Any account with surplus (steve)</div><button class="btn primary">Queue job</button></div>
+  </div>
+</div>
+<p class="note"><b>Review flow:</b> opening an item (or Queue ▾ → Review) shows the finding on the left and the editable prompt on the right. Edits are kept as a draft until you queue, and "Edited · view diff" shows what you changed against the agent's proposal (the green line above). ‹ prev / next › steps through the other follow-ups from the same run. Optional setting: <b>Require review before queueing</b> turns every list Queue button into Review.</p>
+
+<!-- ───────────────────────────── 2. Mobile ───────────────────────────── -->
+<div class="frame-label" id="sec03"><b>04 · MOBILE (PWA + ANDROID APP)</b><span>A fourth tab, Inbox, with a badge. Cards with one-tap actions; swipe right to queue. Push for high/critical, with a Queue action on the notification.</span></div>
+<div class="row">
+  <div class="phone">
+    <div class="status"><span>9:14</span><span>▴ ▮▮▮ 82%</span></div>
+    <div class="m-head"><div class="brand"><div class="gauge" style="transform:scale(.85)"><i></i></div><strong>REDLINE</strong></div><span class="pill"><i></i>HEALTHY</span></div>
+    <div class="m-body">
+      <div class="m-title"><p class="eyebrow">NEEDS A DECISION</p><h2>Inbox</h2></div>
+      <div class="m-filter"><span class="on">Open · 4</span><span>Snoozed · 1</span><span>Done</span><span style="margin-left:auto;border:0;color:#e08a85">Mark all read</span></div>
+      <div class="m-card new">
+        <div class="m-src"><span class="sev high">High</span><span>ToneClone onboarding · 41m</span></div>
+        <h3>Confirmation email takes 3+ minutes to arrive</h3>
+        <p>4 of 5 attempts over 2 min; one at 3m41s.</p>
+        <div class="m-acts"><span class="split" style="display:flex"><button class="btn primary" style="flex:1">Queue</button><button class="caret" style="padding:9px 10px">▾</button></span><button class="btn">Snooze</button><button class="btn ghost">Dismiss</button></div>
+      </div>
+      <div class="swipe">
+        <div class="under">✓ QUEUE</div>
+        <div class="m-card new">
+          <div class="m-src"><span class="sev medium">Medium</span><span>ToneClone onboarding · 41m</span></div>
+          <h3>"Create account" stays disabled with no hint</h3>
+          <p>No inline error after an invalid email.</p>
+        </div>
+      </div>
+      <div class="m-card">
+        <div class="m-src"><span class="sev medium">Medium</span><span>Dependency audit · 3h</span></div>
+        <h3>Upgrade Next.js 15 → 16 (deferred major)</h3>
+        <p>Not needed for the advisories. Large job. <span class="expiry">expires in 6 days</span></p>
+        <div class="m-acts"><span class="split" style="display:flex"><button class="btn primary" style="flex:1">Queue</button><button class="caret" style="padding:9px 10px">▾</button></span><button class="btn">Snooze</button><button class="btn ghost">Dismiss</button></div>
+      </div>
+    </div>
+    <div class="toast"><span>Queued on <b>steve</b> · runs on next surplus</span><u>UNDO</u></div>
+    <nav class="m-tabs">
+      <div class="m-tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 16a8 8 0 1 1 16 0"/><path d="m12 16 4-5"/></svg>USAGE</div>
+      <div class="m-tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 7h14M5 12h14M5 17h14"/></svg>QUEUE</div>
+      <div class="m-tab on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13h4l1.5 3h5L16 13h4"/><path d="M5.5 6.5 4 13v5a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5l-1.5-6.5a1 1 0 0 0-1-.8H6.5a1 1 0 0 0-1 .8Z"/></svg>INBOX<span class="badge">2</span></div>
+      <div class="m-tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>RUNS</div>
+    </nav>
+  </div>
+
+  <div class="phone lock">
+    <div class="status"><span>9:14</span><span>▴ ▮▮▮ 82%</span></div>
+    <div class="clock">9:14</div>
+    <div class="date">Tuesday, December 8</div>
+    <div class="notif">
+      <div class="app"><i></i>Redline · Follow-ups · now</div>
+      <h4>ToneClone onboarding: 1 high, 2 more</h4>
+      <p>Confirmation email takes 3+ minutes to arrive. Signup reached; 3 friction points.</p>
+      <div class="na"><span>Queue high item</span><span>Open inbox</span></div>
+    </div>
+    <div class="notif dim">
+      <div class="app"><i style="background:#2a7a55"></i>Redline · Jobs · 3h</div>
+      <h4 style="font-size:13px">Dependency audit opened PR #31</h4>
+    </div>
+    <p class="note" style="margin:22px 20px 0;color:#9aa3aa">Push only for high or critical by default (setting: <b>All follow-ups</b> / <b>High &amp; critical</b> / <b>Off</b>). One notification per run, never per item. The "Queue" action appears only when there's a single high item, so a tap is never ambiguous. Android also shows the open count as a launcher badge.</p>
+  </div>
+
+  <div class="phone">
+    <div class="status"><span>9:16</span><span>▴ ▮▮▮ 82%</span></div>
+    <div class="m-head"><span style="color:var(--muted);font-size:13px">‹ Inbox</span><span class="via">1 of 5</span></div>
+    <div class="m-body" style="padding-top:12px">
+      <div class="m-src" style="margin-bottom:6px"><span class="sev high">High</span><span class="expiry" style="border:0;color:var(--amber)">Edited</span></div>
+      <h3 style="margin:0 0 10px;font-size:15px">Confirmation email takes 3+ minutes</h3>
+      <div class="m-seg"><span>FINDING</span><span class="on">AGENT PROMPT</span></div>
+      <div class="m-editor"><span class="c">## Goal</span>
+Find out why signup confirmation
+emails take 2–4 minutes (regressed
+from ~40s on Dec 1) and fix it if
+the cause is ours.
+
+<span class="c">## What was observed</span>
+- 5 signups, Dec 8 08:33–08:52 UTC:
+  2m12s, 2m48s, 3m41s, 1m05s, 2m30s
+- Sender: Supabase Auth, not SES
+
+<span class="c">## Where to look</span>
+- backend/auth/*
+<span class="ins">- Check SES sandbox limits first;
+  don't change the sender domain.</span>
+
+<span class="c">## Done means</span>
+- Root cause with evidence, and a
+  ready-for-review PR with a test…</div>
+    </div>
+    <div class="m-bottom"><button class="btn" style="padding:11px 12px">Account ▾</button><button class="btn primary" style="padding:11px">Queue job · steve</button></div>
+  </div>
+
+  <div class="mac">
+    <div class="menubar"><span>⌘</span><span>Wi‑Fi</span><span class="mb-gauge" title="Redline"></span><span>Tue 9:14 AM</span></div>
+    <div class="mac-pop">
+      <div class="mac-row"><b>Redline</b><small>Healthy · 2 running</small></div>
+      <div class="mac-sep"></div>
+      <div class="mac-row mac-inbox"><b>Inbox <span class="badge">3</span></b><small>1 high · Open →</small></div>
+      <div class="mac-row"><span style="color:#c4c8ca">Mark all follow-ups as read</span><small>⌘⇧R</small></div>
+      <div class="mac-sep"></div>
+      <div class="mac-row"><span>Claude · 6 accounts</span><small>avg 91% weekly</small></div>
+      <div class="mac-row"><span>Codex</span><small>paused</small></div>
+      <div class="mac-sep"></div>
+      <div class="mac-row"><span>Open dashboard</span><small>⌘D</small></div>
+    </div>
+    <p class="note" style="margin:14px 0 0 30px">macOS: a small red dot on the menu-bar gauge only while a <b>high/critical</b> follow-up is open (no dot for low/medium, so the icon stays calm). The popover gets an Inbox row; the native notification follows the same push rule and opens the dashboard Inbox.</p>
+  </div>
+</div>
+
+
+<!-- ───────────────────────────── 5. Decisions: account picker, read state, TTL ───────────────────────────── -->
+<div class="frame-label" id="sec04"><b>05 · ACCOUNT PICKER, MARK READ, EXPIRY SETTINGS</b><span>Queue uses your default; ▾ picks an account for this one. Badge counts unread until you act or mark read. Untouched follow-ups expire on a configurable TTL.</span></div>
+<div class="row">
+  <div style="position:relative;width:560px;height:430px;flex:none" class="panel">
+    <p class="eyebrow">QUEUE ▾ · CHOOSE ACCOUNT</p>
+    <div class="fu new" style="margin:0 0 0 -12px"><span class="sev high">High</span><div><div class="fu-title">Confirmation email takes 3+ minutes to arrive</div><div class="fu-reason">ToneClone onboarding · 41 min</div></div><div class="fu-actions"><span class="split"><button class="btn primary">Queue</button><button class="caret" style="background:#b83a36">▾</button></span></div></div>
+    <div class="picker" style="right:18px;top:110px">
+      <div class="ph">RUN ON (TONECLONE)</div>
+      <div class="pk on"><span class="r"></span><div>Any account with surplus<br><small>default · picks steve right now</small></div><small></small></div>
+      <div class="pk"><span class="r"></span><div>steve<br><small>toneclone-cc-steve</small></div><small class="ok">97% · surplus</small></div>
+      <div class="pk"><span class="r"></span><div>jon<br><small>toneclone-cc-jon</small></div><small class="ok">96% · surplus</small></div>
+      <div class="pk"><span class="r"></span><div>katie<br><small>source run · toneclone-cc-katie</small></div><small class="warn">78% · on pace</small></div>
+      <div class="pk dis"><span class="r"></span><div>frank<br><small>toneclone-cc-frank</small></div><small>signed out</small></div>
+      <div class="pk-foot"><span>Applies to this follow-up only</span><u>Review prompt…</u></div>
+    </div>
+  </div>
+
+  <div class="settings">
+    <div class="dh"><p class="eyebrow">SETTINGS</p><h3>Follow-ups</h3></div>
+    <div class="bd">
+      <div class="srow"><div><b>Default account</b><small>Used by Queue and by the Android notification action. A job can override it.</small></div><div class="sel">Any account with surplus</div></div>
+      <div class="srow"><div><b>Expire untouched follow-ups after</b><small>The clock restarts when a later run finds the same thing again. Snoozing pauses it.</small></div><div class="sel">30 days</div></div>
+      <div><div class="srow" style="margin-bottom:8px"><div><b>By severity</b><small>Override the default for important items.</small></div><div></div></div>
+        <div class="sev-ttl"><div>CRITICAL<b>Never</b></div><div>HIGH<b>Never</b></div><div>MEDIUM<b>Default (30d)</b></div><div>LOW<b>14 days</b></div></div></div>
+      <div class="srow"><div><b>Push notifications</b><small>One per run, never per item.</small></div><div class="sel">High &amp; critical</div></div>
+      <div class="srow"><div><b>Badge counts</b><small>Follow-ups you haven't acted on or marked read.</small></div><div class="sel">Unread</div></div>
+    </div>
+  </div>
+
+  <div class="phone" style="height:600px">
+    <div class="status"><span>9:15</span><span>▴ ▮▮▮ 82%</span></div>
+    <div class="m-body" style="height:auto;padding-top:20px">
+      <div class="m-card new">
+        <div class="m-src"><span class="sev high">High</span><span>ToneClone onboarding · 41m</span></div>
+        <h3>Confirmation email takes 3+ minutes to arrive</h3>
+      </div>
+    </div>
+    <div class="scrim"></div>
+    <div class="sheet">
+      <div class="grab"></div>
+      <h4>Queue on…</h4>
+      <p>Confirmation email takes 3+ minutes</p>
+      <div class="pk on" style="padding:10px 4px"><span class="r"></span><div>Any account with surplus<br><small>default · steve right now</small></div><small></small></div>
+      <div class="pk" style="padding:10px 4px"><span class="r"></span><div>steve</div><small class="ok">97% · surplus</small></div>
+      <div class="pk" style="padding:10px 4px"><span class="r"></span><div>jon</div><small class="ok">96% · surplus</small></div>
+      <div class="pk" style="padding:10px 4px"><span class="r"></span><div>katie · source</div><small class="warn">78%</small></div>
+      <div class="pk dis" style="padding:10px 4px"><span class="r"></span><div>frank</div><small>signed out</small></div>
+      <button class="btn primary" style="width:100%;margin-top:10px;padding:11px">Queue job</button>
+    </div>
+  </div>
+</div>
+<p class="note"><b>Read vs. open:</b> the badge shows <b>3</b> (unread) while the inbox lists 5 open. "Mark all as read" clears the badge and the red highlight but leaves every item in the inbox to act on later. Acting on an item (Queue, Snooze, Dismiss) also marks it read. <b>Expiry:</b> items show an amber "expires in N days" in their last 20% of the TTL; expired items move to Done → Expired and can be restored.</p>
+
+<!-- ───────────────────────────── 3. Optional adapter ───────────────────────────── -->
+<div class="frame-label" id="sec05"><b>06 · OPTIONAL: ASYNC DECISIONS ADAPTER</b><span>Same follow-ups, mirrored into the decision inbox through the notification hook. Off by default.</span></div>
+<div class="row">
+  <div class="panel" style="width:560px">
+    <p class="eyebrow">ASYNC DECISIONS · APPROVAL</p>
+    <h3 style="margin:0 0 6px;font-size:15px">ToneClone onboarding: 3 follow-ups</h3>
+    <p style="color:var(--muted);font-size:11px;margin:0 0 12px">Signup reached in 6m; 3 friction points. Full report ↗ · Tick what to queue in Redline.</p>
+    <div style="display:grid;gap:8px;font-size:11.5px">
+      <label><input type="checkbox" checked> Confirmation email takes 3+ minutes <span class="sev high" style="margin-left:6px">High</span></label>
+      <label><input type="checkbox" checked> "Create account" disabled with no hint <span class="sev medium" style="margin-left:6px">Medium</span></label>
+      <label><input type="checkbox"> CLI quickstart command renamed <span class="sev low" style="margin-left:6px">Low</span></label>
+      <label><input type="checkbox"> None for now</label>
+    </div>
+    <div class="fld" style="margin-top:12px"><span>Note (optional)</span><div class="in ta">Check SES sandbox limits first.</div></div>
+  </div>
+  <p class="note" style="max-width:520px;margin:0">When answered, the adapter calls <span class="mono">POST /v1/followups/{id}/queue</span> for each ticked item, with the note, and the Redline inbox shows them as queued. Acting in either place updates the other: queueing in Redline withdraws the decision request. Users without Async Decisions never see this.</p>
+</div>
+</body>
+</html>
