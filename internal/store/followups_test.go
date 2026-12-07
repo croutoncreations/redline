@@ -373,3 +373,31 @@ func TestUndoIsRefusedOnceTheSchedulerHasPickedTheJob(t *testing.T) {
 		t.Fatalf("state = %s", got.State)
 	}
 }
+
+func TestFollowupSettingsRoundTripAndTaskTTL(t *testing.T) {
+	t.Parallel()
+	db := openTaskDB(t)
+	raw, ok, err := db.FollowupSettings(t.Context())
+	if err != nil || ok || raw != nil {
+		t.Fatalf("unset settings = %s ok=%v err=%v", raw, ok, err)
+	}
+	if err := db.SaveFollowupSettings(t.Context(), []byte(`{"ttl_days":14}`), fuBase); err != nil {
+		t.Fatal(err)
+	}
+	raw, ok, err = db.FollowupSettings(t.Context())
+	if err != nil || !ok || string(raw) != `{"ttl_days":14}` {
+		t.Fatalf("settings = %s ok=%v err=%v", raw, ok, err)
+	}
+	fuRun(t, db, "tc-audit", "run-1")
+	days, err := db.TaskFollowupTTLDays(t.Context(), "tc-audit")
+	if err != nil || days != nil {
+		t.Fatalf("unset task ttl = %v err=%v", days, err)
+	}
+	seven := 7
+	if err := db.SetTaskFollowupTTLDays(t.Context(), "tc-audit", &seven, fuBase); err != nil {
+		t.Fatal(err)
+	}
+	if days, err := db.TaskFollowupTTLDays(t.Context(), "tc-audit"); err != nil || days == nil || *days != 7 {
+		t.Fatalf("task ttl = %v err=%v", days, err)
+	}
+}

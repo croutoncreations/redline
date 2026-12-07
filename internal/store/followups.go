@@ -651,3 +651,61 @@ func followupTaskName(title string) string {
 	}
 	return name
 }
+
+// FollowupSettings returns the stored settings document, if any. The
+// followups package owns its shape and defaults.
+func (d *DB) FollowupSettings(ctx context.Context) ([]byte, bool, error) {
+	var raw string
+	err := d.db.QueryRowContext(ctx, `SELECT settings FROM followup_settings WHERE id = 1`).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("read follow-up settings: %w", err)
+	}
+	return []byte(raw), true, nil
+}
+
+func (d *DB) SaveFollowupSettings(ctx context.Context, raw []byte, now time.Time) error {
+	if _, err := d.db.ExecContext(ctx, `INSERT INTO followup_settings(id, settings, updated_at) VALUES (1, ?, ?)
+ON CONFLICT(id) DO UPDATE SET settings = excluded.settings, updated_at = excluded.updated_at`, string(raw), formatTime(now)); err != nil {
+		return fmt.Errorf("save follow-up settings: %w", err)
+	}
+	return nil
+}
+
+// TaskFollowupTTLDays is a job's own expiry for the follow-ups it proposes;
+// nil uses the global setting, 0 never expires.
+func (d *DB) TaskFollowupTTLDays(ctx context.Context, taskID string) (*int, error) {
+	var days sql.NullInt64
+	err := d.db.QueryRowContext(ctx, `SELECT followup_ttl FROM tasks WHERE id = ?`, taskID).Scan(&days)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("%w: task %q", ErrNotFound, taskID)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read task follow-up expiry: %w", err)
+	}
+	if !days.Valid {
+		return nil, nil
+	}
+	value := int(days.Int64)
+	return &value, nil
+}
+
+func (d *DB) SetTaskFollowupTTLDays(ctx context.Context, taskID string, days *int, now time.Time) error {
+	var value any
+	if days != nil {
+		if *days < 0 {
+			return fmt.Errorf("follow-up expiry must be zero (never) or more days")
+		}
+		value = *days
+	}
+	result, err := d.db.ExecContext(ctx, `UPDATE tasks SET followup_ttl = ?, updated_at = ? WHERE id = ?`, value, formatTime(now), taskID)
+	if err != nil {
+		return fmt.Errorf("set task follow-up expiry: %w", err)
+	}
+	if changed, _ := result.RowsAffected(); changed == 0 {
+		return fmt.Errorf("%w: task %q", ErrNotFound, taskID)
+	}
+	return nil
+}
