@@ -322,17 +322,19 @@ internal fun historyBars(history: List<EfficiencyWindow>): List<HistoryBar> {
 data class FillMargins(val left: Float, val right: Float, val showSide: Boolean)
 
 /**
- * Margins grow with the font scale so labels aren't cut off, but the plot
- * keeps at least 120dp: on a narrow screen at a large font scale the
- * final-split column is dropped (the card's figures already give the split).
+ * Margins grow with the font scale so labels aren't cut off. When that
+ * would leave the plot under 120dp, the final-split column is dropped (the
+ * card's figures already give the split) and the left margin shrinks to keep
+ * 120dp where the width allows.
  */
 internal fun fillMargins(width: Float, density: Float, textScale: Float): FillMargins {
     val scale = maxOf(1f, textScale)
     val left = 34f * density * scale
     val right = 104f * density * scale
     if (width - left - right >= 120f * density) return FillMargins(left, right, showSide = true)
-    val compactLeft = minOf(left, width * 0.25f)
-    return FillMargins(compactLeft, minOf(8f * density, width * 0.15f), showSide = false)
+    val compactRight = minOf(8f * density, width * 0.05f)
+    val compactLeft = minOf(left, maxOf(width * 0.12f, width - compactRight - 120f * density))
+    return FillMargins(compactLeft, compactRight, showSide = false)
 }
 
 enum class FillPart { YOU, REDLINE, TOTAL, LOST }
@@ -353,6 +355,17 @@ internal fun fillSegments(window: EfficiencyWindow, finalUsed: Double, finalYou:
         FillSegment(finalYou, finalUsed, "Redline jobs", FillPart.REDLINE),
         FillSegment(finalUsed, 1.0, "expired at reset", FillPart.LOST),
     )
+
+/** Whether some, or all, of what a legend describes has an unknown Redline share. */
+data class LegendMeasure(val unmeasured: Boolean, val noneMeasured: Boolean)
+
+/** A legend for charts drawing these windows; an account's total is unknown if any window is. */
+internal fun legendMeasure(windows: List<EfficiencyWindow>): LegendMeasure =
+    LegendMeasure(unmeasured = windows.any { it.redline == null }, noneMeasured = windows.all { it.redline == null })
+
+/** A legend for rows and fill charts, which follow each account's total. */
+internal fun legendMeasureOfAccounts(accounts: List<EfficiencyAccount>): LegendMeasure =
+    LegendMeasure(unmeasured = accounts.any { it.redline == null }, noneMeasured = accounts.all { it.redline == null })
 
 /** Legend keys: the you/Redline split only where some account was measured. */
 internal fun legendKeys(early: Boolean, unmeasured: Boolean, noneMeasured: Boolean): List<String> = buildList {

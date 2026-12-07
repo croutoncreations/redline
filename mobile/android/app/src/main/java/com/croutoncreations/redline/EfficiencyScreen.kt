@@ -271,7 +271,13 @@ private fun EfficiencyBody(
             }
             report.monthly?.let { monthly -> monthlyItems(monthly, state.reportRange, onOpenAccount) }
             item(key = "legend") {
-                Legend(early = !lastWindow && state.includeEarly, accounts = report.groups.flatMap { it.accounts })
+                // Bars and fill charts follow each account; history charts follow their windows.
+                val accounts = report.groups.flatMap { it.accounts }
+                val usesHistory = report.weekly?.let { efficiencyLayout(range, it.accounts.size) == EfficiencyLayout.HISTORY_BARS } == true
+                Legend(
+                    early = !lastWindow && state.includeEarly,
+                    measure = if (usesHistory) legendMeasure(accounts.flatMap { it.history }) else legendMeasureOfAccounts(accounts),
+                )
             }
         }
     }
@@ -374,7 +380,11 @@ private fun EfficiencyDetailBody(
                 item(key = "detail-fill") { DetailFillPanel(detail, window) }
             }
             item(key = "detail-history") { DetailHistoryPanel(detail, state.allTimeLoading) }
-            item(key = "legend") { Legend(early = detail.history.any { it.isEarly }, accounts = listOf(detail.account)) }
+            item(key = "legend") {
+                // The detail draws the last window's fill chart and every window in its history.
+                val lastWindow = listOfNotNull(detail.account.lastWindow)
+                Legend(early = detail.history.any { it.isEarly }, measure = legendMeasure(lastWindow + detail.history))
+            }
         }
     }
 }
@@ -847,9 +857,8 @@ private fun LeaderRow(rank: Int?, account: EfficiencyAccount, detail: String, on
     }
 }
 
-/** One horizontal bar: you, then Redline, then hatched lost. */
+/** One horizontal bar: you, Redline, then hatched lost; unmeasured usage is one grey band, not split. */
 @Composable
-/** Used by you, Redline and lost; unmeasured usage is one grey band, not split. */
 private fun StackBar(split: EfficiencySplit, height: Dp, modifier: Modifier = Modifier, measured: Boolean = true) {
     Canvas(
         modifier
@@ -1046,9 +1055,9 @@ private fun HistoryChart(history: List<EfficiencyWindow>, modifier: Modifier) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Legend(early: Boolean, accounts: List<EfficiencyAccount>) {
-    val unmeasured = accounts.any { it.redline == null }
-    val noneMeasured = accounts.all { it.redline == null }
+private fun Legend(early: Boolean, measure: LegendMeasure) {
+    val unmeasured = measure.unmeasured
+    val noneMeasured = measure.noneMeasured
     FlowRow(
         Modifier.fillMaxWidth().padding(horizontal = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),

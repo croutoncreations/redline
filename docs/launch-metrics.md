@@ -76,8 +76,8 @@ window that rolled over in the report window and how much allowance was still un
   window. `observation_gap_seconds` is how long before the reset that reading was taken; for an `early` rollover it is the
   time from that reading to the first reading of the new window. Use in that gap is not seen, so
   the value is an upper bound on what was forfeited. At the default 5-minute polling interval the gap is normally small.
-- **Kinds.** `scheduled` rollovers reached their reset time. `early` ones started a new window more than a minute before the old reset time (estimates drift by seconds)
-  (a redeemed banked reset or a provider reset). What was left when an early reset replaced the window was still paid for
+- **Kinds.** `scheduled` rollovers reached their reset time. `early` ones (a redeemed banked reset or a provider reset)
+  started a new window more than a minute before the old reset time; estimates drift by seconds, so closer is scheduled. What was left when an early reset replaced the window was still paid for
   and unused, so it counts as lost like any other leftover. The summary (`average_*`, `min_*`, `max_*`, and
   `total_final_remaining`, in weeks of allowance, or months for a monthly account) covers every rollover listed, with `early_rollovers` counting the early
   ones. `exclude_early=true` (`--exclude-early`) leaves early rollovers out of both the lists and the summaries.

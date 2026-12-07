@@ -115,3 +115,18 @@ func TestDetectRolloversToleratesResetJitterWhenClassifying(t *testing.T) {
 		t.Fatalf("rollovers = %#v", rollovers)
 	}
 }
+
+// A second reading at the same instant can't end a window it was never seen in.
+func TestDetectRolloversIgnoresAZeroLengthWindow(t *testing.T) {
+	reset := time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC)
+	at := reset.Add(time.Hour)
+	observations := []store.WeeklyObservation{
+		{ObservedAt: reset.Add(-time.Hour), Remaining: 0.2, ResetsAt: reset},
+		{ObservedAt: at, Remaining: 1, ResetsAt: reset.Add(7 * 24 * time.Hour)},
+		{ObservedAt: at, Remaining: 1, ResetsAt: reset.Add(15 * 24 * time.Hour)},
+	}
+	rollovers := launchmetrics.DetectRollovers(observations, time.Time{}, reset.Add(30*24*time.Hour))
+	if len(rollovers) != 1 || !rollovers[0].WindowEndedAt.Equal(reset) {
+		t.Fatalf("rollovers = %#v", rollovers)
+	}
+}

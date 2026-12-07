@@ -80,8 +80,9 @@ The summary is derived data and can always be rebuilt from `usage_snapshots`:
 - After a change to how rollovers are detected, add a migration that empties `usage_rollovers` and
   `usage_rollover_cursors`; each account is rebuilt on its next request.
   Migration 46 did this when the one-minute jitter allowance and the `window_ended_at` key column were added.
-- Rows are keyed by account, the first new-window reading's time and the ended window's reset, so two transitions seen
-  at the same instant (readings from two sources) are both kept.
+- Rows are keyed by account, the first new-window reading's time and the ended window's reset. Detection ignores a
+  second reading at the same instant that reports a different reset (two sources disagreeing), since that window was
+  never observed.
 
 On a 1.6 GB database (206k readings, 8 accounts, a year of history) a request takes about 0.1 s.
 Before the summary it took 0.7 s warm and 5–9 s cold.

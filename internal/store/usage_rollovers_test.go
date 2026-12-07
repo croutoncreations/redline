@@ -237,9 +237,10 @@ func TestReSavingAnAlreadyStaleReadingDoesNotRebuild(t *testing.T) {
 	}
 }
 
-// Two readings with the same timestamp (from different sources) can cross two
-// resets at once; both windows are kept, oldest first.
-func TestTransitionsSharingAnObservationTimeAreBothKept(t *testing.T) {
+// Two readings with the same timestamp (from different sources) can disagree
+// about the reset. The first transition is a real window ending and is kept;
+// the second would be a window observed for no time at all, so it is not one.
+func TestTransitionsSharingAnObservationTimeKeepOnlyTheRealWindow(t *testing.T) {
 	db := openTaskDB(t)
 	ctx := t.Context()
 	week := 7 * 24 * time.Hour
@@ -260,7 +261,7 @@ func TestTransitionsSharingAnObservationTimeAreBothKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	stored, err := db.ListRollovers(ctx, "claude-main", "claude")
-	if err != nil || len(stored) != 2 || !stored[0].WindowEndedAt.Equal(reset) || !stored[1].WindowEndedAt.Equal(reset.Add(week)) {
+	if err != nil || len(stored) != 1 || !stored[0].WindowEndedAt.Equal(reset) || stored[0].FinalRemaining != 0.3 {
 		t.Fatalf("stored = %#v, %v", stored, err)
 	}
 }

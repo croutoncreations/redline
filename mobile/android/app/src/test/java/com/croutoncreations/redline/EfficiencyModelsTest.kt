@@ -417,4 +417,21 @@ class EfficiencyModelsTest {
         assertNotNull(efficiencyDetail(withEarly, "acct-a", allTime = allTimeWith)!!.allTimeUsed)
         assertTrue(parseEfficiencyReport("""{"range":"all","exclude_early":true,"groups":[]}""").excludeEarly)
     }
+
+    @Test
+    fun theLegendFollowsWhatIsDrawn() {
+        val measured = EfficiencyWindow(startedAt = "2026-07-01T00:00:00Z", endedAt = "2026-07-08T00:00:00Z", used = 0.6, lost = 0.4, redline = 0.1)
+        val unknown = measured.copy(redline = null)
+        // A history chart with one measured window keeps the you/Redline keys.
+        assertEquals(LegendMeasure(unmeasured = true, noneMeasured = false), legendMeasure(listOf(measured, unknown)))
+        assertEquals(LegendMeasure(unmeasured = true, noneMeasured = true), legendMeasure(listOf(unknown)))
+        assertEquals(LegendMeasure(unmeasured = false, noneMeasured = false), legendMeasure(listOf(measured)))
+    }
+
+    @Test
+    fun compactFillMarginsStillLeaveRoomWhenTheyCan() {
+        val narrow = fillMargins(width = 150f, density = 1f, textScale = 2f)
+        assertFalse(narrow.showSide)
+        assertTrue(150f - narrow.left - narrow.right >= 120f)
+    }
 }

@@ -55,6 +55,12 @@ func DetectRollovers(observations []WeeklyObservation, since, until time.Time) [
 		if !usableForRollover(*current) {
 			continue
 		}
+		// Two sources can report at the same instant and disagree about the
+		// reset; a window seen for no time at all didn't end, so keep pairing
+		// with the earlier reading.
+		if previous != nil && current.ResetsAt.Sub(previous.ResetsAt) >= rolloverShift && current.ObservedAt.Equal(previous.ObservedAt) {
+			continue
+		}
 		if previous != nil && current.ResetsAt.Sub(previous.ResetsAt) >= rolloverShift &&
 			!current.ObservedAt.Before(since) && current.ObservedAt.Before(until) {
 			kind := RolloverScheduled

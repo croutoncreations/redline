@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test');
-const { loadDashboard } = require('./harness');
+const { efficiencyFixture, loadDashboard } = require('./harness');
 
 // The Efficiency page: how much paid allowance each account used, lost at
 // reset, and how much Redline jobs put to work. Mocked API, synthetic data.
@@ -510,4 +510,27 @@ test('focus stays on the account link when the background history arrives', asyn
   await expect.poll(() => state.efficiencyRequests.filter(params => params.range === 'all').length).toBe(1);
   await page.waitForTimeout(100);
   await expect(link).toBeFocused();
+});
+
+// Legends follow the bars actually drawn: an account whose total is unknown
+// can still have measured windows, which keep their blue and green.
+test('a timeline legend keeps the split keys while some windows are measured', async ({ page }) => {
+  const mixed = params => {
+    const report = efficiencyFixture({ accounts: 1, range: params.range });
+    const account = report.groups[0].accounts[0];
+    account.redline = null;
+    account.history[0].redline = null;
+    return report;
+  };
+  await openEfficiency(page, { query: 'range=all', efficiency: mixed });
+  const key = page.locator('.eff-legend').first();
+  await expect(key).toContainText('Used by you');
+  await expect(key).toContainText('Used (not split)');
+});
+
+test('an unmeasured last window in the detail lists only what it draws', async ({ page }) => {
+  await openEfficiency(page, { query: 'account=claude-main', efficiency: { accounts: 8, redlineNull: true } });
+  const fill = page.locator('.eff-card').filter({ has: page.locator('.eff-fill') }).first();
+  await expect(fill.locator('.eff-legend')).toContainText('Used (not split)');
+  await expect(fill.locator('.eff-legend')).not.toContainText('Used by you');
 });
