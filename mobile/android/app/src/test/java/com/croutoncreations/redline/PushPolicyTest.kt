@@ -49,6 +49,46 @@ class PushPolicyTest {
         assertNull(delivery.copy(data = mapOf("manual_account" to " ")).firesaleAction)
     }
 
+    @Test fun followupsUseTheirOwnChannelAndPostOnlyWhenPushWorthy() {
+        val delivery = PushDelivery(3, "followup.proposed", "2 new follow-ups", "ToneClone onboarding: 1 important. Email slow",
+            mapOf("count" to "2", "high" to "1", "push" to "true"))
+        assertEquals("followups", delivery.channel)
+        assertTrue(delivery.shouldPost)
+        assertTrue(delivery.opensInbox)
+        assertEquals(2, delivery.badgeCount)
+        assertFalse(delivery.copy(data = delivery.data + ("push" to "false")).shouldPost)
+        assertFalse(delivery.copy(data = delivery.data - "push").shouldPost)
+        // Other events keep posting whatever their data says.
+        assertTrue(PushDelivery(1, "run.failed", "", "", mapOf("push" to "false")).shouldPost)
+        assertFalse(PushDelivery(1, "run.failed", "", "").opensInbox)
+        assertNull(PushDelivery(1, "run.failed", "", "").badgeCount)
+    }
+
+    @Test fun followupQueueActionOnlyForASingleImportantItem() {
+        val many = PushDelivery(4, "followup.proposed", "3 new follow-ups", "", mapOf("count" to "3", "push" to "true"))
+        assertNull(many.notificationAction)
+        assertEquals(listOf("Open inbox"), many.actionLabels)
+
+        val one = many.copy(data = mapOf("count" to "1", "push" to "true", "followup_id" to "fu-1"))
+        assertEquals(PushAction("queue", "fu-1", "Queue", "followup"), one.notificationAction)
+        assertEquals(listOf("Queue", "Open inbox"), one.actionLabels)
+        assertNull(one.copy(data = one.data + ("followup_id" to " ")).notificationAction)
+        // A followup_id on another event never becomes a Queue action.
+        assertNull(PushDelivery(1, "run.failed", "", "", mapOf("followup_id" to "fu-1")).notificationAction)
+    }
+
+    @Test fun firesaleActionsAreTheNotificationActionForResets() {
+        val delivery = PushDelivery(1, "reset.announced", "", "", mapOf("kind" to "SCHEDULED", "key" to "k"))
+        assertEquals(delivery.firesaleAction, delivery.notificationAction)
+    }
+
+    @Test fun inboxDeepLinkIsRecognised() {
+        assertTrue(isInboxDeepLink("redline://inbox"))
+        assertTrue(isInboxDeepLink("redline://inbox/"))
+        assertFalse(isInboxDeepLink("redline://notification/1/open"))
+        assertFalse(isInboxDeepLink(null))
+    }
+
     @Test fun cursorInitialisesWithoutReplayingAndNeverRegresses() {
         val first = PushCursor(null)
         assertFalse(first.shouldNotify(12))

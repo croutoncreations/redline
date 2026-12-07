@@ -197,6 +197,22 @@ class PushClient(
         }
     }
 
+    /**
+     * Queues a follow-up from its notification on the desktop's default
+     * account and returns the profile it was queued on.
+     */
+    suspend fun queueFollowup(identity: String, followupId: String): String = lock.withLock {
+        check(settings.isPaired && identity == PushClient.identity(settings)) { "This notification belongs to a previous pairing" }
+        require(followupId.isNotBlank()) { "Invalid follow-up" }
+        val client = corePushCall { holder.client() }
+        val raw = corePushCall { client.queueFollowup(followupId, "", "", "", false) }
+        redlineJson.decodeFromString(FollowupQueueResult.serializer(), raw).task.executionProfileId
+    }
+
+    /** The desktop's own reason for a refused follow-up action. */
+    fun followupError(error: Exception): String =
+        runCatching { Core.followupErrorMessage(error) }.getOrNull()?.takeIf { it.isNotBlank() } ?: "desktop unreachable"
+
     private suspend fun firebaseToken(): String = suspendCancellableCoroutine { continuation ->
         FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
             if (task.isSuccessful) continuation.resumeWith(Result.success(task.result))
