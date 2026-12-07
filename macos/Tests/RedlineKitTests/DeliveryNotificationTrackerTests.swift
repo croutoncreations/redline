@@ -97,3 +97,19 @@ private func delivery(_ id: Int64, _ type: String, title: String? = "Codex reset
     #expect(event.shouldNotify)
     #expect(event.hasSound)
 }
+
+private func followupProposal(_ id: Int64, push: String?) throws -> NotificationDelivery {
+    var data: [String: String] = ["count": "2", "high": "1"]
+    if let push { data["push"] = push }
+    let payload: [String: Any] = ["title": "2 new follow-ups", "message": "Onboarding audit: 1 important.", "data": data]
+    let json = try JSONSerialization.data(withJSONObject: ["id": id, "event_type": "followup.proposed", "payload": payload])
+    return try JSONDecoder().decode(NotificationDelivery.self, from: json)
+}
+
+@Test func followupProposalsNotifyOnlyWhenTheServiceAsksForAPush() throws {
+    let pushed = try followupProposal(20, push: "true")
+    #expect(pushed.shouldNotify)
+    #expect(!pushed.hasSound)
+    #expect(try !followupProposal(21, push: "false").shouldNotify)
+    #expect(try !followupProposal(22, push: nil).shouldNotify)
+}
