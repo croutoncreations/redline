@@ -231,6 +231,8 @@ test('Queue queues on the default account, marks the job row as a follow-up and 
   await expect(jobRow.locator('.from-chip')).toHaveText('↳ follow-up');
   await expect(jobRow).not.toContainText('Follow-up:');
   await expect(page.locator('#inbox-badge')).toHaveText('2');
+  // The run's activity chip stays and updates instead of disappearing.
+  await expect(page.locator('#runs-list .fu-chip').first()).toHaveText('5 follow-ups · 1 new');
   await toast.getByRole('button', { name: 'Undo' }).click();
   await expect.poll(() => fu.requests.some(request => request.path === '/v1/followups/fu_01confirm/undo')).toBe(true);
   await expect(high.getByRole('button', { name: /^Queue “Confirmation email/ })).toBeVisible();

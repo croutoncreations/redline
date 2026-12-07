@@ -2144,7 +2144,7 @@ function hideToast() { clearTimeout(fuToastTimer); $('#fu-toast').hidden = true;
 // Acted items stay in place with an Undo for a few seconds, then leave.
 function markActed(item, kind, label = '', undo = true) {
   fuActed.set(item.id, { item, kind, label, undo });
-  fuRunCache.delete(item.run_id);
+  staleRun(item.run_id);
   setTimeout(() => { if (fuActed.get(item.id)?.kind === kind) { fuActed.delete(item.id); renderFollowups(); } }, FU_ACTED_MS);
 }
 function itemByID(id) {
@@ -2201,7 +2201,7 @@ async function undoFollowup(id) {
   try {
     await apiRequest(`/v1/followups/${encodeURIComponent(id)}/${kind === 'queued' ? 'undo' : 'restore'}`, { method:'POST', body:'{}' });
     fuActed.delete(id);
-    if (acted) fuRunCache.delete(acted.item.run_id);
+    if (acted) staleRun(acted.item.run_id);
     hideToast();
     await Promise.all([loadFollowups(), kind === 'queued' ? refresh() : null]);
   } catch (error) {
@@ -2221,7 +2221,7 @@ async function runBulk(runID, action, button) {
       for (const id of ids) {
         try { await apiRequest(`/v1/followups/${encodeURIComponent(id)}/${kind === 'queued' ? 'undo' : 'restore'}`, { method:'POST', body:'{}' }); fuActed.delete(id); } catch (_) {}
       }
-      fuRunCache.delete(runID);
+      staleRun(runID);
       await Promise.all([loadFollowups(), refresh()]);
     });
     await Promise.all([loadFollowups(), kind === 'queued' ? refresh() : null]);
@@ -2457,11 +2457,17 @@ function invalidateRunChips() {
     if (!entry.items) continue;
     const cachedOpen = entry.items.filter(openFollowup).map(item => `${item.id}:${item.read}`).sort().join();
     const nowOpen = fuItems.filter(item => item.run_id === runID).map(item => `${item.id}:${item.read}`).sort().join();
-    if (cachedOpen !== nowOpen) fuRunCache.delete(runID);
+    if (cachedOpen !== nowOpen) staleRun(runID);
   }
 }
+// A stale entry keeps showing its chip until fresh numbers arrive, so chips don't flicker.
+function staleRun(runID) {
+  const entry = fuRunCache.get(runID);
+  if (entry) entry.stale = true;
+}
 async function fetchRunFollowups(runID) {
-  fuRunCache.set(runID, { items: null });
+  const previous = fuRunCache.get(runID);
+  fuRunCache.set(runID, { items: previous?.items || null, loading: true });
   try {
     const data = await apiRequest(`/v1/followups?state=proposed,snoozed,queued,dismissed,expired&run=${encodeURIComponent(runID)}`);
     fuRunCache.set(runID, { items: data.items || [] });
@@ -2474,7 +2480,8 @@ function decorateRunChips() {
     const runID = shell.querySelector('[data-run]')?.dataset.run, run = runFor(runID);
     if (!run || (run.state !== 'completed' && run.state !== 'failed')) return;
     const entry = fuRunCache.get(runID);
-    if (!entry) { fetchRunFollowups(runID); return; }
+    if (!entry || (entry.stale && !entry.loading)) fetchRunFollowups(runID);
+    if (!entry?.items) return;
     shell.querySelector('.fu-chip-row')?.remove();
     if (!entry.items?.length) return;
     const items = entry.items, fresh = items.filter(item => item.state === 'proposed' && !item.read).length;
