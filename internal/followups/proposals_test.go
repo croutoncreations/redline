@@ -35,7 +35,7 @@ func writeFile(t *testing.T, body string) string {
 }
 
 func TestReadProposalsAcceptsKnownRepositoriesAndCarriesTheReportLink(t *testing.T) {
-	file, err := followups.ReadProposals(writeFile(t, goodFile), profiles())
+	file, err := followups.ReadProposals(writeFile(t, goodFile), profiles(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestReadProposalsAcceptsKnownRepositoriesAndCarriesTheReportLink(t *testing
 }
 
 func TestMissingFileMeansNoProposals(t *testing.T) {
-	file, err := followups.ReadProposals(filepath.Join(t.TempDir(), "absent.json"), profiles())
+	file, err := followups.ReadProposals(filepath.Join(t.TempDir(), "absent.json"), profiles(), "")
 	if err != nil || len(file.Accepted) != 0 || file.Present {
 		t.Fatalf("file=%+v err=%v", file, err)
 	}
@@ -71,7 +71,7 @@ func TestInvalidItemsAreRejectedWithReasonsNotDropped(t *testing.T) {
   {"id":"by-profile","title":"ok","finding":{"summary":"s"},"severity":"low","profile":"nibit-joe","prompt":"p"},
   {"id":"bad-profile","title":"x","finding":{"summary":"s"},"severity":"low","profile":"nope","prompt":"p"}
 ]}`
-	file, err := followups.ReadProposals(writeFile(t, body), profiles())
+	file, err := followups.ReadProposals(writeFile(t, body), profiles(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestOnlyTheFirstTenAreAccepted(t *testing.T) {
 	for i := 0; i < 12; i++ {
 		items = append(items, `{"id":"item-`+string(rune('a'+i))+`","title":"t","finding":{"summary":"s"},"severity":"low","repository":"/repos/toneclone","prompt":"p"}`)
 	}
-	file, err := followups.ReadProposals(writeFile(t, `{"version":1,"followups":[`+strings.Join(items, ",")+`]}`), profiles())
+	file, err := followups.ReadProposals(writeFile(t, `{"version":1,"followups":[`+strings.Join(items, ",")+`]}`), profiles(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,16 +101,31 @@ func TestOnlyTheFirstTenAreAccepted(t *testing.T) {
 }
 
 func TestMalformedOrOversizedFileIsAnError(t *testing.T) {
-	if _, err := followups.ReadProposals(writeFile(t, `{"version":1,"followups":[`), profiles()); err == nil {
+	if _, err := followups.ReadProposals(writeFile(t, `{"version":1,"followups":[`), profiles(), ""); err == nil {
 		t.Fatal("malformed JSON accepted")
 	}
-	if _, err := followups.ReadProposals(writeFile(t, `{"version":2,"followups":[]}`), profiles()); err == nil {
+	if _, err := followups.ReadProposals(writeFile(t, `{"version":2,"followups":[]}`), profiles(), ""); err == nil {
 		t.Fatal("unknown version accepted")
 	}
-	if _, err := followups.ReadProposals(writeFile(t, strings.Repeat(" ", 300*1024)+"{}"), profiles()); err == nil {
+	if _, err := followups.ReadProposals(writeFile(t, strings.Repeat(" ", 300*1024)+"{}"), profiles(), ""); err == nil {
 		t.Fatal("oversized file accepted")
 	}
-	if _, err := followups.ReadProposals(writeFile(t, `{"version":1,"report_url":"javascript:alert(1)","followups":[]}`), profiles()); err == nil {
+	if _, err := followups.ReadProposals(writeFile(t, `{"version":1,"report_url":"javascript:alert(1)","followups":[]}`), profiles(), ""); err == nil {
 		t.Fatal("non-https report link accepted")
+	}
+}
+
+func TestItemsWithoutATargetRunInTheProposingJobsRepository(t *testing.T) {
+	body := `{"version":1,"followups":[{"id":"fix","title":"Fix","finding":{"summary":"s"},"severity":"low","prompt":"p"}]}`
+	file, err := followups.ReadProposals(writeFile(t, body), profiles(), "nibit-joe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(file.Accepted) != 1 || file.Accepted[0].Repository != "/repos/nibit" {
+		t.Fatalf("accepted=%+v rejected=%+v", file.Accepted, file.Rejected)
+	}
+	file, _ = followups.ReadProposals(writeFile(t, body), profiles(), "")
+	if len(file.Accepted) != 0 || len(file.Rejected) != 1 {
+		t.Fatalf("with no source profile it must be rejected: %+v", file)
 	}
 }

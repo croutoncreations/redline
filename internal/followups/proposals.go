@@ -57,8 +57,9 @@ type Proposals struct {
 // ReadProposals reads and validates the file a run wrote. A missing file
 // means the run proposed nothing. Items are checked one by one; a bad item
 // is rejected with its reason and the rest are kept. Proposals must target a
-// repository or profile Redline already knows.
-func ReadProposals(path string, profiles []domain.ExecutionProfile) (Proposals, error) {
+// repository or profile Redline already knows; an item naming neither runs
+// in the repository of the profile that proposed it (sourceProfile).
+func ReadProposals(path string, profiles []domain.ExecutionProfile, sourceProfile string) (Proposals, error) {
 	var out Proposals
 	file, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -149,6 +150,9 @@ func ReadProposals(path string, profiles []domain.ExecutionProfile) (Proposals, 
 		if tooLong {
 			reject(fmt.Sprintf("evidence lines are at most %d characters", MaxEvidenceLine))
 			continue
+		}
+		if p.ProfileID == "" && strings.TrimSpace(p.Repository) == "" && byProfile[sourceProfile] != "" {
+			p.Repository = byProfile[sourceProfile]
 		}
 		if p.ProfileID != "" {
 			repo, ok := byProfile[p.ProfileID]
