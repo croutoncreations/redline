@@ -267,7 +267,8 @@ refuse both real and dry-run redemption with **409**, without reading credential
 
 Attempts include `id`, `provider_account_id`, `reset_id`, `request_id`, `trigger`
 (`manual`, `automatic`, or `dry_run`), `state` (`pending` or `done`), `outcome`, `code`, `reason`,
-`created_at`, and optional `completed_at`. Transport failures remain pending with failure details
+`created_at`, and optional `completed_at`. A pending attempt has an empty `outcome` (`""`) until a
+result is recorded. Transport failures remain pending with failure details (`outcome` `failed`)
 so retries reuse the original key. Provider endpoints are fixed, not user-configurable, to prevent
 sending bearer tokens to another host. See [redemption safety and caveats](scheduling.md#redeeming-banked-resets).
 
