@@ -390,3 +390,138 @@ WHERE state IN ('proposed','snoozed') GROUP BY state, severity, read_at IS NULL`
 	}
 	return summary, rows.Err()
 }
+
+// SaveFollowupPrompt stores an edited agent prompt for an open follow-up.
+// Saving the proposed text again clears the edit.
+func (d *DB) SaveFollowupPrompt(ctx context.Context, id, prompt string, now time.Time) error {
+	if strings.TrimSpace(prompt) == "" {
+		return fmt.Errorf("prompt is required")
+	}
+	if len(prompt) > MaxFollowupPromptBytes {
+		return fmt.Errorf("prompt must be at most %d bytes", MaxFollowupPromptBytes)
+	}
+	result, err := d.db.ExecContext(ctx, `UPDATE followups SET
+edited_prompt = CASE WHEN ? = proposed_prompt THEN NULL ELSE ? END,
+edited_at = CASE WHEN ? = proposed_prompt THEN NULL ELSE ? END, updated_at = ?
+WHERE id = ? AND state IN ('proposed','snoozed')`, prompt, prompt, prompt, formatTime(now), formatTime(now), id)
+	return d.requireOpenChange(ctx, id, result, err, "save follow-up prompt")
+}
+
+// ResetFollowupPrompt returns to the prompt the run proposed.
+func (d *DB) ResetFollowupPrompt(ctx context.Context, id string, now time.Time) error {
+	result, err := d.db.ExecContext(ctx, `UPDATE followups SET edited_prompt = NULL, edited_at = NULL, updated_at = ?
+WHERE id = ? AND state IN ('proposed','snoozed')`, formatTime(now), id)
+	return d.requireOpenChange(ctx, id, result, err, "reset follow-up prompt")
+}
+
+func (d *DB) requireOpenChange(ctx context.Context, id string, result sql.Result, err error, action string) error {
+	if err != nil {
+		return fmt.Errorf("%s: %w", action, err)
+	}
+	if changed, _ := result.RowsAffected(); changed == 0 {
+		if _, err := d.GetFollowup(ctx, id); err != nil {
+			return err
+		}
+		return fmt.Errorf("%w: follow-up %q is no longer open", ErrConflict, id)
+	}
+	return nil
+}
+
+// SnoozeFollowup hides an open follow-up until a time. Snoozing pauses its
+// expiry: the time left is kept and restarts when it wakes.
+func (d *DB) SnoozeFollowup(ctx context.Context, id string, until, now time.Time) error {
+	if !until.After(now) {
+		return fmt.Errorf("snooze must be in the future")
+	}
+	stamp := formatTime(now)
+	return d.transitionFollowup(ctx, id, `state = 'snoozed', snoozed_until = ?,
+ttl_seconds = CASE WHEN expires_at IS NULL THEN ttl_seconds
+  ELSE MAX(0, CAST(ROUND((julianday(expires_at) - julianday(?)) * 86400) AS INTEGER)) END,
+expires_at = NULL`, []any{formatTime(until), stamp}, now)
+}
+
+// RestoreFollowup reopens a dismissed or expired follow-up as unread, with a
+// fresh expiry under the current policy.
+func (d *DB) RestoreFollowup(ctx context.Context, id string, policy FollowupPolicy, now time.Time) error {
+	item, err := d.GetFollowup(ctx, id)
+	if err != nil {
+		return err
+	}
+	if item.State != domain.FollowupDismissed && item.State != domain.FollowupExpired {
+		return fmt.Errorf("%w: only dismissed or expired follow-ups can be restored", ErrConflict)
+	}
+	var expires, ttlSeconds any
+	if ttl := policy.ttlFor(item.Severity, 0); ttl > 0 {
+		expires, ttlSeconds = formatTime(now.Add(ttl)), int64(ttl/time.Second)
+	}
+	_, err = d.db.ExecContext(ctx, `UPDATE followups SET state = 'proposed', read_at = NULL, acted_at = NULL,
+dismissed_reason = '', expires_at = ?, ttl_seconds = ?, updated_at = ? WHERE id = ? AND state IN ('dismissed','expired')`,
+		expires, ttlSeconds, formatTime(now), id)
+	if err != nil {
+		return fmt.Errorf("restore follow-up: %w", err)
+	}
+	return nil
+}
+
+type FollowupSweep struct {
+	Woken   int `json:"woken"`
+	Expired int `json:"expired"`
+}
+
+// SweepFollowups wakes snoozed follow-ups that are due (unread, with their
+// remaining time restored) and expires untouched ones past their expiry.
+func (d *DB) SweepFollowups(ctx context.Context, now time.Time) (FollowupSweep, error) {
+	var sweep FollowupSweep
+	stamp := formatTime(now)
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return sweep, fmt.Errorf("begin follow-up sweep: %w", err)
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, `SELECT id, snoozed_until, ttl_seconds FROM followups
+WHERE state = 'snoozed' AND snoozed_until <= ?`, stamp)
+	if err != nil {
+		return sweep, fmt.Errorf("find due snoozes: %w", err)
+	}
+	type due struct {
+		id    string
+		until string
+		ttl   sql.NullInt64
+	}
+	var wake []due
+	for rows.Next() {
+		var item due
+		if err := rows.Scan(&item.id, &item.until, &item.ttl); err != nil {
+			rows.Close()
+			return sweep, fmt.Errorf("scan due snooze: %w", err)
+		}
+		wake = append(wake, item)
+	}
+	rows.Close()
+	for _, item := range wake {
+		until, err := parseStoredTime(item.until)
+		if err != nil {
+			return sweep, err
+		}
+		var expires any
+		if item.ttl.Valid && item.ttl.Int64 > 0 {
+			expires = formatTime(until.Add(time.Duration(item.ttl.Int64) * time.Second))
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE followups SET state = 'proposed', snoozed_until = NULL,
+read_at = NULL, expires_at = ?, updated_at = ? WHERE id = ?`, expires, stamp, item.id); err != nil {
+			return sweep, fmt.Errorf("wake follow-up: %w", err)
+		}
+		sweep.Woken++
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE followups SET state = 'expired', updated_at = ?
+WHERE state = 'proposed' AND expires_at IS NOT NULL AND expires_at <= ?`, stamp, stamp)
+	if err != nil {
+		return sweep, fmt.Errorf("expire follow-ups: %w", err)
+	}
+	expired, _ := result.RowsAffected()
+	sweep.Expired = int(expired)
+	return sweep, tx.Commit()
+}
+
+// MaxFollowupPromptBytes bounds a follow-up's agent prompt.
+const MaxFollowupPromptBytes = 16 * 1024

@@ -182,3 +182,122 @@ func TestSummaryCountsUnreadUntilActedOnOrMarkedRead(t *testing.T) {
 		t.Fatalf("after mark all read = %+v", s)
 	}
 }
+
+func proposeOne(t *testing.T, db *store.DB, policy store.FollowupPolicy) domain.Followup {
+	t.Helper()
+	fuRun(t, db, "tc-audit", "run-1")
+	if _, err := db.ProposeFollowups(t.Context(), "run-1", []domain.FollowupProposal{emailProposal()}, policy, fuBase); err != nil {
+		t.Fatal(err)
+	}
+	open, err := db.ListFollowups(t.Context(), store.FollowupFilter{State: domain.FollowupProposed})
+	if err != nil || len(open) != 1 {
+		t.Fatalf("open=%d err=%v", len(open), err)
+	}
+	return open[0]
+}
+
+func TestEditedPromptIsKeptBesideTheProposedOneUntilReset(t *testing.T) {
+	t.Parallel()
+	db := openTaskDB(t)
+	item := proposeOne(t, db, store.FollowupPolicy{})
+	edited := item.ProposedPrompt + "\n- Check SES sandbox limits first."
+	if err := db.SaveFollowupPrompt(t.Context(), item.ID, edited, fuBase); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := db.GetFollowup(t.Context(), item.ID)
+	if !got.Edited || got.Prompt != edited || got.ProposedPrompt != item.ProposedPrompt {
+		t.Fatalf("after edit: edited=%v prompt=%q proposed=%q", got.Edited, got.Prompt, got.ProposedPrompt)
+	}
+	// Saving the proposed text again is the same as no edit.
+	if err := db.SaveFollowupPrompt(t.Context(), item.ID, item.ProposedPrompt, fuBase); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := db.GetFollowup(t.Context(), item.ID); got.Edited {
+		t.Fatal("saving the proposed text should clear the edit")
+	}
+	_ = db.SaveFollowupPrompt(t.Context(), item.ID, edited, fuBase)
+	if err := db.ResetFollowupPrompt(t.Context(), item.ID, fuBase); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := db.GetFollowup(t.Context(), item.ID); got.Edited || got.Prompt != item.ProposedPrompt {
+		t.Fatalf("after reset: %+v", got)
+	}
+	if err := db.SaveFollowupPrompt(t.Context(), item.ID, "   ", fuBase); err == nil {
+		t.Fatal("a blank prompt must be rejected")
+	}
+}
+
+func TestSnoozedFollowupReturnsUnreadWhenDueAndPausesExpiry(t *testing.T) {
+	t.Parallel()
+	db := openTaskDB(t)
+	item := proposeOne(t, db, store.FollowupPolicy{TTL: 10 * 24 * time.Hour})
+	snoozeAt := fuBase.Add(2 * 24 * time.Hour)
+	until := snoozeAt.Add(12 * 24 * time.Hour)
+	if err := db.SnoozeFollowup(t.Context(), item.ID, until, snoozeAt); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := db.FollowupSummary(t.Context()); s.Open != 0 || s.Snoozed != 1 {
+		t.Fatalf("snoozed summary = %+v", s)
+	}
+	// The original expiry (day 10) passes while snoozed (until day 14): nothing expires.
+	if n, err := db.SweepFollowups(t.Context(), fuBase.Add(11*24*time.Hour)); err != nil || n.Expired != 0 || n.Woken != 0 {
+		t.Fatalf("mid-snooze sweep = %+v err=%v", n, err)
+	}
+	n, err := db.SweepFollowups(t.Context(), until)
+	if err != nil || n.Woken != 1 {
+		t.Fatalf("wake sweep = %+v err=%v", n, err)
+	}
+	got, _ := db.GetFollowup(t.Context(), item.ID)
+	if got.State != domain.FollowupProposed || got.Read || got.SnoozedUntil != nil {
+		t.Fatalf("woken follow-up = %+v", got)
+	}
+	// Snoozing paused the clock: 8 of 10 days were left when it was snoozed.
+	if want := until.Add(8 * 24 * time.Hour); got.ExpiresAt == nil || !got.ExpiresAt.Equal(want) {
+		t.Fatalf("expires_at = %v, want %v", got.ExpiresAt, want)
+	}
+}
+
+func TestUntouchedFollowupsExpireAndCanBeRestored(t *testing.T) {
+	t.Parallel()
+	db := openTaskDB(t)
+	item := proposeOne(t, db, store.FollowupPolicy{TTL: 14 * 24 * time.Hour})
+	if n, _ := db.SweepFollowups(t.Context(), fuBase.Add(13*24*time.Hour)); n.Expired != 0 {
+		t.Fatalf("expired early: %+v", n)
+	}
+	// Marking read does not keep it alive.
+	_ = db.MarkFollowupsRead(t.Context(), store.FollowupSelection{All: true}, fuBase)
+	at := fuBase.Add(14 * 24 * time.Hour)
+	if n, err := db.SweepFollowups(t.Context(), at); err != nil || n.Expired != 1 {
+		t.Fatalf("sweep = %+v err=%v", n, err)
+	}
+	if got, _ := db.GetFollowup(t.Context(), item.ID); got.State != domain.FollowupExpired {
+		t.Fatalf("state = %s", got.State)
+	}
+	if err := db.RestoreFollowup(t.Context(), item.ID, store.FollowupPolicy{TTL: 14 * 24 * time.Hour}, at); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := db.GetFollowup(t.Context(), item.ID)
+	if got.State != domain.FollowupProposed || got.Read {
+		t.Fatalf("restored = %+v", got)
+	}
+	if want := at.Add(14 * 24 * time.Hour); got.ExpiresAt == nil || !got.ExpiresAt.Equal(want) {
+		t.Fatalf("restored expiry = %v, want %v", got.ExpiresAt, want)
+	}
+	// Never-expiring items (TTL 0) are untouched by the sweep.
+	never := proposeOneMore(t, db, "never", store.FollowupPolicy{TTLBySeverity: map[domain.FollowupSeverity]time.Duration{domain.SeverityHigh: 0}, TTL: time.Hour})
+	if never.ExpiresAt != nil {
+		t.Fatalf("high severity set to never should not expire: %v", never.ExpiresAt)
+	}
+}
+
+func proposeOneMore(t *testing.T, db *store.DB, key string, policy store.FollowupPolicy) domain.Followup {
+	t.Helper()
+	fuRun(t, db, "tc-audit", "run-"+key)
+	p := emailProposal()
+	p.Key = key
+	if _, err := db.ProposeFollowups(t.Context(), "run-"+key, []domain.FollowupProposal{p}, policy, fuBase); err != nil {
+		t.Fatal(err)
+	}
+	items, _ := db.ListFollowups(t.Context(), store.FollowupFilter{RunID: "run-" + key})
+	return items[0]
+}
