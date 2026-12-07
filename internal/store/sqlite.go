@@ -853,6 +853,17 @@ CREATE UNIQUE INDEX IF NOT EXISTS manual_firesales_active ON manual_firesales(pr
 			return err
 		}
 	}
+	// Migration 47: follow-ups that finished runs propose, and their settings.
+	// Additive and schema-guarded like 41-44.
+	if _, err := tx.ExecContext(ctx, followupsSchema); err != nil {
+		return fmt.Errorf("create follow-ups: %w", err)
+	}
+	if err := addColumnIfMissing(ctx, tx, "tasks", "followup_ttl", "INTEGER"); err != nil {
+		return err
+	}
+	if err := recordMigration(ctx, tx, 47, "follow-ups"); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit migration: %w", err)
 	}

@@ -1,0 +1,270 @@
+package store
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/croutoncreations/redline/internal/domain"
+)
+
+const followupsSchema = `
+CREATE TABLE IF NOT EXISTS followups (
+    id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES runs(id),
+    task_id TEXT NOT NULL REFERENCES tasks(id),
+    proposal_key TEXT NOT NULL,
+    title TEXT NOT NULL,
+    finding_summary TEXT NOT NULL DEFAULT '',
+    finding_evidence TEXT NOT NULL DEFAULT '[]',
+    finding_impact TEXT NOT NULL DEFAULT '',
+    severity TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT '',
+    size TEXT NOT NULL DEFAULT '',
+    repository TEXT NOT NULL DEFAULT '',
+    profile_id TEXT NOT NULL DEFAULT '',
+    proposed_prompt TEXT NOT NULL,
+    edited_prompt TEXT,
+    edited_at TEXT,
+    report_url TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL CHECK(state IN ('proposed','queued','dismissed','snoozed','expired')),
+    read_at TEXT,
+    seen_count INTEGER NOT NULL DEFAULT 1,
+    snoozed_until TEXT,
+    expires_at TEXT,
+    ttl_seconds INTEGER,
+    queued_task_id TEXT,
+    queued_profile_id TEXT,
+    dismissed_reason TEXT NOT NULL DEFAULT '',
+    acted_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS followups_state_created ON followups(state, created_at DESC);
+CREATE INDEX IF NOT EXISTS followups_run ON followups(run_id);
+CREATE INDEX IF NOT EXISTS followups_task_key ON followups(task_id, proposal_key);
+CREATE TABLE IF NOT EXISTS followup_settings (
+    id INTEGER PRIMARY KEY CHECK(id = 1),
+    settings TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);`
+
+// FollowupPolicy is how long new proposals stay open before they expire.
+// A zero TTL never expires.
+type FollowupPolicy struct {
+	TTL           time.Duration
+	TTLBySeverity map[domain.FollowupSeverity]time.Duration
+}
+
+func (p FollowupPolicy) ttlFor(severity domain.FollowupSeverity, requested time.Duration) time.Duration {
+	ttl := p.TTL
+	if override, ok := p.TTLBySeverity[severity]; ok {
+		ttl = override
+	}
+	// A proposal may shorten its expiry, never lengthen it.
+	if requested > 0 && (ttl == 0 || requested < ttl) {
+		ttl = requested
+	}
+	return ttl
+}
+
+type FollowupFilter struct {
+	State  domain.FollowupState
+	States []domain.FollowupState
+	RunID  string
+	Limit  int
+}
+
+const followupSelect = `SELECT f.id, f.run_id, f.task_id, COALESCE(t.name, ''), f.proposal_key, f.title,
+f.finding_summary, f.finding_evidence, f.finding_impact, f.severity, f.kind, f.size, f.repository,
+f.profile_id, COALESCE(t.execution_profile_id, ''), COALESCE(r.provider_account_id, ''),
+f.proposed_prompt, f.edited_prompt, f.report_url, f.state, f.read_at, f.seen_count,
+f.snoozed_until, f.expires_at, f.queued_task_id, f.queued_profile_id, f.dismissed_reason,
+f.created_at, f.updated_at, f.acted_at
+FROM followups f LEFT JOIN tasks t ON t.id = f.task_id LEFT JOIN runs r ON r.id = f.run_id`
+
+const followupOrder = ` ORDER BY CASE f.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END,
+f.created_at DESC, f.id`
+
+// ProposeFollowups stores a finished run's proposals and returns how many
+// new items it created.
+func (d *DB) ProposeFollowups(
+	ctx context.Context,
+	runID string,
+	proposals []domain.FollowupProposal,
+	policy FollowupPolicy,
+	now time.Time,
+) (int, error) {
+	if len(proposals) == 0 {
+		return 0, nil
+	}
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin follow-ups: %w", err)
+	}
+	defer tx.Rollback()
+	var taskID string
+	if err := tx.QueryRowContext(ctx, `SELECT task_id FROM runs WHERE id = ?`, runID).Scan(&taskID); errors.Is(err, sql.ErrNoRows) {
+		return 0, fmt.Errorf("%w: run %q", ErrNotFound, runID)
+	} else if err != nil {
+		return 0, fmt.Errorf("read follow-up run: %w", err)
+	}
+	created := 0
+	for _, p := range proposals {
+		evidence, err := json.Marshal(nonNilStrings(p.Finding.Evidence))
+		if err != nil {
+			return 0, fmt.Errorf("encode evidence: %w", err)
+		}
+		ttl := policy.ttlFor(p.Severity, p.TTL)
+		var expires any
+		if ttl > 0 {
+			expires = formatTime(now.Add(ttl))
+		}
+		var ttlSeconds any
+		if ttl > 0 {
+			ttlSeconds = int64(ttl / time.Second)
+		}
+		id := newFollowupID()
+		if _, err := tx.ExecContext(ctx, `INSERT INTO followups(
+id, run_id, task_id, proposal_key, title, finding_summary, finding_evidence, finding_impact, severity,
+kind, size, repository, profile_id, proposed_prompt, report_url, state, expires_at, ttl_seconds,
+created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'proposed',?,?,?,?)`,
+			id, runID, taskID, p.Key, p.Title, p.Finding.Summary, string(evidence), p.Finding.Impact,
+			string(p.Severity), p.Kind, p.Size, p.Repository, p.ProfileID, p.Prompt, p.ReportURL,
+			expires, ttlSeconds, formatTime(now), formatTime(now)); err != nil {
+			return 0, fmt.Errorf("store follow-up: %w", err)
+		}
+		created++
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit follow-ups: %w", err)
+	}
+	return created, nil
+}
+
+func (d *DB) ListFollowups(ctx context.Context, filter FollowupFilter) ([]domain.Followup, error) {
+	var where []string
+	var args []any
+	states := filter.States
+	if filter.State != "" {
+		states = append(states, filter.State)
+	}
+	if len(states) > 0 {
+		marks := make([]string, len(states))
+		for i, s := range states {
+			marks[i] = "?"
+			args = append(args, string(s))
+		}
+		where = append(where, "f.state IN ("+strings.Join(marks, ",")+")")
+	}
+	if filter.RunID != "" {
+		where = append(where, "f.run_id = ?")
+		args = append(args, filter.RunID)
+	}
+	query := followupSelect
+	if len(where) > 0 {
+		query += " WHERE " + strings.Join(where, " AND ")
+	}
+	query += followupOrder
+	limit := filter.Limit
+	if limit <= 0 || limit > 500 {
+		limit = 200
+	}
+	query += " LIMIT ?"
+	args = append(args, limit)
+	rows, err := d.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list follow-ups: %w", err)
+	}
+	defer rows.Close()
+	items := make([]domain.Followup, 0)
+	for rows.Next() {
+		item, err := scanFollowup(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (d *DB) GetFollowup(ctx context.Context, id string) (domain.Followup, error) {
+	item, err := scanFollowup(d.db.QueryRowContext(ctx, followupSelect+` WHERE f.id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Followup{}, fmt.Errorf("%w: follow-up %q", ErrNotFound, id)
+	}
+	return item, err
+}
+
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanFollowup(row rowScanner) (domain.Followup, error) {
+	var item domain.Followup
+	var evidence string
+	var edited, readAt, snoozed, expires, queuedTask, queuedProfile, acted sql.NullString
+	var created, updated string
+	var severity, state string
+	if err := row.Scan(&item.ID, &item.RunID, &item.TaskID, &item.TaskName, &item.Key, &item.Title,
+		&item.Finding.Summary, &evidence, &item.Finding.Impact, &severity, &item.Kind, &item.Size,
+		&item.Repository, &item.ProfileID, &item.SourceProfile, &item.SourceAccount,
+		&item.ProposedPrompt, &edited, &item.ReportURL, &state, &readAt, &item.SeenCount,
+		&snoozed, &expires, &queuedTask, &queuedProfile, &item.DismissedReason,
+		&created, &updated, &acted); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return item, err
+		}
+		return item, fmt.Errorf("scan follow-up: %w", err)
+	}
+	item.Severity = domain.FollowupSeverity(severity)
+	item.State = domain.FollowupState(state)
+	if err := json.Unmarshal([]byte(evidence), &item.Finding.Evidence); err != nil {
+		return item, fmt.Errorf("decode follow-up evidence: %w", err)
+	}
+	item.Prompt = item.ProposedPrompt
+	if edited.Valid {
+		item.Prompt, item.Edited = edited.String, true
+	}
+	item.Read = readAt.Valid
+	item.QueuedTaskID, item.QueuedProfileID = queuedTask.String, queuedProfile.String
+	var err error
+	if item.CreatedAt, err = parseStoredTime(created); err != nil {
+		return item, err
+	}
+	if item.UpdatedAt, err = parseStoredTime(updated); err != nil {
+		return item, err
+	}
+	for _, field := range []struct {
+		src *sql.NullString
+		dst **time.Time
+	}{{&snoozed, &item.SnoozedUntil}, {&expires, &item.ExpiresAt}, {&acted, &item.ActedAt}} {
+		if field.src.Valid {
+			parsed, err := parseStoredTime(field.src.String)
+			if err != nil {
+				return item, err
+			}
+			*field.dst = &parsed
+		}
+	}
+	return item, nil
+}
+
+func nonNilStrings(values []string) []string {
+	if values == nil {
+		return []string{}
+	}
+	return values
+}
+
+func newFollowupID() string {
+	buf := make([]byte, 10)
+	_, _ = rand.Read(buf)
+	return "fu_" + hex.EncodeToString(buf)
+}
