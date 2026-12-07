@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -33,7 +34,31 @@ type followupList struct {
 	Summary store.FollowupSummary `json:"summary"`
 }
 
+// sweepFollowups ends due snoozes and expires stale items, so every read of
+// the inbox is current even between periodic sweeps.
+func (s *Server) sweepFollowups(ctx context.Context) {
+	if _, err := s.store.SweepFollowups(ctx, s.now().UTC()); err != nil {
+		log.Printf("redline follow-up sweep: %v", err)
+	}
+}
+
+// runFollowupSweeps keeps expiry and snoozes moving while nobody is looking,
+// so badges and pushes stay accurate.
+func (s *Server) runFollowupSweeps(ctx context.Context) {
+	ticker := time.NewTicker(5 * time.Minute)
+	defer ticker.Stop()
+	for {
+		s.sweepFollowups(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
 func (s *Server) listFollowups(w http.ResponseWriter, r *http.Request) {
+	s.sweepFollowups(r.Context())
 	query := r.URL.Query()
 	filter := store.FollowupFilter{RunID: query.Get("run"), TaskID: query.Get("task")}
 	filter.Limit, _ = strconv.Atoi(query.Get("limit"))
@@ -66,6 +91,7 @@ func (s *Server) listFollowups(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) followupSummary(w http.ResponseWriter, r *http.Request) {
+	s.sweepFollowups(r.Context())
 	summary, err := s.store.FollowupSummary(r.Context())
 	if err != nil {
 		writeError(w, err)

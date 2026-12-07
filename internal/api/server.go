@@ -1181,6 +1181,8 @@ func (s *Server) StartScheduler(ctx context.Context) {
 		s.loopWorkers.Add(1)
 		go func() { defer s.loopWorkers.Done(); s.runResetSignals(ctx) }()
 	}
+	s.loopWorkers.Add(1)
+	go func() { defer s.loopWorkers.Done(); s.runFollowupSweeps(ctx) }()
 }
 
 func (s *Server) Wait() {

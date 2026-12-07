@@ -300,3 +300,35 @@ func firstFollowupID(t *testing.T, base string) string {
 	}
 	return list.Items[0].ID
 }
+
+func TestExpiredAndWokenFollowupsAreUpToDateWheneverTheInboxIsRead(t *testing.T) {
+	server, db := followupServer(t)
+	ctx := t.Context()
+	// An older run proposed something that has since passed its 7-day expiry.
+	if _, err := db.AdmitTask(ctx, "run-0", "tc-audit", "claude-katie", "", apiNow.AddDate(0, 0, -10)); err != nil {
+		t.Fatal(err)
+	}
+	old := domain.FollowupProposal{Key: "old", Title: "Old finding", Finding: domain.FollowupFinding{Summary: "s"},
+		Severity: domain.SeverityLow, Repository: "/repos/toneclone", Prompt: "p"}
+	if _, err := db.ProposeFollowups(ctx, "run-0", []domain.FollowupProposal{old}, store.FollowupPolicy{TTL: 7 * 24 * time.Hour}, apiNow.AddDate(0, 0, -10)); err != nil {
+		t.Fatal(err)
+	}
+	// And a snooze that ended an hour ago.
+	id := firstFollowupID(t, server.URL)
+	if err := db.SnoozeFollowup(ctx, id, apiNow.Add(-time.Hour), apiNow.Add(-2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	var list followupListForTest
+	getJSON(t, server.URL+"/v1/followups", &list)
+	for _, item := range list.Items {
+		if item.Title == "Old finding" {
+			t.Fatalf("expired item still open: %+v", item)
+		}
+		if item.ID == id && item.State != domain.FollowupProposed {
+			t.Fatalf("snooze should have ended: %+v", item)
+		}
+	}
+	if list.Summary.Open != 2 || list.Summary.Snoozed != 0 {
+		t.Fatalf("summary = %+v", list.Summary)
+	}
+}
