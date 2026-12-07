@@ -447,6 +447,7 @@ func newServer(
 	server.resetSignalSleep = waitResetSignalStartup
 	server.resetSignalLoop = autoscheduler.NewLoop(cfg.ResetSignals.Enabled, resetInterval, []string{"global"}, server.pollResetSignals)
 	mux := http.NewServeMux()
+	server.registerFollowupRoutes(mux)
 	mux.HandleFunc("GET /v1/reset-signals", server.resetSignals)
 	mux.HandleFunc("POST /v1/reset-signals/firesale", server.resetSignalFiresale)
 	mux.HandleFunc("GET /v1/firesales", server.manualFiresales)

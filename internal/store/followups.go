@@ -78,6 +78,7 @@ type FollowupFilter struct {
 	State  domain.FollowupState
 	States []domain.FollowupState
 	RunID  string
+	TaskID string
 	Limit  int
 }
 
@@ -186,6 +187,10 @@ func (d *DB) ListFollowups(ctx context.Context, filter FollowupFilter) ([]domain
 	if filter.RunID != "" {
 		where = append(where, "f.run_id = ?")
 		args = append(args, filter.RunID)
+	}
+	if filter.TaskID != "" {
+		where = append(where, "f.task_id = ?")
+		args = append(args, filter.TaskID)
 	}
 	query := followupSelect
 	if len(where) > 0 {
