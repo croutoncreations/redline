@@ -48,6 +48,14 @@ type Rollover struct {
 // which must be ordered oldest first. Only rollovers whose new window is
 // first observed in [since, until) are returned.
 func DetectRollovers(observations []WeeklyObservation, since, until time.Time) []Rollover {
+	rollovers, _ := detectRollovers(observations, since, until)
+	return rollovers
+}
+
+// detectRollovers is DetectRollovers that also returns the reading the next
+// one would be paired with (nil if none), so an incremental refresh resumes
+// exactly where a full pass would be.
+func detectRollovers(observations []WeeklyObservation, since, until time.Time) ([]Rollover, *WeeklyObservation) {
 	rollovers := make([]Rollover, 0)
 	var previous *WeeklyObservation
 	for index := range observations {
@@ -86,7 +94,7 @@ func DetectRollovers(observations []WeeklyObservation, since, until time.Time) [
 		}
 		previous = current
 	}
-	return rollovers
+	return rollovers, previous
 }
 
 // usableForRollover is whether a reading reports a live window: readings with

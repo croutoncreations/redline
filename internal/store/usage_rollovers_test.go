@@ -307,3 +307,52 @@ func TestMigration46RebuildsTheRolloverSummary(t *testing.T) {
 		t.Fatalf("refresh read %d, %v", read, err)
 	}
 }
+
+// A same-instant reading that detection skips must not become the reading
+// the next refresh pairs with, or the incremental summary would differ from
+// a rebuild.
+func TestASkippedSameInstantReadingIsNotTheCursorsPartner(t *testing.T) {
+	for _, next := range []string{"first", "second"} {
+		t.Run(next, func(t *testing.T) { skippedSameInstant(t, next) })
+	}
+}
+
+func skippedSameInstant(t *testing.T, next string) {
+	db := openTaskDB(t)
+	ctx := t.Context()
+	week := 7 * 24 * time.Hour
+	reset := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+	saveReading(t, db, "claude-main", reset.Add(-time.Hour), 0.3, reset)
+	at := reset.Add(time.Hour)
+	saveReading(t, db, "claude-main", at, 1, reset.Add(week))
+	if err := db.SaveSnapshot(ctx, decision.UsageSnapshot{Provider: "claude", Account: "claude-main", Source: "openusage",
+		ObservedAt: at, Weekly: decision.UsageWindow{Remaining: 1, ResetsAt: reset.Add(3 * week)}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.RefreshRollovers(ctx, "claude-main", "claude"); err != nil {
+		t.Fatal(err)
+	}
+	// Either source can be right; check both follow-ups match a rebuild.
+	if next == "first" {
+		saveReading(t, db, "claude-main", reset.Add(week-time.Hour), 0.4, reset.Add(week))
+		saveReading(t, db, "claude-main", reset.Add(week+time.Hour), 1, reset.Add(2*week))
+	} else {
+		saveReading(t, db, "claude-main", reset.Add(2*time.Hour), 0.9, reset.Add(3*week))
+	}
+	if _, err := db.RefreshRollovers(ctx, "claude-main", "claude"); err != nil {
+		t.Fatal(err)
+	}
+	incremental, _ := db.ListRollovers(ctx, "claude-main", "claude")
+	if err := db.RebuildRollovers(ctx, "claude-main", "claude"); err != nil {
+		t.Fatal(err)
+	}
+	rebuilt, _ := db.ListRollovers(ctx, "claude-main", "claude")
+	if len(incremental) != len(rebuilt) {
+		t.Fatalf("incremental = %#v\nrebuilt = %#v", incremental, rebuilt)
+	}
+	for index := range rebuilt {
+		if incremental[index] != rebuilt[index] {
+			t.Fatalf("incremental[%d] = %#v, rebuilt %#v", index, incremental[index], rebuilt[index])
+		}
+	}
+}

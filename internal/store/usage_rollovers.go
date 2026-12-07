@@ -336,7 +336,8 @@ func readingsBetween(ctx context.Context, tx *sql.Tx, account, provider string, 
 // saveRollovers stores the rollovers found in a run of readings (the first
 // may be the cursor's previous reading) and moves the cursor to its end.
 func saveRollovers(ctx context.Context, tx *sql.Tx, account, provider string, readings []WeeklyObservation, lastID int64) error {
-	for _, rollover := range DetectRollovers(readings, time.Time{}, time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)) {
+	rollovers, previous := detectRollovers(readings, time.Time{}, time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC))
+	for _, rollover := range rollovers {
 		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO usage_rollovers (
 provider_account_id, provider, new_window_observed_at, kind, window_ended_at, final_remaining,
 last_observed_at, new_window_resets_at, new_window_remaining, period_seconds
@@ -346,15 +347,8 @@ last_observed_at, new_window_resets_at, new_window_remaining, period_seconds
 			return fmt.Errorf("save rollover: %w", err)
 		}
 	}
-	// The cursor pairs the next reading with the last usable one, as
-	// DetectRollovers would.
-	var previous *WeeklyObservation
-	for index := len(readings) - 1; index >= 0; index-- {
-		if usableForRollover(readings[index]) {
-			previous = &readings[index]
-			break
-		}
-	}
+	// The cursor pairs the next reading with the one detection ended paired
+	// with (a skipped same-instant reading is not it).
 	var previousObserved, previousResets, previousRemaining, previousPeriod any
 	if previous != nil {
 		previousObserved, previousResets = formatTime(previous.ObservedAt), formatTime(previous.ResetsAt)
