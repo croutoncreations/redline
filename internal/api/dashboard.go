@@ -582,6 +582,7 @@ func (s *Server) dashboardData(ctx context.Context) (dashboardResponse, error) {
 		item.AccountStatus = accountStatus(item)
 		result.Providers = append(result.Providers, item)
 	}
+	orderDashboardProviders(result.Providers, s.now())
 	sort.Slice(result.Attempts, func(i, j int) bool { return result.Attempts[i].CompletedAt.After(result.Attempts[j].CompletedAt) })
 
 	tasks, err := s.store.ListTasks(ctx)

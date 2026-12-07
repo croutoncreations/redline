@@ -37,6 +37,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- Accounts are listed in the order to look at them, not by account ID:
+  - first, accounts whose usage cannot be read (signed out, failing, out of date);
+  - then, soonest first, accounts about to lose allowance: their window resets with at least 10%
+    left, or a banked reset they can spend expires (however little of the window is left);
+  - last, accounts with neither.
+
+  Paused accounts are ranked the same way, since their allowance can still be used by hand. The
+  order comes from `/v1/dashboard`, so the web and `/m` dashboards, the Android app and the macOS
+  menu bar agree. A card holding several accounts of one provider sits where its first account
+  ranks.
+- A multi-account card in the Android app is as tall as the page showing, so the Overview no
+  longer leaves blank space under its rows.
 - Adding a second API credits account without an organization now says how to give it one:
   for Claude, the one-command form above; for OpenAI, `--org org-…` (Settings › Organization ›
   General on platform.openai.com).

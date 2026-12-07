@@ -99,6 +99,20 @@ scheduler decisions, and bounded run-log tails. Jobs and execution profiles can 
 managed there. A server-sent event stream (`/v1/dashboard/events`) keeps the page current while it
 is open; the aggregate API does not expose task prompts or lifecycle commands.
 
+`providers[]` is in display order, and clients keep it rather than sorting:
+
+1. Accounts whose `account_status` is not `ok`, in ID order.
+2. Accounts with something to lose, soonest deadline first. The deadline is the earlier of:
+   - the reset of the window the account is paced against, if at least 10% of that window is left.
+     That is the weekly, monthly or credit-grant window; or the 5-hour window when no weekly limit
+     is reported, or when the weekly reset has passed since the last reading. A current weekly
+     window with less than 10% left gives no deadline; the 5-hour window is not used instead.
+   - the expiry of a spendable banked reset (not paused, already started). This counts however
+     little of the window is left.
+3. Accounts with neither.
+
+Ties keep ID order. Paused accounts are not treated differently.
+
 When `cursor_usage` is enabled, `/v1/dashboard` also carries a `cursor_usage` report.
 `GET /v1/cursor-usage` returns the same report under the `cursor` key in a stable envelope:
 
