@@ -474,3 +474,23 @@ for (const [query, accounts] of [['', 1], ['', 2], ['range=all', 1], ['range=12'
     await expect(page.getByRole('link', { name: 'All accounts' })).toBeVisible();
   });
 }
+
+// Without a calibrated allowance Redline's share is unknown, so the charts
+// show total usage and never call it "used by you".
+test('an unmeasured window shows total usage, not usage by you', async ({ page }) => {
+  await openEfficiency(page, { efficiency: { accounts: 1, redlineNull: true } });
+  const chart = page.getByRole('img', { name: /Claude · main: 54% used \(Redline's share not measured\), 46% expired at reset/ });
+  await expect(chart).toContainText('used in total');
+  await expect(chart).not.toContainText('used by you');
+  await expect(chart).not.toContainText('Redline jobs');
+  const key = page.locator('.eff-legend').first();
+  await expect(key).toContainText('Used (not split)');
+  await expect(key).not.toContainText('Used by you');
+});
+
+test('unmeasured history bars are not split into you and Redline', async ({ page }) => {
+  await openEfficiency(page, { query: 'range=all', efficiency: { accounts: 1, redlineNull: true } });
+  await expect(page.locator('.eff-timeline rect[data-part="you"]')).toHaveCount(0);
+  await expect(page.locator('.eff-timeline rect[data-part="used"]').first()).toBeVisible();
+  await expect(page.locator('.eff-legend').first()).toContainText('Used (not split)');
+});
