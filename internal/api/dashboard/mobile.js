@@ -1495,6 +1495,532 @@ function closeRunDetail() {
   $('#m-runs-empty').classList.remove('m-runs-obscured');
 }
 
+// ── Inbox tab: follow-ups proposed by finished runs ───────────────────────────
+// Each follow-up is a finding (for the person) and an agent prompt (for the
+// job). Queue / Snooze / Dismiss are one tap; Review opens both parts. The badge
+// is the unread count, which opening the inbox does not clear.
+const FU_SEVERITY = {critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low'};
+const FU_FILTER_STATES = {open: 'proposed', snoozed: 'snoozed', done: 'queued,dismissed,expired'};
+const FU_REFRESH_MS = 15000;
+const fu = {
+  items: [], summary: null, filter: 'open', loadedFilter: '', settings: null,
+  targets: new Map(), // follow-up id → GET /targets response
+  lastFetch: 0, lastSummary: 0, listKey: '',
+  review: null,       // {id, profileID, saveTimer, saving}
+  sheet: null,        // {id, mode: 'queue'|'pick', opener}
+  snackTimer: null,
+};
+
+async function fuFetch(path, body, method = 'POST') {
+  try {
+    return await apiFetch(path, body === undefined ? {method} : {
+      method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
+    });
+  } catch (err) {
+    if (err.status === 401) handleExpiredSession();
+    throw err;
+  }
+}
+const fuPath = (id, action = '') => `/v1/followups/${encodeURIComponent(id)}${action ? `/${action}` : ''}`;
+const fuItem = id => fu.items.find(item => item.id === id);
+
+function fuAge(value) {
+  const mins = Math.max(0, Math.round((Date.now() - new Date(value)) / 60000));
+  if (mins < 60) return `${mins}m`;
+  if (mins < 1440) return `${Math.round(mins / 60)}h`;
+  return `${Math.round(mins / 1440)}d`;
+}
+
+// "expires in 3 days" once an item is inside the last 20% of its time to live.
+// The window is the configured time to live for the item's severity, or the
+// span since it was last proposed when the settings are unavailable.
+function fuExpiry(item) {
+  if (!item.expires_at || item.state !== 'proposed') return '';
+  const end = new Date(item.expires_at).getTime(), left = end - Date.now();
+  const days = fu.settings?.ttl_days_by_severity?.[item.severity] || fu.settings?.ttl_days;
+  const span = days > 0 ? days * 86400000 : end - new Date(item.updated_at || item.created_at).getTime();
+  if (left <= 0 || !(span > 0) || left > span * 0.2) return '';
+  return `expires ${relative(item.expires_at)}`;
+}
+
+function fuSetError(message) {
+  const el = $('#m-inbox-error');
+  el.textContent = message || '';
+  el.hidden = !message;
+}
+
+function fuRenderBadge() {
+  const unread = fu.summary?.unread || 0;
+  const badge = $('#m-inbox-badge');
+  badge.hidden = unread === 0;
+  badge.textContent = unread > 99 ? '99+' : String(unread);
+  badge.setAttribute('aria-label', `${unread} unread follow-up${unread === 1 ? '' : 's'}`);
+  $('#m-inbox-read-all').disabled = unread === 0;
+  const counts = {open: fu.summary?.open, snoozed: fu.summary?.snoozed};
+  document.querySelectorAll('[data-fu-filter]').forEach(chip => {
+    const name = chip.dataset.fuFilter, count = counts[name];
+    chip.querySelector('span').textContent = `${title(name)}${count ? ` · ${count}` : ''}`;
+    chip.setAttribute('aria-pressed', String(name === fu.filter));
+  });
+}
+
+async function refreshFollowupSummary() {
+  fu.lastSummary = Date.now();
+  try {
+    fu.summary = await fuFetch('/v1/followups/summary', undefined, 'GET');
+    fuRenderBadge();
+  } catch (_) { /* the badge keeps its last value */ }
+}
+
+async function loadInbox({force = false} = {}) {
+  const filter = fu.filter;
+  fu.lastFetch = fu.lastSummary = Date.now();
+  // Settings shape the cards (expiry hint, require review), so load them first.
+  const settings = fu.settings ? null : fuFetch('/v1/settings/followups', undefined, 'GET').catch(() => null);
+  try {
+    const [data, loaded] = await Promise.all([fuFetch(`/v1/followups?state=${FU_FILTER_STATES[filter]}`, undefined, 'GET'), settings]);
+    if (loaded) fu.settings = loaded;
+    if (filter !== fu.filter) return;  // the filter changed while loading
+    fu.items = data.items || [];
+    fu.summary = data.summary || fu.summary;
+    fuRenderBadge();
+    fuSetError('');
+    // A periodic refresh leaves an unchanged list alone, so focus and scroll stay put.
+    const key = JSON.stringify(fu.items);
+    if (force || key !== fu.listKey || fu.loadedFilter !== filter) renderInbox();
+    fu.listKey = key;
+    fu.loadedFilter = filter;
+  } catch (err) {
+    if (err.status !== 401) fuSetError(`Could not load follow-ups: ${err.message}`);
+  }
+}
+
+// Follows the dashboard's own refresh cadence (each stream update), at most
+// once per FU_REFRESH_MS: the list while the Inbox is showing, else the badge.
+function refreshFollowupsOnTick() {
+  const now = Date.now();
+  if (activeTab === 'inbox') {
+    if (now - fu.lastFetch >= FU_REFRESH_MS && !fu.review) loadInbox();
+  } else if (now - fu.lastSummary >= FU_REFRESH_MS) {
+    refreshFollowupSummary();
+  }
+}
+
+function fuGroups(items) {
+  const groups = new Map();
+  for (const item of items) {
+    if (!groups.has(item.run_id)) groups.set(item.run_id, {run: item.run_id, task: item.task_name || item.task_id, at: item.created_at, items: []});
+    groups.get(item.run_id).items.push(item);
+  }
+  return [...groups.values()];
+}
+const fuOrdered = () => fuGroups(fu.items).flatMap(group => group.items);
+
+function fuDoneLabel(item) {
+  if (item.state === 'queued') return `Queued${item.queued_profile_id ? ` on ${fuProfileLabel(item.id, item.queued_profile_id)}` : ''}`;
+  if (item.state === 'dismissed') return `Dismissed${item.dismissed_reason ? ` · ${item.dismissed_reason}` : ''}`;
+  return title(item.state);
+}
+
+function renderFollowupCard(item) {
+  const sev = FU_SEVERITY[item.severity] ? item.severity : 'low';
+  const open = item.state === 'proposed' || item.state === 'snoozed';
+  const unread = item.state === 'proposed' && !item.read;
+  const expiry = fuExpiry(item);
+  const reviewOnly = Boolean(fu.settings?.require_review);
+  const status = item.state === 'snoozed'
+    ? `<span class="m-fu-status">Snoozed until ${esc(shortTime(item.snoozed_until))}</span>`
+    : !open ? `<span class="m-fu-status">${esc(fuDoneLabel(item))}</span>` : '';
+  const queue = reviewOnly
+    ? `<button class="m-btn primary m-fu-queue" type="button" data-fu-review>Review</button>`
+    : `<span class="m-fu-split"><button class="m-btn primary m-fu-queue" type="button" data-fu-queue>Queue</button><button class="m-btn primary m-fu-caret" type="button" data-fu-account aria-label="Choose account" aria-haspopup="dialog"><span aria-hidden="true">&#9662;</span></button></span>`;
+  const actions = open
+    ? `<div class="m-fu-acts">${queue}${item.state === 'proposed' ? '<button class="m-btn" type="button" data-fu-snooze>Snooze</button>' : ''}<button class="m-btn muted" type="button" data-fu-dismiss>Dismiss</button></div>`
+    : (item.state === 'dismissed' || item.state === 'expired')
+      ? '<div class="m-fu-acts done"><button class="m-btn" type="button" data-fu-restore>Restore</button></div>' : '';
+  return `<article class="m-fu-card sev-${sev}${unread ? ' unread' : ''}" data-fu-id="${esc(item.id)}" data-testid="followup-${esc(item.id)}">
+    <div class="m-fu-src"><span class="m-fu-sev ${sev}">${esc(FU_SEVERITY[sev])}</span><span class="m-fu-meta">${esc(item.task_name || item.task_id)} · ${esc(fuAge(item.created_at))}</span></div>
+    <h3 class="m-fu-title"><button type="button" data-fu-review aria-label="Review ${esc(item.title)}">${esc(item.title)}</button></h3>
+    <p class="m-fu-summary">${esc(item.finding?.summary || '')}${expiry ? ` <span class="m-fu-expiry">${esc(expiry)}</span>` : ''}${item.seen_count > 1 ? ` <span class="m-fu-seen">seen ${item.seen_count}×</span>` : ''}</p>
+    ${status}
+    ${actions}
+  </article>`;
+}
+
+function renderInbox() {
+  const list = $('#m-inbox-list');
+  const empty = !fu.items.length;
+  $('#m-inbox-empty').hidden = !empty;
+  $('#m-inbox-empty-title').textContent = fu.filter === 'open' ? 'Nothing to decide' : fu.filter === 'snoozed' ? 'Nothing snoozed' : 'Nothing done yet';
+  $('#m-inbox-empty-text').textContent = fu.filter === 'open'
+    ? 'Follow-ups proposed by finished runs show up here.'
+    : fu.filter === 'snoozed' ? 'Snoozed follow-ups come back unread when the snooze ends.' : 'Queued, dismissed and expired follow-ups show up here.';
+  list.innerHTML = fuGroups(fu.items).map(group => `<section class="m-fu-group" aria-label="${esc(group.task)}">
+    <div class="m-fu-group-head"><span>${esc(group.task)}</span><small>${esc(group.items.length)} · ${esc(relative(group.at))}</small></div>
+    ${group.items.map(renderFollowupCard).join('')}
+  </section>`).join('');
+  list.querySelectorAll('.m-fu-card').forEach(card => {
+    const id = card.dataset.fuId;
+    const on = (sel, fn) => card.querySelectorAll(sel).forEach(btn => btn.addEventListener('click', event => {
+      if (card.dataset.swiped) { delete card.dataset.swiped; return; }
+      fn(event.currentTarget);
+    }));
+    on('[data-fu-queue]', () => queueFollowup(id));
+    on('[data-fu-account]', btn => openFollowupSheet(id, 'queue', btn));
+    on('[data-fu-snooze]', () => openSnoozeSheet(id));
+    on('[data-fu-dismiss]', () => dismissFollowup(id));
+    on('[data-fu-restore]', () => restoreFollowup(id));
+    on('[data-fu-review]', () => openFollowupReview(id));
+    if (card.querySelector('[data-fu-dismiss]')) wireFollowupSwipe(card, id);
+  });
+}
+
+// Swipe right to queue (on the default account), left to dismiss. The
+// buttons do the same; the swipe is a shortcut and leaves vertical scroll alone.
+function wireFollowupSwipe(card, id) {
+  const canQueue = Boolean(card.querySelector('[data-fu-queue]'));
+  let start = null, dx = 0, horizontal = null;
+  const reset = () => { card.style.transform = ''; card.classList.remove('swiping', 'swipe-queue', 'swipe-dismiss'); };
+  card.addEventListener('touchstart', e => {
+    const t = e.touches[0];
+    start = {x: t.clientX, y: t.clientY}; dx = 0; horizontal = null;
+  }, {passive: true});
+  card.addEventListener('touchmove', e => {
+    if (!start) return;
+    const t = e.touches[0], mx = t.clientX - start.x, my = t.clientY - start.y;
+    if (horizontal === null && Math.abs(mx) + Math.abs(my) > 8) horizontal = Math.abs(mx) > Math.abs(my) * 1.5;
+    if (!horizontal) return;
+    e.preventDefault();
+    dx = mx > 0 && !canQueue ? 0 : mx;
+    card.classList.add('swiping');
+    card.classList.toggle('swipe-queue', dx > 0);
+    card.classList.toggle('swipe-dismiss', dx < 0);
+    card.style.transform = `translateX(${dx}px)`;
+  }, {passive: false});
+  card.addEventListener('touchend', () => {
+    if (!start) return;
+    start = null;
+    if (!horizontal) return;
+    card.dataset.swiped = '1';
+    setTimeout(() => delete card.dataset.swiped, 400);
+    const threshold = Math.min(120, card.offsetWidth * 0.3);
+    if (dx > threshold) queueFollowup(id);
+    else if (dx < -threshold) dismissFollowup(id);
+    else reset();
+  }, {passive: true});
+  card.addEventListener('touchcancel', () => { start = null; reset(); }, {passive: true});
+}
+
+function fuRemoveLocally(id) {
+  fu.items = fu.items.filter(item => item.id !== id);
+  renderInbox();
+}
+
+async function fuAct(id, action, body, done) {
+  fuSetError('');
+  try {
+    const result = await fuFetch(fuPath(id, action), body);
+    await done?.(result);
+  } catch (err) {
+    if (err.status === 401) return;
+    fuSetError(err.status === 409 ? 'That follow-up was already handled elsewhere. The inbox is up to date.' : `Could not ${action} the follow-up: ${err.message}`);
+  }
+  await loadInbox({force: true});
+}
+
+function fuProfileLabel(id, profileID) {
+  const target = (fu.targets.get(id)?.targets || []).find(t => t.profile_id === profileID);
+  return target ? (target.account_label || target.account_id) : profileID;
+}
+
+async function fuTargets(id) {
+  if (!fu.targets.has(id)) fu.targets.set(id, await fuFetch(fuPath(id, 'targets'), undefined, 'GET'));
+  return fu.targets.get(id);
+}
+
+async function queueFollowup(id, options = {}) {
+  const body = {};
+  if (options.profileID) body.profile_id = options.profileID;
+  if (options.prompt !== undefined) body.prompt = options.prompt;
+  if (options.note) body.note = options.note;
+  await fuAct(id, 'queue', body, async result => {
+    fuRemoveLocally(id);
+    const profile = result.followup?.queued_profile_id || body.profile_id;
+    if (profile && !fu.targets.has(id)) await fuTargets(id).catch(() => null);
+    const where = profile ? ` on ${fuProfileLabel(id, profile)}` : '';
+    const started = result.dispatch ? 'started' : 'runs on next surplus';
+    showSnackbar(`Queued${where} · ${started}`, () => fuAct(id, 'undo', undefined, () => showSnackbar('Back in the inbox')));
+  });
+}
+
+async function dismissFollowup(id) {
+  await fuAct(id, 'dismiss', {}, () => {
+    fuRemoveLocally(id);
+    showSnackbar('Dismissed', () => fuAct(id, 'restore', undefined, () => showSnackbar('Back in the inbox')));
+  });
+}
+
+async function restoreFollowup(id) {
+  await fuAct(id, 'restore', undefined, () => { fuRemoveLocally(id); showSnackbar('Back in the inbox'); });
+}
+
+function openSnoozeSheet(id) {
+  const item = fuItem(id);
+  const snooze = (span, label) => ({label, action: async () => {
+    closeActionSheet();
+    await fuAct(id, 'snooze', {for: span}, () => { fuRemoveLocally(id); showSnackbar(`Snoozed for ${label}`); });
+  }});
+  openActionSheet(`Snooze · ${item?.title || ''}`, [
+    snooze('1d', '1 day'), snooze('3d', '3 days'), snooze('7d', '7 days'),
+    {label: 'Cancel', cancel: true, action: closeActionSheet},
+  ]);
+  $('#m-action-sheet-buttons button')?.focus();
+}
+
+async function markAllFollowupsRead() {
+  const btn = $('#m-inbox-read-all');
+  btn.disabled = true;
+  try {
+    fu.summary = await fuFetch('/v1/followups/read', {all: true});
+    fu.items.forEach(item => { item.read = true; });
+    renderInbox();
+    fuRenderBadge();
+  } catch (err) {
+    if (err.status !== 401) fuSetError(`Could not mark follow-ups read: ${err.message}`);
+    fuRenderBadge();
+  }
+}
+
+// ── Snackbar (undo) ──
+function showSnackbar(text, undo) {
+  const bar = $('#m-snackbar'), btn = $('#m-snackbar-undo');
+  clearTimeout(fu.snackTimer);
+  $('#m-snackbar-text').textContent = text;
+  btn.hidden = !undo;
+  btn.onclick = undo ? () => { hideSnackbar(); undo(); } : null;
+  bar.hidden = false;
+  fu.snackTimer = setTimeout(hideSnackbar, undo ? 8000 : 4000);
+}
+function hideSnackbar() {
+  clearTimeout(fu.snackTimer);
+  $('#m-snackbar').hidden = true;
+}
+
+// ── Account sheet ──
+// mode 'queue' queues on the chosen account; mode 'pick' only chooses it for
+// the review screen's Queue button.
+function fuDefaultName(targets) {
+  const t = targets.default_target;
+  if (!t || t === 'any') return 'Any account with surplus';
+  if (t === 'source') return 'Same account as the source run';
+  return 'Default account';
+}
+
+function fuTargetState(target) {
+  if (!target.available) return {text: target.reason || 'unavailable', tone: 'muted'};
+  if (!target.known) return {text: 'usage unknown', tone: 'muted'};
+  const left = pct(target.weekly_remaining);
+  return {text: `${left}% left`, tone: left >= 50 ? 'ok' : left >= 20 ? 'warn' : 'danger'};
+}
+
+async function openFollowupSheet(id, mode, opener) {
+  const item = fuItem(id) || (fu.review?.item?.id === id ? fu.review.item : null);
+  fu.sheet = {id, mode, opener};
+  $('#m-fu-sheet-sub').textContent = item?.title || '';
+  $('#m-fu-sheet-ok').textContent = mode === 'pick' ? 'Use this account' : 'Queue job';
+  const options = $('#m-fu-sheet-options');
+  options.innerHTML = '<p class="m-inline-muted">Loading accounts…</p>';
+  $('#m-fu-sheet').hidden = false;
+  let targets;
+  try {
+    targets = await fuTargets(id);
+  } catch (err) {
+    options.innerHTML = `<p class="m-inline-error">Could not load accounts: ${esc(err.message)}</p>`;
+    return;
+  }
+  if (fu.sheet?.id !== id) return;
+  const current = mode === 'pick' ? (fu.review?.profileID || '') : '';
+  const defaultLabel = targets.default_profile_id ? fuProfileLabel(id, targets.default_profile_id) : '';
+  const row = (value, name, sub, state, disabled, checked) => `<label class="m-fu-option${disabled ? ' disabled' : ''}">
+      <input type="radio" name="m-fu-target" value="${esc(value)}"${disabled ? ' disabled' : ''}${checked ? ' checked' : ''}>
+      <span class="m-fu-option-name"><b>${esc(name)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span>
+      ${state ? `<span class="m-fu-option-state ${esc(state.tone)}">${esc(state.text)}</span>` : ''}
+    </label>`;
+  options.innerHTML = [
+    row('', fuDefaultName(targets), targets.default_profile_id ? `default · ${defaultLabel} right now` : `default · ${targets.default_error || 'no account can run it now'}`,
+      null, !targets.default_profile_id, !current),
+    ...(targets.targets || []).map(t => row(t.profile_id, t.account_label || t.account_id,
+      [t.source ? 'source run' : '', t.profile_id].filter(Boolean).join(' · '), fuTargetState(t), !t.available, current === t.profile_id)),
+  ].join('');
+  if (!options.querySelector('input:checked')) options.querySelector('input:not(:disabled)')?.click();
+  $('#m-fu-sheet-ok').disabled = !options.querySelector('input:checked');
+  options.querySelectorAll('input').forEach(input => input.addEventListener('change', () => { $('#m-fu-sheet-ok').disabled = false; }));
+  (options.querySelector('input:checked') || $('#m-fu-sheet-cancel')).focus();
+}
+
+function closeFollowupSheet() {
+  const opener = fu.sheet?.opener;
+  fu.sheet = null;
+  $('#m-fu-sheet').hidden = true;
+  if (opener?.isConnected) opener.focus();
+}
+
+async function confirmFollowupSheet() {
+  if (!fu.sheet) return;
+  const {id, mode} = fu.sheet;
+  const choice = $('#m-fu-sheet-options input:checked');
+  if (!choice) return;
+  const profileID = choice.value;
+  closeFollowupSheet();
+  if (mode === 'pick') {
+    if (fu.review?.id === id) { fu.review.profileID = profileID; renderReviewQueueLabel(); }
+    return;
+  }
+  await queueFollowup(id, {profileID});
+}
+
+// ── Review screen ──
+async function openFollowupReview(id) {
+  const item = fuItem(id);
+  if (!item) return;
+  fu.review = {id, item, profileID: '', saveTimer: null, opener: document.activeElement};
+  const order = fuOrdered();
+  $('#m-fu-review-pos').textContent = `${order.findIndex(x => x.id === id) + 1} of ${order.length}`;
+  $('#m-fu-note').value = '';
+  renderReview(item);
+  selectReviewTab('finding');
+  $('#m-fu-review').hidden = false;
+  document.body.classList.add('m-fu-reviewing');
+  $('#m-fu-review-back').focus();
+  const open = item.state === 'proposed' || item.state === 'snoozed';
+  $('#m-fu-review-queue').disabled = $('#m-fu-review-account').disabled = !open;
+  $('#m-fu-prompt-text').readOnly = !open;
+  try {
+    const fresh = await fuFetch(fuPath(id), undefined, 'GET');
+    if (fu.review?.id === id && !fu.review.dirty) { fu.review.item = fresh; renderReview(fresh); }
+  } catch (_) { /* the list copy is shown */ }
+  if (open) await fuTargets(id).catch(() => null);
+  if (fu.review?.id === id) renderReviewQueueLabel();
+}
+
+function renderReview(item) {
+  const sev = FU_SEVERITY[item.severity] ? item.severity : 'low';
+  const sevEl = $('#m-fu-review-sev');
+  sevEl.className = `m-fu-sev ${sev}`;
+  sevEl.textContent = FU_SEVERITY[sev];
+  $('#m-fu-review-title').textContent = item.title;
+  const finding = item.finding || {};
+  const evidence = (finding.evidence || []).map(line => `<li>${esc(line)}</li>`).join('');
+  const report = /^https:\/\//i.test(item.report_url || '')
+    ? `<a class="m-run-artifact" href="${esc(item.report_url)}" target="_blank" rel="noopener noreferrer">Full report ↗</a>` : '';
+  const facts = [item.kind && title(item.kind), item.size && `${item.size} job`, item.repository].filter(Boolean).join(' · ');
+  const expiry = fuExpiry(item);
+  $('#m-fu-finding').innerHTML = `
+    <p class="m-fu-finding-summary">${esc(finding.summary || '')}</p>
+    ${evidence ? `<div class="m-run-events-head">Evidence</div><ul class="m-fu-evidence">${evidence}</ul>` : ''}
+    ${finding.impact ? `<div class="m-run-events-head">Impact</div><p class="m-fu-impact">${esc(finding.impact)}</p>` : ''}
+    <div class="m-run-info">${esc(item.task_name || item.task_id)} · ${esc(relative(item.created_at))}${item.seen_count > 1 ? ` · seen ${esc(item.seen_count)}×` : ''}</div>
+    ${facts ? `<div class="m-run-info">${esc(facts)}</div>` : ''}
+    ${expiry ? `<div class="m-run-info m-fu-expiry-line">${esc(title(expiry.charAt(0)) + expiry.slice(1))}</div>` : ''}
+    ${report}`;
+  const editor = $('#m-fu-prompt-text');
+  if (document.activeElement !== editor) editor.value = item.prompt || item.proposed_prompt || '';
+  renderReviewEdited();
+}
+
+function renderReviewEdited() {
+  const item = fu.review?.item;
+  if (!item) return;
+  const edited = $('#m-fu-prompt-text').value !== (item.proposed_prompt || '');
+  $('#m-fu-review-edited').hidden = !edited;
+  $('#m-fu-reset').disabled = !edited || $('#m-fu-prompt-text').readOnly;
+}
+
+function renderReviewQueueLabel() {
+  const review = fu.review;
+  if (!review) return;
+  const targets = fu.targets.get(review.id);
+  const profile = review.profileID || targets?.default_profile_id;
+  $('#m-fu-review-queue').textContent = profile ? `Queue job · ${fuProfileLabel(review.id, profile)}` : 'Queue job';
+}
+
+function selectReviewTab(name) {
+  [['finding', '#m-fu-tab-finding', '#m-fu-finding'], ['prompt', '#m-fu-tab-prompt', '#m-fu-prompt']].forEach(([key, tab, panel]) => {
+    const on = key === name;
+    $(tab).setAttribute('aria-selected', String(on));
+    $(tab).tabIndex = on ? 0 : -1;
+    $(panel).hidden = !on;
+  });
+}
+
+// Prompt edits are saved as a draft on the follow-up shortly after typing stops.
+function scheduleReviewSave() {
+  const review = fu.review;
+  if (!review) return;
+  review.dirty = true;
+  clearTimeout(review.saveTimer);
+  $('#m-fu-save-state').textContent = '';
+  review.saveTimer = setTimeout(() => saveReviewPrompt(), 600);
+}
+
+async function saveReviewPrompt() {
+  const review = fu.review;
+  if (!review || !review.dirty) return;
+  clearTimeout(review.saveTimer);
+  review.dirty = false;
+  const prompt = $('#m-fu-prompt-text').value;
+  const request = fuFetch(fuPath(review.id), {prompt}, 'PATCH');
+  review.saving = request.catch(() => null);
+  try {
+    review.item = await request;
+    if (fu.review === review) $('#m-fu-save-state').textContent = 'Draft saved';
+  } catch (err) {
+    if (fu.review === review) $('#m-fu-save-state').textContent = err.status === 401 ? '' : `Not saved: ${err.message}`;
+  }
+}
+
+async function resetReviewPrompt() {
+  const review = fu.review;
+  if (!review) return;
+  clearTimeout(review.saveTimer);
+  review.dirty = false;
+  await review.saving;  // a draft save still in flight must not land after the reset
+  try {
+    review.item = await fuFetch(fuPath(review.id, 'reset-prompt'));
+    $('#m-fu-prompt-text').value = review.item.proposed_prompt || '';
+    $('#m-fu-save-state').textContent = 'Back to the proposed prompt';
+    renderReviewEdited();
+  } catch (err) {
+    if (err.status !== 401) $('#m-fu-save-state').textContent = `Could not reset: ${err.message}`;
+  }
+}
+
+async function queueFromReview() {
+  const review = fu.review;
+  if (!review) return;
+  clearTimeout(review.saveTimer);
+  review.dirty = false;  // the prompt goes with the queue call; no separate draft save
+  const prompt = $('#m-fu-prompt-text').value;
+  const note = $('#m-fu-note').value.trim();
+  const options = {profileID: review.profileID, note};
+  // What you see is what runs: an edited prompt is sent with the queue call.
+  if (prompt !== (review.item.proposed_prompt || '')) options.prompt = prompt;
+  closeFollowupReview();
+  await queueFollowup(review.id, options);
+}
+
+function closeFollowupReview() {
+  const review = fu.review;
+  if (!review) return;
+  if (review.dirty) saveReviewPrompt();
+  fu.review = null;
+  $('#m-fu-review').hidden = true;
+  $('#m-fu-save-state').textContent = '';
+  document.body.classList.remove('m-fu-reviewing');
+  const back = document.querySelector(`.m-fu-card[data-fu-id="${CSS.escape(review.id)}"] [data-fu-review]`);
+  (back || $('#m-inbox-heading')).focus();
+}
+
 // ── Tab switching ─────────────────────────────────────────────────────────────
 function switchTab(name) {
   activeTab = name;
@@ -1514,6 +2040,8 @@ function switchTab(name) {
     loadCandidates(selectedQueueProvider);
   }
   if (name === 'usage') fixCarouselHeights(document);
+  if (name === 'inbox') loadInbox();
+  else closeFollowupReview();
   if (name === 'runs') {
     apiFetch('/v1/runs/read-all', {method: 'POST', body: '{}'}).then(refreshDashboard).catch(err => {
       showError(`Could not mark runs read: ${err.message}`);
@@ -1537,6 +2065,7 @@ function render(data) {
   }
   renderRuns(data.runs || [], data.unread_runs || 0);
   renderHealth(data);
+  refreshFollowupsOnTick();
 
   // Update live pill updated time
   if (data.generated_at) {
@@ -1675,6 +2204,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     if (eventSource) { eventSource.close(); eventSource = null; }
   } else {
+    fu.lastFetch = fu.lastSummary = 0;  // catch up on follow-ups too
     refreshDashboard().then(connectSSE);
   }
 });
@@ -1759,6 +2289,41 @@ $('#m-run-confirm-ok').addEventListener('click', async () => {
     $('#m-run-confirm').hidden = true;
     confirmPending = null;
   }
+});
+
+// ── Inbox wiring ──────────────────────────────────────────────────────────────
+$('#m-inbox-read-all').addEventListener('click', markAllFollowupsRead);
+document.querySelectorAll('[data-fu-filter]').forEach(chip => chip.addEventListener('click', () => {
+  if (fu.filter === chip.dataset.fuFilter) return;
+  fu.filter = chip.dataset.fuFilter;
+  fu.items = [];
+  fuRenderBadge();
+  renderInbox();
+  loadInbox({force: true});
+}));
+$('#m-fu-sheet-cancel').addEventListener('click', closeFollowupSheet);
+$('#m-fu-sheet-ok').addEventListener('click', confirmFollowupSheet);
+$('#m-fu-sheet').addEventListener('click', e => { if (e.target === $('#m-fu-sheet')) closeFollowupSheet(); });
+$('#m-fu-review-back').addEventListener('click', closeFollowupReview);
+$('#m-fu-review-queue').addEventListener('click', queueFromReview);
+$('#m-fu-review-account').addEventListener('click', e => openFollowupSheet(fu.review?.id, 'pick', e.currentTarget));
+$('#m-fu-reset').addEventListener('click', resetReviewPrompt);
+$('#m-fu-prompt-text').addEventListener('input', () => { renderReviewEdited(); scheduleReviewSave(); });
+$('#m-fu-prompt-text').addEventListener('blur', () => saveReviewPrompt());
+$('#m-fu-tab-finding').addEventListener('click', () => selectReviewTab('finding'));
+$('#m-fu-tab-prompt').addEventListener('click', () => selectReviewTab('prompt'));
+$('#m-fu-review').querySelector('[role="tablist"]').addEventListener('keydown', e => {
+  if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+  e.preventDefault();
+  const next = $('#m-fu-tab-finding').getAttribute('aria-selected') === 'true' ? 'prompt' : 'finding';
+  selectReviewTab(next);
+  $(`#m-fu-tab-${next}`).focus();
+});
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  if (!$('#m-fu-sheet').hidden) { e.preventDefault(); closeFollowupSheet(); }
+  else if (actionSheetCloser) { e.preventDefault(); actionSheetCloser(); }
+  else if (fu.review) { e.preventDefault(); closeFollowupReview(); }
 });
 
 // ── Run back button ───────────────────────────────────────────────────────────

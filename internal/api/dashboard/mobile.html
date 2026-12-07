@@ -78,6 +78,28 @@
     <div id="m-queue-empty" class="m-queue-empty" hidden>No tasks are queued for this provider.</div>
   </section>
 
+  <!-- ── Inbox panel (follow-ups proposed by finished runs) ── -->
+  <section id="m-inbox-panel" class="m-panel" role="tabpanel" aria-labelledby="m-tab-inbox" hidden>
+    <div class="m-section m-fu-head">
+      <p class="m-eyebrow">NEEDS A DECISION</p>
+      <h1 class="m-heading" id="m-inbox-heading" tabindex="-1">Inbox</h1>
+      <div class="m-fu-filters">
+        <div class="m-fu-chips" role="group" aria-label="Show follow-ups">
+          <button class="m-fu-chip" type="button" data-fu-filter="open" aria-pressed="true"><span>Open</span></button>
+          <button class="m-fu-chip" type="button" data-fu-filter="snoozed" aria-pressed="false"><span>Snoozed</span></button>
+          <button class="m-fu-chip" type="button" data-fu-filter="done" aria-pressed="false"><span>Done</span></button>
+        </div>
+        <button id="m-inbox-read-all" class="m-fu-readall" type="button" disabled>Mark all as read</button>
+      </div>
+    </div>
+    <p id="m-inbox-error" class="m-inline-error m-fu-error" role="alert" hidden></p>
+    <div id="m-inbox-list" aria-label="Follow-ups"></div>
+    <div id="m-inbox-empty" class="m-empty m-fu-empty" hidden>
+      <strong id="m-inbox-empty-title">Nothing to decide</strong>
+      <span id="m-inbox-empty-text">Follow-ups proposed by finished runs show up here.</span>
+    </div>
+  </section>
+
   <!-- ── Runs panel ── -->
   <section id="m-runs-panel" class="m-panel" role="tabpanel" aria-labelledby="m-tab-runs" hidden>
     <div id="m-runs-list" aria-label="Recent runs"></div>
@@ -119,6 +141,17 @@
       </svg>
       <span>Queue</span>
     </button>
+    <button class="m-tab" id="m-tab-inbox" role="tab"
+            aria-selected="false" aria-controls="m-inbox-panel" tabindex="-1"
+            data-tab="inbox" type="button">
+      <!-- Inbox icon -->
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M4 13h4l1.5 3h5L16 13h4"/>
+        <path d="M5.5 6.5 4 13v5a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5l-1.5-6.5a1 1 0 0 0-1-.8H6.5a1 1 0 0 0-1 .8Z"/>
+      </svg>
+      <span>Inbox</span>
+      <span id="m-inbox-badge" class="m-tab-badge" hidden aria-label="unread follow-ups"></span>
+    </button>
     <button class="m-tab" id="m-tab-runs" role="tab"
             aria-selected="false" aria-controls="m-runs-panel" tabindex="-1"
             data-tab="runs" type="button">
@@ -142,6 +175,61 @@
         <button class="m-btn primary" id="m-run-confirm-ok" type="button">Run now</button>
       </div>
     </div>
+  </div>
+
+  <!-- Follow-up review: the finding and the agent prompt -->
+  <section id="m-fu-review" class="m-fu-review" role="dialog" aria-modal="true" aria-labelledby="m-fu-review-title" hidden>
+    <div class="m-fu-review-head">
+      <button id="m-fu-review-back" class="m-fu-back" type="button" aria-label="Back to inbox"><span aria-hidden="true">&#8249;</span> Inbox</button>
+      <span id="m-fu-review-pos" class="m-fu-pos"></span>
+    </div>
+    <div class="m-fu-review-body">
+      <div class="m-fu-src">
+        <span id="m-fu-review-sev" class="m-fu-sev"></span>
+        <span id="m-fu-review-edited" class="m-fu-edited" hidden>Edited</span>
+      </div>
+      <h2 id="m-fu-review-title" class="m-fu-review-title"></h2>
+      <div class="m-fu-seg" role="tablist" aria-label="Follow-up parts">
+        <button id="m-fu-tab-finding" role="tab" type="button" aria-selected="true" aria-controls="m-fu-finding" tabindex="0">Finding</button>
+        <button id="m-fu-tab-prompt" role="tab" type="button" aria-selected="false" aria-controls="m-fu-prompt" tabindex="-1">Agent prompt</button>
+      </div>
+      <div id="m-fu-finding" class="m-fu-finding" role="tabpanel" aria-labelledby="m-fu-tab-finding"></div>
+      <div id="m-fu-prompt" class="m-fu-prompt" role="tabpanel" aria-labelledby="m-fu-tab-prompt" hidden>
+        <textarea id="m-fu-prompt-text" class="m-fu-editor" aria-label="Agent prompt" spellcheck="false" autocapitalize="off"></textarea>
+        <div class="m-fu-prompt-tools">
+          <span id="m-fu-save-state" class="m-fu-save" aria-live="polite"></span>
+          <button id="m-fu-reset" class="m-btn compact" type="button" disabled>Reset to proposed</button>
+        </div>
+        <label class="m-fu-field-label" for="m-fu-note">Note <small>optional · added under the prompt</small></label>
+        <textarea id="m-fu-note" class="m-fu-note" rows="2" placeholder="e.g. Check SES sandbox limits first"></textarea>
+        <p class="m-fu-prov">Redline adds the source run and report link under the prompt.</p>
+      </div>
+    </div>
+    <div class="m-fu-review-foot">
+      <button id="m-fu-review-account" class="m-btn" type="button" aria-haspopup="dialog">Account <span aria-hidden="true">&#9662;</span></button>
+      <button id="m-fu-review-queue" class="m-btn primary" type="button">Queue job</button>
+    </div>
+  </section>
+
+  <!-- Follow-up account sheet -->
+  <div id="m-fu-sheet" class="m-fu-sheet" hidden role="dialog" aria-modal="true" aria-labelledby="m-fu-sheet-title">
+    <div class="m-fu-sheet-inner">
+      <span class="m-fu-grab" aria-hidden="true"></span>
+      <h3 id="m-fu-sheet-title">Queue on&#8230;</h3>
+      <p id="m-fu-sheet-sub" class="m-fu-sheet-sub"></p>
+      <div id="m-fu-sheet-options" class="m-fu-options" role="radiogroup" aria-labelledby="m-fu-sheet-title"></div>
+      <p class="m-fu-sheet-foot">Applies to this follow-up only.</p>
+      <div class="m-run-confirm-actions">
+        <button id="m-fu-sheet-cancel" class="m-btn" type="button">Cancel</button>
+        <button id="m-fu-sheet-ok" class="m-btn primary" type="button">Queue job</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Undo snackbar -->
+  <div id="m-snackbar" class="m-snackbar" role="status" aria-live="polite" hidden>
+    <span id="m-snackbar-text"></span>
+    <button id="m-snackbar-undo" class="m-snackbar-undo" type="button" hidden>Undo</button>
   </div>
 
   <!-- Overflow action sheet -->
