@@ -350,3 +350,43 @@ read_at = COALESCE(read_at, ?), acted_at = ?, updated_at = ? WHERE id = ? AND st
 	}
 	return nil
 }
+
+// FollowupSummary feeds the inbox badge. Snoozed items count once due.
+type FollowupSummary struct {
+	Open       int                             `json:"open"`
+	Unread     int                             `json:"unread"`
+	UnreadHigh int                             `json:"unread_high"`
+	Snoozed    int                             `json:"snoozed"`
+	BySeverity map[domain.FollowupSeverity]int `json:"by_severity"`
+}
+
+func (d *DB) FollowupSummary(ctx context.Context) (FollowupSummary, error) {
+	summary := FollowupSummary{BySeverity: map[domain.FollowupSeverity]int{}}
+	rows, err := d.db.QueryContext(ctx, `SELECT state, severity, read_at IS NULL, COUNT(*) FROM followups
+WHERE state IN ('proposed','snoozed') GROUP BY state, severity, read_at IS NULL`)
+	if err != nil {
+		return summary, fmt.Errorf("summarise follow-ups: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var state, severity string
+		var unread bool
+		var count int
+		if err := rows.Scan(&state, &severity, &unread, &count); err != nil {
+			return summary, fmt.Errorf("scan follow-up summary: %w", err)
+		}
+		if state == string(domain.FollowupSnoozed) {
+			summary.Snoozed += count
+			continue
+		}
+		summary.Open += count
+		summary.BySeverity[domain.FollowupSeverity(severity)] += count
+		if unread {
+			summary.Unread += count
+			if domain.FollowupSeverity(severity).Rank() <= domain.SeverityHigh.Rank() {
+				summary.UnreadHigh += count
+			}
+		}
+	}
+	return summary, rows.Err()
+}

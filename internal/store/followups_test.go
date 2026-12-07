@@ -142,3 +142,43 @@ func TestRecurringFindingUpdatesTheOpenFollowupInsteadOfAddingOne(t *testing.T) 
 		t.Fatalf("after dismissal: created=%d err=%v", created, err)
 	}
 }
+
+func TestSummaryCountsUnreadUntilActedOnOrMarkedRead(t *testing.T) {
+	t.Parallel()
+	db := openTaskDB(t)
+	fuRun(t, db, "tc-audit", "run-1")
+	proposals := []domain.FollowupProposal{emailProposal()}
+	for i, sev := range []domain.FollowupSeverity{domain.SeverityMedium, domain.SeverityLow} {
+		proposals = append(proposals, domain.FollowupProposal{Key: "item-" + string(rune('a'+i)), Title: "Item",
+			Finding: domain.FollowupFinding{Summary: "s"}, Severity: sev, Repository: "/repos/toneclone", Prompt: "p"})
+	}
+	if _, err := db.ProposeFollowups(t.Context(), "run-1", proposals, store.FollowupPolicy{}, fuBase); err != nil {
+		t.Fatal(err)
+	}
+	summary := func() store.FollowupSummary {
+		t.Helper()
+		s, err := db.FollowupSummary(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	if s := summary(); s.Open != 3 || s.Unread != 3 || s.UnreadHigh != 1 || s.BySeverity[domain.SeverityHigh] != 1 {
+		t.Fatalf("initial summary = %+v", s)
+	}
+	open, _ := db.ListFollowups(t.Context(), store.FollowupFilter{State: domain.FollowupProposed})
+	// Acting on one clears it from both counts' unread side.
+	if err := db.DismissFollowup(t.Context(), open[2].ID, "", fuBase); err != nil {
+		t.Fatal(err)
+	}
+	if s := summary(); s.Open != 2 || s.Unread != 2 {
+		t.Fatalf("after dismiss = %+v", s)
+	}
+	// Mark all as read clears the badge but keeps the items open.
+	if err := db.MarkFollowupsRead(t.Context(), store.FollowupSelection{All: true}, fuBase); err != nil {
+		t.Fatal(err)
+	}
+	if s := summary(); s.Open != 2 || s.Unread != 0 || s.UnreadHigh != 0 {
+		t.Fatalf("after mark all read = %+v", s)
+	}
+}
