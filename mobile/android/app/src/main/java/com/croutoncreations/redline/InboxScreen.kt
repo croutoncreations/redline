@@ -67,7 +67,6 @@ data class InboxActions(
     val onRetry: () -> Unit,
     val onSelectFilter: (InboxFilter) -> Unit,
     val onMarkAllRead: () -> Unit,
-    val onMarkRead: (String) -> Unit = {},
     val onQueue: (String) -> Unit,
     val onQueueOn: (String, String) -> Unit,
     val onOpenAccounts: (String) -> Unit,
@@ -86,6 +85,7 @@ data class InboxActions(
     val onSavePrompt: () -> Unit,
     val onResetPrompt: () -> Unit,
     val onQueueReviewed: () -> Unit,
+    val onMarkRead: (String) -> Unit = {},
 )
 
 /**
