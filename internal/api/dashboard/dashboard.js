@@ -35,6 +35,35 @@ const ACTIVITY_PREVIEW = 8;
 let profiles = [], profilesLoaded = false, taskTemplates = [], providerAccounts = [], providerCatalog = [], harnessCatalog = [], editingProfile = '', policyCatalog = {};
 let runtimeConnections = [], agentContexts = [], hermesDiscovery = null, editingRuntimeConnection = '';
 let latestDashboard = null, onboardingStep = 1, onboardingEvaluated = false, onboardingProfileID = '';
+let dashboardRoute = null, dashboardRouteRevision = 0, dashboardRouteError = '';
+
+// Fragments survive the local sign-in redirect without becoming API paths or credentials.
+// Apply each navigation once; live dashboard events must not reopen dismissed dialogs.
+async function applyDashboardRoute() {
+  if (!latestDashboard || dashboardRoute === location.hash) return;
+  dashboardRoute = location.hash;
+  dashboardRouteError = '';
+  $('#error-banner').hidden = true;
+  const revision = ++dashboardRouteRevision;
+  const isCurrent = () => revision === dashboardRouteRevision && dashboardRoute === location.hash;
+  for (const selector of ['#task-dialog', '#logs-dialog']) {
+    if ($(selector).open) $(selector).close();
+  }
+  if (!dashboardRoute) return;
+  try {
+    const match = dashboardRoute.match(/^#\/(jobs|runs)\/([^/]+)$/);
+    if (!match) throw new Error('Invalid link. Open a job or run from search again.');
+    const id = decodeURIComponent(match[2]);
+    if (!id.trim()) throw new Error('The link is missing a job or run ID.');
+    const opened = match[1] === 'jobs' ? await openTask(id, isCurrent) : await openLogs(id, isCurrent);
+    if (opened === false && isCurrent()) dashboardRouteError = $('#error-banner').textContent;
+  } catch (error) {
+    if (!isCurrent()) return;
+    $('#error-banner').hidden = false;
+    dashboardRouteError = `Could not open Redline link: ${error.message}`;
+    $('#error-banner').textContent = dashboardRouteError;
+  }
+}
 const capacityCache = new Map();
 
 const onboardingStorage = {
@@ -318,7 +347,7 @@ async function considerFirstRun(data) {
   renderGettingStarted(data);
   if (onboardingEvaluated) return;
   onboardingEvaluated = true;
-  if (!data.tasks.length && !profiles.length && !onboardingStorage.get('dismissed') && !onboardingStorage.get('completed')) await openOnboarding(1);
+  if (!location.hash && !data.tasks.length && !profiles.length && !onboardingStorage.get('dismissed') && !onboardingStorage.get('completed')) await openOnboarding(1);
 }
 function meter(label, remaining, reset) {
   const value = percent(remaining), tone = value < 15 ? "danger" : value < 35 ? "warn" : "";
@@ -1177,12 +1206,24 @@ function render(data) {
   $('#active-runs').textContent = data.health.active_runs;
   $('#updated-at').textContent = `Updated ${shortTime(data.generated_at)}`;
   renderHealth(data.health,data.attempts); renderFailure(data.tasks,data.runs,data.providers); renderTasks(data.tasks); renderRuns(data.runs,data.unread_runs || 0); renderAttempts(data.attempts);
-  $('#error-banner').hidden = true;
+  $('#error-banner').hidden = !dashboardRouteError;
+  if (dashboardRouteError) $('#error-banner').textContent = dashboardRouteError;
   // The first-run guide belongs to the control room, not the Efficiency page.
   if (!document.body.classList.contains('efficiency-page')) considerFirstRun(data).catch(() => {});
+  applyDashboardRoute();
 }
-async function openLogs(runID) {
-  const run = latestRuns.find(item => item.id === runID);
+async function openLogs(runID, isCurrent = () => true) {
+  let run;
+  try {
+    run = latestRuns.find(item => item.id === runID) || await apiRequest(`/v1/runs/${encodeURIComponent(runID)}`);
+  } catch (error) {
+    if (isCurrent()) {
+      $('#error-banner').hidden = false;
+      $('#error-banner').textContent = `Could not open run: ${error.message}`;
+    }
+    return false;
+  }
+  if (!isCurrent()) return;
   currentRun = runID; currentLogView = 'formatted';
   $('#log-title').textContent = run ? (taskNames.get(run.task_id) || run.task_id) : runID;
   $('#log-context').textContent = run
@@ -1271,12 +1312,14 @@ function renderLogContent() {
 }
 async function loadLog(stream) {
   const output = $('#log-content'); output.textContent = 'Loading…';
+  const runID = currentRun;
   try {
-    const response = await fetch(`/v1/runs/${encodeURIComponent(currentRun)}/logs?stream=${stream}&tail_bytes=100000`), data = await response.json();
+    const response = await fetch(`/v1/runs/${encodeURIComponent(runID)}/logs?stream=${stream}&tail_bytes=100000`), data = await response.json();
+    if (currentRun !== runID || !$('#logs-dialog').open) return;
     if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
     currentLogContent = data.content || '';
     renderLogContent();
-  } catch (error) { output.textContent = `Log unavailable: ${error.message}`; }
+  } catch (error) { if (currentRun === runID && $('#logs-dialog').open) output.textContent = `Log unavailable: ${error.message}`; }
 }
 function durationInput(nanos) {
   if (!nanos) return '';
@@ -1480,11 +1523,14 @@ async function updateTaskRuntimeJobs(selected='') {
     status.textContent=`Could not load Hermes jobs: ${error.message}`;
   }
 }
-async function openTask(id='') {
+async function openTask(id='', isCurrent = () => true) {
   try {
-    await Promise.all([loadProfiles(),loadTaskTemplates(),loadRuntimeConfiguration()]); showTaskError(''); $('#task-form').reset(); $('#task-id').value = id;
+    await Promise.all([loadProfiles(),loadTaskTemplates(),loadRuntimeConfiguration()]);
+    if (!isCurrent()) return;
     let task = null;
     if (id) task = await apiRequest(`/v1/tasks/${encodeURIComponent(id)}`);
+    if (!isCurrent()) return;
+    showTaskError(''); $('#task-form').reset(); $('#task-id').value = id;
     $('#task-dialog-title').textContent = task ? 'Manage scheduled job' : 'New scheduled job';
     $('#task-template-field').hidden = !!task;
     $('#task-template').innerHTML = '<option value="">Blank job</option>' + taskTemplates.map(template => `<option value="${escapeHTML(template.id)}">${escapeHTML(template.name)}</option>`).join('');
@@ -1492,6 +1538,7 @@ async function openTask(id='') {
     $('#task-name').value = task?.name || '';
     $('#task-profile').value = task?.execution_profile_id || profiles[0]?.id || '';
     await updateTaskRuntimeJobs(task?.runtime_job_id || '');
+    if (!isCurrent()) return;
     $('#task-priority').value = task?.priority ?? 50;
     $('#task-tier').value = task?.dispatch_tier || 'behind';
     $('#task-type').value = task?.type || 'one_off';
@@ -1511,7 +1558,7 @@ async function openTask(id='') {
     $('#toggle-task').textContent = task?.enabled ? 'Disable' : 'Enable';
     $('#toggle-task').dataset.action = task?.enabled ? 'disable' : 'enable';
     $('#task-dialog').showModal();
-  } catch (error) { $('#error-banner').hidden = false; $('#error-banner').textContent = `Could not open job: ${error.message}`; }
+  } catch (error) { if (isCurrent()) { $('#error-banner').hidden = false; $('#error-banner').textContent = `Could not open job: ${error.message}`; } return false; }
 }
 function applyTaskTemplate() {
   const template = taskTemplates.find(item => item.id === $('#task-template').value);
@@ -2803,5 +2850,6 @@ window.addEventListener('resize', () => closeMenu());
 setInterval(() => { if (fuAvailable && !document.hidden) loadFollowups(); }, FU_REFRESH_MS);
 
 // Follow-ups render after the first dashboard snapshot so source runs have names and summaries.
+window.addEventListener('hashchange', applyDashboardRoute);
 const firstRefresh = refresh(); connectLive();
 Promise.all([firstRefresh, loadFollowupSettings()]).finally(loadFollowups);

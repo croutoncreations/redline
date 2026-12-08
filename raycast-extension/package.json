@@ -1,0 +1,99 @@
+{
+  "$schema": "https://www.raycast.com/schemas/extension.json",
+  "name": "redline",
+  "title": "Redline",
+  "description": "Queue coding-agent jobs, review results, and check spare AI subscription capacity through your local Redline service. Install Redline first: https://github.com/croutoncreations/redline#install",
+  "icon": "icon.png",
+  "author": "jfox",
+  "license": "MIT",
+  "platforms": [
+    "macOS"
+  ],
+  "categories": [
+    "Developer Tools",
+    "Productivity"
+  ],
+  "keywords": [
+    "claude",
+    "codex",
+    "agents",
+    "quota",
+    "jobs",
+    "queue"
+  ],
+  "commands": [
+    {
+      "name": "queue-job",
+      "title": "Queue Redline Job",
+      "description": "Capture work for an existing execution profile. Redline schedules it when capacity is available.",
+      "mode": "view",
+      "arguments": [
+        {
+          "name": "prompt",
+          "type": "text",
+          "placeholder": "What should the agent do?",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "search-jobs",
+      "title": "Search Redline Jobs",
+      "description": "Search queued jobs and recent runs, read results, and open delivery links.",
+      "mode": "view"
+    },
+    {
+      "name": "status",
+      "title": "Redline Status",
+      "description": "Check allowance, reset times, and why the scheduler is waiting. Pause or resume individual providers.",
+      "mode": "view"
+    }
+  ],
+  "preferences": [
+    {
+      "name": "apiUrl",
+      "title": "Redline Service URL",
+      "type": "textfield",
+      "required": false,
+      "default": "http://127.0.0.1:7436",
+      "description": "Local HTTP loopback address. Start Redline first; install instructions are shown in every command when disconnected."
+    },
+    {
+      "name": "tokenFile",
+      "title": "API Token File",
+      "type": "textfield",
+      "required": false,
+      "description": "Leave blank for ~/Library/Application Support/Redline/api-token. For custom installations, select the api-token beside the running service's config. Enter a file path, never the token itself."
+    },
+    {
+      "name": "useSelection",
+      "title": "Selected Text",
+      "type": "checkbox",
+      "required": false,
+      "label": "Prefill new jobs with selected text",
+      "default": false,
+      "description": "Optional: may require Accessibility permission for your launcher. You can always type or paste instructions instead."
+    }
+  ],
+  "dependencies": {
+    "@raycast/api": "2.15.0"
+  },
+  "devDependencies": {
+    "@raycast/eslint-config": "2.2.0",
+    "@types/node": "22.13.10",
+    "@types/react": "19.3.0",
+    "eslint": "9.39.1",
+    "prettier": "3.7.4",
+    "tsx": "4.21.0",
+    "typescript": "5.9.3"
+  },
+  "scripts": {
+    "build": "ray build -e dist -o dist",
+    "dev": "ray develop",
+    "lint": "ray lint",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts",
+    "check": "npm run typecheck && npm test && npm run lint && npm run build",
+    "test:service": "tsx scripts/service-smoke.ts"
+  }
+}
