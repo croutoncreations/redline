@@ -538,7 +538,8 @@ test('with require review on, one-tap paths become Review and a stale 409 opens 
 
 test('the job dialog sets how long its follow-ups last', async ({ page }) => {
   const { state, fu } = await loadWithFollowups(page, { fu: { settings: { default_target: 'any', ttl_days: 30, ttl_days_by_severity: { critical: 0, high: 0 }, push: 'high', require_review: false, task_ttl_days: { 'tone-audit': 14 } } } });
-  state.tasks['tone-audit'] = state.dashboard.tasks.find(task => task.id === 'tone-audit');
+  // The harness only knows its own profiles; give the job one so the form validates.
+  state.tasks['tone-audit'] = { ...state.dashboard.tasks.find(task => task.id === 'tone-audit'), execution_profile_id: 'codex-devx', type: 'one_off', min_interval: 0 };
   await page.locator('#tasks-body tr', { hasText: 'ToneClone onboarding audit' }).getByRole('button', { name: 'Manage' }).click();
   const dialog = page.getByRole('dialog', { name: 'Manage scheduled job' });
   const ttl = dialog.getByLabel('Expire follow-ups after');
@@ -552,7 +553,8 @@ test('the job dialog sets how long its follow-ups last', async ({ page }) => {
   // Back to Default clears the override; leaving it alone sends nothing.
   await page.locator('#tasks-body tr', { hasText: 'ToneClone onboarding audit' }).getByRole('button', { name: 'Manage' }).click();
   await expect(ttl).toHaveValue('7');
-  await ttl.selectOption('');
+  await ttl.selectOption({ index: 0 });
+  await expect(ttl).toHaveValue('');
   await dialog.locator('#save-task').click();
   await expect.poll(() => patches().pop()?.body).toEqual({ task_ttl_days: { 'tone-audit': null } });
   const count = patches().length;
