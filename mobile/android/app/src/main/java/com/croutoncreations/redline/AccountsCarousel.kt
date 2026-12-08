@@ -29,6 +29,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,8 +41,10 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -62,6 +65,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 internal const val CAROUSEL_TAG = "accounts-carousel"
 internal const val CAROUSEL_PAGER_TAG = "accounts-pager"
@@ -82,9 +86,9 @@ private val ExhaustedDot = Color(0xFF7A2A28)
  *
  * Page 0 is the Overview, one row per account; pages 1..N are each account's
  * full detail, laid out exactly like the single-account card. The header and
- * the pager strip stay put on every page, and the pager's height is the
- * tallest page's, so swiping never moves the cards below. Numbers are never
- * combined across accounts: each row and page is one account's own.
+ * the pager strip stay put on every page, and the pager is as tall as the
+ * page showing, so a short Overview leaves no empty space under it. Numbers
+ * are never combined across accounts: each row and page is one account's own.
  *
  * Opens on the Overview. The page is remembered by account id for the rest of
  * the session (across tab switches), so a reordered list does not land on a
@@ -142,11 +146,16 @@ internal fun AccountsCarousel(
             Spacer(Modifier.height(8.dp))
             PagerStrip(group.provider, accounts, pagerState, goTo)
             Spacer(Modifier.height(10.dp))
-            FixedHeightPager(pagerState, pageCount, ids) { index ->
-                if (index == 0) {
-                    OverviewPage(accounts, onOpen = { goTo(it) })
-                } else {
-                    AccountPage(group.provider, accounts[index - 1], onControlProvider, onViewQueue)
+            // Shared by each page and its measuring copy, so opening or
+            // closing a list resizes the card.
+            val resetKindsOpen = remember { mutableStateOf(emptyMap<String, Boolean>()) }
+            CompositionLocalProvider(LocalResetKindsOpen provides resetKindsOpen) {
+                FittedHeightPager(pagerState, pageCount, ids) { index ->
+                    if (index == 0) {
+                        OverviewPage(accounts, onOpen = { goTo(it) })
+                    } else {
+                        AccountPage(group.provider, accounts[index - 1], onControlProvider, onViewQueue)
+                    }
                 }
             }
         }
@@ -154,32 +163,49 @@ internal fun AccountsCarousel(
 }
 
 /**
- * A HorizontalPager whose height is the tallest page's, measured at the real
- * width and font scale, so the tile is the same height on every page.
+ * A HorizontalPager as tall as the page showing, so a short Overview leaves
+ * no blank space. Mid-swipe the height moves between the two pages' heights
+ * in step with the finger, so the tile never jumps when a page settles.
  *
- * Every page is measured but only the pager is placed, so the measuring
- * copies are never drawn, never touchable and absent from accessibility.
+ * Inside, the pager is laid out at the tallest page's height, measured at the
+ * real width and font scale, and pages are top-aligned; only the outer layout
+ * reads the swipe position, so a swipe re-lays out and clips the tile without
+ * recomposing any page. The measuring copies are never placed, so they are
+ * never drawn, never touchable and absent from accessibility.
  */
 @Composable
-private fun FixedHeightPager(
+private fun FittedHeightPager(
     state: PagerState,
     pageCount: Int,
     pageKeys: List<String>,
     page: @Composable (Int) -> Unit,
 ) {
-    SubcomposeLayout(Modifier.fillMaxWidth()) { constraints ->
+    // Written by the measure pass below, read by the outer layout, which
+    // measures the pager (running that pass) before it reads them.
+    val heights = remember { ArrayList<Int>() }
+    val fitted = Modifier
+        .fillMaxWidth()
+        .clipToBounds()
+        .layout { measurable, constraints ->
+            val placeable = measurable.measure(constraints)
+            val current = state.currentPage.coerceIn(0, heights.lastIndex)
+            val offset = state.currentPageOffsetFraction
+            val neighbour = (if (offset >= 0f) current + 1 else current - 1).coerceIn(0, heights.lastIndex)
+            val height = heights[current] + ((heights[neighbour] - heights[current]) * abs(offset)).toInt()
+            layout(placeable.width, height) { placeable.place(0, 0) }
+        }
+    SubcomposeLayout(fitted) { constraints ->
         val loose = Constraints(minWidth = constraints.maxWidth, maxWidth = constraints.maxWidth)
-        var tallest = 0
+        heights.clear()
         for (index in 0 until pageCount) {
             // clearAndSetSemantics: the measuring copy must not reach
             // TalkBack, or every page would be read twice.
-            subcompose("measure-$index") {
+            heights += subcompose("measure-$index") {
                 Box(Modifier.clearAndSetSemantics {}) { page(index) }
-            }.forEach { measurable ->
-                tallest = maxOf(tallest, measurable.measure(loose).height)
-            }
+            }.maxOfOrNull { it.measure(loose).height } ?: 0
         }
-        val fixed = Constraints.fixed(constraints.maxWidth, tallest)
+        val tallest = heights.maxOrNull() ?: 0
+        val pagerConstraints = Constraints.fixed(constraints.maxWidth, tallest)
         val pager = subcompose("pager") {
             HorizontalPager(
                 state = state,
@@ -191,7 +217,7 @@ private fun FixedHeightPager(
             ) { index ->
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopStart) { page(index) }
             }
-        }.map { it.measure(fixed) }
+        }.map { it.measure(pagerConstraints) }
         layout(constraints.maxWidth, tallest) { pager.forEach { it.place(0, 0) } }
     }
 }
@@ -374,15 +400,14 @@ private fun StepButton(glyph: String, label: String, enabled: Boolean, tag: Stri
  */
 @Composable
 private fun OverviewPage(accounts: List<ProviderUsage>, onOpen: (Int) -> Unit) {
-    // Attention first when there are too many to list: signed out, stale and
-    // used up before the healthy ones. Otherwise the desktop's order.
-    val shown = if (accounts.size > MAX_DOTS) {
-        accounts.withIndex()
-            .sortedBy { (_, account) -> attentionRank(account) }
-            .take(OVERVIEW_ROWS_WHEN_MANY)
-    } else {
-        accounts.withIndex().toList()
-    }
+    // The desktop sends accounts in the order to look at them (needing
+    // attention, then the soonest to lose unused allowance), so when there are
+    // too many to list the first few are the ones to show. Only accounts
+    // needing attention are moved up, which changes nothing in that order but
+    // keeps them in view with a desktop that still sends ID order.
+    val shown = accounts.withIndex()
+        .sortedBy { (_, account) -> if (needsAttention(account)) 0 else 1 }
+        .let { if (accounts.size > MAX_DOTS) it.take(OVERVIEW_ROWS_WHEN_MANY) else it }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         shown.forEach { (index, account) ->
             OverviewRow(account) { onOpen(index + 1) }
@@ -397,13 +422,8 @@ private fun OverviewPage(accounts: List<ProviderUsage>, onOpen: (Int) -> Unit) {
     }
 }
 
-private fun attentionRank(account: ProviderUsage): Int = when {
-    account.accountStatus == "signed_out" || account.accountStatus == "error" -> 0
-    account.stale || account.accountStatus == "stale" -> 1
-    account.exhausted -> 2
-    account.paused -> 3
-    else -> 4
-}
+private fun needsAttention(account: ProviderUsage): Boolean =
+    account.stale || account.accountStatus in setOf("signed_out", "error", "no_data", "stale")
 
 @Composable
 private fun OverviewRow(account: ProviderUsage, onOpen: () -> Unit) {
