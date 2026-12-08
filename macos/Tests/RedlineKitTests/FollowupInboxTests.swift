@@ -113,3 +113,9 @@ private let summaryJSON = #"{"open":4,"unread":3,"unread_high":1,"snoozed":1,"by
     #expect(!FollowupInbox.showsGaugeDot(summary(unread: 5, unreadHigh: 0)))
     #expect(!FollowupInbox.showsGaugeDot(nil))
 }
+
+@Test func inboxRowIsHiddenWhenNothingIsOpen() {
+    #expect(FollowupInbox.showsRow(FollowupSummary(open: 2, unread: 0, unreadHigh: 0, snoozed: 0, bySeverity: [:])))
+    #expect(!FollowupInbox.showsRow(FollowupSummary(open: 0, unread: 0, unreadHigh: 0, snoozed: 3, bySeverity: [:])))
+    #expect(!FollowupInbox.showsRow(nil))
+}

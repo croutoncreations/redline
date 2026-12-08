@@ -47,6 +47,11 @@ public enum FollowupInbox {
         summary.unreadHigh > 0 ? "\(summary.unreadHigh) high · Open" : "Open"
     }
 
+    /// The row only appears while something is waiting for a decision.
+    public static func showsRow(_ summary: FollowupSummary?) -> Bool {
+        (summary?.open ?? 0) > 0
+    }
+
     public static func offersMarkAllRead(_ summary: FollowupSummary?) -> Bool {
         (summary?.unread ?? 0) > 0
     }

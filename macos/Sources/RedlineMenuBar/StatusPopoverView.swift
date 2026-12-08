@@ -337,7 +337,7 @@ struct StatusPopoverView: View {
     /// Follow-ups waiting for the owner. Opens the dashboard, where the Inbox
     /// lives; hidden until the service has answered with a summary.
     @ViewBuilder private var followupInboxSection: some View {
-        if let summary = model.followupSummary {
+        if let summary = model.followupSummary, FollowupInbox.showsRow(summary) {
             VStack(alignment: .leading, spacing: 6) {
                 Button(action: actions.showDashboard) {
                     HStack(spacing: 9) {

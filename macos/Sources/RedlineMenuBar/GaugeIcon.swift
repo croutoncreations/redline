@@ -45,9 +45,15 @@ enum GaugeIcon {
 
         // Unread high/critical follow-ups: a small accent dot in the top-right
         // corner, clear of the status dot and the redline arc.
+        // A ring in the accent colour, so it can't be mistaken for the red
+        // arc or the red offline status dot.
         if followupDot {
-            NSColor.systemRed.setFill()
-            NSBezierPath(ovalIn: NSRect(x: 14.5, y: 14, width: 4, height: 4)).fill()
+            let ring = NSBezierPath(ovalIn: NSRect(x: 14, y: 13.5, width: 4.5, height: 4.5))
+            NSColor.windowBackgroundColor.setFill()
+            ring.fill()
+            NSColor.controlAccentColor.setStroke()
+            ring.lineWidth = 1.5
+            ring.stroke()
         }
         image.isTemplate = false
         return image
