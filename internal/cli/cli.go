@@ -878,8 +878,10 @@ func runStatus(client apiclient.Client, args []string, stdout, stderr io.Writer)
 // explainNoSnapshot handles a status 404 for an account that is configured but
 // has no usage record yet (for example before its provider login). It reports
 // the account state and recovery hint `account list` shows, and returns false
-// when the account is unknown so the caller prints the original error. The
-// caller exits 2, as for an UNKNOWN decision: no snapshot never reads as usable.
+// when the account is unknown or not running (disabled at startup or pending a
+// restart: the API's 404 is then about configuration, not a missing snapshot)
+// so the caller prints the original error. The caller exits 2, as for an
+// UNKNOWN decision: no snapshot never reads as usable.
 func explainNoSnapshot(client apiclient.Client, provider string, stderr io.Writer) bool {
 	var response cliAccounts
 	if err := client.Do(context.Background(), http.MethodGet, "/v1/accounts", nil, &response); err != nil {
@@ -888,6 +890,9 @@ func explainNoSnapshot(client apiclient.Client, provider string, stderr io.Write
 	for _, account := range response.Accounts {
 		if account.ID != provider {
 			continue
+		}
+		if !account.Running {
+			return false
 		}
 		state := account.Status
 		if account.Disabled {

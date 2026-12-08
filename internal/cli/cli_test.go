@@ -1248,8 +1248,12 @@ func TestStatusExplainsConfiguredAccountWithoutSnapshot(t *testing.T) {
 		case "/v1/providers/codex-main/status", "/v1/providers/ghost/status":
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = fmt.Fprint(w, `{"error":"record not found for provider account \"x\""}`)
+		case "/v1/providers/claude-new/status":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = fmt.Fprint(w, `{"error":"provider is not configured"}`)
 		case "/v1/accounts":
-			_, _ = fmt.Fprint(w, `{"accounts":[{"id":"codex-main","provider":"codex","status":"error","last_error":"not signed in","sign_in":"Sign in with `+"`codex login`"+`"}]}`)
+			_, _ = fmt.Fprint(w, `{"accounts":[{"id":"codex-main","provider":"codex","running":true,"status":"error","last_error":"not signed in","sign_in":"Sign in with `+"`codex login`"+`"},`+
+				`{"id":"claude-new","provider":"claude","origin":"managed","pending":"add"}]}`)
 		}
 	}))
 	defer server.Close()
@@ -1264,5 +1268,12 @@ func TestStatusExplainsConfiguredAccountWithoutSnapshot(t *testing.T) {
 	exit = cli.Run([]string{"--api", server.URL, "status", "--provider", "ghost"}, &stdout, &stderr, time.Now)
 	if exit != 1 || !strings.Contains(stderr.String(), "404") {
 		t.Fatalf("unknown account: exit=%d stderr=%s", exit, stderr.String())
+	}
+	// A saved account the service is not running yet (pending add, or
+	// disabled at startup) keeps the API's configuration error.
+	stderr.Reset()
+	exit = cli.Run([]string{"--api", server.URL, "status", "--provider", "claude-new"}, &stdout, &stderr, time.Now)
+	if exit != 1 || !strings.Contains(stderr.String(), "404 provider is not configured") || strings.Contains(stderr.String(), "no usage snapshot") {
+		t.Fatalf("not-running account: exit=%d stderr=%s", exit, stderr.String())
 	}
 }
