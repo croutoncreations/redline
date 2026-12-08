@@ -87,3 +87,53 @@ func TestNoProfileForTheRepositoryFallsBackToTheSourceProfile(t *testing.T) {
 		t.Fatalf("got %+v err=%v", got, err)
 	}
 }
+
+func TestTheDefaultStaysOnTheSourcesKindOfProfile(t *testing.T) {
+	all := []domain.ExecutionProfile{
+		{ID: "cursor-smoke", ProviderAccountID: "cursor-main", HarnessType: "cursor-agent", Model: "auto", Repository: "/repos/redline"},
+		{ID: "katie-haiku-smoke", ProviderAccountID: "claude-katie", HarnessType: "claude-code", Model: "haiku", Repository: "/repos/redline"},
+		{ID: "redline-cc-katie", ProviderAccountID: "claude-katie", HarnessType: "claude-code", Model: "sonnet", HarnessArgs: []string{"--append-system-prompt-file", "/p.md"}, Repository: "/repos/redline"},
+		{ID: "redline-cc-frank", ProviderAccountID: "claude-frank", HarnessType: "claude-code", Model: "sonnet", HarnessArgs: []string{"--append-system-prompt-file", "/p.md"}, Repository: "/repos/redline"},
+	}
+	state := map[string]followups.AccountState{
+		"cursor-main":  {Label: "cursor", WeeklyRemaining: 0.98, Known: true},
+		"claude-katie": {Label: "katie", WeeklyRemaining: 0.91, Known: true},
+		"claude-frank": {Label: "frank", WeeklyRemaining: 0.68, Known: true},
+	}
+	source := domain.Followup{ID: "fu_1", Repository: "/repos/redline", SourceProfile: "redline-cc-frank", SourceAccount: "claude-frank"}
+	got, err := followups.ResolveTarget(source, "", followups.Settings{DefaultTarget: followups.TargetAnySurplus}, all, state)
+	if err != nil || got.ProfileID != "redline-cc-katie" {
+		t.Fatalf("got %+v err=%v, want redline-cc-katie (same harness, model and args as the source, most surplus)", got, err)
+	}
+	// An explicit pick can still choose anything for the repository.
+	if got, err := followups.ResolveTarget(source, "cursor-smoke", followups.Settings{DefaultTarget: followups.TargetAnySurplus}, all, state); err != nil || got.ProfileID != "cursor-smoke" {
+		t.Fatalf("explicit pick = %+v err=%v", got, err)
+	}
+	// In the picker, profiles like the source come first.
+	targets := followups.Targets(source, all, state)
+	if targets[0].ProfileID != "redline-cc-katie" || targets[1].ProfileID != "redline-cc-frank" || !targets[0].SameKind || targets[2].SameKind {
+		t.Fatalf("picker order = %v", targets)
+	}
+}
+
+func TestAnySurplusPrefersAnAccountThatWouldRunNow(t *testing.T) {
+	all := []domain.ExecutionProfile{
+		{ID: "redline-cc-joe", ProviderAccountID: "claude-joe", HarnessType: "claude-code", Model: "sonnet", Repository: "/repos/redline"},
+		{ID: "redline-cc-steve", ProviderAccountID: "claude-steve", HarnessType: "claude-code", Model: "sonnet", Repository: "/repos/redline"},
+	}
+	state := map[string]followups.AccountState{
+		// Joe has the most left but its week resets far off, so nothing runs there yet.
+		"claude-joe":   {Label: "joe", WeeklyRemaining: 0.98, Known: true, Waiting: "no pace threshold matched"},
+		"claude-steve": {Label: "steve", WeeklyRemaining: 0.92, Known: true},
+	}
+	item := domain.Followup{ID: "fu_1", Repository: "/repos/redline", SourceProfile: "redline-cc-steve"}
+	got, err := followups.ResolveTarget(item, "", followups.Settings{DefaultTarget: followups.TargetAnySurplus}, all, state)
+	if err != nil || got.ProfileID != "redline-cc-steve" {
+		t.Fatalf("got %+v err=%v, want steve (running now)", got, err)
+	}
+	// When every account is waiting, it still picks the most allowance left.
+	state["claude-steve"] = followups.AccountState{Label: "steve", WeeklyRemaining: 0.92, Known: true, Waiting: "cooldown"}
+	if got, _ := followups.ResolveTarget(item, "", followups.Settings{DefaultTarget: followups.TargetAnySurplus}, all, state); got.ProfileID != "redline-cc-joe" {
+		t.Fatalf("all waiting: got %s", got.ProfileID)
+	}
+}

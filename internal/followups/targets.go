@@ -29,6 +29,10 @@ type AccountState struct {
 	// Unavailable is a short reason the account cannot run work now
 	// ("paused", "signed out"); empty when it can.
 	Unavailable string
+	// Waiting is why the scheduler isn't running work on the account right
+	// now ("no pace threshold matched"); empty when it would. A queued job
+	// still runs there later.
+	Waiting string
 }
 
 // Target is one place a follow-up can run.
@@ -43,6 +47,12 @@ type Target struct {
 	Available       bool    `json:"available"`
 	Reason          string  `json:"reason,omitempty"`
 	Source          bool    `json:"source"`
+	// RunsNow: the account would start work now; otherwise Waiting says why.
+	RunsNow bool   `json:"runs_now"`
+	Waiting string `json:"waiting,omitempty"`
+	// SameKind: the same harness, model and arguments as the profile that
+	// proposed it, so the job runs the way the proposing job expected.
+	SameKind bool `json:"same_kind"`
 }
 
 // Targets lists the profiles that work on the follow-up's repository, most
@@ -50,6 +60,12 @@ type Target struct {
 // or when no profile matches it, the source run's profile is the only target.
 func Targets(item domain.Followup, profiles []domain.ExecutionProfile, accounts map[string]AccountState) []Target {
 	targets := make([]Target, 0)
+	var source *domain.ExecutionProfile
+	for i := range profiles {
+		if profiles[i].ID == item.SourceProfile {
+			source = &profiles[i]
+		}
+	}
 	add := func(profile domain.ExecutionProfile) {
 		state := accounts[profile.ProviderAccountID]
 		label := state.Label
@@ -61,7 +77,9 @@ func Targets(item domain.Followup, profiles []domain.ExecutionProfile, accounts 
 			HarnessType: profile.HarnessType, Model: profile.Model,
 			WeeklyRemaining: state.WeeklyRemaining, Known: state.Known,
 			Available: state.Unavailable == "", Reason: state.Unavailable,
-			Source: profile.ID == item.SourceProfile,
+			RunsNow: state.Unavailable == "" && state.Waiting == "", Waiting: state.Waiting,
+			Source:   profile.ID == item.SourceProfile,
+			SameKind: source != nil && sameKind(*source, profile),
 		})
 	}
 	repo := cleanRepo(item.Repository)
@@ -90,6 +108,9 @@ func Targets(item domain.Followup, profiles []domain.ExecutionProfile, accounts 
 		a, b := targets[i], targets[j]
 		if a.Available != b.Available {
 			return a.Available
+		}
+		if a.SameKind != b.SameKind {
+			return a.SameKind
 		}
 		if a.Known != b.Known {
 			return a.Known
@@ -138,7 +159,14 @@ func ResolveTarget(
 			}
 		}
 	}
-	// Any account with surplus: targets are already ordered by allowance left.
+	// Any account with surplus: targets are ordered by allowance left. An
+	// account that would run work now beats one that is waiting, so a queued
+	// follow-up doesn't sit behind an account whose week resets far off.
+	for _, target := range targets {
+		if target.RunsNow && (target.SameKind || !anySameKind(targets)) {
+			return target, nil
+		}
+	}
 	for _, target := range targets {
 		if target.Available {
 			return target, nil
@@ -160,4 +188,27 @@ func displayRepo(path string) string {
 		return "its repository"
 	}
 	return filepath.Base(path)
+}
+
+// sameKind compares what a job runs with, not where: harness, model and
+// harness arguments (which carry policies such as the testing policy).
+func sameKind(a, b domain.ExecutionProfile) bool {
+	if a.HarnessType != b.HarnessType || a.Model != b.Model || len(a.HarnessArgs) != len(b.HarnessArgs) {
+		return false
+	}
+	for i := range a.HarnessArgs {
+		if a.HarnessArgs[i] != b.HarnessArgs[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func anySameKind(targets []Target) bool {
+	for _, target := range targets {
+		if target.SameKind && target.Available && target.RunsNow {
+			return true
+		}
+	}
+	return false
 }

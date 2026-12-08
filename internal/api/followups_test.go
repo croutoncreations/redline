@@ -352,3 +352,21 @@ func TestRequireReviewRefusesUnreviewedQueueing(t *testing.T) {
 		t.Fatalf("reviewed queue status=%d body=%s", status, body)
 	}
 }
+
+func TestQueueTargetsSayWhetherAnAccountWouldRunNow(t *testing.T) {
+	server, _ := followupServer(t)
+	id := firstFollowupID(t, server.URL)
+	var targets struct {
+		Targets []struct {
+			ProfileID string `json:"profile_id"`
+			RunsNow   bool   `json:"runs_now"`
+			Waiting   string `json:"waiting"`
+		} `json:"targets"`
+	}
+	getJSON(t, server.URL+"/v1/followups/"+id+"/targets", &targets)
+	for _, target := range targets.Targets {
+		if !target.RunsNow && target.Waiting == "" {
+			t.Fatalf("a target that won't run now must say why: %+v", target)
+		}
+	}
+}

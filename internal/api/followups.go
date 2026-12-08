@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/croutoncreations/redline/internal/config"
+	"github.com/croutoncreations/redline/internal/decision"
 	"github.com/croutoncreations/redline/internal/domain"
 	"github.com/croutoncreations/redline/internal/followups"
 	"github.com/croutoncreations/redline/internal/store"
@@ -208,6 +209,14 @@ func (s *Server) followupAccounts(ctx context.Context) ([]domain.ExecutionProfil
 			state.Unavailable = "paused"
 		} else if reason := config.RunLoginUnknown(provider); reason != "" {
 			state.Unavailable = "login unknown"
+		} else if state.Known {
+			// Whether the scheduler would run work there now, so "any account
+			// with surplus" doesn't park a job on an account that is waiting.
+			if result, err := s.evaluateStoredProvider(ctx, id, snapshot); err == nil && result.Decision != decision.Admit {
+				state.Waiting = result.Reason
+			}
+		} else {
+			state.Waiting = "no usage reading yet"
 		}
 		accounts[id] = state
 	}
