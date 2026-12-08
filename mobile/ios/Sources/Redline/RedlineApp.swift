@@ -23,6 +23,8 @@ struct SessionView: View {
         TabView(selection: $model.tab) {
             NavigationStack { UsageScreen(model: model).toolbar { settingsButton } }
                 .tabItem { Label("Usage", systemImage: "chart.pie") }.tag(AppModel.Tab.usage)
+            NavigationStack { EfficiencyScreen(model: model).toolbar { settingsButton } }
+                .tabItem { Label("Efficiency", systemImage: "gauge.with.dots.needle.bottom.50percent") }.tag(AppModel.Tab.efficiency)
             NavigationStack { QueueScreen(model: model).toolbar { settingsButton } }
                 .tabItem { Label("Queue", systemImage: "line.3.horizontal.decrease") }.tag(AppModel.Tab.queue)
             NavigationStack { RunsScreen(model: model).toolbar { settingsButton } }

@@ -24,7 +24,7 @@ public protocol MobileService: Sendable {
 }
 
 /// Demo data uses the production core's JSON shape. Nothing in this service opens a network connection.
-public actor DemoService: MobileService, AccountService {
+public actor DemoService: MobileService, AccountService, EfficiencyService {
     private let accountService = DemoAccountService()
     public func accounts() async throws -> AccountsView { try await accountService.accounts() }
     public func discoverAccounts(provider: AccountProvider) async throws -> AccountDiscovery { try await accountService.discoverAccounts(provider: provider) }
@@ -153,6 +153,9 @@ public actor DemoService: MobileService, AccountService {
             guard current.contains(where: { $0.id == run }) else { throw DemoOperationError.unavailable }
             readRuns.insert(run)
         } else { readRuns.formUnion(current.map(\.id)) }
+    }
+    public func efficiency(range: EfficiencyRange, excludeEarly: Bool) -> EfficiencyReport? {
+        DemoEfficiency.report(range: range, excludeEarly: excludeEarly, empty: scenario == .empty)
     }
     public func usageEvents() -> AsyncStream<UsageEvent> { AsyncStream { $0.finish() } }
     public func close() {}
