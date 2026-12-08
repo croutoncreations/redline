@@ -19,7 +19,7 @@ class PushNotifications(private val context: Context) {
             NotificationChannel("jobs", "Jobs", NotificationManager.IMPORTANCE_DEFAULT),
             NotificationChannel("followups", "Follow-ups", NotificationManager.IMPORTANCE_DEFAULT),
             // Low importance: the waiting count makes no sound and never pops up.
-            NotificationChannel(FOLLOWUP_BADGE_CHANNEL, "Follow-ups waiting", NotificationManager.IMPORTANCE_LOW),
+            NotificationChannel(FOLLOWUP_BADGE_CHANNEL, "Follow-ups waiting", NotificationManager.IMPORTANCE_MIN),
         ))
     }
 
@@ -65,8 +65,8 @@ class PushNotifications(private val context: Context) {
      * notification carries the number, and at zero every follow-ups
      * notification goes, and the badge with them.
      */
-    fun showFollowupBadge(unread: Int) {
-        when (val badge = followupBadge(unread)) {
+    fun showFollowupBadge(unread: Int, unreadHigh: Int) {
+        when (val badge = followupBadge(unread, unreadHigh)) {
             FollowupBadge.Clear -> cancelFollowups()
             is FollowupBadge.Show -> {
                 val builder = builder(0, FOLLOWUP_BADGE_CHANNEL, badge.text, "Open the Inbox to queue, snooze or dismiss them.", inbox = true)

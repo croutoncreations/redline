@@ -82,8 +82,13 @@ sealed interface FollowupBadge {
     data class Show(val count: Int, val text: String) : FollowupBadge
 }
 
-fun followupBadge(unread: Int): FollowupBadge = when {
-    unread <= 0 -> FollowupBadge.Clear
+/**
+ * The badge rides on a silent notification, so it is only posted while a
+ * high or critical item is unread; low and medium items wait in the app
+ * without putting anything in the shade.
+ */
+fun followupBadge(unread: Int, unreadHigh: Int): FollowupBadge = when {
+    unread <= 0 || unreadHigh <= 0 -> FollowupBadge.Clear
     unread == 1 -> FollowupBadge.Show(1, "1 follow-up to decide")
     else -> FollowupBadge.Show(unread, "$unread follow-ups to decide")
 }

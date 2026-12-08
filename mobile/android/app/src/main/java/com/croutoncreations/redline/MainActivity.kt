@@ -210,8 +210,9 @@ class MainActivity : ComponentActivity() {
             // The launcher badge follows the inbox's unread count whenever the
             // desktop reports it: after a refresh, an action or Mark all as read.
             val knownUnread = inboxState.knownUnread
-            LaunchedEffect(knownUnread) {
-                if (knownUnread != null) push.showFollowupBadge(knownUnread)
+            val knownUnreadHigh = inboxState.knownUnreadHigh
+            LaunchedEffect(knownUnread, knownUnreadHigh) {
+                if (knownUnread != null) push.showFollowupBadge(knownUnread, knownUnreadHigh)
             }
 
             // The paired store is rebuilt with the activity, so the open
@@ -394,6 +395,7 @@ class MainActivity : ComponentActivity() {
                                 onRetry = inboxModel::refresh,
                                 onSelectFilter = inboxModel::selectFilter,
                                 onMarkAllRead = inboxModel::markAllRead,
+                                onMarkRead = inboxModel::markRead,
                                 onQueue = { id -> inboxModel.queue(id) },
                                 onQueueOn = { id, profile -> inboxModel.queue(id, profileId = profile) },
                                 onOpenAccounts = inboxModel::openAccounts,

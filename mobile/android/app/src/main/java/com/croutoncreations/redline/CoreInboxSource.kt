@@ -11,6 +11,8 @@ class CoreInboxSource(private val client: CoreClientHolder) : InboxSource {
 
     override fun markAllFollowupsReadJson(): String = client.client().markFollowupsRead(true, "")
 
+    override fun markFollowupReadJson(id: String): String = client.client().markFollowupRead(id)
+
     override fun followupTargetsJson(id: String): String = client.client().followupTargets(id)
 
     override fun followupSettingsJson(): String = client.client().followupSettings()

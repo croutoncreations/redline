@@ -109,6 +109,7 @@ class InboxViewModelTest {
         override fun listFollowupsJson(states: String) = answer("list $states") { list() }
         override fun followupSummaryJson() = answer("summary") { """{"open":3,"unread":$unread}""" }
         override fun markAllFollowupsReadJson() = answer("read all") { unread = 0; """{"open":3,"unread":0}""" }
+        override fun markFollowupReadJson(id: String) = answer("read $id") { unread -= 1; """{"open":3,"unread":$unread}""" }
         override fun followupTargetsJson(id: String) = answer("targets $id") {
             """{"default_profile_id":"p1","targets":[{"profile_id":"p1","account_label":"steve","available":true},{"profile_id":"p2","account_label":"katie","available":true}]}"""
         }
@@ -163,6 +164,29 @@ class InboxViewModelTest {
         source.refuse = null
         assertEquals("a", model.state.value.review?.id)
         assertTrue(model.state.value.requireReview)
+    }
+
+    @Test fun aDraftThatCantBeSavedOnCloseIsKept() = runTest(dispatcher) {
+        val source = Source()
+        val model = InboxViewModel(source, dispatcher)
+        model.refresh(); dispatcher.scheduler.advanceUntilIdle()
+        model.openReview("a"); dispatcher.scheduler.advanceUntilIdle()
+        source.refuse = "desktop unreachable"
+        model.editPrompt("My edit")
+        model.closeReview(); dispatcher.scheduler.advanceUntilIdle()
+        source.refuse = null
+        assertEquals("My edit", model.state.value.review?.draft)
+        assertTrue(model.state.value.message!!.text.startsWith("Couldn't save draft"))
+    }
+
+    @Test fun markingOneItemReadLowersTheBadgeAndKeepsItOpen() = runTest(dispatcher) {
+        val source = Source()
+        val model = InboxViewModel(source, dispatcher)
+        model.refresh(); dispatcher.scheduler.advanceUntilIdle()
+        model.markRead("a"); dispatcher.scheduler.advanceUntilIdle()
+        assertTrue("read a" in source.calls)
+        assertEquals(1, model.state.value.knownUnread)
+        assertTrue(model.state.value.list!!.items.first { it.id == "a" }.read)
     }
 
     @Test fun queueOnTheDefaultOffersUndo() = runTest(dispatcher) {
