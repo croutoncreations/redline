@@ -14,6 +14,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   to least efficient; monthly quotas (Cursor) have their own section. Allowance left when a reset
   came early counts as lost, with a toggle to leave those windows out. The data comes from
   `GET /v1/metrics/efficiency`.
+- The native iPhone app has the same **Efficiency** tab, between Usage and Queue: ranked accounts,
+  fill-up and history charts, range picker, early-reset toggle and per-account details. An older Mac
+  without the endpoint shows an update prompt; the offline demo shows synthetic history.
 - `redline metrics rollovers [--days 56] [--provider ID]` (`GET /v1/metrics/rollovers`) reports how
   much weekly allowance each account still had when its window rolled over: the last reading before
   each rollover, how long before the reset it was taken, and per-account average, min, max and total

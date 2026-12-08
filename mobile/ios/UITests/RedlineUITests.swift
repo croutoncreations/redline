@@ -244,6 +244,30 @@ final class RedlineUITests: XCTestCase {
         XCTAssertTrue(app.buttons["explore-demo"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["account-studio"].exists)
     }
+    @MainActor
+    func testEfficiencyListDetailAndRangeSwitch() throws {
+        let app = XCUIApplication(); app.launchArguments = ["--demo"]; app.launch()
+        app.tabBars.buttons["Efficiency"].tap()
+        let studio = app.buttons["efficiency-account-studio"]
+        XCTAssertTrue(studio.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Ranked by allowance used"].exists)
+        saveScreenshot("efficiency")
+        app.buttons["efficiency-range-12"].tap()
+        XCTAssertTrue(app.staticTexts["Leaderboard"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Last 12 weeks"].exists)
+        saveScreenshot("efficiency-12")
+        studio.tap()
+        let history = app.descendants(matching: .any)["efficiency-history-chart"].firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 5))
+        XCTAssertTrue(history.label.contains("Every window · last 12 weeks: 12 windows"))
+        app.buttons["efficiency-range-last"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["efficiency-fill-chart"].firstMatch.waitForExistence(timeout: 5))
+        let allTime = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Every window · all time")).firstMatch
+        XCTAssertTrue(allTime.waitForExistence(timeout: 5))
+        saveScreenshot("efficiency-detail")
+        app.navigationBars.buttons["Efficiency"].tap()
+        XCTAssertTrue(app.staticTexts["Ranked by allowance used"].waitForExistence(timeout: 5))
+    }
     @MainActor private func saveScreenshot(_ name: String) {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name; attachment.lifetime = .keepAlways

@@ -27,6 +27,8 @@ Implemented in this pass:
   plus a persisted Classic layout with horizontal allowance meters.
 - Authenticated background notification firesale actions with unlock required,
   fresh delivery checks, persistent duplicate prevention and a bounded deadline.
+- An Efficiency tab between Usage and Queue, matching Android's: allowance used,
+  lost at reset and used by Redline jobs per account, with range and early-reset controls.
 
 App Store submission assets remain. APNs delivery and background action
 presentation still need physical device verification; the deployed broker has
@@ -108,6 +110,19 @@ paste the full pairing URL to test that path in the simulator instead.
   the expected mark. Bars also state the even-pace percentage numerically. Stale
   or unknown pacing has no live marker or hypothetical gap. Scheduler reserve
   and floor marks remain red and extend below the bar.
+- **Efficiency** shows the paired Mac's `GET /v1/metrics/efficiency` report for
+  the last window, the last 4 or 12 of each account's windows, or all time.
+  The layout follows Android: fill-up charts for one or two weekly accounts,
+  then a ranked list; history bars or a leaderboard for longer ranges; monthly
+  quotas (Cursor) in their own section, outside the weekly totals. Blue is use
+  by you, green Redline jobs, grey usage whose split is unmeasured, and red
+  hatching allowance lost at reset. An unmeasured Redline share shows "—",
+  never zero. **Early resets** off leaves early-reset windows out. Tapping an
+  account opens its fill chart and every window; on the last window the
+  timeline and "vs. all time" come from a second, all-time request. A 404
+  shows an "update Redline on your Mac" message. The offline demo uses
+  synthetic history; the hosted demo broker does not serve metrics, so the
+  tab says efficiency is unavailable there.
 - **Settings → Appearance → Classic** switches Usage to provider cards with
   horizontal allowance meters. Swipe between a provider's accounts or use Next
   account; Details and View queue retain the ordinary controls. Accessibility
@@ -134,6 +149,7 @@ to review firesale UI and an ordinarily paired desktop for real scheduling.
 | Run event timeline and read markers | Implemented |
 | Account discovery and editing | Implemented; staged on the paired Mac |
 | Classic layout option | Implemented; Rings remains the default |
+| Efficiency tab (ranges, early resets, account detail charts) | Implemented; hosted demo shows it as unavailable |
 | Notification firesale actions | Implemented; real APNs/device verification remains |
 | Camera, VPN/cellular, locked-device APNs, TestFlight | Device/account verification remains |
 
@@ -182,7 +198,7 @@ that dedicated simulator only, and keeps its private key in memory. It never
 changes host TLS trust. The tests pair two native clients over Noise, verify
 separate state, release one, and confirm that it becomes unreachable while the
 other remains usable. A UI test connects, displays relay data, and leaves.
-Model/native/UI suites currently contain 25/25/9 tests, including staged account
+Model/native/UI suites currently contain 47/25/10 tests, including staged account
 changes against a disposable accounts file, Classic layout persistence, actual
 Keychain pairing changes, native notification category options, and replay guards. This does not validate
 real camera hardware, cellular/VPN changes, or delivery while the phone is locked.

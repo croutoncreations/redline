@@ -11,6 +11,16 @@ enum Palette {
     static let good = Color(red: 114/255, green: 217/255, blue: 164/255)
     static let spare = Color(red: 98/255, green: 201/255, blue: 208/255)
     static let amber = Color(red: 239/255, green: 189/255, blue: 98/255)
+    // Efficiency (Android Theme.kt): usage split and allowance lost at reset.
+    static let usedByYou = Color(red: 93/255, green: 143/255, blue: 191/255)
+    static let usedByYouText = Color(red: 142/255, green: 197/255, blue: 255/255)
+    static let usedTotal = Color(red: 125/255, green: 135/255, blue: 144/255)
+    static let lostText = Color(red: 255/255, green: 139/255, blue: 134/255)
+    static let lostHatch = Color(red: 168/255, green: 50/255, blue: 47/255)
+    static let muted = Color(red: 145/255, green: 152/255, blue: 158/255)
+    static let heroTop = Color(red: 22/255, green: 36/255, blue: 30/255)
+    static let heroBottom = Color(red: 20/255, green: 26/255, blue: 23/255)
+    static let heroLine = Color(red: 43/255, green: 74/255, blue: 59/255)
     static func allowance(_ percent: Int?) -> Color {
         guard let percent else { return .secondary }
         return percent < 15 ? red : percent < 35 ? amber : good

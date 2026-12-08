@@ -5,9 +5,10 @@ import RedlineMobileKit
 
 @MainActor @Observable
 final class AppModel {
-    enum Tab: String, CaseIterable { case usage = "Usage", queue = "Queue", runs = "Runs" }
+    enum Tab: String, CaseIterable { case usage = "Usage", efficiency = "Efficiency", queue = "Queue", runs = "Runs" }
     private(set) var service: (any MobileService)?
     private(set) var accountsModel: AccountsModel?
+    private(set) var efficiencyModel: EfficiencyModel?
     private(set) var pairing: PairingConfiguration?
     private(set) var isDemo = false
     private(set) var generation = UUID()
@@ -87,10 +88,12 @@ final class AppModel {
     var hostedDemoExpired: Bool { hostedLease.map { $0.expiresAt <= Date() } ?? false }
     func enterDemo() { attach(DemoService(), pairing: nil); isDemo = true; fresh = true }
     private func attach(_ service: any MobileService, pairing: PairingConfiguration?) {
-        accountsModel?.invalidate()
+        accountsModel?.invalidate(); efficiencyModel?.invalidate()
         self.service = service; self.pairing = pairing; foregroundSuspended = false
         generation = UUID(); pairingError = nil
         accountsModel = !hostedSession ? (service as? any AccountService).map { AccountsModel(service: $0) } : nil
+        // The hosted demo broker does not serve metrics; its screen explains that instead.
+        efficiencyModel = !hostedSession ? (service as? any EfficiencyService).map { EfficiencyModel(service: $0) } : nil
     }
     func pair(_ raw: String, hosted: Bool = false) async {
         guard !pairingBusy else { return }
@@ -139,6 +142,7 @@ final class AppModel {
         }
         let previous = service
         accountsModel?.invalidate(); accountsModel = nil
+        efficiencyModel?.invalidate(); efficiencyModel = nil
         let lease = hostedLease
         hostedLease = nil
         generation = UUID(); service = nil; pairing = nil; isDemo = false; hostedSession = false

@@ -4,7 +4,7 @@ import RedlineMobileKit
 
 /// gomobile calls block. Actor isolation keeps them off the main actor and
 /// serializes requests without blocking Go's synchronous fallback on an actor hop.
-actor CoreService: MobileService, AccountService {
+actor CoreService: MobileService, AccountService, EfficiencyService {
     private let client: CoreClient
     private let transport: RelayTransport
     private let configuration: PairingConfiguration
@@ -81,6 +81,14 @@ actor CoreService: MobileService, AccountService {
         if configuration.hasRelay { actionClient.setRelayFallback(transport.guardedBridge(allowed: { gate.allowed() })) }
         do { try actionClient.performNotificationAction(request.deliveryID, action: request.operation.rawValue, gate: gate) }
         catch { throw CoreFailure(error as NSError) }
+    }
+    func efficiency(range: EfficiencyRange, excludeEarly: Bool) throws -> EfficiencyReport? {
+        try Task.checkCancellation()
+        let raw: String
+        do { raw = try goResult { client.fetchEfficiency(range.rawValue, excludeEarly: excludeEarly, error: $0) } }
+        catch { if CoreIsNotFound(error as NSError) { return nil }; throw CoreFailure(error as NSError) }
+        do { return try MobileJSON.decode(EfficiencyReport.self, from: raw) }
+        catch { throw CoreFailure(message: "The efficiency report could not be read. Check that your Mac and phone apps are up to date.") }
     }
     func setTaskEnabled(task: String, enabled: Bool) throws {
         try Task.checkCancellation()
