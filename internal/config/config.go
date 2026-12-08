@@ -205,9 +205,12 @@ func (c Config) ResetSignalsInterval() (time.Duration, error) {
 	if c.ResetSignals.PollInterval == "" {
 		return 10 * time.Minute, nil
 	}
-	interval, err := time.ParseDuration(c.ResetSignals.PollInterval)
-	if err != nil || interval < 5*time.Minute {
-		return 0, fmt.Errorf("reset_signals poll_interval must be at least 5m")
+	interval, err := positiveDuration("reset_signals poll_interval", c.ResetSignals.PollInterval)
+	if err != nil {
+		return 0, err
+	}
+	if interval < 5*time.Minute {
+		return 0, fmt.Errorf("reset_signals poll_interval %q must be at least 5m", c.ResetSignals.PollInterval)
 	}
 	return interval, nil
 }
@@ -334,20 +337,20 @@ func (p Provider) EffectiveSessionReserve() float64 {
 
 func (p Provider) validateWeeklyPolicy() error {
 	if p.WeeklyPolicy != "" && p.WeeklyPolicy != "session_only" {
-		return fmt.Errorf("weekly_policy must be empty or session_only")
+		return fmt.Errorf("weekly_policy %q must be empty or session_only", p.WeeklyPolicy)
 	}
 	if p.WeeklyPolicy == "session_only" && !strings.EqualFold(p.Provider, "claude") {
-		return fmt.Errorf("weekly_policy session_only is only for claude accounts")
+		return fmt.Errorf("weekly_policy session_only is only for claude accounts, but provider is %q", p.Provider)
 	}
 	if p.SessionReserve != nil {
 		if p.WeeklyPolicy != "session_only" {
-			return fmt.Errorf("session_reserve requires weekly_policy session_only")
+			return fmt.Errorf("session_reserve is set to %v but requires weekly_policy session_only (weekly_policy is %q)", *p.SessionReserve, p.WeeklyPolicy)
 		}
 		if err := fraction("session_reserve", *p.SessionReserve); err != nil {
 			return err
 		}
 		if *p.SessionReserve == 1 {
-			return fmt.Errorf("session_reserve must be less than 1")
+			return fmt.Errorf("session_reserve must be less than 1, got 1")
 		}
 	}
 	return nil
@@ -903,7 +906,7 @@ func (cfg *Config) validate(validateBootstrapRelay bool) error {
 			return fmt.Errorf("reset_signals firesale requires reset_signals.enabled")
 		}
 	default:
-		return fmt.Errorf("reset_signals firesale must be off, notify, or auto")
+		return fmt.Errorf("reset_signals firesale %q must be off, notify, or auto", cfg.ResetSignals.Firesale)
 	}
 	if _, err := cfg.UsageMonitorInterval(); err != nil {
 		return err
