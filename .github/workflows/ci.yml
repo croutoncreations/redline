@@ -97,6 +97,9 @@ jobs:
         run: test -z "$(gofmt -l .)"
       - name: Test green-lane workflow helpers
         run: node --test .github/green-lane/*.test.cjs
+      - name: Test the iOS hosted-demo ingress
+        working-directory: deploy/ios-beta
+        run: node --check worker.js && node --check ingress.js && node --test ingress.test.js
       - name: Vet
         run: go vet ./...
       - name: Test with race detector
