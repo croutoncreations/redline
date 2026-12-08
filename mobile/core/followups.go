@@ -41,6 +41,15 @@ func (c *Client) MarkFollowupsRead(all bool, runID string) (string, error) {
 	return "", errors.New("all or a run id is required")
 }
 
+// MarkFollowupRead clears one follow-up from the unread badge without
+// acting on it.
+func (c *Client) MarkFollowupRead(id string) (string, error) {
+	if strings.TrimSpace(id) == "" {
+		return "", errors.New("a follow-up id is required")
+	}
+	return c.followupCall(http.MethodPost, "/v1/followups/read", map[string]any{"ids": []string{id}})
+}
+
 // FollowupTargets returns the account picker for one follow-up.
 func (c *Client) FollowupTargets(id string) (string, error) {
 	return c.followupItemCall(http.MethodGet, id, "/targets", nil)

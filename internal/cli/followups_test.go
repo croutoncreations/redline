@@ -110,3 +110,19 @@ func TestFollowupsShowQueueDismissAndReadFromTheCLI(t *testing.T) {
 		t.Fatalf("queue without id should show usage, exit=%d err=%s", code, errOut)
 	}
 }
+
+func TestQueueingFromTheCLIWhenReviewIsRequired(t *testing.T) {
+	url, db := followupCLIServer(t)
+	if err := db.SaveFollowupSettings(t.Context(), []byte(`{"default_target":"any","ttl_days":30,"push":"high","require_review":true}`), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	items, _ := db.ListFollowups(t.Context(), store.FollowupFilter{})
+	code, _, errOut := runFollowupCLI(t, "--api", url, "followups", "queue", items[0].ID)
+	if code == 0 || !strings.Contains(errOut, "review") {
+		t.Fatalf("unreviewed exit=%d err=%s", code, errOut)
+	}
+	code, out, errOut := runFollowupCLI(t, "--api", url, "followups", "queue", items[0].ID, "--reviewed")
+	if code != 0 || !strings.Contains(out, "Queued") {
+		t.Fatalf("reviewed exit=%d out=%s err=%s", code, out, errOut)
+	}
+}

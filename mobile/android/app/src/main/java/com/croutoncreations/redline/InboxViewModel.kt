@@ -20,6 +20,7 @@ interface InboxSource {
     fun listFollowupsJson(states: String): String
     fun followupSummaryJson(): String
     fun markAllFollowupsReadJson(): String
+    fun markFollowupReadJson(id: String): String
     fun followupTargetsJson(id: String): String
     fun followupSettingsJson(): String
 
@@ -85,6 +86,7 @@ data class InboxUiState(
 
     /** The unread count once the desktop has answered; null before, so the launcher badge is left alone. */
     val knownUnread: Int? get() = if (summaryLoaded) summary.unread else null
+    val knownUnreadHigh: Int get() = summary.unreadHigh
 
     /** An account's label from any loaded account list; the profile id only when none knows it. */
     fun accountLabel(profileId: String): String =
@@ -170,6 +172,21 @@ class InboxViewModel(
         refresh()
     }
 
+    /** Clears one item from the badge without acting on it. */
+    fun markRead(id: String) {
+        act(id, onSuccess = { raw ->
+            val summary = redlineJson.decodeFromString(FollowupSummary.serializer(), raw)
+            _state.update { state ->
+                state.copy(
+                    summary = summary,
+                    summaryLoaded = true,
+                    list = state.list?.copy(items = state.list.items.map { if (it.id == id) it.copy(read = true) else it }),
+                    message = InboxMessage("Marked as read"),
+                )
+            }
+        }) { source.markFollowupReadJson(id) }
+    }
+
     /** Clears the badge for everything open. Nothing is queued or dismissed. */
     fun markAllRead() {
         act("all", onSuccess = { raw ->
@@ -200,7 +217,15 @@ class InboxViewModel(
     }
 
     private fun send(id: String, profileId: String, prompt: String, note: String, reviewed: Boolean) {
-        act(id, onSuccess = { raw ->
+        act(id, onFailure = { message ->
+            // "Require review" was switched on after the settings loaded: go
+            // to the review rather than showing the refusal.
+            if (!reviewed && message.startsWith("review required")) {
+                _state.update { it.copy(requireReview = true, sheetFor = null) }
+                openReview(id, profileId)
+                true
+            } else false
+        }, onSuccess = { raw ->
             val result = redlineJson.decodeFromString(FollowupQueueResult.serializer(), raw)
             val profile = result.task.executionProfileId.ifBlank { profileId }
             val known = _state.value.targets.values.any { list -> list.targets.any { it.profileId == profile } }
@@ -302,7 +327,14 @@ class InboxViewModel(
         _state.update { it.copy(review = null) }
         val call = item?.let { draftCall(it, review.draft) }
         when {
-            call != null -> act(review.id, onSuccess = { raw ->
+            call != null -> act(review.id, onFailure = { reason ->
+                // Offline or refused: reopen the review with the edit intact
+                // rather than dropping it.
+                _state.update {
+                    it.copy(review = it.review ?: review, message = InboxMessage("Couldn't save draft: $reason"))
+                }
+                true
+            }, onSuccess = { raw ->
                 applyItem(redlineJson.decodeFromString(Followup.serializer(), raw))
                 _state.update { it.copy(message = InboxMessage("Draft saved")) }
             }, call = call)
@@ -437,7 +469,12 @@ class InboxViewModel(
      * Runs one action on [key]. A refused action is a snackbar, not a
      * full-screen failure: the list on screen is still right.
      */
-    private fun act(key: String, onSuccess: (String) -> Unit, call: () -> String) {
+    private fun act(
+        key: String,
+        onFailure: (String) -> Boolean = { false },
+        onSuccess: (String) -> Unit,
+        call: () -> String,
+    ) {
         if (key in _state.value.working) return
         _state.update { it.copy(working = it.working + key) }
         viewModelScope.launch {
@@ -448,7 +485,8 @@ class InboxViewModel(
                 onSuccess = { raw -> onSuccess(raw) },
                 onFailure = { error ->
                     if (error is CancellationException) throw error
-                    _state.update { it.copy(message = InboxMessage(source.errorMessage(error))) }
+                    val message = source.errorMessage(error)
+                    if (!onFailure(message)) _state.update { it.copy(message = InboxMessage(message)) }
                 },
             )
         }

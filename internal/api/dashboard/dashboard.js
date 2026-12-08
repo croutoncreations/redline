@@ -2248,6 +2248,12 @@ function openMoreMenu(anchor, id) {
 }
 async function setInboxView(view) {
   if (fuView === view && view === 'open') return;
+  // Leaving Done with nothing open would hide the whole panel and drop focus;
+  // stay put and say so instead.
+  if (view === 'open' && fuView === 'done' && !fuItems.length) {
+    $('#inbox-count').textContent = 'Nothing to decide';
+    return;
+  }
   fuView = view; fuReasonFor = '';
   if (view === 'done') { fuFilterRun = ''; await loadDoneFollowups(); }
   renderInboxPanel();
@@ -2708,7 +2714,7 @@ function decorateRunChips() {
   });
 }
 function showRunInInbox(runID) {
-  fuFilterRun = runID; fuShowSnoozed = true;
+  fuView = 'open'; fuFilterRun = runID; fuShowSnoozed = true;
   renderInboxPanel();
   const panel = $('#inbox-panel');
   panel.scrollIntoView({ block:'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
@@ -2790,7 +2796,7 @@ $('#inbox-pop-open').addEventListener('click', async () => {
   fuFilterRun = '';
   if (fuStorage.get('collapsed') === 'true') fuStorage.set('collapsed','false');
   // With nothing open, the inbox opens on Done so restoring stays reachable.
-  if (!fuItems.length) await setInboxView('done'); else renderInboxPanel();
+  if (!fuItems.length) await setInboxView('done'); else { fuView = 'open'; renderInboxPanel(); }
   if (!$('#inbox-panel').hidden) { $('#inbox-panel').scrollIntoView({ block:'start' }); $('#inbox-title').setAttribute('tabindex','-1'); $('#inbox-title').focus(); }
 });
 $('#inbox-read-all').addEventListener('click', () => markAllFollowupsRead());

@@ -9,7 +9,6 @@ import (
 	"os"
 	"regexp"
 	"strings"
-	"syscall"
 
 	"github.com/croutoncreations/redline/internal/domain"
 )
@@ -75,7 +74,7 @@ func ReadProposals(path string, profiles []domain.ExecutionProfile, sourceProfil
 	if !info.Mode().IsRegular() {
 		return out, fmt.Errorf("follow-ups file must be a regular file, not a symlink or device")
 	}
-	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	file, err := openNoFollow(path)
 	if err != nil {
 		return out, fmt.Errorf("open follow-ups file: %w", err)
 	}

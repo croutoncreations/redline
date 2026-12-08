@@ -219,9 +219,9 @@ class PushClient(
     }
 
     /** Sets the launcher badge to the unread count, unless follow-up alerts are off on this phone. */
-    fun showFollowupBadge(unread: Int) {
+    fun showFollowupBadge(unread: Int, unreadHigh: Int) {
         if (unread > 0 && (!BuildConfig.PUSH_ENABLED || !enabled || !canNotify())) return
-        PushNotifications(context).showFollowupBadge(unread)
+        PushNotifications(context).showFollowupBadge(unread, unreadHigh)
     }
 
     /** Reads the unread count after a follow-ups change; a failure keeps the badge as it was. */
@@ -230,7 +230,7 @@ class PushClient(
         val summary = runCatching {
             redlineJson.decodeFromString(FollowupSummary.serializer(), corePushCall { client.followupSummary() })
         }.getOrNull() ?: return
-        showFollowupBadge(summary.unread)
+        showFollowupBadge(summary.unread, summary.unreadHigh)
     }
 
     /** The desktop's own reason for a refused follow-up action. */

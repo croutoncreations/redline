@@ -117,8 +117,13 @@ class PushPolicyTest {
     }
 
     @Test fun theLauncherBadgeFollowsTheUnreadCount() {
-        assertEquals(FollowupBadge.Clear, followupBadge(0))
-        assertEquals(FollowupBadge.Show(1, "1 follow-up to decide"), followupBadge(1))
-        assertEquals(FollowupBadge.Show(4, "4 follow-ups to decide"), followupBadge(4))
+        assertEquals(FollowupBadge.Clear, followupBadge(0, 0))
+        assertEquals(FollowupBadge.Show(1, "1 follow-up to decide"), followupBadge(1, 1))
+        assertEquals(FollowupBadge.Show(4, "4 follow-ups to decide"), followupBadge(4, 2))
+    }
+
+    @Test fun onlyImportantUnreadItemsKeepAnEntryInTheShade() {
+        // Low and medium items alone stay in the app: nothing in the shade.
+        assertEquals(FollowupBadge.Clear, followupBadge(3, 0))
     }
 }

@@ -24,6 +24,7 @@ func followupCalls() []followupCall {
 		{"summary", func(c *Client) (string, error) { return c.FollowupSummary() }, "GET", "/v1/followups/summary", ""},
 		{"read all", func(c *Client) (string, error) { return c.MarkFollowupsRead(true, "") }, "POST", "/v1/followups/read", `{"all":true}`},
 		{"read run", func(c *Client) (string, error) { return c.MarkFollowupsRead(false, "run-1") }, "POST", "/v1/followups/read", `{"run":"run-1"}`},
+		{"read one", func(c *Client) (string, error) { return c.MarkFollowupRead("fu1") }, "POST", "/v1/followups/read", `{"ids":["fu1"]}`},
 		{"targets", func(c *Client) (string, error) { return c.FollowupTargets("fu/1") }, "GET", "/v1/followups/fu%2F1/targets", ""},
 		{"queue default", func(c *Client) (string, error) { return c.QueueFollowup("fu1", "", "", "", false, false) }, "POST", "/v1/followups/fu1/queue", `{}`},
 		{"queue chosen", func(c *Client) (string, error) { return c.QueueFollowup("fu1", "p2", "edited", "note", true, true) },

@@ -85,6 +85,7 @@ data class InboxActions(
     val onSavePrompt: () -> Unit,
     val onResetPrompt: () -> Unit,
     val onQueueReviewed: () -> Unit,
+    val onMarkRead: (String) -> Unit = {},
 )
 
 /**
@@ -526,6 +527,9 @@ private fun ReviewScreen(state: InboxUiState, review: InboxReview, item: Followu
             Row(verticalAlignment = Alignment.CenterVertically) {
                 InboxTextButton("‹ Inbox", enabled = true, color = TextPrimary, onClick = actions.onCloseReview)
                 Spacer(Modifier.weight(1f))
+                if (!item.read) {
+                    InboxTextButton("Mark read", enabled = !working, color = TextMuted, onClick = { actions.onMarkRead(item.id) })
+                }
                 state.reviewPosition?.let { (position, total) ->
                     Text("$position of $total", color = TextMuted, fontSize = 11.sp)
                 }
