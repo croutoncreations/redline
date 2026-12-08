@@ -79,7 +79,7 @@ struct SettingsScreen: View {
                 }
                 Section("Notifications") {
                     if let result = PushState.shared.lastActionResult { Text(result).font(.subheadline).foregroundStyle(.secondary) }
-                    if model.isDemo { Text("Demo sessions do not register this iPhone for push alerts.").foregroundStyle(.secondary) }
+                    if model.isDemo { Text("Demo sessions do not register this device for push alerts.").foregroundStyle(.secondary) }
                     else {
                         Text(PushState.shared.status).font(.subheadline).foregroundStyle(.secondary)
                         Button(PushState.shared.enabled ? "Refresh alert registration" : "Enable notifications") {
@@ -91,7 +91,7 @@ struct SettingsScreen: View {
                     }
                 }
                 Section {
-                    Button(model.isDemo ? "Leave demo" : "Unpair this iPhone", role: .destructive) { confirmUnpair = true }
+                    Button(model.isDemo ? "Leave demo" : "Unpair this device", role: .destructive) { confirmUnpair = true }
                         .accessibilityIdentifier("unpair")
                 } footer: {
                     if !model.isDemo { Text("Removes the credential and cached data from this app. Revoke the device on your Mac to invalidate its session there.") }
@@ -100,7 +100,7 @@ struct SettingsScreen: View {
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $showingAccounts) { AccountsScreen(model: model.accountsModel) }
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .confirmationDialog(model.isDemo ? "Leave this demo?" : "Unpair this iPhone?", isPresented: $confirmUnpair, titleVisibility: .visible) {
+            .confirmationDialog(model.isDemo ? "Leave this demo?" : "Unpair this device?", isPresented: $confirmUnpair, titleVisibility: .visible) {
                 Button(model.isDemo ? "Leave demo" : "Unpair", role: .destructive) { model.unpair(); dismiss() }
             }
         }

@@ -9,6 +9,10 @@ if [[ -z "${simulator_id}" ]]; then
 fi
 cd "${repository_root}"
 command -v xcodegen >/dev/null || { printf 'Install XcodeGen: brew install xcodegen\n' >&2; exit 1; }
+# A leftover fixture would answer the health check for a fixture that failed to bind.
+if curl --silent --max-time 1 http://127.0.0.1:17446/fixture/health >/dev/null 2>&1; then
+  printf 'Port 17446 is already serving a fixture. Stop it first.\n' >&2; exit 1
+fi
 mkdir -p .artifacts
 evidence_dir="$(mktemp -d "${repository_root}/.artifacts/ios-tests.XXXXXX")"
 fixture_pid=''
@@ -26,7 +30,7 @@ fixture_pid=$!
 fixture_ready=false
 for _ in {1..100}; do
   if ! kill -0 "${fixture_pid}" 2>/dev/null; then cat "${evidence_dir}/fixture.log" >&2; exit 1; fi
-  if rg -q 'Synthetic iOS fixture ready' "${evidence_dir}/fixture.log" && \
+  if grep -q 'Synthetic iOS fixture ready' "${evidence_dir}/fixture.log" && \
       curl --fail --silent http://127.0.0.1:17446/fixture/health >/dev/null; then
     fixture_ready=true; break
   fi

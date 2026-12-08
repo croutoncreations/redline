@@ -43,6 +43,6 @@ struct KeychainPairingStore {
     }
     struct StorageError: LocalizedError {
         let status: OSStatus
-        var errorDescription: String? { "Secure pairing storage is unavailable. Unlock your iPhone and try again." }
+        var errorDescription: String? { "Secure pairing storage is unavailable. Unlock this device and try again." }
     }
 }

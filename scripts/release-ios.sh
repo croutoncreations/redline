@@ -54,7 +54,7 @@ if [[ "${action}" == archive ]]; then
   xcodegen generate
   xcodebuild -project Redline.xcodeproj -scheme Redline -configuration Release \
     -destination 'generic/platform=iOS' -archivePath "${archive_path}" \
-    -allowProvisioningUpdates "${authentication_args[@]}" \
+    -allowProvisioningUpdates ${authentication_args[@]+"${authentication_args[@]}"} \
     "DEVELOPMENT_TEAM=${release_team}" "MARKETING_VERSION=${release_version}" \
     "CURRENT_PROJECT_VERSION=${release_build}" "REDLINE_DEMO_SESSION_URL=${demo_endpoint}" \
     "${signing_args[@]}" archive
@@ -78,4 +78,4 @@ if [[ "${action}" == upload ]]; then
   curl --fail --silent --show-error --max-time 15 "${broker_health}" >/dev/null
 fi
 xcodebuild -exportArchive -archivePath "${archive_path}" -exportPath "${export_path}" \
-  -exportOptionsPlist "${export_options}" -allowProvisioningUpdates "${authentication_args[@]}"
+  -exportOptionsPlist "${export_options}" -allowProvisioningUpdates ${authentication_args[@]+"${authentication_args[@]}"}

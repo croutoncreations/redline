@@ -244,9 +244,9 @@ struct CoreFailure: LocalizedError, Sendable {
         else if CoreIsNotFound(error) { message = "The requested item is no longer available. Refresh to check its current state." }
         else if CoreIsForbidden(error) { message = "Your Mac refused this action for this paired device." }
         else if CoreIsHostOffline(error) { message = "Your Mac is offline. Open Redline on the Mac and try again." }
-        else if CoreIsTooManyPhones(error) { message = "The relay has reached this Mac’s phone limit. Disconnect another phone and try again." }
+        else if CoreIsTooManyPhones(error) { message = "Too many devices are connected to this Mac through the relay. Disconnect another device and try again." }
         else if CoreIsEntitlementRefused(error) || CoreIsEntitlementExpiredMidSession(error) {
-            message = "Relay access is unavailable. Check the relay subscription on your Mac."
+            message = "Relay access is unavailable. Check the relay settings in Redline on your Mac."
         } else {
             // Core errors can contain server details. Keep credentials and URLs out
             // of UI diagnostics and logs; the action's outcome may be unknown.

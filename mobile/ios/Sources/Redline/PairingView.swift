@@ -32,7 +32,7 @@ struct PairingView: View {
                                     SecureField("Pairing URL", text: $code).textContentType(.none).textInputAutocapitalization(.never)
                                         .autocorrectionDisabled().padding(12).background(Palette.background, in: RoundedRectangle(cornerRadius: 10))
                                         .accessibilityIdentifier("pairing-code")
-                                    Button("Pair this iPhone") { Task { await model.pair(code) } }.disabled(code.isEmpty || model.pairingBusy)
+                                    Button("Pair this device") { Task { await model.pair(code) } }.disabled(code.isEmpty || model.pairingBusy)
                                         .accessibilityIdentifier("submit-pairing")
                                 }.padding(.top, 12)
                             }.font(.subheadline)

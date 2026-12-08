@@ -17,7 +17,7 @@ final class PushState {
     func enable() async {
         do {
             let allowed = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])
-            guard allowed else { status = "Allow notifications in iPhone Settings to receive alerts."; return }
+            guard allowed else { status = "Allow notifications for Redline in Settings to receive alerts."; return }
             enabled = true; UserDefaults.standard.set(true, forKey: "notificationsEnabled")
             status = "Registering for alerts…"
             UIApplication.shared.registerForRemoteNotifications()
@@ -28,7 +28,7 @@ final class PushState {
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         if settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional {
             UIApplication.shared.registerForRemoteNotifications()
-        } else { status = "Notifications are disabled in iPhone Settings." }
+        } else { status = "Notifications for Redline are turned off in Settings." }
     }
     func disable() {
         enabled = false; token = nil
