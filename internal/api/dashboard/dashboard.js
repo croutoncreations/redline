@@ -879,6 +879,21 @@ function renderCursorCard(report, keepOpen = false) {
   });
   card.querySelector('.provider-detail').addEventListener('click', event => event.stopPropagation());
 }
+// The provider tiles are disclosure buttons: tell assistive tech whether their
+// details panel is showing. The panel is visible while the tile is open (click)
+// or focused, so mirror both rather than only the click-toggled class.
+function syncProviderExpanded() {
+  document.querySelectorAll('.provider-compact').forEach(card => {
+    const trigger = card.querySelector('.provider-trigger');
+    if (trigger) trigger.setAttribute('aria-expanded', String(card.classList.contains('open') || card.matches(':focus-within')));
+  });
+}
+{
+  const strip = $('#usage-strip');
+  new MutationObserver(syncProviderExpanded).observe(strip, {subtree: true, childList: true, attributes: true, attributeFilter: ['class']});
+  strip.addEventListener('focusin', syncProviderExpanded);
+  strip.addEventListener('focusout', () => setTimeout(syncProviderExpanded));
+}
 // Re-render once the report crosses its expiry, even if no new data arrives.
 setInterval(() => {
   const report = latestDashboard?.cursor_usage;

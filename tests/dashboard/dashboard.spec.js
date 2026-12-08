@@ -1516,3 +1516,19 @@ test('allowance bars are green when healthy, amber when low and red when nearly 
   }
   expect(fill['.meter-progress.danger::-webkit-progress-value']).toBe('rgb(255, 123, 114)');
 });
+
+test('provider usage tiles expose whether their details are expanded', async ({ page }) => {
+  await loadDashboard(page);
+  const claude = page.getByRole('button', { name: 'Show Claude usage details' });
+  const codex = page.getByRole('button', { name: 'Show Codex usage details' });
+  await expect(claude).toHaveAttribute('aria-expanded', 'false');
+  await expect(codex).toHaveAttribute('aria-expanded', 'false');
+  await claude.click();
+  await expect(claude).toHaveAttribute('aria-expanded', 'true');
+  await expect(codex).toHaveAttribute('aria-expanded', 'false');
+  await page.keyboard.press('Escape');
+  await expect(claude).toHaveAttribute('aria-expanded', 'false');
+  await page.mouse.click(5, 5);
+  await codex.focus();
+  await expect(codex).toHaveAttribute('aria-expanded', 'true');
+});
