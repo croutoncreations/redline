@@ -37,6 +37,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- `redline serve` startup failures now say what was being attempted and with which values: the
+  listen address (with a hint when the port is already in use), the config and database paths, and
+  the recovery step that failed.
 - Accounts are listed in the order to look at them, not by account ID:
   - first, accounts whose usage cannot be read (signed out, failing, out of date);
   - then, soonest first, accounts about to lose allowance: their window resets with at least 10%
