@@ -7,7 +7,6 @@ final class RedlineUITests: XCTestCase {
         XCTAssertTrue(app.buttons["account-studio"].waitForExistence(timeout: 5))
         XCUIDevice.shared.press(.home); app.activate()
         XCTAssertTrue(app.buttons.matching(identifier: "account-studio").matching(NSPredicate(format: "NOT (label CONTAINS %@)", "out of date")).firstMatch.waitForExistence(timeout: 5))
-        app.buttons["Grok"].tap()
         let card = app.buttons["grok-card-monthly"]
         for _ in 0..<4 where !card.isHittable { app.swipeUp() }
         card.tap()
@@ -23,12 +22,11 @@ final class RedlineUITests: XCTestCase {
         app.buttons["settings"].tap()
         app.segmentedControls["usage-layout"].buttons["Rings"].tap()
         app.navigationBars["Settings"].buttons["Done"].tap()
-        app.buttons["Grok"].tap()
         let monthly = app.buttons["grok-card-monthly"], weekly = app.buttons["grok-card-weekly"]
         for _ in 0..<4 where !weekly.isHittable { app.swipeUp() }
         XCTAssertTrue(monthly.waitForExistence(timeout: 5)); XCTAssertTrue(weekly.exists)
-        XCTAssertTrue(monthly.label.contains("76 percent left"))
-        XCTAssertTrue(weekly.label.contains("8 of 10 left"))
+        XCTAssertTrue(monthly.label.contains("Grok Models 88 percent left"))
+        XCTAssertTrue(weekly.label.contains("Grok Bot 63 percent left"))
         saveScreenshot("grok-ring-cards")
         monthly.tap()
         XCTAssertTrue(app.navigationBars["Grok usage"].waitForExistence(timeout: 3))
@@ -38,12 +36,12 @@ final class RedlineUITests: XCTestCase {
         saveScreenshot("grok-layered-detail")
         app.swipeUp()
         saveScreenshot("grok-paced-bars")
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Even pace: 45% left")).firstMatch.exists)
-        app.buttons["grok-next-group"].tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "Grok Models 88 percent left, resets in", "23 pts ahead")).firstMatch.exists)
+        app.buttons["grok-next"].tap()
         XCTAssertEqual(ring.value as? String, "1 layer")
-        app.buttons["grok-previous-group"].tap()
+        app.buttons["grok-previous"].tap()
 
-        app.navigationBars.buttons["Redline"].tap()
+        app.navigationBars.buttons["Capacity"].tap()
         app.buttons["settings"].tap()
         app.segmentedControls["usage-layout"].buttons["Classic"].tap()
         app.navigationBars["Settings"].buttons["Done"].tap()
@@ -52,7 +50,7 @@ final class RedlineUITests: XCTestCase {
         saveScreenshot("grok-classic-cards")
         weekly.tap()
         XCTAssertTrue(app.navigationBars["Grok usage"].waitForExistence(timeout: 3))
-        app.navigationBars.buttons["Redline"].tap()
+        app.navigationBars.buttons["Capacity"].tap()
         app.buttons["settings"].tap()
         app.segmentedControls["usage-layout"].buttons["Rings"].tap()
         app.navigationBars["Settings"].buttons["Done"].tap()
@@ -112,7 +110,9 @@ final class RedlineUITests: XCTestCase {
         let account = app.buttons["account-studio"]
         XCTAssertTrue(account.waitForExistence(timeout: 5)); account.tap()
         let start = app.buttons["firesale-start"]
-        XCTAssertTrue(start.waitForExistence(timeout: 5)); start.tap()
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
+        for _ in 0..<6 where !start.isHittable { app.swipeUp() }
+        start.tap()
         app.buttons["firesale-duration-2h"].tap()
         saveScreenshot("firesale-duration")
         app.buttons["firesale-confirm"].tap()
@@ -150,7 +150,7 @@ final class RedlineUITests: XCTestCase {
         // The session banner appears before its first network response. Require
         // a rendered account so a loading screen cannot pass this walkthrough.
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "account-")).firstMatch.waitForExistence(timeout: 20))
-        XCTAssertTrue(app.staticTexts["Capacity at a glance"].exists)
+        XCTAssertTrue(app.navigationBars["Capacity"].exists)
         saveScreenshot("hosted-demo")
         app.tabBars.buttons["Queue"].tap()
         app.buttons["manage-tasks"].tap()
@@ -181,11 +181,66 @@ final class RedlineUITests: XCTestCase {
         app.terminate()
         app.launchArguments = ["--demo", "--demo-attention", "-usageLayout", "rings"]
         app.launch()
-        XCTAssertTrue(app.staticTexts["NEEDS ATTENTION"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Needs attention")).firstMatch.waitForExistence(timeout: 5))
         let stale = app.buttons["account-nightly"]
         XCTAssertTrue(stale.waitForExistence(timeout: 5))
         XCTAssertTrue(stale.label.contains("out of date"))
         saveScreenshot("attention")
+    }
+    @MainActor
+    func testRingsLayoutSummaryTilesAndDetail() {
+        let app = XCUIApplication(); app.launchArguments = ["--demo", "-usageLayout", "rings"]; app.launch()
+        let studio = app.buttons["account-studio"]
+        XCTAssertTrue(studio.waitForExistence(timeout: 5))
+        XCTAssertTrue(studio.label.hasPrefix("Studio, Claude Max 20x. Dispatching. 3 banked resets, one expires in 20h. Weekly 68 percent left"))
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "LOWEST STILL RUNNING")).firstMatch.exists)
+        XCTAssertFalse(app.buttons["filter-all"].exists, "Six accounts do not earn filter chips")
+        saveScreenshot("rings-overview")
+        app.swipeUp()
+        saveScreenshot("rings-overview-scrolled")
+        app.swipeUp()
+        saveScreenshot("rings-overview-end")
+        app.swipeDown(); app.swipeDown()
+        studio.tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Claude · 1 of 2")).firstMatch.waitForExistence(timeout: 3))
+        saveScreenshot("rings-account-detail")
+        app.swipeUp()
+        saveScreenshot("rings-account-meters")
+        app.swipeUp()
+        saveScreenshot("rings-account-actions")
+        app.buttons["account-next"].tap()
+        XCTAssertTrue(app.staticTexts["Nightly builds"].waitForExistence(timeout: 3))
+        app.navigationBars.buttons["Capacity"].tap()
+        let api = app.buttons["account-api"]
+        for _ in 0..<4 where !api.isHittable { app.swipeUp() }
+        api.tap()
+        saveScreenshot("rings-credits-detail")
+    }
+    @MainActor
+    func testRingsFleetFiltersAndThreeColumns() {
+        let app = XCUIApplication(); app.launchArguments = ["--demo", "--demo-fleet", "-usageLayout", "rings"]; app.launch()
+        let credits = app.buttons["filter-credits"]
+        XCTAssertTrue(credits.waitForExistence(timeout: 5))
+        XCTAssertEqual(credits.label, "Credits, 2 accounts")
+        saveScreenshot("rings-fleet")
+        credits.tap()
+        XCTAssertTrue(app.buttons["account-api"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["account-studio"].exists)
+        saveScreenshot("rings-fleet-credits")
+    }
+    @MainActor
+    func testRingsAtAccessibilityTextSize() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--demo", "-usageLayout", "rings", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
+        app.launch()
+        XCTAssertTrue(app.buttons["account-studio"].waitForExistence(timeout: 5))
+        saveScreenshot("rings-large-type")
+        app.swipeUp()
+        saveScreenshot("rings-large-type-scrolled")
+        app.swipeDown()
+        app.buttons["account-studio"].tap()
+        app.swipeUp()
+        saveScreenshot("rings-large-type-detail")
     }
     @MainActor
     func testDemoAccountQueueDispatchAndLogs() throws {

@@ -14,6 +14,14 @@ Implemented in this pass:
 - Ring tiles, account details, usage meters/reserves/floors, credit grants,
   banked-reset details, announced resets, and Grok model/Bot usage cards.
   Every reported meter is visible on Usage; tapping a card opens full details.
+- The ring layout follows Android's (`CapacityRings.kt`); its pure rules live in
+  `RedlineMobileKit/CapacityRingsModels.swift` with the Android tests ported to
+  `CapacityRingsModelsTests.swift`. Grid: one column at accessibility text
+  sizes or for one account, two up to six, three beyond; a lone last tile in
+  two columns goes wide. Filter chips appear only for 7+ accounts across more
+  than one provider. Provider marks are the owners' official files as SVG
+  assets (`Provider*.imageset`, source noted in each file). Launch with
+  `--demo --demo-fleet` for an 11-account demo fleet.
 - Queue by account, dispatch confirmation and started/held/refused results,
   run history and stdout/stderr logs, provider pause/resume, settings and unpair.
 - An explicit offline demo using synthetic fixtures and simulated actions.

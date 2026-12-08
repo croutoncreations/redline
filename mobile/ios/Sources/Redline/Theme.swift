@@ -17,16 +17,27 @@ enum Palette {
     static let usedTotal = Color(red: 125/255, green: 135/255, blue: 144/255)
     static let lostText = Color(red: 255/255, green: 139/255, blue: 134/255)
     static let lostHatch = Color(red: 168/255, green: 50/255, blue: 47/255)
-    static let muted = Color(red: 145/255, green: 152/255, blue: 158/255)
+    static var muted: Color { textMuted }
     static let heroTop = Color(red: 22/255, green: 36/255, blue: 30/255)
     static let heroBottom = Color(red: 20/255, green: 26/255, blue: 23/255)
     static let heroLine = Color(red: 43/255, green: 74/255, blue: 59/255)
+    static let textPrimary = Color(red: 242/255, green: 240/255, blue: 237/255)
+    static let textMuted = Color(red: 145/255, green: 152/255, blue: 158/255)
+    static let accentSoft = Color(red: 59/255, green: 32/255, blue: 33/255)
+    /// A tile whose edge is tinted (low, broken) sits on a slightly warmer panel.
+    static let tileAlert = Color(red: 26/255, green: 23/255, blue: 24/255)
     static func allowance(_ percent: Int?) -> Color {
         guard let percent else { return .secondary }
         return percent < 15 ? red : percent < 35 ? amber : good
     }
     static func pace(_ gap: PaceGap) -> Color {
         switch gap { case .behind: red; case .spare: spare; default: .secondary }
+    }
+    static func tone(_ tone: StatusTone) -> Color {
+        switch tone { case .good: good; case .warn: amber; case .danger: red; case .muted: textMuted }
+    }
+    static func gap(_ gap: PaceGap) -> Color {
+        switch gap { case .behind: red; case .spare: spare; default: textMuted }
     }
 }
 
@@ -50,40 +61,6 @@ struct ErrorNotice: View {
             }
         }
     }
-}
-
-struct RingView: View {
-    let remaining: Int?
-    let elapsed: Int?
-    var inner: Int?
-    var innerElapsed: Int?
-    var stale = false
-    var label = "Wk"
-    var isCredits = false
-    var body: some View {
-        GeometryReader { geometry in
-            let side = min(geometry.size.width, geometry.size.height)
-            ZStack {
-                ring(remaining, elapsed: elapsed, color: Palette.allowance(remaining), width: 9)
-                if let inner {
-                    ring(inner, elapsed: innerElapsed, color: Palette.allowance(inner), width: 6).padding(side * 0.12)
-                }
-                VStack(spacing: 2) {
-                    if isCredits { Text("API").font(.system(.title2, design: .rounded, weight: .bold)) }
-                    else {
-                        Text(remaining.map { "\($0)%" } ?? "—")
-                            .font(.system(.title, design: .rounded, weight: .bold)).minimumScaleFactor(0.6).lineLimit(1)
-                    }
-                    Text(stale ? "last known" : isCredits ? "credits" : label).font(.caption2).foregroundStyle(.secondary)
-                    if let inner { Text("\(inner)% · 5h").font(.caption2).foregroundStyle(Palette.allowance(inner)) }
-                }.padding(side * 0.22)
-            }.opacity(stale ? 0.48 : 1)
-        }.aspectRatio(1, contentMode: .fit).accessibilityHidden(true)
-    }
-    private func ring(_ value: Int?, elapsed: Int?, color: Color, width: CGFloat) -> some View {
-        PaceArc(remaining: value, elapsed: elapsed, stale: stale, color: color, strokeWidth: width)
-    }
-
 }
 
 struct UsageMeter: View {

@@ -11,31 +11,45 @@
       "weekly_label": "Weekly allowance",
       "scheduling": {
         "decision": "RUN",
-        "reason": "Weekly surplus ahead of pace",
+        "reason": "weekly surplus ahead of pace",
         "reserve_percent": 20,
         "weekly_floors": [
           {
             "percent": 50,
             "armed": false,
-            "arms_in_seconds": 86400
+            "arms_in_seconds": 172800
+          },
+          {
+            "percent": 20,
+            "armed": false,
+            "arms_in_seconds": 259200
           }
         ]
       },
       "reset_credits": {
         "available": 3,
         "expiries": [
-          "{SESSION_RESET}"
+          "{SOON_RESET}",
+          "{LATER_RESET}",
+          "{MONTH_RESET}"
         ],
         "kinds": [
           {
             "kind": "full",
             "label": "Full",
-            "available": 1
+            "available": 1,
+            "expiries": [
+              "{SOON_RESET}"
+            ]
           },
           {
             "kind": "fable",
             "label": "Fable",
-            "available": 2
+            "available": 2,
+            "expiries": [
+              "{LATER_RESET}",
+              "{MONTH_RESET}"
+            ]
           }
         ]
       },
@@ -43,14 +57,27 @@
         "remaining_percent": 68,
         "elapsed_percent": 52,
         "resets_at": "{WEEK_RESET}",
-        "resets_in_seconds": 7200
+        "resets_in_seconds": 291600
       },
       "session": {
         "remaining_percent": 54,
         "elapsed_percent": 60,
         "resets_at": "{SESSION_RESET}",
         "resets_in_seconds": 7200
-      }
+      },
+      "pools": [
+        {
+          "key": "fable",
+          "label": "Fable",
+          "scope": "model",
+          "role": "weekly",
+          "remaining_percent": 81,
+          "elapsed_percent": 52,
+          "resets_at": "{WEEK_RESET}",
+          "resets_in_seconds": 291600
+        }
+      ],
+      "source_label": "Claude CLI on the Mac · sampled 40s ago"
     },
     {
       "id": "nightly",
@@ -63,25 +90,30 @@
       "weekly_label": "Weekly allowance",
       "scheduling": {
         "decision": "WAIT",
-        "reason": "Current 5-hour reserve protected",
+        "reason": "current 5-hour reserve protected",
         "reserve_percent": 20,
         "weekly_floors": [
           {
             "percent": 50,
             "armed": false,
-            "arms_in_seconds": 86400
+            "arms_in_seconds": 172800
+          },
+          {
+            "percent": 20,
+            "armed": false,
+            "arms_in_seconds": 259200
           }
         ]
       },
       "weekly": {
         "remaining_percent": 41,
-        "elapsed_percent": 52,
+        "elapsed_percent": 57,
         "resets_at": "{WEEK_RESET}",
-        "resets_in_seconds": 7200
+        "resets_in_seconds": 291600
       },
       "session": {
         "remaining_percent": 22,
-        "elapsed_percent": 60,
+        "elapsed_percent": 45,
         "resets_at": "{SESSION_RESET}",
         "resets_in_seconds": 7200
       }
@@ -97,22 +129,27 @@
       "weekly_label": "Weekly allowance",
       "scheduling": {
         "decision": "RUN",
-        "reason": "Weekly surplus ahead of pace",
+        "reason": "weekly surplus ahead of pace",
         "reserve_percent": 20,
         "weekly_floors": [
           {
             "percent": 50,
             "armed": false,
-            "arms_in_seconds": 86400
+            "arms_in_seconds": 172800
+          },
+          {
+            "percent": 20,
+            "armed": false,
+            "arms_in_seconds": 259200
           }
         ]
       },
       "banked_resets": 1,
       "weekly": {
         "remaining_percent": 77,
-        "elapsed_percent": 52,
+        "elapsed_percent": 40,
         "resets_at": "{WEEK_RESET}",
-        "resets_in_seconds": 7200
+        "resets_in_seconds": 291600
       }
     },
     {
@@ -126,41 +163,51 @@
       "weekly_label": "Weekly allowance",
       "scheduling": {
         "decision": "WAIT",
-        "reason": "Current 5-hour reserve protected",
+        "reason": "current 5-hour reserve protected",
         "reserve_percent": 20,
         "weekly_floors": [
           {
             "percent": 50,
             "armed": false,
-            "arms_in_seconds": 86400
+            "arms_in_seconds": 172800
+          },
+          {
+            "percent": 20,
+            "armed": false,
+            "arms_in_seconds": 259200
           }
         ]
       },
       "weekly": {
         "remaining_percent": 18,
-        "elapsed_percent": 52,
+        "elapsed_percent": 55,
         "resets_at": "{WEEK_RESET}",
-        "resets_in_seconds": 7200
+        "resets_in_seconds": 291600
       }
     },
     {
       "id": "api",
       "provider": "openai-api-credits",
       "label": "Prototype lab",
-      "plan": "API",
+      "plan": "",
       "account_status": "ok",
       "paused": false,
       "stale": false,
       "weekly_label": "Weekly allowance",
       "scheduling": {
         "decision": "RUN",
-        "reason": "Weekly surplus ahead of pace",
+        "reason": "weekly surplus ahead of pace",
         "reserve_percent": 20,
         "weekly_floors": [
           {
             "percent": 50,
             "armed": false,
-            "arms_in_seconds": 86400
+            "arms_in_seconds": 172800
+          },
+          {
+            "percent": 20,
+            "armed": false,
+            "arms_in_seconds": 259200
           }
         ]
       },
@@ -168,7 +215,7 @@
         "headline": "$142.50 left",
         "detail": "Expires in 18 days",
         "promo_label": "$142.50 of $200.00 left",
-        "paid_label": "$7.25 \u00b7 shown only, never scheduled",
+        "paid_label": "$7.25 · shown only, never scheduled",
         "remaining_percent": 71,
         "elapsed_percent": 40,
         "expires_at": "{MONTH_RESET}",
@@ -193,21 +240,26 @@
       "weekly_label": "Monthly allowance",
       "scheduling": {
         "decision": "RUN",
-        "reason": "Weekly surplus ahead of pace",
+        "reason": "weekly surplus ahead of pace",
         "reserve_percent": 20,
         "weekly_floors": [
           {
             "percent": 50,
             "armed": false,
-            "arms_in_seconds": 86400
+            "arms_in_seconds": 172800
+          },
+          {
+            "percent": 20,
+            "armed": false,
+            "arms_in_seconds": 259200
           }
         ]
       },
       "weekly": {
         "remaining_percent": 88,
-        "elapsed_percent": 52,
+        "elapsed_percent": 35,
         "resets_at": "{MONTH_RESET}",
-        "resets_in_seconds": 7200
+        "resets_in_seconds": 1641600
       }
     }
   ],
@@ -221,48 +273,66 @@
     "groups": [
       {
         "key": "monthly",
-        "heading": "Grok models \u00b7 monthly",
+        "heading": "Monthly",
         "meters": [
           {
             "key": "models",
-            "label": "Model allowance",
-            "value_label": "76% left",
+            "label": "Grok Models",
+            "value_label": "88% left",
             "has_limit": true,
-            "remaining_percent": 76,
-            "elapsed_percent": 55,
-            "resets_at": "{MONTH_RESET}"
+            "remaining_percent": 88,
+            "elapsed_percent": 35,
+            "resets_at": "{MONTH_RESET}",
+            "resets_in_seconds": 1641600
           },
           {
             "key": "other",
             "label": "Other Models",
-            "value_label": "25% left",
+            "value_label": "59% left",
             "has_limit": true,
-            "remaining_percent": 25,
-            "elapsed_percent": 55,
-            "resets_at": "{MONTH_RESET}"
+            "remaining_percent": 59,
+            "elapsed_percent": 35,
+            "resets_at": "{MONTH_RESET}",
+            "resets_in_seconds": 1641600
           },
           {
             "key": "total",
             "label": "Total usage",
-            "value_label": "51% left",
+            "value_label": "74% left",
             "has_limit": true,
-            "remaining_percent": 51,
-            "elapsed_percent": 55,
-            "resets_at": "{MONTH_RESET}"
+            "remaining_percent": 74,
+            "elapsed_percent": 35,
+            "resets_at": "{MONTH_RESET}",
+            "resets_in_seconds": 1641600
           }
         ]
       },
       {
         "key": "weekly",
-        "heading": "Grok Bot \u00b7 weekly",
+        "heading": "Weekly",
         "meters": [
           {
             "key": "bot",
             "label": "Grok Bot",
-            "value_label": "8 of 10 left",
+            "value_label": "63 of 100 left",
             "has_limit": true,
-            "remaining_percent": 80,
-            "elapsed_percent": 60
+            "remaining_percent": 63,
+            "elapsed_percent": 40,
+            "resets_at": "{WEEK_RESET}",
+            "resets_in_seconds": 291600
+          }
+        ]
+      },
+      {
+        "key": "on_demand",
+        "heading": "On-demand",
+        "meters": [
+          {
+            "key": "spend",
+            "label": "Spend",
+            "value_label": "$0.00 of $20.00",
+            "has_limit": false,
+            "remaining_percent": 0
           }
         ]
       }
@@ -275,6 +345,8 @@
     ],
     "not_reported": [
       "On-demand spending limit"
-    ]
+    ],
+    "tone": "healthy",
+    "updated_label": "Updated 2 min ago"
   }
 }

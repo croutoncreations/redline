@@ -14,7 +14,8 @@ final class MobileModelsTests: XCTestCase {
         XCTAssertEqual(build.shortWindowName, "Mo")
         XCTAssertNil(view.providers.first { $0.id == "research" }?.session)
         XCTAssertEqual(view.providers.first { $0.id == "api" }?.credits?.headline, "$142.50 left")
-        XCTAssertEqual(view.cursor?.groups?.count, 2)
+        XCTAssertEqual(view.cursor?.groups?.count, 3)
+        XCTAssertEqual(view.cursor.map(cursorTiles)?.map(\.title), ["Grok models", "Grok Bot"], "On-demand spend has no limit and no tile")
     }
 
     func testMissingOptionalFieldsAreNotInvented() throws {
@@ -22,7 +23,7 @@ final class MobileModelsTests: XCTestCase {
         XCTAssertNil(view.providers[0].weekly)
         XCTAssertNil(view.providers[0].session)
         XCTAssertEqual(view.providers[0].weeklyNotReported, true)
-        XCTAssertEqual(view.providers[0].status, "No usage yet")
+        XCTAssertEqual(tileStatus(view.providers[0]).label, "No usage yet")
         XCTAssertFalse(view.providers[0].needsAttention)
     }
 

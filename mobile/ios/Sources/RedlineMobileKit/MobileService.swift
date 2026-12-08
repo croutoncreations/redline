@@ -29,7 +29,7 @@ public actor DemoService: MobileService, AccountService, EfficiencyService {
     public func accounts() async throws -> AccountsView { try await accountService.accounts() }
     public func discoverAccounts(provider: AccountProvider) async throws -> AccountDiscovery { try await accountService.discoverAccounts(provider: provider) }
     public func changeAccount(_ change: AccountChange) async throws -> AccountsView { try await accountService.changeAccount(change) }
-    public enum Scenario: Sendable { case overview, attention, empty }
+    public enum Scenario: Sendable { case overview, attention, empty, fleet }
     private let scenario: Scenario
     private var disabled: Set<String> = []
     private var dispatched: [(id: String, task: String)] = []
@@ -46,6 +46,8 @@ public actor DemoService: MobileService, AccountService, EfficiencyService {
         return raw.replacingOccurrences(of: "{WEEK_RESET}", with: formatter.string(from: Date().addingTimeInterval(3 * 86400)))
             .replacingOccurrences(of: "{SESSION_RESET}", with: formatter.string(from: Date().addingTimeInterval(7200)))
             .replacingOccurrences(of: "{MONTH_RESET}", with: formatter.string(from: Date().addingTimeInterval(19 * 86400)))
+            .replacingOccurrences(of: "{SOON_RESET}", with: formatter.string(from: Date().addingTimeInterval(20 * 3600 - 60)))
+            .replacingOccurrences(of: "{LATER_RESET}", with: formatter.string(from: Date().addingTimeInterval(8 * 86400)))
     }
     public func usage() throws -> UsageView {
         let raw = try Self.fixture("usage")
@@ -55,12 +57,26 @@ public actor DemoService: MobileService, AccountService, EfficiencyService {
             providers = []
             object.removeValue(forKey: "cursor")
         } else if scenario == .attention {
-            providers[0]["account_status"] = "signed_out"
-            providers[0]["error"] = "Sign in again on your Mac."
-            providers[0].removeValue(forKey: "weekly")
-            providers[0].removeValue(forKey: "session")
-            providers[1]["stale"] = true
-            providers[1]["stale_reason"] = "The usage source is waiting for a fresh sample."
+            providers.insert(["id": "travel", "provider": "claude", "label": "Travel laptop", "plan": "Pro", "account_status": "signed_out",
+                              "stale": true, "stale_reason": "Claude CLI signed out. Sign in again on your Mac.",
+                              "weekly": ["remaining_percent": 35, "elapsed_percent": 50]], at: 0)
+            providers[2]["stale"] = true
+        } else if scenario == .fleet {
+            // A larger synthetic fleet for the filter chips and the three-column grid.
+            let extra: [(id: String, label: String, from: Int, weekly: Int, session: Int?)] = [
+                ("docs", "Docs team", 0, 83, 90), ("design", "Design review", 0, 57, 61), ("pipeline", "Data pipeline", 2, 92, nil),
+                ("mobile", "Mobile app", 2, 46, nil), ("claude-api", "Support bot", 4, 0, nil)]
+            let base = providers
+            for item in extra {
+                var copy = base[item.from]
+                copy["id"] = item.id; copy["label"] = item.label; copy.removeValue(forKey: "reset_credits"); copy.removeValue(forKey: "pools")
+                if item.id == "claude-api" { copy["provider"] = "anthropic-api-credits" }
+                else {
+                    var weekly = copy["weekly"] as! [String: Any]; weekly["remaining_percent"] = item.weekly; copy["weekly"] = weekly
+                    if let session = item.session, var window = copy["session"] as? [String: Any] { window["remaining_percent"] = session; copy["session"] = window }
+                }
+                providers.append(copy)
+            }
         }
         for i in providers.indices where disabled.contains(providers[i]["id"] as! String) {
             providers[i]["paused"] = true

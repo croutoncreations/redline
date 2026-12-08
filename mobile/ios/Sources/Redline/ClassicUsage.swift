@@ -60,7 +60,7 @@ private struct ClassicAccountCard: View {
                         if let plan = account.plan { Text(plan).font(.caption).foregroundStyle(.secondary) }
                     }
                     Spacer()
-                    Text(old ? "Last received" : account.status).font(.caption.weight(.medium)).foregroundStyle(old ? Color.secondary : account.needsAttention ? Palette.amber : Palette.good)
+                    Text(old ? "Last received" : tileStatus(account).label).font(.caption.weight(.medium)).foregroundStyle(old ? Color.secondary : account.needsAttention ? Palette.amber : Palette.good)
                 }
                 if let error = account.error ?? account.staleReason, !error.isEmpty { Text(error).font(.caption).foregroundStyle(Palette.amber).lineLimit(2) }
                 FiresaleMarker(view: model.firesaleData, account: account.id, stale: old || model.firesalesError != nil)

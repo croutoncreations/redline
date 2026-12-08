@@ -1,44 +1,8 @@
 import SwiftUI
 import RedlineMobileKit
 
-/// Android's shared scale: solid allowance, a separate hatched gap, then an
+/// The classic layout's bar: solid allowance, a separate hatched gap, then an
 /// outlined pace notch. Do not paint spare capacity as ordinary solid fill.
-struct PaceArc: View {
-    let remaining: Int?
-    let elapsed: Int?
-    let stale: Bool
-    let color: Color
-    let strokeWidth: CGFloat
-    var body: some View {
-        Canvas { context, size in
-            let radius = max(0, min(size.width, size.height) / 2 - strokeWidth / 2 - 5)
-            let center = CGPoint(x: size.width / 2, y: size.height / 2)
-            func arc(_ from: Int, _ to: Int) -> Path {
-                Path { $0.addArc(center: center, radius: radius, startAngle: .degrees(Double(from) * 3.6 - 90), endAngle: .degrees(Double(to) * 3.6 - 90), clockwise: false) }
-            }
-            context.stroke(arc(0, 100), with: .color(Palette.track), style: StrokeStyle(lineWidth: strokeWidth, dash: remaining == nil ? [2, 5] : []))
-            guard let remaining else { return }
-            let segments = PaceSegments(remaining: remaining, elapsed: elapsed, known: !stale)
-            context.stroke(arc(0, segments.solidEnd), with: .color(stale ? .gray.opacity(0.55) : color), style: StrokeStyle(lineWidth: strokeWidth, dash: stale ? [3, 3] : []))
-            if let range = segments.hatched {
-                let tint = Palette.pace(segments.gap)
-                context.stroke(arc(range.lowerBound, range.upperBound), with: .color(tint.opacity(0.22)), lineWidth: strokeWidth)
-                context.stroke(arc(range.lowerBound, range.upperBound), with: .color(tint), style: StrokeStyle(lineWidth: strokeWidth, dash: [2, 3]))
-            }
-            if let pace = segments.pace {
-                let angle = Double(pace) * .pi / 50 - .pi / 2
-                let reach = strokeWidth / 2 + 3
-                let notch = Path { path in
-                    path.move(to: CGPoint(x: center.x + cos(angle) * (radius - reach), y: center.y + sin(angle) * (radius - reach)))
-                    path.addLine(to: CGPoint(x: center.x + cos(angle) * (radius + reach), y: center.y + sin(angle) * (radius + reach)))
-                }
-                context.stroke(notch, with: .color(Palette.background), lineWidth: 6)
-                context.stroke(notch, with: .color(.white), lineWidth: 3)
-            }
-        }.accessibilityHidden(true)
-    }
-}
-
 struct PaceBar: View {
     let segments: PaceSegments
     let stale: Bool
@@ -81,14 +45,5 @@ struct PaceBar: View {
                 context.fill(Path(roundedRect: head, cornerRadius: 1), with: .color(.white))
             }
         }.frame(height: 28).accessibilityHidden(true)
-    }
-}
-
-struct PaceLegend: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Label("White tick: even pace", systemImage: "line.diagonal")
-            Text("Cyan hatching: spare · Red hatching: behind")
-        }.font(.caption).foregroundStyle(.secondary)
     }
 }

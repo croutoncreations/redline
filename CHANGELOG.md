@@ -8,8 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
-- A native **iPhone and iPad app** (`mobile/ios`), built on the same Go core as Android: usage rings
-  with pace, account details, firesale, the queue and task controls, run history with timelines and
+- A native **iPhone and iPad app** (`mobile/ios`), built on the same Go core as Android, matching its ring layout:
+  usage rings with pace, account details, the Efficiency tab, firesale, the queue and task controls, run history with timelines and
   logs, account management on the paired Mac, a Classic layout, opt-in notifications with
   firesale actions, an offline demo and a hosted demo. The relay can now deliver native APNs alerts
   (generic text; details are fetched from the Mac). See `docs/ios.md` and the App Store
@@ -20,9 +20,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   to least efficient; monthly quotas (Cursor) have their own section. Allowance left when a reset
   came early counts as lost, with a toggle to leave those windows out. The data comes from
   `GET /v1/metrics/efficiency`.
-- The native iPhone app has the same **Efficiency** tab, between Usage and Queue: ranked accounts,
-  fill-up and history charts, range picker, early-reset toggle and per-account details. An older Mac
-  without the endpoint shows an update prompt; the offline demo shows synthetic history.
 - `redline metrics rollovers [--days 56] [--provider ID]` (`GET /v1/metrics/rollovers`) reports how
   much weekly allowance each account still had when its window rolled over: the last reading before
   each rollover, how long before the reset it was taken, and per-account average, min, max and total
@@ -46,6 +43,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- The iPhone app's Usage tab now matches the Android ring layout: a "Dispatching / Lowest still
+  running" summary strip, tiles with the provider's mark, a banked-reset chip and a dispatch badge,
+  `Wk`/`5h` footers with the pace gap (+N, −N, on), wide tiles for a lone account, provider filter
+  chips for a mixed fleet of seven or more, "Needs attention" only for broken sessions, Grok tiles
+  side by side, and a ring key. Account details page between a provider's accounts and add
+  Refresh.
 - Accounts are listed in the order to look at them, not by account ID:
   - first, accounts whose usage cannot be read (signed out, failing, out of date);
   - then, soonest first, accounts about to lose allowance: their window resets with at least 10%
