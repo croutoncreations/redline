@@ -37,12 +37,12 @@ func Open(path string) (*DB, error) {
 	}
 	database, err := sql.Open("sqlite", path)
 	if err != nil {
-		return nil, fmt.Errorf("open SQLite database: %w", err)
+		return nil, fmt.Errorf("open SQLite database %q: %w", path, err)
 	}
 	database.SetMaxOpenConns(1)
 	if _, err := database.Exec(`PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;`); err != nil {
 		database.Close()
-		return nil, fmt.Errorf("configure SQLite database: %w", err)
+		return nil, fmt.Errorf("configure SQLite database %q (WAL, foreign keys): %w; check that the directory is writable and no other process holds a lock", path, err)
 	}
 	// WAL mode creates -wal and -shm sidecars holding uncommitted page data,
 	// which is just as sensitive as the main file. They are created by SQLite
@@ -56,7 +56,7 @@ func Open(path string) (*DB, error) {
 	store := &DB{db: database}
 	if err := store.migrate(context.Background()); err != nil {
 		database.Close()
-		return nil, err
+		return nil, fmt.Errorf("migrate database %q: %w", path, err)
 	}
 	return store, nil
 }

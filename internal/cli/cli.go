@@ -585,7 +585,7 @@ func runServe(args []string, configPath string, stdout, stderr io.Writer, now fu
 	apicredits.CaptureSessionKeyEnv()
 	cfg, err := config.LoadForService(configPath)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline serve: %v\n", err)
 		return 1
 	}
 	for _, warning := range cfg.Warnings {
@@ -595,7 +595,7 @@ func runServe(args []string, configPath string, stdout, stderr io.Writer, now fu
 	// managed state. A losing second service therefore cannot mutate state.
 	listener, err := net.Listen("tcp", *listen)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline serve: cannot listen on %s: %v; stop the other process using it or pick another address with --listen\n", *listen, err)
 		return 1
 	}
 	defer listener.Close()
@@ -634,29 +634,29 @@ func runServe(args []string, configPath string, stdout, stderr io.Writer, now fu
 	}
 	cfg.APIToken, err = apiauth.EnsureToken(configPath)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline serve: cannot load or create the API token next to %s: %v\n", configPath, err)
 		return 1
 	}
 	database, err := store.Open(cfg.Database)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline serve: cannot open database %s: %v\n", cfg.Database, err)
 		return 1
 	}
 	defer database.Close()
 	// Usage recorded before accounts were tracked belongs to the provider's
 	// only account, when there is exactly one; otherwise it stays unowned.
 	if _, err := database.AdoptLegacyUsage(context.Background(), cfg.LegacyUsageOwners()); err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline serve: startup recovery failed while assigning legacy usage to accounts in %s: %v\n", cfg.Database, err)
 		return 1
 	}
 	if err := database.RecoverInterruptedRuns(context.Background(), now()); err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline serve: startup recovery failed while marking interrupted runs in %s: %v\n", cfg.Database, err)
 		return 1
 	}
 	// Runs interrupted by a crash also left their scratch directories.
 	harness.SweepRunScratch(now())
 	if err := database.RecoverPendingNotificationDeliveries(context.Background(), now()); err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline serve: startup recovery failed while requeueing pending notifications in %s: %v\n", cfg.Database, err)
 		return 1
 	}
 	cfg.ListenAddress = listener.Addr().String()

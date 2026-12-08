@@ -401,6 +401,11 @@ policies:
 	if exit != 1 || !strings.Contains(stderr.String(), "address already in use") {
 		t.Fatalf("exit=%d stdout=%s stderr=%s", exit, stdout.String(), stderr.String())
 	}
+	for _, want := range []string{"cannot listen on " + occupied.Addr().String(), "--listen"} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Fatalf("stderr missing %q: %s", want, stderr.String())
+		}
+	}
 	if _, err := os.Stat(database); !os.IsNotExist(err) {
 		t.Fatalf("database was touched before listener ownership was established: %v", err)
 	}
@@ -1239,5 +1244,51 @@ policies:
 	}
 	if stdout.Len() != 0 {
 		t.Fatalf("no output expected on failure; got: %s", stdout.String())
+	}
+}
+
+func TestServeNamesTheStepAndFileWhenStartupFails(t *testing.T) {
+	root := t.TempDir()
+	missing := filepath.Join(root, "missing.yaml")
+	var stdout, stderr bytes.Buffer
+	if exit := cli.Run([]string{"--config", missing, "serve", "--listen", "127.0.0.1:0"}, &stdout, &stderr, time.Now); exit != 1 {
+		t.Fatalf("missing config exit=%d", exit)
+	}
+	for _, want := range []string{"redline serve:", missing} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Fatalf("missing-config stderr lacks %q: %s", want, stderr.String())
+		}
+	}
+
+	// A database path that is a directory cannot be opened as a file.
+	database := filepath.Join(root, "redline.db")
+	if err := os.Mkdir(database, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(root, "redline.yaml")
+	config := fmt.Sprintf(`database: %s
+active_policy: standard
+providers:
+  codex-main:
+    provider: codex
+    usage_source: native
+    window_weekly_cost: 0.10
+policies:
+  standard:
+    trigger_margin: 0.02
+    rolling_reserve: 0.25
+    pace_gap_trigger: 0.05
+`, database)
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stderr.Reset()
+	if exit := cli.Run([]string{"--config", configPath, "serve", "--listen", "127.0.0.1:0"}, &stdout, &stderr, time.Now); exit != 1 {
+		t.Fatalf("bad database exit=%d stderr=%s", exit, stderr.String())
+	}
+	for _, want := range []string{"redline serve: cannot open database " + database, "create database file"} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Fatalf("bad-database stderr lacks %q: %s", want, stderr.String())
+		}
 	}
 }
