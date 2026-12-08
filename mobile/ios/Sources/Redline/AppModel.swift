@@ -1,0 +1,431 @@
+import Foundation
+import Observation
+import UserNotifications
+import RedlineMobileKit
+
+@MainActor @Observable
+final class AppModel {
+    enum Tab: String, CaseIterable { case usage = "Usage", queue = "Queue", runs = "Runs" }
+    private(set) var service: (any MobileService)?
+    private(set) var accountsModel: AccountsModel?
+    private(set) var pairing: PairingConfiguration?
+    private(set) var isDemo = false
+    private(set) var generation = UUID()
+    var tab = Tab.usage
+    var usageData: UsageView?
+    var queueData: QueueView?
+    var runData: RunList?
+    var taskData: TaskList?
+    var tasksLoading = false
+    var tasksError: String?
+    var firesaleData: FiresalesView?
+    var firesalesLoading = false
+    var firesalesError: String?
+    var readError: String?
+    var markingRead = false
+    private var tasksRequest = UUID()
+    private var firesalesRequest = UUID()
+    private var readingRuns: Set<String> = []
+    private var failedReadRun: String?
+    var selectedAccount = ""
+    var usageLoading = false
+    var queueLoading = false
+    var runsLoading = false
+    var pairingBusy = false
+    var actionBusy = false
+    var pairingError: String?
+    var usageError: String?
+    var queueError: String?
+    var runsError: String?
+    var actionMessage: String?
+    var streamState = "connecting"
+    var lastReceived: Date?
+    private(set) var fresh = false
+    private var usageRequest = UUID()
+    private var queueRequest = UUID()
+    private var runsRequest = UUID()
+    private var usageVersion = 0
+    private var foregroundToken = UUID()
+    private var foregroundSuspended = false
+    private let store = KeychainPairingStore()
+    private var hostedSession = false
+    private var hostedLease: HostedDemoLease?
+    private var registeredPushIdentity = ""
+
+    init() {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--demo") {
+            let arguments = ProcessInfo.processInfo.arguments
+            let scenario: DemoService.Scenario = arguments.contains("--demo-empty") ? .empty : arguments.contains("--demo-attention") ? .attention : .overview
+            attach(DemoService(scenario: scenario), pairing: nil); isDemo = true; fresh = true
+            return
+        }
+        if ProcessInfo.processInfo.arguments.contains("--unpaired") { return }
+        #endif
+        do {
+            if let pairing = try store.load() { attach(CoreService(configuration: pairing), pairing: pairing) }
+        } catch { pairingError = error.localizedDescription }
+    }
+    init(service: any MobileService) { attach(service, pairing: nil) }
+    var connected: Bool { service != nil }
+    var snapshotStale: Bool { !fresh || usageError != nil }
+    var connectionLabel: String {
+        if isDemo { return hostedSession ? "Hosted demo · relay" : "Demo · synthetic data" }
+        if usageData != nil && snapshotStale { return "Last received · reconnecting" }
+        if usageError != nil { return "Unavailable" }
+        if streamState == "live" { return "Live · direct" }
+        if usageData?.relayed == true { return "Relay" }
+        return "Connecting"
+    }
+    var demoEndpoint: URL? {
+        guard let value = Bundle.main.object(forInfoDictionaryKey: "RedlineDemoSessionURL") as? String,
+              value.hasPrefix("https://") else { return nil }
+        return URL(string: value)
+    }
+    var isHostedDemo: Bool { hostedSession }
+    var hostedDemoExpiresAt: Date? { hostedLease?.expiresAt }
+    var hostedDemoExpired: Bool { hostedLease.map { $0.expiresAt <= Date() } ?? false }
+    func enterDemo() { attach(DemoService(), pairing: nil); isDemo = true; fresh = true }
+    private func attach(_ service: any MobileService, pairing: PairingConfiguration?) {
+        accountsModel?.invalidate()
+        self.service = service; self.pairing = pairing; foregroundSuspended = false
+        generation = UUID(); pairingError = nil
+        accountsModel = !hostedSession ? (service as? any AccountService).map { AccountsModel(service: $0) } : nil
+    }
+    func pair(_ raw: String, hosted: Bool = false) async {
+        guard !pairingBusy else { return }
+        let identity = generation
+        pairingBusy = true; pairingError = nil
+        defer { pairingBusy = false }
+        do {
+            // A detached task is necessary: making this async alone would still
+            // execute a blocking Go call on the main actor in Swift 6.
+            let configuration = try await Task.detached { try CoreService.pair(raw, requireRelayOnly: hosted) }.value
+            try Task.checkCancellation()
+            guard identity == generation else { return }
+            if !hosted { try store.save(configuration) }
+            hostedSession = hosted
+            attach(CoreService(configuration: configuration), pairing: configuration)
+            isDemo = hosted
+        } catch is CancellationError { }
+        catch { pairingError = error.localizedDescription }
+    }
+    func startHostedDemo() async {
+        guard let endpoint = demoEndpoint, !pairingBusy else { return }
+        let identity = generation
+        pairingBusy = true; pairingError = nil
+        do {
+            let lease = try await HostedDemoBootstrap().createSession(endpoint: endpoint)
+            guard !Task.isCancelled, identity == generation, !connected else {
+                pairingBusy = false
+                await lease.release()
+                return
+            }
+            pairingBusy = false
+            await pair(lease.pairingURL, hosted: true)
+            if connected && isHostedDemo { hostedLease = lease }
+            else { await lease.release() }
+        } catch {
+            pairingBusy = false
+            if identity == generation { pairingError = error.localizedDescription }
+        }
+    }
+    func unpair() {
+        do { if pairing != nil && !isDemo && !hostedSession { try store.clear() } }
+        catch { actionMessage = error.localizedDescription; return }
+        if !isDemo {
+            UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+            UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
+        }
+        let previous = service
+        accountsModel?.invalidate(); accountsModel = nil
+        let lease = hostedLease
+        hostedLease = nil
+        generation = UUID(); service = nil; pairing = nil; isDemo = false; hostedSession = false
+        usageData = nil; queueData = nil; runData = nil; lastReceived = nil; selectedAccount = ""
+        taskData = nil; firesaleData = nil; tasksError = nil; firesalesError = nil; readError = nil
+        tasksLoading = false; firesalesLoading = false; markingRead = false; readingRuns = []
+        failedReadRun = nil
+        usageError = nil; queueError = nil; runsError = nil; actionMessage = nil
+        usageLoading = false; queueLoading = false; runsLoading = false; actionBusy = false
+        fresh = false; streamState = "connecting"; tab = .usage
+        registeredPushIdentity = ""
+        Task {
+            if let core = previous as? CoreService { try? await core.unregisterPush() }
+            await previous?.close(); await lease?.release()
+        }
+    }
+    func synchronizePush() async {
+        guard !isDemo, let core = service as? CoreService, let pairing else { return }
+        let identity = generation
+        guard PushState.shared.enabled else {
+            try? await core.unregisterPush()
+            registeredPushIdentity = ""
+            return
+        }
+        guard let token = PushState.shared.token else { return }
+        let key = pairing.token + ":" + token
+        guard registeredPushIdentity != key else { return }
+        let sandbox = (Bundle.main.object(forInfoDictionaryKey: "RedlinePushEnvironment") as? String) != "production"
+        do {
+            try await core.registerPush(token: token, sandbox: sandbox)
+            guard identity == generation, PushState.shared.enabled else { return }
+            registeredPushIdentity = key
+            PushState.shared.status = "Alerts are registered with your Mac"
+        } catch {
+            guard identity == generation else { return }
+            PushState.shared.status = "Alert registration failed. Open your Mac and try again."
+        }
+    }
+    func suspendForeground() {
+        foregroundSuspended = true
+        foregroundToken = UUID()
+        usageRequest = UUID(); queueRequest = UUID(); runsRequest = UUID()
+        fresh = false; streamState = "stopped"
+    }
+    func runForeground(pollInterval: Duration = .seconds(20)) async {
+        // SwiftUI can cancel an old task before it gets actor time. It must not
+        // supersede the new foreground session's token or in-flight read.
+        guard !Task.isCancelled, let service else { return }
+        foregroundSuspended = false
+        let identity = generation
+        let visibleTab = tab
+        let token = UUID()
+        foregroundToken = token
+        streamState = visibleTab == .usage ? "connecting" : "stopped"
+        await refreshUsage()
+        guard !Task.isCancelled, identity == generation, token == foregroundToken else { return }
+        if visibleTab == .usage { await refreshFiresales() }
+        guard !Task.isCancelled, identity == generation, token == foregroundToken else { return }
+        await withTaskGroup(of: Void.self) { group in
+            if visibleTab == .usage {
+                group.addTask { [weak self] in
+                    let events = await service.usageEvents()
+                    for await event in events {
+                        guard !Task.isCancelled else { break }
+                        await self?.apply(event, identity: identity, foreground: token)
+                    }
+                }
+            }
+            group.addTask { [weak self] in
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: pollInterval) } catch { return }
+                    await self?.refreshVisible(identity: identity, foreground: token)
+                }
+            }
+            await group.waitForAll()
+        }
+        if identity == generation && token == foregroundToken { fresh = false }
+    }
+    private func apply(_ event: UsageEvent, identity: UUID, foreground: UUID) {
+        guard !Task.isCancelled, !foregroundSuspended, identity == generation, foreground == foregroundToken else { return }
+        switch event {
+        case .usage(let view):
+            usageVersion += 1; acceptUsage(view); streamState = "live"
+        case .state(let state):
+            streamState = state
+            if ["reconnecting", "failed", "unauthorized"].contains(state) { fresh = false }
+            if state == "unauthorized" { usageError = "Your Mac rejected this pairing. Scan a new code." }
+        }
+    }
+    private func refreshVisible(identity: UUID, foreground: UUID) async {
+        guard !Task.isCancelled, !foregroundSuspended, identity == generation, foreground == foregroundToken else { return }
+        // A connected stream is not proof that a fresh snapshot has arrived.
+        if snapshotStale || streamState != "live" { await refreshUsage() }
+        if tab == .usage { await refreshFiresales() }
+        if tab == .queue { await refreshQueue() }
+        if tab == .runs { await refreshRuns() }
+    }
+    private func acceptUsage(_ view: UsageView) {
+        usageData = view; usageError = nil; fresh = true; lastReceived = Date()
+        if !view.providers.contains(where: { $0.id == selectedAccount }) { selectedAccount = view.providers.first?.id ?? "" }
+    }
+    func refreshUsage() async {
+        guard !Task.isCancelled, !foregroundSuspended, let service else { return }
+        if hostedDemoExpired {
+            fresh = false; usageError = "This demo session has ended. Leave the demo and connect again to start a fresh session."
+            return
+        }
+        let identity = generation, request = UUID(), version = usageVersion
+        usageRequest = request; usageLoading = true
+        defer { if identity == generation && request == usageRequest { usageLoading = false } }
+        do {
+            let view = try await service.usage()
+            guard !Task.isCancelled, !foregroundSuspended, identity == generation, request == usageRequest, version == usageVersion else { return }
+            acceptUsage(view)
+        } catch {
+            guard !Task.isCancelled, !foregroundSuspended, identity == generation, request == usageRequest, version == usageVersion else { return }
+            usageError = error.localizedDescription; fresh = false
+        }
+    }
+    func refreshQueue() async {
+        guard let service, !selectedAccount.isEmpty else { return }
+        let identity = generation, account = selectedAccount, request = UUID()
+        queueRequest = request; queueLoading = true; queueError = nil
+        // Another account's queue must never be actionable under the new picker.
+        if queueData?.providerAccountId != account { queueData = nil }
+        defer { if identity == generation && request == queueRequest { queueLoading = false } }
+        do {
+            let queue = try await service.queue(account: account)
+            guard !Task.isCancelled, identity == generation, request == queueRequest, account == selectedAccount else { return }
+            queueData = queue
+        } catch {
+            guard !Task.isCancelled, identity == generation, request == queueRequest else { return }
+            queueError = error.localizedDescription
+        }
+    }
+    func refreshRuns() async {
+        guard let service else { return }
+        let identity = generation, request = UUID()
+        runsRequest = request; runsLoading = true; runsError = nil
+        defer { if identity == generation && request == runsRequest { runsLoading = false } }
+        do {
+            let runs = try await service.runs()
+            guard !Task.isCancelled, identity == generation, request == runsRequest else { return }
+            runData = runs
+        } catch {
+            guard !Task.isCancelled, identity == generation, request == runsRequest else { return }
+            runsError = error.localizedDescription
+        }
+    }
+    func dispatch(_ task: QueueCandidate) async {
+        _ = await dispatch(task: task.taskId)
+    }
+    @discardableResult
+    func dispatch(task: String, announce: Bool = true) async -> String? {
+        guard let service, !actionBusy else { return nil }
+        if hostedDemoExpired {
+            let message = "This demo session has ended. Start a new session from Settings."
+            if announce { actionMessage = message }
+            return message
+        }
+        let identity = generation
+        actionBusy = true
+        defer { if identity == generation { actionBusy = false } }
+        do {
+            let result = try await service.dispatch(task: task)
+            guard !Task.isCancelled, identity == generation else { return nil }
+            let message = [result.title, result.reason].compactMap { $0 }.joined(separator: "\n")
+            if announce { actionMessage = message }
+            await refreshQueue(); await refreshRuns(); await refreshTasks()
+            return message
+        } catch {
+            guard identity == generation else { return nil }
+            if announce { actionMessage = error.localizedDescription }
+            return error.localizedDescription
+        }
+    }
+    func control(_ account: ProviderUsage) async {
+        guard let service, !actionBusy else { return }
+        if hostedDemoExpired { actionMessage = "This demo session has ended. Start a new session from Settings."; return }
+        let identity = generation
+        actionBusy = true
+        defer { if identity == generation { actionBusy = false } }
+        do {
+            try await service.control(account: account.id, action: account.paused == true ? "resume" : "pause")
+            guard !Task.isCancelled, identity == generation else { return }
+            await refreshUsage()
+            await refreshFiresales()
+        } catch {
+            guard identity == generation else { return }
+            actionMessage = error.localizedDescription
+        }
+    }
+
+    func refreshTasks() async {
+        guard let service else { return }
+        let identity = generation, request = UUID()
+        tasksRequest = request; tasksLoading = true
+        defer { if generation == identity && tasksRequest == request { tasksLoading = false } }
+        do {
+            let tasks = try await service.tasks()
+            guard !Task.isCancelled, generation == identity, tasksRequest == request else { return }
+            taskData = tasks; tasksError = nil
+        } catch {
+            guard !Task.isCancelled, generation == identity, tasksRequest == request else { return }
+            tasksError = error.localizedDescription
+        }
+    }
+    func setTaskEnabled(_ task: TaskSummary) async {
+        guard let service, !actionBusy, !tasksLoading, tasksError == nil, !hostedDemoExpired else { return }
+        let identity = generation
+        tasksRequest = UUID(); actionBusy = true
+        defer { if generation == identity { actionBusy = false } }
+        do {
+            try await service.setTaskEnabled(task: task.id, enabled: !task.enabled)
+            guard !Task.isCancelled, generation == identity else { return }
+            await refreshTasks(); await refreshQueue()
+        } catch {
+            guard generation == identity else { return }
+            tasksError = error.localizedDescription
+        }
+    }
+    func refreshFiresales() async {
+        guard let service, !hostedSession else { return }
+        let identity = generation, request = UUID()
+        firesalesRequest = request; firesalesLoading = true
+        defer { if generation == identity && firesalesRequest == request { firesalesLoading = false } }
+        do {
+            let view = try await service.firesales()
+            guard !Task.isCancelled, generation == identity, firesalesRequest == request else { return }
+            firesaleData = view; firesalesError = nil
+        } catch {
+            guard !Task.isCancelled, generation == identity, firesalesRequest == request else { return }
+            firesalesError = error.localizedDescription
+        }
+    }
+    var firesaleActionsAvailable: Bool {
+        connected && !hostedSession && !hostedDemoExpired && !snapshotStale && !actionBusy && !firesalesLoading && firesalesError == nil
+    }
+    func startFiresale(account: String, duration: FiresaleDuration) async -> Bool {
+        guard let service, firesaleActionsAvailable, firesaleData?.canStart(account: account, duration: duration) == true,
+              usageData?.providers.first(where: { $0.id == account }).map({ !$0.isStale && $0.paused != true }) == true else { return false }
+        let identity = generation
+        firesalesRequest = UUID(); actionBusy = true
+        defer { if generation == identity { actionBusy = false } }
+        do {
+            try await service.startFiresale(account: account, duration: duration)
+            guard !Task.isCancelled, generation == identity else { return false }
+            await refreshFiresales(); await refreshUsage()
+            return true
+        } catch {
+            guard generation == identity else { return false }
+            firesalesError = error.localizedDescription
+            return false
+        }
+    }
+    func stopFiresale(account: String) async {
+        guard let service, firesaleActionsAvailable, firesaleData?.active(account: account) != nil else { return }
+        let identity = generation
+        firesalesRequest = UUID(); actionBusy = true
+        defer { if generation == identity { actionBusy = false } }
+        do {
+            try await service.stopFiresale(account: account)
+            guard !Task.isCancelled, generation == identity else { return }
+            await refreshFiresales(); await refreshUsage()
+        } catch {
+            guard generation == identity else { return }
+            firesalesError = error.localizedDescription
+        }
+    }
+    func markRunsRead(run: String? = nil) async {
+        let key = run ?? ""
+        guard let service, !readingRuns.contains(key), !hostedDemoExpired else { return }
+        let identity = generation
+        readingRuns.insert(key); markingRead = true; readError = nil
+        defer { if generation == identity { readingRuns.remove(key); markingRead = !readingRuns.isEmpty } }
+        do {
+            try await service.markRunsRead(run: run)
+            guard !Task.isCancelled, generation == identity else { return }
+            await refreshRuns()
+        } catch {
+            guard !Task.isCancelled, generation == identity else { return }
+            failedReadRun = run
+            readError = "Could not mark \(run == nil ? "all runs" : "this run") as read. " + error.localizedDescription
+        }
+    }
+    func retryMarkingRead() async {
+        guard readError != nil else { return }
+        await markRunsRead(run: failedReadRun)
+    }
+}

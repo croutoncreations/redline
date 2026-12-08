@@ -1,0 +1,60 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "redline-hq-ios-beta",
+  "account_id": "98a4c025049f138b40b32a83d52a088c",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-02",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    {
+      "pattern": "redline-relay.croutonhq.com",
+      "custom_domain": true
+    }
+  ],
+  "vars": {
+    "PUBLIC_ORIGIN": "https://redline-relay.croutonhq.com",
+    "ALLOW_UNENTITLED": "false",
+    "ENTITLEMENT_PUBLIC_KEY": "6AdNUToaGmituGtey+XjOjb7Y26rcyFG59Omp7A4F9c=",
+    "MAX_CLIENTS_DEFAULT": "1"
+  },
+  "observability": {
+    "enabled": false
+  },
+  "containers": [
+    {
+      "class_name": "DemoBroker",
+      "image": "./Dockerfile",
+      "image_build_context": "../..",
+      "max_instances": 1,
+      "instance_type": "lite",
+      "observability": {
+        "logs": {
+          "enabled": false
+        }
+      }
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "BROKER",
+        "class_name": "DemoBroker"
+      },
+      {
+        "name": "SESSIONS",
+        "class_name": "RelaySession"
+      }
+    ]
+  },
+  "exports": {
+    "DemoBroker": {
+      "type": "durable-object",
+      "storage": "sqlite"
+    },
+    "RelaySession": {
+      "type": "durable-object",
+      "storage": "sqlite"
+    }
+  }
+}

@@ -1,0 +1,22 @@
+# The demo image builds from source only; never send credentials or artifacts.
+.git
+.artifacts
+.devx
+.redline
+.wrangler
+**/node_modules
+**/.wrangler
+**/.build
+**/.build-xcode
+mobile/build
+mobile/android
+macos
+dist
+api-token
+redline.yaml
+**/*.db
+**/*.db-*
+**/*.p8
+**/*.p12
+**/*.mobileprovision
+**/*.seed
