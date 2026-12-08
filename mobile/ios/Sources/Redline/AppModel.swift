@@ -56,7 +56,7 @@ final class AppModel {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--demo") {
             let arguments = ProcessInfo.processInfo.arguments
-            let scenario: DemoService.Scenario = arguments.contains("--demo-empty") ? .empty : arguments.contains("--demo-attention") ? .attention : .overview
+            let scenario: DemoService.Scenario = arguments.contains("--demo-empty") ? .empty : arguments.contains("--demo-attention") ? .attention : arguments.contains("--demo-fleet") ? .fleet : .overview
             attach(DemoService(scenario: scenario), pairing: nil); isDemo = true; fresh = true
             return
         }
@@ -315,14 +315,15 @@ final class AppModel {
             return error.localizedDescription
         }
     }
-    func control(_ account: ProviderUsage) async {
+    /// Pause or resume by default; `action` "refresh" asks the Mac to re-read the account now.
+    func control(_ account: ProviderUsage, action: String? = nil) async {
         guard let service, !actionBusy else { return }
         if hostedDemoExpired { actionMessage = "This demo session has ended. Start a new session from Settings."; return }
         let identity = generation
         actionBusy = true
         defer { if identity == generation { actionBusy = false } }
         do {
-            try await service.control(account: account.id, action: account.paused == true ? "resume" : "pause")
+            try await service.control(account: account.id, action: action ?? (account.paused == true ? "resume" : "pause"))
             guard !Task.isCancelled, identity == generation else { return }
             await refreshUsage()
             await refreshFiresales()

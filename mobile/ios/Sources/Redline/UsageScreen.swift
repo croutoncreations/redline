@@ -4,250 +4,609 @@ import RedlineMobileKit
 struct UsageScreen: View {
     @Bindable var model: AppModel
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var filter = "All"
+    @State private var filter = "all"
     @State private var showingAccounts = false
     @AppStorage("usageLayout") private var layout = UsageLayout.rings.rawValue
     private var accounts: [ProviderUsage] { model.usageData?.providers ?? [] }
-    private var filtered: [ProviderUsage] { accounts.filter { filter == "All" || $0.providerName == filter } }
-    private var filters: [String] {
-        var names = Set(accounts.map(\.providerName))
-        if model.usageData?.cursor != nil { names.insert("Grok") }
-        return ["All"] + names.sorted()
-    }
+    private var showFilters: Bool { showProviderFilters(accounts) }
+    // A saved filter for a provider no longer in the fleet would show nothing.
+    private var activeFilter: String { showFilters && accounts.contains { providerFilterKey($0) == filter } ? filter : "all" }
+    private var shown: [ProviderUsage] { activeFilter == "all" ? accounts : accounts.filter { providerFilterKey($0) == activeFilter } }
+    private var classic: Bool { layout == UsageLayout.classic.rawValue }
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Circle().fill(model.isDemo ? Palette.amber : model.snapshotStale ? Color.gray : Palette.good).frame(width: 7, height: 7)
-                        Text(model.connectionLabel).font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                        Spacer()
-                        if model.usageLoading { ProgressView().controlSize(.small) }
-                    }
-                    Text("Capacity at a glance").font(.title2.weight(.bold))
-                }
-                if model.isDemo {
-                    Label("DEMO · All data and actions are simulated", systemImage: "flask")
-                        .font(.caption.weight(.semibold)).foregroundStyle(Palette.amber).accessibilityIdentifier("demo-banner")
-                }
-                if let error = model.usageError { ErrorNotice(message: error) { Task { await model.refreshUsage() } } }
-                if model.usageData == nil && model.usageError == nil {
-                    ProgressView("Loading capacity…").frame(maxWidth: .infinity).padding(50)
-                } else if accounts.isEmpty && model.usageData?.cursor == nil {
-                    ContentUnavailableView("No accounts yet", systemImage: "chart.pie", description: Text("Add a provider account on your Mac to see its usage here."))
-                } else {
-                    Panel {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text("\(accounts.count)").font(.system(.largeTitle, design: .rounded, weight: .bold))
-                            Text("accounts").foregroundStyle(.secondary)
-                            Spacer()
-                            if model.snapshotStale { Text("Last received").font(.caption).foregroundStyle(Palette.amber) }
-                            else { Text("\(accounts.filter { $0.status == "Dispatching" }.count) dispatching").font(.subheadline).foregroundStyle(Palette.good) }
-                        }
-                    }
-                    if accounts.count > 4 {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(filters, id: \.self) { name in
-                                    Button(name) { filter = name }
-                                        .buttonStyle(.bordered).tint(filter == name ? Palette.red : .gray)
-                                        .accessibilityAddTraits(filter == name ? .isSelected : [])
-                                }
-                            }
-                        }
-                    }
-                    if layout == UsageLayout.classic.rawValue {
-                        ClassicUsage(model: model, accounts: filtered)
-                    } else {
-                    let attention = filtered.filter(\.needsAttention)
-                    if !attention.isEmpty {
-                        Text("NEEDS ATTENTION").font(.caption.weight(.semibold)).tracking(1.5).foregroundStyle(Palette.amber)
-                        accountGrid(attention)
-                    }
-                    let other = filtered.filter { !$0.needsAttention }
-                    if !other.isEmpty {
-                        Text("ACCOUNTS").font(.caption.weight(.semibold)).tracking(1.5).foregroundStyle(.secondary)
-                        accountGrid(other)
-                    }
-                    }
-                    if let cursor = model.usageData?.cursor, filter == "All" || filter == "Grok" {
-                        Text("GROK USAGE").font(.caption.weight(.semibold)).tracking(1.5).foregroundStyle(.secondary)
-                        GrokUsageCards(model: model, usage: cursor, stale: model.snapshotStale, classic: layout == UsageLayout.classic.rawValue)
-                    }
-                    if layout != UsageLayout.classic.rawValue {
-                    Label("Outer: weekly or monthly · Inner: 5-hour\nWhite notch: even pace · Hatching: pace gap", systemImage: "info.circle")
-                        .font(.caption2).foregroundStyle(.secondary).padding(.bottom, 8)
-                    }
-                }
-            }.padding(20).frame(maxWidth: 1000)
+            // Countdowns tick each minute. The classic layout keeps its own clocks: re-rendering its
+            // paging TabView from a timeline kept the app from ever going idle.
+            if classic {
+                stack(now: Date())
+            } else {
+                TimelineView(.periodic(from: .now, by: 60)) { context in stack(now: context.date) }
+            }
         }
         .frame(maxWidth: .infinity).background(Palette.background)
-        .navigationTitle("Redline")
+        .navigationTitle("Capacity").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Accounts") { showingAccounts = true }.accessibilityIdentifier("manage-accounts") } }
         .sheet(isPresented: $showingAccounts) { AccountsScreen(model: model.accountsModel) }
         .refreshable { await model.refreshUsage(); await model.refreshFiresales() }
     }
-    private func accountGrid(_ items: [ProviderUsage]) -> some View {
-        LazyVGrid(columns: typeSize.isAccessibilitySize ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum: 160), spacing: 12)], spacing: 12) {
-            ForEach(items) { account in
-                NavigationLink { AccountDetail(model: model, accountId: account.id) } label: {
-                    AccountTile(account: account, stale: model.snapshotStale, firesales: model.firesaleData, firesalesStale: model.firesalesError != nil)
-                }.buttonStyle(.plain).accessibilityIdentifier("account-\(account.id)")
+    private func stack(now: Date) -> some View {
+        VStack(alignment: .leading, spacing: 10) { content(now: now) }
+            .padding(.horizontal, 12).padding(.vertical, 8).frame(maxWidth: 1000)
+    }
+    @ViewBuilder private func content(now: Date) -> some View {
+        let old = model.snapshotStale
+        let header = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 6))
+        header {
+            HStack(spacing: 6) {
+                Circle().fill(model.isDemo ? Palette.amber : old ? Color.gray : Palette.good).frame(width: 7, height: 7)
+                Text(model.connectionLabel).scaledFont(12, .medium).foregroundStyle(Palette.textMuted)
+                if model.usageLoading { ProgressView().controlSize(.small) }
+            }
+            Spacer(minLength: 0)
+            if model.isDemo {
+                Label("DEMO · simulated", systemImage: "flask").scaledFont(11, .semibold).foregroundStyle(Palette.amber)
+                    .accessibilityLabel("Demo. All data and actions are simulated").accessibilityIdentifier("demo-banner")
+            }
+        }
+        if let error = model.usageError { ErrorNotice(message: error) { Task { await model.refreshUsage() } } }
+        if model.usageData == nil && model.usageError == nil {
+            ProgressView("Loading capacity…").frame(maxWidth: .infinity).padding(50)
+        } else if accounts.isEmpty && model.usageData?.cursor == nil {
+            ContentUnavailableView("No accounts yet", systemImage: "chart.pie", description: Text("Add a provider account on your Mac to see its usage here."))
+        } else {
+            if !accounts.isEmpty { SummaryStrip(summary: capacitySummary(accounts, stale: old, now: now)) }
+            if showFilters { filterChips }
+            if classic {
+                ClassicUsage(model: model, accounts: shown)
+            } else {
+                let columns = tileColumns(count: shown.count, fontScale: typeSize.fontScale)
+                let (attention, rest) = capacitySections(shown)
+                let sectioned = !attention.isEmpty && !rest.isEmpty && shown.count > 2
+                if sectioned { SectionHeader(title: "Needs attention", count: attention.count, trailing: "session broken") }
+                tileRows(sectioned ? attention : attention + rest, columns: columns, now: now)
+                if sectioned {
+                    SectionHeader(title: "Accounts", count: rest.count, trailing: nil)
+                    tileRows(rest, columns: columns, now: now)
+                }
+            }
+            if let cursor = model.usageData?.cursor, activeFilter == "all" || activeFilter == "cursor" {
+                let tiles = cursorTiles(cursor)
+                if classic || tiles.isEmpty {
+                    Eyebrow("Grok usage").padding(.top, 6)
+                    GrokUsageCards(model: model, usage: cursor, stale: old)
+                } else {
+                    CursorTilesRow(model: model, cursor: cursor, tiles: tiles, stale: old, stacked: typeSize.fontScale >= 1.3, now: now)
+                }
+            }
+            if !classic && !accounts.isEmpty { RingLegend() }
+        }
+    }
+    private var filterChips: some View {
+        let keys = accounts.map(providerFilterKey).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                chip("All", key: "all", count: accounts.count)
+                ForEach(keys, id: \.self) { key in chip(providerFilterLabel(key), key: key, count: accounts.filter { providerFilterKey($0) == key }.count) }
+            }
+        }
+    }
+    private func chip(_ label: String, key: String, count: Int) -> some View {
+        let selected = activeFilter == key
+        return Button { filter = key } label: {
+            HStack(spacing: 6) {
+                Text(label).scaledFont(13, selected ? .semibold : .regular).foregroundStyle(Palette.textPrimary)
+                Text("\(count)").scaledFont(12).foregroundStyle(selected ? Palette.red : Palette.textMuted)
+            }
+            .padding(.horizontal, 12).frame(minHeight: 44)
+            .background(selected ? Palette.accentSoft : .clear, in: Capsule())
+            .overlay(Capsule().stroke(selected ? Palette.red : Palette.line, lineWidth: 1))
+        }
+        .buttonStyle(.plain).accessibilityLabel("\(label), \(count) accounts")
+        .accessibilityAddTraits(selected ? .isSelected : []).accessibilityIdentifier("filter-\(key)")
+    }
+    /// A lone account fills the width, and so does a lone last tile in a two-column grid
+    /// rather than leaving a hole beside it. Three across keeps the grid: the hole is small.
+    @ViewBuilder private func tileRows(_ items: [ProviderUsage], columns: Int, now: Date) -> some View {
+        let rows = stride(from: 0, to: items.count, by: columns).map { Array(items[$0..<min($0 + columns, items.count)]) }
+        ForEach(rows, id: \.first!.id) { row in
+            if columns == 1 || (columns == 2 && row.count == 1) {
+                link(row[0]) { WideTile(account: row[0], old: model.snapshotStale, now: now) }
+            } else {
+                HStack(alignment: .top, spacing: 8) {
+                    ForEach(row) { account in
+                        link(account) {
+                            GridTile(account: account, old: model.snapshotStale, compact: columns >= 3, now: now,
+                                     firesales: model.firesaleData, firesalesStale: model.firesalesError != nil)
+                        }
+                    }
+                    ForEach(row.count..<columns, id: \.self) { _ in Color.clear.frame(maxWidth: .infinity) }
+                }.fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+    private func link(_ account: ProviderUsage, @ViewBuilder label: () -> some View) -> some View {
+        NavigationLink { AccountDetail(model: model, accountId: account.id) } label: { label() }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(tileSentence(account, stale: model.snapshotStale))
+            .accessibilityHint("Open account details and controls")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("account-\(account.id)")
+    }
+}
+
+private struct SummaryStrip: View {
+    let summary: CapacitySummary
+    @Environment(\.dynamicTypeSize) private var typeSize
+    var body: some View {
+        let stacked = typeSize.isAccessibilitySize
+        let layout = stacked ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+        layout {
+            VStack(alignment: .leading, spacing: 4) {
+                Eyebrow("Dispatching")
+                HStack(alignment: .lastTextBaseline, spacing: 0) {
+                    Text("\(summary.dispatching)").scaledFont(26, .bold).foregroundStyle(Palette.textPrimary)
+                    Text(" of \(summary.total)").scaledFont(14).foregroundStyle(Palette.textMuted)
+                }
+                Text(summary.heldLine).scaledFont(12).foregroundStyle(Palette.textMuted)
+            }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            Rectangle().fill(Palette.line).frame(width: stacked ? nil : 1, height: stacked ? 1 : nil)
+            VStack(alignment: .leading, spacing: 4) {
+                Eyebrow("Lowest still running")
+                if let lowest = summary.lowest {
+                    HStack(alignment: .lastTextBaseline, spacing: 0) {
+                        Text("\(lowest.remainingPercent)%").scaledFont(26, .bold).foregroundStyle(Palette.allowance(lowest.remainingPercent))
+                        Text(" \(lowest.window) left").scaledFont(13).foregroundStyle(Palette.textMuted)
+                    }
+                    Text(lowest.accountName + (lowest.resetsInSeconds > 0 ? " · resets in \(formatCountdown(lowest.resetsInSeconds))" : ""))
+                        .scaledFont(12).foregroundStyle(Palette.textMuted).lineLimit(2)
+                } else {
+                    Text("—").scaledFont(26, .bold).foregroundStyle(Palette.textMuted)
+                    Text("Nothing dispatching").scaledFont(12).foregroundStyle(Palette.textMuted)
+                }
+            }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .background(Palette.panel, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Palette.line, lineWidth: 1))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct SectionHeader: View {
+    let title: String
+    let count: Int
+    let trailing: String?
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            Text(title).scaledFont(14, .semibold).foregroundStyle(Palette.textPrimary)
+            Text("  \(count)").scaledFont(13).foregroundStyle(Palette.textMuted)
+            Spacer()
+            if let trailing { Text(trailing).scaledFont(12).foregroundStyle(Palette.textMuted) }
+        }
+        .padding(.top, 4).padding(.horizontal, 2)
+        .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A tile in a 2- or 3-column grid.
+private struct GridTile: View {
+    let account: ProviderUsage
+    let old: Bool
+    let compact: Bool
+    let now: Date
+    let firesales: FiresalesView?
+    let firesalesStale: Bool
+    private var outOfDate: Bool { old || account.isOutOfDate }
+    var body: some View {
+        let weekly = ringWindow(account.weekly, outOfDate: outOfDate, now: now), session = ringWindow(account.session, outOfDate: outOfDate, now: now)
+        TileFrame(border: tileBorder(account, old: old), dashed: outOfDate || account.accountStatus == "signed_out") {
+            VStack(alignment: compact ? .center : .leading, spacing: 0) {
+                TileHeader(account: account, old: old, now: now)
+                AccountRing(account: account, weekly: weekly, session: session, old: outOfDate, size: compact ? 84 : 112)
+                    .frame(maxWidth: .infinity).padding(.vertical, 8)
+                Text(account.name).scaledFont(compact ? 13 : 15, .semibold).foregroundStyle(Palette.textPrimary).lineLimit(2)
+                    .multilineTextAlignment(compact ? .center : .leading).frame(maxWidth: .infinity, alignment: compact ? .center : .leading)
+                Text([ringProviderName(account.provider), account.plan ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                    .scaledFont(11).foregroundStyle(Palette.textMuted).lineLimit(1).frame(maxWidth: .infinity, alignment: compact ? .center : .leading)
+                FiresaleMarker(view: firesales, account: account.id, stale: outOfDate || firesalesStale).padding(.top, 4)
+                Spacer(minLength: 8)
+                TileFooter(account: account, weekly: weekly, session: session, old: outOfDate, compact: compact, now: now)
+            }.padding(compact ? 9 : 12)
+        }
+    }
+}
+
+private struct TileFooter: View {
+    let account: ProviderUsage
+    let weekly: RingWindow?
+    let session: RingWindow?
+    let old: Bool
+    let compact: Bool
+    let now: Date
+    var body: some View {
+        let size: CGFloat = compact ? 11 : 12
+        VStack(alignment: .leading, spacing: 1) {
+            if let credits = account.credits {
+                // The ring says the balance; the footer says how long it has. No ↻: a grant expiring is not a window resetting.
+                let window = creditsWindow(credits, outOfDate: old)
+                let seconds = secondsUntil(credits.expiresAt, fallback: credits.expiresInSeconds, now: now)
+                HStack(spacing: 0) {
+                    Text("Exp").scaledFont(size, .semibold).frame(width: 30, alignment: .leading)
+                    Text(seconds > 0 ? formatCountdown(seconds) : credits.detail).scaledFont(size).lineLimit(1)
+                    Spacer(minLength: 4)
+                    if let window, !window.outOfDate { Text(window.gap.short).scaledFont(size, .semibold, design: .monospaced).foregroundStyle(Palette.gap(window.gap)) }
+                }
+                let promo = credits.signedOut == true || credits.noPromo == true ? credits.detail : (credits.promoLabel ?? "").replacingOccurrences(of: " left", with: "")
+                Text(promo).scaledFont(10).lineLimit(1)
+            } else {
+                line(account.shortWindowName, weekly, missing: account.weeklyNotReported == true ? "not reported" : weekly == nil ? "no data" : nil, size: size)
+                line("5h", session, missing: session == nil && account.sessionUnknown == true ? "unreadable"
+                     // A broken or stale account's missing 5-hour window is unknown, not absent.
+                     : session == nil && (old || account.needsAttention) ? "unknown"
+                     : session == nil ? "no limit" : session!.notStarted ? "not started" : nil, size: size)
+            }
+        }.foregroundStyle(Palette.textMuted)
+    }
+    private func line(_ label: String, _ window: RingWindow?, missing: String?, size: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            Text(label).scaledFont(size, .semibold).frame(width: 24, alignment: .leading)
+            Group {
+                if let missing { Text(missing) }
+                else if let window { Text(window.outOfDate ? "last known" : window.resetsInSeconds > 0 ? "↻ \(formatCountdown(window.resetsInSeconds))" : "") }
+            }.scaledFont(size).lineLimit(1).minimumScaleFactor(compact ? 0.75 : 1)
+            Spacer(minLength: 4)
+            if let window, missing == nil, !window.outOfDate {
+                Text(window.gap.short).scaledFont(size, .semibold, design: .monospaced).foregroundStyle(Palette.gap(window.gap))
             }
         }
     }
 }
 
-private struct AccountTile: View {
+/// One account full width: ring on the left, each window spelled out on the right.
+private struct WideTile: View {
     let account: ProviderUsage
-    let stale: Bool
-    let firesales: FiresalesView?
-    let firesalesStale: Bool
-    private var old: Bool { stale || account.isStale }
+    let old: Bool
+    let now: Date
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var outOfDate: Bool { old || account.isOutOfDate }
     var body: some View {
-        Panel {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .top) {
-                    Text(account.providerName).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    Spacer(minLength: 2)
-                    if let count = account.resetCredits?.available ?? account.bankedResets, count > 0 {
-                        Label("\(count)", systemImage: "arrow.counterclockwise").font(.caption2).foregroundStyle(Palette.amber)
+        let weekly = ringWindow(account.weekly, outOfDate: outOfDate, now: now), session = ringWindow(account.session, outOfDate: outOfDate, now: now)
+        TileFrame(border: tileBorder(account, old: old), dashed: outOfDate || account.accountStatus == "signed_out") {
+            VStack(alignment: .leading, spacing: 0) {
+                TileHeader(account: account, old: old, now: now)
+                Text(account.name).scaledFont(18, .semibold).foregroundStyle(Palette.textPrimary).padding(.top, 6)
+                Text([ringProviderName(account.provider), account.plan ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")).scaledFont(12).foregroundStyle(Palette.textMuted)
+                let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 16))
+                layout {
+                    AccountRing(account: account, weekly: weekly, session: session, old: outOfDate, size: 128)
+                    VStack(alignment: .leading, spacing: 10) {
+                        if let credits = account.credits {
+                            Text(credits.headline).scaledFont(15, .semibold).foregroundStyle(Palette.textPrimary)
+                            Text(creditsExpiryLine(credits, now: now)).scaledFont(12).foregroundStyle(Palette.textMuted)
+                        } else {
+                            WideReadout(label: account.windowName, window: weekly, missing: account.weeklyNotReported == true ? "not reported" : nil, outer: true)
+                            WideReadout(label: "5-hour", window: session, missing: session != nil ? nil : account.sessionUnknown == true ? "unreadable"
+                                        : outOfDate || account.needsAttention ? "unknown" : "no limit", outer: false)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }.padding(.top, 12)
+                // A decision with no reason would end in a dangling " ·".
+                if !outOfDate, let scheduling = account.scheduling {
+                    let line = schedulingLine(scheduling).replacingOccurrences(of: " · $", with: "", options: .regularExpression)
+                    if !line.isEmpty {
+                        Rectangle().fill(Palette.line).frame(height: 1).padding(.top, 12)
+                        Text(line).scaledFont(12).foregroundStyle(Palette.textMuted).padding(.top, 10)
                     }
                 }
-                RingView(remaining: account.ringRemaining,
-                         elapsed: account.credits?.elapsedPercent ?? account.weekly?.elapsedPercent,
-                         inner: account.session?.remainingPercent, innerElapsed: account.session?.elapsedPercent, stale: old,
-                         label: account.shortWindowName, isCredits: account.credits != nil)
-                    .frame(maxWidth: .infinity).frame(height: 126)
-                Text(account.name).font(.headline).lineLimit(2).frame(minHeight: 42, alignment: .topLeading)
-                FiresaleMarker(view: firesales, account: account.id, stale: old || firesalesStale)
-                Text(account.plan ?? account.providerName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                Text(old ? "Last received" : account.status).font(.caption.weight(.medium))
-                    .foregroundStyle(old ? Color.secondary : account.needsAttention ? Palette.amber : account.status == "Dispatching" ? Palette.good : .secondary)
-                if let credits = account.credits { Text(credits.headline).font(.subheadline.weight(.semibold)).lineLimit(2) }
-                else if let window = account.weekly {
-                    let gap = PaceGap.calculate(remaining: window.remainingPercent, elapsed: window.elapsedPercent, known: !old && window.notStarted != true)
-                    Text(gap.label).font(.caption).foregroundStyle(Palette.pace(gap))
-                } else { Text(account.weeklyNotReported == true ? "Weekly not reported" : "Allowance unknown").font(.caption).foregroundStyle(.secondary) }
+            }.padding(14)
+        }
+    }
+}
+
+private struct WideReadout: View {
+    let label: String
+    let window: RingWindow?
+    let missing: String?
+    let outer: Bool
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 6) {
+                WindowGlyph(outer: outer)
+                Text(label).scaledFont(14).foregroundStyle(Palette.textPrimary).lineLimit(1)
+                Spacer(minLength: 6)
+                if let missing { Text(missing).scaledFont(13).foregroundStyle(Palette.textMuted) }
+                else if let window {
+                    Text((window.outOfDate ? "was " : "") + "\(window.remainingPercent)% left").scaledFont(15, .semibold)
+                        .foregroundStyle(window.outOfDate ? Palette.textMuted : Palette.allowance(window.remainingPercent))
+                }
+            }
+            if let window, missing == nil {
+                Text(window.outOfDate ? "last known" : window.notStarted ? "starts on first use" : window.resetsInSeconds > 0 ? "↻ \(formatCountdown(window.resetsInSeconds))" : "")
+                    .scaledFont(12).foregroundStyle(Palette.textMuted).padding(.leading, 20)
+                if window.gap != .unknown {
+                    Text(window.gap.words.components(separatedBy: " · ")[0]).scaledFont(12).foregroundStyle(Palette.gap(window.gap)).padding(.leading, 20)
+                }
             }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(account.name), \(account.providerName). \(old ? "Last received, out of date" : account.status). \(readout)")
-        .accessibilityHint("Open account details and controls")
     }
-    private var readout: String {
-        if let credits = account.credits { return credits.headline }
-        return [account.weekly.map { "\(account.longWindowName), \($0.remainingPercent) percent left" },
-                account.session.map { "5-hour, \($0.remainingPercent) percent left" }].compactMap { $0 }.joined(separator: ". ")
+}
+
+// MARK: Grok
+
+private struct CursorTilesRow: View {
+    @Bindable var model: AppModel
+    let cursor: CursorUsage
+    let tiles: [CursorTile]
+    let stale: Bool
+    let stacked: Bool
+    let now: Date
+    var body: some View {
+        if stacked {
+            ForEach(tiles, id: \.key) { tile($0) }
+        } else {
+            HStack(alignment: .top, spacing: 8) {
+                ForEach(tiles, id: \.key) { tile($0) }
+                if tiles.count == 1 { Color.clear.frame(maxWidth: .infinity) }
+            }.fixedSize(horizontal: false, vertical: true)
+        }
+    }
+    private func tile(_ tile: CursorTile) -> some View {
+        let old = stale || cursor.stale == true
+        let meters = tile.group.meters.filter(\.hasLimit)
+        let windows = meters.compactMap { cursorWindow($0, stale: old, now: now) }
+        return NavigationLink { CursorDetail(model: model, initialGroupKey: tile.key) } label: {
+            CursorRingTile(cursor: cursor, tile: tile, meters: meters, windows: windows, old: old)
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Grok, \(tile.title). \(old ? "Last received, out of date" : cursor.state). " + zip(meters, windows).map { windowSentence($0.label, $1) }.joined(separator: ". "))
+        .accessibilityHint("Open Grok usage details").accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("grok-card-\(tile.key)")
+    }
+}
+
+func cursorToneColor(_ cursor: CursorUsage) -> Color {
+    switch cursor.tone { case "healthy": Palette.good; case "near": Palette.amber; default: Palette.textMuted }
+}
+
+/// One Cursor group as a tile: the group's limited meters nested (outer first), each
+/// with its own notch; the centre is the first meter's number.
+private struct CursorRingTile: View {
+    let cursor: CursorUsage
+    let tile: CursorTile
+    let meters: [CursorMeter]
+    let windows: [RingWindow]
+    let old: Bool
+    var body: some View {
+        let low = windows.map(\.remainingPercent).min() ?? 100
+        let border: Color? = !(cursor.errors ?? []).isEmpty || low < 15 ? Palette.red.opacity(0.55) : low < attentionRemaining ? Palette.amber.opacity(0.35) : nil
+        TileFrame(border: border, dashed: old) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    ProviderMark(provider: "grok")
+                    Spacer()
+                    Text(old ? "Last received" : cursor.state).scaledFont(11).foregroundStyle(old ? Palette.textMuted : cursorToneColor(cursor)).lineLimit(1)
+                }
+                GrokRing(heading: tile.group.heading, windows: windows, size: windows.count > 2 ? 120 : 104).frame(maxWidth: .infinity).padding(.vertical, 8)
+                Text(tile.title).scaledFont(15, .semibold).foregroundStyle(Palette.textPrimary).lineLimit(1)
+                Text(["Grok", cursor.plan ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")).scaledFont(11).foregroundStyle(Palette.textMuted)
+                Spacer(minLength: 8)
+                ForEach(Array(zip(meters, windows).enumerated()), id: \.offset) { _, pair in
+                    let (meter, window) = pair
+                    HStack(spacing: 0) {
+                        Text(meters.count > 1 ? meter.label.replacingOccurrences(of: " Models", with: "").replacingOccurrences(of: " usage", with: "")
+                             : window.outOfDate ? "last known" : "↻ \(formatCountdown(window.resetsInSeconds))").lineLimit(1)
+                        Spacer(minLength: 4)
+                        if meters.count > 1 { Text("\(window.remainingPercent)%  ") }
+                        Text(window.outOfDate ? "" : window.gap.short).fontWeight(.semibold).font(.system(.caption, design: .monospaced)).foregroundStyle(Palette.gap(window.gap))
+                    }.scaledFont(12).foregroundStyle(Palette.textMuted)
+                }
+                if meters.count > 1, let first = windows.first, first.resetsInSeconds > 0, !first.outOfDate {
+                    Text("↻ \(formatCountdown(first.resetsInSeconds))").scaledFont(12).foregroundStyle(Palette.textMuted)
+                }
+            }.padding(12)
+        }
+    }
+}
+
+// MARK: Detail
+
+struct PlanChip: View {
+    let plan: String
+    var body: some View {
+        Text(plan).font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.textMuted)
+            .padding(.horizontal, 5).padding(.vertical, 2).background(Palette.line, in: RoundedRectangle(cornerRadius: 4))
+    }
+}
+
+/// "Capacity / Claude · 1 of 2" in the bar, with previous/next among the provider's accounts.
+struct CapacityPager: ToolbarContent {
+    let title: String
+    let index: Int
+    let count: Int
+    let previous: () -> Void
+    let next: () -> Void
+    var idPrefix = "account"
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            VStack(spacing: 0) {
+                Text("Capacity").font(.caption2).foregroundStyle(Palette.textMuted)
+                Text(title + (count > 1 ? " · \(index + 1) of \(count)" : "")).font(.subheadline.weight(.semibold))
+            }.accessibilityElement(children: .combine)
+        }
+        if count > 1 {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button("Previous", systemImage: "chevron.left", action: previous).disabled(index <= 0).accessibilityIdentifier("\(idPrefix)-previous")
+                Button("Next", systemImage: "chevron.right", action: next).disabled(index >= count - 1).accessibilityIdentifier("\(idPrefix)-next")
+            }
+        }
     }
 }
 
 struct AccountDetail: View {
     @Bindable var model: AppModel
-    let accountId: String
+    @State private var accountId: String
+    init(model: AppModel, accountId: String) { self.model = model; _accountId = State(initialValue: accountId) }
     private var account: ProviderUsage? { model.usageData?.providers.first { $0.id == accountId } }
+    private var siblings: [ProviderUsage] { (model.usageData?.providers ?? []).filter { $0.provider == account?.provider } }
     var body: some View {
+        let index = siblings.firstIndex { $0.id == accountId } ?? 0
         ScrollView {
             if let account {
-                let old = model.snapshotStale || account.isStale
-                VStack(alignment: .leading, spacing: 20) {
-                    Text(account.providerName + (account.plan.map { " · \($0)" } ?? "")).font(.subheadline).foregroundStyle(.secondary)
-                    if old { Label("Last received data · refresh to check current capacity", systemImage: "clock.badge.exclamationmark").font(.subheadline).foregroundStyle(Palette.amber) }
-                    if let problem = account.staleReason ?? account.error, !problem.isEmpty { Text(problem).font(.subheadline).foregroundStyle(Palette.amber) }
-                    FiresaleControls(model: model, account: account.id)
-                    Panel {
-                        RingView(remaining: account.ringRemaining,
-                                 elapsed: account.credits?.elapsedPercent ?? account.weekly?.elapsedPercent,
-                                 inner: account.session?.remainingPercent, innerElapsed: account.session?.elapsedPercent, stale: old, label: account.shortWindowName,
-                                 isCredits: account.credits != nil).frame(height: 220).frame(maxWidth: .infinity)
-                    }
-                    if let credits = account.credits {
-                        Panel {
-                            VStack(alignment: .leading, spacing: 12) {
-                                Text(credits.headline).font(.title2.weight(.bold))
-                                Text(credits.detail).foregroundStyle(.secondary)
-                                if let promo = credits.promoLabel { Text(promo).font(.subheadline) }
-                                ForEach(Array((credits.grants ?? []).enumerated()), id: \.offset) { _, grant in
-                                    VStack(alignment: .leading) {
-                                        Text(grant.label).font(.subheadline.weight(.medium))
-                                        Text(grant.amountLabel).font(.subheadline).foregroundStyle(.secondary)
-                                        // Credit grants expire at UTC midnight. Preserve the billing date.
-                                        if let date = grant.expiresAt, !date.hasPrefix("0001") { Text("Expires \(String(date.prefix(10))) UTC").font(.caption).foregroundStyle(.secondary) }
-                                    }
-                                }
-                                if let paid = credits.paidLabel { Text("Other credit: \(paid)").font(.caption).foregroundStyle(.secondary) }
-                                if let rule = credits.ruleLine { Text(rule).font(.caption).foregroundStyle(.secondary) }
-                            }
-                        }
-                    }
-                    Panel {
-                        VStack(alignment: .leading, spacing: 22) {
-                            Text("Usage meters").font(.headline)
-                            if let window = account.weekly { windowMeter(account.longWindowName, window: window, old: old, marks: account.scheduling?.weeklyFloors?.filter { $0.armed == true }.map(\.percent) ?? []) }
-                            else if account.credits == nil { Text(account.weeklyNotReported == true ? "Weekly allowance not reported for this account" : "Allowance not available").foregroundStyle(.secondary) }
-                            if let window = account.session { windowMeter("5-hour", window: window, old: old, marks: account.scheduling?.reservePercent.map { [$0] } ?? []) }
-                            else if account.credits == nil { Text(account.sessionUnknown == true ? "5-hour allowance could not be read" : "No 5-hour window reported").font(.subheadline).foregroundStyle(.secondary) }
-                            ForEach(account.pools ?? []) { pool in
-                                UsageMeter(label: pool.label, percent: pool.remainingPercent, elapsed: pool.elapsedPercent, stale: old)
-                            }
-                        }
-                    }
-                    if let scheduling = account.scheduling {
-                        Panel {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("Scheduling").font(.headline)
-                                Text(old ? "Last decision · refresh to check" : account.status).foregroundStyle(old ? Color.secondary : Palette.good)
-                                if let reason = scheduling.reason { Text(reason).font(.subheadline).foregroundStyle(.secondary) }
-                                if let reserve = scheduling.reservePercent, reserve > 0 { Text("5-hour reserve: \(reserve)%").font(.caption) }
-                                ForEach(Array((scheduling.weeklyFloors ?? []).enumerated()), id: \.offset) { _, floor in
-                                    Text("\(floor.percent)% floor · \(floor.armed == true ? "armed" : "not yet armed")").font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                    }
-                    if let credits = account.resetCredits {
-                        Panel {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Label("\(credits.available) banked resets", systemImage: "arrow.counterclockwise").font(.headline)
-                                ForEach(Array((credits.kinds ?? []).enumerated()), id: \.offset) { _, kind in
-                                    Text("\(kind.label): \(kind.available) available" + ((kind.held ?? 0) > 0 ? ", \(kind.held!) held" : "")).font(.subheadline)
-                                }
-                                ForEach(Array((credits.expiries ?? []).enumerated()), id: \.offset) { _, expiry in
-                                    if let date = DisplayTime.date(expiry) { Text("Expires \(date.formatted(date: .abbreviated, time: .shortened))").font(.caption).foregroundStyle(.secondary) }
-                                }
-                                Text("Expiry is when a banked reset lapses, not when an allowance refills.").font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    if let pending = account.pendingReset, let date = DisplayTime.date(pending.expectedBy), date > Date() {
-                        Panel {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("Announced reset · \(pending.kind.lowercased())").font(.headline)
-                                Text("Expected by \(date.formatted()). This is a public announcement, not confirmation that this account will refill.").font(.subheadline).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    HStack {
-                        Button("View queue") { model.selectedAccount = account.id; model.tab = .queue }.buttonStyle(.bordered)
-                        Button(account.paused == true ? "Resume" : "Pause") { Task { await model.control(account) } }
-                            .buttonStyle(.borderedProminent).disabled(model.actionBusy || old).accessibilityIdentifier("account-control")
-                    }
-                    if let source = account.sourceLabel { Text(source).font(.caption).foregroundStyle(.secondary) }
-                }.padding(20).frame(maxWidth: 700)
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    content(account, now: context.date).padding(.horizontal, 14).padding(.bottom, 20).frame(maxWidth: 700)
+                }
             } else { ContentUnavailableView("Account unavailable", systemImage: "person.crop.circle.badge.questionmark", description: Text("This account is no longer reported by your Mac.")) }
         }
         .frame(maxWidth: .infinity).background(Palette.background)
         .navigationTitle(account?.name ?? "Account").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if let account {
+                CapacityPager(title: ringProviderName(account.provider), index: index, count: siblings.count,
+                              previous: { accountId = siblings[index - 1].id }, next: { accountId = siblings[index + 1].id })
+            }
+        }
         .task { await model.refreshFiresales() }
         .refreshable { await model.refreshUsage(); await model.refreshFiresales() }
     }
-    private func windowMeter(_ name: String, window: AllowanceWindow, old: Bool, marks: [Int]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            UsageMeter(label: name, percent: window.remainingPercent,
-                       elapsed: window.notStarted == true ? nil : window.elapsedPercent, stale: old, marks: marks)
-            if !old {
-                TimelineView(.periodic(from: .now, by: 60)) { context in Text(DisplayTime.remaining(window, now: context.date)).font(.caption).foregroundStyle(.secondary) }
+    @ViewBuilder private func content(_ account: ProviderUsage, now: Date) -> some View {
+        let old = model.snapshotStale || account.isOutOfDate
+        let weekly = ringWindow(account.weekly, outOfDate: old, now: now), session = ringWindow(account.session, outOfDate: old, now: now)
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(account.name).scaledFont(24, .bold).foregroundStyle(Palette.textPrimary)
+                HStack(spacing: 6) {
+                    if let plan = account.plan, !plan.isEmpty { PlanChip(plan: plan) }
+                    StatusBadge(status: tileStatus(account, stale: model.snapshotStale), size: 12)
+                }
+                if let source = account.sourceLabel, !source.isEmpty { Text(source).scaledFont(12).foregroundStyle(Palette.textMuted) }
+                if model.snapshotStale { Text("Last received data · refresh to check current capacity").scaledFont(13).foregroundStyle(Palette.amber) }
+                let problem = providerProblem(account)
+                if !problem.isEmpty { Text(problem).scaledFont(13).foregroundStyle(Palette.red) }
             }
+            DetailCard(border: tileBorder(account, old: model.snapshotStale) ?? Palette.line) {
+                AccountRing(account: account, weekly: weekly, session: session, old: old, size: 196).frame(maxWidth: .infinity)
+                RingLegend().padding(.top, 10)
+            }
+            if let reset = account.pendingReset, let date = DisplayTime.date(reset.expectedBy), date > now {
+                DetailCard(border: Palette.amber.opacity(0.4)) {
+                    Text(pendingResetLine(reset, secondsLeft: Int(date.timeIntervalSince(now)))).scaledFont(13).foregroundStyle(Palette.textPrimary)
+                    Text(pendingResetSourceLine(reset)).scaledFont(12).foregroundStyle(Palette.textMuted)
+                }
+            }
+            if let credits = account.credits { CreditsCard(credits: credits, old: old, now: now) }
+            meters(account, weekly: weekly, session: session, old: old)
+            if let scheduling = account.scheduling, account.credits == nil {
+                DetailCard {
+                    Eyebrow("Scheduling")
+                    if old { Text(outOfDateDispatchLine).scaledFont(13).foregroundStyle(Palette.textMuted).padding(.top, 8) }
+                    else {
+                        let line = schedulingLine(scheduling)
+                        if !line.isEmpty {
+                            HStack(spacing: 8) {
+                                Circle().fill(scheduling.admits ? Palette.good : Palette.amber).frame(width: 7, height: 7)
+                                Text(line).scaledFont(13).foregroundStyle(Palette.textPrimary)
+                            }.padding(.top, 8)
+                        }
+                        if let reserve = scheduling.reservePercent, reserve > 0 { KeyValue(key: "5-hour reserve", value: "\(reserve)%") }
+                        let floors = weeklyFloorsLine(scheduling)
+                        if !floors.isEmpty { KeyValue(key: "Weekly floors", value: floors) }
+                        Text("Red marks under the bars are the reserve and floors (faint until armed).").scaledFont(11).foregroundStyle(Palette.textMuted).padding(.top, 6)
+                    }
+                }
+            }
+            bankedResets(account, old: old)
+            FiresaleControls(model: model, account: account.id)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { actions(account, old: old) }
+                VStack(alignment: .leading, spacing: 8) { actions(account, old: old) }
+            }
+        }
+    }
+    @ViewBuilder private func meters(_ account: ProviderUsage, weekly: RingWindow?, session: RingWindow?, old: Bool) -> some View {
+        // Out of date, the scheduler's lines come from the same old read; not drawn.
+        let scheduling = old ? nil : account.scheduling
+        let pools = account.pools ?? []
+        if weekly != nil || session != nil || !pools.isEmpty || account.weeklyNotReported == true || account.sessionUnknown == true {
+            DetailCard {
+                HStack {
+                    Eyebrow("Usage meters")
+                    Spacer()
+                    Text("same 0–100% scale").scaledFont(11).foregroundStyle(Palette.textMuted)
+                }
+                VStack(alignment: .leading, spacing: 16) {
+                    if account.sessionUnknown == true { MissingMeter(label: "5-hour", note: "not available right now") }
+                    if let session {
+                        DetailMeter(label: "5-hour", window: session, marks: (scheduling?.reservePercent).flatMap { $0 > 0 ? [($0, true)] : nil } ?? [],
+                                    resetsAt: account.session?.resetsAt, glyph: false)
+                    }
+                    if let weekly {
+                        DetailMeter(label: account.windowName, window: weekly, marks: (scheduling?.weeklyFloors ?? []).map { ($0.percent, $0.armed == true) },
+                                    resetsAt: account.weekly?.resetsAt, glyph: true)
+                    }
+                    ForEach(pools) { pool in
+                        DetailMeter(label: "\(pool.label) · \(pool.role == "short" ? "model short" : "model weekly")", window: ringWindow(pool, outOfDate: old),
+                                    marks: (pool.reservePercent ?? 0) > 0 && !old ? [(pool.reservePercent!, true)] : [], resetsAt: pool.resetsAt, glyph: nil)
+                    }
+                    if account.weeklyNotReported == true { MissingMeter(label: "Weekly", note: "not reported for this account") }
+                }.padding(.top, 12)
+            }
+        }
+    }
+    @ViewBuilder private func bankedResets(_ account: ProviderUsage, old: Bool) -> some View {
+        if let count = account.resetCredits?.available ?? account.bankedResets {
+            DetailCard {
+                Eyebrow("Banked quota resets")
+                let kinds = (account.resetCredits?.kinds ?? []).filter { $0.available > 0 || ($0.held ?? 0) > 0 }
+                if !kinds.isEmpty && !old {
+                    ForEach(Array(kinds.enumerated()), id: \.offset) { _, kind in
+                        KeyValue(key: "\(kind.label) · \(kind.available)" + ((kind.held ?? 0) > 0 ? " (+\(kind.held!) held)" : ""),
+                                 value: kindExpiryLine(kind).isEmpty ? "no expiry reported" : kindExpiryLine(kind))
+                        ForEach(kind.notes ?? [], id: \.self) { Text($0).scaledFont(11).foregroundStyle(Palette.textMuted).padding(.top, 2) }
+                    }
+                } else {
+                    let line = (old ? "Last known: " : "") + resetCreditsLine(account)
+                    KeyValue(key: count == 1 ? "1 available" : "\(count) available", value: line.components(separatedBy: " · ").dropFirst().joined(separator: " · "))
+                }
+                Text("A banked reset refills a used-up window when you spend it. Its expiry is not the window’s reset.")
+                    .scaledFont(12).foregroundStyle(Palette.textMuted).padding(.top, 10)
+            }
+        }
+    }
+    @ViewBuilder private func actions(_ account: ProviderUsage, old: Bool) -> some View {
+        Button("View queue") { model.selectedAccount = account.id; model.tab = .queue }.buttonStyle(PillButtonStyle())
+        Button(account.paused == true ? "Resume" : "Pause") { Task { await model.control(account) } }
+            .buttonStyle(PillButtonStyle(emphasised: true)).disabled(model.actionBusy || old).accessibilityIdentifier("account-control")
+        Button("Refresh") { Task { await model.control(account, action: "refresh") } }
+            .scaledFont(14).foregroundStyle(Palette.textMuted).padding(.horizontal, 12).frame(minHeight: 44)
+            .disabled(model.actionBusy || model.isHostedDemo).accessibilityIdentifier("account-refresh")
+    }
+}
+
+/// The promotional balance, its bar over the grant's life, the grants, and what is shown but never scheduled.
+private struct CreditsCard: View {
+    let credits: CreditsView
+    let old: Bool
+    let now: Date
+    var body: some View {
+        DetailCard {
+            Text(credits.headline).font(.system(size: 22, weight: .semibold, design: .monospaced)).foregroundStyle(old ? Palette.textMuted : Palette.textPrimary)
+            if let window = creditsWindow(credits, outOfDate: old) {
+                KeyValue(key: "Promotional credit", value: credits.promoLabel ?? "")
+                DetailBar(window: window, marks: []).padding(.top, 6)
+                Text(creditsExpiryLine(credits, now: now)).scaledFont(12).foregroundStyle(Palette.textMuted).padding(.top, 4)
+            } else { Text(credits.detail).scaledFont(13).foregroundStyle(Palette.textMuted).padding(.top, 6) }
+            let grants = credits.grants ?? []
+            if !grants.isEmpty {
+                Eyebrow("Grants").padding(.top, 14)
+                ForEach(Array(grants.enumerated()), id: \.offset) { _, grant in
+                    KeyValue(key: grant.label, value: grant.amountLabel)
+                    Text(creditGrantExpiry(grant, now: now)).scaledFont(11).foregroundStyle(Palette.textMuted)
+                }
+            }
+            if let paid = credits.paidLabel, !paid.isEmpty { KeyValue(key: "Other credit", value: paid) }
+            if let rule = credits.ruleLine, !rule.isEmpty { Text(rule).scaledFont(11).foregroundStyle(Palette.textMuted).padding(.top, 8) }
         }
     }
 }

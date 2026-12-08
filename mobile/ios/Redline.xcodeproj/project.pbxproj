@@ -17,6 +17,7 @@
 		464BEF646D4081EC082960E0 /* RedlineCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2DF8134A8A0777076A72511B /* RedlineCore.xcframework */; };
 		49153452EA86921A1E2A883D /* RedlineMobileKit in Frameworks */ = {isa = PBXBuildFile; productRef = 5A2FE2B7A3578B7684305AB4 /* RedlineMobileKit */; };
 		4C4CBE39F02B04E3E9C846AF /* CoreService.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0CD96CFEC820964C173F7A0 /* CoreService.swift */; };
+		4DB52DA0B89D385AF92F5405 /* CapacityRings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BFBDFA15975FF96E5BEB382 /* CapacityRings.swift */; };
 		50D965C8F48F5C855BD152E7 /* RelayFallbackBridge.m in Sources */ = {isa = PBXBuildFile; fileRef = 74652CBF92E3732E4B38EB4D /* RelayFallbackBridge.m */; };
 		577E4F78049CE4543DCDE079 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F38F28203A7D734E5EFBAB57 /* AppModel.swift */; };
 		5BB4EFB4354069A733AF45E3 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = D92792F55675587D2C6C398B /* Theme.swift */; };
@@ -101,6 +102,7 @@
 		41AFCF92764C6F452F90844F /* RedlineUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = RedlineUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		4F3E5B19A4FAF5E282F2C99C /* RedlineNotificationService.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = RedlineNotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		53F7B0BE205B11B380D833EC /* RemainingParityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemainingParityTests.swift; sourceTree = "<group>"; };
+		6BFBDFA15975FF96E5BEB382 /* CapacityRings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapacityRings.swift; sourceTree = "<group>"; };
 		74652CBF92E3732E4B38EB4D /* RelayFallbackBridge.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = RelayFallbackBridge.m; sourceTree = "<group>"; };
 		75780B07D996078E22BD4546 /* GrokDetailScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GrokDetailScreen.swift; sourceTree = "<group>"; };
 		77E369CE6531396BD0644322 /* Redline.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Redline.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -202,6 +204,7 @@
 				AE8F5A7B42B66A54EF1CD161 /* AccountsScreen.swift */,
 				F38F28203A7D734E5EFBAB57 /* AppModel.swift */,
 				E97DF152F0FDB5FCE45AF461 /* Assets.xcassets */,
+				6BFBDFA15975FF96E5BEB382 /* CapacityRings.swift */,
 				FC468BB05CBF6704FB0FBCCC /* ClassicUsage.swift */,
 				D0CD96CFEC820964C173F7A0 /* CoreService.swift */,
 				317F91150CE788CE15475FBA /* FiresaleControls.swift */,
@@ -430,6 +433,7 @@
 				059052CC1835B0E788BB9D49 /* AccountsModel.swift in Sources */,
 				E9480D22CBCAA64B4BB2A109 /* AccountsScreen.swift in Sources */,
 				577E4F78049CE4543DCDE079 /* AppModel.swift in Sources */,
+				4DB52DA0B89D385AF92F5405 /* CapacityRings.swift in Sources */,
 				B80E0C0ECFD41E0F8A9ABE1D /* ClassicUsage.swift in Sources */,
 				4C4CBE39F02B04E3E9C846AF /* CoreService.swift in Sources */,
 				F39957CB65BBD9038F634CF6 /* FiresaleControls.swift in Sources */,

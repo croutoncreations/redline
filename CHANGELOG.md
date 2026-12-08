@@ -37,6 +37,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- The iPhone app's Usage tab now matches the Android ring layout: a "Dispatching / Lowest still
+  running" summary strip, tiles with the provider's mark, a banked-reset chip and a dispatch badge,
+  `Wk`/`5h` footers with the pace gap (+N, −N, on), wide tiles for a lone account, provider filter
+  chips for a mixed fleet of seven or more, "Needs attention" only for broken sessions, Grok tiles
+  side by side, and a ring key. Account details page between a provider's accounts and add
+  Refresh.
 - Accounts are listed in the order to look at them, not by account ID:
   - first, accounts whose usage cannot be read (signed out, failing, out of date);
   - then, soonest first, accounts about to lose allowance: their window resets with at least 10%
