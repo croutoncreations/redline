@@ -60,6 +60,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Paging completed runs no longer crashes the service when a run finishes while a page is being read.
+
 - Cursor plan names that begin with a non-ASCII character are no longer corrupted when Redline
   title-cases them for display.
 - The mobile web account carousel keeps a stable height at large text sizes. Its overview cue no
