@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- A native **iPhone and iPad app** (`mobile/ios`), built on the same Go core as Android: usage rings
+  with pace, account details, firesale, the queue and task controls, run history with timelines and
+  logs, account management on the paired Mac, a Classic layout, opt-in notifications with
+  firesale actions, an offline demo and a hosted demo. The relay can now deliver native APNs alerts
+  (generic text; details are fetched from the Mac). See `docs/ios.md` and the App Store
+  submission kit in `docs/app-store/`.
 - An **Efficiency** page on the web dashboard and an **Efficiency** tab in the Android app show how
   much of each account's allowance was used, how much expired unused at reset, and how much Redline
   jobs put to work, for the last window, the last 4 or 12 weeks (months for monthly quotas), or all time. Accounts are ranked from most
