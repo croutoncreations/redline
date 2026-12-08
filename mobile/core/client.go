@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,6 +14,23 @@ import (
 )
 
 const defaultTimeout = 20 * time.Second
+
+// directGiveUp bounds how long the direct route may stay silent (connect plus
+// response headers) when a relay is there to take over. A tailnet peer that
+// drops off does not refuse connections, so without this the phone sat on the
+// direct attempt for the whole request timeout before trying the relay. Only
+// the wait for an answer is bounded: a desktop that has started responding
+// keeps the full timeout to finish.
+const directGiveUp = 5 * time.Second
+
+// relayAwareTransport is used once a relay fallback is installed.
+func relayAwareTransport() http.RoundTripper {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DialContext = (&net.Dialer{Timeout: directGiveUp, KeepAlive: 30 * time.Second}).DialContext
+	transport.TLSHandshakeTimeout = directGiveUp
+	transport.ResponseHeaderTimeout = directGiveUp
+	return transport
+}
 
 // Only time-boxed push calls set this key. Their direct attempt must leave
 // enough of the overall deadline for a relay fallback; other callers keep the
@@ -187,6 +205,15 @@ func markRelayed(ctx context.Context) {
 func (c *Client) SetRelayFallback(fallback RelayFallback) {
 	c.relay = fallback
 	c.relayFull = nil
+	c.boundDirectAttempts()
+}
+
+// boundDirectAttempts makes a silent direct route give way to the relay
+// quickly. A transport a test injected is left alone.
+func (c *Client) boundDirectAttempts() {
+	if c.httpClient.Transport == nil {
+		c.httpClient.Transport = relayAwareTransport()
+	}
 }
 
 // SetRelayFallbackFull installs a fallback that carries the desktop's headers
@@ -198,6 +225,7 @@ func (c *Client) SetRelayFallback(fallback RelayFallback) {
 func (c *Client) SetRelayFallbackFull(fallback RelayFallbackFull) {
 	c.relay = fallback
 	c.relayFull = fallback
+	c.boundDirectAttempts()
 }
 
 // NewClient returns a client for the given Redline base URL and bearer token.

@@ -57,6 +57,11 @@ type CreditsView struct {
 	ExpiresInSeconds int64     `json:"expires_in_seconds,omitempty"`
 	// RemainingPercent is promotional credit left of what was granted, 0-100.
 	RemainingPercent int `json:"remaining_percent"`
+	// ElapsedPercent is how far through the soonest grant's life now is,
+	// 0-100, for a pace mark: what an even spend would have used by now.
+	// From the grant's own start to its expiry, falling back to the
+	// snapshot window's period; 0 when neither is known.
+	ElapsedPercent int `json:"elapsed_percent,omitempty"`
 	// PromoLabel is "$62.40 of $100.00 left".
 	PromoLabel string `json:"promo_label"`
 	// RuleLine says when jobs start: the floor and the pacing.
@@ -104,7 +109,7 @@ func creditsView(provider string, snapshot *decision.UsageSnapshot, stale, signe
 	}
 	view := &CreditsView{Stale: stale, SignedOut: signedOut}
 	if balance != nil {
-		fillCredits(view, balance, snapshot.WeeklyUnavailable, isClaudeCreditsProvider(provider), now)
+		fillCredits(view, balance, snapshot.WeeklyUnavailable, isClaudeCreditsProvider(provider), snapshot.Weekly.Period(), now)
 	}
 	switch {
 	case signedOut:
@@ -168,7 +173,17 @@ func creditsAgo(d time.Duration) string {
 	return fmt.Sprintf("%d %s ago", amount, unit)
 }
 
-func fillCredits(view *CreditsView, balance *decision.CreditsBalance, weeklyUnavailable, claude bool, now time.Time) {
+// creditsElapsedPercent is the share of a grant's life already gone. The
+// grant's own start is preferred; without it (or with a start on or after the
+// expiry), the window's period is counted back from the expiry.
+func creditsElapsedPercent(effective *time.Time, expires time.Time, period time.Duration, now time.Time) int {
+	if effective != nil && !effective.IsZero() && expires.After(*effective) {
+		period = expires.Sub(*effective)
+	}
+	return elapsedPercent(expires, period, now)
+}
+
+func fillCredits(view *CreditsView, balance *decision.CreditsBalance, weeklyUnavailable, claude bool, period time.Duration, now time.Time) {
 	view.NoPromo = weeklyUnavailable || balance.PromoRemaining <= 0
 	if balance.PromoGranted > 0 && !view.NoPromo {
 		view.RemainingPercent = percent(balance.PromoRemaining / balance.PromoGranted)
@@ -181,6 +196,7 @@ func fillCredits(view *CreditsView, balance *decision.CreditsBalance, weeklyUnav
 	default:
 		view.Headline = usd(balance.PromoRemaining) + " left"
 		if balance.ExpiresAt != nil {
+			view.ElapsedPercent = creditsElapsedPercent(balance.EffectiveAt, *balance.ExpiresAt, period, now)
 			view.ExpiresAt = balance.ExpiresAt.UTC()
 			view.ExpiresInSeconds = secondsUntil(*balance.ExpiresAt, now)
 			if balance.ExpiresAt.After(now) {

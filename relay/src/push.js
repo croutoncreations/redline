@@ -1,3 +1,5 @@
+import { iosPayload, sendAPNs } from "./apns.js";
+
 const MAX_BODY_BYTES = 8 * 1024;
 const TOP_LEVEL_FIELDS = new Set(["provider", "platform", "token", "hint"]);
 const KINDS = new Set(["reset", "firesale", "job", "test"]);
@@ -17,7 +19,7 @@ class PushError extends Error {
 export async function handlePush(request, env) {
   if (request.method !== "POST") return new Response("method not allowed", { status: 405 });
   const digests = String(env.PUSH_AUTH_TOKENS || "").split(",").map((s) => s.trim()).filter(Boolean);
-  if (!env.FCM_SERVICE_ACCOUNT_JSON || !env.FCM_PROJECT_ID || !digests.length ||
+  if (!digests.length ||
       digests.some((digest) => !/^[a-f0-9]{64}$/i.test(digest))) {
     return json(501, { code: "push_not_configured" });
   }
@@ -28,13 +30,15 @@ export async function handlePush(request, env) {
     if (!isObject(body) || Object.keys(body).some((field) => !TOP_LEVEL_FIELDS.has(field))) {
       return json(400, { code: "invalid_request" });
     }
-    if (body.provider !== "fcm") return json(400, { code: "unsupported_provider" });
+    if (!["fcm", "apns", "apns_sandbox"].includes(body.provider)) return json(400, { code: "unsupported_provider" });
     if (!["android", "ios"].includes(body.platform) || typeof body.token !== "string" ||
         body.token.length < 1 || body.token.length > 4096 || !isObject(body.hint) ||
         !Number.isSafeInteger(body.hint.delivery_id) || body.hint.delivery_id < 0 ||
         !KINDS.has(body.hint.kind)) {
       return json(400, { code: "invalid_request" });
     }
+    if (body.provider !== "fcm") return sendAPNs(body, env);
+    if (!env.FCM_SERVICE_ACCOUNT_JSON || !env.FCM_PROJECT_ID) return json(501, { code: "push_not_configured" });
 
     const message = {
       token: body.token,
@@ -43,8 +47,8 @@ export async function handlePush(request, env) {
     };
     if (body.platform === "ios") {
       message.apns = {
-        headers: { "apns-priority": "5", "apns-push-type": "background" },
-        payload: { aps: { "content-available": 1 } },
+        headers: { "apns-priority": "10", "apns-push-type": "alert", "apns-collapse-id": `redline-${body.hint.delivery_id}` },
+        payload: iosPayload(body.hint),
       };
     }
 

@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- A native **iPhone and iPad app** (`mobile/ios`), built on the same Go core as Android, matching its ring layout:
+  usage rings with pace, account details, the Efficiency tab, firesale, the queue and task controls, run history with timelines and
+  logs, account management on the paired Mac, a Classic layout, opt-in notifications with
+  firesale actions, an offline demo and a hosted demo. The relay can now deliver native APNs alerts
+  (generic text; details are fetched from the Mac). See `docs/ios.md` and the App Store
+  submission kit in `docs/app-store/`.
 - An **Efficiency** page on the web dashboard and an **Efficiency** tab in the Android app show how
   much of each account's allowance was used, how much expired unused at reset, and how much Redline
   jobs put to work, for the last window, the last 4 or 12 weeks (months for monthly quotas), or all time. Accounts are ranked from most
@@ -37,6 +43,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- The iPhone app's Usage tab now matches the Android ring layout: a "Dispatching / Lowest still
+  running" summary strip, tiles with the provider's mark, a banked-reset chip and a dispatch badge,
+  `Wk`/`5h` footers with the pace gap (+N, −N, on), wide tiles for a lone account, provider filter
+  chips for a mixed fleet of seven or more, "Needs attention" only for broken sessions, Grok tiles
+  side by side, and a ring key. Account details page between a provider's accounts and add
+  Refresh.
 - Accounts are listed in the order to look at them, not by account ID:
   - first, accounts whose usage cannot be read (signed out, failing, out of date);
   - then, soonest first, accounts about to lose allowance: their window resets with at least 10%
@@ -60,6 +72,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- The phone apps fall back to the relay within a few seconds when the tailnet drops, instead of
+  sitting on "reconnecting" for up to a minute: a silent direct route now gives up after 5 seconds
+  when a relay is configured.
 - Cursor plan names that begin with a non-ASCII character are no longer corrupted when Redline
   title-cases them for display.
 - The mobile web account carousel keeps a stable height at large text sizes. Its overview cue no

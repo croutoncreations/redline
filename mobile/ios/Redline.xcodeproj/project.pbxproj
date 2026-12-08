@@ -1,0 +1,887 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		059052CC1835B0E788BB9D49 /* AccountsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1F8626B6407CBF34ED45C67 /* AccountsModel.swift */; };
+		0624C8920878ED1FB1B22059 /* PaceCharts.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9E5AD107E2BCBB2094E7C72 /* PaceCharts.swift */; };
+		15386E018BD97078A5B21B5C /* GrokUsageCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4024E2B00EFE27CBAE8FECB0 /* GrokUsageCards.swift */; };
+		1A397E3C4678951D2D72B0B1 /* RedlineCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2DF8134A8A0777076A72511B /* RedlineCore.xcframework */; };
+		1ED2E9A79A270B9FD1C16576 /* RedlineCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2DF8134A8A0777076A72511B /* RedlineCore.xcframework */; };
+		2165344153521AF4CB7E04C0 /* RelayBridgeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89E72E3306B04513B958541D /* RelayBridgeTests.swift */; };
+		25212345D6EF7863B16F8B3E /* NotificationActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC81A200A4D072EB6802491 /* NotificationActions.swift */; };
+		464BEF646D4081EC082960E0 /* RedlineCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2DF8134A8A0777076A72511B /* RedlineCore.xcframework */; };
+		49153452EA86921A1E2A883D /* RedlineMobileKit in Frameworks */ = {isa = PBXBuildFile; productRef = 5A2FE2B7A3578B7684305AB4 /* RedlineMobileKit */; };
+		4A49EE0DBC8CA098E15F01B7 /* RedlineScreenshotTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB6B3EC7EE6F6C868D737E49 /* RedlineScreenshotTests.swift */; };
+		4C4CBE39F02B04E3E9C846AF /* CoreService.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0CD96CFEC820964C173F7A0 /* CoreService.swift */; };
+		4DB52DA0B89D385AF92F5405 /* CapacityRings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BFBDFA15975FF96E5BEB382 /* CapacityRings.swift */; };
+		50D965C8F48F5C855BD152E7 /* RelayFallbackBridge.m in Sources */ = {isa = PBXBuildFile; fileRef = 74652CBF92E3732E4B38EB4D /* RelayFallbackBridge.m */; };
+		577E4F78049CE4543DCDE079 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F38F28203A7D734E5EFBAB57 /* AppModel.swift */; };
+		5BB4EFB4354069A733AF45E3 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = D92792F55675587D2C6C398B /* Theme.swift */; };
+		6207F3CD060DBB983C3A538A /* GrokDetailScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75780B07D996078E22BD4546 /* GrokDetailScreen.swift */; };
+		6433916F86D49D61DAC24F84 /* TaskManagerScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF5492A029BDF549B3B2B92D /* TaskManagerScreen.swift */; };
+		6EB87B08DE36B8CB7E286E54 /* RemainingParityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53F7B0BE205B11B380D833EC /* RemainingParityTests.swift */; };
+		6FBD1B19942DB38802B1959A /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 78EEB8E8365299A29B432916 /* PrivacyInfo.xcprivacy */; };
+		70E5E6EA1B28B4D606908094 /* RunsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 333C1757A53BFEA2CA3005AA /* RunsScreen.swift */; };
+		71BB2681E6F61978B6783B6E /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 78EEB8E8365299A29B432916 /* PrivacyInfo.xcprivacy */; };
+		7B20CF9939F7E80BE10C3463 /* PushState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97EF85FEC519B758A595D568 /* PushState.swift */; };
+		80BF9617DAD3EED9A1A118D6 /* RedlineUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF8390E9A4DEAF6986EDE074 /* RedlineUITests.swift */; };
+		8764CFDF5271EE6656062219 /* HostedDemoIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C26830EA9F9CF6A6F48E9F48 /* HostedDemoIntegrationTests.swift */; };
+		89C2E4055D936220D23E7204 /* KeychainPairingStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C3C706D9BC0F99C31D3AAC2 /* KeychainPairingStore.swift */; };
+		900AC77E4B466A521762CC1B /* SessionIsolationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99FDABAAA17EE42959181048 /* SessionIsolationTests.swift */; };
+		904B972BC9DEDE220F5865BC /* RedlineNotificationService.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 4F3E5B19A4FAF5E282F2C99C /* RedlineNotificationService.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		99FB57D935E3DE69B9116D06 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E97DF152F0FDB5FCE45AF461 /* Assets.xcassets */; };
+		9F540071D01097461D32C6E8 /* RedlineMobileKit in Frameworks */ = {isa = PBXBuildFile; productRef = 55729296993415938DA617C2 /* RedlineMobileKit */; };
+		A112E0C9AB3BEE8F78BD2D46 /* EfficiencyScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB39FCCAC368DE356A660277 /* EfficiencyScreen.swift */; };
+		A204AE42EEE6877BB6FE4147 /* DesktopIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33BBA90C54B841BDE890DCA0 /* DesktopIntegrationTests.swift */; };
+		AB943BF5BE04FADBE5136E3C /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C53D8E28C3D463FFE79737D1 /* NotificationService.swift */; };
+		AD1EBA44FF42500D25F3480D /* RelayFallbackBridge.m in Sources */ = {isa = PBXBuildFile; fileRef = 74652CBF92E3732E4B38EB4D /* RelayFallbackBridge.m */; };
+		B80E0C0ECFD41E0F8A9ABE1D /* ClassicUsage.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC468BB05CBF6704FB0FBCCC /* ClassicUsage.swift */; };
+		C85D6CF13D2CDD87F2707857 /* KeychainTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACC97C0602AD68974356FBC8 /* KeychainTests.swift */; };
+		D27A27EDB440BAF8D58FBAB6 /* RedlineApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F3756505CB86BD3A3F526BF /* RedlineApp.swift */; };
+		D3ED13B110FCFDB1362F8983 /* KeychainPairingStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C3C706D9BC0F99C31D3AAC2 /* KeychainPairingStore.swift */; };
+		D86F0D306F96C3FF0777C40B /* QueueScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A1F0DDF8A47B1E0E2E498B3 /* QueueScreen.swift */; };
+		DF3C84CDA23B4F59D18B186F /* UsageScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA616175E8AB3949D716BBFF /* UsageScreen.swift */; };
+		DFE13CBF410411F41A5233B3 /* NotificationActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC81A200A4D072EB6802491 /* NotificationActions.swift */; };
+		E9480D22CBCAA64B4BB2A109 /* AccountsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE8F5A7B42B66A54EF1CD161 /* AccountsScreen.swift */; };
+		F2A622474C5F1C0B26555D70 /* PairingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1121AD24AEC6ED5C0E1A8173 /* PairingView.swift */; };
+		F39957CB65BBD9038F634CF6 /* FiresaleControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 317F91150CE788CE15475FBA /* FiresaleControls.swift */; };
+		F3DEF0DC1334CF84DFF52AFE /* CoreService.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0CD96CFEC820964C173F7A0 /* CoreService.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		14EDE11BED25D8718B91CAD0 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = BDBA1FFFB56DFE185BB8A607 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 922DEF9F0B93DCA5494E99A4;
+			remoteInfo = RedlineNotificationService;
+		};
+		27CC0682A189615293697C8E /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = BDBA1FFFB56DFE185BB8A607 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 78E2D3ED9A80CB97FFD0EA18;
+			remoteInfo = Redline;
+		};
+		7BF4656E8820B793515CF060 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = BDBA1FFFB56DFE185BB8A607 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 78E2D3ED9A80CB97FFD0EA18;
+			remoteInfo = Redline;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		7ACEA3B93A044EC3EB2DE301 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				904B972BC9DEDE220F5865BC /* RedlineNotificationService.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		09A464F2CDFBE2ED607C11EB /* ios */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ios; path = .; sourceTree = SOURCE_ROOT; };
+		0F3756505CB86BD3A3F526BF /* RedlineApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RedlineApp.swift; sourceTree = "<group>"; };
+		1121AD24AEC6ED5C0E1A8173 /* PairingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingView.swift; sourceTree = "<group>"; };
+		2DF8134A8A0777076A72511B /* RedlineCore.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = RedlineCore.xcframework; path = ../build/RedlineCore.xcframework; sourceTree = "<group>"; };
+		317F91150CE788CE15475FBA /* FiresaleControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FiresaleControls.swift; sourceTree = "<group>"; };
+		333C1757A53BFEA2CA3005AA /* RunsScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunsScreen.swift; sourceTree = "<group>"; };
+		33BBA90C54B841BDE890DCA0 /* DesktopIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopIntegrationTests.swift; sourceTree = "<group>"; };
+		352EEF67977941E4D35F06DB /* RelayFallbackBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = RelayFallbackBridge.h; sourceTree = "<group>"; };
+		4024E2B00EFE27CBAE8FECB0 /* GrokUsageCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GrokUsageCards.swift; sourceTree = "<group>"; };
+		41AFCF92764C6F452F90844F /* RedlineUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = RedlineUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		4F3E5B19A4FAF5E282F2C99C /* RedlineNotificationService.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = RedlineNotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		53F7B0BE205B11B380D833EC /* RemainingParityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemainingParityTests.swift; sourceTree = "<group>"; };
+		6BFBDFA15975FF96E5BEB382 /* CapacityRings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapacityRings.swift; sourceTree = "<group>"; };
+		74652CBF92E3732E4B38EB4D /* RelayFallbackBridge.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = RelayFallbackBridge.m; sourceTree = "<group>"; };
+		75780B07D996078E22BD4546 /* GrokDetailScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GrokDetailScreen.swift; sourceTree = "<group>"; };
+		77E369CE6531396BD0644322 /* Redline.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Redline.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		78EEB8E8365299A29B432916 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		89E72E3306B04513B958541D /* RelayBridgeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RelayBridgeTests.swift; sourceTree = "<group>"; };
+		97EF85FEC519B758A595D568 /* PushState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushState.swift; sourceTree = "<group>"; };
+		99FDABAAA17EE42959181048 /* SessionIsolationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionIsolationTests.swift; sourceTree = "<group>"; };
+		9A1F0DDF8A47B1E0E2E498B3 /* QueueScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueueScreen.swift; sourceTree = "<group>"; };
+		9C3C706D9BC0F99C31D3AAC2 /* KeychainPairingStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainPairingStore.swift; sourceTree = "<group>"; };
+		A717EADEE70507357E5A8236 /* RedlineNativeTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = RedlineNativeTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		ABC81A200A4D072EB6802491 /* NotificationActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationActions.swift; sourceTree = "<group>"; };
+		ACC97C0602AD68974356FBC8 /* KeychainTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainTests.swift; sourceTree = "<group>"; };
+		AE8F5A7B42B66A54EF1CD161 /* AccountsScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountsScreen.swift; sourceTree = "<group>"; };
+		BA616175E8AB3949D716BBFF /* UsageScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsageScreen.swift; sourceTree = "<group>"; };
+		C26830EA9F9CF6A6F48E9F48 /* HostedDemoIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostedDemoIntegrationTests.swift; sourceTree = "<group>"; };
+		C53D8E28C3D463FFE79737D1 /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
+		D0CD96CFEC820964C173F7A0 /* CoreService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreService.swift; sourceTree = "<group>"; };
+		D1F8626B6407CBF34ED45C67 /* AccountsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountsModel.swift; sourceTree = "<group>"; };
+		D92792F55675587D2C6C398B /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		DB39FCCAC368DE356A660277 /* EfficiencyScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EfficiencyScreen.swift; sourceTree = "<group>"; };
+		DF8390E9A4DEAF6986EDE074 /* RedlineUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RedlineUITests.swift; sourceTree = "<group>"; };
+		E24FF93B5528D0BEFC252326 /* Redline-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Redline-Bridging-Header.h"; sourceTree = "<group>"; };
+		E97DF152F0FDB5FCE45AF461 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		E9E5AD107E2BCBB2094E7C72 /* PaceCharts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaceCharts.swift; sourceTree = "<group>"; };
+		EB6B3EC7EE6F6C868D737E49 /* RedlineScreenshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RedlineScreenshotTests.swift; sourceTree = "<group>"; };
+		F38F28203A7D734E5EFBAB57 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
+		FC468BB05CBF6704FB0FBCCC /* ClassicUsage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClassicUsage.swift; sourceTree = "<group>"; };
+		FF5492A029BDF549B3B2B92D /* TaskManagerScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskManagerScreen.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		0FD6030E9621A01FD5690F71 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				49153452EA86921A1E2A883D /* RedlineMobileKit in Frameworks */,
+				1ED2E9A79A270B9FD1C16576 /* RedlineCore.xcframework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		704C0E66EC06F34346167A6D /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1A397E3C4678951D2D72B0B1 /* RedlineCore.xcframework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		CE61EB594EB771FC21E2526F /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9F540071D01097461D32C6E8 /* RedlineMobileKit in Frameworks */,
+				464BEF646D4081EC082960E0 /* RedlineCore.xcframework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		0537C35C6D7F20829809A771 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				2DF8134A8A0777076A72511B /* RedlineCore.xcframework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		14FE8321CFE03FD33D062E80 /* NotificationService */ = {
+			isa = PBXGroup;
+			children = (
+				C53D8E28C3D463FFE79737D1 /* NotificationService.swift */,
+			);
+			name = NotificationService;
+			path = Sources/NotificationService;
+			sourceTree = "<group>";
+		};
+		4707618540E3D744E35D6824 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				77E369CE6531396BD0644322 /* Redline.app */,
+				A717EADEE70507357E5A8236 /* RedlineNativeTests.xctest */,
+				4F3E5B19A4FAF5E282F2C99C /* RedlineNotificationService.appex */,
+				41AFCF92764C6F452F90844F /* RedlineUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		57F9C262D84417B6F801F741 /* UITests */ = {
+			isa = PBXGroup;
+			children = (
+				EB6B3EC7EE6F6C868D737E49 /* RedlineScreenshotTests.swift */,
+				DF8390E9A4DEAF6986EDE074 /* RedlineUITests.swift */,
+			);
+			path = UITests;
+			sourceTree = "<group>";
+		};
+		B2BCA15ED12DBCA572F8165B /* Redline */ = {
+			isa = PBXGroup;
+			children = (
+				D1F8626B6407CBF34ED45C67 /* AccountsModel.swift */,
+				AE8F5A7B42B66A54EF1CD161 /* AccountsScreen.swift */,
+				F38F28203A7D734E5EFBAB57 /* AppModel.swift */,
+				E97DF152F0FDB5FCE45AF461 /* Assets.xcassets */,
+				6BFBDFA15975FF96E5BEB382 /* CapacityRings.swift */,
+				FC468BB05CBF6704FB0FBCCC /* ClassicUsage.swift */,
+				D0CD96CFEC820964C173F7A0 /* CoreService.swift */,
+				DB39FCCAC368DE356A660277 /* EfficiencyScreen.swift */,
+				317F91150CE788CE15475FBA /* FiresaleControls.swift */,
+				75780B07D996078E22BD4546 /* GrokDetailScreen.swift */,
+				4024E2B00EFE27CBAE8FECB0 /* GrokUsageCards.swift */,
+				9C3C706D9BC0F99C31D3AAC2 /* KeychainPairingStore.swift */,
+				ABC81A200A4D072EB6802491 /* NotificationActions.swift */,
+				E9E5AD107E2BCBB2094E7C72 /* PaceCharts.swift */,
+				1121AD24AEC6ED5C0E1A8173 /* PairingView.swift */,
+				78EEB8E8365299A29B432916 /* PrivacyInfo.xcprivacy */,
+				97EF85FEC519B758A595D568 /* PushState.swift */,
+				9A1F0DDF8A47B1E0E2E498B3 /* QueueScreen.swift */,
+				E24FF93B5528D0BEFC252326 /* Redline-Bridging-Header.h */,
+				0F3756505CB86BD3A3F526BF /* RedlineApp.swift */,
+				352EEF67977941E4D35F06DB /* RelayFallbackBridge.h */,
+				74652CBF92E3732E4B38EB4D /* RelayFallbackBridge.m */,
+				333C1757A53BFEA2CA3005AA /* RunsScreen.swift */,
+				FF5492A029BDF549B3B2B92D /* TaskManagerScreen.swift */,
+				D92792F55675587D2C6C398B /* Theme.swift */,
+				BA616175E8AB3949D716BBFF /* UsageScreen.swift */,
+			);
+			name = Redline;
+			path = Sources/Redline;
+			sourceTree = "<group>";
+		};
+		B92F3A046CCD03CFBEDAEEE4 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				09A464F2CDFBE2ED607C11EB /* ios */,
+			);
+			name = Packages;
+			sourceTree = "<group>";
+		};
+		F1C79CFD64D9F84A344D20BF = {
+			isa = PBXGroup;
+			children = (
+				FCB7F693C39EA4CD138FE8AA /* NativeTests */,
+				14FE8321CFE03FD33D062E80 /* NotificationService */,
+				B92F3A046CCD03CFBEDAEEE4 /* Packages */,
+				B2BCA15ED12DBCA572F8165B /* Redline */,
+				57F9C262D84417B6F801F741 /* UITests */,
+				0537C35C6D7F20829809A771 /* Frameworks */,
+				4707618540E3D744E35D6824 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		FCB7F693C39EA4CD138FE8AA /* NativeTests */ = {
+			isa = PBXGroup;
+			children = (
+				33BBA90C54B841BDE890DCA0 /* DesktopIntegrationTests.swift */,
+				C26830EA9F9CF6A6F48E9F48 /* HostedDemoIntegrationTests.swift */,
+				ACC97C0602AD68974356FBC8 /* KeychainTests.swift */,
+				89E72E3306B04513B958541D /* RelayBridgeTests.swift */,
+				53F7B0BE205B11B380D833EC /* RemainingParityTests.swift */,
+				99FDABAAA17EE42959181048 /* SessionIsolationTests.swift */,
+			);
+			path = NativeTests;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		428CAB24E865D3B732CB62FA /* RedlineUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E6B24A0D699E59BE9B0CA877 /* Build configuration list for PBXNativeTarget "RedlineUITests" */;
+			buildPhases = (
+				22EA9B86C92A82B36D45725F /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				E308D3F5A4801BCBDA6C298D /* PBXTargetDependency */,
+			);
+			name = RedlineUITests;
+			packageProductDependencies = (
+			);
+			productName = RedlineUITests;
+			productReference = 41AFCF92764C6F452F90844F /* RedlineUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		78E2D3ED9A80CB97FFD0EA18 /* Redline */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 39295FF4190F58CCA17A4229 /* Build configuration list for PBXNativeTarget "Redline" */;
+			buildPhases = (
+				480DB2BED000FEADE82C8AFD /* Sources */,
+				AB8EC151CE9BED727E05F6CD /* Resources */,
+				0FD6030E9621A01FD5690F71 /* Frameworks */,
+				7ACEA3B93A044EC3EB2DE301 /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				40553F9C7CE27228987B7F6B /* PBXTargetDependency */,
+			);
+			name = Redline;
+			packageProductDependencies = (
+				5A2FE2B7A3578B7684305AB4 /* RedlineMobileKit */,
+			);
+			productName = Redline;
+			productReference = 77E369CE6531396BD0644322 /* Redline.app */;
+			productType = "com.apple.product-type.application";
+		};
+		922DEF9F0B93DCA5494E99A4 /* RedlineNotificationService */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F0774EB45676A428E1EC9BF6 /* Build configuration list for PBXNativeTarget "RedlineNotificationService" */;
+			buildPhases = (
+				7C63B86E64821C9E20E5F691 /* Sources */,
+				29D9BA9733A962AC32E62CE9 /* Resources */,
+				CE61EB594EB771FC21E2526F /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = RedlineNotificationService;
+			packageProductDependencies = (
+				55729296993415938DA617C2 /* RedlineMobileKit */,
+			);
+			productName = RedlineNotificationService;
+			productReference = 4F3E5B19A4FAF5E282F2C99C /* RedlineNotificationService.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		E7A12EAD8EA8A0B2B93D9AF6 /* RedlineNativeTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EB4782B4B471995B9B9F6031 /* Build configuration list for PBXNativeTarget "RedlineNativeTests" */;
+			buildPhases = (
+				D00846ACAA9A3E984CB11B3C /* Sources */,
+				704C0E66EC06F34346167A6D /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				4F8245CE6ABF4535D79B918B /* PBXTargetDependency */,
+			);
+			name = RedlineNativeTests;
+			packageProductDependencies = (
+			);
+			productName = RedlineNativeTests;
+			productReference = A717EADEE70507357E5A8236 /* RedlineNativeTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		BDBA1FFFB56DFE185BB8A607 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					428CAB24E865D3B732CB62FA = {
+						DevelopmentTeam = VALSDN267N;
+						TestTargetID = 78E2D3ED9A80CB97FFD0EA18;
+					};
+					78E2D3ED9A80CB97FFD0EA18 = {
+						DevelopmentTeam = VALSDN267N;
+						ProvisioningStyle = Automatic;
+					};
+					922DEF9F0B93DCA5494E99A4 = {
+						DevelopmentTeam = VALSDN267N;
+						ProvisioningStyle = Automatic;
+					};
+					E7A12EAD8EA8A0B2B93D9AF6 = {
+						DevelopmentTeam = VALSDN267N;
+					};
+				};
+			};
+			buildConfigurationList = 351C0B475CFFDDA670E8AD46 /* Build configuration list for PBXProject "Redline" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = F1C79CFD64D9F84A344D20BF;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				C79684044C6271CEEA803D06 /* XCLocalSwiftPackageReference "." */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 4707618540E3D744E35D6824 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				78E2D3ED9A80CB97FFD0EA18 /* Redline */,
+				922DEF9F0B93DCA5494E99A4 /* RedlineNotificationService */,
+				E7A12EAD8EA8A0B2B93D9AF6 /* RedlineNativeTests */,
+				428CAB24E865D3B732CB62FA /* RedlineUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		29D9BA9733A962AC32E62CE9 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				71BB2681E6F61978B6783B6E /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AB8EC151CE9BED727E05F6CD /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				99FB57D935E3DE69B9116D06 /* Assets.xcassets in Resources */,
+				6FBD1B19942DB38802B1959A /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		22EA9B86C92A82B36D45725F /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4A49EE0DBC8CA098E15F01B7 /* RedlineScreenshotTests.swift in Sources */,
+				80BF9617DAD3EED9A1A118D6 /* RedlineUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		480DB2BED000FEADE82C8AFD /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				059052CC1835B0E788BB9D49 /* AccountsModel.swift in Sources */,
+				E9480D22CBCAA64B4BB2A109 /* AccountsScreen.swift in Sources */,
+				577E4F78049CE4543DCDE079 /* AppModel.swift in Sources */,
+				4DB52DA0B89D385AF92F5405 /* CapacityRings.swift in Sources */,
+				B80E0C0ECFD41E0F8A9ABE1D /* ClassicUsage.swift in Sources */,
+				4C4CBE39F02B04E3E9C846AF /* CoreService.swift in Sources */,
+				A112E0C9AB3BEE8F78BD2D46 /* EfficiencyScreen.swift in Sources */,
+				F39957CB65BBD9038F634CF6 /* FiresaleControls.swift in Sources */,
+				6207F3CD060DBB983C3A538A /* GrokDetailScreen.swift in Sources */,
+				15386E018BD97078A5B21B5C /* GrokUsageCards.swift in Sources */,
+				89C2E4055D936220D23E7204 /* KeychainPairingStore.swift in Sources */,
+				25212345D6EF7863B16F8B3E /* NotificationActions.swift in Sources */,
+				0624C8920878ED1FB1B22059 /* PaceCharts.swift in Sources */,
+				F2A622474C5F1C0B26555D70 /* PairingView.swift in Sources */,
+				7B20CF9939F7E80BE10C3463 /* PushState.swift in Sources */,
+				D86F0D306F96C3FF0777C40B /* QueueScreen.swift in Sources */,
+				D27A27EDB440BAF8D58FBAB6 /* RedlineApp.swift in Sources */,
+				AD1EBA44FF42500D25F3480D /* RelayFallbackBridge.m in Sources */,
+				70E5E6EA1B28B4D606908094 /* RunsScreen.swift in Sources */,
+				6433916F86D49D61DAC24F84 /* TaskManagerScreen.swift in Sources */,
+				5BB4EFB4354069A733AF45E3 /* Theme.swift in Sources */,
+				DF3C84CDA23B4F59D18B186F /* UsageScreen.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7C63B86E64821C9E20E5F691 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F3DEF0DC1334CF84DFF52AFE /* CoreService.swift in Sources */,
+				D3ED13B110FCFDB1362F8983 /* KeychainPairingStore.swift in Sources */,
+				DFE13CBF410411F41A5233B3 /* NotificationActions.swift in Sources */,
+				AB943BF5BE04FADBE5136E3C /* NotificationService.swift in Sources */,
+				50D965C8F48F5C855BD152E7 /* RelayFallbackBridge.m in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D00846ACAA9A3E984CB11B3C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A204AE42EEE6877BB6FE4147 /* DesktopIntegrationTests.swift in Sources */,
+				8764CFDF5271EE6656062219 /* HostedDemoIntegrationTests.swift in Sources */,
+				C85D6CF13D2CDD87F2707857 /* KeychainTests.swift in Sources */,
+				2165344153521AF4CB7E04C0 /* RelayBridgeTests.swift in Sources */,
+				6EB87B08DE36B8CB7E286E54 /* RemainingParityTests.swift in Sources */,
+				900AC77E4B466A521762CC1B /* SessionIsolationTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		40553F9C7CE27228987B7F6B /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 922DEF9F0B93DCA5494E99A4 /* RedlineNotificationService */;
+			targetProxy = 14EDE11BED25D8718B91CAD0 /* PBXContainerItemProxy */;
+		};
+		4F8245CE6ABF4535D79B918B /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 78E2D3ED9A80CB97FFD0EA18 /* Redline */;
+			targetProxy = 27CC0682A189615293697C8E /* PBXContainerItemProxy */;
+		};
+		E308D3F5A4801BCBDA6C298D /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 78E2D3ED9A80CB97FFD0EA18 /* Redline */;
+			targetProxy = 7BF4656E8820B793515CF060 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		10362DBFA5C0FDA0CA977B8A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Redline.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\"../build\"",
+				);
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.croutoncreations.redline;
+				REDLINE_DEMO_SESSION_URL = "";
+				SDKROOT = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = "Sources/Redline/Redline-Bridging-Header.h";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		11271BB646C327AC0121092C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\"../build\"",
+				);
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.croutoncreations.RedlineNativeTests;
+				SDKROOT = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = "Sources/Redline/Redline-Bridging-Header.h";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Redline.app/Redline";
+			};
+			name = Release;
+		};
+		2593978607C1C8B124BD5682 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = NotificationService.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\"../build\"",
+				);
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "NotificationService-Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.croutoncreations.redline.notifications;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "Sources/Redline/Redline-Bridging-Header.h";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		31EC9B5B923C4A63B2EFCF43 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.croutoncreations.RedlineUITests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Redline;
+			};
+			name = Debug;
+		};
+		52646F0CEBCD9E7BD0DBBFB7 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = NotificationService.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\"../build\"",
+				);
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "NotificationService-Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.croutoncreations.redline.notifications;
+				PROVISIONING_PROFILE_SPECIFIER = "$(REDLINE_IOS_EXTENSION_PROFILE)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "Sources/Redline/Redline-Bridging-Header.h";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		5DEAE7358B0AEE1BEDDD6D49 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Redline.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\"../build\"",
+				);
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.croutoncreations.redline;
+				PROVISIONING_PROFILE_SPECIFIER = "$(REDLINE_IOS_APP_PROFILE)";
+				REDLINE_DEMO_SESSION_URL = "";
+				SDKROOT = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = "Sources/Redline/Redline-Bridging-Header.h";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		BA1E791674258D5AA978FFCD /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = VALSDN267N;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REDLINE_APNS_ENVIRONMENT = production;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		C24D404F6ACC1626C0D07369 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\"../build\"",
+				);
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.croutoncreations.RedlineNativeTests;
+				SDKROOT = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = "Sources/Redline/Redline-Bridging-Header.h";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Redline.app/Redline";
+			};
+			name = Debug;
+		};
+		D26BE9F6CC31CD0C601D4ABA /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = VALSDN267N;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REDLINE_APNS_ENVIRONMENT = development;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		ED77D52487317F589F481442 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.croutoncreations.RedlineUITests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Redline;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		351C0B475CFFDDA670E8AD46 /* Build configuration list for PBXProject "Redline" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D26BE9F6CC31CD0C601D4ABA /* Debug */,
+				BA1E791674258D5AA978FFCD /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		39295FF4190F58CCA17A4229 /* Build configuration list for PBXNativeTarget "Redline" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				10362DBFA5C0FDA0CA977B8A /* Debug */,
+				5DEAE7358B0AEE1BEDDD6D49 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		E6B24A0D699E59BE9B0CA877 /* Build configuration list for PBXNativeTarget "RedlineUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				31EC9B5B923C4A63B2EFCF43 /* Debug */,
+				ED77D52487317F589F481442 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		EB4782B4B471995B9B9F6031 /* Build configuration list for PBXNativeTarget "RedlineNativeTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C24D404F6ACC1626C0D07369 /* Debug */,
+				11271BB646C327AC0121092C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		F0774EB45676A428E1EC9BF6 /* Build configuration list for PBXNativeTarget "RedlineNotificationService" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2593978607C1C8B124BD5682 /* Debug */,
+				52646F0CEBCD9E7BD0DBBFB7 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		C79684044C6271CEEA803D06 /* XCLocalSwiftPackageReference "." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = .;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		55729296993415938DA617C2 /* RedlineMobileKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RedlineMobileKit;
+		};
+		5A2FE2B7A3578B7684305AB4 /* RedlineMobileKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RedlineMobileKit;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = BDBA1FFFB56DFE185BB8A607 /* Project object */;
+}

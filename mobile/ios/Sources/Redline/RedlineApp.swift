@@ -1,0 +1,114 @@
+import SwiftUI
+
+@main
+struct RedlineApp: App {
+    @UIApplicationDelegateAdaptor(PushAppDelegate.self) private var appDelegate
+    @State private var model = AppModel()
+    var body: some Scene {
+        WindowGroup {
+            Group {
+                if model.connected { SessionView(model: model).id(model.generation) }
+                else { PairingView(model: model) }
+            }
+            .tint(Palette.red).preferredColorScheme(.dark)
+        }
+    }
+}
+
+struct SessionView: View {
+    @Bindable var model: AppModel
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var settings = false
+    var body: some View {
+        TabView(selection: $model.tab) {
+            NavigationStack { UsageScreen(model: model).toolbar { settingsButton } }
+                .tabItem { Label("Usage", systemImage: "chart.pie") }.tag(AppModel.Tab.usage)
+            NavigationStack { EfficiencyScreen(model: model).toolbar { settingsButton } }
+                .tabItem { Label("Efficiency", systemImage: "gauge.with.dots.needle.bottom.50percent") }.tag(AppModel.Tab.efficiency)
+            NavigationStack { QueueScreen(model: model).toolbar { settingsButton } }
+                .tabItem { Label("Queue", systemImage: "line.3.horizontal.decrease") }.tag(AppModel.Tab.queue)
+            NavigationStack { RunsScreen(model: model).toolbar { settingsButton } }
+                .tabItem { Label("Runs", systemImage: "terminal") }.tag(AppModel.Tab.runs)
+                .badge(model.runData?.runs.filter { $0.unread == true }.count ?? 0)
+        }
+        .sheet(isPresented: $settings) { SettingsScreen(model: model) }
+        .alert("Redline", isPresented: Binding(get: { model.actionMessage != nil }, set: { if !$0 { model.actionMessage = nil } })) {
+            Button("OK") { model.actionMessage = nil }
+        } message: { Text(model.actionMessage ?? "") }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { model.suspendForeground() }
+        }
+        .task(id: "\(scenePhase == .active)-\(model.tab.rawValue)") {
+            if scenePhase == .active { await model.runForeground() }
+        }
+        .task { if !model.isDemo { await PushState.shared.prepare() } }
+        .task(id: PushState.shared.token) { await model.synchronizePush() }
+        .onChange(of: PushState.shared.opened?.id) { _, id in
+            guard id != nil, let opened = PushState.shared.opened else { return }
+            model.openNotification(kind: opened.kind)
+            PushState.shared.opened = nil
+        }
+    }
+    private var settingsButton: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Button("Settings", systemImage: "gearshape") { settings = true }.labelStyle(.iconOnly).accessibilityIdentifier("settings")
+        }
+    }
+}
+
+struct SettingsScreen: View {
+    @Bindable var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmUnpair = false
+    @State private var showingAccounts = false
+    @AppStorage("usageLayout") private var layout = UsageLayout.rings.rawValue
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Appearance") {
+                    Picker("Usage layout", selection: $layout) {
+                        Text("Rings").tag(UsageLayout.rings.rawValue)
+                        Text("Classic").tag(UsageLayout.classic.rawValue)
+                    }.pickerStyle(.segmented).accessibilityIdentifier("usage-layout")
+                }
+                Section("Accounts") {
+                    Button("Manage accounts") { showingAccounts = true }.accessibilityIdentifier("settings-accounts")
+                }
+                Section("Connection") {
+                    LabeledContent("Desktop", value: model.isHostedDemo ? "Crouton HQ demo" : model.isDemo ? "Built-in demo" : model.pairing?.displayHost ?? "Paired desktop")
+                    LabeledContent("Status", value: model.connectionLabel)
+                    if let received = model.lastReceived { LabeledContent("Last received") { Text(received, style: .time) } }
+                    if let expiry = model.hostedDemoExpiresAt { LabeledContent("Demo ends") { Text(expiry, style: .time) } }
+                }
+                if model.isDemo {
+                    Section { Text("All accounts, jobs and logs are synthetic. Actions stay in this demo and never run an agent.").foregroundStyle(.secondary) }
+                }
+                Section("Notifications") {
+                    if let result = PushState.shared.lastActionResult { Text(result).font(.subheadline).foregroundStyle(.secondary) }
+                    if model.isDemo { Text("Demo sessions do not register this device for push alerts.").foregroundStyle(.secondary) }
+                    else {
+                        Text(PushState.shared.status).font(.subheadline).foregroundStyle(.secondary)
+                        Button(PushState.shared.enabled ? "Refresh alert registration" : "Enable notifications") {
+                            Task { await PushState.shared.enable(); await model.synchronizePush() }
+                        }
+                        if PushState.shared.enabled {
+                            Button("Turn off notifications", role: .destructive) { PushState.shared.disable(); Task { await model.synchronizePush() } }
+                        }
+                    }
+                }
+                Section {
+                    Button(model.isDemo ? "Leave demo" : "Unpair this device", role: .destructive) { confirmUnpair = true }
+                        .accessibilityIdentifier("unpair")
+                } footer: {
+                    if !model.isDemo { Text("Removes the credential and cached data from this app. Revoke the device on your Mac to invalidate its session there.") }
+                }
+            }
+            .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $showingAccounts) { AccountsScreen(model: model.accountsModel) }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .confirmationDialog(model.isDemo ? "Leave this demo?" : "Unpair this device?", isPresented: $confirmUnpair, titleVisibility: .visible) {
+                Button(model.isDemo ? "Leave demo" : "Unpair", role: .destructive) { model.unpair(); dismiss() }
+            }
+        }
+    }
+}

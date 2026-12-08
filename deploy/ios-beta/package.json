@@ -1,0 +1,15 @@
+{
+  "name": "redline-hq-ios-beta",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "node --check worker.js && node --check ingress.js && node --test ingress.test.js",
+    "deploy": "node preflight.js && wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "4.170.0"
+  },
+  "dependencies": {
+    "@cloudflare/containers": "0.3.7"
+  }
+}

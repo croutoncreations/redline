@@ -1,4 +1,4 @@
-# Self-hosting FCM push
+# Self-hosting mobile push
 
 Push is optional. A push is a content-free wake hint; the paired phone fetches
 notification text from the desktop over its authenticated connection. The relay
@@ -26,9 +26,10 @@ from someone else's app build.
    for that account to a secure location **outside the repository**. Restrict
    local permissions (for example, `chmod 600 /secure/path/fcm-service-account.json`).
 
-The relay supports the FCM background APNs envelope for `platform: "ios"` too;
-an iOS build additionally needs its own Firebase/APNs configuration. These
-Android instructions do not provision APNs.
+The relay also accepts native APNs providers described below. Its legacy FCM
+iOS envelope now uses a visible generic alert with `mutable-content`, rather
+than relying on silent background delivery. The native iOS app uses APNs directly
+and does not need Firebase client configuration.
 
 ## Relay secrets and deployment
 
@@ -66,7 +67,7 @@ it with entitlement-scoped authorization; session entitlements do not authorize
 this endpoint. Anyone holding the push bearer can send wakes through this
 project: distribute it only to trusted desktops.
 
-All three secrets are required. Missing Firebase credentials/project or an
+All three secrets are required for FCM. Missing Firebase credentials/project or an
 empty/invalid digest list returns `501 {"code":"push_not_configured"}`. Missing
 or wrong bearer returns `401 {"code":"unauthorized"}`. No push-specific vars or
 credentials belong in the checked-in Wrangler configuration.
@@ -114,7 +115,7 @@ unconfigured relay and does not retry transient send failures.
 
 The relay and Google see the device registration token, a delivery ID, a coarse
 kind (`reset`, `firesale`, `job`, `test`), platform, and routing/timing metadata.
-FCM receives only string data fields `type=wake`, `delivery_id`, and `kind`, with
+For Android, FCM receives only string data fields `type=wake`, `delivery_id`, and `kind`, with
 high Android priority and a one-hour TTL; there is no `notification` block or
 notification content. Push does not hide device metadata from Google.
 
@@ -127,3 +128,49 @@ mint OAuth tokens; OAuth access tokens are cached in Worker memory until five
 minutes before expiry. It does not persist push payloads or log tokens, keys,
 upstream bodies, or message content. Do not enable request-body logging outside
 the Worker. Revoke/rotate the service-account key and bearer if exposed.
+
+
+## Native iOS APNs
+
+The native iOS app registers provider `apns_sandbox` in development and `apns`
+in distribution. Both use the same authenticated `POST /v1/push` boundary and
+`PUSH_AUTH_TOKENS` digest allowlist. Configure these Worker secrets on the relay
+that trusted desktops use:
+
+```sh
+npx wrangler secret put APNS_AUTH_KEY_P8 < /secure/path/AuthKey.p8
+npx wrangler secret put APNS_KEY_ID
+npx wrangler secret put APNS_TEAM_ID
+npx wrangler secret put APNS_TOPIC
+```
+
+For the existing production Worker add the exact production flags described
+above to every command; this does not bypass its entitlement deployment guard.
+The APNs token-signing key is an Apple-issued P-256 `.p8` private key. For Redline,
+the team is `VALSDN267N` and topic is `com.croutoncreations.redline`. Create/verify
+the key in the Apple developer account and store it outside the repo. The app ID
+must have Push Notifications enabled. Do not use the notification extension's
+bundle ID as the topic. An APNs key is separate from an App Store Connect API
+key even though both use `.p8` files.
+
+Firebase secrets are not required for native APNs. The provider JWT is cached
+for 45 minutes; the payload has a one-hour expiration, visible generic text,
+`mutable-content: 1`, and no private desktop text. The service extension fetches
+that delivery over the paired authenticated route, falling back to the generic
+alert when it cannot. Fresh authenticated firesale/reset deliveries may add an
+unlock-required Start/Stop action. The app re-fetches the delivery, checks the
+current pairing, and sends one command within a bounded budget; it does not
+trust targets or commands in APNs metadata. Unenriched generic alerts offer
+only Open. See [iOS guide](ios.md#ios-notifications).
+
+Success is APNs acceptance (202), not proof of presentation. APNs unregistered
+(410) removes the desktop registration; quota/server errors map to 503 and
+provider authentication errors to 502 without reflecting Apple's response body.
+No API URL, title, message, or arbitrary payload supplied in a push can redirect
+the phone's fetch. Apple sees device/delivery/timing metadata and generic text;
+private notification text stays on the Mac until fetched by the phone.
+
+The HQ synthetic beta Worker deliberately disables push and keeps demo phones
+unregistered. Validate real APNs with a normally paired, provisioned physical
+phone and a trusted desktop. Delivery, authorization denial, duplicate alerts,
+lock/first-unlock, desktop offline, disable, and unpair remain manual checks.

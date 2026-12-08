@@ -1,0 +1,95 @@
+name: Redline
+options:
+  bundleIdPrefix: com.croutoncreations
+  deploymentTarget:
+    iOS: "17.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: VALSDN267N
+  configs:
+    Debug:
+      REDLINE_APNS_ENVIRONMENT: development
+    Release:
+      REDLINE_APNS_ENVIRONMENT: production
+packages:
+  RedlineMobileKit:
+    path: .
+targets:
+  Redline:
+    type: application
+    platform: iOS
+    sources: [Sources/Redline]
+    dependencies:
+      - package: RedlineMobileKit
+      - framework: ../build/RedlineCore.xcframework
+        embed: false
+      - target: RedlineNotificationService
+        embed: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.croutoncreations.redline
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Info.plist
+        CODE_SIGN_STYLE: Automatic
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/Redline/Redline-Bridging-Header.h
+        REDLINE_DEMO_SESSION_URL: ""
+        CODE_SIGN_ENTITLEMENTS: Redline.entitlements
+      configs:
+        Release:
+          PROVISIONING_PROFILE_SPECIFIER: "$(REDLINE_IOS_APP_PROFILE)"
+    scheme:
+      testTargets: [RedlineNativeTests, RedlineUITests]
+  RedlineNotificationService:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Sources/NotificationService
+      - Sources/Redline/CoreService.swift
+      - Sources/Redline/NotificationActions.swift
+      - Sources/Redline/PrivacyInfo.xcprivacy
+      - Sources/Redline/KeychainPairingStore.swift
+      - Sources/Redline/RelayFallbackBridge.h
+      - Sources/Redline/RelayFallbackBridge.m
+      - Sources/Redline/Redline-Bridging-Header.h
+    dependencies:
+      - package: RedlineMobileKit
+      - framework: ../build/RedlineCore.xcframework
+        embed: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.croutoncreations.redline.notifications
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: NotificationService-Info.plist
+        CODE_SIGN_ENTITLEMENTS: NotificationService.entitlements
+        CODE_SIGN_STYLE: Automatic
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/Redline/Redline-Bridging-Header.h
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+      configs:
+        Release:
+          PROVISIONING_PROFILE_SPECIFIER: "$(REDLINE_IOS_EXTENSION_PROFILE)"
+  RedlineNativeTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [NativeTests]
+    dependencies:
+      - target: Redline
+      - framework: ../build/RedlineCore.xcframework
+        embed: false
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/Redline/Redline-Bridging-Header.h
+  RedlineUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: Redline
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES

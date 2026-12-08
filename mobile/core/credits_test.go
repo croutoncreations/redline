@@ -48,6 +48,11 @@ func TestCreditsAccountRendersDollarsNotAWeeklyWindow(t *testing.T) {
 	if !credits.ExpiresAt.Equal(cursorNow.Add(53*time.Hour)) || credits.ExpiresInSeconds != 53*3600 {
 		t.Fatalf("expiry = %v %d", credits.ExpiresAt, credits.ExpiresInSeconds)
 	}
+	// The grant began 27 days ago and lapses in 53 hours: paced over its own
+	// life (~29.2 days), 92% of it is gone.
+	if credits.ElapsedPercent != 92 {
+		t.Fatalf("elapsed = %d", credits.ElapsedPercent)
+	}
 	if credits.RuleLine != "Jobs start above $5.00 · Firesale: runs within 3 days of expiry" {
 		t.Fatalf("rule = %q", credits.RuleLine)
 	}
@@ -145,6 +150,31 @@ func TestCreditsMoneyAndDurationWording(t *testing.T) {
 	} {
 		if got := creditsCountdown(d); got != want {
 			t.Errorf("creditsCountdown(%v) = %q, want %q", d, got, want)
+		}
+	}
+}
+
+func TestCreditsElapsedPercentFallsBackToThePeriod(t *testing.T) {
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	expires := now.Add(10 * 24 * time.Hour)
+	start := now.Add(-30 * 24 * time.Hour)
+	inverted := expires.Add(time.Hour)
+	zero := time.Time{}
+	cases := []struct {
+		name      string
+		effective *time.Time
+		period    time.Duration
+		want      int
+	}{
+		{"grant start wins over the period", &start, 7 * 24 * time.Hour, 75},
+		{"no start uses the period", nil, 40 * 24 * time.Hour, 75},
+		{"zero start uses the period", &zero, 40 * 24 * time.Hour, 75},
+		{"start after expiry uses the period", &inverted, 40 * 24 * time.Hour, 75},
+		{"nothing known", nil, 0, 0},
+	}
+	for _, c := range cases {
+		if got := creditsElapsedPercent(c.effective, expires, c.period, now); got != c.want {
+			t.Errorf("%s: elapsed = %d, want %d", c.name, got, c.want)
 		}
 	}
 }
