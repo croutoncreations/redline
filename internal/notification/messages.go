@@ -61,8 +61,9 @@ func WithMessage(event domain.NotificationEvent, provider string) domain.Notific
 		expires, _ := time.Parse(time.RFC3339, d["expires_at"])
 		duration := expires.Sub(event.OccurredAt)
 		relative := fmt.Sprintf("%dh", int(math.Ceil(duration.Hours())))
-		if duration < time.Hour {
-			relative = fmt.Sprintf("%dm", max(0, int(math.Ceil(duration.Minutes()))))
+		// Round minutes up first so 59m30s reads "1h", not "60m".
+		if minutes := int(math.Ceil(duration.Minutes())); minutes < 60 {
+			relative = fmt.Sprintf("%dm", max(0, minutes))
 		}
 		event.Message = fmt.Sprintf("%d %s %s in %s (%s).", count, noun, verb, relative, expires.UTC().Format("Mon 15:04 UTC"))
 		if d["action"] == "redeem_now" {
