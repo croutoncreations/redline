@@ -178,6 +178,50 @@ func TestBrokerRateLimitDoesNotTrustSpoofedForwardedAddresses(t *testing.T) {
 	}
 }
 
+func TestOneClientCannotHoldEveryDemoSlot(t *testing.T) {
+	b, _ := newTestBroker(t, func(c *Config) { c.MaxSessions = 4; c.SessionsPerClient = 2 })
+	var first Lease
+	for i := range 2 {
+		lease, status := createLease(t, b)
+		if status != 201 {
+			t.Fatalf("create %d: %d", i, status)
+		}
+		if i == 0 {
+			first = lease
+		}
+	}
+	// Free slots remain for other clients, but this one is at its live cap.
+	if _, status := createLease(t, b); status != 429 {
+		t.Fatalf("third live session for one client: %d, want 429", status)
+	}
+	release := httptest.NewRequest("DELETE", "https://demo.example.com"+SessionPath, nil)
+	release.Header.Set("Authorization", "Bearer "+first.ReleaseToken)
+	b.ServeHTTP(httptest.NewRecorder(), release)
+	if _, status := createLease(t, b); status != 201 {
+		t.Fatalf("released slot was not returned to its client: %d", status)
+	}
+}
+
+func TestBusyBrokerDoesNotSpendTheCallersCreationQuota(t *testing.T) {
+	b, _ := newTestBroker(t, func(c *Config) { c.MaxSessions = 1; c.CreationsPerWindow = 2; c.SessionsPerClient = 1 })
+	lease, status := createLease(t, b)
+	if status != 201 {
+		t.Fatalf("create: %d", status)
+	}
+	// The same client is at its live cap; refusals must not consume creations.
+	for range 3 {
+		if _, status := createLease(t, b); status == 201 {
+			t.Fatal("over-capacity create succeeded")
+		}
+	}
+	release := httptest.NewRequest("DELETE", "https://demo.example.com"+SessionPath, nil)
+	release.Header.Set("Authorization", "Bearer "+lease.ReleaseToken)
+	b.ServeHTTP(httptest.NewRecorder(), release)
+	if _, status := createLease(t, b); status != 201 {
+		t.Fatalf("refusals spent the creation quota: %d", status)
+	}
+}
+
 func TestBrokerRejectsUntrustedInputWithoutCreatingState(t *testing.T) {
 	b, root := newTestBroker(t, nil)
 	for _, input := range []struct {

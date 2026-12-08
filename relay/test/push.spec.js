@@ -98,6 +98,18 @@ describe("POST /v1/push configuration and authorization", () => {
     expect(upstream).not.toHaveBeenCalled();
   });
 
+  it.each(["apns", "apns_sandbox"])("never reaches APNs for %s without the desktop bearer", async (provider) => {
+    Object.assign(env, { APNS_AUTH_KEY_P8: "unused", APNS_KEY_ID: "ABCDEFGHIJ", APNS_TEAM_ID: "VALSDN267N",
+      APNS_TOPIC: "com.croutoncreations.redline" });
+    const body = wake({ provider, platform: "ios", token: "ab".repeat(32) });
+    for (const authorization of [null, "Bearer wrong"]) {
+      await expectResult(await send(body, { authorization }), 401, { code: "unauthorized" });
+    }
+    delete env.PUSH_AUTH_TOKENS;
+    await expectResult(await send(body), 501, { code: "push_not_configured" });
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
   it("accepts a rotated token from a comma-separated digest list", async () => {
     env.PUSH_AUTH_TOKENS = `${await digest("old")}, ${env.PUSH_AUTH_TOKENS.toUpperCase()}`;
     await expectResult(await send(), 202, { ok: true });

@@ -241,7 +241,7 @@ broker signs only short-lived, one-phone entitlements using a **dedicated demo
 issuer**, separate from the paid relay issuer. No host entitlement or paid seat
 is embedded in the app. Do not change the retired production issuer configuration.
 
-Defaults: 30-minute leases, eight hosts, five creations per IP per ten minutes,
+Defaults: 30-minute leases, eight hosts, two live sessions and five creations per IP per ten minutes,
 32 dispatch attempts and 256 mutations per lease, 16 simultaneous requests per
 host. Discovery, provider authentication, real harnesses, reset redemption, extra
 pairings, and push registration are denied. State and host sockets are removed

@@ -28,4 +28,11 @@ export class DemoBroker extends Container {
   }
   onError() { console.warn("demo_broker_container_failed"); }
 }
-export default { fetch: (request, env) => handle(request, env, relay.fetch) };
+// The relay never needs the demo issuer's private seed; keep it out of the
+// relay's request path. (RelaySession objects still receive the Worker env from
+// the runtime; moving the broker to its own Worker would remove that too.)
+function relayEnv(env) {
+  const { REDLINE_DEMO_SIGNING_SEED: _seed, ...rest } = env;
+  return rest;
+}
+export default { fetch: (request, env) => handle(request, env, (req, e) => relay.fetch(req, relayEnv(e))) };

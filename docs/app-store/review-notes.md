@@ -49,9 +49,9 @@ personal data is visible.
 
 - **2.1 / 4.2 (completeness, minimum functionality):** the offline demo exercises every
   screen without network access. Lead with it.
-- **2.1 (hosted demo):** the broker rate-limits creation to 5 per IP per 10 minutes and 8
-  concurrent hosts. Reviewers share egress IPs. Consider raising the limits during review, or
-  rely only on the offline demo.
+- **2.1 (hosted demo):** the broker allows 2 live sessions and 5 creations per IP per 10
+  minutes, and 8 hosts in total. Reviewers share egress IPs. Consider raising
+  `--sessions-per-client` and `--max-sessions` during review, or rely only on the offline demo.
 - **3.1.1 / 3.1.3:** the app has no purchase UI, pricing, or calls to action. Relay error text
   is neutral ("Relay access is unavailable. Check the relay settings in Redline on your Mac.").
   Keep it that way.

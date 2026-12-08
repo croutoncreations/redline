@@ -28,6 +28,7 @@ func main() {
 	lifetime := flag.Duration("lifetime", 30*time.Minute, "maximum demo session lifetime (up to one hour)")
 	maxSessions := flag.Int("max-sessions", 8, "maximum live or starting synthetic desktops")
 	creations := flag.Int("creations-per-window", 5, "session creations per IP per ten minutes")
+	perClient := flag.Int("sessions-per-client", 2, "live sessions one IP may hold at once")
 	trustedProxies := flag.String("trusted-proxies", "", "comma-separated ingress CIDRs allowed to supply CF-Connecting-IP")
 	allowContainer := flag.Bool("container-listen", false, "allow a non-loopback listener only inside an isolated container")
 	flag.Parse()
@@ -51,7 +52,7 @@ func main() {
 		log.Fatal("choose signed or self-hosted relay mode, not both")
 	}
 	config := mobiledemo.Config{PublicHost: host, RelayURL: *relayURL, Lifetime: *lifetime,
-		MaxSessions: *maxSessions, CreationsPerWindow: *creations, AllowUnentitled: *selfHosted}
+		MaxSessions: *maxSessions, CreationsPerWindow: *creations, SessionsPerClient: *perClient, AllowUnentitled: *selfHosted}
 	if *signingSeed != "" {
 		config.SignHost, err = mobiledemo.LoadHostSigner(*signingSeed)
 		if err != nil {

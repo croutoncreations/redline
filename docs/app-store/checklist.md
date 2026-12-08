@@ -37,32 +37,37 @@ In order. Items in **bold** need the account owner.
    If Apple issues an `ITSEncryptionExportComplianceCode`, add it to `Info.plist`. Distributing
    in France needs the French encryption declaration, or exclude France.
 
+7. **Protect the `ios-beta` GitHub environment**: deployment branches limited to `main` and a
+   required reviewer. It holds the distribution certificate and App Store Connect key, and
+   `ios-beta.yml` can be dispatched from any branch. Signing secrets should only be released
+   after review.
+
 ## Device verification (before submitting)
 
-7. **On a physical iPhone:** pair over Tailscale and over the relay. Lock the phone and
+8. **On a physical iPhone:** pair over Tailscale and over the relay. Lock the phone and
    receive a push; confirm the notification extension enriches it, and measure its peak memory
    in Instruments (the limit is about 24 MB). Try Start/Stop firesale from a notification,
    VPN on/off, and sleep/wake.
-8. iPad: run the offline demo in portrait and landscape and check layout. (The app targets
+9. iPad: run the offline demo in portrait and landscape and check layout. (The app targets
    iPhone and iPad. To ship iPhone-only, set `TARGETED_DEVICE_FAMILY: "1"` in
    `mobile/ios/project.yml`; then iPad screenshots aren't needed.)
-9. VoiceOver and largest Dynamic Type pass on Usage, Queue, Runs and Settings.
+10. VoiceOver and largest Dynamic Type pass on Usage, Queue, Runs and Settings.
 
 ## Build and upload
 
-10. `REDLINE_IOS_BUILD_NUMBER=1 ./scripts/release-ios.sh preflight`, then `archive` and
+11. `REDLINE_IOS_BUILD_NUMBER=1 ./scripts/release-ios.sh preflight`, then `archive` and
     `export`. Or dispatch `.github/workflows/ios-beta.yml` once the `ios-beta` environment
     secrets exist (see `docs/ios.md`).
-11. In Xcode Organizer, run **Validate App** on the archive.
-12. **Upload** (`release-ios.sh upload` or the workflow's upload input). Then do TestFlight
+12. In Xcode Organizer, run **Validate App** on the archive.
+13. **Upload** (`release-ios.sh upload` or the workflow's upload input). Then do TestFlight
     internal testing on a real device.
 
 ## Listing and submission
 
-13. Paste [listing.md](listing.md) into the version page. Upload screenshots from
+14. Paste [listing.md](listing.md) into the version page. Upload screenshots from
     [screenshots.md](screenshots.md) (6.9" iPhone required; 13" iPad if iPad is supported).
-14. Answer App Privacy from [privacy.md](privacy.md). Fill in the age rating questionnaire
+15. Answer App Privacy from [privacy.md](privacy.md). Fill in the age rating questionnaire
     (all None → 4+).
-15. Paste [review-notes.md](review-notes.md) into App Review Information. Sign-in isn't
+16. Paste [review-notes.md](review-notes.md) into App Review Information. Sign-in isn't
     required.
-16. Choose manual release. **Submit for review.**
+17. Choose manual release. **Submit for review.**

@@ -41,7 +41,10 @@ type Config struct {
 	StartupTimeout     time.Duration
 	MaxSessions        int
 	CreationsPerWindow int
-	RateWindow         time.Duration
+	// SessionsPerClient caps one client's live sessions, so one address cannot
+	// hold every slot by re-creating leases as they expire.
+	SessionsPerClient int
+	RateWindow        time.Duration
 	// Optional trusted ingress proxies. Forwarded addresses are ignored otherwise.
 	TrustedProxies []netip.Prefix
 	// SignHost mints a session-bound host entitlement, never returned to a phone.
@@ -69,6 +72,7 @@ type session struct {
 	cancel   context.CancelFunc
 	deadline time.Time
 	done     chan struct{}
+	client   string
 }
 
 type Lease struct {
@@ -110,6 +114,12 @@ func New(config Config) (*Broker, error) {
 	}
 	if config.CreationsPerWindow < 1 || config.CreationsPerWindow > 100 {
 		return nil, errors.New("creation rate limit is invalid")
+	}
+	if config.SessionsPerClient == 0 {
+		config.SessionsPerClient = min(2, config.MaxSessions)
+	}
+	if config.SessionsPerClient < 1 || config.SessionsPerClient > config.MaxSessions {
+		return nil, errors.New("per-client session limit is invalid")
 	}
 	if config.RateWindow == 0 {
 		config.RateWindow = 10 * time.Minute
@@ -188,7 +198,8 @@ func (b *Broker) create(w http.ResponseWriter, r *http.Request) {
 	key := sha256.Sum256([]byte(releaseToken))
 	deadline := time.Now().Add(b.config.Lifetime)
 	ctx, cancel := context.WithDeadline(b.ctx, deadline)
-	s := &session{cancel: cancel, deadline: deadline, done: make(chan struct{})}
+	client := b.clientIP(r)
+	s := &session{cancel: cancel, deadline: deadline, done: make(chan struct{}), client: client}
 	b.mu.Lock()
 	if b.closed {
 		b.mu.Unlock()
@@ -196,18 +207,27 @@ func (b *Broker) create(w http.ResponseWriter, r *http.Request) {
 		problem(w, 503, "unavailable")
 		return
 	}
-	if !b.admitRateLocked(b.clientIP(r), time.Now()) {
+	// Capacity checks come first so a refused request never spends the
+	// caller's creation quota.
+	if len(b.sessions) >= b.config.MaxSessions {
+		b.mu.Unlock()
+		cancel()
+		w.Header().Set("Retry-After", "60")
+		problem(w, 503, "demo_busy")
+		return
+	}
+	if b.liveSessionsLocked(client) >= b.config.SessionsPerClient {
 		b.mu.Unlock()
 		cancel()
 		w.Header().Set("Retry-After", "60")
 		problem(w, 429, "rate_limited")
 		return
 	}
-	if len(b.sessions) >= b.config.MaxSessions {
+	if !b.admitRateLocked(client, time.Now()) {
 		b.mu.Unlock()
 		cancel()
 		w.Header().Set("Retry-After", "60")
-		problem(w, 503, "demo_busy")
+		problem(w, 429, "rate_limited")
 		return
 	}
 	b.sessions[key] = s
@@ -367,6 +387,16 @@ func (b *Broker) Close() {
 	b.cancel()
 	b.mu.Unlock()
 	b.wg.Wait()
+}
+
+func (b *Broker) liveSessionsLocked(client string) int {
+	live := 0
+	for _, s := range b.sessions {
+		if s.client == client {
+			live++
+		}
+	}
+	return live
 }
 
 func (b *Broker) admitRateLocked(ip string, now time.Time) bool {
