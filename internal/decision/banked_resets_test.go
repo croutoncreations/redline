@@ -45,6 +45,35 @@ func TestApplyBankedResetsPreservesBothDeadlineReports(t *testing.T) {
 	}
 }
 
+// Paused and not-yet-started resets are not in the count, so their deadlines
+// must not stand in for those of the resets that are.
+func TestApplyBankedResetsIgnoresDeadlinesOfHeldResets(t *testing.T) {
+	now := time.Date(2026, 9, 10, 0, 0, 0, 0, time.UTC)
+	soon, later, startsAt := now.Add(24*time.Hour), now.Add(30*24*time.Hour), now.Add(time.Hour)
+	held := []decision.BankedReset{
+		{ID: "paused", ResetsLeft: 1, Paused: true, ExpiresAt: &soon},
+		{ID: "future", ResetsLeft: 1, StartsAt: &startsAt, ExpiresAt: &soon},
+	}
+	for name, test := range map[string]struct {
+		live     decision.BankedReset
+		expiries []time.Time
+		expireAt *time.Time
+	}{
+		"spendable reset expires later":   {decision.BankedReset{ID: "live", ResetsLeft: 1, ExpiresAt: &later}, []time.Time{later}, &later},
+		"spendable reset has no deadline": {decision.BankedReset{ID: "live", ResetsLeft: 1}, nil, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			snapshot := decision.UsageSnapshot{ObservedAt: now}
+			snapshot.ApplyBankedResets(&decision.BankedResets{Available: 1, NextExpiresAt: test.live.ExpiresAt,
+				Details: append(append([]decision.BankedReset(nil), held...), test.live)})
+			if !reflect.DeepEqual(snapshot.BankedResetsExpiries, test.expiries) || !reflect.DeepEqual(snapshot.BankedResetsExpireAt, test.expireAt) {
+				t.Fatalf("expiries = %v, expire_at = %v; want %v, %v",
+					snapshot.BankedResetsExpiries, snapshot.BankedResetsExpireAt, test.expiries, test.expireAt)
+			}
+		})
+	}
+}
+
 // A Fable reset clears the 5-hour window and the Fable allowance
 // (seven_day_overage_included) but not the week. Mapping that allowance to
 // "weekly" would treat it as a weekly reset when scheduling and verifying.

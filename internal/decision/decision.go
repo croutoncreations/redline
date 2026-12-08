@@ -355,7 +355,9 @@ func (s *UsageSnapshot) ApplyBankedResets(resets *BankedResets) {
 		expiries := resets.Expiries
 		if len(expiries) == 0 {
 			for _, detail := range s.BankedResetDetails {
-				if detail.ExpiresAt != nil && detail.ResetsLeft > 0 {
+				// Held resets are not counted, so their deadlines would
+				// displace those of the resets that are.
+				if detail.ExpiresAt != nil && detail.Spendable(s.ObservedAt) {
 					expiries = append(expiries, *detail.ExpiresAt)
 				}
 			}
