@@ -66,7 +66,7 @@ struct EfficiencyDetailScreen: View {
                 HStack(spacing: 10) {
                     if let account = found?.account { ProviderBadge(provider: account.provider, size: 34) }
                     VStack(alignment: .leading, spacing: 2) {
-                        MonoEyebrow(text: [found.map { providerName($0.account.provider) }, model.reportRange.title(unit: found?.unit ?? "wk")].compactMap { $0 }.joined(separator: " · "), color: Palette.red)
+                        MonoEyebrow(text: [found.map { ringProviderName($0.account.provider) }, model.reportRange.title(unit: found?.unit ?? "wk")].compactMap { $0 }.joined(separator: " · "), color: Palette.red)
                         Text(found?.account.label ?? "Account").font(.title2.weight(.bold)).lineLimit(1).accessibilityAddTraits(.isHeader)
                     }
                 }.padding(.top, 4)
@@ -107,7 +107,7 @@ private struct EfficiencyHeader: View {
             Spacer()
             Toggle(isOn: Binding(get: { model.includeEarly }, set: { value in Task { await model.setIncludeEarly(value) } })) {
                 Text("Early resets").font(.caption).foregroundStyle(Palette.muted)
-            }.toggleStyle(.switch).fixedSize().tint(Palette.red).scaleEffect(0.8, anchor: .trailing)
+            }.toggleStyle(.switch).fixedSize().tint(Palette.red)
                 .accessibilityLabel("Include early resets").accessibilityIdentifier("efficiency-early")
         }
         HStack(spacing: 2) {
@@ -152,9 +152,6 @@ private struct EfficiencyStatus<Content: View>: View {
     }
 }
 
-private func providerName(_ provider: String) -> String {
-    switch provider { case "claude": "Claude"; case "codex": "Codex"; case "cursor": "Cursor"; default: provider.capitalized }
-}
 private func toneColor(_ used: Double) -> Color {
     switch UsedTone(used: used) { case .good: Palette.good; case .mid: Palette.amber; case .bad: Palette.lostText }
 }
@@ -165,23 +162,15 @@ private struct MonoEyebrow: View {
     let color: Color
     var size: CGFloat = 10
     var body: some View {
-        Text(text.uppercased()).font(.system(size: size, weight: .semibold, design: .monospaced)).tracking(1.5).foregroundStyle(color)
+        Text(text.uppercased()).scaledFont(size, .semibold, design: .monospaced).tracking(1.5).foregroundStyle(color)
     }
 }
 
+/// The same official provider marks as the Usage tab, scaled to the row.
 private struct ProviderBadge: View {
     let provider: String
     var size: CGFloat = 26
-    var body: some View {
-        let (glyph, tint): (String, Color) = switch provider {
-        case "claude": ("✳", Color(red: 217/255, green: 119/255, blue: 87/255))
-        case "codex": (">_", .primary)
-        default: (String(provider.prefix(1)).uppercased(), .primary)
-        }
-        Text(glyph).font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundStyle(tint)
-            .frame(width: size, height: size).background(Color(red: 37/255, green: 42/255, blue: 47/255), in: RoundedRectangle(cornerRadius: 8))
-            .accessibilityHidden(true)
-    }
+    var body: some View { ProviderMark(provider: provider).scaleEffect(size / 24).frame(width: size, height: size) }
 }
 
 private struct EfficiencyPanel<Content: View>: View {
@@ -209,7 +198,7 @@ private struct HeroStat: View {
     var body: some View {
         VStack(alignment: end ? .trailing : .leading, spacing: 2) {
             MonoEyebrow(text: label, color: Palette.muted, size: 8)
-            Text(value).font(.system(size: 16, weight: .semibold, design: .monospaced)).foregroundStyle(color)
+            Text(value).scaledFont(16, .semibold, design: .monospaced).foregroundStyle(color)
         }
     }
 }
@@ -221,7 +210,7 @@ private struct Hero: View {
         let totals = group.totals
         HeroCard {
             MonoEyebrow(text: "Weekly allowance used", color: Palette.good)
-            Text(Efficiency.percentText(totals.used)).font(.system(size: 34, weight: .semibold, design: .monospaced)).foregroundStyle(Palette.good)
+            Text(Efficiency.percentText(totals.used)).scaledFont(34, .semibold, design: .monospaced).foregroundStyle(Palette.good)
             HStack(alignment: .top) {
                 HeroStat(label: "Lost", value: Efficiency.amountText(totals.lost, unit: group.unit, lastWindow: lastWindow), color: Palette.lostText)
                 Spacer()
@@ -241,7 +230,7 @@ private struct DetailHero: View {
         HeroCard {
             MonoEyebrow(text: "\(detail.period == "monthly" ? "Monthly" : "Weekly") allowance used", color: Palette.good)
             HStack(alignment: .lastTextBaseline, spacing: 8) {
-                Text(Efficiency.percentText(account.used)).font(.system(size: 34, weight: .semibold, design: .monospaced)).foregroundStyle(toneColor(account.used))
+                Text(Efficiency.percentText(account.used)).scaledFont(34, .semibold, design: .monospaced).foregroundStyle(toneColor(account.used))
                 if let scope = lastWindow ? account.lastWindow.map({ "window ended \(Efficiency.shortDate($0.endedAt))" }) : "average of \(plural(account.windows, "window"))" {
                     Text(scope).font(.caption2).foregroundStyle(Palette.muted)
                 }
@@ -270,7 +259,7 @@ private struct SectionTitle: View {
         HStack(alignment: .lastTextBaseline) {
             Text(text).font(.subheadline.weight(.bold)).accessibilityAddTraits(.isHeader)
             Spacer()
-            if let trailing { Text(trailing).font(.system(size: 10, design: .monospaced)).foregroundStyle(Palette.muted) }
+            if let trailing { Text(trailing).scaledFont(10, design: .monospaced).foregroundStyle(Palette.muted) }
         }.padding(.bottom, 4)
     }
 }
@@ -342,7 +331,7 @@ private struct WeeklyAccounts: View {
                     if index > 0 { Divider().overlay(Palette.line.opacity(0.6)) }
                     Button { open(account.id) } label: {
                         HStack(spacing: 9) {
-                            Text("\(index + 1)").font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.muted).frame(width: 14, alignment: .leading)
+                            Text("\(index + 1)").scaledFont(11, design: .monospaced).foregroundStyle(Palette.muted).frame(width: 14, alignment: .leading)
                             ProviderBadge(provider: account.provider)
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(account.label).font(.footnote.weight(.semibold)).lineLimit(1)
@@ -406,7 +395,7 @@ private struct AccountHeadingRow: View {
                 ProviderBadge(provider: account.provider, size: 30)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(account.label).font(.footnote.weight(.semibold)).lineLimit(1)
-                    Text(subtitle).font(.system(size: 10, design: .monospaced)).foregroundStyle(Palette.muted)
+                    Text(subtitle).scaledFont(10, design: .monospaced).foregroundStyle(Palette.muted)
                 }
                 Spacer()
                 UsedFigure(used: account.used, size: 20, caption: "used")
@@ -425,11 +414,11 @@ private struct LeaderRow: View {
         Button { open(account.id) } label: {
             VStack(spacing: 9) {
                 HStack(spacing: 9) {
-                    Text(rank.map(String.init) ?? "").font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.muted).frame(width: 14, alignment: .leading)
+                    Text(rank.map(String.init) ?? "").scaledFont(11, design: .monospaced).foregroundStyle(Palette.muted).frame(width: 14, alignment: .leading)
                     ProviderBadge(provider: account.provider)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(account.label).font(.footnote.weight(.semibold)).lineLimit(1)
-                        detailText.font(.system(size: 10, design: .monospaced)).foregroundStyle(Palette.muted)
+                        detailText.scaledFont(10, design: .monospaced).foregroundStyle(Palette.muted)
                     }
                     Spacer()
                     UsedFigure(used: account.used, size: 17, caption: nil)
@@ -451,8 +440,8 @@ private struct UsedFigure: View {
     let caption: String?
     var body: some View {
         VStack(alignment: .trailing, spacing: 0) {
-            Text(Efficiency.percentText(used)).font(.system(size: size, weight: .semibold, design: .monospaced)).foregroundStyle(toneColor(used))
-            if let caption { Text(caption).font(.system(size: 10)).foregroundStyle(Palette.muted) }
+            Text(Efficiency.percentText(used)).scaledFont(size, .semibold, design: .monospaced).foregroundStyle(toneColor(used))
+            if let caption { Text(caption).scaledFont(10).foregroundStyle(Palette.muted) }
         }
     }
 }

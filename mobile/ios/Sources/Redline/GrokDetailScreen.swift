@@ -26,6 +26,11 @@ private struct GrokDetailContent: View {
     private var old: Bool { stale || cursor.stale == true }
     private var tiles: [CursorTile] { cursorTiles(cursor) }
     private var index: Int { tiles.firstIndex { $0.key == selected } ?? 0 }
+    private func step(_ delta: Int) {
+        let list = tiles
+        guard let at = list.firstIndex(where: { $0.key == selected }), list.indices.contains(at + delta) else { return }
+        selected = list[at + delta].key
+    }
     init(cursor: CursorUsage, stale: Bool, initialGroupKey: String? = nil) {
         self.cursor = cursor; self.stale = stale
         _selected = State(initialValue: initialGroupKey ?? cursorTiles(cursor).first?.key ?? "")
@@ -39,7 +44,7 @@ private struct GrokDetailContent: View {
         .frame(maxWidth: .infinity).background(Palette.background).navigationTitle("Grok usage").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             CapacityPager(title: "Grok", index: index, count: tiles.count,
-                          previous: { selected = tiles[index - 1].key }, next: { selected = tiles[index + 1].key }, idPrefix: "grok")
+                          previous: { step(-1) }, next: { step(1) }, idPrefix: "grok")
         }
         .onChange(of: tiles.map(\.key)) { _, keys in if !keys.contains(selected) { selected = keys.first ?? "" } }
     }

@@ -379,7 +379,8 @@ private struct CursorRingTile: View {
     let windows: [RingWindow]
     let old: Bool
     var body: some View {
-        let low = windows.map(\.remainingPercent).min() ?? 100
+        // Out-of-date numbers must not paint a live "nearly out" warning.
+        let low = old ? 100 : windows.map(\.remainingPercent).min() ?? 100
         let border: Color? = !(cursor.errors ?? []).isEmpty || low < 15 ? Palette.red.opacity(0.55) : low < attentionRemaining ? Palette.amber.opacity(0.35) : nil
         TileFrame(border: border, dashed: old) {
             VStack(alignment: .leading, spacing: 0) {
@@ -450,6 +451,12 @@ struct AccountDetail: View {
     init(model: AppModel, accountId: String) { self.model = model; _accountId = State(initialValue: accountId) }
     private var account: ProviderUsage? { model.usageData?.providers.first { $0.id == accountId } }
     private var siblings: [ProviderUsage] { (model.usageData?.providers ?? []).filter { $0.provider == account?.provider } }
+    /// Re-reads the list at tap time: an update may have removed an account since the draw.
+    private func step(_ delta: Int) {
+        let list = siblings
+        guard let at = list.firstIndex(where: { $0.id == accountId }), list.indices.contains(at + delta) else { return }
+        accountId = list[at + delta].id
+    }
     var body: some View {
         let index = siblings.firstIndex { $0.id == accountId } ?? 0
         ScrollView {
@@ -464,7 +471,7 @@ struct AccountDetail: View {
         .toolbar {
             if let account {
                 CapacityPager(title: ringProviderName(account.provider), index: index, count: siblings.count,
-                              previous: { accountId = siblings[index - 1].id }, next: { accountId = siblings[index + 1].id })
+                              previous: { step(-1) }, next: { step(1) })
             }
         }
         .task { await model.refreshFiresales() }

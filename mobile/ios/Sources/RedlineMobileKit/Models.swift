@@ -258,11 +258,14 @@ public enum PaceGap: Equatable, Sendable {
 }
 
 public enum DisplayTime {
+    // ISO8601DateFormatter is thread-safe; building one per call was hot in chart drawing.
+    nonisolated(unsafe) private static let fractional: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter(); formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return formatter
+    }()
+    nonisolated(unsafe) private static let plain = ISO8601DateFormatter()
     public static func date(_ value: String?) -> Date? {
         guard let value else { return nil }
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return fractional.date(from: value) ?? ISO8601DateFormatter().date(from: value)
+        return fractional.date(from: value) ?? plain.date(from: value)
     }
     public static func remaining(_ window: AllowanceWindow, now: Date = Date()) -> String {
         if window.notStarted == true { return "Starts on first use" }
