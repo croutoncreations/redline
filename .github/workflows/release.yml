@@ -107,6 +107,12 @@ jobs:
           version: "~> v2"
           args: release --snapshot --clean --skip=publish,before
       - uses: Homebrew/actions/setup-homebrew@f9676f1ffe2e1a720f81b2c54c51cfb99915ec14 # main
+      # Same pin as the homebrew job in ci.yml; remove both together.
+      - name: Pin Homebrew to 7.0.19
+        run: |
+          git -C "$(brew --repository)" fetch --quiet --tags origin
+          git -C "$(brew --repository)" checkout --quiet --force -B stable 7.0.19
+          brew --version
       - name: brew style and brew audit --strict on the generated formula
         run: scripts/brew-lint.sh dist/homebrew/Formula/redline.rb
 
