@@ -1524,13 +1524,6 @@ async function fuFetch(path, body, method = 'POST') {
 const fuPath = (id, action = '') => `/v1/followups/${encodeURIComponent(id)}${action ? `/${action}` : ''}`;
 const fuItem = id => fu.items.find(item => item.id === id);
 
-function fuAge(value) {
-  const mins = Math.max(0, Math.round((Date.now() - new Date(value)) / 60000));
-  if (mins < 60) return `${mins}m`;
-  if (mins < 1440) return `${Math.round(mins / 60)}h`;
-  return `${Math.round(mins / 1440)}d`;
-}
-
 // "expires in 3 days" once an item is inside the last 20% of its time to live.
 // The window is the configured time to live for the item's severity, or the
 // span since it was last proposed when the settings are unavailable.
@@ -1639,7 +1632,7 @@ function renderFollowupCard(item) {
     : (item.state === 'dismissed' || item.state === 'expired')
       ? '<div class="m-fu-acts done"><button class="m-btn" type="button" data-fu-restore>Restore</button></div>' : '';
   return `<article class="m-fu-card sev-${sev}${unread ? ' unread' : ''}" data-fu-id="${esc(item.id)}" data-testid="followup-${esc(item.id)}">
-    <div class="m-fu-src"><span class="m-fu-sev ${sev}">${esc(FU_SEVERITY[sev])}</span><span class="m-fu-meta">${esc(item.task_name || item.task_id)} · ${esc(fuAge(item.created_at))}</span></div>
+    <div class="m-fu-src"><span class="m-fu-sev ${sev}">${esc(FU_SEVERITY[sev])}</span></div>
     <h3 class="m-fu-title"><button type="button" data-fu-review aria-label="Review ${esc(item.title)}">${esc(item.title)}</button></h3>
     <p class="m-fu-summary">${esc(item.finding?.summary || '')}${expiry ? ` <span class="m-fu-expiry">${esc(expiry)}</span>` : ''}${item.seen_count > 1 ? ` <span class="m-fu-seen">seen ${item.seen_count}×</span>` : ''}</p>
     ${status}
@@ -1653,7 +1646,7 @@ function renderInbox() {
   $('#m-inbox-empty').hidden = !empty;
   $('#m-inbox-empty-title').textContent = fu.filter === 'open' ? 'Nothing to decide' : fu.filter === 'snoozed' ? 'Nothing snoozed' : 'Nothing done yet';
   $('#m-inbox-empty-text').textContent = fu.filter === 'open'
-    ? 'Follow-ups proposed by finished runs show up here.'
+    ? 'Follow-ups from your audit jobs show up here.'
     : fu.filter === 'snoozed' ? 'Snoozed follow-ups come back unread when the snooze ends.' : 'Queued, dismissed and expired follow-ups show up here.';
   list.innerHTML = fuGroups(fu.items).map(group => `<section class="m-fu-group" aria-label="${esc(group.task)}">
     <div class="m-fu-group-head"><span>${esc(group.task)}</span><small>${esc(group.items.length)} · ${esc(relative(group.at))}</small></div>
@@ -1723,6 +1716,14 @@ async function fuAct(id, action, body, done) {
     await done?.(result);
   } catch (err) {
     if (err.status === 401) return;
+    if (err.status === 409 && action === 'queue' && /review required/i.test(err.message) && !body?.reviewed) {
+      // Review became required since the settings were loaded: open the review instead.
+      fu.settings = null;
+      await loadInbox({force: true});
+      await openFollowupReview(id);
+      fuSetReviewError('Review is required before queueing. Read the prompt, then queue it here.');
+      return;
+    }
     fuSetError(err.status === 409 ? 'That follow-up was already handled elsewhere. The inbox is up to date.' : `Could not ${action} the follow-up: ${err.message}`);
   }
   await loadInbox({force: true});
@@ -1749,8 +1750,7 @@ async function queueFollowup(id, options = {}) {
     const profile = result.followup?.queued_profile_id || body.profile_id;
     if (profile && !fu.targets.has(id)) await fuTargets(id).catch(() => null);
     const where = profile ? ` on ${fuProfileLabel(id, profile)}` : '';
-    const started = result.dispatch ? 'started' : 'runs on next surplus';
-    showSnackbar(`Queued${where} · ${started}`, () => fuAct(id, 'undo', undefined, () => showSnackbar('Back in the inbox')));
+    showSnackbar(`Queued${where}${result.dispatch_error ? " · couldn't start now" : ''}`, () => fuAct(id, 'undo', undefined, () => showSnackbar('Back in the inbox')));
   });
 }
 
@@ -1772,7 +1772,7 @@ function openSnoozeSheet(id) {
     await fuAct(id, 'snooze', {for: span}, () => { fuRemoveLocally(id); showSnackbar(`Snoozed for ${label}`); });
   }});
   openActionSheet(`Snooze · ${item?.title || ''}`, [
-    snooze('1d', '1 day'), snooze('3d', '3 days'), snooze('7d', '7 days'),
+    snooze('1d', '1 day'), snooze('3d', '3 days'), snooze('7d', '1 week'),
     {label: 'Cancel', cancel: true, action: closeActionSheet},
   ]);
   $('#m-action-sheet-buttons button')?.focus();
@@ -1800,7 +1800,15 @@ function showSnackbar(text, undo) {
   btn.hidden = !undo;
   btn.onclick = undo ? () => { hideSnackbar(); undo(); } : null;
   bar.hidden = false;
-  fu.snackTimer = setTimeout(hideSnackbar, undo ? 8000 : 4000);
+  fu.snackDelay = undo ? 8000 : 4000;
+  startSnackTimer();
+}
+// The snackbar waits while it is touched, hovered or focused.
+function startSnackTimer() {
+  const bar = $('#m-snackbar');
+  clearTimeout(fu.snackTimer);
+  if (bar.hidden || bar.matches(':hover') || bar.contains(document.activeElement)) return;
+  fu.snackTimer = setTimeout(hideSnackbar, fu.snackDelay || 4000);
 }
 function hideSnackbar() {
   clearTimeout(fu.snackTimer);
@@ -1848,10 +1856,10 @@ async function openFollowupSheet(id, mode, opener) {
       ${state ? `<span class="m-fu-option-state ${esc(state.tone)}">${esc(state.text)}</span>` : ''}
     </label>`;
   options.innerHTML = [
-    row('', fuDefaultName(targets), targets.default_profile_id ? `default · ${defaultLabel} right now` : `default · ${targets.default_error || 'no account can run it now'}`,
+    row('', fuDefaultName(targets), targets.default_profile_id ? `${defaultLabel} right now` : (targets.default_error || 'no account can run it now'),
       null, !targets.default_profile_id, !current),
     ...(targets.targets || []).map(t => row(t.profile_id, t.account_label || t.account_id,
-      [t.source ? 'source run' : '', t.profile_id].filter(Boolean).join(' · '), fuTargetState(t), !t.available, current === t.profile_id)),
+      t.source ? 'source run' : '', fuTargetState(t), !t.available, current === t.profile_id)),
   ].join('');
   if (!options.querySelector('input:checked')) options.querySelector('input:not(:disabled)')?.click();
   $('#m-fu-sheet-ok').disabled = !options.querySelector('input:checked');
@@ -1889,6 +1897,7 @@ async function openFollowupReview(id) {
   $('#m-fu-review-pos').textContent = `${order.findIndex(x => x.id === id) + 1} of ${order.length}`;
   $('#m-fu-note').value = '';
   renderReview(item);
+  fuSetReviewError('');
   selectReviewTab('finding');
   $('#m-fu-review').hidden = false;
   document.body.classList.add('m-fu-reviewing');
@@ -1910,6 +1919,7 @@ function renderReview(item) {
   sevEl.className = `m-fu-sev ${sev}`;
   sevEl.textContent = FU_SEVERITY[sev];
   $('#m-fu-review-title').textContent = item.title;
+  $('#m-fu-review-read').hidden = item.read || item.state !== 'proposed';
   const finding = item.finding || {};
   const evidence = (finding.evidence || []).map(line => `<li>${esc(line)}</li>`).join('');
   const report = /^https:\/\//i.test(item.report_url || '')
@@ -1927,6 +1937,29 @@ function renderReview(item) {
   const editor = $('#m-fu-prompt-text');
   if (document.activeElement !== editor) editor.value = item.prompt || item.proposed_prompt || '';
   renderReviewEdited();
+}
+
+function fuSetReviewError(message) {
+  const el = $('#m-fu-review-error');
+  el.textContent = message || '';
+  el.hidden = !message;
+}
+
+async function markReviewRead() {
+  const review = fu.review;
+  if (!review) return;
+  try {
+    fu.summary = await fuFetch('/v1/followups/read', {ids: [review.id]});
+    review.item.read = true;
+    const listed = fuItem(review.id);
+    if (listed) listed.read = true;
+    fuRenderBadge();
+    renderInbox();
+    renderReview(review.item);
+    $('#m-fu-review-back').focus();
+  } catch (err) {
+    if (err.status !== 401) fuSetReviewError(`Could not mark it read: ${err.message}`);
+  }
 }
 
 function renderReviewEdited() {
@@ -2306,6 +2339,9 @@ $('#m-fu-sheet-cancel').addEventListener('click', closeFollowupSheet);
 $('#m-fu-sheet-ok').addEventListener('click', confirmFollowupSheet);
 $('#m-fu-sheet').addEventListener('click', e => { if (e.target === $('#m-fu-sheet')) closeFollowupSheet(); });
 $('#m-fu-review-back').addEventListener('click', closeFollowupReview);
+$('#m-fu-review-read').addEventListener('click', markReviewRead);
+['mouseenter', 'focusin', 'touchstart'].forEach(name => $('#m-snackbar').addEventListener(name, () => clearTimeout(fu.snackTimer), {passive: true}));
+['mouseleave', 'focusout', 'touchend'].forEach(name => $('#m-snackbar').addEventListener(name, () => setTimeout(startSnackTimer), {passive: true}));
 $('#m-fu-review-queue').addEventListener('click', queueFromReview);
 $('#m-fu-review-account').addEventListener('click', e => openFollowupSheet(fu.review?.id, 'pick', e.currentTarget));
 $('#m-fu-reset').addEventListener('click', resetReviewPrompt);
