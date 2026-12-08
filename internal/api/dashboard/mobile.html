@@ -96,7 +96,7 @@
     <div id="m-inbox-list" aria-label="Follow-ups"></div>
     <div id="m-inbox-empty" class="m-empty m-fu-empty" hidden>
       <strong id="m-inbox-empty-title">Nothing to decide</strong>
-      <span id="m-inbox-empty-text">Follow-ups proposed by finished runs show up here.</span>
+      <span id="m-inbox-empty-text">Follow-ups from your audit jobs show up here.</span>
     </div>
   </section>
 
@@ -181,8 +181,9 @@
   <section id="m-fu-review" class="m-fu-review" role="dialog" aria-modal="true" aria-labelledby="m-fu-review-title" hidden>
     <div class="m-fu-review-head">
       <button id="m-fu-review-back" class="m-fu-back" type="button" aria-label="Back to inbox"><span aria-hidden="true">&#8249;</span> Inbox</button>
-      <span id="m-fu-review-pos" class="m-fu-pos"></span>
+      <span class="m-fu-head-right"><button id="m-fu-review-read" class="m-fu-mark-read" type="button" hidden>Mark read</button><span id="m-fu-review-pos" class="m-fu-pos"></span></span>
     </div>
+    <p id="m-fu-review-error" class="m-inline-error m-fu-review-error" role="alert" hidden></p>
     <div class="m-fu-review-body">
       <div class="m-fu-src">
         <span id="m-fu-review-sev" class="m-fu-sev"></span>
@@ -202,7 +203,7 @@
         </div>
         <label class="m-fu-field-label" for="m-fu-note">Note <small>optional · added under the prompt</small></label>
         <textarea id="m-fu-note" class="m-fu-note" rows="2" placeholder="e.g. Check SES sandbox limits first"></textarea>
-        <p class="m-fu-prov">Redline adds the source run and report link under the prompt.</p>
+        <p class="m-fu-prov">Redline adds the source job, run and report link below your prompt.</p>
       </div>
     </div>
     <div class="m-fu-review-foot">

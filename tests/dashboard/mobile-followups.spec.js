@@ -133,6 +133,7 @@ function followupsRoute(inbox) {
     const open = ['proposed', 'snoozed'].includes(item.state);
     if (action === 'queue') {
       if (!open) return json(409, { error: 'follow-up is no longer open' }), true;
+      if (inbox.settings.require_review && !body.reviewed) return json(409, { error: 'review required: open the follow-up and queue it from its review' }), true;
       Object.assign(item, { state: 'queued', read: true, queued_task_id: `followup-${item.id}`, queued_profile_id: body.profile_id || inbox.targets.default_profile_id });
       return json(200, { followup: item, task: { id: item.queued_task_id, name: `Follow-up: ${item.title}` } }), true;
     }
@@ -178,7 +179,9 @@ test('cards are grouped by run with severity, title, finding, job and age', asyn
   const high = card(page, 'Confirmation email takes 3+ minutes');
   await expect(high.locator('.m-fu-sev')).toHaveText('High');
   await expect(high).toContainText('4 of 5 attempts over 2 min; one at 3m41s.');
-  await expect(high).toContainText('ToneClone onboarding audit · 41m');
+  // The group header names the run and its age; cards inside don't repeat it.
+  await expect(groups.first().locator('.m-fu-group-head')).toContainText('41 mins ago');
+  await expect(high).not.toContainText('ToneClone onboarding audit');
   await expect(high).toHaveClass(/unread/);
   await expect(card(page, 'CLI quickstart command was renamed')).not.toHaveClass(/unread/);
   // Close to expiry: the last 20% of its time to live.
@@ -200,7 +203,7 @@ test('Queue queues on the default and Undo takes it back', async ({ page }) => {
   const { inbox } = await openInbox(page);
   await card(page, 'Confirmation email').getByRole('button', { name: 'Queue', exact: true }).click();
   const snack = page.locator('#m-snackbar');
-  await expect(snack).toContainText('Queued on steve');
+  await expect(page.locator('#m-snackbar-text')).toHaveText('Queued on steve');
   await expect(card(page, 'Confirmation email')).toHaveCount(0);
   expect(posts(inbox, '/fu-confirm-email/queue')[0].body).toEqual({});
   await expect(page.locator('#m-inbox-badge')).toHaveText('3');
@@ -221,6 +224,9 @@ test('the Queue caret opens an account sheet with state, reasons and the source 
   await expect(options.first()).toBeChecked();
   await expect(sheet.locator('label').first()).toContainText('Any account with surplus');
   await expect(sheet.locator('label').first()).toContainText('steve right now');
+  await expect(sheet.locator('label').first()).not.toContainText('default ·');
+  // Account labels only, never profile ids.
+  await expect(sheet).not.toContainText('toneclone-cc-');
   await expect(sheet.locator('label', { hasText: 'steve' }).nth(1)).toContainText('97% left');
   await expect(sheet.locator('label', { hasText: 'katie' })).toContainText('source');
   await expect(sheet.locator('label', { hasText: 'frank' })).toContainText('paused');
@@ -233,12 +239,12 @@ test('the Queue caret opens an account sheet with state, reasons and the source 
   expect(posts(inbox, '/fu-confirm-email/queue')[0].body).toEqual({ profile_id: 'toneclone-cc-jon' });
 });
 
-test('Snooze offers 1, 3 and 7 days', async ({ page }) => {
+test('Snooze offers 1 day, 3 days and 1 week', async ({ page }) => {
   const { inbox } = await openInbox(page);
   await card(page, '"Create account"').getByRole('button', { name: 'Snooze' }).click();
   const sheet = page.locator('#m-action-sheet');
   await expect(sheet.getByRole('button', { name: '1 day' })).toBeVisible();
-  await expect(sheet.getByRole('button', { name: '7 days' })).toBeVisible();
+  await expect(sheet.getByRole('button', { name: '1 week' })).toBeVisible();
   await sheet.getByRole('button', { name: '3 days' }).click();
   expect(posts(inbox, '/fu-create-disabled/snooze')[0].body).toEqual({ for: '3d' });
   await expect(page.locator('#m-snackbar')).toContainText('Snoozed for 3 days');
@@ -261,6 +267,7 @@ test('Dismiss removes the card and Undo restores it', async ({ page }) => {
 test('the empty inbox says there is nothing to decide', async ({ page }) => {
   await openInbox(page, { items: [] });
   await expect(page.locator('#m-inbox-empty')).toContainText('Nothing to decide');
+  await expect(page.locator('#m-inbox-empty')).toContainText('Follow-ups from your audit jobs show up here.');
   await expect(page.locator('#m-inbox-badge')).toBeHidden();
 });
 
@@ -276,6 +283,7 @@ test('Review shows the finding, and the agent prompt can be edited, reset and qu
   await expect(review).toContainText('New users wait on a blank screen');
 
   await review.getByRole('tab', { name: 'Agent prompt' }).click();
+  await expect(review).toContainText('Redline adds the source job, run and report link below your prompt.');
   const editor = review.getByRole('textbox', { name: 'Agent prompt' });
   await expect(editor).toHaveValue(CONFIRMATION_PROMPT);
   await expect(review.locator('.m-fu-edited')).toBeHidden();
@@ -297,7 +305,7 @@ test('Review shows the finding, and the agent prompt can be edited, reset and qu
   await page.getByRole('dialog', { name: 'Queue on…' }).getByRole('button', { name: 'Use this account' }).click();
   await review.getByRole('button', { name: 'Queue job · katie' }).click();
   await expect(review).toBeHidden();
-  expect(posts(inbox, '/fu-confirm-email/queue')[0].body).toEqual({ profile_id: 'toneclone-cc-katie', prompt: edited, note: 'Check SES first.' });
+  expect(posts(inbox, '/fu-confirm-email/queue')[0].body).toEqual({ profile_id: 'toneclone-cc-katie', prompt: edited, note: 'Check SES first.', reviewed: true });
   await expect(page.locator('#m-snackbar')).toContainText('Queued on katie');
 });
 
@@ -328,6 +336,55 @@ test('the tab bar keeps Runs last and arrow keys reach Inbox', async ({ page }) 
   await expect(page.locator('#m-inbox-panel')).toBeVisible();
   await page.keyboard.press('End');
   await expect(page.locator('#m-tab-runs')).toBeFocused();
+});
+
+test('Mark read in the review header marks just that follow-up read', async ({ page }) => {
+  const { inbox } = await openInbox(page);
+  await card(page, 'Confirmation email').getByRole('button', { name: /Review/ }).click();
+  const review = page.locator('#m-fu-review');
+  await review.getByRole('button', { name: 'Mark read' }).click();
+  await expect.poll(() => posts(inbox, '/v1/followups/read').pop()?.body).toEqual({ ids: ['fu-confirm-email'] });
+  await expect(review.getByRole('button', { name: 'Mark read' })).toBeHidden();
+  await expect(page.locator('#m-inbox-badge')).toHaveText('3');
+  await review.getByRole('button', { name: 'Back to inbox' }).click();
+  await expect(card(page, 'Confirmation email')).not.toHaveClass(/unread/);
+  // Already-read items don't offer it.
+  await card(page, 'CLI quickstart').getByRole('button', { name: /Review/ }).click();
+  await expect(review.getByRole('button', { name: 'Mark read' })).toBeHidden();
+});
+
+test('the unread bar takes the severity colour', async ({ page }) => {
+  await openInbox(page);
+  const bar = title => card(page, title).evaluate(el => getComputedStyle(el, '::before').backgroundColor);
+  const high = await bar('Confirmation email'), medium = await bar('"Create account"'), low = await bar('Tone preview spinner');
+  expect(new Set([high, medium, low]).size).toBe(3);
+});
+
+test('the undo snackbar stays while touched or focused', async ({ page }) => {
+  await openInbox(page);
+  await card(page, 'Tone preview spinner').getByRole('button', { name: 'Dismiss' }).click();
+  const snack = page.locator('#m-snackbar');
+  await expect(snack).toBeVisible();
+  await snack.getByRole('button', { name: 'Undo' }).focus();
+  await page.clock.runFor(12000);
+  await expect(snack).toBeVisible();
+  await page.locator('#m-inbox-heading').focus();
+  await page.clock.runFor(9000);
+  await expect(snack).toBeHidden();
+});
+
+test('when review became required elsewhere, a one-tap Queue opens the review instead', async ({ page }) => {
+  const { inbox } = await openInbox(page);
+  inbox.settings.require_review = true;
+  await card(page, 'Confirmation email').getByRole('button', { name: 'Queue', exact: true }).click();
+  const review = page.locator('#m-fu-review');
+  await expect(review).toBeVisible();
+  await expect(review.getByRole('alert')).toContainText('Review is required before queueing');
+  await review.getByRole('button', { name: /Queue job/ }).click();
+  await expect(review).toBeHidden();
+  expect(posts(inbox, '/fu-confirm-email/queue').pop().body).toMatchObject({ reviewed: true });
+  await expect(page.locator('#m-snackbar-text')).toHaveText('Queued on steve');
+  await expect(card(page, '"Create account"').getByRole('button', { name: 'Queue', exact: true })).toHaveCount(0);
 });
 
 // Pixel 9-sized captures for comparison with docs/design/followups/screenshots/04-mobile-push-macos.png.
