@@ -358,6 +358,10 @@ Development signing and direct device installation were verified on December 7,
 2026, on an iPhone 14 running iOS 26.3.1. Xcode is signed into the Crouton
 Creations team and generated development profiles for both the app and its
 notification extension. The app was installed and launched successfully.
+On December 8, 2026 the native suite (real Keychain, Go bridge; fixture-backed
+desktop tests skip on hardware) and all UI tests except the hosted demo passed on
+that iPhone 14. Settings > Developer > Enable UI Automation must be on, or the UI
+test runner fails with "Authentication failure".
 App Store distribution signing/export, an App Store Connect app record, APNs
 key setup/delivery, and TestFlight upload remain unverified; no distribution
 archive or TestFlight upload has been created by this workflow.

@@ -44,7 +44,8 @@ In order. Items in **bold** need the account owner.
 
 ## Device verification (before submitting)
 
-8. **On a physical iPhone:** pair over Tailscale and over the relay. Lock the phone and
+8. Done Dec 8: native and UI suites pass on an iPhone 14 (iOS 26.3.1) in the offline demo.
+   **Still on a physical iPhone:** pair over Tailscale and over the relay. Lock the phone and
    receive a push; confirm the notification extension enriches it, and measure its peak memory
    in Instruments (the limit is about 24 MB). Try Start/Stop firesale from a notification,
    VPN on/off, and sleep/wake.
