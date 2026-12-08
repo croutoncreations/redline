@@ -401,3 +401,39 @@ func TestFollowupSettingsRoundTripAndTaskTTL(t *testing.T) {
 		t.Fatalf("task ttl = %v err=%v", days, err)
 	}
 }
+
+func TestALateWakeStillGetsTheTimeThatWasLeft(t *testing.T) {
+	t.Parallel()
+	db := openTaskDB(t)
+	item := proposeOne(t, db, store.FollowupPolicy{TTL: 10 * 24 * time.Hour})
+	until := fuBase.Add(24 * time.Hour)
+	if err := db.SnoozeFollowup(t.Context(), item.ID, until, fuBase); err != nil {
+		t.Fatal(err)
+	}
+	// Redline was off for 30 days; the first sweep after it comes back wakes it.
+	late := fuBase.Add(30 * 24 * time.Hour)
+	if n, err := db.SweepFollowups(t.Context(), late); err != nil || n.Woken != 1 || n.Expired != 0 {
+		t.Fatalf("late sweep = %+v err=%v", n, err)
+	}
+	got, _ := db.GetFollowup(t.Context(), item.ID)
+	if got.State != domain.FollowupProposed || got.ExpiresAt == nil || !got.ExpiresAt.Equal(late.Add(10*24*time.Hour)) {
+		t.Fatalf("woken = %+v", got)
+	}
+}
+
+func TestDeletingAQueuedFollowupsJobReopensIt(t *testing.T) {
+	t.Parallel()
+	db := openTaskDB(t)
+	item := proposeOne(t, db, store.FollowupPolicy{})
+	task, err := db.QueueFollowup(t.Context(), item.ID, store.QueueFollowupRequest{ProfileID: "tc-katie"}, fuBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteTask(t.Context(), task.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := db.GetFollowup(t.Context(), item.ID)
+	if got.State != domain.FollowupProposed || got.QueuedTaskID != "" {
+		t.Fatalf("after deleting its job: %+v", got)
+	}
+}

@@ -283,6 +283,12 @@ func (d *DB) DeleteTask(ctx context.Context, id string) error {
 	if references > 0 {
 		return fmt.Errorf("%w: task %q has run or scheduler history; disable it instead", ErrConflict, id)
 	}
+	// A follow-up queued as this job goes back to the inbox.
+	if _, err := tx.ExecContext(ctx, `UPDATE followups SET state = 'proposed', queued_task_id = NULL,
+queued_profile_id = NULL, acted_at = NULL, updated_at = ? WHERE queued_task_id = ? AND state = 'queued'`,
+		formatTime(time.Now().UTC()), id); err != nil {
+		return fmt.Errorf("reopen follow-up: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM tasks WHERE id = ?`, id); err != nil {
 		return fmt.Errorf("delete task: %w", err)
 	}

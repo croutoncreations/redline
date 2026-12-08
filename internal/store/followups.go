@@ -508,6 +508,11 @@ WHERE state = 'snoozed' AND snoozed_until <= ?`, stamp)
 		if err != nil {
 			return sweep, err
 		}
+		// The time left restarts when it actually wakes, even if Redline was
+		// not running when the snooze ended.
+		if now.After(until) {
+			until = now
+		}
 		var expires any
 		if item.ttl.Valid && item.ttl.Int64 > 0 {
 			expires = formatTime(until.Add(time.Duration(item.ttl.Int64) * time.Second))
