@@ -60,6 +60,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Config load errors now name the file and the offending value: a missing config file reports its path and the `--config` flag, and `active_policy`, `weekly_policy`, `session_reserve` and `reset_signals.poll_interval` errors show the value received (and the defined policy names).
 - Cursor plan names that begin with a non-ASCII character are no longer corrupted when Redline
   title-cases them for display.
 - The mobile web account carousel keeps a stable height at large text sizes. Its overview cue no
