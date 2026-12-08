@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -836,6 +837,12 @@ func runStatus(client apiclient.Client, args []string, stdout, stderr io.Writer)
 	var snapshot decision.UsageSnapshot
 	path := "/v1/providers/" + url.PathEscape(provider) + "/status"
 	if err := client.Do(context.Background(), http.MethodGet, path, nil, &snapshot); err != nil {
+		var statusErr *apiclient.StatusError
+		if errors.As(err, &statusErr) && statusErr.Code == http.StatusNotFound {
+			if explainNoSnapshot(client, provider, stderr) {
+				return 2
+			}
+		}
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
@@ -866,6 +873,40 @@ func runStatus(client apiclient.Client, args []string, stdout, stderr io.Writer)
 		}
 	}
 	return 0
+}
+
+// explainNoSnapshot handles a status 404 for an account that is configured but
+// has no usage record yet (for example before its provider login). It reports
+// the account state and recovery hint `account list` shows, and returns false
+// when the account is unknown so the caller prints the original error. The
+// caller exits 2, as for an UNKNOWN decision: no snapshot never reads as usable.
+func explainNoSnapshot(client apiclient.Client, provider string, stderr io.Writer) bool {
+	var response cliAccounts
+	if err := client.Do(context.Background(), http.MethodGet, "/v1/accounts", nil, &response); err != nil {
+		return false
+	}
+	for _, account := range response.Accounts {
+		if account.ID != provider {
+			continue
+		}
+		state := account.Status
+		if account.Disabled {
+			state = "disabled"
+		}
+		if state == "" {
+			state = "unknown"
+		}
+		fmt.Fprintf(stderr, "%s: no usage snapshot yet (account state: %s", provider, state)
+		if account.LastError != "" {
+			fmt.Fprintf(stderr, " - %s", account.LastError)
+		}
+		fmt.Fprintln(stderr, ")")
+		if account.SignIn != "" {
+			fmt.Fprintf(stderr, "  %s\n", account.SignIn)
+		}
+		return true
+	}
+	return false
 }
 
 func runUsage(client apiclient.Client, args []string, stdout, stderr io.Writer) int {

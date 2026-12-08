@@ -1241,3 +1241,28 @@ policies:
 		t.Fatalf("no output expected on failure; got: %s", stdout.String())
 	}
 }
+
+func TestStatusExplainsConfiguredAccountWithoutSnapshot(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/providers/codex-main/status", "/v1/providers/ghost/status":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = fmt.Fprint(w, `{"error":"record not found for provider account \"x\""}`)
+		case "/v1/accounts":
+			_, _ = fmt.Fprint(w, `{"accounts":[{"id":"codex-main","provider":"codex","status":"error","last_error":"not signed in","sign_in":"Sign in with `+"`codex login`"+`"}]}`)
+		}
+	}))
+	defer server.Close()
+	var stdout, stderr bytes.Buffer
+	exit := cli.Run([]string{"--api", server.URL, "status", "--provider", "codex-main"}, &stdout, &stderr, time.Now)
+	for _, want := range []string{"codex-main: no usage snapshot yet (account state: error - not signed in)", "codex login"} {
+		if exit != 2 || !strings.Contains(stderr.String(), want) || strings.Contains(stderr.String(), "404") {
+			t.Fatalf("exit=%d stderr=%s want %q", exit, stderr.String(), want)
+		}
+	}
+	stderr.Reset()
+	exit = cli.Run([]string{"--api", server.URL, "status", "--provider", "ghost"}, &stdout, &stderr, time.Now)
+	if exit != 1 || !strings.Contains(stderr.String(), "404") {
+		t.Fatalf("unknown account: exit=%d stderr=%s", exit, stderr.String())
+	}
+}
