@@ -153,6 +153,18 @@ class InboxViewModelTest {
         assertTrue("read all" in source.calls)
     }
 
+    @Test fun aReviewRequiredRefusalOpensTheReviewInsteadOfAnError() = runTest(dispatcher) {
+        val source = Source()
+        val model = InboxViewModel(source, dispatcher)
+        model.refresh(); dispatcher.scheduler.advanceUntilIdle()
+        // The setting was switched on elsewhere after this phone last loaded it.
+        source.refuse = "review required: open the follow-up and queue it from its review"
+        model.queue("a"); dispatcher.scheduler.advanceUntilIdle()
+        source.refuse = null
+        assertEquals("a", model.state.value.review?.id)
+        assertTrue(model.state.value.requireReview)
+    }
+
     @Test fun queueOnTheDefaultOffersUndo() = runTest(dispatcher) {
         val source = Source()
         val model = InboxViewModel(source, dispatcher)

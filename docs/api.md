@@ -375,7 +375,7 @@ GET    /v1/followups/{id}
 PATCH  /v1/followups/{id}                {prompt}   save an edited prompt
 POST   /v1/followups/{id}/reset-prompt
 GET    /v1/followups/{id}/targets        {default_profile_id, default_target, targets: […]}
-POST   /v1/followups/{id}/queue          {profile_id?, prompt?, note?, now?} -> {followup, task, dispatch?, dispatch_error?}
+POST   /v1/followups/{id}/queue          {profile_id?, prompt?, note?, now?, reviewed?} -> {followup, task, dispatch?, dispatch_error?}
 POST   /v1/followups/{id}/undo           remove the queued job if it hasn't started
 POST   /v1/followups/{id}/dismiss        {reason?}
 POST   /v1/followups/{id}/snooze         {for: "3d"} | {until: RFC 3339}
@@ -387,7 +387,9 @@ PATCH  /v1/settings/followups            {default_target?, ttl_days?, ttl_days_b
                                           require_review?, task_ttl_days?: {task: days|null}}
 ```
 
-Queueing or acting on a follow-up that is no longer open returns `409`. A profile that isn't one of
+Queueing or acting on a follow-up that is no longer open returns `409`. With "require review" on,
+queueing returns `409` unless the request says `reviewed: true` (review screens send it), and
+`queue-all` is refused. A profile that isn't one of
 the follow-up's targets, or an account that can't run work now, returns `400`.
 
 ## Related

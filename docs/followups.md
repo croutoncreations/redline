@@ -95,6 +95,7 @@ their reasons recorded on the run as a `followups.proposed` event; the valid one
 | Expiry by severity | Critical and high never expire | Overrides the default for a severity. |
 | Expiry per job | None | `task_ttl_days: {"<task id>": 14}` overrides the default for one job's items (not the severity overrides). |
 | Push | High and critical | `high`, `all` or `off`. |
+| Require review | Off | Every Queue becomes Review: a follow-up can only be queued from its review screen (or `redline followups queue --reviewed` after `show`). Queue all, one-tap notification Queue and the MCP queue tool are refused. |
 
 ## Notifications
 
@@ -113,7 +114,7 @@ Event data: `count`, `critical`, `high`, `medium`, `low`, `titles` (up to three,
 ```sh
 redline followups                     # open items, most severe first (* = unread)
 redline followups show fu_…
-redline followups queue fu_… [--profile P] [--note "…"] [--now]
+redline followups queue fu_… [--profile P] [--note "…"] [--now] [--reviewed]
 redline followups dismiss fu_… [--reason "…"]
 redline followups snooze fu_… --for 3d
 redline followups restore fu_…

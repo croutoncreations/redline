@@ -15,7 +15,7 @@ import (
 
 const followupsUsage = `usage: redline followups [list [--state S] [--run ID] [--json]]
        redline followups show ID [--json]
-       redline followups queue ID [--profile P] [--note TEXT] [--now]
+       redline followups queue ID [--profile P] [--note TEXT] [--now] [--reviewed]
        redline followups dismiss ID [--reason TEXT]
        redline followups snooze ID --for 1d
        redline followups restore ID
@@ -96,10 +96,11 @@ func runFollowups(client apiclient.Client, args []string, stdout, stderr io.Writ
 		profile := flags.String("profile", "", "profile to run on (default: your follow-up default)")
 		note := flags.String("note", "", "a note appended to the prompt")
 		now := flags.Bool("now", false, "also try to start it now (still budget-checked)")
+		reviewed := flags.Bool("reviewed", false, "you have read the prompt (`followups show`); required when review is required")
 		if flags.Parse(reorderID(args)) != nil || flags.NArg() != 1 {
 			return usage()
 		}
-		body := map[string]any{"profile_id": *profile, "note": *note, "now": *now}
+		body := map[string]any{"profile_id": *profile, "note": *note, "now": *now, "reviewed": *reviewed}
 		var result struct {
 			Task          domain.Task `json:"task"`
 			DispatchError string      `json:"dispatch_error"`

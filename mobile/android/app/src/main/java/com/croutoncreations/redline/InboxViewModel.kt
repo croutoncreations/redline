@@ -200,7 +200,15 @@ class InboxViewModel(
     }
 
     private fun send(id: String, profileId: String, prompt: String, note: String, reviewed: Boolean) {
-        act(id, onSuccess = { raw ->
+        act(id, onFailure = { message ->
+            // "Require review" was switched on after the settings loaded: go
+            // to the review rather than showing the refusal.
+            if (!reviewed && message.startsWith("review required")) {
+                _state.update { it.copy(requireReview = true, sheetFor = null) }
+                openReview(id, profileId)
+                true
+            } else false
+        }, onSuccess = { raw ->
             val result = redlineJson.decodeFromString(FollowupQueueResult.serializer(), raw)
             val profile = result.task.executionProfileId.ifBlank { profileId }
             val known = _state.value.targets.values.any { list -> list.targets.any { it.profileId == profile } }
@@ -437,7 +445,12 @@ class InboxViewModel(
      * Runs one action on [key]. A refused action is a snackbar, not a
      * full-screen failure: the list on screen is still right.
      */
-    private fun act(key: String, onSuccess: (String) -> Unit, call: () -> String) {
+    private fun act(
+        key: String,
+        onFailure: (String) -> Boolean = { false },
+        onSuccess: (String) -> Unit,
+        call: () -> String,
+    ) {
         if (key in _state.value.working) return
         _state.update { it.copy(working = it.working + key) }
         viewModelScope.launch {
@@ -448,7 +461,8 @@ class InboxViewModel(
                 onSuccess = { raw -> onSuccess(raw) },
                 onFailure = { error ->
                     if (error is CancellationException) throw error
-                    _state.update { it.copy(message = InboxMessage(source.errorMessage(error))) }
+                    val message = source.errorMessage(error)
+                    if (!onFailure(message)) _state.update { it.copy(message = InboxMessage(message)) }
                 },
             )
         }
