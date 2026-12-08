@@ -232,9 +232,15 @@ final class AppModel {
         case .usage(let view):
             usageVersion += 1; acceptUsage(view); streamState = "live"
         case .state(let state):
+            let wasLive = streamState == "live"
             streamState = state
             if ["reconnecting", "failed", "unauthorized"].contains(state) { fresh = false }
             if state == "unauthorized" { usageError = "Your Mac rejected this pairing. Scan a new code." }
+            // A dropped stream (tailnet gone) should not leave the screen waiting
+            // for the next poll: read once now, which uses the relay if needed.
+            if wasLive && ["reconnecting", "relayed"].contains(state) {
+                Task { [weak self] in await self?.refreshVisible(identity: identity, foreground: foreground) }
+            }
         }
     }
     private func refreshVisible(identity: UUID, foreground: UUID) async {

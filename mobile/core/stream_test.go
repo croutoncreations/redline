@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -404,6 +405,66 @@ func TestStreamReportsRelayedRatherThanReconnectingForever(t *testing.T) {
 			t.Fatal("the stream never reported a terminal state")
 		}
 	}
+}
+
+// A tailnet peer that drops off does not refuse connections: packets vanish and
+// the dial hangs. Observed on an iPhone with Tailscale switched off, the app
+// showed "reconnecting" for ~40s before reaching the relay. With a relay
+// configured, a silent direct route must give way within a few seconds.
+func TestHangingDirectRouteGivesWayToTheRelayQuickly(t *testing.T) {
+	client := NewClient("http://"+hangingAddress(t), "token")
+	client.SetRelayFallback(RelayFallbackWithStatus(
+		func(method, path, body string) (int, string, error) {
+			return 200, `{"providers":[]}`, nil
+		}))
+	start := time.Now()
+	if _, err := client.FetchUsage(); err != nil {
+		t.Fatalf("usage over the relay: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 8*time.Second {
+		t.Fatalf("request reached the relay after %s, want well under the 20s request timeout", elapsed)
+	}
+
+	states := make(chan string, 8)
+	stream := client.StreamUsage(stateRecorder{states: states})
+	defer stream.Stop()
+	deadline := time.After(8 * time.Second)
+	for {
+		select {
+		case state := <-states:
+			if state == StreamStateRelayed {
+				return
+			}
+		case <-deadline:
+			t.Fatal("stream sat on a hanging direct route instead of reporting relayed")
+		}
+	}
+}
+
+// hangingAddress accepts nothing and never refuses: a listener whose backlog is
+// full is the portable stand-in for a peer that has left the network.
+func hangingAddress(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	// Accept connections but never answer, so the request hangs after connect.
+	go func() {
+		var held []net.Conn
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				for _, c := range held {
+					c.Close()
+				}
+				return
+			}
+			held = append(held, conn)
+		}
+	}()
+	return listener.Addr().String()
 }
 
 type stateRecorder struct{ states chan string }

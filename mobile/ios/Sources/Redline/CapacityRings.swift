@@ -302,16 +302,25 @@ struct StatusBadge: View {
     let status: TileStatus
     var size: CGFloat = 11
     var body: some View {
-        let color = Palette.tone(status.tone)
-        HStack(spacing: 5) {
-            switch status.label {
-            case "Paused": Text("❚❚").font(.system(size: 8)).foregroundStyle(color)
-            case "Sign in", "Out of date": Text("⚠").scaledFont(size).foregroundStyle(color)
-            default:
-                Circle().fill(status.tone == .good ? color : .clear).overlay(Circle().stroke(color, lineWidth: 1.5)).frame(width: 7, height: 7)
-            }
-            Text(status.label).scaledFont(size).foregroundStyle(color).lineLimit(1).truncationMode(.tail)
+        // A narrow tile drops the word rather than showing a lone "…"; the tile's
+        // VoiceOver sentence still says the status.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 5) { glyph; label }
+            HStack(spacing: 5) { glyph; label.frame(minWidth: 34, alignment: .leading) }
+            glyph
         }
+    }
+    private var color: Color { Palette.tone(status.tone) }
+    @ViewBuilder private var glyph: some View {
+        switch status.label {
+        case "Paused": Text("❚❚").font(.system(size: 8)).foregroundStyle(color)
+        case "Sign in", "Out of date": Text("⚠").scaledFont(size).foregroundStyle(color)
+        default:
+            Circle().fill(status.tone == .good ? color : .clear).overlay(Circle().stroke(color, lineWidth: 1.5)).frame(width: 7, height: 7)
+        }
+    }
+    private var label: some View {
+        Text(status.label).scaledFont(size).foregroundStyle(color).lineLimit(1).truncationMode(.tail)
     }
 }
 
