@@ -38,8 +38,9 @@ Implemented in this pass:
 - An Efficiency tab between Usage and Queue, matching Android's: allowance used,
   lost at reset and used by Redline jobs per account, with range and early-reset controls.
 
-App Store submission assets remain. APNs delivery and background action
-presentation still need physical device verification; the deployed broker has
+App Store submission materials (listing, review notes, privacy answers,
+screenshots, checklist) are in [docs/app-store](app-store/README.md). APNs
+delivery and background action presentation still need physical device verification; the deployed broker has
 live smoke coverage. There is no always-running background connection.
 
 ## Build and run
@@ -157,6 +158,7 @@ to review firesale UI and an ordinarily paired desktop for real scheduling.
 | Run event timeline and read markers | Implemented |
 | Account discovery and editing | Implemented; staged on the paired Mac |
 | Classic layout option | Implemented; Rings remains the default |
+| Ring layout (summary strip, tiles, sections, Grok tiles, account detail) | Implemented; iOS navigation bar instead of the Android app bar |
 | Efficiency tab (ranges, early resets, account detail charts) | Implemented; hosted demo shows it as unavailable |
 | Notification firesale actions | Implemented; real APNs/device verification remains |
 | Camera, VPN/cellular, locked-device APNs, TestFlight | Device/account verification remains |
@@ -206,7 +208,8 @@ that dedicated simulator only, and keeps its private key in memory. It never
 changes host TLS trust. The tests pair two native clients over Noise, verify
 separate state, release one, and confirm that it becomes unreachable while the
 other remains usable. A UI test connects, displays relay data, and leaves.
-Model/native/UI suites currently contain 47/25/10 tests, including staged account
+Model/native/UI suites currently contain 66/25/14 tests,
+including staged account
 changes against a disposable accounts file, Classic layout persistence, actual
 Keychain pairing changes, native notification category options, and replay guards. This does not validate
 real camera hardware, cellular/VPN changes, or delivery while the phone is locked.

@@ -66,7 +66,7 @@ struct EfficiencyDetailScreen: View {
                 HStack(spacing: 10) {
                     if let account = found?.account { ProviderBadge(provider: account.provider, size: 34) }
                     VStack(alignment: .leading, spacing: 2) {
-                        Eyebrow(text: [found.map { providerName($0.account.provider) }, model.reportRange.title(unit: found?.unit ?? "wk")].compactMap { $0 }.joined(separator: " · "), color: Palette.red)
+                        MonoEyebrow(text: [found.map { providerName($0.account.provider) }, model.reportRange.title(unit: found?.unit ?? "wk")].compactMap { $0 }.joined(separator: " · "), color: Palette.red)
                         Text(found?.account.label ?? "Account").font(.title2.weight(.bold)).lineLimit(1).accessibilityAddTraits(.isHeader)
                     }
                 }.padding(.top, 4)
@@ -100,7 +100,7 @@ private struct EfficiencyHeader: View {
         HStack(alignment: .bottom) {
             if let title {
                 VStack(alignment: .leading, spacing: 2) {
-                    Eyebrow(text: "Efficiency", color: Palette.red)
+                    MonoEyebrow(text: "Efficiency", color: Palette.red)
                     Text(title).font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
                 }
             }
@@ -160,7 +160,7 @@ private func toneColor(_ used: Double) -> Color {
 }
 private func plural(_ count: Int, _ noun: String) -> String { "\(count) \(noun)\(count == 1 ? "" : "s")" }
 
-private struct Eyebrow: View {
+private struct MonoEyebrow: View {
     let text: String
     let color: Color
     var size: CGFloat = 10
@@ -208,7 +208,7 @@ private struct HeroStat: View {
     var end = false
     var body: some View {
         VStack(alignment: end ? .trailing : .leading, spacing: 2) {
-            Eyebrow(text: label, color: Palette.muted, size: 8)
+            MonoEyebrow(text: label, color: Palette.muted, size: 8)
             Text(value).font(.system(size: 16, weight: .semibold, design: .monospaced)).foregroundStyle(color)
         }
     }
@@ -220,7 +220,7 @@ private struct Hero: View {
     var body: some View {
         let totals = group.totals
         HeroCard {
-            Eyebrow(text: "Weekly allowance used", color: Palette.good)
+            MonoEyebrow(text: "Weekly allowance used", color: Palette.good)
             Text(Efficiency.percentText(totals.used)).font(.system(size: 34, weight: .semibold, design: .monospaced)).foregroundStyle(Palette.good)
             HStack(alignment: .top) {
                 HeroStat(label: "Lost", value: Efficiency.amountText(totals.lost, unit: group.unit, lastWindow: lastWindow), color: Palette.lostText)
@@ -239,7 +239,7 @@ private struct DetailHero: View {
     var body: some View {
         let account = detail.account, lastWindow = detail.range == .last
         HeroCard {
-            Eyebrow(text: "\(detail.period == "monthly" ? "Monthly" : "Weekly") allowance used", color: Palette.good)
+            MonoEyebrow(text: "\(detail.period == "monthly" ? "Monthly" : "Weekly") allowance used", color: Palette.good)
             HStack(alignment: .lastTextBaseline, spacing: 8) {
                 Text(Efficiency.percentText(account.used)).font(.system(size: 34, weight: .semibold, design: .monospaced)).foregroundStyle(toneColor(account.used))
                 if let scope = lastWindow ? account.lastWindow.map({ "window ended \(Efficiency.shortDate($0.endedAt))" }) : "average of \(plural(account.windows, "window"))" {

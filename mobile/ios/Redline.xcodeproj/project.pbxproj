@@ -16,6 +16,7 @@
 		25212345D6EF7863B16F8B3E /* NotificationActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC81A200A4D072EB6802491 /* NotificationActions.swift */; };
 		464BEF646D4081EC082960E0 /* RedlineCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2DF8134A8A0777076A72511B /* RedlineCore.xcframework */; };
 		49153452EA86921A1E2A883D /* RedlineMobileKit in Frameworks */ = {isa = PBXBuildFile; productRef = 5A2FE2B7A3578B7684305AB4 /* RedlineMobileKit */; };
+		4A49EE0DBC8CA098E15F01B7 /* RedlineScreenshotTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB6B3EC7EE6F6C868D737E49 /* RedlineScreenshotTests.swift */; };
 		4C4CBE39F02B04E3E9C846AF /* CoreService.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0CD96CFEC820964C173F7A0 /* CoreService.swift */; };
 		4DB52DA0B89D385AF92F5405 /* CapacityRings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BFBDFA15975FF96E5BEB382 /* CapacityRings.swift */; };
 		50D965C8F48F5C855BD152E7 /* RelayFallbackBridge.m in Sources */ = {isa = PBXBuildFile; fileRef = 74652CBF92E3732E4B38EB4D /* RelayFallbackBridge.m */; };
@@ -128,6 +129,7 @@
 		E24FF93B5528D0BEFC252326 /* Redline-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Redline-Bridging-Header.h"; sourceTree = "<group>"; };
 		E97DF152F0FDB5FCE45AF461 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		E9E5AD107E2BCBB2094E7C72 /* PaceCharts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaceCharts.swift; sourceTree = "<group>"; };
+		EB6B3EC7EE6F6C868D737E49 /* RedlineScreenshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RedlineScreenshotTests.swift; sourceTree = "<group>"; };
 		F38F28203A7D734E5EFBAB57 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		FC468BB05CBF6704FB0FBCCC /* ClassicUsage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClassicUsage.swift; sourceTree = "<group>"; };
 		FF5492A029BDF549B3B2B92D /* TaskManagerScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskManagerScreen.swift; sourceTree = "<group>"; };
@@ -194,6 +196,7 @@
 		57F9C262D84417B6F801F741 /* UITests */ = {
 			isa = PBXGroup;
 			children = (
+				EB6B3EC7EE6F6C868D737E49 /* RedlineScreenshotTests.swift */,
 				DF8390E9A4DEAF6986EDE074 /* RedlineUITests.swift */,
 			);
 			path = UITests;
@@ -425,6 +428,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				4A49EE0DBC8CA098E15F01B7 /* RedlineScreenshotTests.swift in Sources */,
 				80BF9617DAD3EED9A1A118D6 /* RedlineUITests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

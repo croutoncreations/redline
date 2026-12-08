@@ -22,7 +22,8 @@ trap cleanup EXIT
 capture() {
   local set="$1" pattern="$2"
   local device simulator result
-  device="$(xcrun simctl list devicetypes -j | jq -r --arg p "${pattern}" '[.devicetypes[] | select(.name | test($p))] | last | .identifier')"
+  # Newest model: device types are not listed in release order.
+  device="$(xcrun simctl list devicetypes -j | jq -r --arg p "${pattern}" '[.devicetypes[] | select(.name | test($p))] | max_by(.name | [scan("[0-9]+") | tonumber]) | .identifier')"
   [[ -n "${device}" && "${device}" != null ]] || { printf 'No simulator type matches %s\n' "${pattern}" >&2; exit 1; }
   simulator="$(xcrun simctl create "redline-screenshots-${set}" "${device}" "${runtime}")"
   created+=("${simulator}")
@@ -31,7 +32,7 @@ capture() {
   xcrun simctl status_bar "${simulator}" override --time 9:41 --dataNetwork wifi --wifiMode active \
     --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100
   result="$(mktemp -d)/screenshots.xcresult"
-  xcodebuild -project Redline.xcodeproj -scheme Redline \
+  TEST_RUNNER_REDLINE_SCREENSHOTS=1 xcodebuild -project Redline.xcodeproj -scheme Redline \
     -destination "platform=iOS Simulator,id=${simulator}" -derivedDataPath .build-xcode \
     -only-testing:RedlineUITests/RedlineScreenshotTests -resultBundlePath "${result}" \
     CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- test

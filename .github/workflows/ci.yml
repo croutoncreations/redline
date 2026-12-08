@@ -431,7 +431,7 @@ jobs:
       - name: Test the iOS app on a fresh simulator
         run: |
           runtime="$(xcrun simctl list runtimes iOS -j | jq -r '[.runtimes[] | select(.isAvailable)] | last | .identifier')"
-          device="$(xcrun simctl list devicetypes -j | jq -r '[.devicetypes[] | select(.name | test("^iPhone [0-9]+$"))] | last | .identifier')"
+          device="$(xcrun simctl list devicetypes -j | jq -r '[.devicetypes[] | select(.name | test("^iPhone [0-9]+$"))] | max_by(.name | [scan("[0-9]+") | tonumber]) | .identifier')"
           simulator="$(xcrun simctl create redline-ci "${device}" "${runtime}")"
           xcrun simctl boot "${simulator}"
           ./scripts/test-ios.sh "${simulator}"
