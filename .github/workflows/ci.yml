@@ -157,6 +157,16 @@ jobs:
             scripts/update-homebrew-cask.sh dist/cask-check/Redline-0.0.0-universal.dmg \
             > dist/cask-check/Casks/redline.rb
       - uses: Homebrew/actions/setup-homebrew@f9676f1ffe2e1a720f81b2c54c51cfb99915ec14 # main
+      # Homebrew 7.0.20 (Homebrew/brew f4608841) makes `brew audit --os=all`
+      # fetch api/internal/packages.<arch>_macos.jws.json, which
+      # formulae.brew.sh does not publish (404), so every cask audit errors.
+      # Hold 7.0.19 until a later release audits casks again; then delete
+      # this step and the one in release.yml.
+      - name: Pin Homebrew to 7.0.19
+        run: |
+          git -C "$(brew --repository)" fetch --quiet --tags origin
+          git -C "$(brew --repository)" checkout --quiet --force -B stable 7.0.19
+          brew --version
       - name: brew style and brew audit --strict
         run: scripts/brew-lint.sh dist/homebrew/Formula/redline.rb dist/cask-check/Casks/redline.rb
 
