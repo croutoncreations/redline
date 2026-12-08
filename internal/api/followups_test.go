@@ -335,3 +335,20 @@ func TestExpiredAndWokenFollowupsAreUpToDateWheneverTheInboxIsRead(t *testing.T)
 		t.Fatalf("summary = %+v", list.Summary)
 	}
 }
+
+func TestRequireReviewRefusesUnreviewedQueueing(t *testing.T) {
+	server, _ := followupServer(t)
+	var settings map[string]any
+	patchJSON(t, server.URL+"/v1/settings/followups", map[string]any{"require_review": true}, &settings)
+	id := firstFollowupID(t, server.URL)
+	status, body := send(t, http.MethodPost, server.URL+"/v1/followups/"+id+"/queue", map[string]any{})
+	if status != http.StatusConflict || !strings.Contains(string(body), "review") {
+		t.Fatalf("unreviewed queue status=%d body=%s", status, body)
+	}
+	if status, body := send(t, http.MethodPost, server.URL+"/v1/runs/run-1/followups/queue-all", map[string]any{}); status != http.StatusConflict {
+		t.Fatalf("queue-all with review required status=%d body=%s", status, body)
+	}
+	if status, body := send(t, http.MethodPost, server.URL+"/v1/followups/"+id+"/queue", map[string]any{"reviewed": true}); status != http.StatusOK {
+		t.Fatalf("reviewed queue status=%d body=%s", status, body)
+	}
+}

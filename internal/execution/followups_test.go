@@ -140,3 +140,60 @@ func admittedRepoRun(t *testing.T) (*store.DB, domain.Run, domain.Task, domain.E
 	}
 	return db, run, task, profile
 }
+
+func TestAFindingSeenAgainIsRefreshedQuietly(t *testing.T) {
+	db, run, task, profile := admittedRepoRun(t)
+	body := `{"version":1,"followups":[{"id":"fix-a","title":"Fix A","finding":{"summary":"A is broken."},"severity":"high","prompt":"Fix A."}]}`
+	notifier := &fakeNotifier{}
+	executor := execution.Executor{
+		Store: db, Workspaces: &fakeWorkspaces{workspace: domain.Workspace{Directory: t.TempDir()}},
+		Harness: writingHarness{body: body}, Notifier: notifier, OutputDirectory: t.TempDir(), Now: steppedClock(run.StartedAt),
+		Followups: execution.FollowupIntake{Store: db},
+	}
+	if err := executor.Execute(context.Background(), run, task, profile); err != nil {
+		t.Fatal(err)
+	}
+	second, err := db.AdmitTask(context.Background(), "run-audit-2", task.ID, profile.ProviderAccountID, "", run.StartedAt.Add(24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	executor.Now = steppedClock(second.StartedAt)
+	if err := executor.Execute(context.Background(), second, task, profile); err != nil {
+		t.Fatal(err)
+	}
+	var proposed []domain.NotificationEvent
+	for _, event := range notifier.events {
+		if event.Type == domain.EventFollowupProposed {
+			proposed = append(proposed, event)
+		}
+	}
+	if len(proposed) != 2 {
+		t.Fatalf("events = %d", len(proposed))
+	}
+	again := proposed[1]
+	if again.Data["push"] != "false" || again.Data["count"] != "0" || again.Data["seen_again"] != "1" || again.Data["followup_id"] != "" {
+		t.Fatalf("seen-again event = %+v", again.Data)
+	}
+}
+
+func TestRequireReviewTakesTheOneTapQueueOffTheNotification(t *testing.T) {
+	db, run, task, profile := admittedRepoRun(t)
+	if err := db.SaveFollowupSettings(context.Background(), []byte(`{"default_target":"any","ttl_days":30,"push":"high","require_review":true}`), run.StartedAt); err != nil {
+		t.Fatal(err)
+	}
+	notifier := &fakeNotifier{}
+	executor := execution.Executor{
+		Store: db, Workspaces: &fakeWorkspaces{workspace: domain.Workspace{Directory: t.TempDir()}},
+		Harness:  writingHarness{body: `{"version":1,"followups":[{"id":"fix-a","title":"Fix A","finding":{"summary":"s"},"severity":"critical","prompt":"p"}]}`},
+		Notifier: notifier, OutputDirectory: t.TempDir(), Now: steppedClock(run.StartedAt),
+		Followups: execution.FollowupIntake{Store: db},
+	}
+	if err := executor.Execute(context.Background(), run, task, profile); err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range notifier.events {
+		if event.Type == domain.EventFollowupProposed && (event.Data["followup_id"] != "" || event.Data["push"] != "true") {
+			t.Fatalf("data = %+v", event.Data)
+		}
+	}
+}

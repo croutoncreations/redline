@@ -2434,7 +2434,7 @@ async function closeReview() {
 async function queueFromReview(now) {
   if (!fuReview) return;
   const item = fuReview.item, button = now ? $('#fu-queue-now') : $('#fu-queue');
-  const body = { prompt: $('#fu-prompt').value, note: $('#fu-note').value.trim() };
+  const body = { prompt: $('#fu-prompt').value, note: $('#fu-note').value.trim(), reviewed: true };
   if ($('#fu-target').value) body.profile_id = $('#fu-target').value;
   if (now) body.now = true;
   if (body.prompt === item.proposed_prompt && !item.edited) delete body.prompt;

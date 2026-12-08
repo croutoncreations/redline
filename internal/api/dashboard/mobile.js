@@ -1743,6 +1743,7 @@ async function queueFollowup(id, options = {}) {
   if (options.profileID) body.profile_id = options.profileID;
   if (options.prompt !== undefined) body.prompt = options.prompt;
   if (options.note) body.note = options.note;
+  if (options.reviewed) body.reviewed = true;
   await fuAct(id, 'queue', body, async result => {
     fuRemoveLocally(id);
     const profile = result.followup?.queued_profile_id || body.profile_id;
@@ -2002,7 +2003,7 @@ async function queueFromReview() {
   review.dirty = false;  // the prompt goes with the queue call; no separate draft save
   const prompt = $('#m-fu-prompt-text').value;
   const note = $('#m-fu-note').value.trim();
-  const options = {profileID: review.profileID, note};
+  const options = {profileID: review.profileID, note, reviewed: true};
   // What you see is what runs: an edited prompt is sent with the queue call.
   if (prompt !== (review.item.proposed_prompt || '')) options.prompt = prompt;
   closeFollowupReview();

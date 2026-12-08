@@ -9,6 +9,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"syscall"
 
 	"github.com/croutoncreations/redline/internal/domain"
 )
@@ -61,14 +62,27 @@ type Proposals struct {
 // in the repository of the profile that proposed it (sourceProfile).
 func ReadProposals(path string, profiles []domain.ExecutionProfile, sourceProfile string) (Proposals, error) {
 	var out Proposals
-	file, err := os.Open(path)
+	// The run controls this path: refuse symlinks (which could point outside
+	// the artifact folder) and anything but a regular file (a FIFO would
+	// block the executor forever).
+	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return out, nil
 	}
 	if err != nil {
+		return out, fmt.Errorf("check follow-ups file: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return out, fmt.Errorf("follow-ups file must be a regular file, not a symlink or device")
+	}
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
 		return out, fmt.Errorf("open follow-ups file: %w", err)
 	}
 	defer file.Close()
+	if opened, err := file.Stat(); err != nil || !opened.Mode().IsRegular() {
+		return out, fmt.Errorf("follow-ups file must be a regular file")
+	}
 	out.Present = true
 	raw, err := io.ReadAll(io.LimitReader(file, maxFileBytes+1))
 	if err != nil {

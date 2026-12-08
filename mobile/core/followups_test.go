@@ -25,9 +25,9 @@ func followupCalls() []followupCall {
 		{"read all", func(c *Client) (string, error) { return c.MarkFollowupsRead(true, "") }, "POST", "/v1/followups/read", `{"all":true}`},
 		{"read run", func(c *Client) (string, error) { return c.MarkFollowupsRead(false, "run-1") }, "POST", "/v1/followups/read", `{"run":"run-1"}`},
 		{"targets", func(c *Client) (string, error) { return c.FollowupTargets("fu/1") }, "GET", "/v1/followups/fu%2F1/targets", ""},
-		{"queue default", func(c *Client) (string, error) { return c.QueueFollowup("fu1", "", "", "", false) }, "POST", "/v1/followups/fu1/queue", `{}`},
-		{"queue chosen", func(c *Client) (string, error) { return c.QueueFollowup("fu1", "p2", "edited", "note", true) },
-			"POST", "/v1/followups/fu1/queue", `{"note":"note","now":true,"profile_id":"p2","prompt":"edited"}`},
+		{"queue default", func(c *Client) (string, error) { return c.QueueFollowup("fu1", "", "", "", false, false) }, "POST", "/v1/followups/fu1/queue", `{}`},
+		{"queue chosen", func(c *Client) (string, error) { return c.QueueFollowup("fu1", "p2", "edited", "note", true, true) },
+			"POST", "/v1/followups/fu1/queue", `{"note":"note","now":true,"profile_id":"p2","prompt":"edited","reviewed":true}`},
 		{"dismiss", func(c *Client) (string, error) { return c.DismissFollowup("fu1", "dup") }, "POST", "/v1/followups/fu1/dismiss", `{"reason":"dup"}`},
 		{"dismiss without reason", func(c *Client) (string, error) { return c.DismissFollowup("fu1", "") }, "POST", "/v1/followups/fu1/dismiss", `{}`},
 		{"snooze", func(c *Client) (string, error) { return c.SnoozeFollowup("fu1", "3d") }, "POST", "/v1/followups/fu1/snooze", `{"for":"3d"}`},
@@ -102,7 +102,7 @@ func TestFollowupErrorsCarryTheDesktopsReason(t *testing.T) {
 		t.Fatalf("want the desktop's reason, got %v", err)
 	}
 	status = http.StatusUnauthorized
-	if _, err := client.QueueFollowup("fu1", "", "", "", false); !IsUnauthorized(err) {
+	if _, err := client.QueueFollowup("fu1", "", "", "", false, false); !IsUnauthorized(err) {
 		t.Fatalf("want auth error, got %v", err)
 	}
 	status = http.StatusNotFound
@@ -119,7 +119,7 @@ func TestFollowupCallsRejectMissingIDs(t *testing.T) {
 	}))
 	for _, call := range []func() (string, error){
 		func() (string, error) { return client.FollowupTargets(" ") },
-		func() (string, error) { return client.QueueFollowup("", "", "", "", false) },
+		func() (string, error) { return client.QueueFollowup("", "", "", "", false, false) },
 		func() (string, error) { return client.DismissFollowup("", "") },
 		func() (string, error) { return client.SnoozeFollowup("", "1d") },
 		func() (string, error) { return client.SnoozeFollowup("fu1", "") },

@@ -48,8 +48,13 @@ func (c *Client) FollowupTargets(id string) (string, error) {
 
 // QueueFollowup creates the follow-up's job. Empty profileID queues on the
 // desktop's default; empty prompt uses the follow-up's current prompt.
-func (c *Client) QueueFollowup(id, profileID, prompt, note string, now bool) (string, error) {
+// reviewed says the owner saw the prompt; the desktop refuses unreviewed
+// queueing when "require review" is on.
+func (c *Client) QueueFollowup(id, profileID, prompt, note string, now, reviewed bool) (string, error) {
 	body := map[string]any{}
+	if reviewed {
+		body["reviewed"] = true
+	}
 	if profileID != "" {
 		body["profile_id"] = profileID
 	}

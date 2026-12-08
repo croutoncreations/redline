@@ -24,7 +24,7 @@ type Settings struct {
 	DefaultTarget string `json:"default_target"`
 	TTLDays       int    `json:"ttl_days"`
 	// TTLDaysBySeverity overrides TTLDays; a missing key uses the default.
-	TTLDaysBySeverity map[domain.FollowupSeverity]int `json:"ttl_days_by_severity,omitempty"`
+	TTLDaysBySeverity map[domain.FollowupSeverity]int `json:"ttl_days_by_severity"`
 	Push              string                          `json:"push"`
 	RequireReview     bool                            `json:"require_review"`
 }
@@ -114,9 +114,21 @@ func LoadSettings(ctx context.Context, db SettingsStore) Settings {
 	if !ok {
 		return settings
 	}
+	// A stored map replaces the default overrides rather than merging into
+	// them, so overrides can be cleared; the defaults apply only when the
+	// field was never saved.
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) == nil {
+		if _, saved := fields["ttl_days_by_severity"]; saved {
+			settings.TTLDaysBySeverity = nil
+		}
+	}
 	if err := json.Unmarshal(raw, &settings); err != nil {
 		log.Printf("redline follow-up settings are unreadable: %v; using defaults", err)
 		return DefaultSettings()
+	}
+	if settings.TTLDaysBySeverity == nil {
+		settings.TTLDaysBySeverity = map[domain.FollowupSeverity]int{}
 	}
 	if err := settings.Validate(); err != nil {
 		log.Printf("redline follow-up settings are invalid: %v; using defaults", err)

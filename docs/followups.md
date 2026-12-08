@@ -98,11 +98,12 @@ their reasons recorded on the run as a `followups.proposed` event; the valid one
 
 ## Notifications
 
-Each run that proposes follow-ups sends one `followup.proposed` event, never one per item. It is
-recorded in `/v1/notifications` and passed to your notification hook. Unlike other events it is on by
-default, because it feeds the inbox badges; list `-followup.proposed` in `notifications.events` to
-turn it off. Phones are woken only when the push setting covers the run's most severe item. When a
-run proposes exactly one high or critical item, the Android notification offers **Queue**.
+Each run that proposes follow-ups records one `followup.proposed` event, never one per item. It is
+always recorded in `/v1/notifications`, because it feeds the inbox badges, and wakes paired phones
+when the push setting covers the run's most severe item. Your notification hook receives it only if
+you add `followup.proposed` to `notifications.events`, so existing hooks don't see a new event type.
+When a run proposes exactly one high or critical item and review isn't required, the Android
+notification offers **Queue**. Items seen again on a later run don't push again.
 
 Event data: `count`, `critical`, `high`, `medium`, `low`, `titles` (up to three, one per line), `push`
 (`"true"` or `"false"`), `task_name`, and `report_url` and `followup_id` when present.

@@ -1,11 +1,13 @@
 package followups_test
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/croutoncreations/redline/internal/domain"
 	"github.com/croutoncreations/redline/internal/followups"
+	"github.com/croutoncreations/redline/internal/store"
 )
 
 func TestDefaultSettingsKeepImportantItemsAndPushOnlyForThem(t *testing.T) {
@@ -51,4 +53,33 @@ func TestSettingsValidation(t *testing.T) {
 	if bad.Validate() == nil {
 		t.Fatal("unknown push level accepted")
 	}
+}
+
+func TestSeverityOverridesCanBeClearedAndReplaced(t *testing.T) {
+	db := openSettingsDB(t)
+	settings := followups.DefaultSettings()
+	settings.TTLDaysBySeverity = map[domain.FollowupSeverity]int{}
+	if err := followups.SaveSettings(t.Context(), db, settings, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got := followups.LoadSettings(t.Context(), db).TTLDaysBySeverity; len(got) != 0 {
+		t.Fatalf("cleared overrides came back: %v", got)
+	}
+	settings.TTLDaysBySeverity = map[domain.FollowupSeverity]int{domain.SeverityMedium: 7}
+	if err := followups.SaveSettings(t.Context(), db, settings, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got := followups.LoadSettings(t.Context(), db).TTLDaysBySeverity; len(got) != 1 || got[domain.SeverityMedium] != 7 {
+		t.Fatalf("overrides = %v", got)
+	}
+}
+
+func openSettingsDB(t *testing.T) *store.DB {
+	t.Helper()
+	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
 }

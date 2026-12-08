@@ -290,6 +290,9 @@ type queueFollowupRequest struct {
 	Prompt    string `json:"prompt"`
 	Note      string `json:"note"`
 	Now       bool   `json:"now"`
+	// Reviewed says the owner saw the prompt (a review screen sends it).
+	// With "require review" on, queueing without it is refused.
+	Reviewed bool `json:"reviewed"`
 }
 
 type queueFollowupResponse struct {
@@ -347,6 +350,9 @@ func (s *Server) queueOneFollowup(ctx context.Context, id string, request queueF
 		return domain.Task{}, err
 	}
 	settings := followups.LoadSettings(ctx, s.store)
+	if settings.RequireReview && !request.Reviewed {
+		return domain.Task{}, fmt.Errorf("%w: review required: open the follow-up and queue it from its review", store.ErrConflict)
+	}
 	target, err := followups.ResolveTarget(item, request.ProfileID, settings, profiles, accounts)
 	if err != nil {
 		return domain.Task{}, fmt.Errorf("%w: %v", errBadTarget, err)
@@ -400,6 +406,10 @@ func (s *Server) runFollowupsAction(w http.ResponseWriter, r *http.Request) {
 			dismissed++
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"dismissed": dismissed, "failed": nonNil(failed)})
+		return
+	}
+	if followups.LoadSettings(r.Context(), s.store).RequireReview {
+		writeJSON(w, http.StatusConflict, problem{Error: "review required: queue follow-ups one at a time from their review"})
 		return
 	}
 	queued := make([]string, 0, len(open))

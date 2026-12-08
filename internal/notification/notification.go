@@ -42,14 +42,12 @@ func (s Service) Notify(ctx context.Context, event domain.NotificationEvent) err
 	return err
 }
 
-// subscribed reports whether an event type is delivered. Follow-up
-// proposals feed the inbox badge in every app, so they are on unless the
-// events list opts out with "-followup.proposed".
+// subscribed reports whether an event type is recorded. Follow-up proposals
+// feed the inbox badges in every app, so they are always recorded (and may
+// wake phones); they reach the notification hook only when listed in
+// notifications.events, so existing hooks never see a new event type.
 func (s Service) subscribed(eventType string) bool {
-	if eventType == domain.EventFollowupProposed {
-		return !s.Events["-"+eventType]
-	}
-	return s.Events[eventType]
+	return eventType == domain.EventFollowupProposed || s.Events[eventType]
 }
 
 // Test bypasses subscriptions, but never the global enabled setting.
@@ -109,7 +107,10 @@ func (s Service) deliver(ctx context.Context, event domain.NotificationEvent, te
 	}
 	deliveryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
-	deliveryErr := s.Sink.Deliver(deliveryCtx, event)
+	var deliveryErr error
+	if event.Type != domain.EventFollowupProposed || s.Events[event.Type] || testPush {
+		deliveryErr = s.Sink.Deliver(deliveryCtx, event)
+	}
 	status := "delivered"
 	lastError := ""
 	if deliveryErr != nil {

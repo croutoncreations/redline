@@ -21,6 +21,8 @@ type FollowupIntake struct {
 
 type intakeResult struct {
 	created    int
+	seenAgain  int
+	review     bool
 	ids        []string
 	titles     []string
 	bySeverity map[domain.FollowupSeverity]int
@@ -67,8 +69,14 @@ func (f FollowupIntake) take(ctx context.Context, outputDirectory string, run do
 		return result, nil, err
 	}
 	// Every open item now pointing at this run is new or freshly seen again.
+	// Only new ones count towards the notification; a finding that keeps
+	// turning up is refreshed in the inbox without pushing again.
 	for _, item := range after {
 		if known[item.ID] {
+			continue
+		}
+		if item.SeenCount > 1 {
+			result.seenAgain++
 			continue
 		}
 		result.ids = append(result.ids, item.ID)
@@ -78,6 +86,7 @@ func (f FollowupIntake) take(ctx context.Context, outputDirectory string, run do
 	result.created = created
 	result.reportURL, result.summary = file.ReportURL, file.Summary
 	result.push = settings.ShouldPush(result.bySeverity)
+	result.review = settings.RequireReview
 	payload := map[string]any{
 		"accepted": len(file.Accepted), "created": created, "rejected": file.Rejected,
 	}
@@ -94,7 +103,7 @@ func (e Executor) takeFollowups(ctx context.Context, run domain.Run, task domain
 		return
 	}
 	e.recordEvent(ctx, run.ID, domain.RunEventFollowupsProposed, payload)
-	if len(result.ids) == 0 || e.Notifier == nil {
+	if (len(result.ids) == 0 && result.seenAgain == 0) || e.Notifier == nil {
 		return
 	}
 	count := len(result.ids)
@@ -108,13 +117,16 @@ func (e Executor) takeFollowups(ctx context.Context, run domain.Run, task domain
 		"push":      strconv.FormatBool(result.push),
 		"task_name": task.Name,
 	}
+	if result.seenAgain > 0 {
+		data["seen_again"] = strconv.Itoa(result.seenAgain)
+	}
 	if result.reportURL != "" {
 		data["report_url"] = result.reportURL
 	}
 	// One-tap queueing from a notification is only offered when there is a
 	// single important item, so the tap can't be ambiguous.
 	important := result.bySeverity[domain.SeverityCritical] + result.bySeverity[domain.SeverityHigh]
-	if count == 1 && important == 1 {
+	if count == 1 && important == 1 && !result.review {
 		data["followup_id"] = result.ids[0]
 	}
 	event := domain.NotificationEvent{
@@ -130,6 +142,9 @@ func (e Executor) takeFollowups(ctx context.Context, run domain.Run, task domain
 }
 
 func followupTitle(count int) string {
+	if count == 0 {
+		return "Follow-ups seen again"
+	}
 	if count == 1 {
 		return "1 new follow-up"
 	}
