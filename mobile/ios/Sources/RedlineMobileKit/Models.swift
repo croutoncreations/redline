@@ -58,6 +58,8 @@ public struct UsagePool: Decodable, Sendable, Identifiable {
     public let remainingPercent: Int
     public let elapsedPercent: Int?
     public let reservePercent: Int?
+    public let resetsAt: String?
+    public let resetsInSeconds: Int?
     public var id: String { key }
 }
 
@@ -85,17 +87,12 @@ public struct ProviderUsage: Decodable, Sendable, Identifiable {
     public let pendingReset: PendingReset?
     public var name: String { label.isEmpty ? id : label }
     public var longWindowName: String { weeklyLabel?.isEmpty == false ? weeklyLabel! : "Weekly allowance" }
+    /// "Weekly" or "Monthly": the long window's name without " allowance".
+    public var windowName: String { longWindowName.hasSuffix(" allowance") ? String(longWindowName.dropLast(" allowance".count)) : longWindowName }
     public var shortWindowName: String { longWindowName.localizedCaseInsensitiveContains("monthly") ? "Mo" : "Wk" }
-    public var providerName: String {
-        switch provider {
-        case "claude": "Claude"
-        case "codex": "Codex"
-        case "cursor": "Grok"
-        case "openai-api-credits": "OpenAI API"
-        case "anthropic-api-credits": "Claude API"
-        default: provider.capitalized
-        }
-    }
+    public var providerName: String { ringProviderName(provider) }
+    /// The account's own numbers are an old read (Android's isOutOfDate).
+    public var isOutOfDate: Bool { stale == true || accountStatus == "stale" }
     public var isStale: Bool { stale == true || accountStatus == "stale" || credits?.stale == true }
     public var ringRemaining: Int? {
         if let credits { return credits.signedOut == true || credits.noPromo == true ? nil : credits.remainingPercent }
@@ -103,17 +100,7 @@ public struct ProviderUsage: Decodable, Sendable, Identifiable {
     }
     public var needsAttention: Bool {
         accountStatus == "signed_out" || accountStatus == "error" || credits?.signedOut == true ||
-        !(error ?? "").isEmpty || (isStale && !(staleReason ?? "").isEmpty)
-    }
-    public var status: String {
-        if accountStatus == "signed_out" || credits?.signedOut == true { return "Sign in" }
-        if paused == true { return "Paused" }
-        if isStale { return "Out of date" }
-        if accountStatus == "error" { return "No data" }
-        if scheduling?.decision == "RUN" { return "Dispatching" }
-        if weekly?.remainingPercent == 0 || session?.remainingPercent == 0 { return "Used up" }
-        if weekly == nil && session == nil && credits == nil { return "No usage yet" }
-        return "Waiting"
+        !(error ?? "").isEmpty || (isOutOfDate && !(staleReason ?? "").isEmpty)
     }
 }
 
@@ -122,6 +109,11 @@ public struct Scheduling: Decodable, Sendable {
     public let weeklyFloors: [WeeklyFloor]?
     public let decision: String?
     public let reason: String?
+    public let projectedTriggerAt: String?
+    /// Whether the last decision let work run ("RUN"; "ADMIT" from earlier builds).
+    public var admits: Bool { decision == "RUN" || decision == "ADMIT" }
+    public var armedFloor: WeeklyFloor? { weeklyFloors?.last { $0.armed == true } }
+    public var nextFloor: WeeklyFloor? { weeklyFloors?.first { $0.armed != true } }
 }
 public struct WeeklyFloor: Decodable, Sendable {
     public let percent: Int
@@ -152,6 +144,7 @@ public struct CreditsView: Decodable, Sendable {
     public let remainingPercent: Int
     public let elapsedPercent: Int?
     public let promoLabel: String?
+    public let expiresInSeconds: Int?
     public let ruleLine: String?
     public let paidLabel: String?
     public let expiresAt: String?
@@ -170,6 +163,8 @@ public struct CreditGrant: Decodable, Sendable {
 public struct CursorUsage: Decodable, Sendable {
     public let plan: String?
     public let state: String
+    /// "healthy", "near" or "paused", for colour.
+    public let tone: String?
     public let stale: Bool?
     public let updatedLabel: String?
     public let note: String?
@@ -192,11 +187,14 @@ public struct CursorMeter: Decodable, Sendable, Identifiable {
     public let remainingPercent: Int
     public let elapsedPercent: Int?
     public let resetsAt: String?
+    public let resetsInSeconds: Int?
+    public let exhausted: Bool?
     public var id: String { key }
 }
 public struct CursorBalance: Decodable, Sendable {
     public let label: String
     public let valueLabel: String
+    public let nextExpiresAt: String?
 }
 
 public struct QueueView: Decodable, Sendable {
