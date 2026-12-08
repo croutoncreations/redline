@@ -37,6 +37,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- `redline status` without `--provider` now lists the configured account IDs (read through the
+  local API) and points at `redline account list`; if the service is unreachable it prints a short
+  hint to run `redline account list` instead.
 - Accounts are listed in the order to look at them, not by account ID:
   - first, accounts whose usage cannot be read (signed out, failing, out of date);
   - then, soonest first, accounts about to lose allowance: their window resets with at least 10%
