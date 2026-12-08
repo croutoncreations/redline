@@ -359,8 +359,10 @@ func (s *server) overview(ctx context.Context, _ *mcp.CallToolRequest, _ noInput
 	if err := s.client.Do(ctx, http.MethodGet, "/v1/dashboard", nil, &dashboard); err != nil {
 		return nil, Output{}, err
 	}
-	providersTruncated := len(dashboard.Providers) > maxOverviewItems
-	tasksTruncated := len(dashboard.Tasks) > maxOverviewItems
+	// Counted before bounding the lists, so the summary reports every item.
+	providerCount, taskCount := len(dashboard.Providers), len(dashboard.Tasks)
+	providersTruncated := providerCount > maxOverviewItems
+	tasksTruncated := taskCount > maxOverviewItems
 	dashboard.Providers = truncate(dashboard.Providers, maxOverviewItems)
 	dashboard.Tasks = truncate(dashboard.Tasks, maxOverviewItems)
 	dashboard.Runs = truncate(dashboard.Runs, 10)
@@ -377,7 +379,7 @@ func (s *server) overview(ctx context.Context, _ *mcp.CallToolRequest, _ noInput
 		"recent_runs": recentRuns, "recent_attempts": dashboard.Attempts,
 	}
 	summary := fmt.Sprintf("Redline is %s with %d provider(s), %d task(s), and %d active run(s).",
-		dashboard.Health.Status, len(dashboard.Providers), len(dashboard.Tasks), dashboard.Health.ActiveRuns)
+		dashboard.Health.Status, providerCount, taskCount, dashboard.Health.ActiveRuns)
 	return nil, Output{Summary: summary, Data: data}, nil
 }
 
