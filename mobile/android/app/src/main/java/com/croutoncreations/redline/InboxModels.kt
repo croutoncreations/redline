@@ -78,12 +78,12 @@ data class FollowupTarget(
 ) {
     val label: String get() = accountLabel.ifBlank { accountId.ifBlank { profileId } }
 
-    /** "94% weekly · source run", or why it cannot run. */
-    val detail: String get() = listOfNotNull(
-        if (!available) reason.ifBlank { "unavailable" } else null,
-        if (known) "${(weeklyRemaining * 100).toInt()}% weekly" else "weekly unknown",
-        if (source) "source run" else null,
-    ).joinToString(" · ")
+    /** "94% left", or why it cannot run. */
+    val detail: String get() = when {
+        !available -> reason.ifBlank { "unavailable" }
+        known -> "${(weeklyRemaining * 100).toInt()}% left"
+        else -> "usage unknown"
+    }
 }
 
 /** The account picker for one follow-up. */
@@ -99,7 +99,35 @@ data class FollowupTargets(
 
     fun labelFor(profileId: String): String =
         targets.find { it.profileId == profileId }?.label ?: profileId
+
+    /** The account picker's first row: the desktop's default rule. */
+    val defaultRowTitle: String get() = when (defaultTarget) {
+        "", "any" -> "Any account with surplus"
+        "source" -> "Same account as the source run"
+        else -> "Default account"
+    }
+
+    /** Which account the default picks now, or why it cannot. */
+    val defaultRowDetail: String get() = when {
+        defaultProfileId.isNotBlank() -> "$defaultLabel right now"
+        else -> defaultError.ifBlank { "no account can run it now" }
+    }
 }
+
+/**
+ * The notification Queue's result line. It names the account when the
+ * desktop's account list knows the profile, and never shows a profile id.
+ */
+fun followupQueuedText(profileId: String, targets: FollowupTargets?): String {
+    val label = targets?.targets?.find { it.profileId == profileId && profileId.isNotBlank() }?.label
+    return if (label.isNullOrBlank()) "Queued on your default account" else "Queued on $label"
+}
+
+/** The desktop's follow-up settings; only what the app acts on. */
+@Serializable
+data class FollowupSettings(
+    @SerialName("require_review") val requireReview: Boolean = false,
+)
 
 @Serializable
 data class FollowupQueuedTask(

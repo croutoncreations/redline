@@ -34,6 +34,8 @@ func followupCalls() []followupCall {
 		{"save prompt", func(c *Client) (string, error) { return c.SaveFollowupPrompt("fu1", "new prompt") }, "PATCH", "/v1/followups/fu1", `{"prompt":"new prompt"}`},
 		{"reset prompt", func(c *Client) (string, error) { return c.ResetFollowupPrompt("fu1") }, "POST", "/v1/followups/fu1/reset-prompt", ""},
 		{"undo", func(c *Client) (string, error) { return c.UndoFollowup("fu1") }, "POST", "/v1/followups/fu1/undo", ""},
+		{"restore", func(c *Client) (string, error) { return c.RestoreFollowup("fu1") }, "POST", "/v1/followups/fu1/restore", ""},
+		{"settings", func(c *Client) (string, error) { return c.FollowupSettings() }, "GET", "/v1/settings/followups", ""},
 	}
 }
 
@@ -126,6 +128,7 @@ func TestFollowupCallsRejectMissingIDs(t *testing.T) {
 		func() (string, error) { return client.SaveFollowupPrompt("", "p") },
 		func() (string, error) { return client.ResetFollowupPrompt("") },
 		func() (string, error) { return client.UndoFollowup("") },
+		func() (string, error) { return client.RestoreFollowup("") },
 		func() (string, error) { return client.MarkFollowupsRead(false, "") },
 	} {
 		if _, err := call(); err == nil {

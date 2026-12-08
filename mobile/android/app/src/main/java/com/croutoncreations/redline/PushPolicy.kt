@@ -38,8 +38,8 @@ data class PushDelivery(
     /** Tapping the notification opens the Inbox tab rather than the app's last screen. */
     val opensInbox: Boolean get() = isFollowups
 
-    /** The launcher badge for a follow-ups notification: how many the run proposed. */
-    val badgeCount: Int? get() = if (isFollowups) data["count"]?.toIntOrNull() else null
+    /** A follow-up proposal changes the inbox's unread count, so the launcher badge follows it. */
+    val changesFollowupBadge: Boolean get() = isFollowups
 
     /**
      * One-tap Queue, offered only when the run proposed exactly one important
@@ -74,6 +74,18 @@ data class PushDelivery(
         const val FOLLOWUP_PROPOSED = "followup.proposed"
         const val OPEN_INBOX = "Open inbox"
     }
+}
+
+/** What the launcher badge shows for the inbox's unread count. */
+sealed interface FollowupBadge {
+    data object Clear : FollowupBadge
+    data class Show(val count: Int, val text: String) : FollowupBadge
+}
+
+fun followupBadge(unread: Int): FollowupBadge = when {
+    unread <= 0 -> FollowupBadge.Clear
+    unread == 1 -> FollowupBadge.Show(1, "1 follow-up to decide")
+    else -> FollowupBadge.Show(unread, "$unread follow-ups to decide")
 }
 
 /** The deep link a follow-ups notification opens: the Inbox tab. */

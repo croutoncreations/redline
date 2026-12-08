@@ -102,6 +102,17 @@ func (c *Client) UndoFollowup(id string) (string, error) {
 	return c.followupItemCall(http.MethodPost, id, "/undo", nil)
 }
 
+// RestoreFollowup brings a dismissed or expired follow-up back to the inbox.
+func (c *Client) RestoreFollowup(id string) (string, error) {
+	return c.followupItemCall(http.MethodPost, id, "/restore", nil)
+}
+
+// FollowupSettings returns the desktop's follow-up settings, including
+// require_review, which turns one-tap Queue into Review.
+func (c *Client) FollowupSettings() (string, error) {
+	return c.followupCall(http.MethodGet, "/v1/settings/followups", nil)
+}
+
 // FollowupErrorMessage is the desktop's own explanation of a refused
 // follow-up call ("follow-up is queued"), for showing in a snackbar or a
 // notification rather than "redline api: 409 ...".

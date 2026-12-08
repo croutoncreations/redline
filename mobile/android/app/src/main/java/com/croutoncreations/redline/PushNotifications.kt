@@ -18,15 +18,14 @@ class PushNotifications(private val context: Context) {
             NotificationChannel("firesale", "Firesale", NotificationManager.IMPORTANCE_HIGH),
             NotificationChannel("jobs", "Jobs", NotificationManager.IMPORTANCE_DEFAULT),
             NotificationChannel("followups", "Follow-ups", NotificationManager.IMPORTANCE_DEFAULT),
+            // Low importance: the waiting count makes no sound and never pops up.
+            NotificationChannel(FOLLOWUP_BADGE_CHANNEL, "Follow-ups waiting", NotificationManager.IMPORTANCE_LOW),
         ))
     }
 
     fun post(delivery: PushDelivery, pairingIdentity: String) {
         if (!delivery.shouldPost) return
         val builder = builder(delivery.id, delivery.channel, delivery.displayTitle, delivery.message, delivery.opensInbox)
-        // The launcher badge: Android shows the count of the notification
-        // that carries it, so a follow-ups alert badges with what it proposed.
-        delivery.badgeCount?.let { builder.setNumber(it) }
         val action = delivery.notificationAction
         // The policy's ordering is shared with the JVM tests and the renderer.
         for (label in delivery.actionLabels) {
@@ -62,13 +61,35 @@ class PushNotifications(private val context: Context) {
     }
 
     /**
-     * Removes every follow-ups notification, and with it the launcher badge,
-     * once the inbox has been marked read on this phone.
+     * Keeps the launcher badge at the inbox's unread count: a silent
+     * notification carries the number, and at zero every follow-ups
+     * notification goes, and the badge with them.
      */
-    fun cancelFollowups() {
+    fun showFollowupBadge(unread: Int) {
+        when (val badge = followupBadge(unread)) {
+            FollowupBadge.Clear -> cancelFollowups()
+            is FollowupBadge.Show -> {
+                val builder = builder(0, FOLLOWUP_BADGE_CHANNEL, badge.text, "Open the Inbox to queue, snooze or dismiss them.", inbox = true)
+                    .setNumber(badge.count)
+                    .setSilent(true)
+                    .setShowWhen(false)
+                    .setAutoCancel(false)
+                if (NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+                    manager.notify(FOLLOWUP_BADGE_TAG, 0, builder.build())
+                }
+            }
+        }
+    }
+
+    private fun cancelFollowups() {
         manager.activeNotifications
-            .filter { it.notification.channelId == "followups" }
+            .filter { it.notification.channelId == "followups" || it.notification.channelId == FOLLOWUP_BADGE_CHANNEL }
             .forEach { manager.cancel(it.tag, it.id) }
+    }
+
+    private companion object {
+        const val FOLLOWUP_BADGE_CHANNEL = "followups-badge"
+        const val FOLLOWUP_BADGE_TAG = "followups:badge"
     }
 
     private fun builder(id: Long, channel: String, title: String, text: String, inbox: Boolean = false): NotificationCompat.Builder {

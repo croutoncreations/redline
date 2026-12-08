@@ -31,8 +31,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 val text = try {
                     withTimeout(9_000) {
                         if (queue) {
-                            val profile = push.queueFollowup(pairing, target)
-                            if (profile.isBlank()) "Queued" else "Queued on $profile"
+                            push.queueFollowup(pairing, target)
                         } else {
                             push.firesaleAction(pairing, target, action, kind, until)
                             if (action == "start") "Firesale started" else "Firesale stopped"

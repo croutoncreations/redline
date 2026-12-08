@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -29,8 +31,11 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,6 +47,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -65,6 +74,7 @@ data class InboxActions(
     val onSnooze: (String, String) -> Unit,
     val onDismiss: (String) -> Unit,
     val onUndo: (String) -> Unit,
+    val onRestore: (String) -> Unit,
     val onDismissMessage: () -> Unit,
     val onOpenReview: (String) -> Unit,
     val onCloseReview: () -> Unit,
@@ -118,22 +128,21 @@ private fun InboxHeader(state: InboxUiState, actions: InboxActions) {
     ) {
         Text("NEEDS A DECISION", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("INBOX", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp, letterSpacing = 1.sp)
+            Text("Inbox", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.semantics { heading() })
             Spacer(Modifier.weight(1f))
             if (state.failure != null && state.list != null) {
                 Text("Offline", color = Warn, fontSize = 12.sp)
                 Spacer(Modifier.width(12.dp))
             }
-            Text(
-                "Mark all read",
-                color = if (state.badge > 0) Accent else TextMuted,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.clickable(enabled = state.badge > 0 && "all" !in state.working, onClick = actions.onMarkAllRead),
+            InboxTextButton(
+                "Mark all as read",
+                enabled = state.badge > 0 && "all" !in state.working,
+                color = Accent,
+                onClick = actions.onMarkAllRead,
             )
         }
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Spacer(Modifier.height(4.dp))
+        Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             InboxFilter.entries.forEach { filter ->
                 val selected = filter == state.filter
                 val count = when (filter) {
@@ -141,18 +150,25 @@ private fun InboxHeader(state: InboxUiState, actions: InboxActions) {
                     InboxFilter.SNOOZED -> state.summary.snoozed
                     InboxFilter.DONE -> 0
                 }
-                Text(
-                    if (count > 0) "${filter.label} · $count" else filter.label,
-                    color = if (selected) Accent else TextMuted,
-                    fontSize = 12.sp,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(if (selected) AccentSoft else Background)
-                        .border(1.dp, if (selected) Accent else Line, RoundedCornerShape(20.dp))
-                        .clickable { actions.onSelectFilter(filter) }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                )
+                // The chip stays compact; its touch target is the full 48dp.
+                Box(
+                    Modifier
+                        .minimumInteractiveComponentSize()
+                        .selectable(selected = selected, role = Role.Tab) { actions.onSelectFilter(filter) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        if (count > 0) "${filter.label} · $count" else filter.label,
+                        color = if (selected) Accent else TextMuted,
+                        fontSize = 12.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(if (selected) AccentSoft else Background)
+                            .border(1.dp, if (selected) Accent else Line, RoundedCornerShape(20.dp))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
             }
         }
     }
@@ -176,14 +192,15 @@ private fun InboxList(state: InboxUiState, actions: InboxActions) {
                 )
             }
             items(group.items, key = { it.id }) { item ->
-                FollowupCard(item, working = item.id in state.working, actions = actions)
+                FollowupCard(item, state, actions = actions)
             }
         }
     }
 }
 
 @Composable
-private fun FollowupCard(item: Followup, working: Boolean, actions: InboxActions) {
+private fun FollowupCard(item: Followup, state: InboxUiState, actions: InboxActions) {
+    val working = item.id in state.working
     val tone = severityColor(item.severity)
     Row(
         Modifier
@@ -191,7 +208,7 @@ private fun FollowupCard(item: Followup, working: Boolean, actions: InboxActions
             .clip(RoundedCornerShape(12.dp))
             .background(Panel)
             .border(1.dp, Line, RoundedCornerShape(12.dp))
-            .clickable { actions.onOpenReview(item.id) },
+            .clickable(onClickLabel = "Review") { actions.onOpenReview(item.id) },
     ) {
         // Unread items carry a bar in their severity's colour; read ones none.
         Box(Modifier.width(3.dp).fillMaxHeight().heightIn(min = 120.dp).background(if (item.read) Color.Transparent else tone))
@@ -217,42 +234,49 @@ private fun FollowupCard(item: Followup, working: Boolean, actions: InboxActions
                 Spacer(Modifier.height(4.dp))
                 Text(item.finding.summary, color = TextMuted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            followupStateLine(item)?.let {
+            followupStateLine(item, state::accountLabel)?.let {
                 Spacer(Modifier.height(6.dp))
                 Text(it, color = TextMuted, fontSize = 12.sp)
             }
             if (item.isOpen) {
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    QueueSplitButton(
-                        label = if (working) "Working…" else "Queue",
-                        enabled = !working,
-                        onQueue = { actions.onQueue(item.id) },
-                        onPick = { actions.onOpenAccounts(item.id) },
-                        modifier = Modifier.weight(1f),
-                    )
+                    if (state.requireReview) {
+                        // "Require review" is on: every prompt is read before it runs.
+                        InboxPrimaryButton(
+                            if (working) "Working…" else "Review",
+                            enabled = !working,
+                            onClick = { actions.onOpenReview(item.id) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else {
+                        val account = state.targets[item.id]?.takeIf { it.defaultProfileId.isNotBlank() }?.defaultLabel
+                        QueueSplitButton(
+                            label = if (working) "Working…" else "Queue",
+                            description = "Queue \"${item.title}\" on " + (account ?: "your default account"),
+                            enabled = !working,
+                            onQueue = { actions.onQueue(item.id) },
+                            onPick = { actions.onOpenAccounts(item.id) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                     SnoozeButton(enabled = !working) { duration -> actions.onSnooze(item.id, duration) }
-                    Text(
-                        "Dismiss",
-                        color = TextMuted,
-                        fontSize = 13.sp,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(enabled = !working) { actions.onDismiss(item.id) }
-                            .padding(horizontal = 10.dp, vertical = 10.dp),
-                    )
+                    InboxTextButton("Dismiss", enabled = !working, color = TextMuted) { actions.onDismiss(item.id) }
                 }
+            } else if (item.state == "dismissed" || item.state == "expired") {
+                Spacer(Modifier.height(8.dp))
+                InboxOutlinedButton(if (working) "Working…" else "Restore", enabled = !working) { actions.onRestore(item.id) }
             }
         }
     }
 }
 
 /** Where a follow-up outside the open list went. */
-private fun followupStateLine(item: Followup): String? = when (item.state) {
+private fun followupStateLine(item: Followup, accountLabel: (String) -> String): String? = when (item.state) {
     "snoozed" -> "Snoozed" + (item.snoozedUntil?.let { until ->
         runCatching { " until " + firesaleDeadline(until) }.getOrDefault("")
     } ?: "")
-    "queued" -> "Queued" + (item.queuedProfileId.takeIf { it.isNotBlank() }?.let { " on $it" } ?: "")
+    "queued" -> "Queued" + (item.queuedProfileId.takeIf { it.isNotBlank() }?.let { " on ${accountLabel(it)}" } ?: "")
     "dismissed" -> "Dismissed" + (item.dismissedReason.takeIf { it.isNotBlank() }?.let { ": \"$it\"" } ?: "")
     "expired" -> "Expired"
     else -> null
@@ -294,39 +318,83 @@ private fun SeverityPill(severity: String) {
 
 /** Queue on the default account; the ▾ opens the account picker for this one item. */
 @Composable
-private fun QueueSplitButton(label: String, enabled: Boolean, onQueue: () -> Unit, onPick: () -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier.clip(RoundedCornerShape(8.dp)).background(if (enabled) Accent else Line)) {
+private fun QueueSplitButton(
+    label: String,
+    description: String,
+    enabled: Boolean,
+    onQueue: () -> Unit,
+    onPick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(8.dp)).background(if (enabled) Accent else Line)) {
         Box(
             Modifier
                 .weight(1f)
-                .clickable(enabled = enabled, onClick = onQueue)
-                .padding(vertical = 10.dp),
+                .heightIn(min = 48.dp)
+                .clickable(enabled = enabled, role = Role.Button, onClick = onQueue)
+                .semantics { contentDescription = description },
             contentAlignment = Alignment.Center,
         ) { Text(label, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold) }
-        Box(Modifier.width(1.dp).height(38.dp).background(Background.copy(alpha = 0.3f)))
+        Box(Modifier.width(1.dp).height(48.dp).background(Background.copy(alpha = 0.3f)))
         Box(
             Modifier
-                .clickable(enabled = enabled, onClickLabel = "Choose account", onClick = onPick)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .width(48.dp)
+                .height(48.dp)
+                .clickable(enabled = enabled, role = Role.Button, onClick = onPick)
+                .semantics { contentDescription = "Choose account" },
             contentAlignment = Alignment.Center,
         ) { Text("▾", color = TextPrimary, fontSize = 13.sp) }
     }
+}
+
+/** A filled button at least 48dp tall: the inbox's main action. */
+@Composable
+private fun InboxPrimaryButton(label: String, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (enabled) Accent else Line)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** A bordered button at least 48dp tall. */
+@Composable
+private fun InboxOutlinedButton(label: String, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .border(1.dp, Line, RoundedCornerShape(8.dp))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, color = if (enabled) TextPrimary else TextMuted, fontSize = 13.sp) }
+}
+
+/** A text-only button with a 48dp touch target. */
+@Composable
+private fun InboxTextButton(label: String, enabled: Boolean, color: Color, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, color = if (enabled) color else TextMuted, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
 }
 
 @Composable
 private fun SnoozeButton(enabled: Boolean, onSnooze: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        Text(
-            "Snooze",
-            color = TextPrimary,
-            fontSize = 13.sp,
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .border(1.dp, Line, RoundedCornerShape(8.dp))
-                .clickable(enabled = enabled) { open = true }
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-        )
+        InboxOutlinedButton("Snooze", enabled = enabled) { open = true }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.background(PanelRaised)) {
             followupSnoozeChoices.forEach { (duration, label) ->
                 DropdownMenuItem(
@@ -338,50 +406,87 @@ private fun SnoozeButton(enabled: Boolean, onSnooze: (String) -> Unit) {
     }
 }
 
+/**
+ * The per-item account picker, as on mobile web: the default rule first,
+ * then each account, chosen by radio and confirmed with Queue job.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AccountSheet(id: String, state: InboxUiState, actions: InboxActions) {
     val targets = state.targets[id]
     val item = state.list?.items?.find { it.id == id }
+    // "" is the default row; null until the accounts arrive.
+    var chosen by remember(id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(targets) {
+        if (targets != null && chosen == null) {
+            chosen = if (targets.defaultProfileId.isNotBlank()) "" else targets.targets.firstOrNull { it.available }?.profileId
+        }
+    }
     ModalBottomSheet(onDismissRequest = actions.onCloseAccounts, containerColor = Panel, contentColor = TextPrimary) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text("Queue on…", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text("Queue on…", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
             item?.let { Text(it.title, color = TextMuted, fontSize = 13.sp) }
-            when {
-                targets == null -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+            if (targets == null) {
+                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = Accent)
                 }
-                else -> {
-                    if (targets.defaultError.isNotBlank()) {
-                        Text("No default account: ${targets.defaultError}", color = Warn, fontSize = 13.sp)
-                    }
+            } else {
+                Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AccountOption(
+                        title = targets.defaultRowTitle,
+                        detail = "default · " + targets.defaultRowDetail,
+                        selected = chosen == "",
+                        enabled = targets.defaultProfileId.isNotBlank(),
+                    ) { chosen = "" }
                     targets.targets.forEach { target ->
-                        val isDefault = target.profileId == targets.defaultProfileId
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(PanelRaised)
-                                .clickable(enabled = target.available && id !in state.working) { actions.onQueueOn(id, target.profileId) }
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    target.label + if (isDefault) " · default" else "",
-                                    color = if (target.available) TextPrimary else TextMuted,
-                                    fontSize = 14.sp, fontWeight = FontWeight.Medium,
-                                )
-                                Text(target.detail, color = TextMuted, fontSize = 12.sp)
-                            }
-                            if (target.available) Text("Queue", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        }
+                        AccountOption(
+                            title = target.label,
+                            detail = target.detail + if (target.source) " · source run" else "",
+                            selected = chosen == target.profileId,
+                            enabled = target.available,
+                        ) { chosen = target.profileId }
                     }
                 }
             }
+            Text("Applies to this follow-up only.", color = TextMuted, fontSize = 12.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.weight(1f))
+                InboxTextButton("Cancel", enabled = true, color = TextPrimary, onClick = actions.onCloseAccounts)
+                val ready = chosen != null && id !in state.working
+                InboxPrimaryButton(
+                    if (state.requireReview) "Review" else "Queue job",
+                    enabled = ready,
+                    onClick = { chosen?.let { actions.onQueueOn(id, it) } },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccountOption(title: String, detail: String, selected: Boolean, enabled: Boolean, onSelect: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) AccentSoft else PanelRaised)
+            .border(1.dp, if (selected) Accent else Color.Transparent, RoundedCornerShape(10.dp))
+            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onSelect)
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(
+            selected = selected, onClick = null, enabled = enabled,
+            colors = RadioButtonDefaults.colors(selectedColor = Accent, unselectedColor = TextMuted),
+            modifier = Modifier.padding(horizontal = 8.dp),
+        )
+        Column(Modifier.weight(1f)) {
+            Text(title, color = if (enabled) TextPrimary else TextMuted, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text(detail, color = TextMuted, fontSize = 12.sp)
         }
     }
 }
@@ -400,18 +505,13 @@ private fun InboxSnackbar(message: InboxMessage, actions: InboxActions, modifier
             .clip(RoundedCornerShape(10.dp))
             .background(PanelRaised)
             .border(1.dp, if (message.undoId != null) Good.copy(alpha = 0.5f) else Line, RoundedCornerShape(10.dp))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+            .heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(message.text, color = TextPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
         message.undoId?.let { id ->
-            Text(
-                "UNDO",
-                color = Good,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.clickable { actions.onUndo(id) }.padding(start = 12.dp),
-            )
+            InboxTextButton("Undo", enabled = true, color = Good) { actions.onUndo(id) }
         }
     }
 }
@@ -424,11 +524,13 @@ private fun ReviewScreen(state: InboxUiState, review: InboxReview, item: Followu
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxWidth().background(Panel).padding(horizontal = 16.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("‹ Inbox", color = TextPrimary, fontSize = 14.sp, modifier = Modifier.clickable(onClick = actions.onCloseReview))
+                InboxTextButton("‹ Inbox", enabled = true, color = TextPrimary, onClick = actions.onCloseReview)
                 Spacer(Modifier.weight(1f))
-                Text(item.taskName, color = TextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                state.reviewPosition?.let { (position, total) ->
+                    Text("$position of $total", color = TextMuted, fontSize = 11.sp)
+                }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SeverityPill(item.severity)
                 Spacer(Modifier.weight(1f))
@@ -443,9 +545,9 @@ private fun ReviewScreen(state: InboxUiState, review: InboxReview, item: Followu
                     Box(
                         Modifier
                             .weight(1f)
+                            .heightIn(min = 48.dp)
                             .background(if (selected) AccentSoft else Color.Transparent)
-                            .clickable { actions.onSelectReviewTab(tab) }
-                            .padding(vertical = 8.dp),
+                            .selectable(selected = selected, role = Role.Tab) { actions.onSelectReviewTab(tab) },
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -477,18 +579,16 @@ private fun ReviewScreen(state: InboxUiState, review: InboxReview, item: Followu
             ) {
                 var accountsOpen by remember { mutableStateOf(false) }
                 Box {
-                    Text(
-                        "Account ▾",
-                        color = TextPrimary, fontSize = 13.sp,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .border(1.dp, Line, RoundedCornerShape(8.dp))
-                            .clickable(enabled = targets != null) { accountsOpen = true }
-                            .padding(horizontal = 12.dp, vertical = 12.dp),
-                    )
+                    InboxOutlinedButton("Account ▾", enabled = targets != null) { accountsOpen = true }
                     DropdownMenu(expanded = accountsOpen, onDismissRequest = { accountsOpen = false }, modifier = Modifier.background(PanelRaised)) {
                         DropdownMenuItem(
-                            text = { Text("Default (${targets?.defaultLabel.orEmpty()})", color = TextPrimary) },
+                            enabled = targets?.defaultProfileId?.isNotBlank() == true,
+                            text = {
+                                Column {
+                                    Text(targets?.defaultRowTitle.orEmpty(), color = TextPrimary)
+                                    Text(targets?.defaultRowDetail.orEmpty(), color = TextMuted, fontSize = 11.sp)
+                                }
+                            },
                             onClick = { accountsOpen = false; actions.onChooseReviewAccount("") },
                         )
                         targets?.targets?.forEach { target ->
@@ -507,21 +607,12 @@ private fun ReviewScreen(state: InboxUiState, review: InboxReview, item: Followu
                 }
                 val account = if (review.profileId.isNotBlank()) targets?.labelFor(review.profileId) ?: review.profileId
                 else targets?.defaultLabel.orEmpty()
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (working) Line else Accent)
-                        .clickable(enabled = !working, onClick = actions.onQueueReviewed)
-                        .padding(vertical = 12.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        if (working) "Working…" else if (account.isBlank()) "Queue job" else "Queue job · $account",
-                        color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                InboxPrimaryButton(
+                    if (working) "Working…" else if (account.isBlank()) "Queue job" else "Queue job · $account",
+                    enabled = !working,
+                    onClick = actions.onQueueReviewed,
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
     }
@@ -552,12 +643,7 @@ private fun FindingTab(item: Followup) {
     }
     Spacer(Modifier.height(14.dp))
     if (item.reportUrl.startsWith("https://") || item.reportUrl.startsWith("http://")) {
-        Text(
-            "Full report ↗",
-            color = Accent, fontSize = 13.sp,
-            modifier = Modifier.clickable { uriHandler.openUri(item.reportUrl) },
-        )
-        Spacer(Modifier.height(4.dp))
+        InboxTextButton("Full report ↗", enabled = true, color = Accent) { uriHandler.openUri(item.reportUrl) }
     }
     Text(
         listOfNotNull(
@@ -580,19 +666,12 @@ private fun PromptTab(state: InboxUiState, review: InboxReview, item: Followup, 
         Text("AGENT PROMPT", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
         Spacer(Modifier.weight(1f))
         val canSave = item.isOpen && !working && review.draft != item.prompt
-        Text(
-            "Save draft", color = if (canSave) Accent else TextMuted, fontSize = 12.sp,
-            modifier = Modifier.clickable(enabled = canSave, onClick = actions.onSavePrompt),
-        )
+        InboxTextButton("Save draft", enabled = canSave, color = Accent, onClick = actions.onSavePrompt)
         if (state.reviewEdited || item.edited) {
-            Spacer(Modifier.width(14.dp))
-            Text(
-                "Reset", color = if (!working && item.isOpen) Accent else TextMuted, fontSize = 12.sp,
-                modifier = Modifier.clickable(enabled = !working && item.isOpen) {
-                    // An unsaved edit just goes back; a saved one is reset on the desktop.
-                    if (item.edited) actions.onResetPrompt() else actions.onEditPrompt(item.proposedPrompt)
-                },
-            )
+            InboxTextButton("Reset", enabled = !working && item.isOpen, color = Accent) {
+                // An unsaved edit just goes back; a saved one is reset on the desktop.
+                if (item.edited) actions.onResetPrompt() else actions.onEditPrompt(item.proposedPrompt)
+            }
         }
     }
     Spacer(Modifier.height(8.dp))
@@ -605,7 +684,7 @@ private fun PromptTab(state: InboxUiState, review: InboxReview, item: Followup, 
         modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp),
     )
     Spacer(Modifier.height(6.dp))
-    Text("Added automatically, not editable: provenance (source run, report link) · your note below", color = TextMuted, fontSize = 11.sp)
+    Text("Redline adds the source job, run and report link below your prompt.", color = TextMuted, fontSize = 11.sp)
     Spacer(Modifier.height(12.dp))
     OutlinedTextField(
         value = review.note,
@@ -619,13 +698,7 @@ private fun PromptTab(state: InboxUiState, review: InboxReview, item: Followup, 
         Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SnoozeButton(enabled = !working) { duration -> actions.onSnooze(item.id, duration) }
-            Text(
-                "Dismiss", color = TextMuted, fontSize = 13.sp,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(enabled = !working) { actions.onDismiss(item.id) }
-                    .padding(horizontal = 10.dp, vertical = 10.dp),
-            )
+            InboxTextButton("Dismiss", enabled = !working, color = TextMuted) { actions.onDismiss(item.id) }
         }
     }
 }
@@ -633,14 +706,20 @@ private fun PromptTab(state: InboxUiState, review: InboxReview, item: Followup, 
 @Composable
 private fun InboxEmpty(filter: InboxFilter) {
     Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-        Text(
-            when (filter) {
-                InboxFilter.OPEN -> "Nothing needs a decision. Finished runs propose follow-ups here."
-                InboxFilter.SNOOZED -> "Nothing is snoozed."
-                InboxFilter.DONE -> "No queued, dismissed or expired follow-ups yet."
-            },
-            color = TextMuted, fontSize = 14.sp,
-        )
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                when (filter) {
+                    InboxFilter.OPEN -> "Nothing to decide"
+                    InboxFilter.SNOOZED -> "Nothing is snoozed."
+                    InboxFilter.DONE -> "No queued, dismissed or expired follow-ups yet."
+                },
+                color = if (filter == InboxFilter.OPEN) TextPrimary else TextMuted, fontSize = 14.sp,
+            )
+            if (filter == InboxFilter.OPEN) {
+                Spacer(Modifier.height(4.dp))
+                Text("Follow-ups from your audit jobs show up here.", color = TextMuted, fontSize = 13.sp)
+            }
+        }
     }
 }
 
@@ -685,11 +764,11 @@ private fun InboxPreview() {
         ),
     )
     val noop = InboxActions(
-        {}, {}, {}, {}, { _, _ -> }, {}, {}, { _, _ -> }, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
+        {}, {}, {}, {}, { _, _ -> }, {}, {}, { _, _ -> }, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
     )
     InboxScreen(
         InboxUiState(list = FollowupList(items, FollowupSummary(open = 2, unread = 1)), summary = FollowupSummary(open = 2, unread = 1),
-            message = InboxMessage("Queued on steve · runs on next surplus", undoId = "a")),
+            message = InboxMessage("Queued on steve", undoId = "a")),
         noop,
     )
 }
