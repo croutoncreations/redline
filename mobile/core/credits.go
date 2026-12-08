@@ -5,6 +5,8 @@ import (
 	"math"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/croutoncreations/redline/internal/decision"
 )
@@ -146,7 +148,8 @@ func capitalised(text string) string {
 	if text == "" {
 		return ""
 	}
-	return strings.ToUpper(text[:1]) + text[1:]
+	first, size := utf8.DecodeRuneInString(text)
+	return string(unicode.ToUpper(first)) + text[size:]
 }
 
 // creditsAgo is "2 hrs ago", "5 mins ago" or "1 day ago", as the web
