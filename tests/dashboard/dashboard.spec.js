@@ -1527,8 +1527,24 @@ test('provider usage tiles expose whether their details are expanded', async ({ 
   await expect(claude).toHaveAttribute('aria-expanded', 'true');
   await expect(codex).toHaveAttribute('aria-expanded', 'false');
   await page.keyboard.press('Escape');
+  // The pointer is still over the tile, so hover keeps its details showing.
+  await expect(claude.locator('xpath=..').locator('.provider-detail')).toBeVisible();
+  await expect(claude).toHaveAttribute('aria-expanded', 'true');
+  await page.mouse.move(5, 5);
   await expect(claude).toHaveAttribute('aria-expanded', 'false');
   await page.mouse.click(5, 5);
   await codex.focus();
   await expect(codex).toHaveAttribute('aria-expanded', 'true');
+});
+
+test('provider usage tiles report hover-revealed details as expanded', async ({ page }) => {
+  await loadDashboard(page);
+  const claude = page.getByRole('button', { name: 'Show Claude usage details' });
+  await page.mouse.move(5, 5);
+  await expect(claude).toHaveAttribute('aria-expanded', 'false');
+  await claude.hover();
+  await expect(claude.locator('xpath=..').locator('.provider-detail')).toBeVisible();
+  await expect(claude).toHaveAttribute('aria-expanded', 'true');
+  await page.mouse.move(5, 5);
+  await expect(claude).toHaveAttribute('aria-expanded', 'false');
 });
