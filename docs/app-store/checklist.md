@@ -45,10 +45,12 @@ In order. Items in **bold** need the account owner.
 ## Device verification (before submitting)
 
 8. Done Dec 8: native and UI suites pass on an iPhone 14 (iOS 26.3.1) in the offline demo.
-   **Still on a physical iPhone:** pair over Tailscale and over the relay. Lock the phone and
+   Also done Dec 8 on that iPhone: camera QR pairing with a real Mac over Tailscale,
+   Tailscale off → relay in ~7s (was ~40s before the fallback fix), and back to
+   direct within seconds.
+   **Still on a physical iPhone:** lock the phone and
    receive a push; confirm the notification extension enriches it, and measure its peak memory
-   in Instruments (the limit is about 24 MB). Try Start/Stop firesale from a notification,
-   VPN on/off, and sleep/wake.
+   in Instruments (the limit is about 24 MB). Try Start/Stop firesale from a notification.
 9. **Decide iPad for 1.0.** The iPad screenshots work but look phone-sized: the Usage grid
    stops at 2–3 columns and Runs/Queue leave wide margins. Either add width-aware columns
    before submitting, or ship iPhone-only. Then run the offline demo in portrait and

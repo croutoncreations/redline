@@ -72,6 +72,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- The phone apps fall back to the relay within a few seconds when the tailnet drops, instead of
+  sitting on "reconnecting" for up to a minute: a silent direct route now gives up after 5 seconds
+  when a relay is configured.
 - Cursor plan names that begin with a non-ASCII character are no longer corrupted when Redline
   title-cases them for display.
 - The mobile web account carousel keeps a stable height at large text sizes. Its overview cue no
