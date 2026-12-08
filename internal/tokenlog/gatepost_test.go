@@ -188,9 +188,14 @@ func TestLoadGatepostPiSkipsSessionFilesThatNoLongerExist(t *testing.T) {
 		t.Fatal(err)
 	}
 	db, _ := sql.Open("sqlite", databasePath)
-	_, _ = db.Exec(`CREATE TABLE sessions (id TEXT PRIMARY KEY, agent TEXT NOT NULL, source_path TEXT, started_at INTEGER, ended_at INTEGER);
-INSERT INTO sessions VALUES ('pi:gone', 'pi', '` + filepath.Join(directory, "deleted.jsonl") + `', 1784332700000, 1784332710000);
-INSERT INTO sessions VALUES ('pi:s1', 'pi', '` + sessionPath + `', 1784332800000, 1784332810000);`)
+	_, err := db.Exec(`CREATE TABLE sessions (id TEXT PRIMARY KEY, agent TEXT NOT NULL, source_path TEXT, started_at INTEGER, ended_at INTEGER);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`INSERT INTO sessions VALUES ('pi:gone', 'pi', ?, 1784332700000, 1784332710000), ('pi:s1', 'pi', ?, 1784332800000, 1784332810000);`, filepath.Join(directory, "deleted.jsonl"), sessionPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	_ = db.Close()
 	got, err := tokenlog.LoadGatepostPi(context.Background(), databasePath, "claude", time.Time{})
 	if err != nil || len(got) != 1 || got[0].SourceID != "pi:s1:kept" {
