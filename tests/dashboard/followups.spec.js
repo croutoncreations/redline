@@ -115,6 +115,8 @@ function followupsAPI(fu) {
     const body = method === 'GET' ? null : (request.postDataJSON() || {});
     fu.requests.push({ method, path: p, query: url.search, body });
     if (fu.unavailable) { await json(404, { error: 'not found' }); return true; }
+    const failure = (fu.failures || []).find(entry => entry.method === method && entry.path.test(p));
+    if (failure) { if (failure.once) fu.failures.splice(fu.failures.indexOf(failure), 1); await json(failure.status || 500, { error: failure.error || 'boom' }); return true; }
     if (p === '/v1/followups' && method === 'GET') {
       const states = (url.searchParams.get('state') || 'open').split(',').flatMap(value => value === 'open' ? ['proposed', 'snoozed'] : [value]);
       const run = url.searchParams.get('run');
@@ -128,12 +130,19 @@ function followupsAPI(fu) {
       await json(200, summary()); return true;
     }
     if (p === '/v1/settings/followups') {
-      if (method === 'PATCH') Object.assign(fu.settings, body);
+      if (method === 'PATCH') {
+        const { task_ttl_days: perTask, ...rest } = body;
+        Object.assign(fu.settings, rest);
+        for (const [task, days] of Object.entries(perTask || {})) {
+          if (days === null) delete fu.settings.task_ttl_days[task]; else fu.settings.task_ttl_days[task] = days;
+        }
+      }
       await json(200, fu.settings); return true;
     }
     const runMatch = p.match(/^\/v1\/runs\/([^/]+)\/followups\/(queue-all|dismiss-all)$/);
     if (runMatch) {
       const items = fu.items.filter(item => item.run_id === runMatch[1] && open(item));
+      if (runMatch[2] === 'queue-all' && fu.settings.require_review) { await json(409, { error: 'review required: queue follow-ups one at a time from their review' }); return true; }
       if (runMatch[2] === 'queue-all') { items.forEach(item => queue(item, {}, state.dashboard)); await json(200, { queued: items.map(item => item.id), failed: [] }); }
       else { items.forEach(item => { item.state = 'dismissed'; item.read = true; }); await json(200, { dismissed: items.length, failed: [] }); }
       return true;
@@ -148,6 +157,7 @@ function followupsAPI(fu) {
     if (action === 'reset-prompt') { item.prompt = item.proposed_prompt; item.edited = false; await json(200, item); return true; }
     if (action === 'queue') {
       if (!open(item)) { await json(409, { error: 'follow-up is no longer open' }); return true; }
+      if ((fu.serverRequireReview || fu.settings.require_review) && !body.reviewed) { await json(409, { error: 'review required: open the follow-up and queue it from its review' }); return true; }
       const task = queue(item, body, state.dashboard);
       await json(200, { followup: item, task }); return true;
     }
@@ -156,8 +166,11 @@ function followupsAPI(fu) {
       Object.assign(item, { state: 'proposed', queued_task_id: undefined, queued_profile_id: undefined });
       await json(200, item); return true;
     }
-    if (action === 'dismiss') { Object.assign(item, { state: 'dismissed', read: true }); await json(200, item); return true; }
-    if (action === 'restore') { Object.assign(item, { state: 'proposed', read: false }); await json(200, item); return true; }
+    if (action === 'dismiss') { Object.assign(item, { state: 'dismissed', read: true, dismissed_reason: body.reason || '', acted_at: new Date(NOW).toISOString() }); await json(200, item); return true; }
+    if (action === 'restore') {
+      if (item.state !== 'dismissed' && item.state !== 'expired') { await json(409, { error: 'only dismissed or expired follow-ups can be restored' }); return true; }
+      Object.assign(item, { state: 'proposed', read: false, dismissed_reason: '' }); await json(200, item); return true;
+    }
     if (action === 'snooze') { Object.assign(item, { state: 'snoozed', read: true, snoozed_until: ahead(Number(String(body.for).replace('d', '')) || 1) }); await json(200, item); return true; }
     await json(404, { error: `unhandled ${method} ${p}` }); return true;
   };
@@ -225,11 +238,14 @@ test('Queue queues on the default account, marks the job row as a follow-up and 
   await expect(high.locator('.acted-chip')).toHaveText('Queued · steve');
   const queueRequest = fu.requests.find(request => request.path === '/v1/followups/fu_01confirm/queue');
   expect(queueRequest.body).toEqual({});
-  const toast = page.getByRole('status').filter({ hasText: 'Queued “Confirmation email' });
-  await expect(toast).toContainText('on steve');
+  const toast = page.locator('#fu-toast');
+  await expect(toast.locator('span').first()).toHaveText('Queued on steve');
   const jobRow = page.locator('#tasks-body tr', { hasText: 'Confirmation email takes 3+ minutes to arrive' });
   await expect(jobRow.locator('.from-chip')).toHaveText('↳ follow-up');
   await expect(jobRow).not.toContainText('Follow-up:');
+  // The marker names the job that proposed it, not the raw task id.
+  await expect(jobRow).toContainText('from ToneClone onboarding audit · one-off');
+  await expect(jobRow).not.toContainText('followup-01confirm');
   await expect(page.locator('#inbox-badge')).toHaveText('2');
   // The run's activity chip stays and updates instead of disappearing.
   await expect(page.locator('#runs-list .fu-chip').first()).toHaveText('5 follow-ups · 1 new');
@@ -246,13 +262,17 @@ test('the Queue caret opens an account picker with weekly allowance, reasons and
   const menu = page.getByRole('menu', { name: /Queue “Confirmation email/ });
   await expect(menu).toBeVisible();
   await expect(menu).toContainText('RUN ON (TONECLONE)');
-  const options = menu.getByRole('menuitemradio');
+  // Picks queue right away, so they are plain menu items named for what they do.
+  await expect(menu.getByRole('menuitemradio')).toHaveCount(0);
+  const options = menu.getByRole('menuitem', { name: /^Queue on/ });
   await expect(options).toHaveCount(5);
   await expect(options.nth(0)).toContainText('Any account with surplus');
-  await expect(options.nth(0)).toContainText('default · picks steve right now');
+  await expect(options.nth(0)).toContainText('steve right now');
   await expect(options.nth(0)).toBeFocused();
-  await expect(options.nth(1)).toContainText('97% weekly left');
-  await expect(options.nth(3)).toContainText('source run · toneclone-cc-katie');
+  await expect(options.nth(1)).toHaveAccessibleName('Queue on steve · 97% left');
+  await expect(options.nth(1)).toContainText('97% left');
+  await expect(options.nth(3)).toContainText('source run');
+  await expect(menu).not.toContainText('toneclone-cc-katie');
   await expect(options.nth(4)).toContainText('signed out');
   await expect(options.nth(4)).toHaveAttribute('aria-disabled', 'true');
   await page.keyboard.press('ArrowDown');
@@ -260,6 +280,7 @@ test('the Queue caret opens an account picker with weekly allowance, reasons and
   await expect(options.nth(2)).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(high.locator('.acted-chip')).toHaveText('Queued · jon');
+  await expect(page.locator('#fu-toast')).toContainText('Queued on jon');
   expect(fu.requests.find(request => request.path === '/v1/followups/fu_01confirm/queue').body).toEqual({ profile_id: 'toneclone-cc-jon' });
 });
 
@@ -269,9 +290,11 @@ test('Snooze, Dismiss with undo, and run-level Queue all / Dismiss all', async (
   await page.getByRole('menuitem', { name: '3 days' }).click();
   expect(fu.requests.find(request => request.path === '/v1/followups/fu_02button/snooze').body).toEqual({ for: '3d' });
   await expect(row(page, 'Create account').locator('.acted-chip')).toHaveText('Snoozed');
+  await expect(page.locator('#fu-toast span').first()).toHaveText('Snoozed for 3 days');
 
   await row(page, 'Pricing link').getByRole('button', { name: 'Dismiss' }).click();
   await expect(row(page, 'Pricing link').locator('.acted-chip')).toHaveText('Dismissed');
+  await expect(page.locator('#fu-toast span').first()).toHaveText('Dismissed');
   await page.locator('#fu-toast').getByRole('button', { name: 'Undo' }).click();
   await expect.poll(() => fu.requests.some(request => request.path === '/v1/followups/fu_04pricing/restore')).toBe(true);
   await expect(row(page, 'Pricing link').getByRole('button', { name: 'Dismiss' })).toBeVisible();
@@ -303,6 +326,9 @@ test('the review dialog shows the finding beside an editable prompt, saves draft
   const dialog = page.getByRole('dialog', { name: 'Confirmation email takes 3+ minutes to arrive' });
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText('FOLLOW-UP · 1 OF 5 FROM TONECLONE ONBOARDING AUDIT');
+  // Focus starts on the title, so the finding is read before the editable prompt.
+  await expect(dialog.locator('#fu-dialog-title')).toBeFocused();
+  await expect(dialog).toContainText('Redline adds the source job, run and report link below your prompt.');
   await expect(dialog.locator('.fu-finding')).toContainText('Sender: auth provider (Supabase)');
   await expect(dialog.locator('.fu-finding')).toContainText('Signup completion. Likely costs first-run conversions');
   await expect(dialog.getByRole('link', { name: 'Full report ↗' })).toHaveAttribute('href', TONE_REPORT);
@@ -328,10 +354,11 @@ test('the review dialog shows the finding beside an editable prompt, saves draft
 
   await expect(dialog.getByLabel('Run on').locator('option')).toHaveCount(5);
   await expect(dialog.getByLabel('Run on').locator('option').nth(4)).toHaveAttribute('disabled', '');
+  await expect(dialog.getByLabel('Run on').locator('option').nth(1)).toHaveText('steve · 97% left');
   await dialog.getByLabel('Run on').selectOption('toneclone-cc-jon');
   await dialog.getByRole('button', { name: 'Queue now' }).click();
   await expect(dialog).toBeHidden();
-  expect(fu.requests.find(request => request.path === '/v1/followups/fu_01confirm/queue').body).toEqual({ prompt: edited, note: 'Prioritise the resend link.', profile_id: 'toneclone-cc-jon', now: true });
+  expect(fu.requests.find(request => request.path === '/v1/followups/fu_01confirm/queue').body).toEqual({ prompt: edited, note: 'Prioritise the resend link.', reviewed: true, profile_id: 'toneclone-cc-jon', now: true });
   await expect(row(page, 'Confirmation email').locator('.acted-chip')).toHaveText('Queued · jon');
 });
 
@@ -407,6 +434,162 @@ test('without the follow-ups API the dashboard looks as before', async ({ page }
   await expect(page.locator('.fu-chip')).toHaveCount(0);
 });
 
+test('Done lists queued, dismissed and expired follow-ups, and Restore brings one back', async ({ page }) => {
+  const extra = [
+    followup({ id: 'fu_09queued', key: 'q', title: 'Add a resend link to the waiting screen', severity: 'medium', state: 'queued', read: true, queued_profile_id: 'toneclone-cc-steve', queued_task_id: 'followup-09queued', acted_at: ago(30), finding: { summary: 'Queued earlier.' } }),
+    followup({ id: 'fu_10dismissed', key: 'd', title: 'Footer year is out of date', severity: 'low', state: 'dismissed', read: true, dismissed_reason: 'not worth a job', acted_at: ago(60), finding: { summary: 'Says 2025.' } }),
+    followup({ id: 'fu_11expired', key: 'e', title: 'Favicon is blurry on retina', severity: 'low', state: 'expired', read: true, acted_at: ago(90), finding: { summary: 'Only a 16px icon.' } }),
+  ];
+  const { fu } = await loadWithFollowups(page, { fu: { items: [...followupsFixture(), ...extra] } });
+  const done = inbox(page).getByRole('button', { name: 'Done', exact: true });
+  await expect(done).toHaveAttribute('aria-pressed', 'false');
+  await done.click();
+  await expect(done).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => fu.requests.some(request => request.path === '/v1/followups' && request.query === '?state=queued,dismissed,expired')).toBe(true);
+  await expect(inbox(page).locator('.fu-row')).toHaveCount(3);
+  const queued = row(page, 'Add a resend link');
+  await expect(queued).toContainText('Queued on steve');
+  await expect(queued.getByRole('button', { name: 'Restore' })).toHaveCount(0);
+  await expect(row(page, 'Footer year')).toContainText('Dismissed · not worth a job');
+  await expect(row(page, 'Favicon')).toContainText('Expired');
+  await row(page, 'Footer year').getByRole('button', { name: /^Restore/ }).click();
+  await expect.poll(() => fu.requests.some(request => request.path === '/v1/followups/fu_10dismissed/restore')).toBe(true);
+  await expect(page.locator('#fu-toast span').first()).toHaveText('Restored to the inbox');
+  await expect(row(page, 'Footer year')).toHaveCount(0);
+  await inbox(page).getByRole('button', { name: 'Open', exact: true }).click();
+  await expect(row(page, 'Footer year')).toBeVisible();
+  await expect(page.locator('#inbox-badge')).toHaveText('4');
+});
+
+test('the ⋯ menu marks one follow-up read and dismisses with a reason', async ({ page }) => {
+  const { fu } = await loadWithFollowups(page);
+  const high = row(page, 'Confirmation email');
+  await high.getByRole('button', { name: /More actions for “Confirmation email/ }).click();
+  const menu = page.getByRole('menu', { name: /More actions/ });
+  await menu.getByRole('menuitem', { name: 'Mark read' }).click();
+  await expect.poll(() => fu.requests.find(request => request.path === '/v1/followups/read')?.body).toEqual({ ids: ['fu_01confirm'] });
+  await expect(high).toHaveClass(/\bread\b/);
+  await expect(page.locator('#inbox-badge')).toHaveText('2');
+  // Read items don't offer Mark read again.
+  await high.getByRole('button', { name: /More actions/ }).click();
+  await expect(menu.getByRole('menuitem', { name: 'Mark read' })).toHaveCount(0);
+  await menu.getByRole('menuitem', { name: 'Dismiss with reason…' }).click();
+  const form = high.getByRole('group', { name: 'Dismiss with a reason' });
+  await expect(form.getByRole('textbox', { name: 'Reason' })).toBeFocused();
+  await form.getByRole('textbox', { name: 'Reason' }).fill('fixed upstream');
+  await form.getByRole('button', { name: 'Dismiss' }).click();
+  await expect.poll(() => fu.requests.find(request => request.path === '/v1/followups/fu_01confirm/dismiss')?.body).toEqual({ reason: 'fixed upstream' });
+  await expect(high.locator('.acted-chip')).toHaveText('Dismissed');
+});
+
+test('follow-up errors show inside the Inbox panel, and a failed refresh offers Retry', async ({ page }) => {
+  const { fu } = await loadWithFollowups(page);
+  fu.failures = [{ method: 'POST', path: /\/queue$/, status: 500, error: 'database is locked', once: true }];
+  await row(page, 'Confirmation email').getByRole('button', { name: /^Queue “Confirmation email/ }).click();
+  const alert = inbox(page).getByRole('alert');
+  await expect(alert).toContainText('Could not queue follow-up: database is locked');
+  await expect(page.locator('#error-banner')).toBeHidden();
+  await alert.getByRole('button', { name: 'Dismiss message' }).click();
+  await expect(alert).toBeHidden();
+
+  fu.failures = [{ method: 'GET', path: /^\/v1\/followups$/, status: 503, error: 'unavailable' }];
+  await page.clock.runFor(61000);
+  await expect(alert).toContainText("Couldn't refresh follow-ups");
+  // The list keeps showing the last good data.
+  await expect(inbox(page).locator('.fu-row')).toHaveCount(7);
+  fu.failures = [];
+  await alert.getByRole('button', { name: 'Retry' }).click();
+  await expect(alert).toBeHidden();
+});
+
+test('the undo toast stays while the pointer or focus is on it', async ({ page }) => {
+  await loadWithFollowups(page);
+  await row(page, 'Pricing link').getByRole('button', { name: 'Dismiss' }).click();
+  const toast = page.locator('#fu-toast');
+  await expect(toast).toBeVisible();
+  await toast.hover();
+  await page.clock.runFor(15000);
+  await expect(toast).toBeVisible();
+  await toast.getByRole('button', { name: 'Undo' }).focus();
+  await page.mouse.move(0, 0);
+  await page.clock.runFor(15000);
+  await expect(toast).toBeVisible();
+  await page.locator('#inbox-title').evaluate(el => { el.setAttribute('tabindex', '-1'); el.focus(); });
+  await page.clock.runFor(11000);
+  await expect(toast).toBeHidden();
+});
+
+test('with require review on, one-tap paths become Review and a stale 409 opens the review', async ({ page }) => {
+  const { fu } = await loadWithFollowups(page);
+  // Review was switched on elsewhere after this page loaded its settings: the button still says Queue.
+  fu.settings.require_review = true;
+  await row(page, 'Confirmation email').getByRole('button', { name: /^Queue “Confirmation email/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Confirmation email takes 3+ minutes to arrive' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('alert')).toContainText('Review is required before queueing');
+  await expect(page.locator('#error-banner')).toBeHidden();
+  await dialog.getByRole('button', { name: 'Queue job' }).click();
+  await expect(dialog).toBeHidden();
+  expect(fu.requests.filter(request => request.path === '/v1/followups/fu_01confirm/queue').pop().body).toMatchObject({ reviewed: true });
+  // The fresh settings now hide one-tap Queue and Queue all.
+  await expect(inbox(page).getByRole('button', { name: /^Queue all/ })).toHaveCount(0);
+  await expect(row(page, 'Create account').getByRole('button', { name: /^Queue/ })).toHaveCount(0);
+});
+
+test('the job dialog sets how long its follow-ups last', async ({ page }) => {
+  const { state, fu } = await loadWithFollowups(page, { fu: { settings: { default_target: 'any', ttl_days: 30, ttl_days_by_severity: { critical: 0, high: 0 }, push: 'high', require_review: false, task_ttl_days: { 'tone-audit': 14 } } } });
+  state.tasks['tone-audit'] = state.dashboard.tasks.find(task => task.id === 'tone-audit');
+  await page.locator('#tasks-body tr', { hasText: 'ToneClone onboarding audit' }).getByRole('button', { name: 'Manage' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Manage scheduled job' });
+  const ttl = dialog.getByLabel('Expire follow-ups after');
+  await expect(ttl).toHaveValue('14');
+  await expect(ttl.locator('option')).toHaveText(['Default (30 days)', '7 days', '14 days', '30 days', '90 days', 'Never']);
+  await ttl.selectOption('7');
+  await dialog.locator('#save-task').click();
+  await expect(dialog).toBeHidden();
+  const patches = () => fu.requests.filter(request => request.method === 'PATCH' && request.path === '/v1/settings/followups');
+  await expect.poll(() => patches().pop()?.body).toEqual({ task_ttl_days: { 'tone-audit': 7 } });
+  // Back to Default clears the override; leaving it alone sends nothing.
+  await page.locator('#tasks-body tr', { hasText: 'ToneClone onboarding audit' }).getByRole('button', { name: 'Manage' }).click();
+  await expect(ttl).toHaveValue('7');
+  await ttl.selectOption('');
+  await dialog.locator('#save-task').click();
+  await expect.poll(() => patches().pop()?.body).toEqual({ task_ttl_days: { 'tone-audit': null } });
+  const count = patches().length;
+  await page.locator('#tasks-body tr', { hasText: 'Audit authentication' }).getByRole('button', { name: 'Manage' }).click();
+  await expect(ttl).toHaveValue('');
+  await dialog.locator('#save-task').click();
+  await expect(dialog).toBeHidden();
+  expect(patches().length).toBe(count);
+});
+
+test('a new job saves its follow-up expiry once it has an id', async ({ page }) => {
+  const { fu } = await loadWithFollowups(page);
+  await page.getByRole('button', { name: '+ New job' }).click();
+  const dialog = page.getByRole('dialog', { name: 'New scheduled job' });
+  await dialog.getByLabel(/^Name/).fill('Nightly smoke');
+  await dialog.getByLabel('Expire follow-ups after').selectOption('0');
+  await dialog.locator('#save-task').click();
+  await expect(dialog).toBeHidden();
+  await expect.poll(() => fu.requests.find(request => request.method === 'PATCH' && request.path === '/v1/settings/followups')?.body).toEqual({ task_ttl_days: { 'created-task': 0 } });
+});
+
+test('the Activity panel button says Mark runs read, apart from the inbox one', async ({ page }) => {
+  await loadWithFollowups(page);
+  await expect(page.locator('#mark-runs-read')).toHaveText('Mark runs read');
+  await expect(page.getByRole('button', { name: 'Mark all read' })).toHaveCount(0);
+});
+
+test('a periodic refresh with no changes leaves the inbox DOM alone', async ({ page }) => {
+  const { fu } = await loadWithFollowups(page);
+  await row(page, 'Confirmation email').evaluate(el => { el.dataset.marker = 'kept'; });
+  const lists = () => fu.requests.filter(request => request.path === '/v1/followups' && !request.query.includes('run=')).length;
+  const before = lists();
+  await page.clock.runFor(61000);
+  await expect.poll(lists).toBeGreaterThan(before);
+  await expect(row(page, 'Confirmation email')).toHaveAttribute('data-marker', 'kept');
+});
+
 // Visual proof for review against docs/design/followups/screenshots. Runs only
 // when REDLINE_PROOF_DIR is set.
 test('follow-up screenshots', async ({ page }) => {
@@ -420,6 +603,7 @@ test('follow-up screenshots', async ({ page }) => {
   await page.screenshot({ path: path.join(dir, 'followups-02-popover.png') });
   await page.keyboard.press('Escape');
   await row(page, 'Confirmation email').getByRole('button', { name: /Choose an account/ }).click();
+  await expect(page.getByRole('menu', { name: /Queue “Confirmation email/ })).toBeVisible();
   await page.screenshot({ path: path.join(dir, 'followups-03-account-picker.png') });
   await page.keyboard.press('Escape');
   await row(page, 'Confirmation email').getByRole('button', { name: 'Review' }).click();

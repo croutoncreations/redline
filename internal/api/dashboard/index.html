@@ -94,8 +94,9 @@
     <section id="inbox-panel" class="panel inbox-panel" aria-labelledby="inbox-title" hidden>
       <div class="section-head">
         <div><p class="eyebrow">NEEDS A DECISION</p><h2 id="inbox-title">Inbox</h2></div>
-        <div class="section-actions"><span id="inbox-count" class="count"></span><button id="inbox-read-all" class="quiet-button" type="button">Mark all as read</button><button id="inbox-collapse" class="ghost-button" type="button" aria-expanded="true" aria-controls="inbox-body">Collapse ▴</button></div>
+        <div class="section-actions"><span id="inbox-count" class="count"></span><span class="inbox-views" role="group" aria-label="Show follow-ups"><button id="inbox-view-open" class="view-chip" type="button" aria-pressed="true" data-fu-view="open">Open</button><button id="inbox-view-done" class="view-chip" type="button" aria-pressed="false" data-fu-view="done">Done</button></span><button id="inbox-read-all" class="quiet-button" type="button">Mark all as read</button><button id="inbox-collapse" class="ghost-button" type="button" aria-expanded="true" aria-controls="inbox-body">Collapse ▴</button></div>
       </div>
+      <div id="inbox-error" class="form-error inbox-error" role="alert" hidden></div>
       <div id="inbox-filter" class="inbox-filter" hidden></div>
       <div id="inbox-body" class="inbox-body"></div>
     </section>
@@ -113,7 +114,7 @@
 
     <div class="lower-grid">
       <section class="panel">
-        <div class="section-head"><div><p class="eyebrow">RESULTS &amp; ARTIFACTS</p><h2>Activity</h2></div><div class="section-actions"><span id="run-count" class="count">0 runs</span><button id="mark-runs-read" class="quiet-button compact-button" type="button" hidden>Mark all read</button></div></div>
+        <div class="section-head"><div><p class="eyebrow">RESULTS &amp; ARTIFACTS</p><h2>Activity</h2></div><div class="section-actions"><span id="run-count" class="count">0 runs</span><button id="mark-runs-read" class="quiet-button compact-button" type="button" hidden>Mark runs read</button></div></div>
         <div id="runs-list" class="activity-list"><p class="empty">Loading runs…</p></div>
       </section>
       <section class="panel">
@@ -227,7 +228,8 @@
         <label class="field"><span>Priority <i class="help" tabindex="0" role="note" aria-label="Priority help: When several jobs are eligible at the same time, the one with the highest priority is dispatched first." data-help="When several jobs are eligible at the same time, the one with the highest priority is dispatched first.">?</i></span><input id="task-priority" type="number" min="0" max="100" value="50" required aria-label="Priority"></label>
         <label class="field"><span>Run when <i class="help" tabindex="0" role="note" aria-label="Run when help: How much capacity surplus must build up before this job runs. Standard surplus runs earliest; Near expiry waits until allowance is close to resetting unused. Firesale runs only when the policy's firesale trigger fires (a large surplus about to expire)." data-help="How much capacity surplus must build up before this job runs. Standard surplus runs earliest; Near expiry waits until allowance is close to resetting unused. Firesale runs only when the policy's firesale trigger fires (a large surplus about to expire).">?</i></span><select id="task-tier" aria-label="Run when"><option value="behind">Standard surplus</option><option value="well_behind">High surplus</option><option value="expiring">Near expiry</option><option value="firesale">Firesale (lots expiring)</option></select><small id="task-firesale-warning" class="field-note" hidden>This provider's effective policy has no firesale trigger. This job will stay queued until a policy with a firesale trigger is enabled.</small></label>
         <label class="field"><span>Type</span><select id="task-type"><option value="one_off">One-off</option><option value="recurring">Recurring</option></select></label>
-<label id="task-interval-field" class="field" hidden><span>Minimum interval</span><input id="task-interval" autocomplete="off" placeholder="7d or 12h"></label>
+        <label id="task-followup-ttl-field" class="field" hidden><span>Expire follow-ups after</span><select id="task-followup-ttl"></select><small class="field-note">For follow-ups this job proposes. Default uses Settings.</small></label>
+        <label id="task-interval-field" class="field" hidden><span>Minimum interval</span><input id="task-interval" autocomplete="off" placeholder="7d or 12h"></label>
         <label id="task-firesale-interval-field" class="field" hidden><span>Firesale interval <i class="help" tabindex="0" data-help="Optional. Used instead of the minimum interval for recurring jobs while this provider is in a firesale (any tier). Leave blank to keep the normal interval.">?</i></span><input id="task-firesale-interval" autocomplete="off" placeholder="10m" aria-describedby="task-firesale-interval-note"><small id="task-firesale-interval-note" class="field-note">Optional. Used instead of the minimum interval for recurring jobs while this provider is in a firesale (any tier). Leave blank to keep the normal interval.</small></label>
         <label class="field field-wide"><span>Prompt</span><textarea id="task-prompt" rows="6" placeholder="Give the agent a bounded, concrete objective."></textarea></label>
         <label class="field field-wide"><span>Prompt file <small>optional</small></span><input id="task-prompt-file" autocomplete="off" placeholder="e.g. tasks/review-auth.md"></label>
@@ -299,7 +301,7 @@
     <pre id="log-content">Select a stream.</pre>
   </dialog>
   <dialog id="followup-dialog" class="followup-dialog" aria-labelledby="fu-dialog-title">
-    <div class="dialog-head"><div><p id="fu-dialog-eyebrow" class="eyebrow">FOLLOW-UP</p><h2 id="fu-dialog-title">Follow-up</h2></div><div class="dialog-actions"><span class="fu-nav"><button id="fu-prev" class="link-button muted-link" type="button">‹ prev</button><button id="fu-next" class="link-button muted-link" type="button">next ›</button></span><button id="close-followup" class="close-button" type="button" aria-label="Close">×</button></div></div>
+    <div class="dialog-head"><div><p id="fu-dialog-eyebrow" class="eyebrow">FOLLOW-UP</p><h2 id="fu-dialog-title" tabindex="-1">Follow-up</h2></div><div class="dialog-actions"><span class="fu-nav"><button id="fu-prev" class="link-button muted-link" type="button">‹ prev</button><button id="fu-next" class="link-button muted-link" type="button">next ›</button></span><button id="close-followup" class="close-button" type="button" aria-label="Close">×</button></div></div>
     <div id="fu-dialog-error" class="form-error fu-dialog-error" role="alert" hidden></div>
     <div class="fu-review">
       <section class="fu-finding" aria-labelledby="fu-finding-label">
@@ -310,7 +312,7 @@
         <div class="fu-label"><label id="fu-prompt-label" for="fu-prompt">AGENT PROMPT <span>what the job runs</span></label><span id="fu-edited" class="fu-edited" hidden><b>Edited</b> · <button id="fu-toggle-diff" class="link-button" type="button" aria-expanded="false" aria-controls="fu-diff">view diff</button> · <button id="fu-reset" class="link-button" type="button">reset to proposed</button></span></div>
         <textarea id="fu-prompt" class="fu-prompt" spellcheck="false"></textarea>
         <div id="fu-diff" class="fu-diff" aria-label="Changes from the proposed prompt" hidden></div>
-        <p class="fu-footer-note">Added automatically, not editable: your note and the provenance footer.</p>
+        <p class="fu-footer-note">Redline adds the source job, run and report link below your prompt.</p>
         <pre id="fu-provenance" class="fu-provenance" aria-label="Text appended to the prompt"></pre>
         <label class="field"><span>Note for this job <small>optional</small></span><input id="fu-note" autocomplete="off" placeholder="e.g. Prioritise the resend link if the root cause is on Supabase's side."></label>
       </section>
