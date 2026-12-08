@@ -60,6 +60,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- The Android credits card no longer words a sample just under an hour or a day old as "60 mins ago" or "24 hrs ago"; it rolls over to "1 hr ago" or "1 day ago".
 - Cursor plan names that begin with a non-ASCII character are no longer corrupted when Redline
   title-cases them for display.
 - The mobile web account carousel keeps a stable height at large text sizes. Its overview cue no

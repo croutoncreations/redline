@@ -155,12 +155,16 @@ func creditsAgo(d time.Duration) string {
 	seconds := max(int(d.Seconds()), 0)
 	amount, unit := seconds, "sec"
 	switch {
-	case seconds >= 86400:
-		amount, unit = int(math.Round(float64(seconds)/86400)), "day"
-	case seconds >= 3600:
-		amount, unit = int(math.Round(float64(seconds)/3600)), "hr"
 	case seconds >= 60:
+		// Round each unit, then roll it over, so 59m45s reads "1 hr" and
+		// 23h45m reads "1 day" rather than "60 mins" and "24 hrs".
 		amount, unit = int(math.Round(float64(seconds)/60)), "min"
+		if amount >= 60 {
+			amount, unit = int(math.Round(float64(seconds)/3600)), "hr"
+		}
+		if unit == "hr" && amount >= 24 {
+			amount, unit = int(math.Round(float64(seconds)/86400)), "day"
+		}
 	}
 	if amount != 1 {
 		unit += "s"
