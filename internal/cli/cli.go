@@ -575,6 +575,19 @@ func runNotifications(client apiclient.Client, args []string, stdout, stderr io.
 	return 0
 }
 
+// wsaeaddrinuse is Winsock's WSAEADDRINUSE. Windows reports it for a bind to
+// a held address, and syscall.EADDRINUSE does not match it there.
+const wsaeaddrinuse = syscall.Errno(10048)
+
+// addressInUse reports whether a listen error means another process holds the
+// address on the given GOOS.
+func addressInUse(err error, goos string) bool {
+	if errors.Is(err, syscall.EADDRINUSE) {
+		return true
+	}
+	return goos == "windows" && errors.Is(err, wsaeaddrinuse)
+}
+
 func runServe(args []string, configPath string, stdout, stderr io.Writer, now func() time.Time) int {
 	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -597,7 +610,7 @@ func runServe(args []string, configPath string, stdout, stderr io.Writer, now fu
 	listener, err := net.Listen("tcp", *listen)
 	if err != nil {
 		fmt.Fprintf(stderr, "redline serve: cannot listen on %s: %v\n", *listen, err)
-		if errors.Is(err, syscall.EADDRINUSE) {
+		if addressInUse(err, runtime.GOOS) {
 			fmt.Fprintf(stderr, "another process (often a running redline service) holds %s; stop it or pass --listen with a different address\n", *listen)
 		}
 		return 1
