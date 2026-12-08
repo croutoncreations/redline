@@ -1629,29 +1629,6 @@ FROM usage_allowance_windows WHERE snapshot_id = ? ORDER BY pool_key`, snapshotI
 	return allowances, nil
 }
 
-// columnExists reports whether a table already has a column.
-//
-// Needed because a fresh database gets its columns from the current schema
-// while an existing one gets them from migrations, so an ALTER that is correct
-// for the second is a duplicate-column error for the first.
-func columnExists(ctx context.Context, tx *sql.Tx, table, column string) (bool, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT name FROM pragma_table_info(?)`, table)
-	if err != nil {
-		return false, fmt.Errorf("inspect %s columns: %w", table, err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return false, fmt.Errorf("scan %s column: %w", table, err)
-		}
-		if name == column {
-			return true, nil
-		}
-	}
-	return false, rows.Err()
-}
-
 // scanCredits decodes a stored API credits balance; NULL is none.
 func scanCredits(stored sql.NullString) (*decision.CreditsBalance, error) {
 	if !stored.Valid || stored.String == "" {
