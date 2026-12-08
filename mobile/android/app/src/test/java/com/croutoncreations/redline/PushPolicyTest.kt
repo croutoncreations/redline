@@ -55,13 +55,13 @@ class PushPolicyTest {
         assertEquals("followups", delivery.channel)
         assertTrue(delivery.shouldPost)
         assertTrue(delivery.opensInbox)
-        assertEquals(2, delivery.badgeCount)
+        assertTrue(delivery.changesFollowupBadge)
         assertFalse(delivery.copy(data = delivery.data + ("push" to "false")).shouldPost)
         assertFalse(delivery.copy(data = delivery.data - "push").shouldPost)
         // Other events keep posting whatever their data says.
         assertTrue(PushDelivery(1, "run.failed", "", "", mapOf("push" to "false")).shouldPost)
         assertFalse(PushDelivery(1, "run.failed", "", "").opensInbox)
-        assertNull(PushDelivery(1, "run.failed", "", "").badgeCount)
+        assertFalse(PushDelivery(1, "run.failed", "", "").changesFollowupBadge)
     }
 
     @Test fun followupQueueActionOnlyForASingleImportantItem() {
@@ -114,5 +114,11 @@ class PushPolicyTest {
         assertFalse(PushRegistration.isDue("same", "same", 100, 100 + week - 1))
         assertTrue(PushRegistration.isDue("same", "same", 100, 100 + week))
         assertTrue(PushRegistration.isDue("same", "same", 100, 99))
+    }
+
+    @Test fun theLauncherBadgeFollowsTheUnreadCount() {
+        assertEquals(FollowupBadge.Clear, followupBadge(0))
+        assertEquals(FollowupBadge.Show(1, "1 follow-up to decide"), followupBadge(1))
+        assertEquals(FollowupBadge.Show(4, "4 follow-ups to decide"), followupBadge(4))
     }
 }

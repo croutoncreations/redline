@@ -14,11 +14,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
-private fun item(id: String, run: String, severity: String = "medium", read: Boolean = false, state: String = "proposed", edited: Boolean = false) =
+private fun item(
+    id: String, run: String, severity: String = "medium", read: Boolean = false, state: String = "proposed",
+    edited: Boolean = false, prompt: String? = null, queuedOn: String = "",
+) =
     """{"id":"$id","run_id":"$run","task_name":"Task $run","title":"Title $id","severity":"$severity",
         "finding":{"summary":"found $id","evidence":["e1"],"impact":"i"},
-        "proposed_prompt":"proposed $id","prompt":"${if (edited) "edited" else "proposed"} $id","edited":$edited,
-        "state":"$state","read":$read,"seen_count":1,"extra_field":true}"""
+        "proposed_prompt":"proposed $id","prompt":"${prompt ?: if (edited) "edited $id" else "proposed $id"}","edited":$edited,
+        "state":"$state","read":$read,"seen_count":1,"queued_profile_id":"$queuedOn","extra_field":true}"""
 
 class InboxModelsTest {
     @Test fun decodesTheDesktopsListAndIgnoresUnknownFields() {
@@ -53,10 +56,32 @@ class InboxModelsTest {
               {"profile_id":"p2","account_id":"katie","harness_type":"claude","weekly_remaining":0,"known":false,"available":false,"reason":"paused"}]}""",
         )
         assertEquals("Steve", targets.defaultLabel)
-        assertEquals("94% weekly · source run", targets.targets[0].detail)
+        assertEquals("94% left", targets.targets[0].detail)
         assertEquals("katie", targets.labelFor("p2"))
-        assertEquals("paused · weekly unknown", targets.targets[1].detail)
+        assertEquals("paused", targets.targets[1].detail)
         assertEquals("p3", targets.labelFor("p3"))
+        assertEquals("Any account with surplus", targets.defaultRowTitle)
+        assertEquals("Steve right now", targets.defaultRowDetail)
+    }
+
+    @Test fun settingsReadRequireReviewAndToleratesOtherFields() {
+        val settings = redlineJson.decodeFromString(
+            FollowupSettings.serializer(),
+            """{"default_target":"any","ttl_days":14,"push":"high","require_review":true,"task_ttl_days":{"t":7}}""",
+        )
+        assertTrue(settings.requireReview)
+        assertFalse(redlineJson.decodeFromString(FollowupSettings.serializer(), "{}").requireReview)
+    }
+
+    @Test fun aNotificationQueueNamesTheAccountOrTheDefault() {
+        val targets = FollowupTargets(
+            defaultProfileId = "p1",
+            targets = listOf(FollowupTarget(profileId = "p1", accountLabel = "steve")),
+        )
+        assertEquals("Queued on steve", followupQueuedText("p1", targets))
+        assertEquals("Queued on your default account", followupQueuedText("p9", targets))
+        assertEquals("Queued on your default account", followupQueuedText("p1", null))
+        assertEquals("Queued on your default account", followupQueuedText("", targets))
     }
 }
 
@@ -72,6 +97,7 @@ class InboxViewModelTest {
         var unread = 2
         val calls = mutableListOf<String>()
         var refuse: String? = null
+        var requireReview = false
 
         private fun list() = """{"items":[${items.joinToString(",")}],"summary":{"open":${items.size},"unread":$unread}}"""
         private fun answer(call: String, body: () -> String): String {
@@ -86,16 +112,21 @@ class InboxViewModelTest {
         override fun followupTargetsJson(id: String) = answer("targets $id") {
             """{"default_profile_id":"p1","targets":[{"profile_id":"p1","account_label":"steve","available":true},{"profile_id":"p2","account_label":"katie","available":true}]}"""
         }
-        override fun queueFollowupJson(id: String, profileId: String, prompt: String, note: String) =
-            answer("queue $id|$profileId|$prompt|$note") {
+        override fun followupSettingsJson() = answer("settings") { """{"require_review":$requireReview,"push":"high"}""" }
+        override fun queueFollowupJson(id: String, profileId: String, prompt: String, note: String, reviewed: Boolean) =
+            answer("queue $id|$profileId|$prompt|$note|$reviewed") {
                 items.removeAll { it.contains("\"id\":\"$id\"") }
                 """{"followup":${item(id, "r1", state = "queued")},"task":{"id":"followup-1","execution_profile_id":"${profileId.ifBlank { "p1" }}"}}"""
             }
         override fun dismissFollowupJson(id: String) = answer("dismiss $id") { item(id, "r1", state = "dismissed") }
         override fun snoozeFollowupJson(id: String, duration: String) = answer("snooze $id $duration") { item(id, "r1", state = "snoozed") }
-        override fun saveFollowupPromptJson(id: String, prompt: String) = answer("save $id $prompt") { item(id, "r1", edited = true) }
+        override fun saveFollowupPromptJson(id: String, prompt: String) = answer("save $id $prompt") { item(id, "r1", edited = true, prompt = prompt) }
         override fun resetFollowupPromptJson(id: String) = answer("reset $id") { item(id, "r1") }
         override fun undoFollowupJson(id: String) = answer("undo $id") { item(id, "r1") }
+        override fun restoreFollowupJson(id: String) = answer("restore $id") {
+            items.removeAll { it.contains("\"id\":\"$id\"") }
+            item(id, "r1")
+        }
         override fun isUnauthorized(error: Throwable) = false
         override fun errorMessage(error: Throwable) = error.message ?: "?"
     }
@@ -104,7 +135,7 @@ class InboxViewModelTest {
         val source = Source()
         val model = InboxViewModel(source, dispatcher)
         model.refresh(); dispatcher.scheduler.advanceUntilIdle()
-        assertEquals("list proposed", source.calls.single())
+        assertEquals(listOf("list proposed"), source.calls.filter { it.startsWith("list") })
         assertEquals(listOf("r1", "r2"), model.state.value.groups.map { it.runId })
         assertEquals(2, model.state.value.badge)
 
@@ -127,8 +158,8 @@ class InboxViewModelTest {
         val model = InboxViewModel(source, dispatcher)
         model.refresh(); dispatcher.scheduler.advanceUntilIdle()
         model.queue("a"); dispatcher.scheduler.advanceUntilIdle()
-        assertTrue("queue a|||" in source.calls)
-        assertEquals(InboxMessage("Queued on p1", undoId = "a"), model.state.value.message)
+        assertTrue("queue a||||false" in source.calls)
+        assertEquals(InboxMessage("Queued on steve", undoId = "a"), model.state.value.message)
         assertFalse(model.state.value.list!!.items.any { it.id == "a" })
 
         model.undo("a"); dispatcher.scheduler.advanceUntilIdle()
@@ -144,7 +175,7 @@ class InboxViewModelTest {
         assertEquals("b", model.state.value.sheetFor)
         assertEquals("steve", model.state.value.targets["b"]?.defaultLabel)
         model.queue("b", profileId = "p2"); dispatcher.scheduler.advanceUntilIdle()
-        assertTrue("queue b|p2||" in source.calls)
+        assertTrue("queue b|p2|||false" in source.calls)
         assertEquals("Queued on katie", model.state.value.message?.text)
         assertNull(model.state.value.sheetFor)
     }
@@ -188,7 +219,7 @@ class InboxViewModelTest {
         model.editNote(" check SES ")
         model.chooseReviewAccount("p2")
         model.queueReviewed(); dispatcher.scheduler.advanceUntilIdle()
-        assertTrue("queue a|p2|final|check SES" in source.calls)
+        assertTrue("queue a|p2|final|check SES|true" in source.calls)
         assertNull(model.state.value.review)
     }
 
@@ -198,7 +229,7 @@ class InboxViewModelTest {
         model.refresh(); dispatcher.scheduler.advanceUntilIdle()
         model.openReview("b"); dispatcher.scheduler.advanceUntilIdle()
         model.queueReviewed(); dispatcher.scheduler.advanceUntilIdle()
-        assertTrue("queue b|||" in source.calls)
+        assertTrue("queue b||||true" in source.calls)
     }
 
     @Test fun summaryRefreshUpdatesTheBadgeOnly() = runTest(dispatcher) {
@@ -208,5 +239,149 @@ class InboxViewModelTest {
         model.refreshSummary(); dispatcher.scheduler.advanceUntilIdle()
         assertEquals(5, model.state.value.badge)
         assertNull(model.state.value.list)
+    }
+
+    @Test fun requireReviewTurnsOneTapQueueIntoReview() = runTest(dispatcher) {
+        val source = Source()
+        source.requireReview = true
+        val model = InboxViewModel(source, dispatcher)
+        model.refresh(); dispatcher.scheduler.advanceUntilIdle()
+        assertTrue(model.state.value.requireReview)
+
+        model.queue("a"); dispatcher.scheduler.advanceUntilIdle()
+        assertFalse(source.calls.any { it.startsWith("queue") })
+        assertEquals("a", model.state.value.review?.id)
+        model.closeReview()
+
+        // The account sheet's choice carries into the review.
+        model.openAccounts("b"); dispatcher.scheduler.advanceUntilIdle()
+        model.queue("b", profileId = "p2"); dispatcher.scheduler.advanceUntilIdle()
+        assertFalse(source.calls.any { it.startsWith("queue") })
+        assertNull(model.state.value.sheetFor)
+        assertEquals(InboxReview(id = "b", draft = "proposed b", profileId = "p2"), model.state.value.review)
+        model.queueReviewed(); dispatcher.scheduler.advanceUntilIdle()
+        assertTrue("queue b|p2|||true" in source.calls)
+    }
+
+    @Test fun anOlderDesktopWithoutSettingsKeepsOneTapQueue() = runTest(dispatcher) {
+        val source = object : InboxSource by Source() {
+            override fun followupSettingsJson(): String = throw IllegalStateException("not found")
+        }
+        val model = InboxViewModel(source, dispatcher)
+        model.refresh(); dispatcher.scheduler.advanceUntilIdle()
+        assertFalse(model.state.value.requireReview)
+        assertNull(model.state.value.failure)
+        assertNull(model.state.value.message)
+    }
+
+    @Test fun closingTheReviewSavesAChangedDraft() = runTest(dispatcher) {
+        val source = Source()
+        val model = InboxViewModel(source, dispatcher)
+        model.refresh(); dispatcher.scheduler.advanceUntilIdle()
+        model.openReview("a"); dispatcher.scheduler.advanceUntilIdle()
+        model.editPrompt("mine")
+        model.closeReview(); dispatcher.scheduler.advanceUntilIdle()
+        assertTrue("save a mine" in source.calls)
+        assertEquals(1, source.calls.count { it.startsWith("save") })
+        assertNull(model.state.value.review)
+        assertEquals("Draft saved", model.state.value.message?.text)
+
+        // Nothing changed: nothing saved, nothing said.
+        model.dismissMessage()
+        source.calls.clear()
+        model.openReview("b"); dispatcher.scheduler.advanceUntilIdle()
+        model.closeReview(); dispatcher.scheduler.advanceUntilIdle()
+        assertFalse(source.calls.any { it.startsWith("save") || it.startsWith("reset") })
+        assertNull(model.state.value.message)
+    }
+
+    @Test fun closingAfterEditingBackToTheProposalResetsTheSavedDraft() = runTest(dispatcher) {
+        val source = Source()
+        source.items[0] = item("a", "r1", "high", edited = true)
+        val model = InboxViewModel(source, dispatcher)
+        model.refresh(); dispatcher.scheduler.advanceUntilIdle()
+        model.openReview("a"); dispatcher.scheduler.advanceUntilIdle()
+        assertEquals("edited a", model.state.value.review?.draft)
+        model.editPrompt("proposed a")
+        model.closeReview(); dispatcher.scheduler.advanceUntilIdle()
+        assertTrue("reset a" in source.calls)
+        assertFalse(source.calls.any { it.startsWith("save") })
+        assertEquals("Draft saved", model.state.value.message?.text)
+    }
+
+    @Test fun typingSavesTheDraftOnceItSettles() = runTest(dispatcher) {
+        val source = Source()
+        val model = InboxViewModel(source, dispatcher)
+        model.refresh(); dispatcher.scheduler.advanceUntilIdle()
+        model.openReview("a"); dispatcher.scheduler.advanceUntilIdle()
+        model.editPrompt("m")
+        dispatcher.scheduler.advanceTimeBy(300)
+        model.editPrompt("mi")
+        dispatcher.scheduler.advanceTimeBy(300)
+        assertFalse(source.calls.any { it.startsWith("save") })
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf("save a mi"), source.calls.filter { it.startsWith("save") })
+        // Saving while typing is quiet and never blocks the Queue button.
+        assertNull(model.state.value.message)
+        assertTrue(model.state.value.working.isEmpty())
+
+        model.closeReview(); dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(1, source.calls.count { it.startsWith("save") })
+        assertEquals("Draft saved", model.state.value.message?.text)
+    }
+
+    @Test fun queueingFromReviewDoesNotAlsoSave() = runTest(dispatcher) {
+        val source = Source()
+        val model = InboxViewModel(source, dispatcher)
+        model.refresh(); dispatcher.scheduler.advanceUntilIdle()
+        model.openReview("a"); dispatcher.scheduler.advanceUntilIdle()
+        model.editPrompt("mine")
+        model.queueReviewed(); dispatcher.scheduler.advanceUntilIdle()
+        assertTrue("queue a||mine||true" in source.calls)
+        assertFalse(source.calls.any { it.startsWith("save") })
+    }
+
+    @Test fun restoreBringsADismissedFollowupBack() = runTest(dispatcher) {
+        val source = Source()
+        source.items = mutableListOf(item("x", "r1", state = "dismissed"), item("y", "r1", state = "expired"))
+        val model = InboxViewModel(source, dispatcher)
+        model.selectFilter(InboxFilter.DONE); dispatcher.scheduler.advanceUntilIdle()
+        model.restore("x"); dispatcher.scheduler.advanceUntilIdle()
+        assertTrue("restore x" in source.calls)
+        assertEquals(listOf("y"), model.state.value.list!!.items.map { it.id })
+        assertEquals("Back in the inbox", model.state.value.message?.text)
+    }
+
+    @Test fun doneCardsNameTheAccountNotTheProfile() = runTest(dispatcher) {
+        val source = Source()
+        source.items = mutableListOf(item("q", "r1", state = "queued", queuedOn = "p2"), item("z", "r1", state = "queued", queuedOn = "p2"))
+        val model = InboxViewModel(source, dispatcher)
+        model.selectFilter(InboxFilter.DONE); dispatcher.scheduler.advanceUntilIdle()
+        // One targets call names every account.
+        assertEquals(listOf("targets q"), source.calls.filter { it.startsWith("targets") })
+        assertEquals("katie", model.state.value.accountLabel("p2"))
+        assertEquals("p9", model.state.value.accountLabel("p9"))
+    }
+
+    @Test fun theBadgeIsKnownOnlyOnceTheDesktopAnswered() = runTest(dispatcher) {
+        val source = Source()
+        val model = InboxViewModel(source, dispatcher)
+        assertNull(model.state.value.knownUnread)
+        model.refreshSummary(); dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(2, model.state.value.knownUnread)
+        model.markAllRead(); dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(0, model.state.value.knownUnread)
+    }
+
+    @Test fun undoAfterDismissRestoresIt() = runTest(dispatcher) {
+        val source = Source()
+        val model = InboxViewModel(source, dispatcher)
+        model.refresh(); dispatcher.scheduler.advanceUntilIdle()
+        model.dismiss("b"); dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(InboxMessage("Dismissed", undoId = "b", undoRestores = true), model.state.value.message)
+        model.undo("b"); dispatcher.scheduler.advanceUntilIdle()
+        assertTrue("restore b" in source.calls)
+        assertFalse(source.calls.any { it == "undo b" })
+        assertEquals("Back in the inbox", model.state.value.message?.text)
     }
 }

@@ -13,8 +13,10 @@ class CoreInboxSource(private val client: CoreClientHolder) : InboxSource {
 
     override fun followupTargetsJson(id: String): String = client.client().followupTargets(id)
 
-    override fun queueFollowupJson(id: String, profileId: String, prompt: String, note: String): String =
-        client.client().queueFollowup(id, profileId, prompt, note, false)
+    override fun followupSettingsJson(): String = client.client().followupSettings()
+
+    override fun queueFollowupJson(id: String, profileId: String, prompt: String, note: String, reviewed: Boolean): String =
+        client.client().queueFollowup(id, profileId, prompt, note, false, reviewed)
 
     override fun dismissFollowupJson(id: String): String = client.client().dismissFollowup(id, "")
 
@@ -27,6 +29,8 @@ class CoreInboxSource(private val client: CoreClientHolder) : InboxSource {
     override fun resetFollowupPromptJson(id: String): String = client.client().resetFollowupPrompt(id)
 
     override fun undoFollowupJson(id: String): String = client.client().undoFollowup(id)
+
+    override fun restoreFollowupJson(id: String): String = client.client().restoreFollowup(id)
 
     override fun errorMessage(error: Throwable): String = when {
         client.isHostOffline(error) -> "Your Mac is not connected to the relay"

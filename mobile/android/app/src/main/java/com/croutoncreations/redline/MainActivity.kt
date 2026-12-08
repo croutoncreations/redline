@@ -207,6 +207,12 @@ class MainActivity : ComponentActivity() {
                 },
             )
             val inboxState by inboxModel.state.collectAsState()
+            // The launcher badge follows the inbox's unread count whenever the
+            // desktop reports it: after a refresh, an action or Mark all as read.
+            val knownUnread = inboxState.knownUnread
+            LaunchedEffect(knownUnread) {
+                if (knownUnread != null) push.showFollowupBadge(knownUnread)
+            }
 
             // The paired store is rebuilt with the activity, so the open
             // account, range and early choice are kept in instance state and
@@ -387,11 +393,7 @@ class MainActivity : ComponentActivity() {
                             actions = InboxActions(
                                 onRetry = inboxModel::refresh,
                                 onSelectFilter = inboxModel::selectFilter,
-                                onMarkAllRead = {
-                                    inboxModel.markAllRead()
-                                    // Marked read here clears the launcher badge too.
-                                    PushNotifications(this@MainActivity).cancelFollowups()
-                                },
+                                onMarkAllRead = inboxModel::markAllRead,
                                 onQueue = { id -> inboxModel.queue(id) },
                                 onQueueOn = { id, profile -> inboxModel.queue(id, profileId = profile) },
                                 onOpenAccounts = inboxModel::openAccounts,
@@ -399,6 +401,7 @@ class MainActivity : ComponentActivity() {
                                 onSnooze = inboxModel::snooze,
                                 onDismiss = inboxModel::dismiss,
                                 onUndo = inboxModel::undo,
+                                onRestore = inboxModel::restore,
                                 onDismissMessage = inboxModel::dismissMessage,
                                 onOpenReview = inboxModel::openReview,
                                 onCloseReview = inboxModel::closeReview,
