@@ -508,8 +508,10 @@ func renderUsage(payload dashboardPayload, now time.Time) UsageView {
 }
 
 // numberAccounts sets each account's position among its provider's accounts.
-// The desktop sends accounts sorted by ID; that order is kept, so the
-// carousel pages do not reshuffle between refreshes.
+// The desktop sends accounts in display order (needing attention, then the
+// soonest to lose unused allowance); that order is kept so every client agrees. The
+// carousel remembers the selected account by ID, so a reorder between
+// refreshes does not move the reader to another account.
 func numberAccounts(providers []ProviderUsage) {
 	counts := map[string]int{}
 	for _, provider := range providers {
