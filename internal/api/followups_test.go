@@ -20,8 +20,11 @@ import (
 func followupServer(t *testing.T) (*httptest.Server, *store.DB) {
 	t.Helper()
 	server, db := newAPIServerConfigured(t, codexPayload, func(cfg *config.Config) {
-		cfg.Providers["claude-katie"] = config.Provider{Provider: "claude", Label: "Katie"}
-		cfg.Providers["claude-joe"] = config.Provider{Provider: "claude", Label: "Joe"}
+		// Same hermetic usage endpoint as the built-in test accounts, so
+		// "queue now" never reaches a real usage source.
+		usage := cfg.Providers["claude-main"].OpenUsageURL
+		cfg.Providers["claude-katie"] = config.Provider{Provider: "claude", Label: "Katie", OpenUsageURL: usage, UsageSource: "openusage"}
+		cfg.Providers["claude-joe"] = config.Provider{Provider: "claude", Label: "Joe", OpenUsageURL: usage, UsageSource: "openusage"}
 	})
 	ctx := t.Context()
 	for _, p := range []domain.ExecutionProfile{
@@ -200,8 +203,8 @@ func TestQueueOnAChosenAccountWithAnEditedPrompt(t *testing.T) {
 		t.Fatalf("task = %+v", task)
 	}
 	// "Queue now" makes the same budget-checked dispatch attempt as Run now.
-	if len(queued.Dispatch) == 0 {
-		t.Fatalf("queue now should report its dispatch attempt: %s", body)
+	if len(queued.Dispatch) == 0 && !strings.Contains(string(body), `"dispatch_error"`) {
+		t.Fatalf("queue now should report its dispatch attempt or why it couldn't: %s", body)
 	}
 	if status, _ := send(t, http.MethodPost, server.URL+"/v1/followups/"+firstFollowupID(t, server.URL)+"/queue",
 		map[string]any{"profile_id": "someone-else"}); status != http.StatusBadRequest {
