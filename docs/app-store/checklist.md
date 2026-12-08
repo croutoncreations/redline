@@ -48,7 +48,10 @@ In order. Items in **bold** need the account owner.
    receive a push; confirm the notification extension enriches it, and measure its peak memory
    in Instruments (the limit is about 24 MB). Try Start/Stop firesale from a notification,
    VPN on/off, and sleep/wake.
-9. iPad: run the offline demo in portrait and landscape and check layout. (The app targets
+9. **Decide iPad for 1.0.** The iPad screenshots work but look phone-sized: the Usage grid
+   stops at 2–3 columns and Runs/Queue leave wide margins. Either add width-aware columns
+   before submitting, or ship iPhone-only. Then run the offline demo in portrait and
+   landscape and check the layout. (The app targets
    iPhone and iPad. To ship iPhone-only, set `TARGETED_DEVICE_FAMILY: "1"` in
    `mobile/ios/project.yml`; then iPad screenshots aren't needed.)
 10. VoiceOver and largest Dynamic Type pass on Usage, Queue, Runs and Settings.

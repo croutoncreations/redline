@@ -181,6 +181,8 @@ final class AppModel {
             PushState.shared.status = "Alert registration failed. Open your Mac and try again."
         }
     }
+    /// A tapped notification opens Runs for job events and Usage otherwise.
+    func openNotification(kind: String?) { tab = kind == "job" ? .runs : .usage }
     func suspendForeground() {
         foregroundSuspended = true
         foregroundToken = UUID()
@@ -199,6 +201,9 @@ final class AppModel {
         streamState = visibleTab == .usage ? "connecting" : "stopped"
         await refreshUsage()
         guard !Task.isCancelled, identity == generation, token == foregroundToken else { return }
+        // A registration that failed while the Mac was unreachable is retried
+        // once it answers again; an already-registered token is a no-op.
+        if usageError == nil, PushState.shared.enabled, PushState.shared.token != nil { await synchronizePush() }
         if visibleTab == .usage { await refreshFiresales() }
         guard !Task.isCancelled, identity == generation, token == foregroundToken else { return }
         await withTaskGroup(of: Void.self) { group in

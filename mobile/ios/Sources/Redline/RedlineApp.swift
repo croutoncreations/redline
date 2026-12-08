@@ -43,7 +43,11 @@ struct SessionView: View {
         }
         .task { if !model.isDemo { await PushState.shared.prepare() } }
         .task(id: PushState.shared.token) { await model.synchronizePush() }
-        .onChange(of: PushState.shared.openedKind) { _, kind in model.tab = kind == "job" ? .runs : .usage }
+        .onChange(of: PushState.shared.opened?.id) { _, id in
+            guard id != nil, let opened = PushState.shared.opened else { return }
+            model.openNotification(kind: opened.kind)
+            PushState.shared.opened = nil
+        }
     }
     private var settingsButton: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {

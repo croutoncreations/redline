@@ -108,11 +108,12 @@ private struct RunDetail: View {
         .task(id: stream) { await load() }
         .task(id: run.id) {
             await loadEvents()
-            if !Task.isCancelled { await model.markRunsRead(run: run.id) }
+            // The Mac only records reads for finished runs; mark one once it ends.
             while !Task.isCancelled && (model.runData?.runs.first { $0.id == run.id } ?? run).running {
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
                 await loadEvents(); await load()
             }
+            if !Task.isCancelled { await model.markRunsRead(run: run.id) }
         }
         .refreshable { await loadEvents(); await load() }
     }

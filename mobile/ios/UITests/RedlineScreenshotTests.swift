@@ -23,7 +23,7 @@ final class RedlineScreenshotTests: XCTestCase {
         capture("02-account")
         app.navigationBars.buttons["Capacity"].tap()
 
-        app.tabBars.buttons["Efficiency"].tap()
+        tab(app, "Efficiency")
         let efficiencyStudio = app.buttons["efficiency-account-studio"]
         XCTAssertTrue(efficiencyStudio.waitForExistence(timeout: 5))
         efficiencyStudio.tap()
@@ -31,11 +31,11 @@ final class RedlineScreenshotTests: XCTestCase {
         capture("03-efficiency")
         app.navigationBars.buttons["Efficiency"].tap()
 
-        app.tabBars.buttons["Queue"].tap()
+        tab(app, "Queue")
         XCTAssertTrue(app.buttons["dispatch-docs"].waitForExistence(timeout: 5))
         capture("04-queue")
 
-        app.tabBars.buttons["Runs"].tap()
+        tab(app, "Runs")
         let run = app.buttons["run-demo-run-2"]
         XCTAssertTrue(run.waitForExistence(timeout: 5))
         capture("05-runs")
@@ -44,7 +44,7 @@ final class RedlineScreenshotTests: XCTestCase {
         capture("06-run-detail")
         app.navigationBars.buttons["Runs"].tap()
 
-        app.tabBars.buttons["Usage"].tap()
+        tab(app, "Usage")
         let grok = app.buttons["grok-card-monthly"]
         for _ in 0..<5 where !grok.isHittable { app.swipeUp() }
         grok.tap()
@@ -60,6 +60,12 @@ final class RedlineScreenshotTests: XCTestCase {
         XCTAssertTrue(app.buttons["firesale-duration-2h"].waitForExistence(timeout: 5))
         app.buttons["firesale-duration-2h"].tap()
         capture("08-firesale")
+    }
+
+    /// iPhone shows a bottom tab bar; iPad shows tabs at the top, outside `tabBars`.
+    @MainActor private func tab(_ app: XCUIApplication, _ name: String) {
+        let bar = app.tabBars.buttons[name]
+        (bar.exists ? bar : app.buttons.matching(NSPredicate(format: "label == %@", name)).firstMatch).tap()
     }
 
     @MainActor private func capture(_ name: String) {

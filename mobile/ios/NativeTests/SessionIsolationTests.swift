@@ -4,6 +4,21 @@ import RedlineMobileKit
 
 @MainActor
 final class SessionIsolationTests: XCTestCase {
+    func testRepeatedNotificationOfTheSameKindIsANewNavigationEvent() {
+        // onChange only fires on a changed value: two job alerts in a row must differ.
+        let push = PushState.shared
+        push.opened = ("job", UUID()); let first = push.opened?.id
+        push.opened = nil
+        push.opened = ("job", UUID())
+        XCTAssertNotEqual(first, push.opened?.id)
+        push.opened = nil
+        let model = AppModel(service: ControlledService())
+        model.tab = .usage; model.openNotification(kind: "job")
+        XCTAssertEqual(model.tab, .runs)
+        model.openNotification(kind: "reset")
+        XCTAssertEqual(model.tab, .usage)
+    }
+
     func testCancelledRefreshCannotSupersedeAnActiveRead() async throws {
         let source = ControlledService()
         let model = AppModel(service: source)

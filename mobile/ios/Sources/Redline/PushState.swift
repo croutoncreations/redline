@@ -8,7 +8,8 @@ final class PushState {
     var enabled = UserDefaults.standard.bool(forKey: "notificationsEnabled")
     var token: String?
     var status = "Notifications are off"
-    var openedKind: String?
+    /// Each opened notification is a new event, so repeating the same kind still navigates.
+    var opened: (kind: String?, id: UUID)?
     var lastActionResult = UserDefaults.standard.string(forKey: "lastNotificationActionResult")
     func actionResult(_ message: String) {
         lastActionResult = message
@@ -95,6 +96,6 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
             return
         }
         let kind = response.notification.request.content.userInfo["kind"] as? String
-        await MainActor.run { PushState.shared.openedKind = kind }
+        await MainActor.run { PushState.shared.opened = (kind, UUID()) }
     }
 }
