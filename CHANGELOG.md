@@ -80,6 +80,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   now names only the Gateway host and the cause. Upgrading does not rewrite run history or
   notifications already sent: if one shows `token=` followed by anything but `[REDACTED]`, rotate
   that Hermes session token.
+- The Android app showed a successful run as "Failed", and counted it among the failures, when the
+  run's result manifest (`REDLINE_RESULT_FILE`) named its own outcome, such as `changes_proposed`.
 
 ## [0.1.14] - 2026-11-26
 
