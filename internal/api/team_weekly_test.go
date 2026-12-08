@@ -14,7 +14,7 @@ import (
 	"github.com/croutoncreations/redline/internal/api"
 	"github.com/croutoncreations/redline/internal/config"
 	"github.com/croutoncreations/redline/internal/decision"
-	"github.com/croutoncreations/redline/internal/store"
+	"github.com/croutoncreations/redline/internal/store/storetest"
 )
 
 // The synthetic Team-seat OpenUsage answer (shared with the parser tests):
@@ -33,7 +33,7 @@ func TestTeamSeatsWithoutAWeeklyWindowShowUsageAndHoldDispatch(t *testing.T) {
 		_, _ = w.Write(fixture)
 	}))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
