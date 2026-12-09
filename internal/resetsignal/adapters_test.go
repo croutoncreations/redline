@@ -632,6 +632,16 @@ func TestRetryAfterOverflowSaturates(t *testing.T) {
 	}
 }
 
+// A malformed value that merely starts with an overflowing digit run is not a
+// delay at all; it must not be mistaken for a saturated wait.
+func TestRetryAfterMalformedOverflowPrefixIsIgnored(t *testing.T) {
+	for _, header := range []string{"99999999999999999999x", "99999999999999999999 seconds", "-99999999999999999999"} {
+		if delay, ok := retryDelay(header, fixtureNow); ok {
+			t.Fatalf("Retry-After %q = %s, want it ignored", header, delay)
+		}
+	}
+}
+
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (function roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {

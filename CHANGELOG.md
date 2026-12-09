@@ -70,6 +70,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- A reset-signal feed's malformed `Retry-After` header that starts with an overflowing run of
+  digits (such as `99999999999999999999x`) is now ignored instead of being read as an indefinite wait.
 - Cursor plan names that begin with a non-ASCII character are no longer corrupted when Redline
   title-cases them for display.
 - The mobile web account carousel keeps a stable height at large text sizes. Its overview cue no
