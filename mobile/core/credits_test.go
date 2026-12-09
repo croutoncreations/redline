@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/croutoncreations/redline/internal/decision"
 )
 
 // creditsAccountPayload is a synthetic OpenAI API credits account as the desktop
@@ -47,6 +49,11 @@ func TestCreditsAccountRendersDollarsNotAWeeklyWindow(t *testing.T) {
 	}
 	if !credits.ExpiresAt.Equal(cursorNow.Add(53*time.Hour)) || credits.ExpiresInSeconds != 53*3600 {
 		t.Fatalf("expiry = %v %d", credits.ExpiresAt, credits.ExpiresInSeconds)
+	}
+	// The grant began 27 days ago and lapses in 53 hours: paced over its own
+	// life (~29.2 days), 92% of it is gone.
+	if credits.ElapsedPercent != 92 {
+		t.Fatalf("elapsed = %d", credits.ElapsedPercent)
 	}
 	if credits.RuleLine != "Jobs start above $5.00 · Firesale: runs within 3 days of expiry" {
 		t.Fatalf("rule = %q", credits.RuleLine)
@@ -149,6 +156,31 @@ func TestCreditsMoneyAndDurationWording(t *testing.T) {
 	}
 }
 
+func TestCreditsElapsedPercentFallsBackToThePeriod(t *testing.T) {
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	expires := now.Add(10 * 24 * time.Hour)
+	start := now.Add(-30 * 24 * time.Hour)
+	inverted := expires.Add(time.Hour)
+	zero := time.Time{}
+	cases := []struct {
+		name      string
+		effective *time.Time
+		period    time.Duration
+		want      int
+	}{
+		{"grant start wins over the period", &start, 7 * 24 * time.Hour, 75},
+		{"no start uses the period", nil, 40 * 24 * time.Hour, 75},
+		{"zero start uses the period", &zero, 40 * 24 * time.Hour, 75},
+		{"start after expiry uses the period", &inverted, 40 * 24 * time.Hour, 75},
+		{"nothing known", nil, 0, 0},
+	}
+	for _, c := range cases {
+		if got := creditsElapsedPercent(c.effective, expires, c.period, now); got != c.want {
+			t.Errorf("%s: elapsed = %d, want %d", c.name, got, c.want)
+		}
+	}
+}
+
 func TestOtherProvidersCarryNoCreditsView(t *testing.T) {
 	view := renderPayload(t, `{"providers":[{"id":"claude-main","provider":"claude","snapshot":{"provider":"claude",
 	  "weekly":{"remaining":0.5,"resets_at":"2026-10-12T00:00:00Z"}}}]}`)
@@ -214,5 +246,31 @@ func TestCreditsExpiryStaysUTCOnAPacificHost(t *testing.T) {
 	}
 	if len(credits.Grants) == 0 || credits.Grants[0].ExpiresAt.Location() != time.UTC || credits.Grants[0].ExpiresAt.Day() != 13 {
 		t.Fatalf("grant expiry = %+v", credits.Grants)
+	}
+}
+
+func TestCreditsPoolPaceWeighsEachGrantOverItsOwnLife(t *testing.T) {
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) *time.Time { v := now.Add(d); return &v }
+	day := 24 * time.Hour
+	// The soonest $100 grant is halfway through its life; a second $100 grant
+	// has just started. Even spend would have used $50 of $200: a 25% mark,
+	// not the soonest grant's 50% against a 60% pooled balance.
+	balance := &decision.CreditsBalance{Grants: []decision.CreditGrant{
+		{Kind: "promo", Amount: 100, Remaining: 20, EffectiveAt: at(-10 * day), ExpiresAt: at(10 * day)},
+		{Kind: "promo", Amount: 100, Remaining: 100, EffectiveAt: at(0), ExpiresAt: at(30 * day)},
+		{Kind: "purchase", Amount: 500, Remaining: 500, EffectiveAt: at(-100 * day), ExpiresAt: at(10 * day)},
+	}}
+	if got, ok := creditsPoolElapsedPercent(balance, 0, now); !ok || got != 25 {
+		t.Fatalf("pooled elapsed = %d, %v; want 25, true", got, ok)
+	}
+	// One grant: the same as that grant's own elapsed share.
+	one := &decision.CreditsBalance{Grants: balance.Grants[:1]}
+	if got, _ := creditsPoolElapsedPercent(one, 0, now); got != 50 {
+		t.Fatalf("one grant = %d, want 50", got)
+	}
+	// No grant list (older rows): not known, so the caller keeps its fallback.
+	if _, ok := creditsPoolElapsedPercent(&decision.CreditsBalance{}, 0, now); ok {
+		t.Fatal("no grants should not be known")
 	}
 }
