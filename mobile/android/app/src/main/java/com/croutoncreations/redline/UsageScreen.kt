@@ -75,9 +75,11 @@ fun UsageScreen(
     firesale: FiresaleControls? = null,
     /** The ring-tile layout; false keeps the classic cards and carousels. */
     rings: Boolean = false,
+    /** Bumped when the Usage tab is tapped again; the ring layout closes any open detail. */
+    closeDetails: Int = 0,
 ) {
     CompositionLocalProvider(LocalFiresale provides firesale) {
-        UsageScreenContent(state, onRetry, onUnpair, onControlProvider, onViewQueue, onOpenAccounts, accountSelection, onOpenSettings, rings)
+        UsageScreenContent(state, onRetry, onUnpair, onControlProvider, onViewQueue, onOpenAccounts, accountSelection, onOpenSettings, rings, closeDetails)
     }
 }
 
@@ -92,6 +94,7 @@ private fun UsageScreenContent(
     accountSelection: AccountSelection?,
     onOpenSettings: (() -> Unit)?,
     rings: Boolean,
+    closeDetails: Int,
 ) {
     Surface(color = Background, modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -101,7 +104,7 @@ private fun UsageScreenContent(
                 // a refresh over existing data should not blank the screen.
                 state.loading && !state.hasData -> CenteredProgress()
                 !state.hasData && state.failure != null -> FailureMessage(state.failure, onRetry)
-                state.view != null && rings -> CapacityRings(state, onRetry, onControlProvider, onViewQueue)
+                state.view != null && rings -> CapacityRings(state, onRetry, onControlProvider, onViewQueue, closeDetails)
                 state.view != null -> RefreshableProviderList(
                     state,
                     onRetry,

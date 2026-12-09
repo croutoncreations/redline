@@ -2,6 +2,9 @@ package com.croutoncreations.redline
 
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasContentDescription
@@ -17,6 +20,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -132,5 +136,26 @@ class CapacityRingsScreenshotTest {
         compose.waitForIdle()
         capture("rings-grok-bot-detail")
         assertTrue(shows("2 of 2"))
+    }
+
+    @Test
+    fun tappingUsageAgainClosesAnOpenDetail() {
+        var close by mutableIntStateOf(0)
+        compose.setContent {
+            UsageScreen(state = UsageUiState(view = view, live = LiveState.LIVE), onRetry = {}, rings = true, closeDetails = close)
+        }
+        compose.waitForIdle()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Grok Bot"))
+        compose.onAllNodesWithContentDescription("Grok, Grok models", substring = true)[0].performClick()
+        compose.waitForIdle()
+        assertTrue(shows("Other Models"))
+        // What MainActivity does when Usage is tapped while already open.
+        close++
+        compose.waitForIdle()
+        assertFalse(shows("Other Models"))
+        // Back on the tile grid (the Grok tiles may be scrolled off screen).
+        assertTrue(compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().isNotEmpty())
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Grok Bot"))
+        assertTrue(shows("Grok models"))
     }
 }

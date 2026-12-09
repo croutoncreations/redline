@@ -38,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -103,15 +104,25 @@ internal fun CapacityRings(
     onRefresh: () -> Unit,
     onControlProvider: (String, String) -> Unit,
     onViewQueue: (String) -> Unit,
+    /** Bumped when the Usage tab is tapped again; closes any open detail. */
+    closeDetails: Int = 0,
 ) {
     val accounts = state.view?.providers.orEmpty()
     var detailId by rememberSaveable { mutableStateOf<String?>(null) }
+    // Track the last request handled, saved with the screen, so a rotation
+    // does not replay it and close a detail the user just opened.
+    var closedAt by rememberSaveable { mutableIntStateOf(closeDetails) }
     val detail = detailId?.let { id -> accounts.firstOrNull { it.id == id } }
     // An account that drops out of the view closes its detail for good, so it
     // does not pop back open by itself if the account reappears later.
     if (detailId != null && detail == null && state.view != null) detailId = null
     // Grok (Cursor) tiles open their own detail, keyed by tile.
     var grokDetail by rememberSaveable { mutableStateOf<String?>(null) }
+    if (closeDetails != closedAt) {
+        closedAt = closeDetails
+        detailId = null
+        grokDetail = null
+    }
     val cursor = state.view?.cursor
     val grokTiles = cursor?.let(::cursorTiles).orEmpty()
     val grokTile = grokDetail?.let { key -> grokTiles.firstOrNull { it.key == key } }
@@ -883,13 +894,12 @@ private fun RingCentre(account: ProviderUsage, weekly: RingWindow?, session: Rin
 }
 
 private const val START_ANGLE = -90f
-private val TrackColor = Color(0xFF242A30)
 
 private fun DrawScope.ringRect(radius: Float): Pair<Offset, Size> =
     Offset(center.x - radius, center.y - radius) to Size(radius * 2, radius * 2)
 
 private fun DrawScope.drawTrack(radius: Float, stroke: Float) {
-    drawCircle(TrackColor, radius = radius, style = Stroke(stroke))
+    drawCircle(Track, radius = radius, style = Stroke(stroke))
 }
 
 private fun DrawScope.drawArcPercent(radius: Float, stroke: Float, fromPercent: Float, toPercent: Float, color: Color, effect: PathEffect? = null) {
@@ -1379,7 +1389,7 @@ private fun DetailMeter(spec: MeterSpec, indent: Boolean = true) {
             val barH = 9.dp.toPx()
             val top = 3.dp.toPx()
             fun x(p: Float) = size.width * p / 100f
-            drawRoundRect(TrackColor, Offset(0f, top), Size(size.width, barH), androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()))
+            drawRoundRect(Track, Offset(0f, top), Size(size.width, barH), androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()))
             listOf(25f, 50f, 75f).forEach { q ->
                 drawLine(Background.copy(alpha = 0.6f), Offset(x(q), top), Offset(x(q), top + barH), strokeWidth = 1.dp.toPx())
             }

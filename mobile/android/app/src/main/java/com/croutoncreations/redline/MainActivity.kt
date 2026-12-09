@@ -209,6 +209,8 @@ class MainActivity : ComponentActivity() {
             val tabStates = rememberSaveableStateHolder()
 
             var tab by rememberSaveable { mutableStateOf(Tab.CAPACITY) }
+            // Bumped when Usage is tapped while already open: back to every account.
+            var closeUsageDetails by rememberSaveable { mutableIntStateOf(0) }
             val usageState by usageModel.state.collectAsState()
             val display = remember { DisplayPreferences(this) }
             var ringsLayout by remember { mutableStateOf(display.ringsLayout) }
@@ -325,6 +327,7 @@ class MainActivity : ComponentActivity() {
                             onOpenSettings = { setSettingsOpen(true) },
                             onUnpair = unpair,
                             rings = ringsLayout,
+                            closeDetails = closeUsageDetails,
                         )
 
                         Tab.EFFICIENCY -> EfficiencyScreen(
@@ -362,8 +365,9 @@ class MainActivity : ComponentActivity() {
                 TabBar(
                     selected = tab,
                     onSelect = { chosen ->
-                        // Tapping Efficiency again goes back to every account.
+                        // Tapping Usage or Efficiency again goes back to every account.
                         if (chosen == Tab.EFFICIENCY && tab == Tab.EFFICIENCY) efficiencyModel.closeAccount()
+                        if (chosen == Tab.CAPACITY && tab == Tab.CAPACITY) closeUsageDetails++
                         tab = chosen
                         // Switching tabs should show current data, not whatever
                         // was loaded the last time this tab was open.
