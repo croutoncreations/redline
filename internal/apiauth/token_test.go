@@ -3,6 +3,7 @@ package apiauth_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -104,5 +105,64 @@ func TestRotateTokenRejectsInsecurePermissions(t *testing.T) {
 	}
 	if strings.TrimSpace(string(data)) != "abcdefghijklmnopqrstuvwxyz1234567890" {
 		t.Fatalf("refused rotation modified the token file: %q", string(data))
+	}
+}
+
+func TestReadTokenEnforcesLengthBounds(t *testing.T) {
+	for name, content := range map[string]string{
+		"empty":     "\n",
+		"too short": strings.Repeat("a", 31) + "\n",
+		"too long":  strings.Repeat("a", 257) + "\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			configPath := filepath.Join(t.TempDir(), "redline.yaml")
+			if err := os.WriteFile(apiauth.TokenPath(configPath), []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := apiauth.ReadToken(configPath); err == nil || !strings.Contains(err.Error(), "invalid length") {
+				t.Fatalf("err = %v, want invalid length", err)
+			}
+		})
+	}
+	for name, token := range map[string]string{"minimum": strings.Repeat("a", 32), "maximum": strings.Repeat("a", 256)} {
+		t.Run(name, func(t *testing.T) {
+			configPath := filepath.Join(t.TempDir(), "redline.yaml")
+			if err := os.WriteFile(apiauth.TokenPath(configPath), []byte(token+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := apiauth.ReadToken(configPath); err != nil || got != token {
+				t.Fatalf("got %q, %v", got, err)
+			}
+		})
+	}
+}
+
+// A damaged or over-permissioned token must surface as an error. EnsureToken
+// silently replacing it would hide the problem and sign out paired devices.
+func TestEnsureTokenDoesNotOverwriteUnusableExistingToken(t *testing.T) {
+	good := "abcdefghijklmnopqrstuvwxyz1234567890\n"
+	for name, tc := range map[string]struct {
+		content string
+		mode    os.FileMode
+	}{
+		"invalid length":    {"short\n", 0o600},
+		"broad permissions": {good, 0o644},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if runtime.GOOS == "windows" && tc.mode != 0o600 {
+				t.Skip("POSIX permission bits are not enforced on Windows")
+			}
+			configPath := filepath.Join(t.TempDir(), "redline.yaml")
+			path := apiauth.TokenPath(configPath)
+			if err := os.WriteFile(path, []byte(tc.content), tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := apiauth.EnsureToken(configPath); err == nil {
+				t.Fatal("expected EnsureToken to report the unusable token")
+			}
+			if data, _ := os.ReadFile(path); string(data) != tc.content {
+				t.Fatalf("existing token was modified: %q", data)
+			}
+		})
 	}
 }
