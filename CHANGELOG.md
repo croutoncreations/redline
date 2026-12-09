@@ -60,6 +60,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Creating, cleaning up and resolving a job's Git worktree now ignore `GIT_DIR`, `GIT_WORK_TREE` and
+  other `GIT_*` variables inherited by the service, so a service started from a Git hook no longer
+  creates the job branch in an unrelated repository.
 - Cursor plan names that begin with a non-ASCII character are no longer corrupted when Redline
   title-cases them for display.
 - The mobile web account carousel keeps a stable height at large text sizes. Its overview cue no

@@ -156,6 +156,7 @@ func (m Manager) Cleanup(ctx context.Context, request CleanupRequest) error {
 		}
 		command = redprocess.Command{
 			Name: "git", Args: []string{"-C", request.Profile.Repository, "worktree", "remove", "--force", request.Workspace.Directory},
+			Env:    withoutGitEnvironment(),
 			Stdout: io.Discard, Stderr: &stderr,
 		}
 	case "existing-directory", "command", "runtime-owned":
@@ -240,6 +241,7 @@ func (m Manager) prepareGitWorktree(
 	var stderr bytes.Buffer
 	exitCode, err := m.runner().Run(ctx, redprocess.Command{
 		Name: "git", Args: []string{"-C", profile.Repository, "worktree", "add", "-b", branch, directory, base},
+		Env:    withoutGitEnvironment(),
 		Stdout: io.Discard, Stderr: &stderr,
 	})
 	if err != nil {
@@ -361,6 +363,7 @@ func (m Manager) requireClean(ctx context.Context, repository string) error {
 	var stdout, stderr bytes.Buffer
 	exitCode, err := m.runner().Run(ctx, redprocess.Command{
 		Name: "git", Args: []string{"-C", repository, "status", "--porcelain"},
+		Env:    withoutGitEnvironment(),
 		Stdout: &stdout, Stderr: &stderr,
 	})
 	if err != nil {
