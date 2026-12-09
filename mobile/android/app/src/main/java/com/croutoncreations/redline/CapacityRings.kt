@@ -1138,8 +1138,8 @@ private fun GrokDetail(
                 Text("Grok$position", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             }
             if (tiles.size > 1) {
-                NavButton("‹", "Previous", index > 0) { onSelect(tiles[index - 1].key) }
-                NavButton("›", "Next", index < tiles.lastIndex) { onSelect(tiles[index + 1].key) }
+                NavButton("‹", "Previous: ${tiles.getOrNull(index - 1)?.title ?: "Grok tile"}", index > 0) { onSelect(tiles[index - 1].key) }
+                NavButton("›", "Next: ${tiles.getOrNull(index + 1)?.title ?: "Grok tile"}", index < tiles.lastIndex) { onSelect(tiles[index + 1].key) }
             }
         }
         Column(
@@ -1192,9 +1192,12 @@ private fun GrokDetail(
                     if (window != null) {
                         DetailMeter(MeterSpec(meter.label, window, emptyList(), meter.resetsAt, glyph = null), indent = false)
                     } else {
-                        // No limit: the spend as reported, never a bar.
-                        KeyValue(meter.label, meter.valueLabel.ifBlank { "—" })
-                        Text(cursorMeterDetail(meter), color = TextMuted, fontSize = 12.sp)
+                        // No limit: the spend as reported, never a bar. One
+                        // TalkBack stop, and "Last known" when out of date.
+                        Column(Modifier.semantics(mergeDescendants = true) {}) {
+                            KeyValue((if (cursor.stale) "Last known " else "") + meter.label, meter.valueLabel.ifBlank { "—" })
+                            Text(cursorMeterDetail(meter), color = TextMuted, fontSize = 12.sp)
+                        }
                     }
                 }
             }
@@ -1208,8 +1211,10 @@ private fun GrokDetail(
                         if (i > 0) Spacer(Modifier.height(12.dp))
                         Eyebrow(group.heading)
                         group.meters.forEach { meter ->
-                            KeyValue((if (cursor.stale) "Last known " else "") + meter.label, meter.valueLabel.ifBlank { "—" })
-                            Text(cursorMeterDetail(meter), color = TextMuted, fontSize = 12.sp)
+                            Column(Modifier.semantics(mergeDescendants = true) {}) {
+                                KeyValue((if (cursor.stale) "Last known " else "") + meter.label, meter.valueLabel.ifBlank { "—" })
+                                Text(cursorMeterDetail(meter), color = TextMuted, fontSize = 12.sp)
+                            }
                         }
                     }
                     if (cursor.balances.isNotEmpty()) {

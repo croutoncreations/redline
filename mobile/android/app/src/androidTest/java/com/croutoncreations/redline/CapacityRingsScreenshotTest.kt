@@ -128,7 +128,7 @@ class CapacityRingsScreenshotTest {
         compose.onNodeWithText("Credit grants", substring = true).performScrollTo()
         assertTrue(shows("\$12.40 spent"))
         // ‹ › step to Grok Bot.
-        compose.onAllNodesWithContentDescription("Next")[0].performClick()
+        compose.onAllNodesWithContentDescription("Next: Grok Bot")[0].performClick()
         compose.waitForIdle()
         capture("rings-grok-bot-detail")
         assertTrue(shows("2 of 2"))
