@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	redprocess "github.com/croutoncreations/redline/internal/process"
 )
@@ -235,7 +236,11 @@ func firstLine(output string) string {
 	for _, line := range strings.Split(stripANSI(output), "\n") {
 		if line = strings.TrimSpace(line); line != "" {
 			if len(line) > 160 {
-				line = line[:160]
+				cut := 160
+				for cut > 0 && !utf8.RuneStart(line[cut]) {
+					cut--
+				}
+				line = line[:cut]
 			}
 			return line
 		}

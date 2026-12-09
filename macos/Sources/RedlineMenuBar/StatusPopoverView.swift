@@ -200,54 +200,57 @@ struct StatusPopoverView: View {
 
     private var claudeTray: AccountTray? { snapshot.flatMap { AccountTray(snapshot: $0, provider: "claude") } }
 
+    /// Cards in the service's order, so the account most in need of a look
+    /// is at the top, as on the phone and the web.
     @ViewBuilder private var providerGrid: some View {
-        let tray = claudeTray
-        let all = (snapshot?.providers ?? [])
-            .filter { tray == nil || $0.provider.lowercased() != tray!.provider }
-            .sorted { providerRank($0.provider) < providerRank($1.provider) }
-        // Credits accounts are dollars, not windows: their own full-width card.
-        let providers = all.filter { !$0.isAPICredits }
-        let creditsAccounts = all.filter(\.isAPICredits)
-        if let tray, let snapshot {
-            AccountTraySection(
-                snapshot: snapshot,
-                provider: tray.provider,
-                expandedID: $model.expandedAccountID,
-                pausing: model.providersBeingControlled,
-                setPaused: { id, paused in Task { await model.setPaused(paused, providerID: id) } }
-            )
-        }
-        if !providers.isEmpty {
-            // Side by side only while each card keeps a readable width: two
-            // providers fit the popover; three or more (or several accounts
-            // of one provider) stack full-width instead of squeezing until
-            // labels wrap a letter per line.
-            if providers.count <= Self.sideBySideLimit {
-                HStack(alignment: .top, spacing: 10) {
-                    ForEach(providers) { provider in
-                        providerCard(provider)
+        let cards = snapshot.map(PopoverCard.ordered) ?? []
+        let byID = Dictionary((snapshot?.providers ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        ForEach(cards) { card in
+            switch card {
+            case .claudeTray:
+                if let tray = claudeTray, let snapshot {
+                    AccountTraySection(
+                        snapshot: snapshot,
+                        provider: tray.provider,
+                        expandedID: $model.expandedAccountID,
+                        pausing: model.providersBeingControlled,
+                        setPaused: { id, paused in Task { await model.setPaused(paused, providerID: id) } }
+                    )
+                }
+            case .providers(let ids):
+                let providers = ids.compactMap { byID[$0] }
+                // Side by side only while each card keeps a readable width:
+                // two providers fit the popover; three or more stack
+                // full-width instead of squeezing until labels wrap a
+                // letter per line.
+                if providers.count <= Self.sideBySideLimit {
+                    HStack(alignment: .top, spacing: 10) {
+                        ForEach(providers) { provider in
+                            providerCard(provider)
+                        }
+                    }
+                } else {
+                    VStack(spacing: 8) {
+                        ForEach(providers) { provider in
+                            providerCard(provider)
+                        }
                     }
                 }
-            } else {
-                VStack(spacing: 8) {
-                    ForEach(providers) { provider in
-                        providerCard(provider)
-                    }
+            case .credits(let id):
+                if let account = byID[id] {
+                    APICreditsCardView(
+                        account: account,
+                        expanded: Binding(
+                            get: { model.expandedCreditsAccountID == account.id },
+                            set: { model.expandedCreditsAccountID = $0 ? account.id : nil }
+                        ),
+                        pausing: model.providersBeingControlled.contains(account.id),
+                        setPaused: { paused in Task { await model.setPaused(paused, providerID: account.id) } }
+                    )
                 }
             }
         }
-        ForEach(creditsAccounts) { account in
-            APICreditsCardView(
-                account: account,
-                expanded: Binding(
-                    get: { model.expandedCreditsAccountID == account.id },
-                    set: { model.expandedCreditsAccountID = $0 ? account.id : nil }
-                ),
-                pausing: model.providersBeingControlled.contains(account.id),
-                setPaused: { paused in Task { await model.setPaused(paused, providerID: account.id) } }
-            )
-        }
-        if providers.isEmpty && creditsAccounts.isEmpty && tray == nil {
+        if cards.isEmpty {
             emptyRow("Usage data is not available yet.", symbol: "chart.bar.xaxis")
         }
     }

@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- An **Efficiency** page on the web dashboard and an **Efficiency** tab in the Android app show how
+  much of each account's allowance was used, how much expired unused at reset, and how much Redline
+  jobs put to work, for the last window, the last 4 or 12 weeks (months for monthly quotas), or all time. Accounts are ranked from most
+  to least efficient; monthly quotas (Cursor) have their own section. Allowance left when a reset
+  came early counts as lost, with a toggle to leave those windows out. The data comes from
+  `GET /v1/metrics/efficiency`.
+- `redline metrics rollovers [--days 56] [--provider ID]` (`GET /v1/metrics/rollovers`) reports how
+  much weekly allowance each account still had when its window rolled over: the last reading before
+  each rollover, how long before the reset it was taken, and per-account average, min, max and total
+  leftover. It is computed from the usage history Redline already stores, so it covers past weeks
+  too. Allowance left when a reset came early (redeemed or provider-issued) counts as lost too,
+  since it was paid for and unused; `--exclude-early` (`exclude_early=true`) leaves those out.
 - The Android Usage tab has a ring layout, on by default and switchable back to the classic
   cards in **Settings › Display**. Each account is a tile with concentric rings (outer weekly,
   inner 5-hour; weekly percent left is the big number), a pace notch on every ring and bar, a
@@ -18,7 +30,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   Cursor is named Grok on this layout. Tapping a tile opens every meter as bars on one scale,
   the scheduling line, banked resets by kind and the account's actions. See
   [the ring layout](docs/mobile.md#the-ring-layout-android).
-
 - Codex account cards note an announced reset that is still pending: "Announced reset by 4:00 PM
   (in 3 hrs)" on the web dashboard, the `/m` mobile dashboard, the Android app and the macOS menu
   bar, with the announcer, a link to the post, "not confirmed for this account", and "firesale
@@ -36,6 +47,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- Accounts are listed in the order to look at them, not by account ID:
+  - first, accounts whose usage cannot be read (signed out, failing, out of date);
+  - then, soonest first, accounts about to lose allowance: their window resets with at least 10%
+    left, or a banked reset they can spend expires (however little of the window is left);
+  - last, accounts with neither.
+
+  Paused accounts are ranked the same way, since their allowance can still be used by hand. The
+  order comes from `/v1/dashboard`, so the web and `/m` dashboards, the Android app and the macOS
+  menu bar agree. A card holding several accounts of one provider sits where its first account
+  ranks.
+- A multi-account card in the Android app is as tall as the page showing, so the Overview no
+  longer leaves blank space under its rows.
 - Adding a second API credits account without an organization now says how to give it one:
   for Claude, the one-command form above; for OpenAI, `--org org-…` (Settings › Organization ›
   General on platform.openai.com).
@@ -47,6 +70,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Cursor plan names that begin with a non-ASCII character are no longer corrupted when Redline
+  title-cases them for display.
 - The mobile web account carousel keeps a stable height at large text sizes. Its overview cue no
   longer wraps onto an extra line while individual account pages remain on one line.
 - API credits cards on every surface (desktop and mobile web dashboards, menu bar, Android): the
@@ -59,6 +84,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - "Send test notification" could report fewer phones woken than were, when an earlier wake to
   a phone was still being sent. The test now waits for the follow-up wake that carries it and
   counts every phone it wakes (#276).
+- A failed Hermes Gateway WebSocket connection could put the session token or WebSocket ticket,
+  percent-encoded, into the error shown for runs and runtime discovery. This affected
+  credentials containing characters that URL queries encode, such as `+`, `/` or `=`. The error
+  now names only the Gateway host and the cause. Upgrading does not rewrite run history or
+  notifications already sent: if one shows `token=` followed by anything but `[REDACTED]`, rotate
+  that Hermes session token.
 
 ## [0.1.14] - 2026-11-26
 
@@ -118,6 +149,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Check for Updates no longer opens Sparkle's update prompt behind the Redline dashboard
   window, where it looked as though nothing happened. The app comes forward and the update
   window is raised above the dashboard.
+- A notification arriving while a wake to a phone was still being sent could start a second,
+  overlapping wake to the same phone. Redline now sends one wake per phone at a time and merges
+  whatever arrives meanwhile into a single follow-up.
+- Links picked up from a run's summary as delivery artifacts keep a closing bracket that belongs
+  to the URL, such as `https://en.wikipedia.org/wiki/Function_(mathematics)`. It was trimmed as
+  punctuation, which broke the link.
+- On the desktop job form, assistive technology now names the **Priority** help along with its
+  explanation, and calls the number field just "Priority".
+- `GET /v1/notifications` refuses a negative `after_id` with HTTP 400 instead of accepting it
+  and replaying deliveries from the beginning.
 
 ## [0.1.13] - 2026-11-11
 

@@ -101,6 +101,7 @@ redline token sync --provider claude-main
 redline --config redline.yaml token rotate --yes          # replaces the master token; after a restart every device session and legacy pairing is signed out
 redline capacity --provider claude-main
 redline metrics launch --days 21 --provider claude-main
+redline metrics rollovers --days 56 --provider claude-main   # weekly allowance left at each rollover
 ```
 
 ### Public reset-signal preview
@@ -277,7 +278,7 @@ in memory, so restarting a watcher begins at the latest completion, not the prev
 ## Machine-readable output
 
 `task list`, `profile list`, `run list`, `run show`, `run events`, `health`, `candidates`,
-`calibration`, `capacity`, `metrics launch`, `token sync`, `notification list`, `reset preview`,
+`calibration`, `capacity`, `metrics launch`, `metrics rollovers`, `token sync`, `notification list`, `reset preview`,
 `reset signals`, `reset firesale start|stop`, and the
 `scheduler status|history|attempts` commands print JSON on success. `status`, `decision`,
 `usage refresh`, `task add`, `later`, `reset redeem`, `notification test`, `scheduler evaluate|execute`, and `run logs` print JSON with
@@ -297,7 +298,7 @@ redline notification test --event all
 The test command sends synthetic data only; it never contacts providers or redeems a reset.
 Defaults: `reset.expiring`, first Codex account or otherwise first configured account (sorted by
 ID). Supported types: `run.started`, `run.completed`, `run.failed`, `scheduler.error`,
-`reset.expiring`, `reset.redeemed`, `reset.redeem_failed`, `firesale.started`, `firesale.ended`, `account.needs_login`, `account.session_key_needed`.
+`reset.expiring`, `reset.redeemed`, `reset.redeem_failed`, `firesale.started`, `firesale.ended`, `reset.announced`, `account.needs_login`, `account.session_key_needed`.
 `all` sends one of each about a second apart. Output includes the title/message and delivery
 status; `--json` returns the delivery record (an array for `all`). Failed deliveries exit 1.
 Explicit tests bypass `notifications.events`, but require `notifications.enabled: true` and the

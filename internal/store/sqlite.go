@@ -812,6 +812,47 @@ CREATE UNIQUE INDEX IF NOT EXISTS manual_firesales_active ON manual_firesales(pr
 	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations(version) SELECT 44 WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=44)`); err != nil {
 		return fmt.Errorf("record API credits migration: %w", err)
 	}
+	// Migration 45: a summary of every ended account window (usage_rollovers)
+	// with a per-account cursor, and covering indexes for reading an
+	// account's weekly history. Derived data, filled on first use.
+	if _, err := tx.ExecContext(ctx, rolloverSchema); err != nil {
+		return fmt.Errorf("create rollover summary: %w", err)
+	}
+	if hasAllowances, err = tableExists(ctx, tx, "usage_allowance_windows"); err != nil {
+		return err
+	}
+	if hasSnapshots, err = tableExists(ctx, tx, "usage_snapshots"); err != nil {
+		return err
+	}
+	if hasAllowances && hasSnapshots {
+		if _, err := tx.ExecContext(ctx, rolloverIndexes); err != nil {
+			return fmt.Errorf("index weekly readings: %w", err)
+		}
+	}
+	if err := recordMigration(ctx, tx, 45, "rollover summary"); err != nil {
+		return err
+	}
+	// Migration 46: rollovers a few seconds before the reset estimate are
+	// scheduled, and two transitions seen at the same time are both kept
+	// (keyed by the window's end too). Rebuild the derived summary under the
+	// new rules, and index observed_at for the oldest-snapshot lookup.
+	var applied46 int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = 46`).Scan(&applied46); err != nil {
+		return fmt.Errorf("read migration 46: %w", err)
+	}
+	if applied46 == 0 {
+		if _, err := tx.ExecContext(ctx, resetRolloverSummary+rolloverSchema); err != nil {
+			return fmt.Errorf("rebuild rollover summary: %w", err)
+		}
+		if hasSnapshots {
+			if _, err := tx.ExecContext(ctx, oldestSnapshotIndex); err != nil {
+				return fmt.Errorf("index snapshot times: %w", err)
+			}
+		}
+		if err := recordMigration(ctx, tx, 46, "rollover summary rules"); err != nil {
+			return err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit migration: %w", err)
 	}
@@ -1232,6 +1273,13 @@ WHERE provider_account_id = '' AND provider = ?`, accounts[0], strings.ToLower(p
 			}
 			count, _ := result.RowsAffected()
 			adopted += count
+			// Adopted readings keep their old snapshot ids, below the
+			// account's rollover cursor: rebuild its summary next time.
+			if table == "usage_snapshots" && count > 0 {
+				if err := markRolloversDirty(ctx, tx, accounts[0], strings.ToLower(provider)); err != nil {
+					return 0, err
+				}
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -1370,10 +1418,18 @@ banked_resets_expiries, plan, source_stale, weekly_unavailable, banked_reset_det
 		// has since expired (a fixed fetchedAt outlives its expiresAt), so
 		// that one fact is carried onto the stored row; nothing else changes.
 		if s.SourceStale {
-			if _, err := tx.ExecContext(ctx, `UPDATE usage_snapshots SET source_stale = 1
+			marked, err := tx.ExecContext(ctx, `UPDATE usage_snapshots SET source_stale = 1
 WHERE provider_account_id = ? AND provider = ? AND observed_at = ? AND source = ? AND source_stale = 0`,
-				s.Account, s.Provider, formatTime(s.ObservedAt), s.Source); err != nil {
+				s.Account, s.Provider, formatTime(s.ObservedAt), s.Source)
+			if err != nil {
 				return fmt.Errorf("mark duplicate usage snapshot stale: %w", err)
+			}
+			// A summarised reading no longer counts: rebuild on next refresh.
+			// Re-saving one already marked stale changes nothing.
+			if changed, _ := marked.RowsAffected(); changed > 0 {
+				if err := markRolloversDirty(ctx, tx, s.Account, s.Provider); err != nil {
+					return err
+				}
 			}
 		}
 		if err := tx.Commit(); err != nil {

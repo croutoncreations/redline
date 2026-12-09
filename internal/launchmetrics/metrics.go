@@ -240,7 +240,7 @@ func estimateAllowance(in Input, provider string, completed map[string]domain.Di
 		if usageProvider == "" {
 			usageProvider = provider
 		}
-		low, high, ok, fullyPriced := pricedRunUsage(usageProvider, calibrated.Accounting.Unit, in.RunObservations[runID])
+		low, high, ok, fullyPriced := PricedRunUsage(usageProvider, calibrated.Accounting.Unit, in.RunObservations[runID])
 		if !ok {
 			continue
 		}
@@ -284,7 +284,10 @@ func estimateAllowance(in Input, provider string, completed map[string]domain.Di
 	return allowance, reclaimed
 }
 
-func pricedRunUsage(provider string, unit accounting.Unit, observations []capacity.TokenObservation) (float64, float64, bool, bool) {
+// PricedRunUsage prices one run's redline-run token evidence with the
+// provider accounting card in unit. ok is false when nothing was priced;
+// fullyPriced is false when any relevant observation could not be priced.
+func PricedRunUsage(provider string, unit accounting.Unit, observations []capacity.TokenObservation) (float64, float64, bool, bool) {
 	var low, high float64
 	priced := false
 	fullyPriced := true

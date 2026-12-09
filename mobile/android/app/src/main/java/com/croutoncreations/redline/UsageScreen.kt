@@ -43,6 +43,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -1167,9 +1169,23 @@ internal fun MinuteTick() {
  * deadlines and why any cannot be spent now. Starts open on an account page,
  * where there is room, and collapsed elsewhere.
  */
+/**
+ * Which accounts' banked-reset lists are open, keyed by account id, when
+ * something above the card holds it. The accounts carousel measures a hidden
+ * copy of each page to size itself; with the state held here both copies
+ * open and close together, so the card's height follows a tap. Null keeps
+ * the state in the card.
+ */
+internal val LocalResetKindsOpen = staticCompositionLocalOf<MutableState<Map<String, Boolean>>?> { null }
+
 @Composable
 private fun BankedResetKinds(provider: ProviderUsage, kinds: List<ResetKindGroup>, expanded: Boolean) {
-    var open by remember(provider.id) { mutableStateOf(expanded) }
+    val shared = LocalResetKindsOpen.current
+    var local by remember(provider.id) { mutableStateOf(expanded) }
+    val open = if (shared != null) shared.value[provider.id] ?: expanded else local
+    val toggle = {
+        if (shared != null) shared.value = shared.value + (provider.id to !open) else local = !open
+    }
     val count = provider.resetCredits?.available ?: 0
     val summary = resetKindsSummary(provider)
     Column(Modifier.fillMaxWidth()) {
@@ -1179,7 +1195,7 @@ private fun BankedResetKinds(provider: ProviderUsage, kinds: List<ResetKindGroup
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { open = !open }
+                .clickable { toggle() }
                 .testTag(BANKED_RESET_KINDS_TAG)
                 .semantics(mergeDescendants = true) {
                     contentDescription = "Banked quota resets: $count available. $summary. " +
