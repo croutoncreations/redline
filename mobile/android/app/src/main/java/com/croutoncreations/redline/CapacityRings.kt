@@ -739,6 +739,8 @@ private fun CursorRingTile(cursor: CursorUsage, tile: CursorTile, onClick: () ->
                             meters.size > 1 -> meter.label.removeSuffix(" Models").removeSuffix(" usage")
                             // No reported reset: say so, never a 0m countdown.
                             meter.resetsAt.isEmpty() -> "Reset not reported"
+                            // Out of date, a countdown would read as current ("↻ now").
+                            cursor.stale -> "Last known"
                             else -> "↻ ${formatCountdown(meter.resetsInSeconds)}"
                         },
                         color = TextMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
@@ -747,7 +749,9 @@ private fun CursorRingTile(cursor: CursorUsage, tile: CursorTile, onClick: () ->
                     Text(paceGapShort(window.gap), color = gapColor(window.gap), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
                 }
             }
-            if (meters.size > 1 && meters.first().resetsAt.isNotEmpty() && meters.first().resetsInSeconds > 0) {
+            if (meters.size > 1 && cursor.stale) {
+                Text("Last known", color = TextMuted, fontSize = 12.sp)
+            } else if (meters.size > 1 && meters.first().resetsAt.isNotEmpty() && meters.first().resetsInSeconds > 0) {
                 Text("↻ ${formatCountdown(meters.first().resetsInSeconds)}", color = TextMuted, fontSize = 12.sp)
             }
         }
@@ -1228,7 +1232,7 @@ private fun GrokDetail(
                         // No limit: the spend as reported, never a bar. One
                         // TalkBack stop, and "Last known" when out of date.
                         Column(Modifier.semantics(mergeDescendants = true) {}) {
-                            KeyValue((if (cursor.stale) "Last known " else "") + meter.label, meter.valueLabel.ifBlank { "—" })
+                            KeyValue((if (cursor.stale) "Last known " else "") + meter.label, meter.valueLabel.ifBlank { "—" }, merge = false)
                             Text(cursorMeterDetail(meter), color = TextMuted, fontSize = 12.sp)
                         }
                     }
@@ -1245,7 +1249,7 @@ private fun GrokDetail(
                         Eyebrow(group.heading)
                         group.meters.forEach { meter ->
                             Column(Modifier.semantics(mergeDescendants = true) {}) {
-                                KeyValue((if (cursor.stale) "Last known " else "") + meter.label, meter.valueLabel.ifBlank { "—" })
+                                KeyValue((if (cursor.stale) "Last known " else "") + meter.label, meter.valueLabel.ifBlank { "—" }, merge = false)
                                 Text(cursorMeterDetail(meter), color = TextMuted, fontSize = 12.sp)
                             }
                         }
@@ -1312,8 +1316,10 @@ private fun DetailCard(border: Color = Line, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun KeyValue(key: String, value: String) {
-    Row(Modifier.fillMaxWidth().padding(top = 8.dp).semantics(mergeDescendants = true) {}) {
+private fun KeyValue(key: String, value: String, merge: Boolean = true) {
+    // merge = false inside a parent that already merges, so the pair and the
+    // line under it are one TalkBack stop, not two.
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp).then(if (merge) Modifier.semantics(mergeDescendants = true) {} else Modifier)) {
         Text(key, color = TextMuted, fontSize = 13.sp)
         Spacer(Modifier.width(12.dp))
         Spacer(Modifier.weight(1f))
