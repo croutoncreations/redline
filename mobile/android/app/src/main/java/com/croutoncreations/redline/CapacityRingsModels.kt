@@ -142,6 +142,17 @@ enum class StatusTone { GOOD, WARN, DANGER, MUTED }
 /** The badge in a tile's corner: dispatch state in one or two words. */
 data class TileStatus(val label: String, val tone: StatusTone)
 
+/**
+ * The scheduling sentence for the ring layout. A paused account never says
+ * "Dispatching", whatever decision the core last copied, so the text agrees
+ * with the tile's "Paused" badge.
+ */
+fun ringSchedulingLine(account: ProviderUsage, scheduling: Scheduling): String = when {
+    scheduling.decision.isEmpty() -> ""
+    account.paused -> "Paused · no new jobs start until you resume"
+    else -> schedulingLine(scheduling)
+}
+
 fun tileStatus(account: ProviderUsage): TileStatus = when {
     account.accountStatus == "signed_out" || account.credits?.signedOut == true -> TileStatus("Sign in", StatusTone.WARN)
     account.paused -> TileStatus("Paused", StatusTone.MUTED)

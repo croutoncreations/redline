@@ -57,10 +57,11 @@ type CreditsView struct {
 	ExpiresInSeconds int64     `json:"expires_in_seconds,omitempty"`
 	// RemainingPercent is promotional credit left of what was granted, 0-100.
 	RemainingPercent int `json:"remaining_percent"`
-	// ElapsedPercent is how far through the soonest grant's life now is,
-	// 0-100, for a pace mark: what an even spend would have used by now.
-	// From the grant's own start to its expiry, falling back to the
-	// snapshot window's period; 0 when neither is known.
+	// ElapsedPercent is the pace mark for RemainingPercent, 0-100: the share
+	// of the granted promotional dollars an even spend of each grant over its
+	// own life (its start to its expiry, falling back to the snapshot
+	// window's period) would have used by now. Without a grant list it is
+	// the soonest grant's elapsed share; 0 when nothing is known.
 	ElapsedPercent int `json:"elapsed_percent,omitempty"`
 	// PromoLabel is "$62.40 of $100.00 left".
 	PromoLabel string `json:"promo_label"`
@@ -183,6 +184,27 @@ func creditsElapsedPercent(effective *time.Time, expires time.Time, period time.
 	return elapsedPercent(expires, period, now)
 }
 
+// creditsPoolElapsedPercent is the pace mark for the whole promotional
+// balance, which is what the ring's remaining share measures: the share of the
+// granted dollars an even spend of each grant over its own life would have
+// used by now. With one grant it equals creditsElapsedPercent; with several it
+// keeps a fresh grant from hiding that the soonest one is behind. ok is false
+// when no promo grant gives an amount and an expiry.
+func creditsPoolElapsedPercent(balance *decision.CreditsBalance, period time.Duration, now time.Time) (elapsed int, ok bool) {
+	var granted, used float64
+	for _, grant := range balance.Grants {
+		if grant.Kind != "promo" || grant.Amount <= 0 || grant.ExpiresAt == nil {
+			continue
+		}
+		granted += grant.Amount
+		used += grant.Amount * float64(creditsElapsedPercent(grant.EffectiveAt, *grant.ExpiresAt, period, now)) / 100
+	}
+	if granted <= 0 {
+		return 0, false
+	}
+	return percent(used / granted), true
+}
+
 func fillCredits(view *CreditsView, balance *decision.CreditsBalance, weeklyUnavailable, claude bool, period time.Duration, now time.Time) {
 	view.NoPromo = weeklyUnavailable || balance.PromoRemaining <= 0
 	if balance.PromoGranted > 0 && !view.NoPromo {
@@ -197,6 +219,9 @@ func fillCredits(view *CreditsView, balance *decision.CreditsBalance, weeklyUnav
 		view.Headline = usd(balance.PromoRemaining) + " left"
 		if balance.ExpiresAt != nil {
 			view.ElapsedPercent = creditsElapsedPercent(balance.EffectiveAt, *balance.ExpiresAt, period, now)
+			if pooled, ok := creditsPoolElapsedPercent(balance, period, now); ok {
+				view.ElapsedPercent = pooled
+			}
 			view.ExpiresAt = balance.ExpiresAt.UTC()
 			view.ExpiresInSeconds = secondsUntil(*balance.ExpiresAt, now)
 			if balance.ExpiresAt.After(now) {

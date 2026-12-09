@@ -194,4 +194,15 @@ class CapacityRingsModelsTest {
         val scheduling = Scheduling(weeklyFloors = listOf(WeeklyFloor(50, 0, armed = true), WeeklyFloor(20, 7200)))
         assertEquals("50% armed · 20% arms in 2h", weeklyFloorsLine(scheduling))
     }
+
+    @Test
+    fun aPausedAccountNeverSaysDispatching() {
+        // The core can copy paused with a RUN decision; the badge says Paused.
+        val paused = account("p", decision = "RUN", paused = true)
+        assertEquals("Paused · no new jobs start until you resume", ringSchedulingLine(paused, paused.scheduling!!))
+        val running = account("r", decision = "RUN")
+        assertTrue(ringSchedulingLine(running, running.scheduling!!).startsWith("Dispatching"))
+        val none = account("n", decision = "", paused = true)
+        assertEquals("", ringSchedulingLine(none, none.scheduling!!))
+    }
 }

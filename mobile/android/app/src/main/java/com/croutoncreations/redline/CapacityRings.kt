@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -118,6 +119,10 @@ internal fun CapacityRings(
     if (detailId != null && detail == null && state.view != null) detailId = null
     // Grok (Cursor) tiles open their own detail, keyed by tile.
     var grokDetail by rememberSaveable { mutableStateOf<String?>(null) }
+    // Held above the detail screens, which replace the grid: Back returns to
+    // the same filter and scroll position rather than "All" at the top.
+    var filter by rememberSaveable { mutableStateOf("all") }
+    val listState = rememberLazyListState()
     if (closeDetails != closedAt) {
         closedAt = closeDetails
         detailId = null
@@ -152,7 +157,6 @@ internal fun CapacityRings(
         return
     }
 
-    var filter by rememberSaveable { mutableStateOf("all") }
     val showFilters = showProviderFilters(accounts)
     // A saved filter for a provider no longer in the fleet would show nothing.
     if (filter != "all" && (!showFilters || accounts.none { providerFilterKey(it) == filter })) filter = "all"
@@ -163,6 +167,7 @@ internal fun CapacityRings(
     val inset = Modifier.padding(horizontal = 12.dp)
     PullToRefreshBox(isRefreshing = state.loading, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
         LazyColumn(
+            state = listState,
             contentPadding = PaddingValues(vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.fillMaxSize(),
@@ -262,7 +267,8 @@ private fun SummaryStrip(summary: CapacitySummary) {
             val lowest = summary.lowest
             if (lowest == null) {
                 Text("—", color = TextMuted, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                Text("Nothing dispatching", color = TextMuted, fontSize = 12.sp)
+                // Credits accounts can be dispatching with no 5-hour or weekly meter.
+                Text(if (summary.dispatching == 0) "Nothing dispatching" else "No usage meter to compare", color = TextMuted, fontSize = 12.sp)
             } else {
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text("${lowest.remainingPercent}%", color = toneFor(lowest.remainingPercent), fontSize = 26.sp, fontWeight = FontWeight.Bold)
@@ -367,7 +373,7 @@ private fun Modifier.dashedBorder(color: Color, radius: Dp): Modifier = drawBehi
 private fun TileHeader(account: ProviderUsage) {
     // The chip's "18h" is judged against the clock; nothing else recomposes a
     // tile while the app sits offline, so tick it.
-    if (!account.isOutOfDate && account.resetCredits?.expiries.orEmpty().isNotEmpty()) MinuteTick()
+    if (!account.isOutOfDate && account.resetCredits?.expiries.orEmpty().isNotEmpty()) MinuteTick().value
     val status = tileStatus(account)
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         ProviderMark(account.provider)
@@ -516,7 +522,9 @@ private fun TileFooter(account: ProviderUsage, weekly: RingWindow?, session: Rin
         // and how it is pacing against the grant's life.
         val window = creditsWindow(credits, account.isOutOfDate)
         // No ↻ here: a grant expiring is not a window resetting.
-        val expires = if (credits.expiresInSeconds > 0) formatCountdown(credits.expiresInSeconds) else credits.detail
+        // Out of date, the old countdown would pass for current: say how old instead.
+        val stale = account.isOutOfDate || credits.stale
+        val expires = if (credits.expiresInSeconds > 0 && !stale) formatCountdown(credits.expiresInSeconds) else credits.detail
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             Text("Exp", color = TextMuted, fontSize = size, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(30.dp))
             Text(expires, color = TextMuted, fontSize = size, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -616,7 +624,7 @@ private fun WideTile(account: ProviderUsage, onOpen: () -> Unit) {
                 }
             }
             // A decision with no reason would end in a dangling " ·".
-            account.scheduling?.let { schedulingLine(it).removeSuffix(" · ") }?.takeIf { it.isNotEmpty() && !old }?.let { line ->
+            account.scheduling?.let { ringSchedulingLine(account, it).removeSuffix(" · ") }?.takeIf { it.isNotEmpty() && !old }?.let { line ->
                 Spacer(Modifier.height(12.dp))
                 Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
                 Spacer(Modifier.height(10.dp))
@@ -727,14 +735,19 @@ private fun CursorRingTile(cursor: CursorUsage, tile: CursorTile, onClick: () ->
             meters.zip(windows).forEach { (meter, window) ->
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        if (meters.size > 1) meter.label.removeSuffix(" Models").removeSuffix(" usage") else "↻ ${formatCountdown(meter.resetsInSeconds)}",
+                        when {
+                            meters.size > 1 -> meter.label.removeSuffix(" Models").removeSuffix(" usage")
+                            // No reported reset: say so, never a 0m countdown.
+                            meter.resetsAt.isEmpty() -> "Reset not reported"
+                            else -> "↻ ${formatCountdown(meter.resetsInSeconds)}"
+                        },
                         color = TextMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                     )
                     if (meters.size > 1) Text("${window.remainingPercent}%  ", color = TextMuted, fontSize = 12.sp)
                     Text(paceGapShort(window.gap), color = gapColor(window.gap), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
                 }
             }
-            if (meters.size > 1 && meters.first().resetsInSeconds > 0) {
+            if (meters.size > 1 && meters.first().resetsAt.isNotEmpty() && meters.first().resetsInSeconds > 0) {
                 Text("↻ ${formatCountdown(meters.first().resetsInSeconds)}", color = TextMuted, fontSize = 12.sp)
             }
         }
@@ -1056,12 +1069,22 @@ private fun AccountDetail(
                 Spacer(Modifier.height(10.dp))
                 RingLegend()
             }
-            if (account.pendingReset != null) MinuteTick()
+            if (account.pendingReset != null) MinuteTick().value
             account.pendingReset?.let { reset ->
                 pendingResetSecondsLeft(reset)?.let { secondsLeft ->
+                    // Same as the classic card: an https announcement opens.
+                    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+                    val link = reset.url.takeIf { it.startsWith("https://", ignoreCase = true) }
                     DetailCard(border = Warn.copy(alpha = 0.4f)) {
-                        Text(pendingResetLine(reset, secondsLeft), color = TextPrimary, fontSize = 13.sp)
-                        Text(pendingResetSourceLine(reset), color = TextMuted, fontSize = 12.sp)
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .then(if (link != null) Modifier.clickable(onClickLabel = "View the announcement") { uriHandler.openUri(link) } else Modifier)
+                                .semantics(mergeDescendants = true) {},
+                        ) {
+                            Text(pendingResetLine(reset, secondsLeft), color = TextPrimary, fontSize = 13.sp)
+                            Text(pendingResetSourceLine(reset), color = TextMuted, fontSize = 12.sp)
+                        }
                     }
                 }
             }
@@ -1100,10 +1123,10 @@ private fun AccountDetail(
                     if (old) {
                         Text(OUT_OF_DATE_DISPATCH_LINE, color = TextMuted, fontSize = 13.sp)
                     } else {
-                        val line = schedulingLine(scheduling)
+                        val line = ringSchedulingLine(account, scheduling)
                         if (line.isNotEmpty()) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(7.dp).clip(CircleShape).background(if (scheduling.admits) Good else Warn))
+                                Box(Modifier.size(7.dp).clip(CircleShape).background(if (scheduling.admits && !account.paused) Good else Warn))
                                 Spacer(Modifier.width(8.dp))
                                 Text(line, color = TextPrimary, fontSize = 13.sp)
                             }
@@ -1448,8 +1471,13 @@ private fun BankedResetsCard(account: ProviderUsage) {
                 group.notes.forEach { Text(it, color = TextMuted, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp)) }
             }
         } else {
-            val line = (if (account.isOutOfDate) "Last known: " else "") + resetCreditsLine(account, reportedOnly = false)
-            KeyValue(if (count == 1) "1 available" else "$count available", line.substringAfter(" · ", ""))
+            val available = if (count == 1) "1 available" else "$count available"
+            if (account.isOutOfDate) {
+                // An old snapshot's "next expires" may have passed: count only, marked.
+                KeyValue("Last known · $available", "")
+            } else {
+                KeyValue(available, resetCreditsLine(account, reportedOnly = false).substringAfter(" · ", ""))
+            }
         }
         Spacer(Modifier.height(10.dp))
         Text("A banked reset refills a used-up window when you spend it. Its expiry is not the window’s reset.", color = TextMuted, fontSize = 12.sp)

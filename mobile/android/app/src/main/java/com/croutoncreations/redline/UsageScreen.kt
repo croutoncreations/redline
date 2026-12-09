@@ -650,7 +650,7 @@ internal fun ProviderDetails(
             provider.pendingReset?.let { reset ->
                 // Measured at draw time, ticking each minute, so an offline
                 // screen neither freezes the countdown nor outlives the deadline.
-                MinuteTick()
+                MinuteTick().value
                 val secondsLeft = pendingResetSecondsLeft(reset) ?: return@let
                 val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
                 val link = reset.url.takeIf { it.startsWith("https://", ignoreCase = true) }
@@ -675,7 +675,7 @@ internal fun ProviderDetails(
             // Stale wording is fixed times judged against the clock ("was due",
             // "today"); without fresh data nothing else recomposes the page,
             // so a minute tick keeps those judgements true while it sits open.
-            if (staleNumbers) MinuteTick()
+            if (staleNumbers) MinuteTick().value
 
             provider.credits?.let { CreditsHeadline(it) }
 
@@ -1151,19 +1151,24 @@ private fun UsageScreenPreview() {
 }
 
 /**
- * Recomposes its caller once a minute while composed. Used where the words
+ * A state that changes once a minute while composed. Used where the words
  * depend on the clock but no new data will arrive to refresh them.
+ *
+ * The caller must read `.value` in its own body, before the clock-dependent
+ * words are worked out: a state read inside this function would only
+ * recompose this function, not the caller (`val m = MinuteTick().value` or
+ * `MinuteTick().value`).
  */
 @Composable
-internal fun MinuteTick() {
-    var minute by remember { mutableStateOf(0L) }
+internal fun MinuteTick(): androidx.compose.runtime.State<Long> {
+    val minute = remember { mutableStateOf(System.currentTimeMillis() / 60_000L) }
     androidx.compose.runtime.LaunchedEffect(Unit) {
         while (true) {
             kotlinx.coroutines.delay(60_000L - System.currentTimeMillis() % 60_000L)
-            minute = System.currentTimeMillis() / 60_000L
+            minute.value = System.currentTimeMillis() / 60_000L
         }
     }
-    @Suppress("UNUSED_EXPRESSION") minute
+    return minute
 }
 
 

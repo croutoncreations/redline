@@ -53,6 +53,11 @@ class MarketingScreenshotsTest {
         compose.waitForIdle()
         val node = if (play) compose.onNodeWithTag(PLAY_FRAME) else compose.onRoot()
         val bitmap = node.captureToImage().asAndroidBitmap()
+        // A window smaller than 1080 x 1920 px would shrink the frame without
+        // saying so; Play needs the exact size, so fail rather than save it.
+        if (play) check(bitmap.width == 1080 && bitmap.height == 1920) {
+            "Play frame is ${bitmap.width}x${bitmap.height}; run on a device of at least 1080x1920 px"
+        }
         val directory = InstrumentationRegistry.getInstrumentation().targetContext.getExternalFilesDir(if (play) "marketing-play" else "marketing")!!
         directory.mkdirs()
         File(directory, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -255,9 +260,11 @@ class MarketingScreenshotsTest {
             when {
                 provider.endsWith("api-credits") -> apiCredits.copy(
                     id = "a$i", provider = provider, label = name,
-                    credits = apiCredits.credits!!.copy(
-                        headline = if (i == 9) "\$142.50 left" else "\$61.20 left",
-                        remainingPercent = if (i == 9) 71 else 61, elapsedPercent = if (i == 9) 40 else 47,
+                    credits = if (i == 9) apiCredits.credits!! else apiCredits.credits!!.copy(
+                        // Every figure for the second balance agrees: $61.20 of $100.00.
+                        headline = "\$61.20 left", remainingPercent = 61, elapsedPercent = 47,
+                        promoLabel = "\$61.20 of \$100.00 left",
+                        grants = apiCredits.credits!!.grants.map { it.copy(amountLabel = "\$61.20 of \$100.00") },
                     ),
                 )
                 provider == "cursor" -> grokPlan.copy(id = "a$i", label = name)
