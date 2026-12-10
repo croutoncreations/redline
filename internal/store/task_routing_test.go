@@ -160,3 +160,47 @@ func TestAdmissionRejectsChangedProfileSnapshot(t *testing.T) {
 		t.Fatal("admitted using stale evaluated model")
 	}
 }
+
+func TestContinuationRecoveryCannotBeRequestedByOutcomeTextAlone(t *testing.T) {
+	db, task, a, b, now := routingFixture(t)
+	first, err := db.AdmitTask(t.Context(), "first", task.ID, a.ProviderAccountID, "rev", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := now.Add(time.Minute)
+	until := stop.Add(time.Hour)
+	continuation := &domain.Continuation{OriginRunID: first.ID, RunID: first.ID, Profile: a, StoppedAt: stop, Workspace: domain.Workspace{Directory: "/preserved", Branch: "branch"}}
+	if err := db.CompleteRun(t.Context(), first.ID, domain.RunCompletion{State: domain.RunFailed, RetryAt: &until, Continuation: continuation}, stop); err != nil {
+		t.Fatal(err)
+	}
+	admit := func(id string) domain.Run {
+		t.Helper()
+		r, err := db.AdmitTaskWithLimits(t.Context(), id, task.ID, b.ProviderAccountID, "rev", nil, store.AdmissionLimits{Provider: 1, ExecutionProfileID: b.ID, SnapshotObservedAt: stop.Add(time.Minute)}, stop.Add(time.Minute))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	next := admit("second")
+	if err := db.CompleteRun(t.Context(), next.ID, domain.RunCompletion{State: domain.RunFailed, Outcome: "continuation_unavailable"}, stop.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := db.GetTask(t.Context(), task.ID)
+	if err != nil || kept.Continuation == nil {
+		t.Fatal("outcome text cleared protected continuation")
+	}
+	if err := db.SetTaskControl(t.Context(), task.ID, "retry", stop.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	recovery := admit("third")
+	if err := db.CompleteRun(t.Context(), recovery.ID, domain.RunCompletion{State: domain.RunCompleted, ClearContinuation: true}, stop.Add(time.Minute)); err == nil {
+		t.Fatal("accepted recovery with successful completion")
+	}
+	if err := db.CompleteRun(t.Context(), recovery.ID, domain.RunCompletion{State: domain.RunFailed, Outcome: "continuation_unavailable", ClearContinuation: true}, stop.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	cleared, err := db.GetTask(t.Context(), task.ID)
+	if err != nil || cleared.Continuation != nil || cleared.State != domain.Failed {
+		t.Fatalf("recovery=%+v %v", cleared, err)
+	}
+}

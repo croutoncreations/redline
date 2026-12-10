@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- An unavailable continuation now leaves the job failed with a clear recovery explanation;
+  explicit Retry starts fresh while retaining old workspace files and run history. Continuations
+  retain the prompt loaded before execution, even if the agent changes its prompt file, and
+  managed workspace progress notes are ignored by Git before the agent starts.
+
 - Mobile inbox undo messages expire after a touch ends instead of remaining stuck on touch-only
   screens. Holding a touch, hovering with a mouse, or focusing Undo still keeps the action available.
 
@@ -44,7 +49,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   `on_usage_limit_command`, can pick the job up from there, for example in another harness
   or on an OpenAI-compatible endpoint. If it exits 0, the run completes as `handed_off`.
   The other new setting, `retry_after_usage_limit`, puts a usage-limited job back in the queue,
-  held until the limit resets, with at most three retries in a row.
+  while the exhausted account is held until its limit resets and fresh capacity is observed.
+  Another explicitly approved account can continue earlier. At most three automatic continuation
+  attempts are scheduled; a fourth quota stop leaves the job failed for inspection.
   See "When a job hits the usage limit" in `docs/profiles-and-tasks.md`.
 
 - An **Efficiency** page on the web dashboard and an **Efficiency** tab in the Android app show how

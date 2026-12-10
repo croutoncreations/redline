@@ -260,13 +260,20 @@ Set `retry_after_usage_limit: true` on a local `git-worktree` or DevX execution 
 continue work after a quota stop. Redline preserves the same managed workspace, records the
 attempt as `waiting_for_capacity`, and queues the task again. It verifies the originating
 worktree path, registered Git branch, and DevX session identity before continuing. Missing,
-moved, symlinked, or switched workspaces require manual recovery; they are never recreated.
+moved, symlinked, or switched workspaces stop with `continuation_unavailable`. The job remains
+failed and its automatic continuation pointer is cleared; existing files and earlier run records
+are left untouched. Inspect that earlier work before choosing **Retry**, which starts in a new
+workspace. Redline never recreates or deletes the invalid workspace automatically.
 Existing-directory, command-prepared and remote runtime workspaces are not supported for
 automatic continuation. A service crash still requires explicit inspection and retry.
 
 The next attempt receives the original task and the path to a progress note under
 `.redline/progress/<origin-run-id>.md`. Agents are instructed to update that note at milestones;
 a hard interruption may leave it incomplete, so the next agent also inspects the actual files.
+The local `.redline` directory is ignored before an agent starts, keeping progress notes out of
+ordinary commits. Existing tracked files or redirected progress directories stop preparation
+rather than being overwritten. The original prompt is captured before execution, so an agent
+editing or deleting `prompt_file` cannot change the next attempt's instructions.
 Continuation starts a fresh harness session, possibly with another approved harness. It does not
 try to transplant a provider's private conversation state. Prepare hooks run once; finalize and
 cleanup run after successful completion. Quota stops preserve the workspace without either hook.

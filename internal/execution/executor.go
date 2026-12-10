@@ -106,7 +106,7 @@ func (e Executor) Execute(
 			}
 		}
 		if err != nil {
-			return e.complete(ctx, run, task, domain.RunCompletion{State: domain.RunFailed, ExitCode: -1, Error: "resume workspace: " + err.Error(), FinalizeState: "preserved"})
+			return e.continuationUnavailable(ctx, run, task, prepared, err, nil)
 		}
 		e.recordEvent(ctx, run.ID, "workspace.resumed", map[string]any{"from_run_id": task.Continuation.RunID, "workspace": prepared})
 	} else {
@@ -192,15 +192,17 @@ func (e Executor) Execute(
 	})
 	harnessTask := task
 	progressFile := ""
+	originalPrompt := ""
 	if profile.RetryAfterUsageLimit || task.Continuation != nil {
 		prompt, promptErr := harness.LoadPrompt(task, prepared.Directory)
-		if task.Continuation != nil && task.Continuation.Prompt != "" {
+		if task.Continuation != nil {
 			prompt = task.Continuation.Prompt
 			promptErr = nil
 		}
 		if promptErr != nil {
 			return e.complete(ctx, run, task, domain.RunCompletion{State: domain.RunFailed, ExitCode: -1, Error: promptErr.Error(), FinalizeState: "preserved"})
 		}
+		originalPrompt = prompt
 		originID := run.ID
 		if task.Continuation != nil {
 			originID = task.Continuation.OriginRunID
@@ -309,11 +311,7 @@ func (e Executor) Execute(
 				validationErr = fmt.Errorf("workspace manager cannot validate continuation ownership")
 			}
 			if validationErr != nil {
-				return e.complete(ctx, run, task, domain.RunCompletion{State: domain.RunFailed, ExitCode: harnessResult.ExitCode, Error: validationErr.Error(), OutputFile: harnessResult.OutputFile, ErrorFile: harnessResult.ErrorFile, FinalizeState: "preserved", Outcome: "usage_limited", Summary: "Usage limit reached; workspace needs manual recovery: " + validationErr.Error()})
-			}
-			originalPrompt, _ := harness.LoadPrompt(task, prepared.Directory)
-			if task.Continuation != nil && task.Continuation.Prompt != "" {
-				originalPrompt = task.Continuation.Prompt
+				return e.continuationUnavailable(ctx, run, task, prepared, validationErr, &harnessResult)
 			}
 			c := &domain.Continuation{SourceRevision: run.SourceRevision, OriginRunID: originID, RunID: run.ID, Workspace: prepared, Profile: profile, StoppedAt: e.now().UTC(), Prompt: originalPrompt, ProgressFile: progressFile}
 			return e.complete(ctx, run, task, domain.RunCompletion{State: domain.RunFailed, ExitCode: harnessResult.ExitCode, Error: agentError, OutputFile: harnessResult.OutputFile, ErrorFile: harnessResult.ErrorFile, FinalizeState: "preserved", Summary: "Waiting for spare capacity; progress is preserved for the next approved account.", Outcome: "waiting_for_capacity", RetryAt: retryAt, Continuation: c})
@@ -619,4 +617,18 @@ func auditProfile(profile domain.ExecutionProfile) map[string]any {
 		"prepare_command": profile.PrepareCommand, "finalize_command": profile.FinalizeCommand,
 		"on_usage_limit_command": profile.OnUsageLimitCommand, "retry_after_usage_limit": profile.RetryAfterUsageLimit,
 	}
+}
+
+// This is an executor decision, never a harness-supplied outcome. Clearing the
+// pointer does not queue work: the failed job requires an explicit manual retry.
+func (e Executor) continuationUnavailable(ctx context.Context, run domain.Run, task domain.Task, kept domain.Workspace, cause error, stoppedResult *harness.Result) error {
+	summary := "The previous workspace could not be safely continued. Existing files were left untouched. Inspect the earlier run; Retry will start in a fresh workspace."
+	e.recordEvent(ctx, run.ID, "workspace.continuation_unavailable", map[string]any{"workspace": kept, "error": cause.Error(), "fresh_start_requires_manual_retry": true})
+	completion := domain.RunCompletion{State: domain.RunFailed, ExitCode: -1, Error: "resume workspace: " + cause.Error(), FinalizeState: "preserved", Outcome: "continuation_unavailable", Summary: summary, ClearContinuation: true}
+	if stoppedResult != nil {
+		completion.OutputFile = stoppedResult.OutputFile
+		completion.ErrorFile = stoppedResult.ErrorFile
+		completion.ExitCode = stoppedResult.ExitCode
+	}
+	return e.complete(ctx, run, task, completion)
 }

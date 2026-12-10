@@ -304,6 +304,9 @@ func (d *DB) CompleteRun(
 	completion domain.RunCompletion,
 	now time.Time,
 ) error {
+	if completion.ClearContinuation && (completion.State != domain.RunFailed || completion.Outcome != "continuation_unavailable" || completion.RetryAt != nil) {
+		return fmt.Errorf("continuation recovery must be a failed, non-requeued ownership check")
+	}
 	if completion.State != domain.RunCompleted && completion.State != domain.RunFailed {
 		return fmt.Errorf("completion state must be completed or failed")
 	}
@@ -398,8 +401,8 @@ WHERE id = ?`, formatTime(*completion.RetryAt), formatTime(now), taskID)
 	} else {
 		// The usage-limit retry count is kept, so a job that fails some
 		// other way between limit stops still reaches the cap.
-		_, err = tx.ExecContext(ctx, `UPDATE tasks SET state = 'failed', retry_not_before = NULL, updated_at = ? WHERE id = ?`,
-			formatTime(now), taskID)
+		_, err = tx.ExecContext(ctx, `UPDATE tasks SET state = 'failed', retry_not_before = NULL, continuation_json=CASE WHEN ? THEN '{}' ELSE continuation_json END, updated_at = ? WHERE id = ?`,
+			completion.ClearContinuation, formatTime(now), taskID)
 	}
 	if err != nil {
 		return fmt.Errorf("complete run task: %w", err)

@@ -327,6 +327,10 @@ type RunArtifact struct {
 }
 
 type RunCompletion struct {
+	// ClearContinuation is service-owned recovery state. Only a failed workspace
+	// ownership check sets it; harness output cannot request a fresh start.
+	ClearContinuation bool
+
 	State          RunState
 	ExitCode       int
 	OutputFile     string

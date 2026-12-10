@@ -88,5 +88,10 @@ func (m Manager) ValidateContinuation(ctx context.Context, originRunID string, p
 	if !found {
 		return w, fmt.Errorf("preserved workspace is no longer registered on a local branch")
 	}
+	if p.RetryAfterUsageLimit {
+		if err := m.prepareProgressDirectory(ctx, w.Directory); err != nil {
+			return w, err
+		}
+	}
 	return w, nil
 }

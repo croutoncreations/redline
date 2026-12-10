@@ -176,6 +176,11 @@ func (m Manager) Prepare(
 			return prepared, err
 		}
 	}
+	if profile.RetryAfterUsageLimit {
+		if err := m.prepareProgressDirectory(ctx, prepared.Directory); err != nil {
+			return prepared, err
+		}
+	}
 	return prepared, nil
 }
 
