@@ -363,8 +363,40 @@ real manual sale.
 See [announcement firesales](reset-signal-preview.md#announcement-firesales) for modes,
 persistence, lifecycle, and notification data.
 
+## Follow-ups
+
+Follow-ups are jobs that finished runs propose; see [Follow-ups](followups.md). Device sessions
+(paired phones) can use every follow-up route.
+
+```text
+GET    /v1/followups?state=open|proposed|snoozed|queued|dismissed|expired[,…]&run=&task=&limit=
+                                         {items, summary}; open = proposed + snoozed
+GET    /v1/followups/summary             {open, unread, unread_high, snoozed, by_severity}
+POST   /v1/followups/read                {all: true} | {run} | {ids: […]}  -> summary
+GET    /v1/followups/{id}
+PATCH  /v1/followups/{id}                {prompt}   save an edited prompt
+POST   /v1/followups/{id}/reset-prompt
+GET    /v1/followups/{id}/targets        {default_profile_id, default_target, targets: […]}
+POST   /v1/followups/{id}/queue          {profile_id?, prompt?, note?, now?, reviewed?} -> {followup, task, dispatch?, dispatch_error?}
+POST   /v1/followups/{id}/undo           remove the queued job if it hasn't started
+POST   /v1/followups/{id}/dismiss        {reason?}
+POST   /v1/followups/{id}/snooze         {for: "3d"} | {until: RFC 3339}
+POST   /v1/followups/{id}/restore        dismissed or expired -> open
+POST   /v1/runs/{run}/followups/queue-all   -> {queued: [ids], failed: [{id, error}]}
+POST   /v1/runs/{run}/followups/dismiss-all -> {dismissed, failed}
+GET    /v1/settings/followups
+PATCH  /v1/settings/followups            {default_target?, ttl_days?, ttl_days_by_severity?, push?,
+                                          require_review?, task_ttl_days?: {task: days|null}}
+```
+
+Queueing or acting on a follow-up that is no longer open returns `409`. With "require review" on,
+queueing returns `409` unless the request says `reviewed: true` (review screens send it), and
+`queue-all` is refused. A profile that isn't one of
+the follow-up's targets, or an account that can't run work now, returns `400`.
+
 ## Related
 
+- [Follow-ups](followups.md)
 - [MCP and agent interface](mcp.md)
 - [CLI reference](cli.md)
 - [Architecture](architecture.md)

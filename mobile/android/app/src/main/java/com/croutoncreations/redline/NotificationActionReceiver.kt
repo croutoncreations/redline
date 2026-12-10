@@ -18,25 +18,35 @@ class NotificationActionReceiver : BroadcastReceiver() {
         val target = intent.getStringExtra("target") ?: intent.getStringExtra("key") ?: return
         val kind = intent.getStringExtra("kind") ?: "announcement"
         val until = intent.getStringExtra("until") ?: "15m"
-        if (kind !in listOf("announcement", "manual")) return
         val pairing = intent.getStringExtra("pairing") ?: return
-        if (id < 0 || action !in listOf("start", "stop")) return
+        val queue = action == "queue" && kind == "followup"
+        if (!queue && (kind !in listOf("announcement", "manual") || action !in listOf("start", "stop"))) return
+        if (id < 0) return
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val settings = RedlineSettings(context)
                 val holder = CoreClientHolder.shared(settings)
+                val push = PushClient(context, settings, holder)
                 val text = try {
-                    withTimeout(9_000) { PushClient(context, settings, holder).firesaleAction(pairing, target, action, kind, until) }
-                    if (action == "start") "Firesale started" else "Firesale stopped"
+                    withTimeout(9_000) {
+                        if (queue) {
+                            push.queueFollowup(pairing, target)
+                        } else {
+                            push.firesaleAction(pairing, target, action, kind, until)
+                            if (action == "start") "Firesale started" else "Firesale stopped"
+                        }
+                    }
                 } catch (_: TimeoutCancellationException) {
                     "Request timed out; open Redline to check the result"
                 } catch (error: Exception) {
-                    "Firesale action failed: ${error.message ?: "desktop unreachable"}"
+                    if (queue) "Couldn't queue: ${push.followupError(error)}"
+                    else "Firesale action failed: ${error.message ?: "desktop unreachable"}"
                 }
                 // An old PendingIntent must not resurrect a removed pairing's alert.
                 if (settings.isPaired && pairing == PushClient.identity(settings)) {
-                    PushNotifications(context).result(id, intent.getStringExtra("channel") ?: "firesale", intent.getStringExtra("title") ?: "Redline", text)
+                    val channel = intent.getStringExtra("channel") ?: if (queue) "followups" else "firesale"
+                    PushNotifications(context).result(id, channel, intent.getStringExtra("title") ?: "Redline", text)
                 }
             } catch (_: Exception) {
                 Log.w("RedlinePush", "Notification action could not access local settings")

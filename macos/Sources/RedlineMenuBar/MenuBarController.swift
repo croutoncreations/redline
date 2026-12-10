@@ -65,6 +65,7 @@ final class MenuBarController: NSObject {
 
         popoverModel.onSnapshot = { [weak self] snapshot in self?.render(snapshot) }
         popoverModel.onError = { [weak self] message in self?.renderOffline(message) }
+        popoverModel.onFollowupSummary = { [weak self] _ in self?.renderGauge() }
 
         guard let button = statusItem.button else { return }
         button.image = GaugeIcon.image(activity: nil, remainingPercent: nil)
@@ -137,6 +138,9 @@ final class MenuBarController: NSObject {
         if let relayStatus = try? await client.relayStatus() {
             popoverModel.apply(relayStatus: relayStatus)
         }
+        // Same cadence and the same rule: a missing follow-ups endpoint must
+        // not disturb the dashboard render.
+        await popoverModel.refreshFollowupSummary()
     }
 
     /// "Manage subscription…": opens a freshly minted Customer Portal URL.
@@ -156,13 +160,24 @@ final class MenuBarController: NSObject {
         let setupIssue = installationIssue()
         popoverModel.apply(installationIssue: setupIssue)
         guard let button = statusItem.button else { return }
-        button.image = GaugeIcon.image(
-            activity: setupIssue == nil ? trayState.activity : .attention,
-            remainingPercent: trayState.lowestWeeklyPercent
-        )
+        renderGauge()
         button.attributedTitle = providerSummary(trayState.providerBadges, unreadRuns: snapshot.unreadRuns)
         button.toolTip = setupIssue?.title ?? trayState.menuBarTitle
         button.setAccessibilityLabel(setupIssue.map { "Redline needs attention: \($0.title)" } ?? "Redline \(trayState.menuBarTitle)")
+    }
+
+    /// Redraws only the gauge, so a follow-up summary arriving between
+    /// dashboard refreshes can add or clear the dot without re-running the
+    /// rest of `render`.
+    private func renderGauge() {
+        guard let button = statusItem.button, popoverModel.errorMessage == nil,
+              let snapshot = popoverModel.snapshot else { return }
+        let trayState = TrayState(snapshot: snapshot)
+        button.image = GaugeIcon.image(
+            activity: popoverModel.installationIssue == nil ? trayState.activity : .attention,
+            remainingPercent: trayState.lowestWeeklyPercent,
+            followupDot: FollowupInbox.showsGaugeDot(popoverModel.followupSummary)
+        )
     }
 
     private func renderOffline(_ detail: String) {

@@ -145,3 +145,32 @@ func containsNotificationEnv(values []string, want string) bool {
 	}
 	return false
 }
+
+func TestFollowupProposalsAreRecordedEvenWhenNotListedInEvents(t *testing.T) {
+	store := &fakeNotificationStore{}
+	s := notification.Service{Enabled: true, Events: map[string]bool{domain.EventResetExpiring: true}, Store: store, Sink: notification.CommandSink{}}
+	event := domain.NotificationEvent{Type: domain.EventFollowupProposed, Data: map[string]string{"push": "false"}}
+	if err := s.Notify(t.Context(), event); err != nil || !store.created || store.status != "delivered" {
+		t.Fatalf("err=%v store=%+v", err, store)
+	}
+}
+
+func TestExistingHooksDoNotReceiveFollowupProposalsUnlessListed(t *testing.T) {
+	runner := &captureNotificationRunner{}
+	store := &fakeNotificationStore{}
+	s := notification.Service{Enabled: true, Events: map[string]bool{domain.EventRunFailed: true}, Store: store,
+		Sink: notification.CommandSink{Command: "./notify", Runner: runner}}
+	if err := s.Notify(t.Context(), domain.NotificationEvent{Type: domain.EventFollowupProposed}); err != nil {
+		t.Fatal(err)
+	}
+	if !store.created || runner.stdin != "" {
+		t.Fatalf("recorded=%v hook stdin=%q", store.created, runner.stdin)
+	}
+	s.Events[domain.EventFollowupProposed] = true
+	if err := s.Notify(t.Context(), domain.NotificationEvent{Type: domain.EventFollowupProposed}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(runner.stdin, "followup.proposed") {
+		t.Fatalf("listed event should reach the hook: %q", runner.stdin)
+	}
+}

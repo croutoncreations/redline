@@ -1025,8 +1025,13 @@ function renderTasks(tasks) {
     const interval = task.type === 'recurring' ? duration(task.min_interval) : 'Runs once';
     const recurrence = (schedulerOff ? 'Waiting for global scheduling' : interval) + firesaleInterval;
     const status = schedulerOff ? 'Ready · scheduler off' : task.state;
-    return `<tr class="task-row" data-task-row="${escapeHTML(task.id)}" tabindex="0"><td><span class="priority">P${task.priority}</span></td><td><span class="job-name">${escapeHTML(task.name)}</span><span class="subtle">${escapeHTML(task.id)}</span></td><td><span class="tier tier-${escapeHTML(task.dispatch_tier || 'behind')}">${escapeHTML(dispatchTierLabel(task.dispatch_tier || 'behind'))}</span></td><td><span class="tag">${escapeHTML(task.provider_account_id)}</span><span class="tag">${escapeHTML(task.model || task.harness_type)}</span></td><td><span class="job-name">${escapeHTML(task.type === 'one_off' ? 'One-off' : title(task.type))}</span><span class="subtle">${escapeHTML(recurrence)}${task.require_repo_change ? ' · repo change required' : ''}</span></td><td><span class="status ${schedulerOff ? 'wait' : escapeHTML(task.state)}">${escapeHTML(status)}</span></td><td><button class="manage-button" type="button" data-task="${escapeHTML(task.id)}">Manage</button></td></tr>`;
+    // Jobs queued from a follow-up carry a marker instead of the "Follow-up:" name prefix.
+    const fromFollowup = String(task.id).startsWith('followup-');
+    const jobName = fromFollowup ? String(task.name || '').replace(/^Follow-up:\s*/,'') : task.name;
+    const jobNote = fromFollowup ? `from ${followupSourceName(task.id) || 'a follow-up'} · ${task.type === 'one_off' ? 'one-off' : task.type}` : task.id;
+    return `<tr class="task-row" data-task-row="${escapeHTML(task.id)}" tabindex="0"><td><span class="priority">P${task.priority}</span></td><td><span class="job-name">${escapeHTML(jobName)}${fromFollowup ? '<span class="from-chip" title="Queued from a follow-up">↳ follow-up</span>' : ''}</span><span class="subtle">${escapeHTML(jobNote)}</span></td><td><span class="tier tier-${escapeHTML(task.dispatch_tier || 'behind')}">${escapeHTML(dispatchTierLabel(task.dispatch_tier || 'behind'))}</span></td><td><span class="tag">${escapeHTML(task.provider_account_id)}</span><span class="tag">${escapeHTML(task.model || task.harness_type)}</span></td><td><span class="job-name">${escapeHTML(task.type === 'one_off' ? 'One-off' : title(task.type))}</span><span class="subtle">${escapeHTML(recurrence)}${task.require_repo_change ? ' · repo change required' : ''}</span></td><td><span class="status ${schedulerOff ? 'wait' : escapeHTML(task.state)}">${escapeHTML(status)}</span></td><td><button class="manage-button" type="button" data-task="${escapeHTML(task.id)}">Manage</button></td></tr>`;
   }).join('') : '<tr><td colspan="7" class="empty">No jobs are queued yet. Create one to start using spare capacity.</td></tr>';
+  syncFollowupSources(tasks);
   document.querySelectorAll('.manage-button').forEach(button => button.addEventListener('click',event => { event.stopPropagation(); openTask(button.dataset.task); }));
   document.querySelectorAll('[data-task-row]').forEach(row => {
     row.addEventListener('click',() => openTask(row.dataset.taskRow));
@@ -1066,6 +1071,7 @@ function renderRuns(runs, unreadRuns = 0) {
     : '<p class="empty">No runs yet. Completed and failed runs will appear here.</p>';
   document.querySelectorAll('[data-run]').forEach(button => button.addEventListener('click', () => openLogs(button.dataset.run)));
   wireShowMore('runs', () => { showAllRuns = !showAllRuns; renderRuns(latestRuns, unreadRuns); });
+  decorateRunChips();
 }
 function wireShowMore(kind, toggle) {
   const button = document.querySelector(`[data-show-more="${kind}"]`);
@@ -1499,6 +1505,7 @@ async function openTask(id='') {
     $('#task-repo-change').checked = !!task?.require_repo_change;
     $('#task-enabled').checked = task?.enabled ?? true;
     syncNewTaskActivation();
+    await fillTaskFollowupTTL(id);
     $('#delete-task').hidden = !task || task.state === 'running';
     $('#toggle-task').hidden = !task || task.state === 'running';
     $('#toggle-task').textContent = task?.enabled ? 'Disable' : 'Enable';
@@ -1582,7 +1589,12 @@ async function saveTask(event) {
   if (!id) payload.enabled = $('#task-enabled').checked;
   const save = $('#save-task'); save.disabled = true;
   try {
-    await apiRequest(id ? `/v1/tasks/${encodeURIComponent(id)}` : '/v1/tasks',{method:id ? 'PATCH' : 'POST',body:JSON.stringify(payload)});
+    const saved = await apiRequest(id ? `/v1/tasks/${encodeURIComponent(id)}` : '/v1/tasks',{method:id ? 'PATCH' : 'POST',body:JSON.stringify(payload)});
+    const savedID = saved?.id || id;
+    if (savedID) $('#task-id').value = savedID;
+    // The expiry lives in follow-up settings, keyed by the job id, so it is saved once the job exists.
+    try { await saveTaskFollowupTTL(savedID); }
+    catch (error) { showTaskError(`Saved the job, but could not save its follow-up expiry: ${error.message}`); await refresh(); return; }
     $('#task-dialog').close(); await refresh();
   } catch (error) { showTaskError(error.message); } finally { save.disabled = false; }
 }
@@ -1790,7 +1802,7 @@ async function refresh() {
 function connectLive() {
   const stream = new EventSource('/v1/dashboard/events'), pill = $('#live-pill');
   stream.onopen = () => { pill.className = 'live-pill'; pill.innerHTML = '<i></i><span>live</span>'; };
-  stream.addEventListener('dashboard', event => { try { render(JSON.parse(event.data)); } catch (_) {} });
+  stream.addEventListener('dashboard', event => { try { render(JSON.parse(event.data)); } catch (_) {} scheduleFollowups(); });
   stream.onerror = () => { pill.className = 'live-pill offline'; pill.innerHTML = '<i></i><span>reconnecting</span>'; };
 }
 
@@ -1904,4 +1916,898 @@ $('#scheduler-setup').addEventListener('click', () => {
 });
 $('#close-scheduler-setup').addEventListener('click', () => $('#scheduler-setup-dialog').close());
 
-refresh(); connectLive();
+// ── Follow-ups ────────────────────────────────────────────────────────────
+// Finished runs propose follow-up jobs. The topbar Inbox button carries the
+// unread count; the Inbox panel above the queue lists open items grouped by
+// source run. Nothing is queued without a click.
+const SEVERITIES = ['critical','high','medium','low'];
+const FU_REFRESH_MS = 60000, FU_MIN_GAP_MS = 10000, FU_ACTED_MS = 10000;
+const fuStorage = {
+  get(key) { try { return localStorage.getItem(`redline.followups.${key}`); } catch (_) { return null; } },
+  set(key,value) { try { localStorage.setItem(`redline.followups.${key}`,value); } catch (_) {} },
+};
+let fuItems = [], fuSummary = null, fuSettings = null, fuAvailable = false, fuLoaded = false;
+let fuFilterRun = '', fuShowSnoozed = false, fuLastFetch = 0, fuTimer = null, fuInflight = null;
+const fuActed = new Map(), fuTargets = new Map(), fuRunCache = new Map();
+let fuReview = null, fuToastTimer = null, fuMenuClose = null, fuMenuAnchor = null, fuPendingRender = false;
+// 'open' lists proposed and snoozed items; 'done' lists queued, dismissed and expired ones.
+let fuView = 'open', fuDoneItems = [], fuListKey = '', fuReasonFor = '', fuErrorKind = '';
+// Queued follow-up jobs ("followup-<hex>") → the name of the job that proposed them.
+const fuTaskSources = new Map(), fuSourceTried = new Set();
+let fuSourcesPending = false;
+
+const plural = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
+const severityLabel = (severity) => title(severity || 'low');
+const repoName = (repository) => String(repository || '').replace(/\/+$/,'').split('/').pop();
+const openFollowup = (item) => item.state === 'proposed' || item.state === 'snoozed';
+const snoozedNow = (item) => item.state === 'snoozed' && item.snoozed_until && new Date(item.snoozed_until) > Date.now();
+const runFor = (runID) => latestRuns.find(run => run.id === runID);
+const runTitle = (item) => item.task_name || taskNames.get(item.task_id) || item.task_id || 'Run';
+function targetLabel(target) {
+  return target ? (target.account_label || target.account_id || target.profile_id) : '';
+}
+function defaultTargetName(setting = fuSettings?.default_target) {
+  if (!setting || setting === 'any') return 'Any account with surplus';
+  if (setting === 'source') return 'Same account as the source run';
+  const provider = latestDashboard?.providers?.find(item => item.id === setting);
+  return provider?.label || setting;
+}
+
+// Expiry shows only when it is close: the last 20% of the item's time, or 3 days.
+function expiryNote(item) {
+  if (!item.expires_at) return '';
+  const end = new Date(item.expires_at).getTime(), left = end - Date.now();
+  if (left <= 0) return '';
+  const span = end - new Date(item.updated_at || item.created_at).getTime();
+  if (left > Math.max(span * .2, 0) && left > 3 * 86400000) return '';
+  return `expires ${relative(item.expires_at)}`;
+}
+
+async function loadFollowups() {
+  if (fuInflight) return fuInflight;
+  fuLastFetch = Date.now();
+  fuInflight = (async () => {
+    try {
+      const data = await apiRequest('/v1/followups');
+      const wasAvailable = fuAvailable;
+      fuAvailable = true; fuLoaded = true;
+      if (fuErrorKind === 'refresh') followupError('');
+      // A periodic refresh with nothing new leaves the inbox alone, so focus and reading position stay put.
+      const key = JSON.stringify([data.items || [], data.summary || null]);
+      if (wasAvailable && key === fuListKey) return;
+      fuListKey = key;
+      fuItems = data.items || []; fuSummary = data.summary || null;
+      invalidateRunChips();
+      // An open picker or snooze menu points at an inbox row; redraw once it closes.
+      if (!$('#fu-menu').hidden) fuPendingRender = true;
+      else renderFollowups();
+    } catch (error) {
+      // An older service without follow-ups keeps the dashboard as it was.
+      if (error.status === 404) fuAvailable = false;
+      else if (fuAvailable) followupError("Couldn't refresh follow-ups", () => loadFollowups(), 'refresh');
+    } finally { fuInflight = null; }
+  })();
+  return fuInflight;
+}
+async function loadFollowupSettings() {
+  try { fuSettings = await apiRequest('/v1/settings/followups'); } catch (_) { /* defaults */ }
+}
+// Live dashboard events can arrive in bursts; fetch at most once per gap.
+function scheduleFollowups() {
+  if (!fuAvailable || fuTimer) return;
+  const wait = Math.max(300, fuLastFetch + FU_MIN_GAP_MS - Date.now());
+  fuTimer = setTimeout(() => { fuTimer = null; loadFollowups(); }, wait);
+}
+
+function renderFollowups() {
+  renderInboxButton();
+  renderInboxPanel();
+  if (!$('#inbox-popover').hidden) renderInboxPopover();
+  decorateRunChips();
+}
+
+function renderInboxButton() {
+  const button = $('#inbox-button'), badge = $('#inbox-badge');
+  button.hidden = !fuAvailable;
+  $('#open-settings').hidden = !fuAvailable;
+  const unread = fuSummary?.unread || 0;
+  badge.hidden = unread === 0;
+  badge.textContent = unread > 99 ? '99+' : String(unread);
+  button.classList.toggle('hot', unread > 0);
+  button.setAttribute('aria-label', unread ? `Inbox, ${plural(unread,'unread follow-up')}` : 'Inbox, no unread follow-ups');
+}
+
+function renderInboxPopover() {
+  const open = fuItems.filter(item => !snoozedNow(item));
+  const unread = fuSummary?.unread || 0;
+  $('#inbox-pop-count').textContent = open.length ? `${unread} unread · ${open.length} open` : '';
+  const newest = [...open].sort((a,b) => new Date(b.created_at) - new Date(a.created_at)).slice(0,6);
+  $('#inbox-pop-list').innerHTML = newest.length ? newest.map(item => `<button type="button" class="pop-item ${item.read ? '' : 'unread'}" data-fu-open="${escapeHTML(item.id)}"><i class="sev-dot ${escapeHTML(item.severity)}" aria-hidden="true"></i><span><b>${escapeHTML(item.title)}</b><small>${escapeHTML(runTitle(item))} · ${escapeHTML(relative(item.created_at))}</small></span><span class="sev sev-${escapeHTML(item.severity)}">${escapeHTML(severityLabel(item.severity))}</span></button>`).join('')
+    + (open.length > newest.length ? `<p class="pop-more">${open.length - newest.length} more in the inbox</p>` : '')
+    : '<p class="pop-empty"><b>Nothing to decide</b><br>Follow-ups from your audit jobs show up here.</p>';
+  $('#inbox-pop-read').disabled = unread === 0;
+  $('#inbox-pop-list').querySelectorAll('[data-fu-open]').forEach(button => button.addEventListener('click', () => { closeInboxPopover(); openReview(button.dataset.fuOpen); }));
+}
+function openInboxPopover() {
+  renderInboxPopover();
+  $('#inbox-popover').hidden = false;
+  $('#inbox-button').setAttribute('aria-expanded','true');
+  ($('#inbox-pop-list button') || $('#inbox-pop-open')).focus();
+}
+function closeInboxPopover(returnFocus = false) {
+  if ($('#inbox-popover').hidden) return;
+  $('#inbox-popover').hidden = true;
+  $('#inbox-button').setAttribute('aria-expanded','false');
+  if (returnFocus) $('#inbox-button').focus();
+}
+
+function followupTags(item) {
+  return [repoName(item.repository), item.kind, item.size ? `${item.size} job` : ''].filter(Boolean).map(tag => `<span class="tag">${escapeHTML(tag)}</span>`).join('');
+}
+function followupActions(item) {
+  const id = escapeHTML(item.id), name = escapeHTML(item.title);
+  const queue = fuSettings?.require_review
+    ? `<button class="primary-button" type="button" data-fu-review="${id}">Review</button>`
+    : `<span class="split-button"><button class="primary-button" type="button" data-fu-queue="${id}" aria-label="Queue “${name}” on ${escapeHTML(defaultTargetName())}">Queue</button><button class="primary-button caret" type="button" data-fu-pick="${id}" aria-haspopup="menu" aria-expanded="false" aria-label="Choose an account for “${name}”">▾</button></span><button class="quiet-button" type="button" data-fu-review="${id}">Review</button>`;
+  if (fuReasonFor === item.id) return `<div class="fu-reason-form" role="group" aria-label="Dismiss with a reason"><input type="text" data-fu-reason-input="${id}" aria-label="Reason" maxlength="200" placeholder="Reason (optional)" autocomplete="off"><button class="quiet-button" type="button" data-fu-reason-dismiss="${id}">Dismiss</button><button class="ghost-button" type="button" data-fu-reason-cancel="${id}">Cancel</button></div>`;
+  return `${queue}<button class="quiet-button" type="button" data-fu-snooze="${id}" aria-haspopup="menu" aria-expanded="false">Snooze</button><button class="ghost-button" type="button" data-fu-dismiss="${id}">Dismiss</button><button class="ghost-button more-button" type="button" data-fu-more="${id}" aria-haspopup="menu" aria-expanded="false" aria-label="More actions for “${name}”">⋯</button>`;
+}
+function doneStatus(item) {
+  if (item.state === 'queued') {
+    const target = (fuTargets.get(item.id)?.targets || []).find(entry => entry.profile_id === item.queued_profile_id);
+    const label = targetLabel(target) || item.queued_profile_id;
+    return `Queued${label ? ` on ${label}` : ''}`;
+  }
+  if (item.state === 'dismissed') return `Dismissed${item.dismissed_reason ? ` · ${item.dismissed_reason}` : ''}`;
+  return title(item.state);
+}
+function doneRow(item) {
+  const id = escapeHTML(item.id), when = item.acted_at || item.updated_at;
+  const restore = item.state === 'dismissed' || item.state === 'expired'
+    ? `<button class="quiet-button" type="button" data-fu-restore="${id}" aria-label="Restore “${escapeHTML(item.title)}”">Restore</button>` : '';
+  return `<article class="fu-row read done" data-fu-row="${id}" aria-label="${escapeHTML(severityLabel(item.severity))}: ${escapeHTML(item.title)}"><span class="sev sev-${escapeHTML(item.severity)}">${escapeHTML(severityLabel(item.severity))}</span><div class="fu-main"><h3 class="fu-title">${escapeHTML(item.title)}</h3><p class="fu-reason">${escapeHTML(item.finding?.summary || '')}</p></div><div class="fu-actions"><span class="via done-status">${escapeHTML(doneStatus(item))}${when ? ` · ${escapeHTML(relative(when))}` : ''}</span>${restore}</div></article>`;
+}
+function followupRow(item) {
+  const acted = fuActed.get(item.id);
+  const seen = item.seen_count > 1 ? `<span class="seen">seen ${item.seen_count}×</span>` : '';
+  const expiry = expiryNote(item), snoozed = snoozedNow(item);
+  const flags = `${seen}${expiry ? `<span class="expiry">${escapeHTML(expiry)}</span>` : ''}${snoozed ? `<span class="seen">snoozed · back ${escapeHTML(relative(item.snoozed_until))}</span>` : ''}`;
+  const side = acted
+    ? `<span class="acted-chip ${acted.kind}">${acted.kind === 'queued' ? `Queued${acted.label ? ` · ${escapeHTML(acted.label)}` : ''}` : acted.kind === 'snoozed' ? 'Snoozed' : 'Dismissed'}</span><span class="via">just now${acted.undo ? ` · <button class="link-button" type="button" data-fu-undo="${escapeHTML(item.id)}">Undo</button>` : ''}</span>`
+    : followupActions(item);
+  return `<article class="fu-row ${item.read || acted ? 'read' : 'unread'} ${acted ? 'acted' : ''} ${snoozed ? 'snoozed' : ''}" data-fu-row="${escapeHTML(item.id)}" aria-label="${escapeHTML(severityLabel(item.severity))}: ${escapeHTML(item.title)}"><span class="sev sev-${escapeHTML(item.severity)}">${escapeHTML(severityLabel(item.severity))}</span><div class="fu-main"><h3 class="fu-title">${item.read || acted ? '' : '<span class="sr-only">Unread: </span>'}${escapeHTML(item.title)}${flags}</h3><p class="fu-reason">${escapeHTML(item.finding?.summary || '')}</p><div class="fu-meta">${followupTags(item)}</div></div><div class="fu-actions">${side}</div></article>`;
+}
+
+function inboxGroups(items) {
+  const groups = new Map();
+  for (const item of items) {
+    if (!groups.has(item.run_id)) groups.set(item.run_id, []);
+    groups.get(item.run_id).push(item);
+  }
+  return [...groups.entries()];
+}
+function groupHead(runID, items) {
+  const first = items[0], run = runFor(runID);
+  const actionable = items.filter(item => !fuActed.has(item.id) && item.state === 'proposed');
+  const worst = items.reduce((best, item) => Math.min(best, SEVERITIES.indexOf(item.severity)), 3);
+  const meta = [first.source_account_id, relative(run?.completed_at || first.created_at), run?.summary].filter(Boolean).join(' · ');
+  const report = items.find(item => item.report_url)?.report_url;
+  const bulk = actionable.length > 1 && !fuSettings?.require_review
+    ? `<button class="quiet-button compact-button" type="button" data-fu-queue-all="${escapeHTML(runID)}">Queue all ${actionable.length}</button><button class="ghost-button compact-button" type="button" data-fu-dismiss-all="${escapeHTML(runID)}">Dismiss all</button>` : '';
+  return `<div class="group-head"><div class="group-src"><i class="src-dot ${SEVERITIES[worst]}" aria-hidden="true"></i><h3>${escapeHTML(runTitle(first))}</h3><span class="group-meta">${escapeHTML(meta)}</span></div><div class="group-actions">${report && /^https?:\/\//i.test(report) ? `<a class="via-link" href="${escapeHTML(report)}" target="_blank" rel="noreferrer">Open report ↗</a>` : ''}${run ? `<button class="link-button muted-link" type="button" data-fu-run-logs="${escapeHTML(runID)}">Run details</button>` : ''}${bulk}</div></div>`;
+}
+
+function renderInboxPanel() {
+  const panel = $('#inbox-panel');
+  const acted = [...fuActed.values()].map(entry => entry.item).filter(item => !fuItems.some(open => open.id === item.id));
+  // Same order as the API (most severe, then newest), so an acted row stays where it was.
+  let all = [...fuItems, ...acted].sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity) || new Date(b.created_at) - new Date(a.created_at));
+  if (fuFilterRun) all = all.filter(item => item.run_id === fuFilterRun);
+  const visible = all.filter(item => fuShowSnoozed || !snoozedNow(item) || fuActed.has(item.id));
+  const snoozedCount = all.filter(item => snoozedNow(item) && !fuActed.has(item.id)).length;
+  const open = fuItems.filter(item => !snoozedNow(item));
+  const done = fuView === 'done';
+  panel.hidden = !fuAvailable || (!open.length && !acted.length && !fuFilterRun && !done);
+  if (panel.hidden) return;
+  const unread = fuSummary?.unread || 0, collapsed = fuStorage.get('collapsed') === 'true' && !fuFilterRun && !done;
+  $('#inbox-count').textContent = done ? plural(fuDoneItems.length, 'done follow-up') : `${unread} unread · ${open.length} open`;
+  $('#inbox-count').classList.toggle('count-attention', !done && unread > 0);
+  $('#inbox-read-all').hidden = done || unread === 0 || collapsed;
+  document.querySelectorAll('[data-fu-view]').forEach(chip => chip.setAttribute('aria-pressed', String(chip.dataset.fuView === fuView)));
+  panel.classList.toggle('collapsed', collapsed);
+  const toggle = $('#inbox-collapse');
+  toggle.textContent = collapsed ? 'Show ▾' : 'Collapse ▴';
+  toggle.setAttribute('aria-expanded', String(!collapsed));
+  toggle.setAttribute('aria-label', collapsed ? `Show ${plural(open.length,'open follow-up')}` : 'Collapse the inbox');
+  $('#inbox-body').hidden = collapsed;
+  const filter = $('#inbox-filter');
+  filter.hidden = !fuFilterRun;
+  if (fuFilterRun) {
+    const name = all[0] ? runTitle(all[0]) : (taskNames.get(runFor(fuFilterRun)?.task_id) || 'this run');
+    filter.innerHTML = `<span>Showing follow-ups from <b>${escapeHTML(name)}</b></span><button class="link-button" type="button" id="inbox-clear-filter">Show all</button>`;
+    filter.querySelector('#inbox-clear-filter').addEventListener('click', () => { fuFilterRun = ''; renderInboxPanel(); });
+  }
+  if (collapsed) return;
+  if (done) {
+    $('#inbox-filter').hidden = true;
+    $('#inbox-body').innerHTML = fuDoneItems.length
+      ? inboxGroups(fuDoneItems).map(([runID, items]) => `<section class="fu-group" aria-label="${escapeHTML(runTitle(items[0]))}">${groupHead(runID, items)}${items.map(doneRow).join('')}</section>`).join('')
+      : '<p class="empty">Nothing done yet. Queued, dismissed and expired follow-ups show up here.</p>';
+    wireInboxBody();
+    return;
+  }
+  const closed = fuFilterRun ? closedSummary(fuFilterRun) : '';
+  // Periodic refreshes redraw the list; keep keyboard focus on the same control.
+  const active = document.activeElement?.closest?.('#inbox-body') ? document.activeElement : null;
+  const focusAttr = active && [...active.attributes].find(attr => attr.name.startsWith('data-fu-'));
+  $('#inbox-body').innerHTML = (visible.length
+    ? inboxGroups(visible).map(([runID, items]) => `<section class="fu-group" aria-label="${escapeHTML(runTitle(items[0]))}">${groupHead(runID, items)}${items.map(followupRow).join('')}</section>`).join('')
+    : `<p class="empty">Nothing open from this run.${closed ? ` ${escapeHTML(closed)}` : ''}</p>`)
+    + (snoozedCount ? `<button class="show-more" type="button" id="inbox-snoozed">${fuShowSnoozed ? 'Hide snoozed' : `Show ${snoozedCount} snoozed`}</button>` : '');
+  wireInboxBody();
+  if (focusAttr) {
+    const target = $('#inbox-body').querySelector(`[${focusAttr.name}="${CSS.escape(focusAttr.value)}"]`)
+      || $('#inbox-body').querySelector(`[data-fu-row="${CSS.escape(focusAttr.value)}"] button`);
+    (target || $('#inbox-body button'))?.focus({ preventScroll: true });
+  }
+}
+function closedSummary(runID) {
+  const items = fuRunCache.get(runID)?.items;
+  if (!items) return '';
+  const count = (state) => items.filter(item => item.state === state).length;
+  return [['queued','queued'],['dismissed','dismissed'],['expired','expired']].map(([state,label]) => count(state) ? `${count(state)} ${label}` : '').filter(Boolean).join(', ');
+}
+function wireInboxBody() {
+  const body = $('#inbox-body');
+  body.querySelectorAll('[data-fu-queue]').forEach(button => button.addEventListener('click', () => queueFollowup(button.dataset.fuQueue, {}, button)));
+  body.querySelectorAll('[data-fu-pick]').forEach(button => button.addEventListener('click', () => openAccountPicker(button)));
+  body.querySelectorAll('[data-fu-review]').forEach(button => button.addEventListener('click', () => openReview(button.dataset.fuReview)));
+  body.querySelectorAll('[data-fu-snooze]').forEach(button => button.addEventListener('click', () => openSnoozeMenu(button, button.dataset.fuSnooze)));
+  body.querySelectorAll('[data-fu-dismiss]').forEach(button => button.addEventListener('click', () => dismissFollowup(button.dataset.fuDismiss, button)));
+  body.querySelectorAll('[data-fu-undo]').forEach(button => button.addEventListener('click', () => undoFollowup(button.dataset.fuUndo)));
+  body.querySelectorAll('[data-fu-queue-all]').forEach(button => button.addEventListener('click', () => runBulk(button.dataset.fuQueueAll, 'queue-all', button)));
+  body.querySelectorAll('[data-fu-dismiss-all]').forEach(button => button.addEventListener('click', () => runBulk(button.dataset.fuDismissAll, 'dismiss-all', button)));
+  body.querySelectorAll('[data-fu-run-logs]').forEach(button => button.addEventListener('click', () => openLogs(button.dataset.fuRunLogs)));
+  body.querySelector('#inbox-snoozed')?.addEventListener('click', () => { fuShowSnoozed = !fuShowSnoozed; renderInboxPanel(); });
+  body.querySelectorAll('[data-fu-restore]').forEach(button => button.addEventListener('click', () => restoreFollowup(button.dataset.fuRestore, button)));
+  body.querySelectorAll('[data-fu-more]').forEach(button => button.addEventListener('click', () => openMoreMenu(button, button.dataset.fuMore)));
+  body.querySelectorAll('[data-fu-reason-input]').forEach(input => input.addEventListener('keydown', event => {
+    if (event.key === 'Enter') { event.preventDefault(); submitReason(input.dataset.fuReasonInput); }
+    else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancelReason(input.dataset.fuReasonInput); }
+  }));
+  body.querySelectorAll('[data-fu-reason-dismiss]').forEach(button => button.addEventListener('click', () => submitReason(button.dataset.fuReasonDismiss)));
+  body.querySelectorAll('[data-fu-reason-cancel]').forEach(button => button.addEventListener('click', () => cancelReason(button.dataset.fuReasonCancel)));
+}
+function submitReason(id) {
+  const input = $('#inbox-body').querySelector(`[data-fu-reason-input="${CSS.escape(id)}"]`);
+  const reason = input?.value.trim() || '';
+  fuReasonFor = '';
+  dismissFollowup(id, null, reason);
+}
+function cancelReason(id) {
+  fuReasonFor = '';
+  renderInboxPanel();
+  $('#inbox-body').querySelector(`[data-fu-more="${CSS.escape(id)}"]`)?.focus();
+}
+function openMoreMenu(anchor, id) {
+  const item = itemByID(id);
+  const read = item?.read ? '' : '<button type="button" role="menuitem" class="menu-item" data-value="read">Mark read</button>';
+  openMenu(anchor, `${read}<button type="button" role="menuitem" class="menu-item" data-value="reason">Dismiss with reason…</button>`, `More actions for “${item?.title || 'follow-up'}”`, async value => {
+    if (value === 'read') { await markAllFollowupsRead({ ids: [id] }); return; }
+    fuReasonFor = id;
+    renderInboxPanel();
+    $('#inbox-body').querySelector(`[data-fu-reason-input="${CSS.escape(id)}"]`)?.focus();
+  });
+}
+async function setInboxView(view) {
+  if (fuView === view && view === 'open') return;
+  // Leaving Done with nothing open would hide the whole panel and drop focus;
+  // stay put and say so instead.
+  if (view === 'open' && fuView === 'done' && !fuItems.length) {
+    $('#inbox-count').textContent = 'Nothing to decide';
+    return;
+  }
+  fuView = view; fuReasonFor = '';
+  if (view === 'done') { fuFilterRun = ''; await loadDoneFollowups(); }
+  renderInboxPanel();
+}
+async function loadDoneFollowups() {
+  try {
+    const data = await apiRequest('/v1/followups?state=queued,dismissed,expired');
+    fuDoneItems = data.items || [];
+    if (fuErrorKind === 'done') followupError('');
+    // Name the account each queued item went to; the targets call knows the labels.
+    await Promise.all(fuDoneItems.filter(item => item.state === 'queued' && item.queued_profile_id).slice(0, 20).map(item => loadTargets(item.id).catch(() => null)));
+  } catch (error) { followupError(`Couldn't load done follow-ups: ${error.message}`, () => setInboxView('done'), 'done'); }
+}
+async function restoreFollowup(id, button) {
+  if (button) button.disabled = true;
+  try {
+    await apiRequest(`/v1/followups/${encodeURIComponent(id)}/restore`, { method:'POST', body:'{}' });
+    fuDoneItems = fuDoneItems.filter(item => item.id !== id);
+    showToast('Restored to the inbox');
+    renderInboxPanel();
+    $('#inbox-view-done').focus();
+    await loadFollowups();
+  } catch (error) {
+    followupError(`Could not restore follow-up: ${error.message}`);
+    if (button) button.disabled = false;
+  }
+}
+
+// Queued follow-up jobs show which job proposed them. The queued list maps
+// each "followup-<hex>" task back to the follow-up and its source job.
+function followupSourceName(taskID) { return fuTaskSources.get(taskID) || ''; }
+function syncFollowupSources(tasks) {
+  const missing = (tasks || []).filter(task => String(task.id).startsWith('followup-') && !fuTaskSources.has(task.id) && !fuSourceTried.has(task.id));
+  if (!missing.length || fuSourcesPending) return;
+  fuSourcesPending = true;
+  missing.forEach(task => fuSourceTried.add(task.id));
+  apiRequest('/v1/followups?state=queued&limit=200').then(data => {
+    let found = false;
+    for (const item of data.items || []) if (item.queued_task_id && !fuTaskSources.has(item.queued_task_id)) { fuTaskSources.set(item.queued_task_id, runTitle(item)); found = true; }
+    if (found && latestDashboard) renderTasks(latestDashboard.tasks || []);
+  }).catch(() => {}).finally(() => { fuSourcesPending = false; });
+}
+
+// Errors show inside the Inbox panel, next to what failed. With the panel
+// hidden (nothing open), the page banner is the only place left.
+function followupError(message, retry = null, kind = 'action') {
+  const box = $('#inbox-error');
+  fuErrorKind = message ? kind : '';
+  if (!message) { box.hidden = true; box.innerHTML = ''; return; }
+  if ($('#inbox-panel').hidden) {
+    $('#error-banner').hidden = false;
+    $('#error-banner').textContent = message;
+    return;
+  }
+  box.innerHTML = `<span>${escapeHTML(message)}</span>${retry ? ' · <button class="link-button" type="button" data-fu-retry>Retry</button>' : ''}<button class="close-button" type="button" data-fu-error-close aria-label="Dismiss message">×</button>`;
+  box.hidden = false;
+  box.querySelector('[data-fu-retry]')?.addEventListener('click', () => retry());
+  box.querySelector('[data-fu-error-close]').addEventListener('click', () => followupError(''));
+}
+// The toast waits while the pointer or keyboard focus is on it.
+function startToastTimer() {
+  clearTimeout(fuToastTimer);
+  const toast = $('#fu-toast');
+  if (toast.hidden || toast.matches(':hover') || toast.contains(document.activeElement)) return;
+  fuToastTimer = setTimeout(hideToast, FU_ACTED_MS);
+}
+function showToast(message, undo) {
+  const toast = $('#fu-toast');
+  toast.innerHTML = `<span>${escapeHTML(message)}</span>${undo ? '<button class="link-button" type="button" id="fu-toast-undo">Undo</button>' : ''}<button class="close-button" type="button" id="fu-toast-close" aria-label="Dismiss message">×</button>`;
+  toast.hidden = false;
+  if (undo) toast.querySelector('#fu-toast-undo').addEventListener('click', () => { hideToast(); undo(); });
+  toast.querySelector('#fu-toast-close').addEventListener('click', hideToast);
+  startToastTimer();
+}
+function hideToast() { clearTimeout(fuToastTimer); $('#fu-toast').hidden = true; }
+
+// Acted items stay in place with an Undo for a few seconds, then leave.
+function markActed(item, kind, label = '', undo = true) {
+  fuActed.set(item.id, { item, kind, label, undo });
+  staleRun(item.run_id);
+  const expire = () => {
+    if (fuActed.get(item.id)?.kind !== kind) return;
+    // The inline Undo stays while it is hovered or focused.
+    const row = $('#inbox-body').querySelector(`[data-fu-row="${CSS.escape(item.id)}"]`);
+    if (row?.matches(':hover, :focus-within')) { setTimeout(expire, 2000); return; }
+    fuActed.delete(item.id); renderFollowups();
+  };
+  setTimeout(expire, FU_ACTED_MS);
+}
+function itemByID(id) {
+  return fuItems.find(item => item.id === id) || fuActed.get(id)?.item || (fuReview?.item?.id === id ? fuReview.item : null);
+}
+let fuLastQueueError = '';
+async function queueFollowup(id, body = {}, button = null, fromReview = false) {
+  const item = itemByID(id);
+  if (button) button.disabled = true;
+  fuLastQueueError = '';
+  try {
+    const result = await apiRequest(`/v1/followups/${encodeURIComponent(id)}/queue`, { method:'POST', body: JSON.stringify(body) });
+    const profile = result.followup?.queued_profile_id || result.task?.execution_profile_id || '';
+    // Show the account name, not the profile id; one-tap Queue hasn't loaded the targets yet.
+    let targets = fuTargets.get(id);
+    if (!targets && profile) targets = await loadTargets(id).catch(() => null);
+    const target = (targets?.targets || []).find(entry => entry.profile_id === profile);
+    const label = targetLabel(target) || profile;
+    if (item) markActed({ ...item, ...result.followup }, 'queued', label);
+    if (result.task?.id || result.followup?.queued_task_id) fuTaskSources.set(result.task?.id || result.followup.queued_task_id, runTitle(result.followup || item || {}));
+    showToast(`Queued${label ? ` on ${label}` : ''}${result.dispatch_error ? " · couldn't start now" : ''}`, () => undoFollowup(id, 'queued'));
+    await Promise.all([loadFollowups(), refresh()]);
+    return true;
+  } catch (error) {
+    if (button) button.disabled = false;
+    fuLastQueueError = `Could not queue follow-up: ${error.message}`;
+    // Review became required since this page loaded its settings: open the review instead.
+    if (error.status === 409 && /review required/i.test(error.message) && !fromReview) {
+      await loadFollowupSettings();
+      renderFollowups();
+      await openReview(id);
+      showReviewError('Review is required before queueing. Read the prompt, then queue it here.');
+      return false;
+    }
+    if (!fromReview) followupError(fuLastQueueError);
+    return false;
+  }
+}
+async function dismissFollowup(id, button = null, reason = '') {
+  const item = itemByID(id);
+  if (button) button.disabled = true;
+  try {
+    await apiRequest(`/v1/followups/${encodeURIComponent(id)}/dismiss`, { method:'POST', body: JSON.stringify(reason ? { reason } : {}) });
+    if (item) markActed(item, 'dismissed');
+    showToast('Dismissed', () => undoFollowup(id, 'dismissed'));
+    await loadFollowups();
+    return true;
+  } catch (error) {
+    followupError(`Could not dismiss follow-up: ${error.message}`);
+    if (button) button.disabled = false;
+    return false;
+  }
+}
+async function snoozeFollowup(id, period) {
+  const item = itemByID(id);
+  try {
+    await apiRequest(`/v1/followups/${encodeURIComponent(id)}/snooze`, { method:'POST', body: JSON.stringify({ for: period }) });
+    if (item) markActed(item, 'snoozed', '', false);
+    showToast(`Snoozed for ${{'1d':'1 day','3d':'3 days','7d':'1 week'}[period] || period}`);
+    await loadFollowups();
+    return true;
+  } catch (error) { followupError(`Could not snooze follow-up: ${error.message}`); return false; }
+}
+async function undoFollowup(id, fallbackKind = 'queued') {
+  const acted = fuActed.get(id), kind = acted?.kind || fallbackKind;
+  try {
+    await apiRequest(`/v1/followups/${encodeURIComponent(id)}/${kind === 'queued' ? 'undo' : 'restore'}`, { method:'POST', body:'{}' });
+    fuActed.delete(id);
+    if (acted) staleRun(acted.item.run_id);
+    hideToast();
+    await Promise.all([loadFollowups(), kind === 'queued' ? refresh() : null]);
+  } catch (error) {
+    followupError(error.status === 409 ? 'Too late to undo: the follow-up job has already started.' : `Could not undo: ${error.message}`);
+  }
+}
+async function runBulk(runID, action, button) {
+  const items = fuItems.filter(item => item.run_id === runID && item.state === 'proposed' && !fuActed.has(item.id));
+  button.disabled = true;
+  try {
+    const result = await apiRequest(`/v1/runs/${encodeURIComponent(runID)}/followups/${action}`, { method:'POST', body:'{}' });
+    const kind = action === 'queue-all' ? 'queued' : 'dismissed';
+    const ids = kind === 'queued' ? result.queued || [] : items.filter(item => !(result.failed || []).some(fail => fail.id === item.id)).map(item => item.id);
+    for (const item of items) if (ids.includes(item.id)) markActed(item, kind, '', false);
+    const failed = (result.failed || []).length;
+    showToast(`${kind === 'queued' ? 'Queued' : 'Dismissed'} ${plural(ids.length,'follow-up')}.${failed ? ` ${failed} could not be ${kind}.` : ''}`, async () => {
+      for (const id of ids) {
+        try { await apiRequest(`/v1/followups/${encodeURIComponent(id)}/${kind === 'queued' ? 'undo' : 'restore'}`, { method:'POST', body:'{}' }); fuActed.delete(id); } catch (_) {}
+      }
+      staleRun(runID);
+      await Promise.all([loadFollowups(), refresh()]);
+    });
+    await Promise.all([loadFollowups(), kind === 'queued' ? refresh() : null]);
+  } catch (error) {
+    button.disabled = false;
+    if (error.status === 409 && /review required/i.test(error.message)) {
+      await loadFollowupSettings();
+      renderFollowups();
+      followupError('Review is required before queueing: open each follow-up and queue it from its review.');
+      return;
+    }
+    followupError(`Could not ${action === 'queue-all' ? 'queue' : 'dismiss'} these follow-ups: ${error.message}`);
+  }
+}
+async function markAllFollowupsRead(body = { all: true }) {
+  try {
+    fuSummary = await apiRequest('/v1/followups/read', { method:'POST', body: JSON.stringify(body) });
+    await loadFollowups();
+  } catch (error) { followupError(`Could not mark follow-ups as read: ${error.message}`); }
+}
+
+// One small floating menu serves the account picker and snooze choices. It
+// lives inside an open modal dialog when opened from one, so it stays on top.
+function closeMenu(returnFocus = false) {
+  const menu = $('#fu-menu');
+  if (menu.hidden) return;
+  menu.hidden = true; menu.innerHTML = '';
+  const close = fuMenuClose; fuMenuClose = null; fuMenuAnchor = null;
+  close?.(returnFocus);
+  if (fuPendingRender) { fuPendingRender = false; renderFollowups(); }
+}
+function openMenu(anchor, html, label, onPick) {
+  closeMenu();
+  const menu = $('#fu-menu');
+  (anchor.closest('dialog') || document.body).appendChild(menu);
+  menu.innerHTML = html;
+  menu.setAttribute('aria-label', label);
+  menu.hidden = false;
+  anchor.setAttribute('aria-expanded','true');
+  fuMenuAnchor = anchor;
+  fuMenuClose = (returnFocus) => { anchor.setAttribute('aria-expanded','false'); if (returnFocus && anchor.isConnected) anchor.focus(); };
+  const rect = anchor.getBoundingClientRect(), width = menu.offsetWidth, height = menu.offsetHeight;
+  const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8));
+  const below = rect.bottom + 6 + height <= window.innerHeight;
+  menu.style.left = `${left}px`;
+  menu.style.top = `${below ? rect.bottom + 6 : Math.max(8, rect.top - height - 6)}px`;
+  const items = [...menu.querySelectorAll('[role^=menuitem]:not([aria-disabled=true])')];
+  menu.querySelectorAll('[role^=menuitem]').forEach(item => item.addEventListener('click', event => {
+    if (item.getAttribute('aria-disabled') === 'true') { event.preventDefault(); return; }
+    const value = item.dataset.value;
+    closeMenu(true); onPick(value);
+  }));
+  menu.onkeydown = (event) => {
+    const index = items.indexOf(document.activeElement);
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      const next = items[(index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length];
+      next?.focus();
+    } else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeMenu(true); }
+    else if (event.key === 'Tab') closeMenu();
+  };
+  items[0]?.focus();
+}
+function openSnoozeMenu(anchor, id, onDone) {
+  const options = [['1d','1 day'],['3d','3 days'],['7d','1 week']];
+  openMenu(anchor, `<div class="menu-head">SNOOZE FOR</div>${options.map(([value,label]) => `<button type="button" role="menuitem" class="menu-item" data-value="${value}">${label}</button>`).join('')}<div class="menu-foot">It comes back unread.</div>`, 'Snooze for', async value => { if (await snoozeFollowup(id, value)) onDone?.(); });
+}
+async function loadTargets(id, force = false) {
+  if (!force && fuTargets.has(id)) return fuTargets.get(id);
+  const data = await apiRequest(`/v1/followups/${encodeURIComponent(id)}/targets`);
+  fuTargets.set(id, data);
+  return data;
+}
+function targetState(target) {
+  if (!target.available) return { text: target.reason || 'unavailable', tone: 'off' };
+  if (!target.known) return { text: 'usage unknown', tone: '' };
+  return { text: `${percent(target.weekly_remaining)}% left`, tone: target.weekly_remaining >= .5 ? 'ok' : 'warn' };
+}
+function pickerHTML(item, data) {
+  const chosen = data.targets.find(target => target.profile_id === data.default_profile_id);
+  const defaultName = defaultTargetName(data.default_target);
+  const defaultSub = data.default_error ? data.default_error : chosen ? `${targetLabel(chosen)} right now` : '';
+  // Each pick queues right away, so the items are named for what they do.
+  const rows = data.targets.map(target => {
+    const state = targetState(target), label = targetLabel(target);
+    return `<button type="button" role="menuitem" aria-label="${escapeHTML(`Queue on ${label} · ${state.text}`)}" class="menu-item pick" data-value="${escapeHTML(target.profile_id)}" ${target.available ? '' : 'aria-disabled="true"'}><i class="radio" aria-hidden="true"></i><span><b>${escapeHTML(label)}</b>${target.source ? '<small>source run</small>' : ''}</span><small class="pick-state ${state.tone}">${escapeHTML(state.text)}</small></button>`;
+  }).join('');
+  return `<div class="menu-head">RUN ON${item.repository ? ` (${escapeHTML(repoName(item.repository).toUpperCase())})` : ''}</div><button type="button" role="menuitem" aria-label="${escapeHTML(`Queue on ${defaultName}${defaultSub ? ` · ${defaultSub}` : ''}`)}" class="menu-item pick current" data-value="" ${data.default_error ? 'aria-disabled="true"' : ''}><i class="radio" aria-hidden="true"></i><span><b>${escapeHTML(defaultName)}</b><small>${escapeHTML(defaultSub || 'default')}</small></span><small></small></button>${rows}<div class="menu-foot"><span>Applies to this follow-up only</span><button type="button" role="menuitem" class="link-button" data-value="__review">Review prompt…</button></div>`;
+}
+async function openAccountPicker(anchor) {
+  const id = anchor.dataset.fuPick, item = itemByID(id);
+  anchor.disabled = true;
+  try {
+    const data = await loadTargets(id, true);
+    openMenu(anchor, pickerHTML(item, data), `Queue “${item?.title || 'follow-up'}” on`, value => {
+      if (value === '__review') openReview(id);
+      else queueFollowup(id, value ? { profile_id: value } : {});
+    });
+  } catch (error) { followupError(`Could not load accounts for this follow-up: ${error.message}`); }
+  finally { anchor.disabled = false; }
+}
+
+// ── Review dialog ──
+function lineDiff(before, after) {
+  const a = before.split('\n'), b = after.split('\n');
+  const rows = a.length + 1, cols = b.length + 1, table = Array.from({ length: rows }, () => new Uint16Array(cols));
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) table[i][j] = a[i] === b[j] ? table[i+1][j+1] + 1 : Math.max(table[i+1][j], table[i][j+1]);
+  const out = []; let i = 0, j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { out.push([' ', a[i]]); i++; j++; }
+    else if (table[i+1][j] >= table[i][j+1]) out.push(['-', a[i++]]);
+    else out.push(['+', b[j++]]);
+  }
+  while (i < a.length) out.push(['-', a[i++]]);
+  while (j < b.length) out.push(['+', b[j++]]);
+  return out;
+}
+function provenanceText(item, note) {
+  const sections = [];
+  if (note.trim()) sections.push(`## Note from the owner\n${note.trim()}`);
+  const lines = [`Proposed by Redline job "${runTitle(item)}" (run ${item.run_id}).`, `Finding: ${item.finding?.summary || ''}`];
+  if (item.report_url) lines.push(`Report: ${item.report_url}`);
+  sections.push(`---\n${lines.join('\n')}`);
+  return sections.join('\n\n');
+}
+function syncReviewPrompt() {
+  if (!fuReview) return;
+  const item = fuReview.item, text = $('#fu-prompt').value, edited = text !== item.proposed_prompt;
+  $('#fu-edited').hidden = !edited;
+  if (!edited) { $('#fu-diff').hidden = true; $('#fu-toggle-diff').setAttribute('aria-expanded','false'); }
+  if (!$('#fu-diff').hidden) renderDiff();
+  $('#fu-provenance').textContent = provenanceText(item, $('#fu-note').value);
+}
+function renderDiff() {
+  const changes = lineDiff(fuReview.item.proposed_prompt || '', $('#fu-prompt').value).filter((row, index, all) => row[0] !== ' ' || all.slice(Math.max(0,index-1), index+2).some(near => near[0] !== ' '));
+  $('#fu-diff').innerHTML = changes.length ? changes.map(([kind, text]) => `<div class="diff-${kind === '+' ? 'add' : kind === '-' ? 'del' : 'ctx'}"><span aria-hidden="true">${kind === ' ' ? ' ' : kind}</span>${kind === '+' ? '<span class="sr-only">added: </span>' : kind === '-' ? '<span class="sr-only">removed: </span>' : ''}${escapeHTML(text) || ' '}</div>`).join('') : '<div class="diff-ctx">No changes.</div>';
+}
+// Blur, close and next can all ask to save at once; saves run one at a time.
+async function saveReviewDraft() {
+  const review = fuReview;
+  if (!review) return;
+  review.chain = (review.chain || Promise.resolve()).then(() => saveDraftNow(review));
+  return review.chain;
+}
+async function saveDraftNow(review) {
+  const item = review.item, text = fuReview === review ? $('#fu-prompt').value : review.saved;
+  if (text === review.saved) return;
+  try {
+    const updated = text === item.proposed_prompt
+      ? await apiRequest(`/v1/followups/${encodeURIComponent(item.id)}/reset-prompt`, { method:'POST', body:'{}' })
+      : await apiRequest(`/v1/followups/${encodeURIComponent(item.id)}`, { method:'PATCH', body: JSON.stringify({ prompt: text }) });
+    review.saved = text;
+    if (updated) Object.assign(item, updated);
+    const listed = fuItems.find(entry => entry.id === item.id);
+    if (listed && updated) Object.assign(listed, updated);
+  } catch (error) { showReviewError(`Could not save the draft: ${error.message}`); }
+}
+function showReviewError(message) {
+  $('#fu-dialog-error').hidden = !message;
+  $('#fu-dialog-error').textContent = message || '';
+}
+function reviewSiblings(item) {
+  return fuItems.filter(entry => entry.run_id === item.run_id && !snoozedNow(entry));
+}
+function renderReviewFinding(item) {
+  const finding = item.finding || {}, run = runFor(item.run_id);
+  const evidence = (finding.evidence || []).map(line => `<li>${escapeHTML(line)}</li>`).join('');
+  const expiry = item.expires_at ? `expires ${relative(item.expires_at)}` : 'never expires';
+  $('#fu-finding').innerHTML = `<div class="fu-meta"><span class="sev sev-${escapeHTML(item.severity)}">${escapeHTML(severityLabel(item.severity))}</span>${followupTags(item)}</div>
+    <p class="fu-summary">${escapeHTML(finding.summary || '')}</p>
+    ${evidence ? `<h3 class="fu-sub">EVIDENCE</h3><ul class="fu-evidence">${evidence}</ul>` : ''}
+    ${finding.impact ? `<h3 class="fu-sub">IMPACT</h3><p class="fu-impact">${escapeHTML(finding.impact)}</p>` : ''}
+    <div class="fu-links">${item.report_url && /^https?:\/\//i.test(item.report_url) ? `<a href="${escapeHTML(item.report_url)}" target="_blank" rel="noreferrer">Full report ↗</a>` : ''}${run ? `<button class="link-button" type="button" data-fu-source-run>Source run ${escapeHTML(item.run_id.slice(0,10))}</button>` : `<span>Source run ${escapeHTML(item.run_id.slice(0,10))}</span>`}<span class="subtle">seen ${item.seen_count || 1}× · ${escapeHTML(expiry)}</span></div>`;
+  $('#fu-finding [data-fu-source-run]')?.addEventListener('click', async () => { await closeReview(); openLogs(item.run_id); });
+}
+function renderReviewTargets(data) {
+  const select = $('#fu-target');
+  if (!data) { select.innerHTML = `<option value="">${escapeHTML(defaultTargetName())}</option>`; return; }
+  const chosen = data.targets.find(target => target.profile_id === data.default_profile_id);
+  select.innerHTML = `<option value="">${escapeHTML(defaultTargetName(data.default_target))}${chosen ? ` (${escapeHTML(targetLabel(chosen))} right now)` : ''}</option>` + data.targets.map(target => {
+    const state = targetState(target);
+    return `<option value="${escapeHTML(target.profile_id)}" ${target.available ? '' : 'disabled'}>${escapeHTML(targetLabel(target))}${target.source ? ' · source run' : ''} · ${escapeHTML(state.text)}</option>`;
+  }).join('');
+}
+async function openReview(id) {
+  closeMenu(); closeInboxPopover();
+  if (fuReview) await saveReviewDraft();
+  let item = itemByID(id);
+  try { item = await apiRequest(`/v1/followups/${encodeURIComponent(id)}`); }
+  catch (error) { if (!item) { followupError(`Could not open follow-up: ${error.message}`); return; } }
+  fuReview = { item, saved: item.prompt };
+  showReviewError('');
+  const siblings = reviewSiblings(item), index = siblings.findIndex(entry => entry.id === item.id);
+  $('#fu-dialog-eyebrow').textContent = `FOLLOW-UP${index >= 0 && siblings.length > 1 ? ` · ${index + 1} OF ${siblings.length}` : ''} FROM ${runTitle(item).toUpperCase()}`;
+  $('#fu-dialog-title').textContent = item.title;
+  $('#fu-prev').disabled = index <= 0; $('#fu-next').disabled = index < 0 || index >= siblings.length - 1;
+  $('#fu-prev').parentElement.hidden = siblings.length < 2;
+  renderReviewFinding(item);
+  $('#fu-prompt').value = item.prompt || item.proposed_prompt || '';
+  $('#fu-note').value = '';
+  $('#fu-diff').hidden = true; $('#fu-toggle-diff').setAttribute('aria-expanded','false');
+  const open = openFollowup(item);
+  for (const selector of ['#fu-queue','#fu-queue-now','#fu-dismiss','#fu-snooze','#fu-save']) $(selector).disabled = !open;
+  $('#fu-prompt').readOnly = !open;
+  if (!open) showReviewError(`This follow-up is ${item.state}; it can no longer be changed.`);
+  syncReviewPrompt();
+  renderReviewTargets(fuTargets.get(id));
+  if (!$('#followup-dialog').open) $('#followup-dialog').showModal();
+  // Start on the title: the finding comes first, and stray keys can't edit the prompt.
+  $('#fu-prompt').setSelectionRange(0,0); $('#fu-prompt').scrollTop = 0;
+  $('#fu-dialog-title').focus();
+  if (open) loadTargets(id, true).then(data => { if (fuReview?.item.id === id) renderReviewTargets(data); }).catch(() => {});
+}
+async function closeReview() {
+  closeMenu();
+  await saveReviewDraft();
+  fuReview = null;
+  if ($('#followup-dialog').open) $('#followup-dialog').close();
+}
+async function queueFromReview(now) {
+  if (!fuReview) return;
+  const item = fuReview.item, button = now ? $('#fu-queue-now') : $('#fu-queue');
+  const body = { prompt: $('#fu-prompt').value, note: $('#fu-note').value.trim(), reviewed: true };
+  if ($('#fu-target').value) body.profile_id = $('#fu-target').value;
+  if (now) body.now = true;
+  if (body.prompt === item.proposed_prompt && !item.edited) delete body.prompt;
+  if (!body.note) delete body.note;
+  button.disabled = true;
+  fuReview.saved = $('#fu-prompt').value;
+  if (await queueFollowup(item.id, body, null, true)) { fuReview = null; $('#followup-dialog').close(); }
+  else { button.disabled = false; showReviewError(fuLastQueueError); }
+}
+async function stepReview(delta) {
+  if (!fuReview) return;
+  const siblings = reviewSiblings(fuReview.item), index = siblings.findIndex(entry => entry.id === fuReview.item.id);
+  const next = siblings[index + delta];
+  if (next) openReview(next.id);
+}
+
+// ── Activity chips ──
+function invalidateRunChips() {
+  for (const [runID, entry] of fuRunCache) {
+    if (!entry.items) continue;
+    const cachedOpen = entry.items.filter(openFollowup).map(item => `${item.id}:${item.read}`).sort().join();
+    const nowOpen = fuItems.filter(item => item.run_id === runID).map(item => `${item.id}:${item.read}`).sort().join();
+    if (cachedOpen !== nowOpen) staleRun(runID);
+  }
+}
+// A stale entry keeps showing its chip until fresh numbers arrive, so chips don't flicker.
+function staleRun(runID) {
+  const entry = fuRunCache.get(runID);
+  if (entry) entry.stale = true;
+}
+async function fetchRunFollowups(runID) {
+  const previous = fuRunCache.get(runID);
+  fuRunCache.set(runID, { items: previous?.items || null, loading: true });
+  try {
+    const data = await apiRequest(`/v1/followups?state=proposed,snoozed,queued,dismissed,expired&run=${encodeURIComponent(runID)}`);
+    fuRunCache.set(runID, { items: data.items || [] });
+  } catch (_) { fuRunCache.set(runID, { items: [] }); }
+  decorateRunChips();
+}
+function decorateRunChips() {
+  if (!fuAvailable) return;
+  document.querySelectorAll('#runs-list .activity-shell').forEach(shell => {
+    const runID = shell.querySelector('[data-run]')?.dataset.run, run = runFor(runID);
+    if (!run || (run.state !== 'completed' && run.state !== 'failed')) return;
+    const entry = fuRunCache.get(runID);
+    if (!entry || (entry.stale && !entry.loading)) fetchRunFollowups(runID);
+    if (!entry?.items) return;
+    shell.querySelector('.fu-chip-row')?.remove();
+    if (!entry.items?.length) return;
+    const items = entry.items, fresh = items.filter(item => item.state === 'proposed' && !item.read).length;
+    const queued = items.filter(item => item.state === 'queued').length, open = items.filter(openFollowup).length;
+    const detail = fresh ? `${fresh} new` : queued ? `${queued} queued` : open ? `${open} open` : 'none open';
+    const row = document.createElement('div');
+    row.className = 'fu-chip-row';
+    row.innerHTML = `<button type="button" class="fu-chip ${fresh ? 'hot' : ''}" data-fu-chip="${escapeHTML(runID)}" aria-label="${escapeHTML(`${plural(items.length,'follow-up')}, ${detail}. Show them in the inbox`)}"><b>${items.length}</b> follow-up${items.length === 1 ? '' : 's'} · ${escapeHTML(detail)}</button>`;
+    const button = shell.querySelector('[data-run]');
+    button.after(row);
+    row.querySelector('button').addEventListener('click', () => showRunInInbox(runID));
+  });
+}
+function showRunInInbox(runID) {
+  fuView = 'open'; fuFilterRun = runID; fuShowSnoozed = true;
+  renderInboxPanel();
+  const panel = $('#inbox-panel');
+  panel.scrollIntoView({ block:'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  ($('#inbox-body button') || $('#inbox-clear-filter'))?.focus({ preventScroll: true });
+}
+
+// ── Per-job follow-up expiry (job dialog) ──
+async function fillTaskFollowupTTL(id) {
+  const field = $('#task-followup-ttl-field'), select = $('#task-followup-ttl');
+  field.hidden = !fuAvailable;
+  select.dataset.initial = '';
+  if (!fuAvailable) return;
+  try { fuSettings = await apiRequest('/v1/settings/followups'); } catch (_) { /* last known */ }
+  const days = fuSettings?.ttl_days ?? 30;
+  select.innerHTML = `<option value="">Default (${days ? `${days} days` : 'never'})</option>` + [7,14,30,90,0].map(value => `<option value="${value}">${value === 0 ? 'Never' : `${value} days`}</option>`).join('');
+  const current = id ? fuSettings?.task_ttl_days?.[id] : undefined;
+  select.value = current == null ? '' : String(current);
+  select.dataset.initial = select.value;
+}
+async function saveTaskFollowupTTL(id) {
+  const select = $('#task-followup-ttl');
+  if ($('#task-followup-ttl-field').hidden || !id || select.value === select.dataset.initial) return;
+  fuSettings = await apiRequest('/v1/settings/followups', { method:'PATCH', body: JSON.stringify({ task_ttl_days: { [id]: select.value === '' ? null : Number(select.value) } }) });
+  select.dataset.initial = select.value;
+}
+
+// ── Settings ──
+function ttlOptions(includeDefault, defaultDays) {
+  const label = (days) => days === 0 ? 'Never' : `${days} days`;
+  return (includeDefault ? [`<option value="">Default (${defaultDays ? `${defaultDays}d` : 'never'})</option>`] : []).concat([7,14,30,90,0].map(days => `<option value="${days}">${label(days)}</option>`)).join('');
+}
+function fillSettingsForm(settings) {
+  const accounts = (latestDashboard?.providers || []).filter(provider => provider.provider !== 'cursor');
+  const target = $('#fu-set-target');
+  target.innerHTML = `<option value="any">Any account with surplus</option><option value="source">Same account as the source run</option>${accounts.map(provider => `<option value="${escapeHTML(provider.id)}">${escapeHTML(provider.label ? `${provider.label} · ${provider.id}` : provider.id)}</option>`).join('')}`;
+  if (settings.default_target && ![...target.options].some(option => option.value === settings.default_target)) target.insertAdjacentHTML('beforeend', `<option value="${escapeHTML(settings.default_target)}">${escapeHTML(settings.default_target)}</option>`);
+  target.value = settings.default_target || 'any';
+  $('#fu-set-ttl').value = String(settings.ttl_days ?? 30);
+  document.querySelectorAll('[data-severity]').forEach(select => {
+    select.innerHTML = ttlOptions(true, Number($('#fu-set-ttl').value));
+    const value = settings.ttl_days_by_severity?.[select.dataset.severity];
+    select.value = value == null ? '' : String(value);
+  });
+  $('#fu-set-push').value = settings.push || 'high';
+  $('#fu-set-review').checked = Boolean(settings.require_review);
+}
+async function openSettings() {
+  closeInboxPopover();
+  $('#settings-error').hidden = true; $('#settings-status').textContent = '';
+  try { fuSettings = await apiRequest('/v1/settings/followups'); }
+  catch (error) { $('#settings-error').hidden = false; $('#settings-error').textContent = `Could not load follow-up settings: ${error.message}`; }
+  fillSettingsForm(fuSettings || { default_target:'any', ttl_days:30, push:'high', ttl_days_by_severity:{critical:0,high:0} });
+  $('#settings-dialog').showModal();
+  $('#fu-set-target').focus();
+}
+async function saveSettings(event) {
+  event.preventDefault();
+  const bySeverity = {};
+  document.querySelectorAll('[data-severity]').forEach(select => { if (select.value !== '') bySeverity[select.dataset.severity] = Number(select.value); });
+  const body = { default_target: $('#fu-set-target').value, ttl_days: Number($('#fu-set-ttl').value), ttl_days_by_severity: bySeverity, push: $('#fu-set-push').value, require_review: $('#fu-set-review').checked };
+  const button = $('#save-settings'); button.disabled = true;
+  try {
+    fuSettings = await apiRequest('/v1/settings/followups', { method:'PATCH', body: JSON.stringify(body) });
+    $('#settings-dialog').close();
+    fuTargets.clear();
+    renderFollowups();
+  } catch (error) {
+    $('#settings-error').hidden = false; $('#settings-error').textContent = `Could not save settings: ${error.message}`;
+  } finally { button.disabled = false; }
+}
+
+$('#inbox-button').addEventListener('click', event => { event.stopPropagation(); if ($('#inbox-popover').hidden) openInboxPopover(); else closeInboxPopover(); });
+$('#inbox-popover').addEventListener('click', event => event.stopPropagation());
+$('#inbox-pop-read').addEventListener('click', () => markAllFollowupsRead());
+$('#inbox-pop-settings').addEventListener('click', openSettings);
+$('#inbox-pop-open').addEventListener('click', async () => {
+  closeInboxPopover();
+  if ($('#control-view').hidden) { location.href = '/'; return; }
+  fuFilterRun = '';
+  if (fuStorage.get('collapsed') === 'true') fuStorage.set('collapsed','false');
+  // With nothing open, the inbox opens on Done so restoring stays reachable.
+  if (!fuItems.length) await setInboxView('done'); else { fuView = 'open'; renderInboxPanel(); }
+  if (!$('#inbox-panel').hidden) { $('#inbox-panel').scrollIntoView({ block:'start' }); $('#inbox-title').setAttribute('tabindex','-1'); $('#inbox-title').focus(); }
+});
+$('#inbox-read-all').addEventListener('click', () => markAllFollowupsRead());
+document.querySelectorAll('[data-fu-view]').forEach(chip => chip.addEventListener('click', () => setInboxView(chip.dataset.fuView)));
+$('#fu-toast').addEventListener('mouseenter', () => clearTimeout(fuToastTimer));
+$('#fu-toast').addEventListener('focusin', () => clearTimeout(fuToastTimer));
+$('#fu-toast').addEventListener('mouseleave', () => setTimeout(startToastTimer));
+$('#fu-toast').addEventListener('focusout', () => setTimeout(startToastTimer));
+$('#inbox-collapse').addEventListener('click', () => {
+  fuFilterRun = '';
+  fuStorage.set('collapsed', String(fuStorage.get('collapsed') !== 'true'));
+  renderInboxPanel();
+});
+$('#open-settings').addEventListener('click', openSettings);
+$('#settings-form').addEventListener('submit', saveSettings);
+$('#close-settings').addEventListener('click', () => $('#settings-dialog').close());
+$('#cancel-settings').addEventListener('click', () => $('#settings-dialog').close());
+$('#fu-set-ttl').addEventListener('change', () => document.querySelectorAll('[data-severity]').forEach(select => { const value = select.value; select.innerHTML = ttlOptions(true, Number($('#fu-set-ttl').value)); select.value = value; }));
+$('#fu-prompt').addEventListener('input', syncReviewPrompt);
+$('#fu-prompt').addEventListener('blur', saveReviewDraft);
+$('#fu-note').addEventListener('input', syncReviewPrompt);
+$('#fu-toggle-diff').addEventListener('click', () => {
+  const hidden = !$('#fu-diff').hidden;
+  $('#fu-diff').hidden = hidden; $('#fu-toggle-diff').setAttribute('aria-expanded', String(!hidden));
+  $('#fu-toggle-diff').textContent = hidden ? 'view diff' : 'hide diff';
+  if (!hidden) renderDiff();
+});
+$('#fu-reset').addEventListener('click', async () => {
+  if (!fuReview) return;
+  try {
+    const updated = await apiRequest(`/v1/followups/${encodeURIComponent(fuReview.item.id)}/reset-prompt`, { method:'POST', body:'{}' });
+    Object.assign(fuReview.item, updated || {});
+    $('#fu-prompt').value = fuReview.item.proposed_prompt; fuReview.saved = fuReview.item.proposed_prompt;
+    syncReviewPrompt(); $('#fu-prompt').focus();
+  } catch (error) { showReviewError(`Could not reset the prompt: ${error.message}`); }
+});
+$('#fu-save').addEventListener('click', async () => { await saveReviewDraft(); await closeReview(); });
+$('#fu-queue').addEventListener('click', () => queueFromReview(false));
+$('#fu-queue-now').addEventListener('click', () => queueFromReview(true));
+$('#fu-dismiss').addEventListener('click', async () => { if (!fuReview) return; const id = fuReview.item.id; await saveReviewDraft(); if (await dismissFollowup(id)) { fuReview = null; $('#followup-dialog').close(); } });
+$('#fu-snooze').addEventListener('click', event => { if (!fuReview) return; const id = fuReview.item.id; openSnoozeMenu(event.currentTarget, id, () => { fuReview = null; $('#followup-dialog').close(); }); });
+$('#fu-prev').addEventListener('click', () => stepReview(-1));
+$('#fu-next').addEventListener('click', () => stepReview(1));
+$('#close-followup').addEventListener('click', closeReview);
+$('#followup-dialog').addEventListener('cancel', event => { event.preventDefault(); if (!$('#fu-menu').hidden) closeMenu(true); else closeReview(); });
+document.addEventListener('click', event => {
+  if (!$('#fu-menu').hidden && !event.target.closest('#fu-menu') && !(fuMenuAnchor && fuMenuAnchor.contains(event.target))) closeMenu();
+  if (!event.target.closest('.inbox-wrap')) closeInboxPopover();
+});
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape') return;
+  // Escape closes the innermost layer only: a menu inside the review dialog leaves the dialog open.
+  if (!$('#fu-menu').hidden) { event.preventDefault(); closeMenu(true); return; }
+  if (!$('#inbox-popover').hidden) closeInboxPopover(true);
+});
+window.addEventListener('resize', () => closeMenu());
+setInterval(() => { if (fuAvailable && !document.hidden) loadFollowups(); }, FU_REFRESH_MS);
+
+// Follow-ups render after the first dashboard snapshot so source runs have names and summaries.
+const firstRefresh = refresh(); connectLive();
+Promise.all([firstRefresh, loadFollowupSettings()]).finally(loadFollowups);

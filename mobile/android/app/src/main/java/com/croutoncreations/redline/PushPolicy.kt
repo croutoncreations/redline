@@ -22,8 +22,36 @@ data class PushDelivery(
     val channel: String get() = when {
         eventType.startsWith("reset.") -> "resets"
         eventType.startsWith("firesale.") -> "firesale"
+        isFollowups -> "followups"
         else -> "jobs"
     }
+
+    private val isFollowups: Boolean get() = eventType == FOLLOWUP_PROPOSED
+
+    /**
+     * Follow-up proposals are recorded for the inbox badge even when they are
+     * not worth a push, so a device woken for another event can still read
+     * one. Only the ones the desktop marked push-worthy are shown.
+     */
+    val shouldPost: Boolean get() = !isFollowups || data["push"] == "true"
+
+    /** Tapping the notification opens the Inbox tab rather than the app's last screen. */
+    val opensInbox: Boolean get() = isFollowups
+
+    /** A follow-up proposal changes the inbox's unread count, so the launcher badge follows it. */
+    val changesFollowupBadge: Boolean get() = isFollowups
+
+    /**
+     * One-tap Queue, offered only when the run proposed exactly one important
+     * item, so the tap cannot be ambiguous. The desktop sends followup_id only
+     * then. It always queues on the default account.
+     */
+    private val followupAction: PushAction? get() =
+        if (!isFollowups) null
+        else data["followup_id"]?.takeIf { it.isNotBlank() }?.let { PushAction("queue", it, "Queue", "followup") }
+
+    /** The one action button this delivery offers beside opening the app. */
+    val notificationAction: PushAction? get() = if (isFollowups) followupAction else firesaleAction
 
     val displayTitle: String get() =
         if (data["test"] == "true" && !title.startsWith("Test", ignoreCase = true)) "Test: $title" else title
@@ -40,8 +68,35 @@ data class PushDelivery(
         else -> null
     }
 
-    val actionLabels: List<String> get() = listOfNotNull(firesaleAction?.label, "Open")
+    val actionLabels: List<String> get() = listOfNotNull(notificationAction?.label, if (opensInbox) OPEN_INBOX else "Open")
+
+    companion object {
+        const val FOLLOWUP_PROPOSED = "followup.proposed"
+        const val OPEN_INBOX = "Open inbox"
+    }
 }
+
+/** What the launcher badge shows for the inbox's unread count. */
+sealed interface FollowupBadge {
+    data object Clear : FollowupBadge
+    data class Show(val count: Int, val text: String) : FollowupBadge
+}
+
+/**
+ * The badge rides on a silent notification, so it is only posted while a
+ * high or critical item is unread; low and medium items wait in the app
+ * without putting anything in the shade.
+ */
+fun followupBadge(unread: Int, unreadHigh: Int): FollowupBadge = when {
+    unread <= 0 || unreadHigh <= 0 -> FollowupBadge.Clear
+    unread == 1 -> FollowupBadge.Show(1, "1 follow-up to decide")
+    else -> FollowupBadge.Show(unread, "$unread follow-ups to decide")
+}
+
+/** The deep link a follow-ups notification opens: the Inbox tab. */
+const val INBOX_DEEP_LINK = "redline://inbox"
+
+fun isInboxDeepLink(uri: String?): Boolean = uri?.trimEnd('/') == INBOX_DEEP_LINK
 
 /** A missing cursor is different from an initialised empty desktop (id zero). */
 class PushCursor(var lastSeenId: Long?) {

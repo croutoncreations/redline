@@ -320,6 +320,10 @@ async function loadDashboard(page, options = {}) {
       return route.fulfill({ status: 200, body, contentType, headers });
     }
     const json = (status, body) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+    // Feature specs add their own API routes without editing this file.
+    for (const handler of state.extraRoutes || []) {
+      if (await handler({ route, request, url, method, json, state })) return;
+    }
     if (url.pathname === '/v1/dashboard') {
 		if (state.dashboardGate) { await state.dashboardGate; state.dashboardGate = null; }
       return state.dashboardError ? json(500, { error: 'dashboard unavailable' }) : json(200, state.dashboard);

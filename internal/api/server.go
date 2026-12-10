@@ -182,6 +182,7 @@ func NewServer(cfg config.Config, database *store.DB, now func() time.Time) *Ser
 		Store: database, Workspaces: workspace.Manager{OutputDirectory: cfg.ArtifactsDirectory()},
 		Harness:  &harness.Adapter{Contexts: database},
 		Notifier: notifier, UsageRecorder: tokenlog.RunUsageRecorder{Store: database},
+		Followups:       execution.FollowupIntake{Store: database},
 		OutputDirectory: cfg.ArtifactsDirectory(), Now: now,
 	}
 	return newServer(cfg, database, now, defaultExecutor, workspace.GitRevisionResolver{}, notifier)
@@ -446,6 +447,7 @@ func newServer(
 	server.resetSignalSleep = waitResetSignalStartup
 	server.resetSignalLoop = autoscheduler.NewLoop(cfg.ResetSignals.Enabled, resetInterval, []string{"global"}, server.pollResetSignals)
 	mux := http.NewServeMux()
+	server.registerFollowupRoutes(mux)
 	mux.HandleFunc("GET /v1/reset-signals", server.resetSignals)
 	mux.HandleFunc("POST /v1/reset-signals/firesale", server.resetSignalFiresale)
 	mux.HandleFunc("GET /v1/firesales", server.manualFiresales)
@@ -1179,6 +1181,8 @@ func (s *Server) StartScheduler(ctx context.Context) {
 		s.loopWorkers.Add(1)
 		go func() { defer s.loopWorkers.Done(); s.runResetSignals(ctx) }()
 	}
+	s.loopWorkers.Add(1)
+	go func() { defer s.loopWorkers.Done(); s.runFollowupSweeps(ctx) }()
 }
 
 func (s *Server) Wait() {

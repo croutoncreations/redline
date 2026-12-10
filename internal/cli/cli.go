@@ -86,7 +86,7 @@ func RunWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer, now 
 	}
 	remaining := global.Args()
 	if len(remaining) == 0 {
-		fmt.Fprintln(stderr, "usage: redline [--api URL] <serve|dashboard|demo|mcp|health|decision|status|calibration|capacity|metrics|token|usage|task|later|profile|scheduler|run|notification|reset|firesale|candidates|pause|resume|pair|devices|relay|account|version>")
+		fmt.Fprintln(stderr, "usage: redline [--api URL] <serve|dashboard|demo|mcp|health|decision|status|calibration|capacity|metrics|token|usage|task|later|profile|scheduler|run|notification|followups|reset|firesale|candidates|pause|resume|pair|devices|relay|account|version>")
 		return 1
 	}
 	// The public reset preview is standalone and unauthenticated. Handle it
@@ -163,6 +163,8 @@ func RunWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer, now 
 		return runRuns(client, remaining[1:], stdout, stderr)
 	case "notification":
 		return runNotifications(client, remaining[1:], stdout, stderr)
+	case "followups", "followup":
+		return runFollowups(client, remaining[1:], stdout, stderr)
 	case "candidates":
 		return runCandidates(client, remaining[1:], stdout, stderr)
 	case "pause", "resume":
@@ -210,7 +212,7 @@ func writeHelp(output io.Writer) {
 	fmt.Fprintln(output, "usage: redline [--api URL] [--config FILE] <command>")
 	fmt.Fprintln(output, "")
 	fmt.Fprintln(output, "commands: serve, dashboard, demo, mcp, health, decision, status, calibration, capacity, metrics, token,")
-	fmt.Fprintln(output, "          usage, task, later, profile, scheduler, run, notification, reset, candidates, pause, resume,")
+	fmt.Fprintln(output, "          usage, task, later, profile, scheduler, run, notification, followups, reset, candidates, pause, resume,")
 	fmt.Fprintln(output, "          firesale, pair, devices, relay, account, version")
 	fmt.Fprintln(output, "")
 	fmt.Fprintln(output, `later "<text>"       queue a one-off task for this repository; it runs only when usage`)

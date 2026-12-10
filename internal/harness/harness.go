@@ -49,6 +49,13 @@ func ResultFilePath(outputDirectory, runID string) string {
 	return filepath.Join(outputDirectory, runID+".result.json")
 }
 
+// FollowupsFilePath is where a run may write the follow-ups it proposes.
+// Redline reads it after the run; nothing else in the run's output can
+// create a follow-up.
+func FollowupsFilePath(outputDirectory, runID string) string {
+	return filepath.Join(outputDirectory, runID+".followups.json")
+}
+
 type Result struct {
 	ExitCode   int            `json:"exit_code"`
 	OutputFile string         `json:"output_file"`
@@ -509,6 +516,7 @@ func buildHarnessCommand(
 			"REDLINE_WORKSPACE_DIR="+request.Workspace.Directory,
 			"REDLINE_SESSION_ID="+request.Workspace.SessionID,
 			"REDLINE_RESULT_FILE="+ResultFilePath(request.OutputDirectory, request.RunID),
+			"REDLINE_FOLLOWUPS_FILE="+FollowupsFilePath(request.OutputDirectory, request.RunID),
 		),
 	}
 	// The platform session key carries full dashboard access; no run may

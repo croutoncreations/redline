@@ -13,6 +13,9 @@ redline run logs <run-id> --stream stderr --tail-bytes 8192
 redline run logs <run-id> --json
 ```
 
+A run can also propose follow-up jobs by writing JSON to `REDLINE_FOLLOWUPS_FILE`. They wait in your
+inbox until you queue them; see [Follow-ups](followups.md).
+
 ## Lifecycle events
 
 The lifecycle timeline records workspace preparation, harness execution, finalization, cleanup,
