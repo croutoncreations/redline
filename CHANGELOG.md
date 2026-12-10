@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Documentation
+
+- Profiles and tasks now lists the `REDLINE_*` environment variables that prepare and finalize
+  hooks and the harness receive.
+
 ### Added
 
 - An **Efficiency** page on the web dashboard and an **Efficiency** tab in the Android app show how
@@ -20,6 +25,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   leftover. It is computed from the usage history Redline already stores, so it covers past weeks
   too. Allowance left when a reset came early (redeemed or provider-issued) counts as lost too,
   since it was paid for and unused; `--exclude-early` (`exclude_early=true`) leaves those out.
+- The Android Usage tab has a ring layout, on by default and switchable back to the classic
+  cards in **Settings › Display**. Each account is a tile with concentric rings (outer weekly,
+  inner 5-hour; weekly percent left is the big number), a pace notch on every ring and bar, a
+  red hatch when 5+ points behind pace and a teal one at 15+ points to spare, a banked-reset
+  count that turns amber when one expires within a day, and the provider's official mark.
+  "Needs attention" lists only accounts with a broken session. API credits show dollars paced
+  over the grant's life; Cursor's card splits into **Grok models** and **Grok Bot** tiles and
+  Cursor is named Grok on this layout. Tapping a tile opens every meter as bars on one scale,
+  the scheduling line, banked resets by kind and the account's actions. See
+  [the ring layout](docs/mobile.md#the-ring-layout-android).
 - Codex account cards note an announced reset that is still pending: "Announced reset by 4:00 PM
   (in 3 hrs)" on the web dashboard, the `/m` mobile dashboard, the Android app and the macOS menu
   bar, with the announcer, a link to the post, "not confirmed for this account", and "firesale
@@ -63,6 +78,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The web dashboard shows a recurring job interval that is not a whole number of hours in minutes
   (for example "90m") instead of rounding it to "2h". Intervals are shown rounded to the nearest
   minute, so "90m30s" reads as "91m".
+- Token-usage sync from Gatepost no longer fails outright when one indexed Pi session file has
+  since been deleted; the missing file is skipped and the other sessions are still counted.
+- The Android app no longer garbles a decision reason or reset note that starts with a non-ASCII letter when it capitalises the first letter.
+
 - Cursor plan names that begin with a non-ASCII character are no longer corrupted when Redline
   title-cases them for display.
 - The mobile web account carousel keeps a stable height at large text sizes. Its overview cue no
