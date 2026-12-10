@@ -846,7 +846,9 @@ func runDecision(client apiclient.Client, args []string, stdout, stderr io.Write
 }
 
 func runStatus(client apiclient.Client, args []string, stdout, stderr io.Writer) int {
-	provider, jsonOutput, ok := providerFlags("status", args, stderr)
+	provider, jsonOutput, ok := providerFlagsMissing("status", args, stderr, func() string {
+		return missingProviderMessage(client)
+	})
 	if !ok {
 		return 1
 	}
@@ -1455,6 +1457,33 @@ func validRunLogStream(stream string) bool {
 }
 
 func providerFlags(name string, args []string, stderr io.Writer) (string, bool, bool) {
+	return providerFlagsMissing(name, args, stderr, nil)
+}
+
+// missingProviderMessage explains a missing --provider with the configured
+// account IDs, read through the local API. If the API is unreachable it falls
+// back to a short hint.
+func missingProviderMessage(client apiclient.Client) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var response cliAccounts
+	if err := client.Do(ctx, http.MethodGet, "/v1/accounts", nil, &response); err == nil {
+		ids := make([]string, 0, len(response.Accounts))
+		for _, account := range response.Accounts {
+			if account.ID != "" {
+				ids = append(ids, account.ID)
+			}
+		}
+		if len(ids) > 0 {
+			return "--provider is required (one of: " + strings.Join(ids, ", ") + "; see `redline account list`)"
+		}
+	}
+	return "--provider is required; run `redline account list` to see account IDs"
+}
+
+// providerFlagsMissing is providerFlags with a custom message for a missing
+// --provider; a nil missing keeps the plain message.
+func providerFlagsMissing(name string, args []string, stderr io.Writer, missing func() string) (string, bool, bool) {
 	flags := flag.NewFlagSet(name, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	provider := flags.String("provider", "", "configured provider name")
@@ -1463,7 +1492,11 @@ func providerFlags(name string, args []string, stderr io.Writer) (string, bool, 
 		return "", false, false
 	}
 	if *provider == "" {
-		fmt.Fprintln(stderr, "--provider is required")
+		message := "--provider is required"
+		if missing != nil {
+			message = missing()
+		}
+		fmt.Fprintln(stderr, message)
 		return "", false, false
 	}
 	return *provider, *jsonOutput, true
