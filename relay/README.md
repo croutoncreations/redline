@@ -5,6 +5,9 @@ sessions; the hosted production profile requires signed entitlements. Push is
 independently disabled until all three push secrets are set. See
 [push self-hosting](../docs/push-self-hosting.md) for Firebase and desktop setup.
 
+Requires Node.js 22 or later (Wrangler's minimum) and npm. `npm ci` and `npm test` need no
+Cloudflare account; deploying does, so sign in first with `npx wrangler login`.
+
 ```sh
 npm ci
 npm test

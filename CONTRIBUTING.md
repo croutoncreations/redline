@@ -45,9 +45,10 @@ go run ./cmd/redline --config redline.yaml --api http://127.0.0.1:17436 dashboar
 go run ./cmd/redline --config redline.yaml --api http://127.0.0.1:17436 status --provider codex-main
 ```
 
-The status command reports live usage only when that provider's CLI is installed and signed in.
-Without provider credentials, the service and dashboard still start and explain the unavailable
-account state.
+The status command reports live usage only when OpenUsage or the provider's signed-in CLI login
+can supply it. Without provider credentials, the service and dashboard still start and explain the
+unavailable account state: `status` says why there is no usage snapshot yet, and `account list`
+shows how to connect each account.
 
 To open the dashboard from a source build, sign the browser in with the `api-token` that `serve`
 created beside `redline.yaml`. Opening the bare URL in a browser returns an HTTP `401` sign-in
@@ -71,7 +72,12 @@ go vet ./...
 go test -cover ./...
 ```
 
-CI also checks formatting with `test -z "$(gofmt -l .)"`.
+CI also checks formatting with `test -z "$(gofmt -l .)"`, and tests the Green Lane workflow
+helpers with `node --test .github/green-lane/*.test.cjs`.
+
+On macOS, some Go tests save and delete uniquely named synthetic items in your login Keychain.
+They skip when macOS has no default keychain for the test process, such as under a temporary
+`$HOME`.
 
 ### Dashboard (Playwright)
 
@@ -85,6 +91,19 @@ The Playwright suite runs the embedded dashboard in an isolated browser with det
 server-sent-event fixtures. It covers task/profile workflows, dynamic harness and model selection,
 run logs, live updates, responsive layout, and loading/error states without touching a live queue or
 using provider quota.
+
+### Relay
+
+CI also tests the relay Worker under `relay/`. If you change it, use Node.js 22 or later (Wrangler's
+minimum):
+
+```bash
+cd relay
+npm ci
+npm test
+```
+
+See [the relay README](relay/README.md) before deploying.
 
 ## macOS app
 
@@ -124,4 +143,5 @@ DMG and its cask are produced locally. See [Releasing](docs/releasing.md).
 - Keep pull requests focused; one behavior change per PR is easiest to review.
 - Add or update tests for behavior you change.
 - Update `CHANGELOG.md` under `[Unreleased]` for user-visible changes.
-- Run the Go and (if the dashboard changed) Playwright suites before opening a PR.
+- Run the Go suite before opening a PR, plus the Playwright or relay suite if you changed the
+  dashboard or relay.

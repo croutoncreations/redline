@@ -47,8 +47,8 @@ reset time. When a five-hour limit exists, Redline shows that too.
 Usage monitoring does not enable automatic dispatch.
 
 If a ChatGPT Pro/Business or Claude subscription grants you monthly API credit, you can add it
-as its own account with `redline account add-openai-credits` or `add-claude-credits`; see
-[API credits](scheduling.md#openai-api-credits).
+as its own account with `redline account add-openai-credits` or `add-claude-credits` (these need
+a release newer than 0.1.13); see [API credits](scheduling.md#openai-api-credits).
 
 ## 3. Create an execution profile
 
