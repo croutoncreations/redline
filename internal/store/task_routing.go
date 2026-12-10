@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -40,13 +41,18 @@ func validateTaskRoutes(ctx context.Context, tx *sql.Tx, task domain.Task) error
 	if err := domain.ValidateSuggestionSchedule(task); err != nil {
 		return err
 	}
-	var oldRepo string
-	err = tx.QueryRowContext(ctx, `SELECT p.repository FROM tasks t JOIN execution_profiles p ON p.id=t.execution_profile_id WHERE t.id=? AND t.suggestion_schedule != '' AND EXISTS (SELECT 1 FROM runs WHERE task_id=t.id)`, task.ID).Scan(&oldRepo)
+	var oldRepo, oldSchedule string
+	err = tx.QueryRowContext(ctx, `SELECT p.repository,t.suggestion_schedule FROM tasks t JOIN execution_profiles p ON p.id=t.execution_profile_id WHERE t.id=? AND EXISTS (SELECT 1 FROM runs WHERE task_id=t.id)`, task.ID).Scan(&oldRepo, &oldSchedule)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if err == nil && oldRepo != primary.Repository {
-		return fmt.Errorf("create a new discovery job to change its repository after it has run")
+	if err == nil {
+		if (oldSchedule == "") != (task.SuggestionSchedule == "") {
+			return fmt.Errorf("create a new job to change discovery identity after it has run")
+		}
+		if oldSchedule != "" && filepath.Clean(oldRepo) != filepath.Clean(primary.Repository) {
+			return fmt.Errorf("create a new discovery job to change its repository after it has run")
+		}
 	}
 	if len(task.FallbackExecutionProfileIDs) > 16 {
 		return fmt.Errorf("at most 16 fallback profiles are allowed")

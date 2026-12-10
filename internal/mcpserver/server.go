@@ -74,8 +74,8 @@ type runLogsInput struct {
 }
 
 type taskCreateInput struct {
-	SuggestionSchedule   string `json:"suggestion_schedule,omitempty"`
-	SuggestionResolution string `json:"suggestion_resolution,omitempty"`
+	SuggestionSchedule   string `json:"suggestion_schedule,omitempty" jsonschema:"discovery schedule: once (one_off), interval, or after_resolved (recurring with positive min_interval); omit for ordinary jobs; discovery identity cannot change after a run"`
+	SuggestionResolution string `json:"suggestion_resolution,omitempty" jsonschema:"after_resolved only: queued counts queueing as handled; completed (default) waits for queued jobs to succeed; dismissed and expired suggestions clear either policy"`
 
 	FallbackExecutionProfileIDs []string `json:"fallback_execution_profile_ids,omitempty" jsonschema:"explicit compatible profiles eligible whenever they have spare capacity"`
 	ID                          string   `json:"id,omitempty" jsonschema:"optional stable task ID"`
@@ -94,8 +94,8 @@ type taskCreateInput struct {
 }
 
 type taskUpdateInput struct {
-	SuggestionSchedule   *string `json:"suggestion_schedule,omitempty"`
-	SuggestionResolution *string `json:"suggestion_resolution,omitempty"`
+	SuggestionSchedule   *string `json:"suggestion_schedule,omitempty" jsonschema:"discovery schedule: once (one_off), interval, or after_resolved (recurring with positive min_interval); omit for ordinary jobs; discovery identity cannot change after a run"`
+	SuggestionResolution *string `json:"suggestion_resolution,omitempty" jsonschema:"after_resolved only: queued counts queueing as handled; completed (default) waits for queued jobs to succeed; dismissed and expired suggestions clear either policy"`
 
 	FallbackExecutionProfileIDs *[]string `json:"fallback_execution_profile_ids,omitempty" jsonschema:"replace eligible fallback profile IDs; empty list pins to primary"`
 	ID                          string    `json:"id" jsonschema:"task ID"`
@@ -228,8 +228,8 @@ type agentContextUpdateInput struct {
 }
 
 type taskView struct {
-	SuggestionSchedule   string `json:"suggestion_schedule,omitempty"`
-	SuggestionResolution string `json:"suggestion_resolution,omitempty"`
+	SuggestionSchedule   string `json:"suggestion_schedule,omitempty" jsonschema:"discovery schedule: once (one_off), interval, or after_resolved (recurring with positive min_interval); omit for ordinary jobs; discovery identity cannot change after a run"`
+	SuggestionResolution string `json:"suggestion_resolution,omitempty" jsonschema:"after_resolved only: queued counts queueing as handled; completed (default) waits for queued jobs to succeed; dismissed and expired suggestions clear either policy"`
 
 	FallbackExecutionProfileIDs  []string            `json:"fallback_execution_profile_ids,omitempty"`
 	ContinuationRunID            string              `json:"continuation_run_id,omitempty"`

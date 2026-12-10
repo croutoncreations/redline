@@ -169,3 +169,55 @@ func TestSuggestionScopeAndScheduleValidation(t *testing.T) {
 		t.Fatal("moved discovery to different repository")
 	}
 }
+
+func TestDiscoveryIdentityCannotBeClearedAfterHistory(t *testing.T) {
+	for _, marked := range []bool{true, false} {
+		t.Run(map[bool]string{true: "clear", false: "enable"}[marked], func(t *testing.T) {
+			db, task, p, now := discoveryFixture(t, "interval", "")
+			task.FallbackExecutionProfileIDs = nil
+			if !marked {
+				task.SuggestionSchedule = ""
+			}
+			if err := db.UpdateTask(t.Context(), task, now); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.AdmitTask(t.Context(), "first", task.ID, p.ProviderAccountID, "rev", now); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.CompleteRun(t.Context(), "first", domain.RunCompletion{State: domain.RunCompleted}, now); err != nil {
+				t.Fatal(err)
+			}
+			if marked {
+				task.SuggestionSchedule = ""
+			} else {
+				task.SuggestionSchedule = "interval"
+			}
+			if err := db.UpdateTask(t.Context(), task, now); err == nil {
+				t.Fatal("changed historical discovery identity")
+			}
+			if !marked {
+				return
+			}
+			task.SuggestionSchedule = "once"
+			task.Type = domain.OneOff
+			if err := db.UpdateTask(t.Context(), task, now); err != nil {
+				t.Fatalf("safe schedule change: %v", err)
+			}
+			// Purely lexical aliases preserve repository scope.
+			p.Repository += "/."
+			if err := db.UpdateProfile(t.Context(), p); err != nil {
+				t.Fatalf("clean equivalent profile path: %v", err)
+			}
+			alternate := p
+			alternate.ID = "alias"
+			alternate.Repository += "/"
+			if err := db.CreateProfile(t.Context(), alternate, now); err != nil {
+				t.Fatal(err)
+			}
+			task.ExecutionProfileID = alternate.ID
+			if err := db.UpdateTask(t.Context(), task, now); err != nil {
+				t.Fatalf("clean equivalent task path: %v", err)
+			}
+		})
+	}
+}

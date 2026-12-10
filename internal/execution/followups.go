@@ -3,6 +3,7 @@ package execution
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -57,12 +58,12 @@ func (f FollowupIntake) take(ctx context.Context, outputDirectory string, run do
 			return result, nil, err
 		}
 		for _, proposal := range file.Accepted {
-			if proposal.Repository != source.Repository {
+			if filepath.Clean(proposal.Repository) != filepath.Clean(source.Repository) {
 				return result, nil, fmt.Errorf("suggestion discovery proposals must stay in the selected repository")
 			}
 			if proposal.ProfileID != "" {
 				target, err := f.Store.GetProfile(ctx, proposal.ProfileID)
-				if err != nil || target.Repository != source.Repository {
+				if err != nil || filepath.Clean(target.Repository) != filepath.Clean(source.Repository) {
 					return result, nil, fmt.Errorf("suggestion discovery profile must belong to the selected repository")
 				}
 			}

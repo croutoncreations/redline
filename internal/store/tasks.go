@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"github.com/croutoncreations/redline/internal/domain"
@@ -67,7 +68,7 @@ func (d *DB) UpdateProfile(ctx context.Context, p domain.ExecutionProfile) error
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if err == nil && discoveryRepo != p.Repository {
+	if err == nil && filepath.Clean(discoveryRepo) != filepath.Clean(p.Repository) {
 		return fmt.Errorf("create a new profile to change a discovery repository after it has run")
 	}
 	result, err := tx.ExecContext(ctx, `UPDATE execution_profiles SET
