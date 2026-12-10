@@ -1361,6 +1361,20 @@ test('suggestion discovery scopes profiles to a repository and saves each schedu
   await expect(page.locator('#task-suggestion-schedule')).toHaveValue('once');
 });
 
+test('suggestion discovery shows its waiting reason as escaped visible text', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  const reason = 'Waiting for 2 suggestions; queued job <repair> failed. Retry it or count queued suggestions.';
+  Object.assign(dashboard.tasks[0], {suggestion_schedule:'after_resolved', suggestion_wait_reason:reason, repository:'/repo/redline'});
+  const state = await loadDashboard(page, {dashboard});
+  const row = page.locator('[data-task-row="audit-auth"]');
+  await expect(row.getByTestId('suggestion-wait-reason')).toBeVisible();
+  await expect(row.getByTestId('suggestion-wait-reason')).toHaveText(reason);
+  await expect(row.locator('repair')).toHaveCount(0);
+  state.dashboard.tasks[0].suggestion_wait_reason = '';
+  await page.getByRole('button', {name:'Refresh dashboard', exact:true}).click();
+  await expect(row.getByTestId('suggestion-wait-reason')).toHaveCount(0);
+});
+
 test('suggestion discovery does not silently replace a saved profile that gained lifecycle commands', async ({ page }) => {
   const profiles = profileFixture();
   profiles[0].prepare_command = './prepare.sh';
