@@ -303,6 +303,7 @@ func TestCleanupFailureDoesNotChangeSuccessfulAgentOutcome(t *testing.T) {
 func admittedRun(
 	t *testing.T,
 	taskType domain.TaskType,
+	options ...func(*domain.ExecutionProfile),
 ) (*store.DB, domain.Run, domain.Task, domain.ExecutionProfile) {
 	t.Helper()
 	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
@@ -313,6 +314,9 @@ func admittedRun(
 	now := time.Date(2026, 7, 16, 18, 0, 0, 0, time.UTC)
 	profile := domain.ExecutionProfile{
 		ID: "profile", ProviderAccountID: "codex-main", HarnessType: "codex-cli", WorkspaceProvider: "devx",
+	}
+	for _, option := range options {
+		option(&profile)
 	}
 	task := domain.Task{
 		ID: "task", Name: "Task", Prompt: "work", Priority: 50,

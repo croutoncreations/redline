@@ -34,6 +34,9 @@ AND r.state IN ('preparing', 'running')`, providerAccountID, pool).Scan(&active)
 }
 
 type AdmissionLimits struct {
+	ExecutionProfileID string
+	SnapshotObservedAt time.Time
+
 	ProviderFiresale    bool
 	Provider            int
 	Pools               map[string]int
@@ -135,12 +138,52 @@ AND r.state IN ('preparing', 'running')`, providerAccountID, pool).Scan(&claimed
 				ErrConflict, pool, limit)
 		}
 	}
-	row := tx.QueryRowContext(ctx, taskSelect+`
-JOIN execution_profiles p ON p.id = t.execution_profile_id
-WHERE t.id = ? AND p.provider_account_id = ?`, taskID, providerAccountID)
+	row := tx.QueryRowContext(ctx, taskSelect+` WHERE t.id = ?`, taskID)
 	task, err := scanTask(row)
 	if err != nil {
 		return domain.Run{}, err
+	}
+	selectedID := limits.ExecutionProfileID
+	if selectedID == "" {
+		selectedID = task.ExecutionProfileID
+	}
+	if !eligibleProfile(task, selectedID) {
+		return domain.Run{}, fmt.Errorf("%w: profile is not approved for task", ErrConflict)
+	}
+	if err := validateTaskRoutes(ctx, tx, task); err != nil {
+		return domain.Run{}, err
+	}
+	selected, err := routingProfile(ctx, tx, selectedID)
+	if err != nil {
+		return domain.Run{}, err
+	}
+	if selected.ProviderAccountID != providerAccountID {
+		return domain.Run{}, fmt.Errorf("%w: selected profile belongs to another account", ErrConflict)
+	}
+	if task.Continuation != nil {
+		if err := domain.CompatibleExecutionProfiles(task.Continuation.Profile, selected); err != nil {
+			return domain.Run{}, err
+		}
+	}
+	var holdUntil, stopped string
+	holdErr := tx.QueryRowContext(ctx, `SELECT not_before, stopped_at FROM provider_capacity_holds WHERE provider_account_id=?`, providerAccountID).Scan(&holdUntil, &stopped)
+	if holdErr == nil {
+		until, parseErr := parseStoredTime(holdUntil)
+		if parseErr != nil {
+			return domain.Run{}, parseErr
+		}
+		stop, parseErr := parseStoredTime(stopped)
+		if parseErr != nil {
+			return domain.Run{}, parseErr
+		}
+		if now.Before(until) || !limits.SnapshotObservedAt.After(stop) {
+			return domain.Run{}, fmt.Errorf("%w: account is waiting for refreshed capacity", ErrConflict)
+		}
+	} else if !errors.Is(holdErr, sql.ErrNoRows) {
+		return domain.Run{}, holdErr
+	}
+	if task.Continuation != nil && !limits.SnapshotObservedAt.After(task.Continuation.StoppedAt) {
+		return domain.Run{}, fmt.Errorf("%w: continuation requires telemetry newer than the stopped attempt", ErrConflict)
 	}
 	if !task.Enabled || task.State != domain.Queued {
 		return domain.Run{}, fmt.Errorf("task %q is not queued and enabled", taskID)
@@ -151,6 +194,9 @@ WHERE t.id = ? AND p.provider_account_id = ?`, taskID, providerAccountID)
 	}
 	if task.LastCompletedAt != nil && interval > 0 && now.Before(task.LastCompletedAt.Add(interval)) {
 		return domain.Run{}, fmt.Errorf("task %q minimum interval has not elapsed", taskID)
+	}
+	if task.Continuation == nil && task.RetryNotBefore != nil && now.Before(*task.RetryNotBefore) {
+		return domain.Run{}, fmt.Errorf("task %q is held until its usage limit resets", taskID)
 	}
 	if task.RequireRepoChange &&
 		(sourceRevision == "" || sourceRevision == task.LastSuccessfulSourceRevision) {
@@ -167,15 +213,16 @@ WHERE id = ? AND state = 'queued' AND enabled = 1`, formatTime(now), formatTime(
 	}
 	run := domain.Run{
 		ID: runID, TaskID: taskID, ProviderAccountID: providerAccountID,
+		ExecutionProfileID: selectedID, ResumedFromRunID: task.ContinuationRunID,
 		RuntimeConnectionID: limits.RuntimeConnectionID, AgentContextID: limits.AgentContextID,
 		State: domain.RunPreparing, SourceRevision: sourceRevision, StartedAt: now.UTC(),
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO runs (
 id, task_id, provider_account_id, runtime_connection_id, agent_context_id,
-state, source_revision, started_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+state, source_revision, started_at, execution_profile_id, resumed_from_run_id
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		run.ID, run.TaskID, run.ProviderAccountID, run.RuntimeConnectionID, run.AgentContextID,
-		run.State, run.SourceRevision, formatTime(run.StartedAt))
+		run.State, run.SourceRevision, formatTime(run.StartedAt), run.ExecutionProfileID, run.ResumedFromRunID)
 	if err != nil {
 		return domain.Run{}, fmt.Errorf("create run: %w", err)
 	}
@@ -300,10 +347,32 @@ WHERE id = ?`,
 			}
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE tasks SET state = ?, queue_sequence = ?,
-last_completed_at = ?, last_successful_source_revision = ?, updated_at = ? WHERE id = ?`,
+last_completed_at = ?, last_successful_source_revision = ?, retry_not_before = NULL,
+usage_limit_retries = 0, continuation_json = '{}', updated_at = ? WHERE id = ?`,
 			state, sequence, formatTime(now), sourceRevision, formatTime(now), taskID)
+	} else if completion.RetryAt != nil && completion.Continuation != nil {
+		raw, encodeErr := json.Marshal(completion.Continuation)
+		if encodeErr != nil {
+			return encodeErr
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE tasks SET state=CASE WHEN enabled=1 THEN 'queued' ELSE 'disabled' END, retry_not_before=NULL, continuation_json=?, usage_limit_retries=usage_limit_retries+1, updated_at=? WHERE id=?`, string(raw), formatTime(now), taskID)
+		if err == nil {
+			_, err = tx.ExecContext(ctx, `INSERT INTO task_account_holds(task_id,provider_account_id,not_before,stopped_at) SELECT task_id,provider_account_id,?,? FROM runs WHERE id=? ON CONFLICT(task_id,provider_account_id) DO UPDATE SET not_before=excluded.not_before,stopped_at=excluded.stopped_at`, formatTime(*completion.RetryAt), formatTime(now), runID)
+		}
+		if err == nil {
+			_, err = tx.ExecContext(ctx, `INSERT INTO provider_capacity_holds(provider_account_id,not_before,stopped_at) SELECT provider_account_id,?,? FROM runs WHERE id=? ON CONFLICT(provider_account_id) DO UPDATE SET not_before=MAX(not_before,excluded.not_before),stopped_at=MAX(stopped_at,excluded.stopped_at)`, formatTime(*completion.RetryAt), formatTime(now), runID)
+		}
+	} else if completion.RetryAt != nil {
+		// Back in the queue, at the front of its priority, held until the
+		// usage limit resets. A disabled task stays disabled.
+		_, err = tx.ExecContext(ctx, `UPDATE tasks SET
+state = CASE WHEN enabled = 1 THEN 'queued' ELSE 'disabled' END,
+retry_not_before = ?, usage_limit_retries = usage_limit_retries + 1, updated_at = ?
+WHERE id = ?`, formatTime(*completion.RetryAt), formatTime(now), taskID)
 	} else {
-		_, err = tx.ExecContext(ctx, `UPDATE tasks SET state = 'failed', updated_at = ? WHERE id = ?`,
+		// The usage-limit retry count is kept, so a job that fails some
+		// other way between limit stops still reaches the cap.
+		_, err = tx.ExecContext(ctx, `UPDATE tasks SET state = 'failed', retry_not_before = NULL, updated_at = ? WHERE id = ?`,
 			formatTime(now), taskID)
 	}
 	if err != nil {
@@ -503,7 +572,7 @@ workspace_directory, workspace_metadata, source_revision, started_at, completed_
 exit_code, output_file, error_file, error, finalize_state, finalize_error,
 runtime_connection_id, agent_context_id, external_run_id, external_session_id,
 activity_summary, activity_outcome, activity_artifacts_json, activity_warnings_json,
-actual_provider, actual_model, activity_read_at FROM runs`
+actual_provider, actual_model, activity_read_at, execution_profile_id, resumed_from_run_id FROM runs`
 
 func scanRun(row scanner) (domain.Run, error) {
 	var run domain.Run
@@ -517,7 +586,7 @@ func scanRun(row scanner) (domain.Run, error) {
 		&exitCode, &run.OutputFile, &run.ErrorFile, &run.Error, &run.FinalizeState, &run.FinalizeError,
 		&run.RuntimeConnectionID, &run.AgentContextID, &run.External.RunID, &run.External.SessionID,
 		&run.Summary, &run.Outcome, &artifactsJSON, &warningsJSON,
-		&run.ActualProvider, &run.ActualModel, &activityReadAt,
+		&run.ActualProvider, &run.ActualModel, &activityReadAt, &run.ExecutionProfileID, &run.ResumedFromRunID,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Run{}, ErrNotFound
