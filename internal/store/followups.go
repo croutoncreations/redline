@@ -111,7 +111,9 @@ func (d *DB) ProposeFollowups(
 	}
 	defer tx.Rollback()
 	var taskID string
-	if err := tx.QueryRowContext(ctx, `SELECT task_id FROM runs WHERE id = ?`, runID).Scan(&taskID); errors.Is(err, sql.ErrNoRows) {
+	var suggestionDiscovery bool
+	if err := tx.QueryRowContext(ctx, `SELECT r.task_id, t.suggestion_schedule != ''
+FROM runs r JOIN tasks t ON t.id = r.task_id WHERE r.id = ?`, runID).Scan(&taskID, &suggestionDiscovery); errors.Is(err, sql.ErrNoRows) {
 		return 0, fmt.Errorf("%w: run %q", ErrNotFound, runID)
 	} else if err != nil {
 		return 0, fmt.Errorf("read follow-up run: %w", err)
@@ -131,13 +133,26 @@ func (d *DB) ProposeFollowups(
 		if ttl > 0 {
 			ttlSeconds = int64(ttl / time.Second)
 		}
-		// The same finding from a later run of the same job refreshes the
-		// open item: newer evidence, unread again, expiry clock restarted.
+		// Ordinary follow-ups refresh the open item with newer evidence,
+		// unread again and expiry restarted. Scheduled suggestions also
+		// match closed items so a later scan cannot undo an owner decision.
 		var existing string
-		err = tx.QueryRowContext(ctx, `SELECT id FROM followups
-WHERE task_id = ? AND proposal_key = ? AND state IN ('proposed','snoozed')
-ORDER BY created_at DESC LIMIT 1`, taskID, p.Key).Scan(&existing)
+		var existingState domain.FollowupState
+		err = tx.QueryRowContext(ctx, `SELECT id, state FROM followups
+WHERE task_id = ? AND proposal_key = ? AND (? OR state IN ('proposed','snoozed'))
+ORDER BY created_at DESC, id LIMIT 1`, taskID, p.Key, suggestionDiscovery).Scan(&existing, &existingState)
 		if err == nil {
+			// Scheduled discovery remembers the owner's decision for each key.
+			// Open items retain their draft, read state, expiry and original
+			// evidence; terminal items stay closed until explicitly restored.
+			if suggestionDiscovery {
+				if existingState == domain.FollowupProposed || existingState == domain.FollowupSnoozed {
+					if _, err := tx.ExecContext(ctx, `UPDATE followups SET seen_count = seen_count + 1 WHERE id = ?`, existing); err != nil {
+						return 0, fmt.Errorf("count repeated suggestion: %w", err)
+					}
+				}
+				continue
+			}
 			if _, err := tx.ExecContext(ctx, `UPDATE followups SET run_id = ?, title = ?,
 finding_summary = ?, finding_evidence = ?, finding_impact = ?, severity = ?, kind = ?, size = ?,
 repository = ?, profile_id = ?, proposed_prompt = ?, report_url = ?, read_at = NULL,
