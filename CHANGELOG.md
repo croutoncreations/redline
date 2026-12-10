@@ -67,9 +67,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   scoped to one workspace, because Redline can't send `anthropic-workspace-id` for an unscoped
   key. `set-api-key` names a Console session key, a subscription (OAuth) token or an Admin key
   when given one, and `set-session-key` refuses all three kinds of API key.
+- On the web and mobile dashboards, **Run now**, firesale and near-reset decisions are green
+  instead of the red used for failures and errors, and healthy allowance bars on the desktop
+  dashboard are green instead of red (amber and red now appear only as an allowance runs low).
 
 ### Fixed
 
+- `redline pair --host name:port` keeps the port in the QR code's endpoint instead of falling
+  back to 443, and refuses a port of 0 or one that isn't a number.
+- The mobile dashboard's tabs can be moved between with the arrow keys, Home and End, and only
+  the selected tab is a tab stop.
+- On the desktop job form, the **Run when** choice now has an accessible name, and its firesale
+  warning is read with it.
+- A huge `Retry-After` from a provider's usage endpoint (beyond what a duration can hold) now
+  makes Redline wait as long as asked, rather than wrapping to a negative value and polling again
+  at the minimum interval. A malformed value is ignored.
+- A run artifact reporting a negative token count is ignored instead of stopping usage recovery
+  for the rest of that run's artifacts.
+- The relay no longer tells the desktop a phone's push token is unregistered after a generic
+  upstream 404, so a still-valid device registration is kept. Only an FCM `UNREGISTERED` or
+  invalid-token error removes it.
+- When `cursor-agent models` fails, the error shown in the model catalog is no longer cut in the
+  middle of a multi-byte character.
 - Cursor plan names that begin with a non-ASCII character are no longer corrupted when Redline
   title-cases them for display.
 - The mobile web account carousel keeps a stable height at large text sizes. Its overview cue no
