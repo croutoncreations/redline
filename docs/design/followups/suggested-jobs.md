@@ -42,11 +42,12 @@ review/draft controls, and atomically connect the queued task to the existing is
 issue revalidation and delivery semantics are not lost. Keep the current automatic issue queue an
 explicit alternative. Do not fabricate completed runs just to satisfy the current run-backed intake.
 
-Before enabling repeated multi-source discovery, extend durable deduplication beyond the current
-`task_id + proposal_key` match for open/snoozed items. Distinguish refresh of an open suggestion,
-already-queued work, a dismissed suggestion, and an explicit request to reconsider changed evidence.
-A refreshed proposal must not overwrite the owner's edited prompt. Current store behavior already
-preserves that draft; cross-source identity and dismissal suppression remain future work.
+Discovery jobs use durable `task_id + proposal_key` suppression across review states. Re-seeing an
+existing suggestion preserves its review state and expiry; queued, dismissed and expired keys do
+not create another item. Explicit restore lets the owner reconsider an existing suggestion. Ordinary
+follow-up producers retain their existing refresh behavior. Before enabling repeated multi-source
+discovery, extend identity across source jobs and define how changed evidence warrants reconsidering
+a terminal suggestion without overwriting the owner's edited prompt.
 
 ## Digest and execution integration
 

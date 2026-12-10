@@ -41,16 +41,22 @@ one-off by default. To schedule discovery, choose one of these cadences:
   count as handled; proposed and snoozed suggestions still block the next batch. When waiting for
   successful completion, failed, disabled or missing queued jobs remain unresolved.
 
+If queued work fails, retry that job to keep waiting for success. If you intentionally want discovery
+to proceed without its success, edit the discovery schedule to count queueing as handled. This is
+an explicit policy change; a failed job does not silently count as done.
+
 Intervals are minimum spacing between completed discovery runs, not an exact wall-clock time.
 Both recurring modes still require eligible capacity and automatic dispatch to be enabled. A
 positive minimum interval also prevents an empty discovery result from immediately starting another
 scan. A quota continuation belongs to the same discovery run sequence and can continue even if its
 earlier attempt already produced suggestions.
 
-If you make it recurring, retain the same job and use stable finding IDs. Deduplication currently
-refreshes matching **open or snoozed** items from that job; it does not suppress a new proposal after
-an older one was queued or dismissed, or deduplicate across different discovery jobs. Check existing
-jobs and inbox history when access is available, and review repeated proposals before queueing.
+If you make it recurring, retain the same discovery job and use stable finding IDs. Repeated keys
+from that discovery job do not create new items after queueing, dismissal or expiry. Re-seeing an
+open or snoozed suggestion preserves its review state, draft and expiry instead of making it unread
+again. Restore the existing suggestion explicitly when you want to reconsider it. This does not
+deduplicate across different discovery jobs; ordinary follow-up producers retain their existing
+refresh behavior. Check existing jobs and inbox history when access is available.
 **Any account with surplus** snapshots the compatible subscription profiles when queueing. The job
 can run on any of those accounts as capacity becomes available; profiles added later are not silently
 included. The run records the account actually used.
