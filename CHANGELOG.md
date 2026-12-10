@@ -72,6 +72,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Cursor plan names that begin with a non-ASCII character are no longer corrupted when Redline
   title-cases them for display.
+- When `cursor-agent models` fails, the error Redline shows for the Cursor model list could end in
+  half of a multi-byte character (invalid UTF-8) if the message was long enough to be cut. It is
+  now cut at a character boundary.
 - The mobile web account carousel keeps a stable height at large text sizes. Its overview cue no
   longer wraps onto an extra line while individual account pages remain on one line.
 - API credits cards on every surface (desktop and mobile web dashboards, menu bar, Android): the
