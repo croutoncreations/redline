@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- **Suggest worthwhile jobs** is an opt-in starter template that turns repository backlog evidence
+  into up to three editable inbox proposals. It discovers work without implementing or queueing it.
+
 - **Follow-ups.** Audit and walkthrough jobs can propose follow-up jobs by writing them to
   `REDLINE_FOLLOWUPS_FILE`, one per finding. Each pairs a finding for you with an agent prompt
   you can edit. They wait in an inbox with an unread badge on the dashboard, the mobile web app,

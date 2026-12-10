@@ -11,6 +11,34 @@ Each follow-up has two parts:
 - **The agent prompt**, written for the job that will do the work. You can read and edit it before
   queueing. Redline adds a short provenance footer (source job, run, report link) and your optional note.
 
+## Suggested jobs
+
+Choose **Suggest worthwhile jobs** in the new-job template picker and select a local repository
+profile without repository-writing or publishing lifecycle hooks. The template creates a one-off
+job, eligible when the account is well behind pace; it does not enable automatic dispatch. Its
+editable prompt reads the selected repository's backlog documents and, when access exists, issues
+and open pull requests. It proposes at most three repairs, documentation tasks or research jobs.
+It does not scan personal notes or session history.
+
+The result uses this same inbox: inspect the evidence, edit the agent prompt, then queue, snooze or
+dismiss each item. Turn on **Require review** in Follow-ups settings if every queue action should
+require the review screen. The discovery run only writes its proposals artifact; it does not execute
+the suggested work. The profile prerequisite matters because lifecycle hooks still execute normally;
+a prompt alone cannot stop a configured hook from writing or publishing.
+
+No new source service or proposal format is needed. The proposing job and run supply provenance,
+and each finding carries paths or URLs in its evidence and executable brief. Missing sources are
+reported as evidence gaps, not treated as proof that no competing work exists. The template is
+one-off by default because repeated discovery needs an explicit choice about cadence and source
+scope.
+
+If you make it recurring, retain the same job and use stable finding IDs. Deduplication currently
+refreshes matching **open or snoozed** items from that job; it does not suppress a new proposal after
+an older one was queued or dismissed, or deduplicate across different discovery jobs. Check existing
+jobs and inbox history when access is available, and review repeated proposals before queueing.
+**Any account with surplus** currently chooses one profile when queueing; it does not keep the job
+eligible across accounts or transfer unfinished work between them.
+
 ## For job authors: proposing follow-ups
 
 Every run gets `REDLINE_FOLLOWUPS_FILE` in its environment: a path in the run's artifact folder. To
