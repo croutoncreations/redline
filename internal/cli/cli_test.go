@@ -922,6 +922,24 @@ func TestLaunchMetricsConsumesServiceAPI(t *testing.T) {
 	}
 }
 
+func TestRolloverMetricsConsumesServiceAPI(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/metrics/rollovers" ||
+			r.URL.Query().Get("days") != "56" || r.URL.Query().Get("provider") != "claude-main" ||
+			r.URL.Query().Get("exclude_early") != "true" {
+			t.Errorf("request = %s %s", r.Method, r.URL.String())
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"since":"2026-08-12T00:00:00Z","until":"2026-10-07T00:00:00Z","accounts":[{"provider_account_id":"claude-main","provider":"claude","summary":{"rollovers":1,"scheduled_rollovers":1,"average_final_remaining_percent":12.5},"rollovers":[]}],"methodology":[]}`)
+	}))
+	defer server.Close()
+	var stdout, stderr bytes.Buffer
+	exit := cli.Run([]string{"--api", server.URL, "metrics", "rollovers", "--provider", "claude-main", "--exclude-early"}, &stdout, &stderr, time.Now)
+	if exit != 0 || !strings.Contains(stdout.String(), `"average_final_remaining_percent": 12.5`) {
+		t.Fatalf("exit=%d stdout=%s stderr=%s", exit, stdout.String(), stderr.String())
+	}
+}
+
 func TestTokenSyncConsumesServiceAPI(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/providers/codex-main/token-sync" {

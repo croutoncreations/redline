@@ -159,6 +159,7 @@ func TestAccountMigrationFromPreviousSchema(t *testing.T) {
 	}
 	if _, err := raw.Exec(`DROP INDEX idx_usage_snapshots_identity;
 DROP INDEX IF EXISTS idx_usage_snapshots_account_observed;
+DROP INDEX IF EXISTS idx_usage_snapshots_weekly_readings;
 DROP INDEX IF EXISTS idx_token_observations_account_observed;
 ALTER TABLE usage_snapshots DROP COLUMN provider_account_id;
 ALTER TABLE usage_snapshots DROP COLUMN banked_resets_expiries;

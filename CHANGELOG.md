@@ -6,17 +6,170 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Documentation
+
+- Profiles and tasks now lists the `REDLINE_*` environment variables that prepare and finalize
+  hooks and the harness receive.
+
 ### Added
 
+- An **Efficiency** page on the web dashboard and an **Efficiency** tab in the Android app show how
+  much of each account's allowance was used, how much expired unused at reset, and how much Redline
+  jobs put to work, for the last window, the last 4 or 12 weeks (months for monthly quotas), or all time. Accounts are ranked from most
+  to least efficient; monthly quotas (Cursor) have their own section. Allowance left when a reset
+  came early counts as lost, with a toggle to leave those windows out. The data comes from
+  `GET /v1/metrics/efficiency`.
+- `redline metrics rollovers [--days 56] [--provider ID]` (`GET /v1/metrics/rollovers`) reports how
+  much weekly allowance each account still had when its window rolled over: the last reading before
+  each rollover, how long before the reset it was taken, and per-account average, min, max and total
+  leftover. It is computed from the usage history Redline already stores, so it covers past weeks
+  too. Allowance left when a reset came early (redeemed or provider-issued) counts as lost too,
+  since it was paid for and unused; `--exclude-early` (`exclude_early=true`) leaves those out.
+- The Android Usage tab has a ring layout, on by default and switchable back to the classic
+  cards in **Settings › Display**. Each account is a tile with concentric rings (outer weekly,
+  inner 5-hour; weekly percent left is the big number), a pace notch on every ring and bar, a
+  red hatch when 5+ points behind pace and a teal one at 15+ points to spare, a banked-reset
+  count that turns amber when one expires within a day, and the provider's official mark.
+  "Needs attention" lists only accounts with a broken session. API credits show dollars paced
+  over the grant's life; Cursor's card splits into **Grok models** and **Grok Bot** tiles and
+  Cursor is named Grok on this layout. Tapping a tile opens every meter as bars on one scale,
+  the scheduling line, banked resets by kind and the account's actions. See
+  [the ring layout](docs/mobile.md#the-ring-layout-android).
+- Codex account cards note an announced reset that is still pending: "Announced reset by 4:00 PM
+  (in 3 hrs)" on the web dashboard, the `/m` mobile dashboard, the Android app and the macOS menu
+  bar, with the announcer, a link to the post, "not confirmed for this account", and "firesale
+  running" when one is. It appears only
+  for a promised or scheduled reset with a deadline (with `reset_signals.enabled`), disappears
+  when the deadline passes, and never replaces the account's own reset times. The dashboard API
+  adds `providers[].pending_reset`.
+- `pbpaste | redline account add-claude-credits <id> --session-key-stdin` adds a Claude API
+  credits account in one command, even beside an existing one: Redline finds the login's one
+  Console organization with API access from the session key, saves it as `organization_id`,
+  and prints its UUID and name. A rejected session key, a login with no API organization, or
+  one with several (listed by UUID and name, to rerun with `--organization-id`) is refused with
+  what to do, and neither the account nor the key is saved. `--organization-id` still skips
+  the lookup.
+
+### Changed
+
+- Accounts are listed in the order to look at them, not by account ID:
+  - first, accounts whose usage cannot be read (signed out, failing, out of date);
+  - then, soonest first, accounts about to lose allowance: their window resets with at least 10%
+    left, or a banked reset they can spend expires (however little of the window is left);
+  - last, accounts with neither.
+
+  Paused accounts are ranked the same way, since their allowance can still be used by hand. The
+  order comes from `/v1/dashboard`, so the web and `/m` dashboards, the Android app and the macOS
+  menu bar agree. A card holding several accounts of one provider sits where its first account
+  ranks.
+- A multi-account card in the Android app is as tall as the page showing, so the Overview no
+  longer leaves blank space under its rows.
+- Adding a second API credits account without an organization now says how to give it one:
+  for Claude, the one-command form above; for OpenAI, `--org org-…` (Settings › Organization ›
+  General on platform.openai.com).
+- A Claude API credits account's run key can now be a personal (`sk-ant-usr…`) or service
+  account (`sk-ant-svc…`) key, as well as a legacy `sk-ant-api…` workspace key. It must be
+  scoped to one workspace, because Redline can't send `anthropic-workspace-id` for an unscoped
+  key. `set-api-key` names a Console session key, a subscription (OAuth) token or an Admin key
+  when given one, and `set-session-key` refuses all three kinds of API key.
+
+### Fixed
+
+- Token-usage sync from Gatepost no longer fails outright when one indexed Pi session file has
+  since been deleted; the missing file is skipped and the other sessions are still counted.
+- The Android app no longer garbles a decision reason or reset note that starts with a non-ASCII letter when it capitalises the first letter.
+
+- Cursor plan names that begin with a non-ASCII character are no longer corrupted when Redline
+  title-cases them for display.
+- **Run now** and healthy allowance bars read green instead of the red used for failures, errors and
+  the offline pill. On the desktop dashboard the meter and chip bars fill green while healthy
+  (amber, then red, as they run low), matching the `/m` dashboard, the phone and the credits bars.
+- Pairing a phone with `--host name:port` keeps the port in the QR endpoint instead of silently
+  using 443. A port of 0, above 65535 or not a number is refused. A port set on a trusted host
+  entry still wins.
+- A usage provider that answers 429 with an enormous `Retry-After` is now waited out. The value
+  used to overflow and Redline polled again after its one-minute minimum.
+- A harness artifact reporting a negative token count no longer stops Redline recovering usage from
+  a run's later artifacts; the malformed record is ignored.
+- The relay no longer reports a push device as unregistered after an unrelated 404 from Firebase, so
+  the desktop stops deleting still-valid device registrations. Only an explicit unregistered or
+  invalid-token answer removes one.
+- Keyboard navigation on the `/m` mobile dashboard tabs: Arrow, Home and End move between tabs, and
+  only the selected tab is a tab stop.
+- On the desktop job form, **Run when** is named for assistive technology, and the firesale
+  warning is read with it when shown.
+- When `cursor-agent models` fails, the error shown in the runtime catalog is no longer cut in the
+  middle of a multi-byte character.
+- The mobile web account carousel keeps a stable height at large text sizes. Its overview cue no
+  longer wraps onto an extra line while individual account pages remain on one line.
+- API credits cards on every surface (desktop and mobile web dashboards, menu bar, Android): the
+  summary row for credit that is shown but never scheduled is now "Other credit" instead of
+  "Paid credit", since for Claude it is mostly another promotional program. Credit expiry dates
+  are shown in UTC, because grants end at 00:00 UTC and local time showed the previous day
+  in the Americas. On Android a normal hold ("Holding credit", "Held · at the floor", …) now has
+  a grey dot instead of a red one; amber is kept for an unknown decision or an out-of-date or
+  signed-out balance.
+- "Send test notification" could report fewer phones woken than were, when an earlier wake to
+  a phone was still being sent. The test now waits for the follow-up wake that carries it and
+  counts every phone it wakes (#276).
+- A failed Hermes Gateway WebSocket connection could put the session token or WebSocket ticket,
+  percent-encoded, into the error shown for runs and runtime discovery. This affected
+  credentials containing characters that URL queries encode, such as `+`, `/` or `=`. The error
+  now names only the Gateway host and the cause. Upgrading does not rewrite run history or
+  notifications already sent: if one shows `token=` followed by anything but `[REDACTED]`, rotate
+  that Hermes session token.
+
+## [0.1.14] - 2026-11-26
+
+### Upgrade notes
+
+- Downgrading: older versions reject `provider: openai-api-credits` accounts and the
+  `api_credits` settings. Before running an older binary, run
+  `redline account clear-keys <id>` to delete the account's keys from the Keychain, then
+  `redline account remove <id>` (after removing or reassigning the profiles that use it).
+  `clear-keys` needs the account to exist, so run it first. The database migration only adds
+  a column, so 0.1.13 opens it unchanged.
+
+### Added
+
+- OpenAI API credits accounts. Redline reads the monthly API credits an eligible ChatGPT Pro or
+  Business subscription grants to a linked API organization, shows the promotional balance and
+  its expiry in dollars on the desktop dashboard, the menu bar, the Android app and the mobile
+  web page, and spends it on queued `pi` and `command` jobs before it lapses (firesale near
+  expiry by default, or even pacing). A job starts only while the balance, less a reservation
+  for each run already in flight, is above a dollar floor you set; the floor gates job starts
+  and is not a hard spending cap, since a running job is not stopped. Purchased credit is never
+  scheduling capacity. Runs get the account's own API key. Keys are entered with
+  `redline account add-openai-credits`, `set-session-key` and `set-api-key` on the machine
+  running Redline and stored in the Keychain (or owner-only files elsewhere). An expired or
+  missing session key sends an opt-in `account.session_key_needed` notification once.
+- Claude API credits accounts (`anthropic-api-credits`). Redline reads the API credit a Claude
+  subscription grants to a linked Claude Console organization, and shows and spends it the same
+  way as OpenAI API credits, labelled "Claude API credits" on every dashboard. Only in-effect
+  subscription credit is capacity. Purchased credit and other promotions are shown but never
+  scheduled, and an unrecognised response holds work. Queued `claude-code`, `pi` (`anthropic/…`
+  models) and `command` jobs can spend it. Claude Code runs with the account's API key in a fresh,
+  empty, run-scoped `CLAUDE_CONFIG_DIR`, so a stored subscription login is never used. pi runs load a
+  Redline extension that sends Anthropic models through `$ANTHROPIC_API_KEY`. Keys are entered with
+  `redline account add-claude-credits`, `set-session-key` (the platform.claude.com `sessionKey`
+  cookie) and `set-api-key` (`sk-ant-api…`), and are never put in a command line. For a hard
+  spending cap, use a key from a dedicated Console workspace with a spend limit.
 - The Android app shows banked resets by kind ("Full 1 · Fable 3"), tappable to list each
   kind's deadlines and why any can't be spent now (paused, not active yet), matching the
   desktop and the mobile web page. A phone talking to an older desktop shows the plain count
   as before.
+- The Android app draws the pace mark on Cursor's usage card too: Grok Bot's weekly allowance
+  and the monthly model pools get the same white tick, and the same "ahead / on / behind pace"
+  TalkBack sentence, as the Claude and Codex meters. No mark is drawn when Cursor reported no
+  reset, or while the card is out of date.
 
 ### Fixed
 
 - On Unix, relay startup now refuses an existing desktop identity file that is not an owner-only
   regular file, instead of using a Noise private key readable by another local account.
+- MCP runtime-connection and agent-context list tools now honor the documented 20-item default
+  and 100-item maximum, report truncation, and accept the same optional `limit` as other list
+  tools instead of returning an unbounded inventory.
 - Claude Code profile accounts (team seats) no longer go out of date and hold their work
   8 hours after the seat was last used. The usage monitor now asks Claude Code to renew each
   profile's login shortly before it expires: `claude auth status` first, or a one-word haiku
@@ -26,6 +179,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Check for Updates no longer opens Sparkle's update prompt behind the Redline dashboard
   window, where it looked as though nothing happened. The app comes forward and the update
   window is raised above the dashboard.
+- A notification arriving while a wake to a phone was still being sent could start a second,
+  overlapping wake to the same phone. Redline now sends one wake per phone at a time and merges
+  whatever arrives meanwhile into a single follow-up.
+- Links picked up from a run's summary as delivery artifacts keep a closing bracket that belongs
+  to the URL, such as `https://en.wikipedia.org/wiki/Function_(mathematics)`. It was trimmed as
+  punctuation, which broke the link.
+- On the desktop job form, assistive technology now names the **Priority** help along with its
+  explanation, and calls the number field just "Priority".
+- `GET /v1/notifications` refuses a negative `after_id` with HTTP 400 instead of accepting it
+  and replaying deliveries from the beginning.
 
 ## [0.1.13] - 2026-11-11
 
