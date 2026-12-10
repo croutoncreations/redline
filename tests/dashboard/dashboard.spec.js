@@ -47,6 +47,18 @@ test('unrelated workspaces cannot be added and existing invalid selections remai
   await selected.uncheck();
 });
 
+test('queue explains that a preserved job can resume on any selected profile', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  dashboard.scheduler.enabled = true;
+  dashboard.tasks[0].fallback_execution_profile_ids = ['pi-custom'];
+  dashboard.tasks[0].continuation_run_id = 'run-first-attempt';
+  await loadDashboard(page, { dashboard });
+  const row = page.locator('[data-task-row="audit-auth"]');
+  await expect(row).toContainText('Any of 2 profiles');
+  await expect(row).toContainText('Waiting to resume');
+  await expect(row).not.toContainText('failed');
+});
+
 test('renders operational state and applies live dashboard events', async ({ page }) => {
   const state = await loadDashboard(page);
   await expect(page.getByRole('button', { name: 'Recent errors' })).toBeVisible();
