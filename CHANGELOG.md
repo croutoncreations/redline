@@ -75,6 +75,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- The profile editor's repository picker and repository path fields now have
+  accessible names, so screen readers no longer announce them as unlabeled.
 - Token-usage sync from Gatepost no longer fails outright when one indexed Pi session file has
   since been deleted; the missing file is skipped and the other sessions are still counted.
 - The Android app no longer garbles a decision reason or reset note that starts with a non-ASCII letter when it capitalises the first letter.

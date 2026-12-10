@@ -1421,6 +1421,14 @@ test('renders form dropdowns at the same height as text fields', async ({ page }
   expect(new Set(Object.values(profile)).size, JSON.stringify(profile)).toBe(1);
 });
 
+test('profile repository controls have accessible names', async ({ page }) => {
+  await loadDashboard(page);
+  await page.getByRole('button', { name: 'Profiles' }).click();
+  await expect(page.getByRole('dialog', { name: 'Harness & workspace setup' })).toBeVisible();
+  await expect(page.locator('#profile-repository-recent')).toHaveAccessibleName('Recently used repositories');
+  await expect(page.locator('#profile-repository')).toHaveAccessibleName('Repository path');
+});
+
 test('a Team seat with no weekly limit renders "not reported" instead of failing', async ({ page }) => {
   const dashboard = dashboardFixture();
   const [claude] = dashboard.providers;
