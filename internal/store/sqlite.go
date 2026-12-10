@@ -853,6 +853,20 @@ CREATE UNIQUE INDEX IF NOT EXISTS manual_firesales_active ON manual_firesales(pr
 			return err
 		}
 	}
+	// Migration 50 adds usage-limit retry and continuation state.
+	for _, column := range []struct{ table, name, definition string }{
+		{"execution_profiles", "on_usage_limit_command", "TEXT NOT NULL DEFAULT ''"},
+		{"execution_profiles", "retry_after_usage_limit", "INTEGER NOT NULL DEFAULT 0"},
+		{"tasks", "retry_not_before", "TEXT"},
+		{"tasks", "usage_limit_retries", "INTEGER NOT NULL DEFAULT 0"},
+	} {
+		if err := addColumnIfMissing(ctx, tx, column.table, column.name, column.definition); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations(version) SELECT 50 WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=50)`); err != nil {
+		return fmt.Errorf("record usage limit command migration: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit migration: %w", err)
 	}
