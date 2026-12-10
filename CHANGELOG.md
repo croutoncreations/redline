@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Documentation
+
+- Profiles and tasks now lists the `REDLINE_*` environment variables that prepare and finalize
+  hooks and the harness receive.
+
 ### Added
 
 - An **Efficiency** page on the web dashboard and an **Efficiency** tab in the Android app show how
@@ -71,6 +76,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Fixed
 
 - The Android queue no longer says "cooldown for 0s" for a task with under a second of cooldown left.
+- Token-usage sync from Gatepost no longer fails outright when one indexed Pi session file has
+  since been deleted; the missing file is skipped and the other sessions are still counted.
+- The Android app no longer garbles a decision reason or reset note that starts with a non-ASCII letter when it capitalises the first letter.
+
 - Cursor plan names that begin with a non-ASCII character are no longer corrupted when Redline
   title-cases them for display.
 - The mobile web account carousel keeps a stable height at large text sizes. Its overview cue no
