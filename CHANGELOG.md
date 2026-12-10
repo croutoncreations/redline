@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A promotional credit about to lapse is described as expiring in "1 minute", not "1 minutes".
+
 ### Documentation
 
 - Profiles and tasks now lists the `REDLINE_*` environment variables that prepare and finalize

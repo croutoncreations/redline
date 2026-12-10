@@ -122,7 +122,10 @@ func roundDuration(d time.Duration) string {
 	case d >= 2*time.Hour:
 		return fmt.Sprintf("%d hours", int(d.Hours()))
 	default:
-		return fmt.Sprintf("%d minutes", max(int(d.Minutes()), 1))
+		if minutes := int(d.Minutes()); minutes > 1 {
+			return fmt.Sprintf("%d minutes", minutes)
+		}
+		return "1 minute"
 	}
 }
 
