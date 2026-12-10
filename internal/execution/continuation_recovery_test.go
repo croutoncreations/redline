@@ -195,3 +195,23 @@ func TestUnavailableContinuationFailsClosedAndManualRetryStartsFresh(t *testing.
 		})
 	}
 }
+
+func TestUnavailableCheckpointPreservesHarnessLogs(t *testing.T) {
+	f := newRecoveryFixture(t)
+	f.executor.Harness = continuationRunFunc(func(r harness.Request) (harness.Result, error) {
+		if out, err := exec.Command("git", "-C", r.Workspace.Directory, "checkout", "-qb", "changed-during-run").CombinedOutput(); err != nil {
+			t.Fatalf("checkout: %s %v", out, err)
+		}
+		return harness.Result{ExitCode: 73, OutputFile: "stdout.log", ErrorFile: "stderr.log", Failure: "quota", UsageLimit: &harness.UsageLimit{}}, nil
+	})
+	if err := f.executor.Execute(t.Context(), f.first, f.task, f.a); err != nil {
+		t.Fatal(err)
+	}
+	run, err := f.db.GetRun(t.Context(), f.first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Outcome != "continuation_unavailable" || (run.ExitCode == nil || *run.ExitCode != 73) || run.OutputFile != "stdout.log" || run.ErrorFile != "stderr.log" {
+		t.Fatalf("lost stopped harness metadata: %+v", run)
+	}
+}

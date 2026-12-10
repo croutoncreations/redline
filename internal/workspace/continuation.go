@@ -13,7 +13,8 @@ import (
 )
 
 // ValidateContinuation verifies the managed identity, not just directory
-// existence. It never creates, resets, cleans, or finalizes a workspace.
+// existence. It may prepare the ignored progress directory, but never creates,
+// resets, cleans, or finalizes the workspace itself.
 // DevX preparation does not record a branch, so its first checkpoint captures
 // the registered branch; every subsequent validation compares that snapshot.
 func (m Manager) ValidateContinuation(ctx context.Context, originRunID string, p domain.ExecutionProfile, w domain.Workspace) (domain.Workspace, error) {
