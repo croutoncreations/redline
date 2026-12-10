@@ -70,6 +70,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Pairing with an explicit host written as a fully qualified name with a root dot and a port
+  (`name.ts.net.:8443`) is no longer rejected as not listed in `api.trusted_hosts`.
 - Cursor plan names that begin with a non-ASCII character are no longer corrupted when Redline
   title-cases them for display.
 - The mobile web account carousel keeps a stable height at large text sizes. Its overview cue no
