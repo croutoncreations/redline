@@ -1630,9 +1630,9 @@ async function openTask(id='') {
 }
 function applyTaskTemplate() {
   const template = taskTemplates.find(item => item.id === $('#task-template').value);
-  $('#task-suggestion-schedule-field').hidden = template?.id !== 'suggest-jobs';
-  $('#task-suggestion-schedule').value = 'once';
-  $('#task-suggestion-resolution').value = 'completed';
+  $('#task-suggestion-schedule-field').hidden = !template?.suggestion_schedule;
+  $('#task-suggestion-schedule').value = template?.suggestion_schedule || 'once';
+  $('#task-suggestion-resolution').value = template?.suggestion_resolution || 'completed';
   if (isSuggestionTask()) renderSuggestionRepository();
   else filterSuggestionProfiles();
   renderTaskFallbackProfiles([]);

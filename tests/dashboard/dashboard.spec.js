@@ -1,7 +1,7 @@
 const { test, expect } = require('@playwright/test');
 const fs = require('node:fs');
 const path = require('node:path');
-const { loadDashboard, dashboardFixture, profileFixture, profileOptionsFixture } = require('./harness');
+const { loadDashboard, dashboardFixture, profileFixture, profileOptionsFixture, taskTemplatesFixture } = require('./harness');
 
 test('job account choices survive edits and can be explicitly cleared', async ({ page }) => {
   const state = await loadDashboard(page);
@@ -1359,6 +1359,21 @@ test('suggestion discovery scopes profiles to a repository and saves each schedu
   await page.locator('[data-task-row="audit-auth"]').click();
   await expect(page.locator('#task-repository')).toHaveValue('/repo/other');
   await expect(page.locator('#task-suggestion-schedule')).toHaveValue('once');
+});
+
+test('suggestion discovery uses template metadata instead of its name', async ({ page }) => {
+  const marked = {...taskTemplatesFixture()[1], id:'weekly-research', name:'Find useful research', suggestion_schedule:'after_resolved', suggestion_resolution:'queued'};
+  const unmarked = {...taskTemplatesFixture()[1], suggestion_schedule:''};
+  await loadDashboard(page, {taskTemplates:[marked, unmarked]});
+  await page.getByRole('button', {name:'+ New job'}).click();
+  await page.locator('#task-template').selectOption('weekly-research');
+  await expect(page.locator('#task-repository-field')).toBeVisible();
+  await expect(page.locator('#task-suggestion-schedule')).toHaveValue('after_resolved');
+  await expect(page.locator('#task-suggestion-resolution')).toHaveValue('queued');
+  await expect(page.locator('#task-interval')).toHaveValue('24h');
+  await page.locator('#task-template').selectOption('suggest-jobs');
+  await expect(page.locator('#task-repository-field')).toBeHidden();
+  await expect(page.locator('#task-suggestion-schedule-field')).toBeHidden();
 });
 
 test('suggestion discovery shows its waiting reason as escaped visible text', async ({ page }) => {
