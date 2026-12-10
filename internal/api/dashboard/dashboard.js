@@ -1466,11 +1466,27 @@ function syncNewTaskActivation() {
 function taskFallbackProfileIDs() {
   return Array.from(document.querySelectorAll('#task-fallback-profiles input:checked'), input => input.value);
 }
+function cleanProfileRepository(value) {
+  let path = String(value || '');
+  const windows = latestDashboard?.host_os === 'windows';
+  if (windows) path = path.replace(/\\/g, '/');
+  const volume = windows ? (path.match(/^[a-zA-Z]:/) || [''])[0] : '';
+  path = path.slice(volume.length);
+  const prefix = windows && path.startsWith('//') ? '//' : path.startsWith('/') ? '/' : '';
+  const parts = [];
+  for (const part of path.split('/')) {
+    if (!part || part === '.') continue;
+    if (part === '..' && parts.length && parts[parts.length - 1] !== '..') parts.pop();
+    else if (part !== '..' || !prefix) parts.push(part);
+  }
+  return volume + prefix + parts.join('/') || '.';
+}
 function taskProfileCompatibility(primary, candidate) {
   if (!primary || candidate.unavailable) return 'Unavailable';
   if (primary.agent_context_id || candidate.agent_context_id || primary.harness_type === 'hermes' || candidate.harness_type === 'hermes') return 'Requires a local execution profile';
-  const fields = ['workspace_provider', 'repository', 'base_branch', 'cleanup_policy', 'prepare_command', 'finalize_command', 'on_usage_limit_command'];
-  if (fields.some(key => (primary[key] || '') !== (candidate[key] || '')) ||
+  const fields = ['workspace_provider', 'base_branch', 'cleanup_policy', 'prepare_command', 'finalize_command', 'on_usage_limit_command'];
+  if (cleanProfileRepository(primary.repository) !== cleanProfileRepository(candidate.repository) ||
+      fields.some(key => (primary[key] || '') !== (candidate[key] || '')) ||
       !!primary.require_clean !== !!candidate.require_clean ||
       !!primary.retry_after_usage_limit !== !!candidate.retry_after_usage_limit ||
       JSON.stringify(primary.workspace_args || []) !== JSON.stringify(candidate.workspace_args || [])) return 'Different repository or workspace settings';
@@ -1479,6 +1495,7 @@ function taskProfileCompatibility(primary, candidate) {
 function renderTaskFallbackProfiles(selected = taskFallbackProfileIDs()) {
   const primary = $('#task-profile').value;
   const primaryProfile = profiles.find(profile => profile.id === primary);
+  $('#task-fallback-field').hidden = (primaryProfile?.harness_type === 'hermes' || !!primaryProfile?.agent_context_id) && !selected.length;
   const choices = profiles.filter(profile => profile.id !== primary);
   // Retain unavailable selections on edits: never silently remove an account
   // just because it was missing from a refreshed list of profiles.

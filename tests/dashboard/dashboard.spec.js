@@ -59,6 +59,18 @@ test('queue explains that a preserved job can resume on any selected profile', a
   await expect(row).not.toContainText('failed');
 });
 
+test('equivalent repository paths allow routing but remote profiles do not offer it', async ({ page }) => {
+  const profiles = profileFixture();
+  profiles[1].repository = '/repo/./redline/';
+  profiles.push({ ...profiles[0], id: 'remote', harness_type: 'hermes', agent_context_id: 'remote-context' });
+  await loadDashboard(page, { profiles });
+  await page.getByRole('button', { name: '+ New job' }).click();
+  await expect(page.locator('#task-fallback-profiles input[value="pi-custom"]')).toBeEnabled();
+  await expect(page.locator('#task-fallback-profiles input[value="remote"]')).toBeDisabled();
+  await page.locator('#task-profile').selectOption('remote');
+  await expect(page.locator('#task-fallback-field')).not.toBeVisible();
+});
+
 test('renders operational state and applies live dashboard events', async ({ page }) => {
   const state = await loadDashboard(page);
   await expect(page.getByRole('button', { name: 'Recent errors' })).toBeVisible();
