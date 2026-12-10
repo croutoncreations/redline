@@ -548,11 +548,12 @@ func newServer(
 }
 
 func configuredNotifier(cfg config.Config, database *store.DB, now func() time.Time) notification.Service {
-	var transport push.Transport = push.Disabled{}
+	var transport push.Transport = push.Disabled{Reason: "push.relay_url is empty"}
 	if cfg.Push.RelayURL != "" {
 		token, err := cfg.Push.ReadAuthToken()
 		if err != nil {
-			log.Print("push configuration unavailable")
+			log.Printf("push disabled until restart: %v", err)
+			transport = push.Disabled{Reason: `the push settings failed to load at startup (see "push disabled" in this log)`}
 		} else {
 			transport = &push.RelayTransport{BaseURL: cfg.Push.RelayURL, AuthToken: token}
 		}

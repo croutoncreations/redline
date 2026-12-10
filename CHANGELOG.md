@@ -121,6 +121,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   now names only the Gateway host and the cause. Upgrading does not rewrite run history or
   notifications already sent: if one shows `token=` followed by anything but `[REDACTED]`, rotate
   that Hermes session token.
+- Push wake-up failures now say what went wrong. The service log named neither the cause nor the
+  device (`push wake failed`, `push configuration unavailable`); it now gives the delivery ID,
+  device session ID, relay host, and the HTTP status or connection problem with what to check,
+  and records when an unregistered token is dropped. Invalid `push` settings say which key
+  failed and why, such as the mode found on `push.auth_token_file`. Tokens, the shared secret
+  and other relay response text are still never logged.
 
 ## [0.1.14] - 2026-11-26
 
