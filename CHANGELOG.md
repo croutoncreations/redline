@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- `redline serve` startup failures now say which step failed and name the address, database, or
+  config involved (for example `redline serve: cannot listen on 127.0.0.1:7436: ...; pick another
+  address with --listen`), and database open/migrate errors include the database path.
+
 ### Added
 
 - An **Efficiency** page on the web dashboard and an **Efficiency** tab in the Android app show how
