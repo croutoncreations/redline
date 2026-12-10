@@ -1060,6 +1060,12 @@ function artifactLinks(artifacts = []) {
     `<a href="${escapeHTML(artifact.url)}" target="_blank" rel="noreferrer">${escapeHTML(artifact.label || title(artifact.type || 'link'))} ↗</a>`
   ).join('');
 }
+function runStatusLabel(run, stateOnly = false) {
+  return run.outcome === 'waiting_for_capacity' ? 'Paused for quota' : title(stateOnly ? run.state : run.outcome || run.state);
+}
+function runStatusClass(run) {
+  return run.outcome === 'waiting_for_capacity' ? 'wait' : run.state;
+}
 function renderRuns(runs, unreadRuns = 0) {
   latestRuns = runs;
   $('#run-count').textContent = unreadRuns
@@ -1072,8 +1078,8 @@ function renderRuns(runs, unreadRuns = 0) {
     ? visible.map(run => {
       const unread = (run.state === 'completed' || run.state === 'failed') && !run.activity_read_at;
       const route = [run.actual_provider || run.provider_account_id, run.actual_model].filter(Boolean).join(' · ');
-      const summary = run.summary || run.error || `${title(run.state)} run`;
-      return `<div class="activity-shell ${unread ? 'unread' : ''}"><button type="button" class="activity activity-action" data-run="${escapeHTML(run.id)}"><i class="activity-dot ${escapeHTML(run.state)}"></i><span class="activity-body"><strong>${escapeHTML(taskNames.get(run.task_id) || run.task_id)}${unread ? '<em class="new-label">New</em>' : ''}</strong><span class="activity-desc result-summary">${escapeHTML(summary)}</span><span class="activity-meta">${escapeHTML(route)} · ${escapeHTML(title(run.outcome || run.state))}</span></span><span class="activity-side"><time>${escapeHTML(relative(run.completed_at || run.started_at))}</time><span class="activity-open">View details →</span></span></button>${run.artifacts?.some(artifact => artifact.url) ? `<div class="activity-artifacts">${artifactLinks(run.artifacts)}</div>` : ''}</div>`;
+      const summary = run.summary || run.error || `${runStatusLabel(run)} run`;
+      return `<div class="activity-shell ${unread ? 'unread' : ''}"><button type="button" class="activity activity-action" data-run="${escapeHTML(run.id)}"><i class="activity-dot ${escapeHTML(runStatusClass(run))}"></i><span class="activity-body"><strong>${escapeHTML(taskNames.get(run.task_id) || run.task_id)}${unread ? '<em class="new-label">New</em>' : ''}</strong><span class="activity-desc result-summary">${escapeHTML(summary)}</span><span class="activity-meta">${escapeHTML(route)} · ${escapeHTML(runStatusLabel(run))}</span></span><span class="activity-side"><time>${escapeHTML(relative(run.completed_at || run.started_at))}</time><span class="activity-open">View details →</span></span></button>${run.artifacts?.some(artifact => artifact.url) ? `<div class="activity-artifacts">${artifactLinks(run.artifacts)}</div>` : ''}</div>`;
     }).join('') + showMoreButton(runs.length, 'runs', showAllRuns, 'runs')
     : '<p class="empty">No runs yet. Completed and failed runs will appear here.</p>';
   document.querySelectorAll('[data-run]').forEach(button => button.addEventListener('click', () => openLogs(button.dataset.run)));
@@ -1096,7 +1102,7 @@ function failureMessage(run,task) {
 }
 function renderFailure(tasks,runs,providers) {
   const failure = runs.find(run => {
-    if (run.state !== 'failed') return false;
+    if (run.state !== 'failed' || run.outcome === 'waiting_for_capacity') return false;
     const task = tasks.find(item => item.id === run.task_id);
     return !task || task.state === 'failed';
   });
@@ -1189,11 +1195,11 @@ function render(data) {
   if (!document.body.classList.contains('efficiency-page')) considerFirstRun(data).catch(() => {});
 }
 async function openLogs(runID) {
-  const run = latestRuns.find(item => item.id === runID);
+  const run = latestRuns.find(item => item.id === runID) || digestSnapshot?.runs?.find(item => item.id === runID);
   currentRun = runID; currentLogView = 'formatted';
-  $('#log-title').textContent = run ? (taskNames.get(run.task_id) || run.task_id) : runID;
+  $('#log-title').textContent = run ? (run.task_name || taskNames.get(run.task_id) || run.task_id) : runID;
   $('#log-context').textContent = run
-    ? `${runID} · ${title(run.state)} · ${run.provider_account_id} · started ${relative(run.started_at)}`
+    ? `${runID} · ${runStatusLabel(run, true)} · ${run.provider_account_id} · started ${relative(run.started_at)}`
     : runID;
   const result = $('#run-result');
   if (run && (run.summary || run.artifacts?.length || run.warnings?.length)) {
@@ -1831,12 +1837,74 @@ async function deleteTask() {
   try { await apiRequest(`/v1/tasks/${encodeURIComponent(id)}`,{method:'DELETE'}); $('#task-dialog').close(); await refresh(); }
   catch (error) { showTaskError(error.message); }
 }
+let digestSnapshot = null, digestBusy = false;
+function renderDigest(data) {
+  digestSnapshot = data;
+  const runs = data.runs || [];
+  $('#digest-meta').textContent = data.total
+    ? `${data.completed} completed runs · ${data.failed} failed${data.waiting ? ` · ${data.waiting} paused for quota` : ''} · ${data.in_progress} in progress${data.more ? ` · showing oldest ${runs.length} of ${data.total} results` : ''}`
+    : `You're caught up.${data.in_progress ? ` ${data.in_progress} run${data.in_progress === 1 ? ' is' : 's are'} still in progress.` : ' New results will appear here.'}`;
+  const button = $('#digest-check');
+  button.hidden = runs.length === 0;
+  button.textContent = data.more ? `Mark these ${runs.length} checked & show next` : 'Mark these checked';
+  $('#digest-runs').innerHTML = runs.map(run => `<article class="digest-result">
+    <div class="digest-result-head"><h3>${escapeHTML(run.task_name || run.task_id)}</h3><span class="status ${escapeHTML(runStatusClass(run))}">${escapeHTML(run.outcome === 'waiting_for_capacity' ? 'Paused for quota' : title(run.state))}</span></div>
+    <p>${escapeHTML(run.summary || run.error || 'Open the run for its output and verification evidence.')}</p>
+    <p class="digest-meta">${escapeHTML(run.actual_provider || run.provider_account_id)}${run.actual_model ? ` · ${escapeHTML(run.actual_model)}` : ''} · ${escapeHTML(relative(run.completed_at))}${run.task_state ? ` · job ${escapeHTML(run.task_state)}` : ''}</p>
+    <div class="digest-result-actions"><button class="link-button" type="button" data-digest-run="${escapeHTML(run.id)}">${run.outcome === 'waiting_for_capacity' ? 'Review paused attempt' : run.state === 'failed' ? 'Inspect failure' : 'Review result'} →</button>${artifactLinks(run.artifacts)}${run.open_followups ? `<button class="link-button" type="button" data-digest-followups="${escapeHTML(run.id)}">Review ${run.open_followups} follow-up${run.open_followups === 1 ? '' : 's'} →</button>` : ''}</div>
+  </article>`).join('');
+  $('#digest-runs').querySelectorAll('[data-digest-run]').forEach(button => button.addEventListener('click', () => openLogs(button.dataset.digestRun)));
+  $('#digest-runs').querySelectorAll('[data-digest-followups]').forEach(button => button.addEventListener('click', async () => {
+    await loadFollowups(); showRunInInbox(button.dataset.digestFollowups);
+  }));
+}
+async function loadDigest() {
+  if (digestBusy) return;
+  digestBusy = true;
+  $('#digest-refresh').disabled = true;
+  $('#digest-check').disabled = true;
+  try {
+    const data = await apiRequest('/v1/digest');
+    renderDigest(data);
+    $('#digest-error').hidden = true;
+  } catch(error) {
+    $('#digest-error').textContent = `Could not load results: ${error.message}. Try Refresh results.`;
+    $('#digest-error').hidden = false;
+  } finally {
+    digestBusy = false;
+    $('#digest-refresh').disabled = false;
+    $('#digest-check').disabled = false;
+  }
+}
+$('#digest-refresh').addEventListener('click', loadDigest);
+$('#digest-check').addEventListener('click', async () => {
+  if (digestBusy || !digestSnapshot?.runs?.length) return;
+  const through = digestSnapshot.through_sequence;
+  digestBusy = true;
+  $('#digest-check').disabled = true;
+  $('#digest-refresh').disabled = true;
+  let checked = false;
+  try {
+    await apiRequest('/v1/digest/check', {method:'POST',body:JSON.stringify({through_sequence:through})});
+    checked = true;
+  } catch(error) {
+    $('#digest-error').textContent = `Could not mark results checked: ${error.message}. Your results are still here.`;
+    $('#digest-error').hidden = false;
+  } finally {
+    digestBusy = false;
+    $('#digest-check').disabled = false;
+    $('#digest-refresh').disabled = false;
+  }
+  if (checked) await loadDigest();
+});
+
 async function refresh() {
   const button = $('#refresh'); button.disabled = true;
   try {
     const response = await fetch('/v1/dashboard',{headers:{Accept:'application/json'}}), data = await response.json();
     if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
     render(data);
+    if (!digestSnapshot) await loadDigest();
   } catch (error) {
     $('#error-banner').hidden = false; $('#error-banner').textContent = `Dashboard refresh failed: ${error.message}`;
   } finally { button.disabled = false; }
@@ -1844,11 +1912,11 @@ async function refresh() {
 function connectLive() {
   const stream = new EventSource('/v1/dashboard/events'), pill = $('#live-pill');
   stream.onopen = () => { pill.className = 'live-pill'; pill.innerHTML = '<i></i><span>live</span>'; };
-  stream.addEventListener('dashboard', event => { try { render(JSON.parse(event.data)); } catch (_) {} scheduleFollowups(); });
+  stream.addEventListener('dashboard', event => { try { render(JSON.parse(event.data)); } catch (_) {} scheduleFollowups(); if (digestSnapshot && !digestSnapshot.runs?.length) loadDigest(); });
   stream.onerror = () => { pill.className = 'live-pill offline'; pill.innerHTML = '<i></i><span>reconnecting</span>'; };
 }
 
-$('#refresh').addEventListener('click',refresh);
+$('#refresh').addEventListener('click',async () => { await refresh(); await loadDigest(); });
 $('#new-task').addEventListener('click',async () => {
   try {
     await loadProfiles(true);

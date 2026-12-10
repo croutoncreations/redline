@@ -354,6 +354,7 @@ button { color: inherit; font: inherit; }
   width: 8px; height: 8px; border-radius: 50%; background: var(--green); margin-top: 5px; flex: none;
 }
 .m-run-dot.failed, .m-run-dot.error { background: var(--accent); }
+.m-run-dot.wait { background: var(--amber); }
 .m-run-dot.running { background: var(--amber); animation: pulse 1.2s ease-in-out infinite; }
 .m-run-dot.unread-glow { box-shadow: 0 0 7px currentColor; }
 @keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:.4; } }
@@ -697,3 +698,12 @@ body.m-fu-reviewing { overflow: hidden; }
   color: var(--green); font: 600 11px ui-monospace, monospace; letter-spacing: .08em; text-transform: uppercase;
 }
 @media (prefers-reduced-motion: reduce) { .m-fu-card { transition: none; } }
+
+.m-digest{padding:16px;margin-bottom:16px;border:1px solid var(--line);border-radius:12px}
+.m-digest h2{font-size:18px;margin:0 0 10px}
+#m-digest-meta{font-size:12px;line-height:1.5;color:var(--muted)}
+#m-digest-results{max-height:55vh;overflow:auto}
+.m-digest-result{border-top:1px solid var(--line);padding:12px 0}
+.m-digest-result h3{font-size:14px;margin:0}
+.m-digest-result p{font-size:12px;line-height:1.5}
+.m-digest-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}

@@ -16,6 +16,32 @@ redline run logs <run-id> --json
 A run can also propose follow-up jobs by writing JSON to `REDLINE_FOLLOWUPS_FILE`. They wait in your
 inbox until you queue them; see [Follow-ups](followups.md).
 
+## Since you last checked
+
+The web dashboard and mobile web **Runs** tab show a digest of results after your last explicit
+check. Each result includes its summary, artifact links, current job state and any open follow-ups.
+Quota-paused attempts are labelled separately from failures. Counts describe **run attempts**, so a
+job continued on another account can have more than one result. In-progress runs are counted
+separately and never acknowledged before completion.
+
+**Mark these checked** acknowledges only the displayed page (up to 20 attempts, oldest first).
+When more results remain, the next page appears. Results completed while you read remain for the
+next page too. Viewing the digest or opening a result does not acknowledge it. **Refresh results**
+loads a new snapshot; live dashboard updates leave the page you are reading in place.
+
+The checkpoint is stored by the service and shared across devices, so checking on your phone also
+catches up the desktop. It is independent of run read badges and inbox review/queue/dismiss actions.
+The first digest includes existing completed runs; nothing is silently discarded on upgrade.
+
+- `GET /v1/digest` returns `checked_through`, `through_sequence`, optional `checked_at`, total
+  completed/failed/paused counts (`completed`, `failed`, `waiting`), `in_progress`, `more`, and `runs`.
+  Each run includes `task_name`, `task_state`, and `open_followups` alongside the ordinary run fields.
+- `POST /v1/digest/check` with `{"through_sequence": <value from the displayed page>}` advances
+  the checkpoint monotonically. Future and negative sequences are rejected; an older tab cannot
+  move it backwards. Both endpoints require normal API authentication.
+
+This is an on-demand digest, with no scheduled notification or message delivery.
+
 ## Lifecycle events
 
 The lifecycle timeline records workspace preparation, harness execution, finalization, cleanup,

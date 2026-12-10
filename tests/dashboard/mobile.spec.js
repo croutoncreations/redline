@@ -1052,3 +1052,28 @@ test.describe('Cursor usage card in another timezone', () => {
     await expect(page.getByTestId('cursor-meter-grokBot').locator('.m-reset')).toContainText('Thu 23 Jul, 05:22 BST');
   });
 });
+
+test('mobile digest preserves results until explicitly checked', async ({ page }) => {
+  const run=dashboardFixture().runs[0];
+  const state=await loadMobileDashboard(page,{digest:{checked_through:0,through_sequence:7,total:1,completed:1,failed:0,in_progress:1,more:false,runs:[{...run,state:'completed',task_name:'Improve the quickstart',summary:'Verified all installation steps.'}]}});
+  await page.getByRole('tab',{name:/Runs/}).click();
+  await expect(page.locator('#m-digest-results')).toContainText('Improve the quickstart');
+  expect(state.checkedDigestSequences).toBeUndefined();
+  await page.locator('#m-digest-check').click();
+  expect(state.checkedDigestSequences).toEqual([7]);
+  await expect(page.locator('#m-digest-meta')).toContainText("You're caught up");
+  await expect(page.locator('#m-digest-check')).toBeHidden();
+});
+
+test('mobile quota-paused attempts stay neutral in activity and details', async ({ page }) => {
+  const dashboard=dashboardFixture();
+  const run=dashboard.runs[0];
+  Object.assign(run,{state:'failed',outcome:'waiting_for_capacity',summary:'Progress saved; waiting for spare quota.'});
+  dashboard.runs=[run];
+  await loadMobileDashboard(page,{dashboard});
+  await page.getByRole('tab',{name:/Runs/}).click();
+  await expect(page.locator('#m-runs-list .m-run-dot')).toHaveClass(/wait/);
+  await expect(page.locator('#m-runs-list')).toContainText('Paused for quota');
+  await page.locator('#m-runs-list [data-run]').click();
+  await expect(page.locator('#m-run-detail-body')).toContainText('Paused for quota');
+});

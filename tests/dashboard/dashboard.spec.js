@@ -1585,3 +1585,57 @@ test('allowance bars are green when healthy, amber when low and red when nearly 
   }
   expect(fill['.meter-progress.danger::-webkit-progress-value']).toBe('rgb(255, 123, 114)');
 });
+
+test('digest checks only its displayed snapshot and keeps newer work for the next page', async ({ page }) => {
+  const run = dashboardFixture().runs.find(r => r.state === 'completed');
+  const state = await loadDashboard(page, {digest: {
+    checked_through:0, through_sequence:20, total:23, completed:22, failed:1, in_progress:2, more:true,
+    runs:[{...run, task_name:'Document the retry behavior', summary:'Added verified retry examples.', open_followups:2,
+      artifacts:[{label:'Review PR',url:'https://example.com/pull/42'},{label:'Unsafe',url:'javascript:alert(1)'}]}],
+  }});
+  await expect(page.locator('#digest-meta')).toContainText('22 completed runs · 1 failed · 2 in progress');
+  await expect(page.locator('#digest-runs')).toContainText('Document the retry behavior');
+  await expect(page.locator('#digest-runs').getByRole('link', {name:'Review PR'})).toHaveAttribute('href','https://example.com/pull/42');
+  await expect(page.locator('#digest-runs').getByRole('link', {name:'Unsafe'})).toHaveCount(0);
+  expect(state.checkedDigestSequences).toBeUndefined();
+  // New results are now available, but live dashboard events must not replace the page being read.
+  state.digest = {...state.digest, through_sequence:24, total:4, completed:3, failed:1, more:false,
+    runs:[{...run,id:'newer-run',task_name:'New result',summary:'Finished while you were reading.'}]};
+  state.onDigestCheck = () => {};
+  await page.evaluate(next => window.__redlineEventSources[0].emit('dashboard',next),state.dashboard);
+  await expect(page.locator('#digest-runs')).toContainText('Document the retry behavior');
+  await page.locator('#digest-check').click();
+  expect(state.checkedDigestSequences).toEqual([20]);
+  await expect(page.locator('#digest-runs')).toContainText('New result');
+});
+
+test('digest preserves its results on acknowledgement failure and offers retry after load failure', async ({ page }) => {
+  const run = dashboardFixture().runs.find(r => r.state === 'failed') || dashboardFixture().runs[0];
+  const state = await loadDashboard(page,{digest:{through_sequence:2,total:1,completed:0,failed:1,in_progress:0,runs:[{...run,state:'failed',task_name:'Failed check',summary:'Tests need attention.'}]},digestCheckError:true});
+  await page.locator('#digest-check').click();
+  await expect(page.locator('#digest-error')).toContainText('Your results are still here');
+  await expect(page.locator('#digest-runs')).toContainText('Failed check');
+  state.digestCheckError=false;
+  await page.locator('#digest-check').click();
+  await expect(page.locator('#digest-meta')).toContainText("You're caught up");
+  await expect(page.locator('#digest-check')).toBeHidden();
+  state.digestError=true;
+  await page.locator('#digest-refresh').click();
+  await expect(page.locator('#digest-error')).toContainText('Try Refresh results');
+  state.digestError=false;
+  await page.locator('#digest-refresh').click();
+  await expect(page.locator('#digest-error')).toBeHidden();
+});
+
+test('quota-paused attempts stay neutral in activity and run details', async ({ page }) => {
+  const dashboard=dashboardFixture();
+  const run=dashboard.runs[0];
+  Object.assign(run,{state:'failed',outcome:'waiting_for_capacity',summary:'Progress saved; waiting for spare quota.'});
+  dashboard.runs=[run];
+  await loadDashboard(page,{dashboard});
+  await expect(page.locator('#runs-list .activity-dot')).toHaveClass(/wait/);
+  await expect(page.locator('#runs-list')).toContainText('Paused for quota');
+  await expect(page.locator('#failure-alert')).toBeHidden();
+  await page.locator(`#runs-list [data-run="${run.id}"]`).click();
+  await expect(page.locator('#log-context')).toContainText('Paused for quota');
+});

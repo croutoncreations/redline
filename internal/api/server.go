@@ -526,6 +526,8 @@ func newServer(
 	mux.HandleFunc("GET /v1/metrics/rollovers", server.rolloverMetrics)
 	mux.HandleFunc("GET /v1/metrics/efficiency", server.efficiencyMetrics)
 	mux.HandleFunc("GET /v1/runs", server.listRuns)
+	mux.HandleFunc("GET /v1/digest", server.getDigest)
+	mux.HandleFunc("POST /v1/digest/check", server.checkDigest)
 	mux.HandleFunc("GET /v1/runs/completions", server.listRunCompletions)
 	mux.HandleFunc("GET /v1/runs/{run}/events", server.listRunEvents)
 	mux.HandleFunc("GET /v1/runs/{run}/logs", server.getRunLogs)

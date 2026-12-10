@@ -864,6 +864,18 @@ CREATE UNIQUE INDEX IF NOT EXISTS manual_firesales_active ON manual_firesales(pr
 	if err := recordMigration(ctx, tx, 47, "follow-ups"); err != nil {
 		return err
 	}
+	// Migration 48: a shared, explicit checkpoint for the since-checked digest.
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS digest_checkpoint (
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ through_sequence INTEGER NOT NULL DEFAULT 0 CHECK(through_sequence >= 0),
+ checked_at TEXT
+);
+INSERT OR IGNORE INTO digest_checkpoint(id) VALUES(1);`); err != nil {
+		return fmt.Errorf("create digest checkpoint: %w", err)
+	}
+	if err := recordMigration(ctx, tx, 48, "digest checkpoint"); err != nil {
+		return err
+	}
 	// Migration 50 adds usage-limit retry and continuation state.
 	for _, column := range []struct{ table, name, definition string }{
 		{"execution_profiles", "on_usage_limit_command", "TEXT NOT NULL DEFAULT ''"},
