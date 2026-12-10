@@ -195,6 +195,7 @@ func fullGateServer(t *testing.T, entries func(read int) map[string]any) (*GitHu
 }
 
 func TestRunQueueGateEnqueuers(t *testing.T) {
+	shortBackoff(t) // PR-evidence endpoints answer 502, which is retried.
 	ctx := context.Background()
 	cfg := greenlane.DefaultConfig()
 	t.Setenv("GITHUB_EVENT_NAME", "merge_group")

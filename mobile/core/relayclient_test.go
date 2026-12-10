@@ -221,6 +221,7 @@ func TestRelayClientTimesOutASilentDesktop(t *testing.T) {
 // The handshake authenticates the desktop. A relay that answers with its own
 // key must not produce a working session.
 func TestRelayClientRejectsAnImpostorDesktop(t *testing.T) {
+	t.Parallel() // Waits out real relay timeouts; overlap with the other waits.
 	realKey, _ := NewDesktopKeypair()
 	impostorKey, _ := NewDesktopKeypair()
 
@@ -246,6 +247,7 @@ func TestRelayClientRejectsAnImpostorDesktop(t *testing.T) {
 // The relay is validated before it is dialled, so a hostile QR that got past
 // pairing cannot be reached even by a direct call.
 func TestDialRelayValidatesItsInputs(t *testing.T) {
+	t.Parallel() // Waits out real dial retries; overlap with the other waits.
 	desktopKey, _ := NewDesktopKeypair()
 	pub := DesktopPublicKey(desktopKey)
 
@@ -539,6 +541,7 @@ func TestDialRelayReportsHostOfflineAs423(t *testing.T) {
 // not reachable through it. It must read that way, not as a generic failure
 // that sends the user to check their own network.
 func TestDialRelayReportsASilentHostAsOffline(t *testing.T) {
+	t.Parallel() // Waits out real relay timeouts; overlap with the other waits.
 	var attempts int32
 	relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&attempts, 1)
@@ -620,6 +623,7 @@ func TestDialRelayDoesNotReportAnImpostorAsOffline(t *testing.T) {
 // A relay that accepts the TCP connection and never completes the WebSocket
 // upgrade must not block the caller forever.
 func TestDialRelayBoundsAStalledUpgrade(t *testing.T) {
+	t.Parallel() // Waits out the real dial timeout; overlap with the other waits.
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)

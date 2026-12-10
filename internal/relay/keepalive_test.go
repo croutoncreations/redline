@@ -20,6 +20,7 @@ import (
 // The stand-in relay accepts and then never reads, so it never answers a ping
 // -- the same observable behaviour as a half-open TCP path.
 func TestDialerReconnectsWhenTheRelayStopsAnsweringPings(t *testing.T) {
+	t.Parallel() // Mostly waiting; overlap with the other dialer waits.
 	var mu sync.Mutex
 	var dials int
 	release := make(chan struct{})
@@ -341,6 +342,7 @@ func TestDialerRetriesPromptlyAfterAStableConnectionDrops(t *testing.T) {
 	if testing.Short() {
 		t.Skip("waits out real backoff and stability windows (~25s)")
 	}
+	t.Parallel() // Mostly waiting; overlap with the other dialer waits.
 	var mu sync.Mutex
 	var dials []time.Time
 	relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
