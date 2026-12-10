@@ -175,6 +175,7 @@ type dashboardDecision struct {
 // dashboardTask intentionally excludes prompts and harness commands. The dashboard is
 // operational telemetry, not a second task-definition API.
 type dashboardTask struct {
+	SuggestionWaitReason string `json:"suggestion_wait_reason,omitempty"`
 	Repository           string `json:"repository,omitempty"`
 	SuggestionSchedule   string `json:"suggestion_schedule,omitempty"`
 	SuggestionResolution string `json:"suggestion_resolution,omitempty"`
@@ -602,8 +603,13 @@ func (s *Server) dashboardData(ctx context.Context) (dashboardResponse, error) {
 		if profileErr != nil {
 			return dashboardResponse{}, profileErr
 		}
+		waitReason, err := s.store.SuggestionWaitReason(ctx, task)
+		if err != nil {
+			return dashboardResponse{}, err
+		}
 		result.Tasks = append(result.Tasks, dashboardTask{
-			ID: task.ID, Name: task.Name, Priority: task.Priority, Type: task.Type, State: task.State, Enabled: task.Enabled,
+			SuggestionWaitReason: waitReason,
+			ID:                   task.ID, Name: task.Name, Priority: task.Priority, Type: task.Type, State: task.State, Enabled: task.Enabled,
 			ExecutionProfileID: task.ExecutionProfileID, ProviderAccountID: profile.ProviderAccountID,
 			Repository: profile.Repository, SuggestionSchedule: task.SuggestionSchedule, SuggestionResolution: task.SuggestionResolution,
 			FallbackExecutionProfileIDs: task.FallbackExecutionProfileIDs, ContinuationRunID: task.ContinuationRunID,

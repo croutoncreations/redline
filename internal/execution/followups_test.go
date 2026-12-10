@@ -280,3 +280,28 @@ func TestFollowupProvenanceUsesTheActualExecutionRoute(t *testing.T) {
 		t.Fatalf("follow-up inherited logical primary rather than actual route: %+v", items[0])
 	}
 }
+
+func TestDiscoveryRejectsCrossRepositoryProposalsAndExplainsFailure(t *testing.T) {
+	db, run, task, profile := admittedRepoRun(t)
+	task.SuggestionSchedule = "once"
+	other := profile
+	other.ID = "other"
+	other.Repository = "/repos/other"
+	if err := db.CreateProfile(t.Context(), other, run.StartedAt); err != nil {
+		t.Fatal(err)
+	}
+	executor := execution.Executor{Store: db, Workspaces: &fakeWorkspaces{workspace: domain.Workspace{Directory: t.TempDir()}},
+		Harness:         writingHarness{body: `{"version":1,"followups":[{"id":"outside","title":"Outside","finding":{"summary":"Outside scope"},"severity":"low","repository":"/repos/other","prompt":"Change another repository"}]}`},
+		OutputDirectory: t.TempDir(), Now: steppedClock(run.StartedAt), Followups: execution.FollowupIntake{Store: db}}
+	if err := executor.Execute(t.Context(), run, task, profile); err != nil {
+		t.Fatal(err)
+	}
+	items, err := db.ListFollowups(t.Context(), store.FollowupFilter{RunID: run.ID})
+	if err != nil || len(items) != 0 {
+		t.Fatalf("crossrepo import: %v %v", items, err)
+	}
+	finished, err := db.GetRun(t.Context(), run.ID)
+	if err != nil || !strings.Contains(finished.Summary, "Suggestions were not imported") || len(finished.Warnings) == 0 {
+		t.Fatalf("missing intake warning: %+v %v", finished, err)
+	}
+}

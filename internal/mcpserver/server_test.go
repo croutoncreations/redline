@@ -766,3 +766,26 @@ func queryInt(t *testing.T, values url.Values, key string) int {
 	}
 	return value
 }
+
+func TestSuggestionSchedulingMCPRoundTrip(t *testing.T) {
+	var body map[string]any
+	mux := http.NewServeMux()
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprint(w, `{"id":"discover","suggestion_schedule":"after_resolved","suggestion_resolution":"queued"}`)
+	}
+	mux.HandleFunc("POST /v1/tasks", handler)
+	mux.HandleFunc("PATCH /v1/tasks/discover", handler)
+	session := connect(t, mux)
+	for _, name := range []string{"redline_task_create", "redline_task_update"} {
+		result := callTool(t, session, name, map[string]any{"id": "discover", "name": "Discover", "execution_profile_id": "repo", "priority": 40, "type": "recurring", "dispatch_tier": "behind", "suggestion_schedule": "after_resolved", "suggestion_resolution": "queued"})
+		if result.IsError {
+			t.Fatalf("%s: %s", name, contentText(result))
+		}
+		if body["suggestion_schedule"] != "after_resolved" || body["suggestion_resolution"] != "queued" {
+			t.Fatalf("body=%v", body)
+		}
+	}
+}

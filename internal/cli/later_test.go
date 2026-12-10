@@ -379,3 +379,17 @@ func TestRunWatchRequiresJSONL(t *testing.T) {
 		t.Fatalf("exit=%d stderr=%s", exit, stderr.String())
 	}
 }
+
+func TestTaskAddSuggestionScheduleFlags(t *testing.T) {
+	api := &taskAPI{t: t, profiles: "[]"}
+	server := httptest.NewServer(api.handler())
+	defer server.Close()
+	var stdout, stderr bytes.Buffer
+	exit := cli.RunWithInput([]string{"--api", server.URL, "task", "add", "--name", "Discover", "--prompt", "Propose work", "--profile", "repo", "--type", "recurring", "--min-interval", "24h", "--suggestion-schedule", "after_resolved", "--suggestion-resolution", "queued"}, strings.NewReader(""), &stdout, &stderr, time.Now)
+	if exit != 0 {
+		t.Fatalf("exit=%d stderr=%s", exit, stderr.String())
+	}
+	if api.created["suggestion_schedule"] != "after_resolved" || api.created["suggestion_resolution"] != "queued" {
+		t.Fatalf("body=%v", api.created)
+	}
+}

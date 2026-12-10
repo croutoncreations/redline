@@ -51,6 +51,26 @@ func (f FollowupIntake) take(ctx context.Context, outputDirectory string, run do
 	if !file.Present {
 		return result, nil, nil
 	}
+	if task.SuggestionSchedule != "" {
+		source, err := f.Store.GetProfile(ctx, task.ExecutionProfileID)
+		if err != nil {
+			return result, nil, err
+		}
+		for _, proposal := range file.Accepted {
+			if proposal.Repository != source.Repository {
+				return result, nil, fmt.Errorf("suggestion discovery proposals must stay in the selected repository")
+			}
+			if proposal.ProfileID != "" {
+				target, err := f.Store.GetProfile(ctx, proposal.ProfileID)
+				if err != nil || target.Repository != source.Repository {
+					return result, nil, fmt.Errorf("suggestion discovery profile must belong to the selected repository")
+				}
+			}
+		}
+		if len(file.Rejected) > 0 {
+			return result, nil, fmt.Errorf("suggestion discovery artifact contains %d invalid proposals; review the artifact before trying again", len(file.Rejected))
+		}
+	}
 	settings := followups.LoadSettings(ctx, f.Store)
 	ttlDays, err := f.Store.TaskFollowupTTLDays(ctx, task.ID)
 	if err != nil {
@@ -97,18 +117,18 @@ func (f FollowupIntake) take(ctx context.Context, outputDirectory string, run do
 	return result, payload, nil
 }
 
-func (e Executor) takeFollowups(ctx context.Context, run domain.Run, task domain.Task) {
+func (e Executor) takeFollowups(ctx context.Context, run domain.Run, task domain.Task) error {
 	result, payload, err := e.Followups.take(ctx, e.OutputDirectory, run, task, e.now().UTC())
 	if err != nil {
 		e.recordEvent(ctx, run.ID, domain.RunEventFollowupsFailed, map[string]any{"error": err.Error()})
-		return
+		return err
 	}
 	if payload == nil {
-		return
+		return nil
 	}
 	e.recordEvent(ctx, run.ID, domain.RunEventFollowupsProposed, payload)
 	if (len(result.ids) == 0 && result.seenAgain == 0) || e.Notifier == nil {
-		return
+		return nil
 	}
 	count := len(result.ids)
 	data := map[string]string{
@@ -143,6 +163,7 @@ func (e Executor) takeFollowups(ctx context.Context, run domain.Run, task domain
 	if err := e.Notifier.Notify(ctx, event); err != nil {
 		e.recordEvent(ctx, run.ID, domain.RunEventFollowupsFailed, map[string]any{"error": "notify: " + err.Error()})
 	}
+	return nil
 }
 
 func followupTitle(count int) string {

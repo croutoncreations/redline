@@ -372,7 +372,7 @@ func (e Executor) Execute(
 		e.recordEvent(ctx, run.ID, domain.RunEventCleanupCompleted, map[string]any{"policy": cleanupProfile.CleanupPolicy})
 	}
 
-	e.takeFollowups(ctx, run, task)
+	intakeErr := e.takeFollowups(ctx, run, task)
 
 	activityResult := activity.Build(activity.Input{
 		State: state, Error: agentError, OutputFile: harnessResult.OutputFile,
@@ -380,6 +380,10 @@ func (e Executor) Execute(
 		Workspace:  prepared, Metadata: harnessResult.Metadata,
 		Provider: profile.HarnessType, Model: profile.Model,
 	})
+	if intakeErr != nil && task.SuggestionSchedule != "" {
+		activityResult.Warnings = append(activityResult.Warnings, "Suggestions were not imported: "+intakeErr.Error())
+		activityResult.Summary += " Suggestions were not imported; review the run warning."
+	}
 	var retryAt *time.Time
 	if usageLimit {
 		if handedOff {

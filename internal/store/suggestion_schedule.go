@@ -52,3 +52,25 @@ func (d *DB) SuggestionReady(ctx context.Context, taskID string) (bool, error) {
 	err := d.db.QueryRowContext(ctx, `SELECT `+suggestionReadySQL+` FROM tasks t WHERE t.id=?`, taskID).Scan(&ready)
 	return ready, err
 }
+
+// SuggestionWaitReason explains the durable gate without relying on queue order.
+func (d *DB) SuggestionWaitReason(ctx context.Context, task domain.Task) (string, error) {
+	if task.SuggestionSchedule != "after_resolved" || task.Continuation != nil {
+		return "", nil
+	}
+	var count, stopped int
+	err := d.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(CASE WHEN f.state='queued' AND COALESCE(q.state,'') IN ('failed','disabled') THEN 1 ELSE 0 END),0)
+ FROM followups f LEFT JOIN tasks q ON q.id=f.queued_task_id WHERE f.task_id=? AND NOT (
+ f.state IN ('dismissed','expired') OR (f.state='queued' AND (?='queued' OR COALESCE(q.state,'')='completed')))`, task.ID, task.SuggestionResolution).Scan(&count, &stopped)
+	if err != nil {
+		return "", err
+	}
+	if count == 0 {
+		return "", nil
+	}
+	reason := fmt.Sprintf("Waiting for %d previous suggestions to be resolved", count)
+	if stopped > 0 {
+		reason += fmt.Sprintf("; %d queued jobs failed or are disabled. Retry those jobs or change the resolution policy to queued", stopped)
+	}
+	return reason, nil
+}
