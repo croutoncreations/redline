@@ -1813,7 +1813,10 @@ function showSnackbar(text, undo) {
 function startSnackTimer() {
   const bar = $('#m-snackbar');
   clearTimeout(fu.snackTimer);
-  if (bar.hidden || bar.matches(':hover') || bar.contains(document.activeElement)) return;
+  // Touch browsers can retain :hover after a finger is lifted. Only a
+  // hover-capable device should keep the timer paused for that CSS state.
+  const hovered = matchMedia('(any-hover: hover)').matches && bar.matches(':hover');
+  if (bar.hidden || fu.snackTouching || hovered || bar.contains(document.activeElement)) return;
   fu.snackTimer = setTimeout(hideSnackbar, fu.snackDelay || 4000);
 }
 function hideSnackbar() {
@@ -2382,8 +2385,19 @@ $('#m-fu-sheet-ok').addEventListener('click', confirmFollowupSheet);
 $('#m-fu-sheet').addEventListener('click', e => { if (e.target === $('#m-fu-sheet')) closeFollowupSheet(); });
 $('#m-fu-review-back').addEventListener('click', closeFollowupReview);
 $('#m-fu-review-read').addEventListener('click', markReviewRead);
-['mouseenter', 'focusin', 'touchstart'].forEach(name => $('#m-snackbar').addEventListener(name, () => clearTimeout(fu.snackTimer), {passive: true}));
-['mouseleave', 'focusout', 'touchend'].forEach(name => $('#m-snackbar').addEventListener(name, () => setTimeout(startSnackTimer), {passive: true}));
+$('#m-snackbar').addEventListener('mouseenter', () => {
+  if (matchMedia('(any-hover: hover)').matches) clearTimeout(fu.snackTimer);
+});
+$('#m-snackbar').addEventListener('focusin', () => clearTimeout(fu.snackTimer));
+['mouseleave', 'focusout'].forEach(name => $('#m-snackbar').addEventListener(name, () => setTimeout(startSnackTimer)));
+$('#m-snackbar').addEventListener('touchstart', () => {
+  fu.snackTouching = true;
+  clearTimeout(fu.snackTimer);
+}, {passive: true});
+['touchend', 'touchcancel'].forEach(name => $('#m-snackbar').addEventListener(name, event => {
+  fu.snackTouching = event.touches.length > 0;
+  setTimeout(startSnackTimer);
+}, {passive: true}));
 $('#m-fu-review-queue').addEventListener('click', queueFromReview);
 $('#m-fu-review-account').addEventListener('click', e => openFollowupSheet(fu.review?.id, 'pick', e.currentTarget));
 $('#m-fu-reset').addEventListener('click', resetReviewPrompt);

@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Mobile inbox undo messages expire after a touch ends instead of remaining stuck on touch-only
+  screens. Holding a touch, hovering with a mouse, or focusing Undo still keeps the action available.
+
 ### Added
 
 - **Since you last checked.** The dashboard and mobile web Runs tab collect completed, failed,

@@ -407,3 +407,47 @@ test('captures the Inbox, account sheet and review screen', async ({ page }, tes
   await page.locator('#m-fu-review').getByRole('button', { name: /Queue job/ }).click();
   await page.screenshot({ path: path.join(dir, 'mobile-inbox-undo.png') });
 });
+
+test('touch-only snackbar expires after a tap ends without focus inside it', async ({ page }, testInfo) => {
+  test.skip(!testInfo.project.use.hasTouch, 'Requires a touch-only viewport');
+  await openInbox(page);
+  await card(page, 'Tone preview spinner').getByRole('button', { name: 'Dismiss' }).tap();
+  const snack = page.locator('#m-snackbar');
+  await expect(snack).toBeVisible();
+  await page.locator('#m-snackbar-text').tap();
+  await expect.poll(() => snack.evaluate(el => el.contains(document.activeElement))).toBe(false);
+  await page.clock.runFor(9000);
+  await expect(snack).toBeHidden();
+});
+
+test('snackbar stays during a held touch and expires after cancellation', async ({ page }, testInfo) => {
+  test.skip(!testInfo.project.use.hasTouch, 'Requires a touch-only viewport');
+  await openInbox(page);
+  await card(page, 'Tone preview spinner').getByRole('button', { name: 'Dismiss' }).tap();
+  const snack=page.locator('#m-snackbar');
+  await expect(snack).toBeVisible();
+  const box=await page.locator('#m-snackbar-text').boundingBox();
+  const cdp=await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:box.x+10,y:box.y+10}]});
+  // A focus transition during the touch must not restart the timeout.
+  await snack.getByRole('button',{name:'Undo'}).focus();
+  await page.locator('#m-inbox-heading').focus();
+  await page.clock.runFor(12000);
+  await expect(snack).toBeVisible();
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]});
+  await page.clock.runFor(9000);
+  await expect(snack).toBeHidden();
+});
+
+test('mouse hover still keeps the snackbar available', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.use.hasTouch, 'Requires a hover-capable viewport');
+  await openInbox(page);
+  await card(page, 'Tone preview spinner').getByRole('button', { name: 'Dismiss' }).click();
+  const snack=page.locator('#m-snackbar');
+  await snack.hover();
+  await page.clock.runFor(12000);
+  await expect(snack).toBeVisible();
+  await page.mouse.move(0,0);
+  await page.clock.runFor(9000);
+  await expect(snack).toBeHidden();
+});
