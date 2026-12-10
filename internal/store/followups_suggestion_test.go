@@ -26,6 +26,32 @@ func markSuggestionTask(t *testing.T, db *store.DB, taskID, schedule string) {
 	}
 }
 
+// Seed real discovery runs before testing ingestion independently of cadence.
+// Start recurring, then callers may choose another discovery cadence; discovery
+// identity itself must exist before any run history is created.
+func seedSuggestionRuns(t *testing.T, db *store.DB, taskID string, runIDs ...string) {
+	t.Helper()
+	profile := domain.ExecutionProfile{ID: "tc-katie", ProviderAccountID: "claude-katie", HarnessType: "claude-code", WorkspaceProvider: "git-worktree", Repository: "/repos/toneclone"}
+	if _, err := db.GetProfile(t.Context(), profile.ID); err != nil {
+		if err := db.CreateProfile(t.Context(), profile, fuBase); err != nil {
+			t.Fatal(err)
+		}
+	}
+	task := domain.Task{ID: taskID, Name: "Discover suggestions", ExecutionProfileID: profile.ID, Type: domain.Recurring, SuggestionSchedule: "interval", MinInterval: time.Hour}
+	if err := db.CreateTask(t.Context(), task, fuBase); err != nil {
+		t.Fatal(err)
+	}
+	for i, runID := range runIDs {
+		now := fuBase.Add(time.Duration(i) * 2 * time.Hour)
+		if _, err := db.AdmitTask(t.Context(), runID, taskID, profile.ProviderAccountID, "", now); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.CompleteRun(t.Context(), runID, domain.RunCompletion{State: domain.RunCompleted}, now.Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestSuggestionRepeatsRespectInboxDecisionsAndDrafts(t *testing.T) {
 	for _, schedule := range []string{"once", "interval", "after_resolved"} {
 		for _, state := range []domain.FollowupState{domain.FollowupProposed, domain.FollowupSnoozed, domain.FollowupDismissed, domain.FollowupExpired, domain.FollowupQueued} {
@@ -34,8 +60,7 @@ func TestSuggestionRepeatsRespectInboxDecisionsAndDrafts(t *testing.T) {
 				db := openTaskDB(t)
 				// Both persisted runs exist before the later result is ingested. This
 				// tests ingestion independently of the admission gate's scheduling policy.
-				fuRun(t, db, "discover", "first-run")
-				fuRun(t, db, "discover", "later-run")
+				seedSuggestionRuns(t, db, "discover", "first-run", "later-run")
 				markSuggestionTask(t, db, "discover", schedule)
 				policy := store.FollowupPolicy{TTL: 24 * time.Hour}
 				p := emailProposal()
@@ -133,7 +158,7 @@ func TestSuggestionRepeatsRespectInboxDecisionsAndDrafts(t *testing.T) {
 func TestSuggestionDedupIsScopedToSourceTaskAndKey(t *testing.T) {
 	db := openTaskDB(t)
 	for _, taskID := range []string{"first-discovery", "second-discovery"} {
-		fuRun(t, db, taskID, taskID+"-run")
+		seedSuggestionRuns(t, db, taskID, taskID+"-run")
 		markSuggestionTask(t, db, taskID, "interval")
 	}
 	p := emailProposal()
