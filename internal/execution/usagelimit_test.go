@@ -10,6 +10,7 @@ import (
 	"github.com/croutoncreations/redline/internal/domain"
 	"github.com/croutoncreations/redline/internal/execution"
 	"github.com/croutoncreations/redline/internal/harness"
+	"github.com/croutoncreations/redline/internal/store"
 	"github.com/croutoncreations/redline/internal/workspace"
 )
 
@@ -71,7 +72,7 @@ func TestUsageLimitWithoutHookFailsRunAndKeepsWorkspace(t *testing.T) {
 	if stored.State != domain.RunFailed || stored.Outcome != "usage_limited" {
 		t.Fatalf("run = %#v", stored)
 	}
-	if workspaces.hookRequest != nil || workspaces.cleanupPolicy != "never" || workspaces.finalizeOut != "usage_limited" {
+	if workspaces.hookRequest != nil || workspaces.cleaned || workspaces.finalized {
 		t.Fatalf("hook=%v cleanup=%q finalize outcome=%q", workspaces.hookRequest, workspaces.cleanupPolicy, workspaces.finalizeOut)
 	}
 	if paused, _ := db.ProviderPaused(t.Context(), run.ProviderAccountID); paused {
@@ -136,7 +137,7 @@ func TestUsageLimitHookThatFailsLeavesRunFailedWithWorkspaceKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	stored, _ := db.GetRun(t.Context(), run.ID)
-	if stored.State != domain.RunFailed || stored.Outcome != "usage_limited" || workspaces.cleanupPolicy != "never" {
+	if stored.State != domain.RunFailed || stored.Outcome != "usage_limited" || workspaces.cleaned {
 		t.Fatalf("run=%#v cleanup=%q", stored, workspaces.cleanupPolicy)
 	}
 	events, _ := db.ListRunEvents(t.Context(), run.ID, 100)
@@ -146,7 +147,7 @@ func TestUsageLimitHookThatFailsLeavesRunFailedWithWorkspaceKept(t *testing.T) {
 }
 
 func TestUsageLimitRetryRequeuesTaskUntilTheLimitResets(t *testing.T) {
-	db, run, task, profile := admittedRun(t, domain.OneOff)
+	db, run, task, profile := admittedRun(t, domain.OneOff, func(p *domain.ExecutionProfile) { p.RetryAfterUsageLimit = true })
 	profile.RetryAfterUsageLimit = true
 	notifier := &fakeNotifier{}
 	workspaces := &hookWorkspaces{fakeWorkspaces: fakeWorkspaces{workspace: domain.Workspace{Directory: t.TempDir()}}}
@@ -161,23 +162,29 @@ func TestUsageLimitRetryRequeuesTaskUntilTheLimitResets(t *testing.T) {
 	storedTask, _ := db.GetTask(t.Context(), task.ID)
 	want := time.Date(2026, 11, 14, 15, 2, 0, 0, time.UTC)
 	if stored.State != domain.RunFailed || storedTask.State != domain.Queued ||
-		storedTask.RetryNotBefore == nil || !storedTask.RetryNotBefore.Equal(want) || storedTask.UsageLimitRetries != 1 {
+		storedTask.ContinuationRunID != run.ID || storedTask.UsageLimitRetries != 1 {
 		t.Fatalf("run=%#v task=%#v", stored, storedTask)
 	}
-	if last := notifier.events[len(notifier.events)-1]; last.Data["retry_at"] != "2026-11-14T15:02:00Z" {
-		t.Fatalf("notification = %#v", last)
+	until, _, err := db.TaskAccountHold(t.Context(), task.ID, run.ProviderAccountID)
+	if err != nil || !until.Equal(want) {
+		t.Fatalf("hold=%v err=%v", until, err)
+	}
+	for _, event := range notifier.events {
+		if event.Type == domain.EventRunFailed {
+			t.Fatal("capacity wait sent failure notification")
+		}
 	}
 	// Held: admission refuses the task until the reset.
 	if _, err := db.AdmitTask(t.Context(), "early", task.ID, run.ProviderAccountID, "abc", want.Add(-time.Minute)); err == nil {
 		t.Fatal("a held task was admitted before its limit reset")
 	}
-	if _, err := db.AdmitTask(t.Context(), "after", task.ID, run.ProviderAccountID, "abc", want.Add(time.Minute)); err != nil {
+	if _, err := db.AdmitTaskWithLimits(t.Context(), "after", task.ID, run.ProviderAccountID, "abc", nil, store.AdmissionLimits{Provider: 1, SnapshotObservedAt: want.Add(time.Minute)}, want.Add(time.Minute)); err != nil {
 		t.Fatalf("held task was not admitted after its reset: %v", err)
 	}
 }
 
 func TestUsageLimitRetryUsesFallbackWithoutResetAndStopsAtTheCap(t *testing.T) {
-	db, run, task, profile := admittedRun(t, domain.OneOff)
+	db, run, task, profile := admittedRun(t, domain.OneOff, func(p *domain.ExecutionProfile) { p.RetryAfterUsageLimit = true })
 	profile.RetryAfterUsageLimit = true
 	task.UsageLimitRetries = domain.MaxUsageLimitRetries
 	result := limitedResult()
@@ -194,7 +201,7 @@ func TestUsageLimitRetryUsesFallbackWithoutResetAndStopsAtTheCap(t *testing.T) {
 		t.Fatalf("capped task = %#v", storedTask)
 	}
 
-	db, run, task, profile = admittedRun(t, domain.OneOff)
+	db, run, task, profile = admittedRun(t, domain.OneOff, func(p *domain.ExecutionProfile) { p.RetryAfterUsageLimit = true })
 	profile.RetryAfterUsageLimit = true
 	executor.Store = db
 	executor.Now = steppedClock(run.StartedAt)
@@ -202,14 +209,13 @@ func TestUsageLimitRetryUsesFallbackWithoutResetAndStopsAtTheCap(t *testing.T) {
 		t.Fatal(err)
 	}
 	storedTask, _ = db.GetTask(t.Context(), task.ID)
-	if storedTask.State != domain.Queued || storedTask.RetryNotBefore == nil ||
-		storedTask.RetryNotBefore.Sub(run.StartedAt) < 50*time.Minute {
+	if storedTask.State != domain.Queued || storedTask.ContinuationRunID == "" {
 		t.Fatalf("fallback task = %#v", storedTask)
 	}
 }
 
 func TestUsageLimitHandOffDoesNotAlsoRetry(t *testing.T) {
-	db, run, task, profile := admittedRun(t, domain.Recurring)
+	db, run, task, profile := admittedRun(t, domain.Recurring, func(p *domain.ExecutionProfile) { p.RetryAfterUsageLimit = true })
 	profile.RetryAfterUsageLimit = true
 	profile.OnUsageLimitCommand = "./take-over.sh"
 	executor := execution.Executor{
@@ -228,7 +234,7 @@ func TestUsageLimitHandOffDoesNotAlsoRetry(t *testing.T) {
 // Drives the cap through the store: three retries are scheduled, the next
 // stop marks the task failed. A recurring task takes the same path.
 func TestUsageLimitRetryCapIsCountedInTheStore(t *testing.T) {
-	db, run, task, profile := admittedRun(t, domain.Recurring)
+	db, run, task, profile := admittedRun(t, domain.Recurring, func(p *domain.ExecutionProfile) { p.RetryAfterUsageLimit = true })
 	profile.RetryAfterUsageLimit = true
 	clock := steppedClock(run.StartedAt)
 	executor := execution.Executor{
@@ -249,8 +255,12 @@ func TestUsageLimitRetryCapIsCountedInTheStore(t *testing.T) {
 		if stored.State != domain.Queued || stored.UsageLimitRetries != attempt {
 			t.Fatalf("attempt %d: task = %#v", attempt, stored)
 		}
-		admitAt := stored.RetryNotBefore.Add(time.Minute)
-		next, err := db.AdmitTask(t.Context(), fmt.Sprintf("run-%d", attempt), task.ID, run.ProviderAccountID, "abc", admitAt)
+		until, _, err := db.TaskAccountHold(t.Context(), task.ID, run.ProviderAccountID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		admitAt := until.Add(time.Minute)
+		next, err := db.AdmitTaskWithLimits(t.Context(), fmt.Sprintf("run-%d", attempt), task.ID, run.ProviderAccountID, "abc", nil, store.AdmissionLimits{Provider: 1, SnapshotObservedAt: admitAt}, admitAt)
 		if err != nil {
 			t.Fatalf("attempt %d: admit after reset: %v", attempt, err)
 		}
@@ -295,7 +305,7 @@ func TestUsageLimitHookUsesTheHarnessPromptOrRefusesWithoutOne(t *testing.T) {
 // A reset that passes while the hook or finalize runs still holds the
 // retry until reset plus margin, not the one-hour fallback.
 func TestUsageLimitRetryKeepsResetPlusMarginWhenTheResetJustPassed(t *testing.T) {
-	db, run, task, profile := admittedRun(t, domain.OneOff)
+	db, run, task, profile := admittedRun(t, domain.OneOff, func(p *domain.ExecutionProfile) { p.RetryAfterUsageLimit = true })
 	profile.RetryAfterUsageLimit = true
 	resets := run.StartedAt.Add(30 * time.Second)
 	result := limitedResult()
@@ -308,8 +318,13 @@ func TestUsageLimitRetryKeepsResetPlusMarginWhenTheResetJustPassed(t *testing.T)
 	if err := executor.Execute(t.Context(), run, task, profile); err != nil {
 		t.Fatal(err)
 	}
-	storedTask, _ := db.GetTask(t.Context(), task.ID)
-	if want := resets.Add(2 * time.Minute); storedTask.RetryNotBefore == nil || !storedTask.RetryNotBefore.Equal(want) {
-		t.Fatalf("retry_not_before = %v, want %v", storedTask.RetryNotBefore, want)
+	until, _, err := db.TaskAccountHold(t.Context(), task.ID, run.ProviderAccountID)
+	if want := resets.Add(2 * time.Minute); err != nil || !until.Equal(want) {
+		t.Fatalf("hold=%v want=%v err=%v", until, want, err)
 	}
+}
+
+func (h *hookWorkspaces) ValidateContinuation(_ context.Context, _ string, _ domain.ExecutionProfile, w domain.Workspace) (domain.Workspace, error) {
+	w.Branch = "test-branch"
+	return w, nil
 }

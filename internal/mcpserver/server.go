@@ -74,34 +74,36 @@ type runLogsInput struct {
 }
 
 type taskCreateInput struct {
-	ID                  string `json:"id,omitempty" jsonschema:"optional stable task ID"`
-	Name                string `json:"name" jsonschema:"human-readable task name"`
-	Prompt              string `json:"prompt,omitempty" jsonschema:"agent instructions; use prompt_file instead when appropriate"`
-	PromptFile          string `json:"prompt_file,omitempty" jsonschema:"path to a prompt file available to the Redline service"`
-	Priority            int    `json:"priority" jsonschema:"higher values run before lower values within the unlocked dispatch tier"`
-	ExecutionProfileID  string `json:"execution_profile_id" jsonschema:"existing execution profile ID"`
-	RuntimeJobID        string `json:"runtime_job_id,omitempty" jsonschema:"existing Hermes job ID to trigger instead of starting a new prompt session"`
-	Type                string `json:"type" jsonschema:"one_off or recurring"`
-	DispatchTier        string `json:"dispatch_tier" jsonschema:"behind, well_behind, expiring, or firesale"`
-	MinInterval         string `json:"min_interval,omitempty" jsonschema:"minimum interval between recurring runs, such as 6h or 7d"`
-	FiresaleMinInterval string `json:"firesale_min_interval,omitempty" jsonschema:"positive cooldown during provider firesale, such as 10m; omitted uses normal interval"`
-	RequireRepoChange   bool   `json:"require_repo_change,omitempty" jsonschema:"only rerun after the source revision changes"`
-	Enabled             *bool  `json:"enabled,omitempty" jsonschema:"set false to create the task disabled as a draft; defaults to true"`
+	FallbackExecutionProfileIDs []string `json:"fallback_execution_profile_ids,omitempty" jsonschema:"explicit compatible profiles eligible whenever they have spare capacity"`
+	ID                          string   `json:"id,omitempty" jsonschema:"optional stable task ID"`
+	Name                        string   `json:"name" jsonschema:"human-readable task name"`
+	Prompt                      string   `json:"prompt,omitempty" jsonschema:"agent instructions; use prompt_file instead when appropriate"`
+	PromptFile                  string   `json:"prompt_file,omitempty" jsonschema:"path to a prompt file available to the Redline service"`
+	Priority                    int      `json:"priority" jsonschema:"higher values run before lower values within the unlocked dispatch tier"`
+	ExecutionProfileID          string   `json:"execution_profile_id" jsonschema:"existing execution profile ID"`
+	RuntimeJobID                string   `json:"runtime_job_id,omitempty" jsonschema:"existing Hermes job ID to trigger instead of starting a new prompt session"`
+	Type                        string   `json:"type" jsonschema:"one_off or recurring"`
+	DispatchTier                string   `json:"dispatch_tier" jsonschema:"behind, well_behind, expiring, or firesale"`
+	MinInterval                 string   `json:"min_interval,omitempty" jsonschema:"minimum interval between recurring runs, such as 6h or 7d"`
+	FiresaleMinInterval         string   `json:"firesale_min_interval,omitempty" jsonschema:"positive cooldown during provider firesale, such as 10m; omitted uses normal interval"`
+	RequireRepoChange           bool     `json:"require_repo_change,omitempty" jsonschema:"only rerun after the source revision changes"`
+	Enabled                     *bool    `json:"enabled,omitempty" jsonschema:"set false to create the task disabled as a draft; defaults to true"`
 }
 
 type taskUpdateInput struct {
-	ID                  string  `json:"id" jsonschema:"task ID"`
-	Name                *string `json:"name,omitempty" jsonschema:"new human-readable name"`
-	Prompt              *string `json:"prompt,omitempty" jsonschema:"new inline agent instructions"`
-	PromptFile          *string `json:"prompt_file,omitempty" jsonschema:"new prompt file path"`
-	Priority            *int    `json:"priority,omitempty" jsonschema:"new priority"`
-	ExecutionProfileID  *string `json:"execution_profile_id,omitempty" jsonschema:"new execution profile ID"`
-	RuntimeJobID        *string `json:"runtime_job_id,omitempty" jsonschema:"new existing Hermes job ID; empty clears it"`
-	Type                *string `json:"type,omitempty" jsonschema:"one_off or recurring"`
-	DispatchTier        *string `json:"dispatch_tier,omitempty" jsonschema:"behind, well_behind, expiring, or firesale"`
-	MinInterval         *string `json:"min_interval,omitempty" jsonschema:"new minimum interval; an empty string clears it"`
-	FiresaleMinInterval *string `json:"firesale_min_interval,omitempty" jsonschema:"positive cooldown during provider firesale; empty clears it"`
-	RequireRepoChange   *bool   `json:"require_repo_change,omitempty" jsonschema:"whether source revision must change before rerun"`
+	FallbackExecutionProfileIDs *[]string `json:"fallback_execution_profile_ids,omitempty" jsonschema:"replace eligible fallback profile IDs; empty list pins to primary"`
+	ID                          string    `json:"id" jsonschema:"task ID"`
+	Name                        *string   `json:"name,omitempty" jsonschema:"new human-readable name"`
+	Prompt                      *string   `json:"prompt,omitempty" jsonschema:"new inline agent instructions"`
+	PromptFile                  *string   `json:"prompt_file,omitempty" jsonschema:"new prompt file path"`
+	Priority                    *int      `json:"priority,omitempty" jsonschema:"new priority"`
+	ExecutionProfileID          *string   `json:"execution_profile_id,omitempty" jsonschema:"new execution profile ID"`
+	RuntimeJobID                *string   `json:"runtime_job_id,omitempty" jsonschema:"new existing Hermes job ID; empty clears it"`
+	Type                        *string   `json:"type,omitempty" jsonschema:"one_off or recurring"`
+	DispatchTier                *string   `json:"dispatch_tier,omitempty" jsonschema:"behind, well_behind, expiring, or firesale"`
+	MinInterval                 *string   `json:"min_interval,omitempty" jsonschema:"new minimum interval; an empty string clears it"`
+	FiresaleMinInterval         *string   `json:"firesale_min_interval,omitempty" jsonschema:"positive cooldown during provider firesale; empty clears it"`
+	RequireRepoChange           *bool     `json:"require_repo_change,omitempty" jsonschema:"whether source revision must change before rerun"`
 }
 
 type taskControlInput struct {
@@ -220,6 +222,8 @@ type agentContextUpdateInput struct {
 }
 
 type taskView struct {
+	FallbackExecutionProfileIDs  []string            `json:"fallback_execution_profile_ids,omitempty"`
+	ContinuationRunID            string              `json:"continuation_run_id,omitempty"`
 	ID                           string              `json:"id"`
 	Name                         string              `json:"name"`
 	Prompt                       string              `json:"prompt,omitempty"`
@@ -530,6 +534,7 @@ func (s *server) taskUpdate(ctx context.Context, _ *mcp.CallToolRequest, input t
 	putOptional(body, "prompt_file", input.PromptFile)
 	putOptional(body, "priority", input.Priority)
 	putOptional(body, "execution_profile_id", input.ExecutionProfileID)
+	putOptional(body, "fallback_execution_profile_ids", input.FallbackExecutionProfileIDs)
 	putOptional(body, "runtime_job_id", input.RuntimeJobID)
 	putOptional(body, "type", input.Type)
 	putOptional(body, "dispatch_tier", input.DispatchTier)
@@ -846,6 +851,7 @@ func viewTask(item domain.Task, includePrompt bool) taskView {
 	result := taskView{
 		ID: item.ID, Name: item.Name, PromptFile: item.PromptFile, Priority: item.Priority,
 		QueueSequence: item.QueueSequence, ExecutionProfileID: item.ExecutionProfileID,
+		FallbackExecutionProfileIDs: item.FallbackExecutionProfileIDs, ContinuationRunID: item.ContinuationRunID,
 		RuntimeJobID: item.RuntimeJobID,
 		Type:         item.Type, DispatchTier: item.DispatchTier, MinInterval: item.MinInterval.String(), FiresaleMinInterval: item.FiresaleMinInterval.String(),
 		RequireRepoChange: item.RequireRepoChange, Enabled: item.Enabled, State: item.State,

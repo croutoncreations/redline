@@ -133,7 +133,23 @@ type Workspace struct {
 	Metadata  map[string]string `json:"metadata,omitempty"`
 }
 
+// Continuation preserves workspace ownership across quota-limited attempts. It is
+// service-owned state, never accepted from task creation/update input.
+type Continuation struct {
+	Prompt       string           `json:"prompt,omitempty"`
+	ProgressFile string           `json:"progress_file"`
+	OriginRunID  string           `json:"origin_run_id"`
+	RunID        string           `json:"run_id"`
+	Workspace    Workspace        `json:"workspace"`
+	Profile      ExecutionProfile `json:"profile"`
+	StoppedAt    time.Time        `json:"stopped_at"`
+}
+
 type Task struct {
+	FallbackExecutionProfileIDs []string      `json:"fallback_execution_profile_ids,omitempty"`
+	ContinuationRunID           string        `json:"continuation_run_id,omitempty"`
+	Continuation                *Continuation `json:"-"`
+
 	ID                           string        `json:"id"`
 	Name                         string        `json:"name"`
 	Prompt                       string        `json:"prompt,omitempty"`
@@ -270,6 +286,9 @@ const (
 )
 
 type Run struct {
+	ExecutionProfileID string `json:"execution_profile_id,omitempty"`
+	ResumedFromRunID   string `json:"resumed_from_run_id,omitempty"`
+
 	ID                  string        `json:"id"`
 	TaskID              string        `json:"task_id"`
 	ProviderAccountID   string        `json:"provider_account_id"`
@@ -319,7 +338,8 @@ type RunCompletion struct {
 	ActualModel    string
 	// RetryAt re-queues a failed run's task, held until this time, and
 	// counts a usage-limit retry instead of marking the task failed.
-	RetryAt *time.Time
+	RetryAt      *time.Time
+	Continuation *Continuation
 }
 
 type RunEvent struct {

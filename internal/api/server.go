@@ -1868,33 +1868,35 @@ func (s *Server) listProfiles(w http.ResponseWriter, r *http.Request) {
 }
 
 type taskRequest struct {
-	ID                  string              `json:"id"`
-	Name                string              `json:"name"`
-	Prompt              string              `json:"prompt"`
-	PromptFile          string              `json:"prompt_file"`
-	Priority            int                 `json:"priority"`
-	ExecutionProfileID  string              `json:"execution_profile_id"`
-	RuntimeJobID        string              `json:"runtime_job_id"`
-	Type                domain.TaskType     `json:"type"`
-	MinInterval         string              `json:"min_interval"`
-	FiresaleMinInterval string              `json:"firesale_min_interval"`
-	RequireRepoChange   bool                `json:"require_repo_change"`
-	DispatchTier        domain.DispatchTier `json:"dispatch_tier"`
-	Enabled             *bool               `json:"enabled"`
+	FallbackExecutionProfileIDs []string            `json:"fallback_execution_profile_ids"`
+	ID                          string              `json:"id"`
+	Name                        string              `json:"name"`
+	Prompt                      string              `json:"prompt"`
+	PromptFile                  string              `json:"prompt_file"`
+	Priority                    int                 `json:"priority"`
+	ExecutionProfileID          string              `json:"execution_profile_id"`
+	RuntimeJobID                string              `json:"runtime_job_id"`
+	Type                        domain.TaskType     `json:"type"`
+	MinInterval                 string              `json:"min_interval"`
+	FiresaleMinInterval         string              `json:"firesale_min_interval"`
+	RequireRepoChange           bool                `json:"require_repo_change"`
+	DispatchTier                domain.DispatchTier `json:"dispatch_tier"`
+	Enabled                     *bool               `json:"enabled"`
 }
 
 type taskUpdateRequest struct {
-	Name                *string              `json:"name"`
-	Prompt              *string              `json:"prompt"`
-	PromptFile          *string              `json:"prompt_file"`
-	Priority            *int                 `json:"priority"`
-	ExecutionProfileID  *string              `json:"execution_profile_id"`
-	RuntimeJobID        *string              `json:"runtime_job_id"`
-	Type                *domain.TaskType     `json:"type"`
-	MinInterval         *string              `json:"min_interval"`
-	FiresaleMinInterval *string              `json:"firesale_min_interval"`
-	RequireRepoChange   *bool                `json:"require_repo_change"`
-	DispatchTier        *domain.DispatchTier `json:"dispatch_tier"`
+	FallbackExecutionProfileIDs *[]string            `json:"fallback_execution_profile_ids"`
+	Name                        *string              `json:"name"`
+	Prompt                      *string              `json:"prompt"`
+	PromptFile                  *string              `json:"prompt_file"`
+	Priority                    *int                 `json:"priority"`
+	ExecutionProfileID          *string              `json:"execution_profile_id"`
+	RuntimeJobID                *string              `json:"runtime_job_id"`
+	Type                        *domain.TaskType     `json:"type"`
+	MinInterval                 *string              `json:"min_interval"`
+	FiresaleMinInterval         *string              `json:"firesale_min_interval"`
+	RequireRepoChange           *bool                `json:"require_repo_change"`
+	DispatchTier                *domain.DispatchTier `json:"dispatch_tier"`
 }
 
 func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
@@ -1927,8 +1929,9 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	task := domain.Task{
 		ID: id, Name: request.Name, Prompt: request.Prompt, PromptFile: request.PromptFile,
 		Priority: request.Priority, ExecutionProfileID: request.ExecutionProfileID,
-		RuntimeJobID: request.RuntimeJobID,
-		Type:         request.Type, MinInterval: interval, FiresaleMinInterval: firesaleInterval, RequireRepoChange: request.RequireRepoChange, DispatchTier: request.DispatchTier,
+		FallbackExecutionProfileIDs: request.FallbackExecutionProfileIDs,
+		RuntimeJobID:                request.RuntimeJobID,
+		Type:                        request.Type, MinInterval: interval, FiresaleMinInterval: firesaleInterval, RequireRepoChange: request.RequireRepoChange, DispatchTier: request.DispatchTier,
 	}
 	profile, err := s.store.GetProfile(r.Context(), task.ExecutionProfileID)
 	if err != nil {
@@ -1945,6 +1948,10 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	}
 	if request.Enabled != nil && !*request.Enabled {
 		task.State = domain.Disabled
+	}
+	if err := s.validateTaskRouting(r.Context(), task); err != nil {
+		writeJSON(w, http.StatusBadRequest, problem{Error: err.Error()})
+		return
 	}
 	if err := s.store.CreateTask(r.Context(), task, s.now()); err != nil {
 		writeError(w, err)
@@ -2002,6 +2009,9 @@ func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
 	if request.ExecutionProfileID != nil {
 		task.ExecutionProfileID = *request.ExecutionProfileID
 	}
+	if request.FallbackExecutionProfileIDs != nil {
+		task.FallbackExecutionProfileIDs = *request.FallbackExecutionProfileIDs
+	}
 	if request.RuntimeJobID != nil {
 		task.RuntimeJobID = *request.RuntimeJobID
 	}
@@ -2044,6 +2054,10 @@ func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := normalizeAndValidateTaskInput(&task, profile); err != nil {
+		writeJSON(w, http.StatusBadRequest, problem{Error: err.Error()})
+		return
+	}
+	if err := s.validateTaskRouting(r.Context(), task); err != nil {
 		writeJSON(w, http.StatusBadRequest, problem{Error: err.Error()})
 		return
 	}
@@ -2290,9 +2304,7 @@ func (s *Server) dispatchTask(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, problem{Error: reason})
 		return
 	}
-	response, admitted, err := s.dispatch(r.Context(), schedulerRequest{
-		ProviderAccountID: profile.ProviderAccountID, RequestedTaskID: task.ID,
-	}, "manual-task")
+	response, admitted, err := s.dispatchAcrossTaskProfiles(r.Context(), task, "manual-task")
 	if err != nil {
 		writeError(w, err)
 		return
@@ -2496,7 +2508,7 @@ func (s *Server) dispatchCore(
 		return response, false, err
 	}
 	response.SelectedTask = &task
-	limits := store.AdmissionLimits{Provider: maxConcurrent, Pools: configuredProvider.PoolConcurrency, ProviderFiresale: firesale,
+	limits := store.AdmissionLimits{ExecutionProfileID: profile.ID, SnapshotObservedAt: response.Snapshot.ObservedAt, Provider: maxConcurrent, Pools: configuredProvider.PoolConcurrency, ProviderFiresale: firesale,
 		MaxActiveForReservation: creditsReservationLimit(configuredProvider, response.Snapshot)}
 	if profile.AgentContextID != "" {
 		agentContext, contextErr := s.store.GetAgentContext(ctx, profile.AgentContextID)
@@ -2684,7 +2696,7 @@ type candidateVerdict struct {
 	EligibleAt *time.Time
 }
 
-func (s *Server) evaluateCandidate(
+func (s *Server) evaluateCandidateProfile(
 	ctx context.Context, provider string, task domain.Task, suppliedRevision string,
 	snapshot decision.UsageSnapshot, base decision.Result, revisions map[string]profileRevision,
 ) (candidateVerdict, error) {
@@ -2702,7 +2714,7 @@ func (s *Server) evaluateCandidate(
 			return verdict, nil
 		}
 	}
-	if task.RetryNotBefore != nil && s.now().Before(*task.RetryNotBefore) {
+	if task.Continuation == nil && task.RetryNotBefore != nil && s.now().Before(*task.RetryNotBefore) {
 		stamp := task.RetryNotBefore.UTC()
 		verdict.Reason = "waiting for the usage limit to reset at " + stamp.Format(time.RFC3339)
 		verdict.EligibleAt = &stamp
@@ -2713,6 +2725,29 @@ func (s *Server) evaluateCandidate(
 		return verdict, err
 	}
 	verdict.Profile = profile
+	if task.Continuation != nil {
+		if err := domain.CompatibleExecutionProfiles(task.Continuation.Profile, profile); err != nil {
+			verdict.Reason = err.Error()
+			return verdict, nil
+		}
+		if !snapshot.ObservedAt.After(task.Continuation.StoppedAt) {
+			verdict.Reason = "waiting for capacity telemetry newer than the stopped attempt"
+			return verdict, nil
+		}
+	}
+	until, stopped, holdErr := s.store.TaskAccountHold(ctx, task.ID, provider)
+	if holdErr != nil {
+		return verdict, holdErr
+	}
+	if s.now().Before(until) {
+		verdict.Reason = "waiting for this account's usage limit to reset"
+		verdict.EligibleAt = &until
+		return verdict, nil
+	}
+	if !stopped.IsZero() && !snapshot.ObservedAt.After(stopped) {
+		verdict.Reason = "waiting for refreshed account capacity"
+		return verdict, nil
+	}
 	// A profile whose harness cannot run on this account (saved before the
 	// account was bound to a profile directory, or a codex profile on an
 	// API credits account) is passed over with its reason, so the rest of

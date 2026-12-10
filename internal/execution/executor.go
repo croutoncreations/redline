@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -85,7 +86,31 @@ func (e Executor) Execute(
 		"base_branch":       profile.BaseBranch,
 		"prepare_artifacts": e.lifecycleArtifacts(run.ID, "prepare"),
 	})
-	prepared, err := e.Workspaces.Prepare(ctx, run.ID, task.Name, profile)
+	var prepared domain.Workspace
+	var err error
+	if task.Continuation != nil {
+		prepared = task.Continuation.Workspace
+		err = domain.CompatibleExecutionProfiles(task.Continuation.Profile, profile)
+		if err == nil {
+			if validator, ok := e.Workspaces.(interface {
+				ValidateContinuation(context.Context, string, domain.ExecutionProfile, domain.Workspace) (domain.Workspace, error)
+			}); ok {
+				if task.Continuation.Workspace.Branch == "" {
+					err = fmt.Errorf("preserved workspace branch identity is missing")
+				} else {
+					prepared, err = validator.ValidateContinuation(ctx, task.Continuation.OriginRunID, profile, prepared)
+				}
+			} else {
+				err = fmt.Errorf("workspace manager cannot validate continuation ownership")
+			}
+		}
+		if err != nil {
+			return e.complete(ctx, run, task, domain.RunCompletion{State: domain.RunFailed, ExitCode: -1, Error: "resume workspace: " + err.Error(), FinalizeState: "preserved"})
+		}
+		e.recordEvent(ctx, run.ID, "workspace.resumed", map[string]any{"from_run_id": task.Continuation.RunID, "workspace": prepared})
+	} else {
+		prepared, err = e.Workspaces.Prepare(ctx, run.ID, task.Name, profile)
+	}
 	if err != nil {
 		e.recordEvent(ctx, run.ID, domain.RunEventWorkspaceFailed, map[string]any{
 			"error": err.Error(), "workspace": prepared,
@@ -118,6 +143,9 @@ func (e Executor) Execute(
 		})
 	}
 	if err := e.Store.MarkRunRunning(ctx, run.ID, prepared); err != nil {
+		if task.Continuation != nil {
+			return e.complete(ctx, run, task, domain.RunCompletion{State: domain.RunFailed, ExitCode: -1, Error: "record resumed workspace: " + err.Error(), FinalizeState: "preserved"})
+		}
 		e.recordEvent(ctx, run.ID, domain.RunEventWorkspaceFailed, map[string]any{
 			"error": "record prepared workspace: " + err.Error(), "workspace": prepared,
 		})
@@ -161,9 +189,33 @@ func (e Executor) Execute(
 		"harness_args": profile.HarnessArgs, "model": profile.Model,
 		"working_directory": prepared.Directory,
 	})
+	harnessTask := task
+	progressFile := ""
+	if profile.RetryAfterUsageLimit || task.Continuation != nil {
+		prompt, promptErr := harness.LoadPrompt(task, prepared.Directory)
+		if task.Continuation != nil && task.Continuation.Prompt != "" {
+			prompt = task.Continuation.Prompt
+			promptErr = nil
+		}
+		if promptErr != nil {
+			return e.complete(ctx, run, task, domain.RunCompletion{State: domain.RunFailed, ExitCode: -1, Error: promptErr.Error(), FinalizeState: "preserved"})
+		}
+		originID := run.ID
+		if task.Continuation != nil {
+			originID = task.Continuation.OriginRunID
+		}
+		progressFile = filepath.Join(".redline", "progress", originID+".md")
+		instruction := fmt.Sprintf("After each meaningful milestone, update %s with completed work, verification results, outstanding work and important decisions so another approved agent can continue. Never include credentials or secrets in this note.\n\n", progressFile)
+		if task.Continuation != nil {
+			instruction = fmt.Sprintf("Continue the existing work in this workspace after attempt %s exhausted its account allowance. Read %s if present and inspect existing changes before continuing; do not start over or undo prior work. Verify the final result.\n\n", task.Continuation.RunID, progressFile) + instruction
+		}
+		harnessTask.Prompt = instruction + "Original task:\n" + prompt
+		harnessTask.PromptFile = ""
+	}
+
 	harnessResult, harnessErr := e.Harness.Run(ctx, harness.Request{
 		RunID: run.ID, OutputDirectory: e.OutputDirectory,
-		Task: task, Profile: profile, Workspace: prepared,
+		Task: harnessTask, Profile: profile, Workspace: prepared,
 		OnExternalStarted: func(external domain.ExternalRun) error {
 			if externalStore, ok := e.Store.(interface {
 				UpdateRunExternal(context.Context, string, domain.ExternalRun) error
@@ -219,6 +271,35 @@ func (e Executor) Execute(
 		})
 	}
 
+	if usageLimit && !handedOff {
+		retryAt := e.usageLimitRetry(ctx, run, task, profile, harnessResult.UsageLimit)
+		if retryAt != nil {
+			originID := run.ID
+			if task.Continuation != nil {
+				originID = task.Continuation.OriginRunID
+			}
+			var validationErr error
+			if validator, ok := e.Workspaces.(interface {
+				ValidateContinuation(context.Context, string, domain.ExecutionProfile, domain.Workspace) (domain.Workspace, error)
+			}); ok {
+				prepared, validationErr = validator.ValidateContinuation(ctx, originID, profile, prepared)
+			} else {
+				validationErr = fmt.Errorf("workspace manager cannot validate continuation ownership")
+			}
+			if validationErr != nil {
+				return e.complete(ctx, run, task, domain.RunCompletion{State: domain.RunFailed, ExitCode: harnessResult.ExitCode, Error: validationErr.Error(), OutputFile: harnessResult.OutputFile, ErrorFile: harnessResult.ErrorFile, FinalizeState: "preserved", Outcome: "usage_limited", Summary: "Usage limit reached; workspace needs manual recovery: " + validationErr.Error()})
+			}
+			originalPrompt, _ := harness.LoadPrompt(task, prepared.Directory)
+			if task.Continuation != nil && task.Continuation.Prompt != "" {
+				originalPrompt = task.Continuation.Prompt
+			}
+			c := &domain.Continuation{OriginRunID: originID, RunID: run.ID, Workspace: prepared, Profile: profile, StoppedAt: e.now().UTC(), Prompt: originalPrompt, ProgressFile: progressFile}
+			return e.complete(ctx, run, task, domain.RunCompletion{State: domain.RunFailed, ExitCode: harnessResult.ExitCode, Error: agentError, OutputFile: harnessResult.OutputFile, ErrorFile: harnessResult.ErrorFile, FinalizeState: "preserved", Summary: "Waiting for spare capacity; progress is preserved for the next approved account.", Outcome: "waiting_for_capacity", RetryAt: retryAt, Continuation: c})
+		}
+	}
+	if (usageLimit && !handedOff) || (task.Continuation != nil && !agentSucceeded) {
+		return e.complete(ctx, run, task, domain.RunCompletion{State: domain.RunFailed, ExitCode: harnessResult.ExitCode, Error: agentError, OutputFile: harnessResult.OutputFile, ErrorFile: harnessResult.ErrorFile, FinalizeState: "preserved", Outcome: map[bool]string{true: "usage_limited", false: "failed"}[usageLimit], Summary: agentError})
+	}
 	status := "completed"
 	if !agentSucceeded {
 		status = "failed"
@@ -315,7 +396,7 @@ func (e Executor) usageLimitRetry(
 	profile domain.ExecutionProfile,
 	limit *harness.UsageLimit,
 ) *time.Time {
-	if !profile.RetryAfterUsageLimit {
+	if !profile.RetryAfterUsageLimit || profile.OnUsageLimitCommand != "" {
 		return nil
 	}
 	if task.UsageLimitRetries >= domain.MaxUsageLimitRetries {
@@ -444,7 +525,7 @@ func (e Executor) complete(
 		"error": completion.Error, "finalize_state": completion.FinalizeState,
 		"finalize_error": completion.FinalizeError,
 	})
-	if e.Notifier == nil {
+	if e.Notifier == nil || completion.Outcome == "waiting_for_capacity" {
 		return nil
 	}
 	eventType := domain.EventRunCompleted

@@ -85,7 +85,7 @@ func (m Manager) RunUsageLimitHook(ctx context.Context, request UsageLimitReques
 	shellName, shellArgs := redprocess.ShellCommand(request.Profile.OnUsageLimitCommand)
 	exitCode, err := m.runner().Run(ctx, redprocess.Command{
 		Name: shellName, Args: shellArgs, Dir: request.Workspace.Directory,
-		Env: append(os.Environ(),
+		Env: append(redprocess.ServiceEnvironment(),
 			"REDLINE_RUN_ID="+request.RunID,
 			"REDLINE_TASK_ID="+request.TaskID,
 			"REDLINE_TASK_NAME="+request.TaskName,

@@ -175,23 +175,25 @@ type dashboardDecision struct {
 // dashboardTask intentionally excludes prompts and harness commands. The dashboard is
 // operational telemetry, not a second task-definition API.
 type dashboardTask struct {
-	ID                  string              `json:"id"`
-	Name                string              `json:"name"`
-	Priority            int                 `json:"priority"`
-	Type                domain.TaskType     `json:"type"`
-	State               domain.TaskState    `json:"state"`
-	Enabled             bool                `json:"enabled"`
-	ExecutionProfileID  string              `json:"execution_profile_id"`
-	ProviderAccountID   string              `json:"provider_account_id"`
-	HarnessType         string              `json:"harness_type"`
-	Model               string              `json:"model,omitempty"`
-	WorkspaceProvider   string              `json:"workspace_provider"`
-	MinInterval         time.Duration       `json:"min_interval"`
-	FiresaleMinInterval time.Duration       `json:"firesale_min_interval"`
-	RequireRepoChange   bool                `json:"require_repo_change"`
-	DispatchTier        domain.DispatchTier `json:"dispatch_tier"`
-	LastStartedAt       *time.Time          `json:"last_started_at,omitempty"`
-	LastCompletedAt     *time.Time          `json:"last_completed_at,omitempty"`
+	ID                          string              `json:"id"`
+	Name                        string              `json:"name"`
+	Priority                    int                 `json:"priority"`
+	Type                        domain.TaskType     `json:"type"`
+	State                       domain.TaskState    `json:"state"`
+	Enabled                     bool                `json:"enabled"`
+	ExecutionProfileID          string              `json:"execution_profile_id"`
+	FallbackExecutionProfileIDs []string            `json:"fallback_execution_profile_ids,omitempty"`
+	ContinuationRunID           string              `json:"continuation_run_id,omitempty"`
+	ProviderAccountID           string              `json:"provider_account_id"`
+	HarnessType                 string              `json:"harness_type"`
+	Model                       string              `json:"model,omitempty"`
+	WorkspaceProvider           string              `json:"workspace_provider"`
+	MinInterval                 time.Duration       `json:"min_interval"`
+	FiresaleMinInterval         time.Duration       `json:"firesale_min_interval"`
+	RequireRepoChange           bool                `json:"require_repo_change"`
+	DispatchTier                domain.DispatchTier `json:"dispatch_tier"`
+	LastStartedAt               *time.Time          `json:"last_started_at,omitempty"`
+	LastCompletedAt             *time.Time          `json:"last_completed_at,omitempty"`
 	// RetryNotBefore is set while a usage-limited job waits for its reset.
 	RetryNotBefore *time.Time `json:"retry_not_before,omitempty"`
 }
@@ -599,6 +601,7 @@ func (s *Server) dashboardData(ctx context.Context) (dashboardResponse, error) {
 		result.Tasks = append(result.Tasks, dashboardTask{
 			ID: task.ID, Name: task.Name, Priority: task.Priority, Type: task.Type, State: task.State, Enabled: task.Enabled,
 			ExecutionProfileID: task.ExecutionProfileID, ProviderAccountID: profile.ProviderAccountID,
+			FallbackExecutionProfileIDs: task.FallbackExecutionProfileIDs, ContinuationRunID: task.ContinuationRunID,
 			HarnessType: profile.HarnessType, Model: profile.Model, WorkspaceProvider: profile.WorkspaceProvider,
 			MinInterval: task.MinInterval, FiresaleMinInterval: task.FiresaleMinInterval, RequireRepoChange: task.RequireRepoChange,
 			DispatchTier:  task.DispatchTier,

@@ -859,12 +859,23 @@ CREATE UNIQUE INDEX IF NOT EXISTS manual_firesales_active ON manual_firesales(pr
 		{"execution_profiles", "retry_after_usage_limit", "INTEGER NOT NULL DEFAULT 0"},
 		{"tasks", "retry_not_before", "TEXT"},
 		{"tasks", "usage_limit_retries", "INTEGER NOT NULL DEFAULT 0"},
+		{"tasks", "fallback_execution_profile_ids", "TEXT NOT NULL DEFAULT '[]'"},
+		{"tasks", "continuation_json", "TEXT NOT NULL DEFAULT '{}'"},
+		{"runs", "execution_profile_id", "TEXT NOT NULL DEFAULT ''"},
+		{"runs", "resumed_from_run_id", "TEXT NOT NULL DEFAULT ''"},
 	} {
 		if err := addColumnIfMissing(ctx, tx, column.table, column.name, column.definition); err != nil {
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations(version) SELECT 50 WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=50)`); err != nil {
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS task_account_holds (
+ task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+ provider_account_id TEXT NOT NULL, not_before TEXT NOT NULL, stopped_at TEXT NOT NULL,
+ PRIMARY KEY(task_id, provider_account_id));
+ CREATE TABLE IF NOT EXISTS provider_capacity_holds (provider_account_id TEXT PRIMARY KEY, not_before TEXT NOT NULL, stopped_at TEXT NOT NULL)`); err != nil {
+		return err
+	}
+	if err := recordMigration(ctx, tx, 50, "usage limit continuation and routing"); err != nil {
 		return fmt.Errorf("record usage limit command migration: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
