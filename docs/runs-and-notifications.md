@@ -31,7 +31,8 @@ loads a new snapshot; live dashboard updates leave the page you are reading in p
 
 The checkpoint is stored by the service and shared across devices, so checking on your phone also
 catches up the desktop. It is independent of run read badges and inbox review/queue/dismiss actions.
-The first digest includes existing completed runs; nothing is silently discarded on upgrade.
+On upgrade, the initial checkpoint starts after existing completed runs, so the digest begins with
+new results. Older results remain available in Activity; upgrading does not change their read badges.
 
 - `GET /v1/digest` returns `checked_through`, `through_sequence`, optional `checked_at`, total
   completed/failed/paused counts (`completed`, `failed`, `waiting`), `in_progress`, `more`, and `runs`.

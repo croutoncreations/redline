@@ -139,3 +139,60 @@ func TestDigestMigrationAppliesWithHigherVersionPresent(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDigestUpgradeStartsAfterExistingHistory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "digest-upgrade.db")
+	db, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	profile := domain.ExecutionProfile{ID: "profile", ProviderAccountID: "codex-main", HarnessType: "codex-cli", WorkspaceProvider: "existing-directory"}
+	if err := db.CreateProfile(ctx, profile, now); err != nil {
+		t.Fatal(err)
+	}
+	complete := func(id string) {
+		t.Helper()
+		if err := db.CreateTask(ctx, domain.Task{ID: id, Name: id, ExecutionProfileID: profile.ID, Type: domain.OneOff}, now); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.AdmitTask(ctx, "run-"+id, id, profile.ProviderAccountID, "", now); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.CompleteRun(ctx, "run-"+id, domain.RunCompletion{State: domain.RunCompleted}, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	complete("before-upgrade")
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Model an installation that has run history but predates migration 48.
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`DROP TABLE digest_checkpoint; DELETE FROM schema_migrations WHERE version=48`); err != nil {
+		t.Fatal(err)
+	}
+	raw.Close()
+	db, err = store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	digest, err := db.RunDigest(ctx)
+	if err != nil || digest.Total != 0 || digest.CheckedThrough != 1 {
+		t.Fatalf("upgrade digest=%+v err=%v", digest, err)
+	}
+	runs, err := db.ListRuns(ctx, 10)
+	if err != nil || len(runs) != 1 || runs[0].ActivityReadAt != nil {
+		t.Fatalf("upgrade changed Activity: %+v %v", runs, err)
+	}
+	complete("after-upgrade")
+	digest, err = db.RunDigest(ctx)
+	if err != nil || digest.Total != 1 || digest.Runs[0].ID != "run-after-upgrade" {
+		t.Fatalf("new work missing: %+v %v", digest, err)
+	}
+}

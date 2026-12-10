@@ -870,7 +870,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS manual_firesales_active ON manual_firesales(pr
  through_sequence INTEGER NOT NULL DEFAULT 0 CHECK(through_sequence >= 0),
  checked_at TEXT
 );
-INSERT OR IGNORE INTO digest_checkpoint(id) VALUES(1);`); err != nil {
+INSERT OR IGNORE INTO digest_checkpoint(id,through_sequence)
+SELECT 1, COALESCE(MAX(completion_sequence),0) FROM runs;`); err != nil {
 		return fmt.Errorf("create digest checkpoint: %w", err)
 	}
 	if err := recordMigration(ctx, tx, 48, "digest checkpoint"); err != nil {
