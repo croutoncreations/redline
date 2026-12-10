@@ -14,7 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Follow-ups queued with **Any account with surplus** remain eligible across compatible subscription
   profiles, including other providers with matching workspace and lifecycle settings. Queue now
-  checks those routes without bypassing admission; explicit account choices remain pinned.
+  checks those routes without bypassing admission; explicit account choices remain pinned. Proposals
+  from interrupted attempts remain in the inbox, attributed to the account and profile that ran them.
 
 - **Suggest worthwhile jobs** is an opt-in starter template that turns repository backlog evidence
   into up to three editable inbox proposals. It discovers work without implementing or queueing it.

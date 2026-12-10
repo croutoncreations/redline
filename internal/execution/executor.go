@@ -272,6 +272,12 @@ func (e Executor) Execute(
 		})
 	}
 
+	// Preserve proposals produced before an allowance stop, including early
+	// continuation/manual-recovery returns that skip finalize and cleanup.
+	if (usageLimit && !handedOff) || (task.Continuation != nil && !agentSucceeded) {
+		e.takeFollowups(ctx, run, task)
+	}
+
 	if usageLimit && !handedOff {
 		retryAt := e.usageLimitRetry(ctx, run, task, profile, harnessResult.UsageLimit)
 		if retryAt != nil {

@@ -84,7 +84,7 @@ type FollowupFilter struct {
 
 const followupSelect = `SELECT f.id, f.run_id, f.task_id, COALESCE(t.name, ''), f.proposal_key, f.title,
 f.finding_summary, f.finding_evidence, f.finding_impact, f.severity, f.kind, f.size, f.repository,
-f.profile_id, COALESCE(t.execution_profile_id, ''), COALESCE(r.provider_account_id, ''),
+f.profile_id, COALESCE(NULLIF(r.execution_profile_id, ''), t.execution_profile_id, ''), COALESCE(r.provider_account_id, ''),
 f.proposed_prompt, f.edited_prompt, f.report_url, f.state, f.read_at, f.seen_count,
 f.snoozed_until, f.expires_at, f.queued_task_id, f.queued_profile_id, f.dismissed_reason,
 f.created_at, f.updated_at, f.acted_at

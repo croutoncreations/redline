@@ -40,7 +40,11 @@ func (f FollowupIntake) take(ctx context.Context, outputDirectory string, run do
 	if err != nil {
 		return result, nil, err
 	}
-	file, err := followups.ReadProposals(harness.FollowupsFilePath(outputDirectory, run.ID), profiles, task.ExecutionProfileID)
+	sourceProfile := run.ExecutionProfileID
+	if sourceProfile == "" {
+		sourceProfile = task.ExecutionProfileID
+	}
+	file, err := followups.ReadProposals(harness.FollowupsFilePath(outputDirectory, run.ID), profiles, sourceProfile)
 	if err != nil {
 		return result, nil, err
 	}

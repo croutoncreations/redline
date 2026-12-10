@@ -16,13 +16,16 @@ import (
 
 // writingHarness writes a proposals file where the run was told to, as an
 // agent would.
-type writingHarness struct{ body string }
+type writingHarness struct {
+	body   string
+	result harness.Result
+}
 
 func (h writingHarness) Run(_ context.Context, request harness.Request) (harness.Result, error) {
 	if err := os.WriteFile(harness.FollowupsFilePath(request.OutputDirectory, request.RunID), []byte(h.body), 0o600); err != nil {
 		return harness.Result{}, err
 	}
-	return harness.Result{ExitCode: 0}, nil
+	return h.result, nil
 }
 
 func TestFinishedRunsProposalsBecomeFollowupsAndNotifyOnce(t *testing.T) {
@@ -195,5 +198,85 @@ func TestRequireReviewTakesTheOneTapQueueOffTheNotification(t *testing.T) {
 		if event.Type == domain.EventFollowupProposed && (event.Data["followup_id"] != "" || event.Data["push"] != "true") {
 			t.Fatalf("data = %+v", event.Data)
 		}
+	}
+}
+
+func TestAllowanceStopRetainsFollowupsBeforeContinuation(t *testing.T) {
+	for _, retry := range []bool{true, false} {
+		t.Run(map[bool]string{true: "automatic continuation", false: "manual recovery"}[retry], func(t *testing.T) {
+			db, run, task, profile := admittedRun(t, domain.OneOff, func(p *domain.ExecutionProfile) {
+				p.RetryAfterUsageLimit = retry
+				p.Repository = "/repos/redline"
+			})
+			workspaces := &hookWorkspaces{fakeWorkspaces: fakeWorkspaces{workspace: domain.Workspace{Directory: t.TempDir()}}}
+			notifier := &fakeNotifier{}
+			executor := execution.Executor{
+				Store: db, Workspaces: workspaces,
+				Harness:  writingHarness{body: `{"version":1,"followups":[{"id":"unfinished-research","title":"Investigate retry timing","finding":{"summary":"The timeout behavior needs verification."},"severity":"medium","prompt":"Investigate and report the timeout behavior."}]}`, result: limitedResult()},
+				Notifier: notifier, OutputDirectory: t.TempDir(), Now: steppedClock(run.StartedAt),
+				Followups: execution.FollowupIntake{Store: db},
+			}
+			if err := executor.Execute(t.Context(), run, task, profile); err != nil {
+				t.Fatal(err)
+			}
+			items, err := db.ListFollowups(t.Context(), store.FollowupFilter{RunID: run.ID})
+			if err != nil || len(items) != 1 || items[0].State != domain.FollowupProposed {
+				t.Fatalf("allowance stop lost proposal: %+v, %v", items, err)
+			}
+			stored, err := db.GetTask(t.Context(), task.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if retry && (stored.State != domain.Queued || stored.Continuation == nil) {
+				t.Fatalf("proposal intake prevented continuation: %+v", stored)
+			}
+			count := 0
+			for _, event := range notifier.events {
+				if event.Type == domain.EventFollowupProposed {
+					count++
+				}
+			}
+			if count != 1 {
+				t.Fatalf("proposal notifications=%d, want one", count)
+			}
+			if workspaces.cleaned || workspaces.finalized {
+				t.Fatal("partial workspace finalized or cleaned")
+			}
+		})
+	}
+}
+
+func TestFollowupProvenanceUsesTheActualExecutionRoute(t *testing.T) {
+	db, initial, task, primary := admittedRepoRun(t)
+	if err := db.CompleteRun(t.Context(), initial.ID, domain.RunCompletion{State: domain.RunCompleted}, initial.StartedAt.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	alternative := primary
+	alternative.ID, alternative.ProviderAccountID, alternative.HarnessType = "codex-alternative", "codex-main", "codex-cli"
+	if err := db.CreateProfile(t.Context(), alternative, initial.StartedAt); err != nil {
+		t.Fatal(err)
+	}
+	task.FallbackExecutionProfileIDs = []string{alternative.ID}
+	if err := db.UpdateTask(t.Context(), task, initial.StartedAt); err != nil {
+		t.Fatal(err)
+	}
+	run, err := db.AdmitTaskWithLimits(t.Context(), "run-alternative", task.ID, alternative.ProviderAccountID, "", nil, store.AdmissionLimits{ExecutionProfileID: alternative.ID}, initial.StartedAt.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	executor := execution.Executor{
+		Store: db, Workspaces: &fakeWorkspaces{workspace: domain.Workspace{Directory: t.TempDir()}},
+		Harness:         writingHarness{body: `{"version":1,"followups":[{"id":"route-finding","title":"A finding","finding":{"summary":"Observed during the alternate attempt."},"severity":"low","prompt":"Verify the finding."}]}`},
+		OutputDirectory: t.TempDir(), Now: steppedClock(run.StartedAt), Followups: execution.FollowupIntake{Store: db},
+	}
+	if err := executor.Execute(t.Context(), run, task, alternative); err != nil {
+		t.Fatal(err)
+	}
+	items, err := db.ListFollowups(t.Context(), store.FollowupFilter{RunID: run.ID})
+	if err != nil || len(items) != 1 {
+		t.Fatalf("items=%+v, err=%v", items, err)
+	}
+	if items[0].SourceProfile != alternative.ID || items[0].SourceAccount != alternative.ProviderAccountID || items[0].Repository != alternative.Repository {
+		t.Fatalf("follow-up inherited logical primary rather than actual route: %+v", items[0])
 	}
 }
