@@ -30,6 +30,13 @@ dialog{width:min(880px,calc(100vw - 32px));height:min(620px,calc(100vh - 80px));
 /* Keep side-by-side task fields top-aligned even when one carries a note, and
    give labels a common height so a help icon cannot offset its input. */
 #task-form .field{align-content:start}
+.task-routing{min-width:0;margin:0;border:1px solid var(--line);border-radius:8px;padding:12px;display:grid;gap:10px}
+.task-routing legend{padding:0 5px;color:#b2b7ba;font-size:11px;font-weight:600}
+.task-routing>p{margin:0}
+#task-fallback-profiles{display:grid;gap:10px}
+.task-routing .check-field{align-items:flex-start}
+.task-routing .check-field input{width:14px;height:14px;flex:0 0 14px;margin:1px 0 0}
+.task-routing .check-field span{min-width:0;overflow-wrap:anywhere}
 #task-form .field>span{min-height:16px;line-height:16px}
 #task-form .field input[aria-invalid=true]{border-color:#b4474a}
 .source-error{display:block;color:#ff918b;font-size:9px;margin:-8px 0 12px}
