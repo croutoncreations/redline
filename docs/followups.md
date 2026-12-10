@@ -13,9 +13,10 @@ Each follow-up has two parts:
 
 ## Suggested jobs
 
-Choose **Suggest worthwhile jobs** in the new-job template picker and select a local repository
-profile without repository-writing or publishing lifecycle hooks. The template creates a one-off
-job, eligible when the account is well behind pace; it does not enable automatic dispatch. Its
+Choose **Suggest worthwhile jobs** in the new-job template picker, choose a repository, and select
+a local execution profile for that repository without repository-writing or publishing lifecycle
+hooks. Repository choices come from configured profiles; add a profile first for a new repository.
+The template defaults to a one-off job, eligible when the account is well behind pace; it does not enable automatic dispatch. Its
 editable prompt reads the selected repository's backlog documents and, when access exists, issues
 and open pull requests. It proposes at most three repairs, documentation tasks or research jobs.
 It does not scan personal notes or session history.
@@ -29,8 +30,22 @@ a prompt alone cannot stop a configured hook from writing or publishing.
 No new source service or proposal format is needed. The proposing job and run supply provenance,
 and each finding carries paths or URLs in its evidence and executable brief. Missing sources are
 reported as evidence gaps, not treated as proof that no competing work exists. The template is
-one-off by default because repeated discovery needs an explicit choice about cadence and source
-scope.
+one-off by default. To schedule discovery, choose one of these cadences:
+
+- **Once:** discover one batch when eligible capacity is available.
+- **Regular interval:** discover another batch after the minimum interval, even if earlier
+  suggestions remain in the inbox.
+- **After previous suggestions are resolved:** wait until earlier suggestions from this discovery
+  job have been handled, and the minimum interval has elapsed. You choose whether queueing counts
+  as handled, or whether queued jobs must finish successfully. Dismissed and expired suggestions
+  count as handled; proposed and snoozed suggestions still block the next batch. When waiting for
+  successful completion, failed, disabled or missing queued jobs remain unresolved.
+
+Intervals are minimum spacing between completed discovery runs, not an exact wall-clock time.
+Both recurring modes still require eligible capacity and automatic dispatch to be enabled. A
+positive minimum interval also prevents an empty discovery result from immediately starting another
+scan. A quota continuation belongs to the same discovery run sequence and can continue even if its
+earlier attempt already produced suggestions.
 
 If you make it recurring, retain the same job and use stable finding IDs. Deduplication currently
 refreshes matching **open or snoozed** items from that job; it does not suppress a new proposal after

@@ -7,13 +7,22 @@ rather than add a second suggestion queue.
 
 ## Initial implementation
 
-The `suggest-jobs` starter template is an ordinary one-off discovery job on an explicitly selected
+The `suggest-jobs` starter template defaults to a one-off discovery job on an explicitly selected
 repository profile. It emits at most three version-1 proposals through `REDLINE_FOLLOWUPS_FILE`.
 The existing executor validates that bounded regular file, resolves known repositories/profiles,
 and records rejected items. Intake creates proposed inbox items, never executable tasks. Only an
 owner's queue action creates a task, with existing review settings and budget admission intact.
 
-This implementation deliberately needs no migration, new collector, API route or model integration.
+The initial proposal template required no new collector, API route or model integration. Discovery
+schedules now persist their mode and resolution policy on the task, with an additive migration.
+The repository is selected through its configured local execution profile. Interval discovery uses
+the existing recurring scheduler; after-resolved discovery adds an atomic admission check across
+all suggestions sourced from that task. The policy can count queueing as handled or require the
+queued job to complete successfully. Proposed and snoozed items block; dismissed and expired items
+do not. Missing queued jobs fail closed. A positive interval limits repeated empty scans, while
+continuation attempts bypass this new-cycle gate so their own proposals cannot deadlock them.
+
+The workflow
 It supports repository-local backlog documents and existing read-only issue/PR access. A complete
 proposed brief includes expected deliverables and verification. Personal notes and session histories
 are outside the initial source scope. The template's requirements exclude writing/publishing hooks;

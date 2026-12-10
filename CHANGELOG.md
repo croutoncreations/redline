@@ -18,6 +18,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- Suggested-job discovery can target a configured repository and run once, at a regular minimum
+  interval, or after its earlier suggestions are handled. Choose whether queueing is enough or
+  queued jobs must succeed before discovery resumes; all runs still require eligible capacity.
+
 - The job editor's additional-account checklist now has **Select all compatible** and **Clear all**
   controls. Clear all also removes unavailable saved routes without changing the primary profile.
 
