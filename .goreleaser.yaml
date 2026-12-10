@@ -38,6 +38,11 @@ builds:
     goarch:
       - amd64
       - arm64
+    # -trimpath keeps the checkout directory out of the binary so the same
+    # revision builds identically from any path (scripts/build-macos-app.sh
+    # already does this).
+    flags:
+      - -trimpath
     ldflags:
       - -s -w
       - -X github.com/croutoncreations/redline/internal/version.Version={{.Version}}
