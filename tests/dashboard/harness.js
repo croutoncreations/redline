@@ -258,7 +258,7 @@ function taskTemplatesFixture() {
     priority: 80, type: 'recurring', dispatch_tier: 'behind',
     min_interval: 259200000000000, require_repo_change: true,
     requirements: ['Repository access', 'Test and static-analysis tools'],
-  }];
+  }, {id:'suggest-jobs', name:'Suggest useful next jobs', description:'Propose bounded work for review in the inbox.', prompt:'Find up to three useful repository-local jobs and propose them for review.', priority:50, type:'one_off', dispatch_tier:'behind', min_interval:0, require_repo_change:false}];
 }
 
 function capacityFixture(provider) {

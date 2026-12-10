@@ -1025,6 +1025,7 @@ function renderTasks(tasks) {
       ? ` · ${duration(task.firesale_min_interval).replace(' minimum','')} in firesale` : '';
     // One-off jobs never re-run after success, so an interval has no effect on them.
     const interval = task.type === 'recurring' ? duration(task.min_interval) : 'Runs once';
+    const discovery = task.suggestion_schedule ? `Suggestions · ${task.suggestion_schedule === 'once' ? 'once' : task.suggestion_schedule === 'interval' ? 'regular interval' : 'after previous suggestions resolved'}` : '';
     const recurrence = (schedulerOff ? 'Waiting for global scheduling' : interval) + firesaleInterval;
     const continuing = task.state === 'queued' && !!task.continuation_run_id;
     const held = !continuing && task.state === 'queued' && task.retry_not_before && new Date(task.retry_not_before) > new Date();
@@ -1035,7 +1036,7 @@ function renderTasks(tasks) {
     // Jobs queued from a follow-up carry a marker instead of the "Follow-up:" name prefix.
     const fromFollowup = String(task.id).startsWith('followup-');
     const jobName = fromFollowup ? String(task.name || '').replace(/^Follow-up:\s*/,'') : task.name;
-    const jobNote = fromFollowup ? `from ${followupSourceName(task.id) || 'a follow-up'} · ${task.type === 'one_off' ? 'one-off' : task.type}` : task.id;
+    const jobNote = discovery ? `${discovery}${task.repository ? ` · ${task.repository}` : ''}` : fromFollowup ? `from ${followupSourceName(task.id) || 'a follow-up'} · ${task.type === 'one_off' ? 'one-off' : task.type}` : task.id;
     return `<tr class="task-row" data-task-row="${escapeHTML(task.id)}" tabindex="0"><td><span class="priority">P${task.priority}</span></td><td><span class="job-name">${escapeHTML(jobName)}${fromFollowup ? '<span class="from-chip" title="Queued from a follow-up">↳ follow-up</span>' : ''}</span><span class="subtle">${escapeHTML(jobNote)}</span></td><td><span class="tier tier-${escapeHTML(task.dispatch_tier || 'behind')}">${escapeHTML(dispatchTierLabel(task.dispatch_tier || 'behind'))}</span></td><td><span class="tag">${escapeHTML(accountLabel)}</span><span class="tag">${escapeHTML(modelLabel)}</span></td><td><span class="job-name">${escapeHTML(task.type === 'one_off' ? 'One-off' : title(task.type))}</span><span class="subtle">${escapeHTML(recurrence)}${task.require_repo_change ? ' · repo change required' : ''}</span></td><td><span class="status ${schedulerOff || held || continuing ? 'wait' : escapeHTML(task.state)}"${held ? ' data-testid="usage-limit-hold"' : ''}>${escapeHTML(status)}</span></td><td><button class="manage-button" type="button" data-task="${escapeHTML(task.id)}">Manage</button></td></tr>`;
   }).join('') : '<tr><td colspan="7" class="empty">No jobs are queued yet. Create one to start using spare capacity.</td></tr>';
   syncFollowupSources(tasks);
@@ -1437,6 +1438,46 @@ function showTaskError(message, field) {
   for (const input of document.querySelectorAll('#task-form [aria-invalid="true"]')) input.removeAttribute('aria-invalid');
   if (message && field) field.setAttribute('aria-invalid', 'true');
 }
+function isSuggestionTask() { return !$('#task-suggestion-schedule-field').hidden; }
+function localSuggestionProfiles() {
+  return profiles.filter(profile => profile.repository?.trim() && !profile.agent_context_id && profile.harness_type !== 'hermes' && !profile.unavailable && ['git-worktree','devx','existing-directory'].includes(profile.workspace_provider) && !profile.prepare_command && !profile.finalize_command && !profile.on_usage_limit_command);
+}
+function renderSuggestionRepository(preserveProfile = false) {
+  const local = localSuggestionProfiles();
+  const selected = $('#task-profile').value;
+  const current = profiles.find(profile => profile.id === selected);
+  const repositories = [...new Set(local.map(profile => profile.repository))];
+  if (preserveProfile && current?.repository && !repositories.includes(current.repository)) repositories.push(current.repository);
+  $('#task-repository').innerHTML = repositories.map(repo => `<option value="${escapeHTML(repo)}">${escapeHTML(repo)}</option>`).join('');
+  $('#task-repository').value = current?.repository || repositories[0] || '';
+  if (!$('#task-repository').value && repositories.length) $('#task-repository').value = repositories[0];
+  $('#task-repository-note').textContent = repositories.length ? 'Suggestions stay in this repository. Choose a local profile without lifecycle commands below.' : 'No local repositories configured. Add an execution profile with a repository in Profiles, then create this job.';
+  filterSuggestionProfiles();
+  if (preserveProfile && $('#task-profile').value !== selected) {
+    $('#task-profile').insertAdjacentHTML('afterbegin', '<option value="">Choose a compatible local profile</option>');
+    $('#task-profile').value = '';
+    $('#task-repository-note').textContent = 'The saved profile is no longer suitable for discovery. Choose a local profile without lifecycle commands, or add one in Profiles.';
+  }
+}
+function filterSuggestionProfiles() {
+  const selected = $('#task-profile').value;
+  const choices = isSuggestionTask() ? localSuggestionProfiles().filter(profile => profile.repository === $('#task-repository').value) : profiles;
+  $('#task-profile').innerHTML = choices.map(profile => `<option value="${escapeHTML(profile.id)}">${escapeHTML(profile.id)} · ${escapeHTML(profile.provider_account_id)}</option>`).join('');
+  if (choices.some(profile => profile.id === selected)) $('#task-profile').value = selected;
+}
+function syncSuggestionSchedule() {
+  const suggestion = isSuggestionTask(), mode = $('#task-suggestion-schedule').value;
+  $('#task-type-field').hidden = suggestion;
+  $('#task-repository-field').hidden = !suggestion;
+  $('#task-suggestion-resolution-field').hidden = !suggestion || mode !== 'after_resolved';
+  if (suggestion) {
+    $('#task-type').value = mode === 'once' ? 'one_off' : 'recurring';
+    if (mode !== 'once' && !$('#task-interval').value.trim()) $('#task-interval').value = '24h';
+    $('#task-firesale-interval').value = '';
+  }
+  $('#task-interval-label').textContent = suggestion && mode === 'after_resolved' ? 'Check again no sooner than' : 'Minimum interval';
+  syncIntervalField();
+}
 function syncIntervalField() {
   const recurring = $('#task-type').value === 'recurring';
   $('#task-interval').disabled = !recurring;
@@ -1444,7 +1485,7 @@ function syncIntervalField() {
   // One-off jobs never re-run after success, so neither interval applies.
   // Values stay in the inputs so switching back to recurring keeps them.
   $('#task-interval-field').hidden = !recurring;
-  $('#task-firesale-interval-field').hidden = !recurring;
+  $('#task-firesale-interval-field').hidden = !recurring || isSuggestionTask();
   // An interval error no longer applies once the fields are disabled.
   const invalid = document.querySelector('#task-form [aria-invalid="true"]');
   if (!recurring && invalid && (invalid.id === 'task-interval' || invalid.id === 'task-firesale-interval')) showTaskError('');
@@ -1559,6 +1600,10 @@ async function openTask(id='') {
     $('#task-template-description').textContent = 'Choose an editable starter prompt or begin from scratch.';
     $('#task-name').value = task?.name || '';
     $('#task-profile').value = task?.execution_profile_id || profiles[0]?.id || '';
+    $('#task-suggestion-schedule-field').hidden = !task?.suggestion_schedule;
+    $('#task-suggestion-schedule').value = task?.suggestion_schedule || 'once';
+    $('#task-suggestion-resolution').value = task?.suggestion_resolution || 'completed';
+    if (isSuggestionTask()) renderSuggestionRepository(true);
     renderTaskFallbackProfiles(task?.fallback_execution_profile_ids || []);
     await updateTaskRuntimeJobs(task?.runtime_job_id || '');
     $('#task-priority').value = task?.priority ?? 50;
@@ -1567,7 +1612,7 @@ async function openTask(id='') {
     $('#task-interval').value = durationInput(task?.min_interval || 0);
     $('#task-firesale-interval').value = durationInput(task?.firesale_min_interval || 0);
     $('#task-firesale-interval').dataset.hadValue = task?.firesale_min_interval > 0 ? 'true' : '';
-    syncIntervalField();
+    syncSuggestionSchedule();
     syncFiresaleWarning();
     $('#task-prompt').value = task?.prompt || '';
     $('#task-prompt-file').value = task?.prompt_file || '';
@@ -1584,6 +1629,14 @@ async function openTask(id='') {
 }
 function applyTaskTemplate() {
   const template = taskTemplates.find(item => item.id === $('#task-template').value);
+  $('#task-suggestion-schedule-field').hidden = template?.id !== 'suggest-jobs';
+  $('#task-suggestion-schedule').value = 'once';
+  $('#task-suggestion-resolution').value = 'completed';
+  if (isSuggestionTask()) renderSuggestionRepository();
+  else filterSuggestionProfiles();
+  renderTaskFallbackProfiles([]);
+  updateTaskRuntimeJobs();
+  syncSuggestionSchedule();
   if (!template) {
     $('#task-template-description').textContent = 'Choose an editable starter prompt or begin from scratch.';
     return;
@@ -1594,7 +1647,7 @@ function applyTaskTemplate() {
   $('#task-type').value = template.type || 'recurring';
   $('#task-interval').value = durationInput(template.min_interval || 0);
   $('#task-firesale-interval').value = durationInput(template.firesale_min_interval || 0);
-  syncIntervalField();
+  syncSuggestionSchedule();
   syncFiresaleWarning();
   $('#task-prompt').value = template.prompt || '';
   $('#task-prompt-file').value = '';
@@ -1637,6 +1690,7 @@ async function saveTask(event) {
   const priorityInput = $('#task-priority').value.trim(), priority = Number(priorityInput);
   if (!priorityInput || !Number.isInteger(priority) || priority < 0 || priority > 100) { showTaskError('Priority must be a whole number between 0 and 100.'); $('#task-priority').focus(); return; }
   const recurring = $('#task-type').value === 'recurring';
+  if (isSuggestionTask() && recurring && !$('#task-interval').value.trim()) { showTaskError('Choose a positive minimum interval for discovery.', $('#task-interval')); $('#task-interval').focus(); return; }
   for (const [selector, label] of [['#task-interval','Minimum interval'],['#task-firesale-interval','Firesale interval']]) {
     if (recurring && !validTaskDuration($(selector).value.trim())) {
       showTaskError(`${label} must be a duration like 10m, 2h or 1d, or blank.`, $(selector));
@@ -1648,6 +1702,8 @@ async function saveTask(event) {
     fallback_execution_profile_ids:taskFallbackProfileIDs(),
     runtime_job_id:$('#task-runtime-job-field').hidden ? '' : $('#task-runtime-job').value,
     priority, type:$('#task-type').value,
+    suggestion_schedule:isSuggestionTask() ? $('#task-suggestion-schedule').value : '',
+    suggestion_resolution:isSuggestionTask() && $('#task-suggestion-schedule').value === 'after_resolved' ? $('#task-suggestion-resolution').value : '',
     dispatch_tier:$('#task-tier').value,
     min_interval:recurring ? $('#task-interval').value.trim() : '', prompt:$('#task-prompt').value,
     prompt_file:$('#task-prompt-file').value.trim(), require_repo_change:$('#task-repo-change').checked
@@ -2005,6 +2061,8 @@ $('#task-fallback-profiles').addEventListener('change',syncTaskFallbackActions);
 $('#task-profile').addEventListener('change',() => { syncFiresaleWarning(); renderTaskFallbackProfiles(); updateTaskRuntimeJobs(); });
 $('#task-tier').addEventListener('change',syncFiresaleWarning);
 $('#task-template').addEventListener('change',applyTaskTemplate);
+$('#task-suggestion-schedule').addEventListener('change',syncSuggestionSchedule);
+$('#task-repository').addEventListener('change',() => { filterSuggestionProfiles(); renderTaskFallbackProfiles([]); syncFiresaleWarning(); updateTaskRuntimeJobs(); });
 $('#task-type').addEventListener('change',syncIntervalField);
 $('#task-enabled').addEventListener('change',syncNewTaskActivation);
 $('#close-task').addEventListener('click',() => $('#task-dialog').close());

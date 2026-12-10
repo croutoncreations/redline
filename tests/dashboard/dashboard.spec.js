@@ -1304,6 +1304,91 @@ test('validates job priority in-product before saving', async ({ page }) => {
   expect(state.requests.some(item => item.method === 'POST' && item.path === '/v1/tasks')).toBe(false);
 });
 
+test('suggestion discovery scopes profiles to a repository and saves each schedule', async ({ page }) => {
+  const profiles = [...profileFixture(), {...profileFixture()[0], id:'other-repo', repository:'/repo/other'}, {...profileFixture()[0], id:'remote', repository:'/repo/remote', harness_type:'hermes'}];
+  const state = await loadDashboard(page, {profiles});
+  await page.getByRole('button', {name:'+ New job'}).click();
+  await page.locator('#task-fallback-select-all').click();
+  await page.locator('#task-template').selectOption('suggest-jobs');
+  await expect(page.locator('#task-repository')).toHaveValue('/repo/redline');
+  await expect(page.locator('#task-repository option')).toHaveCount(2);
+  await expect(page.locator('#task-profile option')).toHaveCount(2);
+  await expect(page.locator('#task-type-field')).toBeHidden();
+  await page.locator('#task-fallback-select-all').click();
+  await page.locator('#task-repository').selectOption('/repo/other');
+  await expect(page.locator('#task-profile')).toHaveValue('other-repo');
+  await expect(page.locator('#task-profile option')).toHaveCount(1);
+  await expect(page.locator('#task-fallback-profiles input:checked')).toHaveCount(0);
+  await page.locator('#task-suggestion-schedule').selectOption('after_resolved');
+  await expect(page.locator('#task-interval')).toHaveValue('24h');
+  await expect(page.locator('#task-interval-label')).toHaveText('Check again no sooner than');
+  await expect(page.locator('#task-suggestion-resolution')).toHaveValue('completed');
+  await expect(page.locator('#task-firesale-interval-field')).toBeHidden();
+  if (process.env.REDLINE_PROOF_DIR) {
+    fs.mkdirSync(process.env.REDLINE_PROOF_DIR, {recursive:true});
+    await page.locator('#task-dialog').screenshot({path:path.join(process.env.REDLINE_PROOF_DIR, 'suggestion-discovery-schedule.png')});
+  }
+  await page.locator('#task-interval').fill('');
+  await page.getByRole('button', {name:'Create enabled job'}).click();
+  await expect(page.locator('#task-form-error')).toContainText('positive minimum interval');
+  await page.locator('#task-interval').fill('12h');
+  await page.locator('#task-suggestion-resolution').selectOption('queued');
+  await page.getByRole('button', {name:'Create enabled job'}).click();
+  await expect(page.locator('#task-dialog')).toBeHidden();
+  const created = state.requests.find(request => request.method === 'POST' && request.path === '/v1/tasks').body;
+  expect(created).toMatchObject({execution_profile_id:'other-repo', suggestion_schedule:'after_resolved', suggestion_resolution:'queued', type:'recurring', min_interval:'12h', fallback_execution_profile_ids:[]});
+
+  Object.assign(state.tasks['audit-auth'], created, {min_interval:43200000000000});
+  Object.assign(state.dashboard.tasks[0], {suggestion_schedule:'after_resolved', repository:'/repo/other'});
+  await page.locator('[data-task-row="audit-auth"]').click();
+  await expect(page.locator('#task-repository')).toHaveValue('/repo/other');
+  await expect(page.locator('#task-suggestion-schedule')).toHaveValue('after_resolved');
+  await expect(page.locator('#task-suggestion-resolution')).toHaveValue('queued');
+  await page.locator('#task-suggestion-schedule').selectOption('interval');
+  await expect(page.locator('#task-suggestion-resolution-field')).toBeHidden();
+  await page.getByRole('button', {name:'Save changes', exact:true}).click();
+  await expect(page.locator('#task-dialog')).toBeHidden();
+  expect(state.requests.filter(request => request.method === 'PATCH' && request.path === '/v1/tasks/audit-auth').at(-1).body).toMatchObject({suggestion_schedule:'interval', suggestion_resolution:'', type:'recurring', min_interval:'12h'});
+  await expect(page.locator('[data-task-row="audit-auth"]')).toContainText('Suggestions · after previous suggestions resolved · /repo/other');
+  await page.locator('[data-task-row="audit-auth"]').click();
+  await page.locator('#task-suggestion-schedule').selectOption('once');
+  await expect(page.locator('#task-interval-field')).toBeHidden();
+  await page.getByRole('button', {name:'Save changes', exact:true}).click();
+  await expect(page.locator('#task-dialog')).toBeHidden();
+  expect(state.requests.filter(request => request.method === 'PATCH' && request.path === '/v1/tasks/audit-auth').at(-1).body).toMatchObject({suggestion_schedule:'once', suggestion_resolution:'', type:'one_off', min_interval:''});
+  await page.locator('[data-task-row="audit-auth"]').click();
+  await expect(page.locator('#task-repository')).toHaveValue('/repo/other');
+  await expect(page.locator('#task-suggestion-schedule')).toHaveValue('once');
+});
+
+test('suggestion discovery does not silently replace a saved profile that gained lifecycle commands', async ({ page }) => {
+  const profiles = profileFixture();
+  profiles[0].prepare_command = './prepare.sh';
+  const state = await loadDashboard(page, {profiles});
+  state.tasks['audit-auth'].suggestion_schedule = 'interval';
+  await page.locator('[data-task-row="audit-auth"]').click();
+  await expect(page.locator('#task-profile')).toHaveValue('');
+  await expect(page.locator('#task-repository-note')).toContainText('saved profile is no longer suitable');
+  await expect(page.locator('#task-profile option[value="codex-devx"]')).toHaveCount(0);
+  await page.locator('#task-profile').selectOption('pi-custom');
+  await page.getByRole('button', {name:'Save changes', exact:true}).click();
+  await expect(page.locator('#task-dialog')).toBeHidden();
+  expect(state.requests.find(request => request.method === 'PATCH' && request.path === '/v1/tasks/audit-auth').body).toMatchObject({execution_profile_id:'pi-custom', suggestion_schedule:'interval'});
+});
+
+test('suggestion discovery explains missing local repositories and resets for ordinary templates', async ({ page }) => {
+  await loadDashboard(page, {profiles:[{...profileFixture()[0], repository:'', id:'no-repo'}]});
+  await page.getByRole('button', {name:'+ New job'}).click();
+  await page.locator('#task-template').selectOption('suggest-jobs');
+  await expect(page.locator('#task-repository-note')).toContainText('Add an execution profile with a repository in Profiles');
+  await expect(page.locator('#task-profile option')).toHaveCount(0);
+  await page.locator('#task-template').selectOption('bug-hunt');
+  await expect(page.locator('#task-repository-field')).toBeHidden();
+  await expect(page.locator('#task-suggestion-schedule-field')).toBeHidden();
+  await expect(page.locator('#task-type-field')).toBeVisible();
+  await expect(page.locator('#task-profile')).toHaveValue('no-repo');
+});
+
 test('starts a job from an editable prompt template', async ({ page }) => {
   const state = await loadDashboard(page);
   await page.getByRole('button', { name: '+ New job' }).click();
