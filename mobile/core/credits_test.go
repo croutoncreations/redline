@@ -249,6 +249,20 @@ func TestCreditsExpiryStaysUTCOnAPacificHost(t *testing.T) {
 	}
 }
 
+func TestCapitalisedKeepsNonASCIIFirstLetterIntact(t *testing.T) {
+	for in, want := range map[string]string{
+		"élan vital":   "Élan vital",
+		"ünder limit":  "Ünder limit",
+		"日本語 reason":   "日本語 reason",
+		"":             "",
+		"plain reason": "Plain reason",
+	} {
+		if got := capitalised(in); got != want {
+			t.Errorf("capitalised(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestCreditsPoolPaceWeighsEachGrantOverItsOwnLife(t *testing.T) {
 	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 	at := func(d time.Duration) *time.Time { v := now.Add(d); return &v }
