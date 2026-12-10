@@ -18,6 +18,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- The job editor's additional-account checklist now has **Select all compatible** and **Clear all**
+  controls. Clear all also removes unavailable saved routes without changing the primary profile.
+
 - **Since you last checked.** The dashboard and mobile web Runs tab collect completed, failed,
   and quota-paused run results with artifact links and follow-ups. Explicitly checking a page
   saves a shared checkpoint across devices, leaving newer results and inbox decisions untouched.

@@ -1466,6 +1466,14 @@ function syncNewTaskActivation() {
 function taskFallbackProfileIDs() {
   return Array.from(document.querySelectorAll('#task-fallback-profiles input:checked'), input => input.value);
 }
+function syncTaskFallbackActions() {
+  $('#task-fallback-select-all').disabled = !document.querySelector('#task-fallback-profiles input[data-compatible="true"]:not(:disabled):not(:checked)');
+  $('#task-fallback-clear-all').disabled = !document.querySelector('#task-fallback-profiles input:checked');
+}
+function selectAllTaskFallbackProfiles() {
+  document.querySelectorAll('#task-fallback-profiles input[data-compatible="true"]:not(:disabled)').forEach(input => { input.checked = true; });
+  syncTaskFallbackActions();
+}
 function cleanProfileRepository(value) {
   let path = String(value || '');
   const windows = latestDashboard?.host_os === 'windows';
@@ -1506,8 +1514,9 @@ function renderTaskFallbackProfiles(selected = taskFallbackProfileIDs()) {
     const details = profile.unavailable ? 'Unavailable — remove before saving' : [profile.provider_account_id, profile.harness_type, profile.model].filter(Boolean).join(' · ');
     const reason = taskProfileCompatibility(primaryProfile, profile);
     const checked = selected.includes(profile.id);
-    return `<label class="check-field"><input type="checkbox" value="${escapeHTML(profile.id)}" ${checked ? 'checked' : ''} ${reason && !checked ? 'disabled' : ''}><span>${escapeHTML(profile.id)}<small class="field-note"> ${escapeHTML(details)}${reason ? ` · ${escapeHTML(reason)}` : ''}</small></span></label>`;
+    return `<label class="check-field"><input type="checkbox" value="${escapeHTML(profile.id)}" data-compatible="${!reason}" ${checked ? 'checked' : ''} ${reason && !checked ? 'disabled' : ''}><span>${escapeHTML(profile.id)}<small class="field-note"> ${escapeHTML(details)}${reason ? ` · ${escapeHTML(reason)}` : ''}</small></span></label>`;
   }).join('') : '<p class="field-note">Create another execution profile to use capacity from another account.</p>';
+  syncTaskFallbackActions();
 }
 async function updateTaskRuntimeJobs(selected='') {
   const profile=profiles.find(item => item.id === $('#task-profile').value);
@@ -1990,6 +1999,9 @@ $('#mark-runs-read').addEventListener('click',async event => {
   finally { button.disabled = false; }
 });
 $('#task-form').addEventListener('submit',saveTask);
+$('#task-fallback-select-all').addEventListener('click',selectAllTaskFallbackProfiles);
+$('#task-fallback-clear-all').addEventListener('click',() => renderTaskFallbackProfiles([]));
+$('#task-fallback-profiles').addEventListener('change',syncTaskFallbackActions);
 $('#task-profile').addEventListener('change',() => { syncFiresaleWarning(); renderTaskFallbackProfiles(); updateTaskRuntimeJobs(); });
 $('#task-tier').addEventListener('change',syncFiresaleWarning);
 $('#task-template').addEventListener('change',applyTaskTemplate);

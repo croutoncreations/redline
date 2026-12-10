@@ -22,6 +22,77 @@ test('job account choices survive edits and can be explicitly cleared', async ({
   expect(state.requests.find(item => item.method === 'PATCH' && item.path === '/v1/tasks/audit-auth').body.fallback_execution_profile_ids).toEqual([]);
 });
 
+test('bulk profile selection adds only compatible alternatives and preserves the primary', async ({ page }) => {
+  const profiles = profileFixture();
+  profiles.push({ ...profiles[1], id: 'claude-second' });
+  profiles.push({ ...profiles[1], id: 'different-repo', repository: '/repo/another-project' });
+  profiles.push({ ...profiles[1], id: 'remote', agent_context_id: 'remote-context' });
+  const state = await loadDashboard(page, { profiles });
+  await page.getByRole('button', { name: '+ New job' }).click();
+  await page.locator('#task-name').fill('Use any compatible account');
+  const routing = page.locator('#task-fallback-field');
+  const selectAll = routing.getByRole('button', { name: 'Select all compatible', exact: true });
+  const clearAll = routing.getByRole('button', { name: 'Clear all', exact: true });
+  await expect(clearAll).toBeDisabled();
+  await selectAll.click();
+  await expect(page.locator('#task-profile')).toHaveValue('codex-devx');
+  await expect(routing.locator('input:checked')).toHaveCount(2);
+  await expect(routing.locator('input[value="pi-custom"]')).toBeChecked();
+  await expect(routing.locator('input[value="claude-second"]')).toBeChecked();
+  await expect(routing.locator('input[value="different-repo"]')).not.toBeChecked();
+  await expect(routing.locator('input[value="different-repo"]')).toBeDisabled();
+  await expect(routing.locator('input[value="remote"]')).not.toBeChecked();
+  await expect(selectAll).toBeDisabled();
+  await expect(page.locator('#task-dialog')).toBeVisible();
+  expect(state.requests.some(item => item.method === 'POST' && item.path === '/v1/tasks')).toBe(false);
+  if (process.env.REDLINE_PROOF_DIR) {
+    fs.mkdirSync(process.env.REDLINE_PROOF_DIR, { recursive: true });
+    await page.locator('#task-dialog').screenshot({ path: path.join(process.env.REDLINE_PROOF_DIR, 'compatible-profiles-selected.png') });
+  }
+  await clearAll.click();
+  await expect(routing.locator('input:checked')).toHaveCount(0);
+  await expect(clearAll).toBeDisabled();
+  await expect(selectAll).toBeEnabled();
+  await expect(page.locator('#task-profile')).toHaveValue('codex-devx');
+  await selectAll.click();
+  await page.getByRole('button', { name: 'Create enabled job' }).click();
+  await expect(page.locator('#task-dialog')).not.toBeVisible();
+  const created = state.requests.find(item => item.method === 'POST' && item.path === '/v1/tasks');
+  expect(created.body.execution_profile_id).toBe('codex-devx');
+  expect(created.body.fallback_execution_profile_ids).toEqual(['pi-custom', 'claude-second']);
+});
+
+test('clear all removes stale selected routes without allowing bulk re-selection', async ({ page }) => {
+  const profiles = profileFixture();
+  profiles[1].repository = '/repo/another-project';
+  profiles.push({ ...profiles[0], id: 'compatible-alternative' });
+  const state = await loadDashboard(page, { profiles });
+  state.tasks['audit-auth'].fallback_execution_profile_ids = ['pi-custom', 'missing-profile'];
+  await page.locator('[data-task-row="audit-auth"]').click();
+  const routing = page.locator('#task-fallback-field');
+  await expect(routing.locator('input[value="pi-custom"]')).toBeChecked();
+  await expect(routing.locator('input[value="missing-profile"]')).toBeChecked();
+  // Existing incompatible selections remain enabled so the owner can remove them.
+  await routing.locator('input[value="pi-custom"]').uncheck();
+  await routing.getByRole('button', { name: 'Select all compatible', exact: true }).click();
+  await expect(routing.locator('input[value="pi-custom"]')).not.toBeChecked();
+  await expect(routing.locator('input[value="compatible-alternative"]')).toBeChecked();
+  await routing.getByRole('button', { name: 'Clear all', exact: true }).click();
+  await expect(routing.locator('input:checked')).toHaveCount(0);
+  await expect(routing.locator('input[value="pi-custom"]')).toBeDisabled();
+  await expect(routing.locator('input[value="missing-profile"]')).toHaveCount(0);
+  await expect(page.locator('#task-profile')).toHaveValue('codex-devx');
+  if (process.env.REDLINE_PROOF_DIR) {
+    fs.mkdirSync(process.env.REDLINE_PROOF_DIR, { recursive: true });
+    await page.locator('#task-dialog').screenshot({ path: path.join(process.env.REDLINE_PROOF_DIR, 'compatible-profiles-cleared.png') });
+  }
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(page.locator('#task-dialog')).not.toBeVisible();
+  const saved = state.requests.find(item => item.method === 'PATCH' && item.path === '/v1/tasks/audit-auth');
+  expect(saved.body.execution_profile_id).toBe('codex-devx');
+  expect(saved.body.fallback_execution_profile_ids).toEqual([]);
+});
+
 test('changing the primary account removes it from the additional choices', async ({ page }) => {
   await loadDashboard(page);
   await page.getByRole('button', { name: '+ New job' }).click();

@@ -247,6 +247,10 @@
         <fieldset class="task-routing field-wide" id="task-fallback-field">
           <legend>Use spare capacity on other accounts</legend>
           <p class="field-note" id="task-fallback-note">Choose additional profiles for this job. Redline can start on any selected account with eligible capacity. Profiles must share the repository and workspace setup.</p>
+          <div class="section-actions">
+            <button id="task-fallback-select-all" class="quiet-button" type="button">Select all compatible</button>
+            <button id="task-fallback-clear-all" class="quiet-button" type="button">Clear all</button>
+          </div>
           <div id="task-fallback-profiles" aria-describedby="task-fallback-note"></div>
         </fieldset>
         <label class="check-field field-wide"><input id="task-repo-change" type="checkbox"><span>Only rerun after the repository changes</span></label>
