@@ -53,7 +53,7 @@ earlier attempt already produced suggestions.
 If you make it recurring, retain the same discovery job and use stable finding IDs. Repeated keys
 from that discovery job do not create new items after queueing, dismissal or expiry. Re-seeing an
 open or snoozed suggestion preserves its review state, draft and expiry instead of making it unread
-again. Restore the existing suggestion explicitly when you want to reconsider it. This does not
+again. Restore a dismissed or expired suggestion explicitly when you want to reconsider it. This does not
 deduplicate across different discovery jobs; ordinary follow-up producers retain their existing
 refresh behavior. Check existing jobs and inbox history when access is available.
 **Any account with surplus** snapshots the compatible subscription profiles when queueing. The job
