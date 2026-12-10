@@ -147,6 +147,9 @@ type Continuation struct {
 }
 
 type Task struct {
+	SuggestionSchedule   string `json:"suggestion_schedule,omitempty"`
+	SuggestionResolution string `json:"suggestion_resolution,omitempty"`
+
 	FallbackExecutionProfileIDs []string      `json:"fallback_execution_profile_ids,omitempty"`
 	ContinuationRunID           string        `json:"continuation_run_id,omitempty"`
 	Continuation                *Continuation `json:"-"`

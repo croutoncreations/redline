@@ -62,6 +62,14 @@ func (d *DB) UpdateProfile(ctx context.Context, p domain.ExecutionProfile) error
 	if running > 0 {
 		return fmt.Errorf("%w: execution profile %q is used by a running task", ErrConflict, p.ID)
 	}
+	var discoveryRepo string
+	err = tx.QueryRowContext(ctx, `SELECT p.repository FROM execution_profiles p JOIN tasks t ON t.execution_profile_id=p.id WHERE p.id=? AND t.suggestion_schedule != '' AND EXISTS (SELECT 1 FROM runs WHERE task_id=t.id) LIMIT 1`, p.ID).Scan(&discoveryRepo)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if err == nil && discoveryRepo != p.Repository {
+		return fmt.Errorf("create a new profile to change a discovery repository after it has run")
+	}
 	result, err := tx.ExecContext(ctx, `UPDATE execution_profiles SET
 provider_account_id = ?, agent_context_id = ?, harness_type = ?, model = ?, harness_command = ?, harness_args_json = ?,
 budget_model_group = ?, workspace_provider = ?, workspace_args_json = ?, repository = ?, base_branch = ?,
@@ -240,12 +248,12 @@ func insertTask(ctx context.Context, tx *sql.Tx, task domain.Task, now time.Time
 	_, err := tx.ExecContext(ctx, `INSERT INTO tasks (
 id, name, prompt, prompt_file, priority, queue_sequence, execution_profile_id,
 fallback_execution_profile_ids, runtime_job_id, task_type, min_interval_ns, firesale_min_interval_ns, dispatch_tier, require_repo_change, enabled, state,
-last_started_at, last_completed_at, last_successful_source_revision, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+last_started_at, last_completed_at, last_successful_source_revision, created_at, updated_at, suggestion_schedule, suggestion_resolution
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		task.ID, task.Name, task.Prompt, task.PromptFile, task.Priority, sequence,
 		task.ExecutionProfileID, string(fallbackJSON), task.RuntimeJobID, task.Type, int64(task.MinInterval), int64(task.FiresaleMinInterval), task.DispatchTier, task.RequireRepoChange,
 		enabled, state, nullableTime(task.LastStartedAt), nullableTime(task.LastCompletedAt),
-		task.LastSuccessfulSourceRevision, formatTime(now), formatTime(now),
+		task.LastSuccessfulSourceRevision, formatTime(now), formatTime(now), task.SuggestionSchedule, task.SuggestionResolution,
 	)
 	if err != nil {
 		return fmt.Errorf("create task: %w", err)
@@ -283,9 +291,9 @@ func (d *DB) UpdateTask(ctx context.Context, task domain.Task, now time.Time) er
 		return fmt.Errorf("%w: running task %q cannot be edited", ErrConflict, task.ID)
 	}
 	result, err := tx.ExecContext(ctx, `UPDATE tasks SET name = ?, prompt = ?, prompt_file = ?, priority = ?,
-execution_profile_id = ?, fallback_execution_profile_ids = ?, runtime_job_id = ?, task_type = ?, min_interval_ns = ?, firesale_min_interval_ns = ?, dispatch_tier = ?, require_repo_change = ?, updated_at = ?
+execution_profile_id = ?, fallback_execution_profile_ids = ?, runtime_job_id = ?, task_type = ?, min_interval_ns = ?, firesale_min_interval_ns = ?, dispatch_tier = ?, require_repo_change = ?, updated_at = ?, suggestion_schedule = ?, suggestion_resolution = ?
 WHERE id = ?`, task.Name, task.Prompt, task.PromptFile, task.Priority, task.ExecutionProfileID,
-		string(fallbackJSON), task.RuntimeJobID, task.Type, int64(task.MinInterval), int64(task.FiresaleMinInterval), task.DispatchTier, task.RequireRepoChange, formatTime(now), task.ID)
+		string(fallbackJSON), task.RuntimeJobID, task.Type, int64(task.MinInterval), int64(task.FiresaleMinInterval), task.DispatchTier, task.RequireRepoChange, formatTime(now), task.SuggestionSchedule, task.SuggestionResolution, task.ID)
 	if err != nil {
 		return fmt.Errorf("update task: %w", err)
 	}
@@ -345,6 +353,9 @@ queued_profile_id = NULL, acted_at = NULL, updated_at = ? WHERE queued_task_id =
 }
 
 func validateTaskDefinition(task domain.Task) error {
+	if err := domain.ValidateSuggestionSchedule(task); err != nil {
+		return err
+	}
 	if task.ID == "" || task.Name == "" || task.ExecutionProfileID == "" {
 		return fmt.Errorf("task id, name, and execution profile are required")
 	}
@@ -512,7 +523,7 @@ func (d *DB) DispatchCandidates(
 ) ([]domain.Task, error) {
 	rows, err := d.db.QueryContext(ctx, taskSelect+`
 WHERE EXISTS (SELECT 1 FROM execution_profiles p WHERE p.provider_account_id = ? AND
- (p.id = t.execution_profile_id OR p.id IN (SELECT value FROM json_each(t.fallback_execution_profile_ids)))) AND t.enabled = 1 AND t.state = 'queued'
+ (p.id = t.execution_profile_id OR p.id IN (SELECT value FROM json_each(t.fallback_execution_profile_ids)))) AND t.enabled = 1 AND t.state = 'queued' AND `+suggestionReadySQL+`
 ORDER BY t.priority DESC, t.queue_sequence ASC`, providerAccountID)
 	if err != nil {
 		return nil, fmt.Errorf("query dispatch candidates: %w", err)
@@ -622,7 +633,7 @@ WHERE provider_account_id = ? ORDER BY created_at DESC, id DESC LIMIT ?`, provid
 const taskSelect = `SELECT t.id, t.name, t.prompt, t.prompt_file, t.priority,
 t.queue_sequence, t.execution_profile_id, t.runtime_job_id, t.task_type, t.min_interval_ns, t.firesale_min_interval_ns, t.dispatch_tier,
 t.require_repo_change, t.enabled, t.state, t.last_started_at, t.last_completed_at,
-t.last_successful_source_revision, t.retry_not_before, t.usage_limit_retries, t.fallback_execution_profile_ids, t.continuation_json, t.created_at, t.updated_at FROM tasks t`
+t.last_successful_source_revision, t.retry_not_before, t.usage_limit_retries, t.fallback_execution_profile_ids, t.continuation_json, t.created_at, t.updated_at, t.suggestion_schedule, t.suggestion_resolution FROM tasks t`
 
 type scanner interface{ Scan(...any) error }
 
@@ -636,7 +647,7 @@ func scanTask(row scanner) (domain.Task, error) {
 		&task.ID, &task.Name, &task.Prompt, &task.PromptFile, &task.Priority,
 		&task.QueueSequence, &task.ExecutionProfileID, &task.RuntimeJobID, &task.Type, &minInterval, &firesaleInterval, &task.DispatchTier,
 		&requireChange, &enabled, &task.State, &lastStarted, &lastCompleted,
-		&task.LastSuccessfulSourceRevision, &retryNotBefore, &task.UsageLimitRetries, &fallbackJSON, &continuationJSON, &created, &updated,
+		&task.LastSuccessfulSourceRevision, &retryNotBefore, &task.UsageLimitRetries, &fallbackJSON, &continuationJSON, &created, &updated, &task.SuggestionSchedule, &task.SuggestionResolution,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Task{}, ErrNotFound

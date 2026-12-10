@@ -902,6 +902,14 @@ SELECT 1, COALESCE(MAX(completion_sequence),0) FROM runs;`); err != nil {
 	if err := recordMigration(ctx, tx, 50, "usage limit continuation and routing"); err != nil {
 		return fmt.Errorf("record usage limit command migration: %w", err)
 	}
+	for _, name := range []string{"suggestion_schedule", "suggestion_resolution"} {
+		if err := addColumnIfMissing(ctx, tx, "tasks", name, "TEXT NOT NULL DEFAULT ''"); err != nil {
+			return err
+		}
+	}
+	if err := recordMigration(ctx, tx, 51, "suggestion discovery schedules"); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit migration: %w", err)
 	}

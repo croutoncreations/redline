@@ -9,16 +9,17 @@ import (
 // Template is an editable starting point. Creating a task copies these values;
 // tasks never retain a link to the template or change when the catalog evolves.
 type Template struct {
-	ID                string              `json:"id"`
-	Name              string              `json:"name"`
-	Description       string              `json:"description"`
-	Prompt            string              `json:"prompt"`
-	Priority          int                 `json:"priority"`
-	Type              domain.TaskType     `json:"type"`
-	DispatchTier      domain.DispatchTier `json:"dispatch_tier"`
-	MinInterval       time.Duration       `json:"min_interval"`
-	RequireRepoChange bool                `json:"require_repo_change"`
-	Requirements      []string            `json:"requirements,omitempty"`
+	SuggestionSchedule string              `json:"suggestion_schedule,omitempty"`
+	ID                 string              `json:"id"`
+	Name               string              `json:"name"`
+	Description        string              `json:"description"`
+	Prompt             string              `json:"prompt"`
+	Priority           int                 `json:"priority"`
+	Type               domain.TaskType     `json:"type"`
+	DispatchTier       domain.DispatchTier `json:"dispatch_tier"`
+	MinInterval        time.Duration       `json:"min_interval"`
+	RequireRepoChange  bool                `json:"require_repo_change"`
+	Requirements       []string            `json:"requirements,omitempty"`
 }
 
 func Catalog() []Template {
@@ -252,7 +253,7 @@ Check open issues and pull requests, including drafts, before choosing work; ski
 Make one cohesive, reviewable change. If no meaningful barrier can be verified, make no changes and summarize what you checked.`,
 		},
 		{
-			ID: "suggest-jobs", Name: "Suggest worthwhile jobs",
+			SuggestionSchedule: "once", ID: "suggest-jobs", Name: "Suggest worthwhile jobs",
 			Description: "Find up to three evidence-backed jobs and put them in the inbox for review, without implementing them.",
 			Priority:    40, Type: domain.OneOff, DispatchTier: domain.DispatchWellBehind,
 			Requirements: []string{"Repository access", "Local execution profile without repository-writing or publishing lifecycle hooks", "REDLINE_FOLLOWUPS_FILE supplied by Redline"},

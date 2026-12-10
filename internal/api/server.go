@@ -1874,6 +1874,9 @@ func (s *Server) listProfiles(w http.ResponseWriter, r *http.Request) {
 }
 
 type taskRequest struct {
+	SuggestionSchedule   string `json:"suggestion_schedule,omitempty"`
+	SuggestionResolution string `json:"suggestion_resolution,omitempty"`
+
 	FallbackExecutionProfileIDs []string            `json:"fallback_execution_profile_ids"`
 	ID                          string              `json:"id"`
 	Name                        string              `json:"name"`
@@ -1891,6 +1894,9 @@ type taskRequest struct {
 }
 
 type taskUpdateRequest struct {
+	SuggestionSchedule   *string `json:"suggestion_schedule,omitempty"`
+	SuggestionResolution *string `json:"suggestion_resolution,omitempty"`
+
 	FallbackExecutionProfileIDs *[]string            `json:"fallback_execution_profile_ids"`
 	Name                        *string              `json:"name"`
 	Prompt                      *string              `json:"prompt"`
@@ -1936,8 +1942,9 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		ID: id, Name: request.Name, Prompt: request.Prompt, PromptFile: request.PromptFile,
 		Priority: request.Priority, ExecutionProfileID: request.ExecutionProfileID,
 		FallbackExecutionProfileIDs: request.FallbackExecutionProfileIDs,
-		RuntimeJobID:                request.RuntimeJobID,
-		Type:                        request.Type, MinInterval: interval, FiresaleMinInterval: firesaleInterval, RequireRepoChange: request.RequireRepoChange, DispatchTier: request.DispatchTier,
+		SuggestionSchedule:          request.SuggestionSchedule, SuggestionResolution: request.SuggestionResolution,
+		RuntimeJobID: request.RuntimeJobID,
+		Type:         request.Type, MinInterval: interval, FiresaleMinInterval: firesaleInterval, RequireRepoChange: request.RequireRepoChange, DispatchTier: request.DispatchTier,
 	}
 	profile, err := s.store.GetProfile(r.Context(), task.ExecutionProfileID)
 	if err != nil {
@@ -1999,6 +2006,12 @@ func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, err)
 		return
+	}
+	if request.SuggestionSchedule != nil {
+		task.SuggestionSchedule = *request.SuggestionSchedule
+	}
+	if request.SuggestionResolution != nil {
+		task.SuggestionResolution = *request.SuggestionResolution
 	}
 	if request.Name != nil {
 		task.Name = *request.Name
@@ -2080,6 +2093,12 @@ func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
 }
 
 func normalizeAndValidateTaskInput(task *domain.Task, profile domain.ExecutionProfile) error {
+	if task.SuggestionSchedule == "after_resolved" && task.SuggestionResolution == "" {
+		task.SuggestionResolution = "completed"
+	}
+	if err := domain.ValidateSuggestionSchedule(*task); err != nil {
+		return err
+	}
 	// Dispatch selects raw nonempty overrides before fallbacks. Clear blank
 	// overrides so execution uses the same input that passed validation.
 	for _, input := range []*string{&task.Prompt, &task.PromptFile, &task.RuntimeJobID} {
@@ -2707,11 +2726,21 @@ func (s *Server) evaluateCandidateProfile(
 	snapshot decision.UsageSnapshot, base decision.Result, revisions map[string]profileRevision,
 ) (candidateVerdict, error) {
 	verdict := candidateVerdict{Result: base}
+	if task.SuggestionSchedule == "after_resolved" && task.Continuation == nil {
+		ready, err := s.store.SuggestionReady(ctx, task.ID)
+		if err != nil {
+			return verdict, err
+		}
+		if !ready {
+			verdict.Reason = "waiting for previous suggestions to be resolved"
+			return verdict, nil
+		}
+	}
 	interval := task.MinInterval
-	if base.Firesale && task.FiresaleMinInterval > 0 {
+	if task.SuggestionSchedule == "" && base.Firesale && task.FiresaleMinInterval > 0 {
 		interval = task.FiresaleMinInterval
 	}
-	if task.LastCompletedAt != nil && interval > 0 {
+	if task.Continuation == nil && task.LastCompletedAt != nil && interval > 0 {
 		eligibleAt := task.LastCompletedAt.Add(interval)
 		if s.now().Before(eligibleAt) {
 			verdict.Reason = "cooldown until " + eligibleAt.UTC().Format(time.RFC3339)

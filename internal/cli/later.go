@@ -28,22 +28,24 @@ const maxInlinePromptBytes = 256 * 1024
 // taskFlagValues holds the flag-based task definition shared by `task add`
 // (without --file) and `later`.
 type taskFlagValues struct {
-	name             string
-	prompt           string
-	promptFile       string
-	profile          string
-	fallbackProfiles string
-	defaultPro       string
-	harness          string
-	cwd              string
-	taskType         string
-	tier             string
-	priority         int
-	interval         string
-	firesaleInterval string
-	disabled         bool
-	jsonOutput       bool
-	allowDefault     bool
+	suggestionSchedule   string
+	suggestionResolution string
+	name                 string
+	prompt               string
+	promptFile           string
+	profile              string
+	fallbackProfiles     string
+	defaultPro           string
+	harness              string
+	cwd                  string
+	taskType             string
+	tier                 string
+	priority             int
+	interval             string
+	firesaleInterval     string
+	disabled             bool
+	jsonOutput           bool
+	allowDefault         bool
 }
 
 type laterResult struct {
@@ -63,6 +65,8 @@ func runTaskAddFlags(client apiclient.Client, args []string, stdin io.Reader, st
 	flags.StringVar(&values.prompt, "prompt", "", "inline agent instructions; '-' reads them from stdin")
 	flags.StringVar(&values.promptFile, "prompt-file", "", "workspace-relative prompt file read when the task runs")
 	flags.StringVar(&values.profile, "profile", "", "execution profile ID, or 'auto' to match the current repository")
+	flags.StringVar(&values.suggestionSchedule, "suggestion-schedule", "", "suggestion discovery: once, interval, or after_resolved")
+	flags.StringVar(&values.suggestionResolution, "suggestion-resolution", "", "after_resolved policy: queued or completed (default)")
 	flags.StringVar(&values.fallbackProfiles, "fallback-profiles", "", "comma-separated explicitly approved compatible profile IDs; each may start when capacity is available")
 	flags.StringVar(&values.defaultPro, "default-profile", "", "profile used when --profile auto finds no repository match (requires --allow-default-profile)")
 	flags.BoolVar(&values.allowDefault, "allow-default-profile", false, "acknowledge routing to a possibly unrelated repository")
@@ -158,6 +162,8 @@ func runLater(client apiclient.Client, args []string, stdin io.Reader, stdout, s
 	flags.StringVar(&values.name, "name", "", "task name (default: derived from the text)")
 	flags.StringVar(&values.prompt, "prompt", "", "task text; '-' reads from stdin (recommended for hooks)")
 	flags.StringVar(&values.profile, "profile", "auto", "execution profile ID, or 'auto' to match the current repository")
+	flags.StringVar(&values.suggestionSchedule, "suggestion-schedule", "", "suggestion discovery: once, interval, or after_resolved")
+	flags.StringVar(&values.suggestionResolution, "suggestion-resolution", "", "after_resolved policy: queued or completed (default)")
 	flags.StringVar(&values.fallbackProfiles, "fallback-profiles", "", "comma-separated explicitly approved compatible profile IDs; each may start when capacity is available")
 	flags.StringVar(&values.defaultPro, "default-profile", "", "profile used when no profile matches the current repository (requires --allow-default-profile)")
 	flags.BoolVar(&values.allowDefault, "allow-default-profile", false, "acknowledge routing to a possibly unrelated repository")
@@ -232,6 +238,12 @@ func createTaskFromFlags(ctx context.Context, client apiclient.Client, values ta
 		"execution_profile_id": profileID,
 		"type":                 values.taskType,
 		"dispatch_tier":        values.tier,
+	}
+	if values.suggestionSchedule != "" {
+		body["suggestion_schedule"] = values.suggestionSchedule
+	}
+	if values.suggestionResolution != "" {
+		body["suggestion_resolution"] = values.suggestionResolution
 	}
 	if values.fallbackProfiles != "" {
 		ids := strings.Split(values.fallbackProfiles, ",")

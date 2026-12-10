@@ -214,11 +214,14 @@ AND r.state IN ('preparing', 'running')`, providerAccountID, pool).Scan(&claimed
 	if !task.Enabled || task.State != domain.Queued {
 		return domain.Run{}, fmt.Errorf("task %q is not queued and enabled", taskID)
 	}
+	if err := checkSuggestionReady(ctx, tx, task); err != nil {
+		return domain.Run{}, err
+	}
 	interval := task.MinInterval
-	if limits.ProviderFiresale && task.FiresaleMinInterval > 0 {
+	if task.SuggestionSchedule == "" && limits.ProviderFiresale && task.FiresaleMinInterval > 0 {
 		interval = task.FiresaleMinInterval
 	}
-	if task.LastCompletedAt != nil && interval > 0 && now.Before(task.LastCompletedAt.Add(interval)) {
+	if task.Continuation == nil && task.LastCompletedAt != nil && interval > 0 && now.Before(task.LastCompletedAt.Add(interval)) {
 		return domain.Run{}, fmt.Errorf("task %q minimum interval has not elapsed", taskID)
 	}
 	if task.Continuation == nil && task.RetryNotBefore != nil && now.Before(*task.RetryNotBefore) {

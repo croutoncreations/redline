@@ -74,6 +74,9 @@ type runLogsInput struct {
 }
 
 type taskCreateInput struct {
+	SuggestionSchedule   string `json:"suggestion_schedule,omitempty"`
+	SuggestionResolution string `json:"suggestion_resolution,omitempty"`
+
 	FallbackExecutionProfileIDs []string `json:"fallback_execution_profile_ids,omitempty" jsonschema:"explicit compatible profiles eligible whenever they have spare capacity"`
 	ID                          string   `json:"id,omitempty" jsonschema:"optional stable task ID"`
 	Name                        string   `json:"name" jsonschema:"human-readable task name"`
@@ -91,6 +94,9 @@ type taskCreateInput struct {
 }
 
 type taskUpdateInput struct {
+	SuggestionSchedule   *string `json:"suggestion_schedule,omitempty"`
+	SuggestionResolution *string `json:"suggestion_resolution,omitempty"`
+
 	FallbackExecutionProfileIDs *[]string `json:"fallback_execution_profile_ids,omitempty" jsonschema:"replace eligible fallback profile IDs; empty list pins to primary"`
 	ID                          string    `json:"id" jsonschema:"task ID"`
 	Name                        *string   `json:"name,omitempty" jsonschema:"new human-readable name"`
@@ -222,6 +228,9 @@ type agentContextUpdateInput struct {
 }
 
 type taskView struct {
+	SuggestionSchedule   string `json:"suggestion_schedule,omitempty"`
+	SuggestionResolution string `json:"suggestion_resolution,omitempty"`
+
 	FallbackExecutionProfileIDs  []string            `json:"fallback_execution_profile_ids,omitempty"`
 	ContinuationRunID            string              `json:"continuation_run_id,omitempty"`
 	ID                           string              `json:"id"`
@@ -533,6 +542,8 @@ func (s *server) taskCreate(ctx context.Context, _ *mcp.CallToolRequest, input t
 
 func (s *server) taskUpdate(ctx context.Context, _ *mcp.CallToolRequest, input taskUpdateInput) (*mcp.CallToolResult, Output, error) {
 	body := map[string]any{}
+	putOptional(body, "suggestion_schedule", input.SuggestionSchedule)
+	putOptional(body, "suggestion_resolution", input.SuggestionResolution)
 	putOptional(body, "name", input.Name)
 	putOptional(body, "prompt", input.Prompt)
 	putOptional(body, "prompt_file", input.PromptFile)
@@ -855,6 +866,7 @@ func viewTask(item domain.Task, includePrompt bool) taskView {
 	result := taskView{
 		ID: item.ID, Name: item.Name, PromptFile: item.PromptFile, Priority: item.Priority,
 		QueueSequence: item.QueueSequence, ExecutionProfileID: item.ExecutionProfileID,
+		SuggestionSchedule: item.SuggestionSchedule, SuggestionResolution: item.SuggestionResolution,
 		FallbackExecutionProfileIDs: item.FallbackExecutionProfileIDs, ContinuationRunID: item.ContinuationRunID,
 		RuntimeJobID: item.RuntimeJobID,
 		Type:         item.Type, DispatchTier: item.DispatchTier, MinInterval: item.MinInterval.String(), FiresaleMinInterval: item.FiresaleMinInterval.String(),

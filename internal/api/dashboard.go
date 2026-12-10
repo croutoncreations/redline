@@ -175,6 +175,10 @@ type dashboardDecision struct {
 // dashboardTask intentionally excludes prompts and harness commands. The dashboard is
 // operational telemetry, not a second task-definition API.
 type dashboardTask struct {
+	Repository           string `json:"repository,omitempty"`
+	SuggestionSchedule   string `json:"suggestion_schedule,omitempty"`
+	SuggestionResolution string `json:"suggestion_resolution,omitempty"`
+
 	ID                          string              `json:"id"`
 	Name                        string              `json:"name"`
 	Priority                    int                 `json:"priority"`
@@ -601,6 +605,7 @@ func (s *Server) dashboardData(ctx context.Context) (dashboardResponse, error) {
 		result.Tasks = append(result.Tasks, dashboardTask{
 			ID: task.ID, Name: task.Name, Priority: task.Priority, Type: task.Type, State: task.State, Enabled: task.Enabled,
 			ExecutionProfileID: task.ExecutionProfileID, ProviderAccountID: profile.ProviderAccountID,
+			Repository: profile.Repository, SuggestionSchedule: task.SuggestionSchedule, SuggestionResolution: task.SuggestionResolution,
 			FallbackExecutionProfileIDs: task.FallbackExecutionProfileIDs, ContinuationRunID: task.ContinuationRunID,
 			HarnessType: profile.HarnessType, Model: profile.Model, WorkspaceProvider: profile.WorkspaceProvider,
 			MinInterval: task.MinInterval, FiresaleMinInterval: task.FiresaleMinInterval, RequireRepoChange: task.RequireRepoChange,
