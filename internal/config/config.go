@@ -206,8 +206,11 @@ func (c Config) ResetSignalsInterval() (time.Duration, error) {
 		return 10 * time.Minute, nil
 	}
 	interval, err := time.ParseDuration(c.ResetSignals.PollInterval)
-	if err != nil || interval < 5*time.Minute {
-		return 0, fmt.Errorf("reset_signals poll_interval must be at least 5m")
+	if err != nil {
+		return 0, fmt.Errorf("reset_signals poll_interval %q is not a valid duration (for example 10m): %w", c.ResetSignals.PollInterval, err)
+	}
+	if interval < 5*time.Minute {
+		return 0, fmt.Errorf("reset_signals poll_interval %q must be at least 5m", c.ResetSignals.PollInterval)
 	}
 	return interval, nil
 }
@@ -334,10 +337,10 @@ func (p Provider) EffectiveSessionReserve() float64 {
 
 func (p Provider) validateWeeklyPolicy() error {
 	if p.WeeklyPolicy != "" && p.WeeklyPolicy != "session_only" {
-		return fmt.Errorf("weekly_policy must be empty or session_only")
+		return fmt.Errorf("weekly_policy %q must be empty or session_only", p.WeeklyPolicy)
 	}
 	if p.WeeklyPolicy == "session_only" && !strings.EqualFold(p.Provider, "claude") {
-		return fmt.Errorf("weekly_policy session_only is only for claude accounts")
+		return fmt.Errorf("weekly_policy session_only is only for claude accounts, but provider is %q", p.Provider)
 	}
 	if p.SessionReserve != nil {
 		if p.WeeklyPolicy != "session_only" {
@@ -347,7 +350,7 @@ func (p Provider) validateWeeklyPolicy() error {
 			return err
 		}
 		if *p.SessionReserve == 1 {
-			return fmt.Errorf("session_reserve must be less than 1")
+			return fmt.Errorf("session_reserve must be less than 1, got %v", *p.SessionReserve)
 		}
 	}
 	return nil
@@ -562,7 +565,7 @@ func LoadForService(path string) (Config, error) { return load(path, false) }
 func load(path string, validateBootstrapRelay bool) (Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return Config{}, fmt.Errorf("read config: %w", err)
+		return Config{}, fmt.Errorf("read config %s: %w (pass --config or create the file; see config.example.yaml)", path, err)
 	}
 	cfg, warnings, err := decode(data)
 	if err != nil {
@@ -570,7 +573,7 @@ func load(path string, validateBootstrapRelay bool) (Config, error) {
 	}
 	cfg.SourcePath, err = filepath.Abs(path)
 	if err != nil {
-		return Config{}, fmt.Errorf("resolve config path: %w", err)
+		return Config{}, fmt.Errorf("resolve config path %q: %w", path, err)
 	}
 	cfg.Warnings = warnings
 	cfg.ConfigPath = path
@@ -734,16 +737,16 @@ func validateAccountFields(name string, provider Provider) error {
 
 func (cfg *Config) validate(validateBootstrapRelay bool) error {
 	if cfg.Database == "" {
-		return fmt.Errorf("database is required")
+		return fmt.Errorf("database is required: set database to the SQLite file path")
 	}
 	if cfg.ActivePolicy == "" {
-		return fmt.Errorf("active_policy is required")
+		return fmt.Errorf("active_policy is required: set it to one of the names under policies")
 	}
 	if _, ok := cfg.Policies[cfg.ActivePolicy]; !ok {
-		return fmt.Errorf("active_policy %q is not defined under policies", cfg.ActivePolicy)
+		return fmt.Errorf("active_policy %q is not defined under policies (defined: %s)", cfg.ActivePolicy, strings.Join(sortedKeys(cfg.Policies), ", "))
 	}
 	if len(cfg.Providers) == 0 {
-		return fmt.Errorf("at least one provider is required")
+		return fmt.Errorf("at least one provider is required: add an entry under providers")
 	}
 	if validateBootstrapRelay {
 		bootstrap, err := ResolveRelayBootstrap(cfg.Relay)
@@ -1002,4 +1005,13 @@ func fraction(name string, value float64) error {
 		return fmt.Errorf("%s must be between 0 and 1, got %v", name, value)
 	}
 	return nil
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for key := range m {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
 }
