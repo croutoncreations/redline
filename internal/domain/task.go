@@ -136,13 +136,14 @@ type Workspace struct {
 // Continuation preserves workspace ownership across quota-limited attempts. It is
 // service-owned state, never accepted from task creation/update input.
 type Continuation struct {
-	Prompt       string           `json:"prompt,omitempty"`
-	ProgressFile string           `json:"progress_file"`
-	OriginRunID  string           `json:"origin_run_id"`
-	RunID        string           `json:"run_id"`
-	Workspace    Workspace        `json:"workspace"`
-	Profile      ExecutionProfile `json:"profile"`
-	StoppedAt    time.Time        `json:"stopped_at"`
+	SourceRevision string           `json:"source_revision,omitempty"`
+	Prompt         string           `json:"prompt,omitempty"`
+	ProgressFile   string           `json:"progress_file"`
+	OriginRunID    string           `json:"origin_run_id"`
+	RunID          string           `json:"run_id"`
+	Workspace      Workspace        `json:"workspace"`
+	Profile        ExecutionProfile `json:"profile"`
+	StoppedAt      time.Time        `json:"stopped_at"`
 }
 
 type Task struct {

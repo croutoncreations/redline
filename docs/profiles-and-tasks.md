@@ -254,23 +254,64 @@ keeps its account's concurrency slot, so give a long-running hook its own timeou
 `timeout 2h ...`). Whatever the other harness or endpoint costs is not counted against any
 Redline account.
 
-### Retrying after the reset
+### Continuing after a usage limit
 
-Set `retry_after_usage_limit: true` on the profile (in the dashboard: **Retry after the usage
-limit resets**) to put a usage-limited job back in the queue. It is held until the reset time the
-CLI reported plus two minutes, or for one hour when no reset time was reported. After that it
-goes through the scheduler like any other queued job, so it also waits for usage polling to show
-the allowance is back. While held, the scheduler lists it with "waiting for the usage limit to
-reset at ...".
+Set `retry_after_usage_limit: true` on a local `git-worktree` or DevX execution profile to
+continue work after a quota stop. Redline preserves the same managed workspace, records the
+attempt as `waiting_for_capacity`, and queues the task again. It verifies the originating
+worktree path, registered Git branch, and DevX session identity before continuing. Missing,
+moved, symlinked, or switched workspaces require manual recovery; they are never recreated.
+Existing-directory, command-prepared and remote runtime workspaces are not supported for
+automatic continuation. A service crash still requires explicit inspection and retry.
 
-The retry starts a fresh run in a new workspace. The stopped run's workspace and session are
-kept, and Redline does not resume that session itself. Have the prompt check the repository for
-earlier progress, or use `on_usage_limit_command` to resume the session.
+The next attempt receives the original task and the path to a progress note under
+`.redline/progress/<origin-run-id>.md`. Agents are instructed to update that note at milestones;
+a hard interruption may leave it incomplete, so the next agent also inspects the actual files.
+Continuation starts a fresh harness session, possibly with another approved harness. It does not
+try to transplant a provider's private conversation state. Prepare hooks run once; finalize and
+cleanup run after successful completion. Quota stops preserve the workspace without either hook.
 
-There is no retry when the usage limit command finished the job. After three retries in a row
-that stop at the limit again, the task is marked failed instead. A completed run, or a manual
-`redline task retry`, resets the count. A manual retry of a held job also starts it now instead
-of waiting for the reset.
+The exhausted account is held until the reported reset plus two minutes, or for one hour if no
+reset was reported. A newly observed allowance reading is also required. This hold protects other
+queued jobs on that account. Every attempt still passes ordinary reserves, model pools, pause,
+freshness, dispatch-tier and concurrency checks. Three automatic continuations are allowed; a
+fourth quota stop leaves the task failed for inspection. Waiting for capacity sends no failure
+notification. Manual retry resets the retry count but cannot bypass an account's capacity hold.
+
+Do not combine automatic retry with `on_usage_limit_command`: that command can cause external
+side effects, and Redline cannot safely repeat it. A configured hook remains a separate, manual
+escape hatch for profiles without automatic retry or multi-profile routing.
+
+### Using spare capacity on any approved account
+
+A task can name `fallback_execution_profile_ids` alongside its usual `execution_profile_id`:
+
+```yaml
+id: improve-tests
+name: Improve tests when capacity is available
+prompt: Find and close one meaningful test gap. Run the affected tests.
+execution_profile_id: claude-repo
+fallback_execution_profile_ids: [codex-repo, claude-second-account-repo]
+type: one_off
+```
+
+Create this with `redline task add --file task.yaml`, or use `--fallback-profiles codex-repo,claude-second-account-repo` with `task add`/`later`. Set the same fields through the tasks
+HTTP API or MCP. These profiles are eligible **from the first attempt**, not just after a failure.
+Each account's scheduler can claim the task when its own capacity is eligible; the transaction
+allows only one attempt at a time. Manual Run now tries the approved accounts in list order.
+
+Profiles must share repository, base branch, workspace configuration, cleanup policy, prepare
+and finalize commands, and automatic-retry setting. Their harness, model, and harness arguments
+may differ because selecting them explicitly authorizes those execution choices. Remote contexts
+and usage-limit hooks cannot be mixed into automatic routing. Removing a referenced profile or
+editing it into an incompatible configuration is refused. To enable automatic quota handoff,
+enable retry on every selected profile. With retry disabled, multi-account routing chooses the
+first attempt's account but does not automatically continue a quota-limited run.
+
+Run records expose the actual `execution_profile_id` and `resumed_from_run_id`; the task retains
+its preferred profile and its explicit fallback list. A task waiting to continue exposes
+`continuation_run_id`. The original prompt is retained across attempts; changing its scope
+requires a new task rather than silently changing partially completed work.
 
 For report-only tasks such as release readiness, choose a profile whose prepare/finalize hooks
 and custom harness commands do not change repository files, commit, push, open pull requests,

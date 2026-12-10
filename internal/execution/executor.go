@@ -244,6 +244,21 @@ func (e Executor) Execute(
 	agentError := ""
 	handedOff := false
 	if usageLimit {
+		if holds, ok := e.Store.(interface {
+			RecordCapacityHold(context.Context, string, time.Time, time.Time) error
+		}); ok {
+			stopped := e.now().UTC()
+			until := stopped.Add(usageLimitRetryFallback)
+			if harnessResult.UsageLimit.ResetsAt != nil {
+				until = harnessResult.UsageLimit.ResetsAt.Add(usageLimitRetryMargin)
+				if until.Before(stopped) {
+					until = stopped
+				}
+			}
+			if err := holds.RecordCapacityHold(ctx, run.ProviderAccountID, until, stopped); err != nil {
+				return e.complete(ctx, run, task, domain.RunCompletion{State: domain.RunFailed, ExitCode: harnessResult.ExitCode, Error: "record exhausted account: " + err.Error(), FinalizeState: "preserved"})
+			}
+		}
 		agentError = harnessResult.Failure
 		handedOff = e.handleUsageLimit(ctx, run, task, profile, prepared, harnessResult)
 		if handedOff {
@@ -300,7 +315,7 @@ func (e Executor) Execute(
 			if task.Continuation != nil && task.Continuation.Prompt != "" {
 				originalPrompt = task.Continuation.Prompt
 			}
-			c := &domain.Continuation{OriginRunID: originID, RunID: run.ID, Workspace: prepared, Profile: profile, StoppedAt: e.now().UTC(), Prompt: originalPrompt, ProgressFile: progressFile}
+			c := &domain.Continuation{SourceRevision: run.SourceRevision, OriginRunID: originID, RunID: run.ID, Workspace: prepared, Profile: profile, StoppedAt: e.now().UTC(), Prompt: originalPrompt, ProgressFile: progressFile}
 			return e.complete(ctx, run, task, domain.RunCompletion{State: domain.RunFailed, ExitCode: harnessResult.ExitCode, Error: agentError, OutputFile: harnessResult.OutputFile, ErrorFile: harnessResult.ErrorFile, FinalizeState: "preserved", Summary: "Waiting for spare capacity; progress is preserved for the next approved account.", Outcome: "waiting_for_capacity", RetryAt: retryAt, Continuation: c})
 		}
 	}

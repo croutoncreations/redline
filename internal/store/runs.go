@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -34,6 +35,7 @@ AND r.state IN ('preparing', 'running')`, providerAccountID, pool).Scan(&active)
 }
 
 type AdmissionLimits struct {
+	ProfileSnapshot    *domain.ExecutionProfile
 	ExecutionProfileID string
 	SnapshotObservedAt time.Time
 
@@ -156,6 +158,30 @@ AND r.state IN ('preparing', 'running')`, providerAccountID, pool).Scan(&claimed
 	selected, err := routingProfile(ctx, tx, selectedID)
 	if err != nil {
 		return domain.Run{}, err
+	}
+	if limits.ProfileSnapshot != nil {
+		expected := *limits.ProfileSnapshot
+		expected.CreatedAt = time.Time{}
+		expected.ClaudeConfigDir = ""
+		expected.APICreditsVendor = ""
+		expected.APICreditsKey = ""
+		expected.APICreditsOrganization = ""
+		// Empty and nil argv slices have the same execution meaning.
+		if len(expected.HarnessArgs) == 0 {
+			expected.HarnessArgs = nil
+		}
+		if len(selected.HarnessArgs) == 0 {
+			selected.HarnessArgs = nil
+		}
+		if len(expected.WorkspaceArgs) == 0 {
+			expected.WorkspaceArgs = nil
+		}
+		if len(selected.WorkspaceArgs) == 0 {
+			selected.WorkspaceArgs = nil
+		}
+		if !reflect.DeepEqual(expected, selected) {
+			return domain.Run{}, fmt.Errorf("%w: execution profile changed during admission", ErrConflict)
+		}
 	}
 	if selected.ProviderAccountID != providerAccountID {
 		return domain.Run{}, fmt.Errorf("%w: selected profile belongs to another account", ErrConflict)

@@ -83,7 +83,7 @@ func TestTaskAddWithFlagsCreatesTaskWithoutYAML(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	exit := cli.RunWithInput([]string{"--api", server.URL, "task", "add",
 		"--name", "Parser tests", "--prompt", "-", "--profile", "claude-repo",
-		"--tier", "well_behind", "--priority", "70", "--disabled", "--json"},
+		"--tier", "well_behind", "--priority", "70", "--disabled", "--json", "--fallback-profiles", "codex-repo, claude-second"},
 		strings.NewReader("Add table tests for the parser.\n"), &stdout, &stderr, time.Now)
 	if exit != 0 {
 		t.Fatalf("exit=%d stderr=%s", exit, stderr.String())
@@ -93,6 +93,10 @@ func TestTaskAddWithFlagsCreatesTaskWithoutYAML(t *testing.T) {
 		api.created["dispatch_tier"] != "well_behind" || api.created["type"] != "one_off" ||
 		api.created["priority"] != float64(70) || api.created["enabled"] != false {
 		t.Fatalf("create body = %#v", api.created)
+	}
+	fallbacks, ok := api.created["fallback_execution_profile_ids"].([]any)
+	if !ok || len(fallbacks) != 2 || fallbacks[0] != "codex-repo" || fallbacks[1] != "claude-second" {
+		t.Fatalf("fallbacks=%#v", api.created)
 	}
 	var output struct {
 		ID string `json:"id"`

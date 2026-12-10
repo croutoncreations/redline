@@ -48,6 +48,8 @@ func (s *Server) evaluateCandidate(ctx context.Context, provider string, task do
 
 func (s *Server) dispatchAcrossTaskProfiles(ctx context.Context, task domain.Task, trigger string) (schedulerResponse, bool, error) {
 	var response schedulerResponse
+	var firstErr error
+	evaluated := false
 	seen := map[string]bool{}
 	for _, id := range append([]string{task.ExecutionProfileID}, task.FallbackExecutionProfileIDs...) {
 		profile, err := s.store.GetProfile(ctx, id)
@@ -60,9 +62,22 @@ func (s *Server) dispatchAcrossTaskProfiles(ctx context.Context, task domain.Tas
 		seen[profile.ProviderAccountID] = true
 		var admitted bool
 		response, admitted, err = s.dispatch(ctx, schedulerRequest{ProviderAccountID: profile.ProviderAccountID, RequestedTaskID: task.ID}, trigger)
-		if err != nil || admitted {
-			return response, admitted, err
+		if admitted {
+			return response, true, err
 		}
+		if err != nil {
+			if isContextCancellation(err) {
+				return response, false, err
+			}
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		evaluated = true
+	}
+	if !evaluated && firstErr != nil {
+		return response, false, firstErr
 	}
 	return response, false, nil
 }

@@ -32,6 +32,7 @@ type taskFlagValues struct {
 	prompt           string
 	promptFile       string
 	profile          string
+	fallbackProfiles string
 	defaultPro       string
 	harness          string
 	cwd              string
@@ -62,6 +63,7 @@ func runTaskAddFlags(client apiclient.Client, args []string, stdin io.Reader, st
 	flags.StringVar(&values.prompt, "prompt", "", "inline agent instructions; '-' reads them from stdin")
 	flags.StringVar(&values.promptFile, "prompt-file", "", "workspace-relative prompt file read when the task runs")
 	flags.StringVar(&values.profile, "profile", "", "execution profile ID, or 'auto' to match the current repository")
+	flags.StringVar(&values.fallbackProfiles, "fallback-profiles", "", "comma-separated explicitly approved compatible profile IDs; each may start when capacity is available")
 	flags.StringVar(&values.defaultPro, "default-profile", "", "profile used when --profile auto finds no repository match (requires --allow-default-profile)")
 	flags.BoolVar(&values.allowDefault, "allow-default-profile", false, "acknowledge routing to a possibly unrelated repository")
 	flags.StringVar(&values.harness, "harness", "claude-code", "harness type matched by --profile auto")
@@ -156,6 +158,7 @@ func runLater(client apiclient.Client, args []string, stdin io.Reader, stdout, s
 	flags.StringVar(&values.name, "name", "", "task name (default: derived from the text)")
 	flags.StringVar(&values.prompt, "prompt", "", "task text; '-' reads from stdin (recommended for hooks)")
 	flags.StringVar(&values.profile, "profile", "auto", "execution profile ID, or 'auto' to match the current repository")
+	flags.StringVar(&values.fallbackProfiles, "fallback-profiles", "", "comma-separated explicitly approved compatible profile IDs; each may start when capacity is available")
 	flags.StringVar(&values.defaultPro, "default-profile", "", "profile used when no profile matches the current repository (requires --allow-default-profile)")
 	flags.BoolVar(&values.allowDefault, "allow-default-profile", false, "acknowledge routing to a possibly unrelated repository")
 	flags.StringVar(&values.harness, "harness", "claude-code", "harness type matched by --profile auto")
@@ -229,6 +232,16 @@ func createTaskFromFlags(ctx context.Context, client apiclient.Client, values ta
 		"execution_profile_id": profileID,
 		"type":                 values.taskType,
 		"dispatch_tier":        values.tier,
+	}
+	if values.fallbackProfiles != "" {
+		ids := strings.Split(values.fallbackProfiles, ",")
+		for i := range ids {
+			ids[i] = strings.TrimSpace(ids[i])
+			if ids[i] == "" {
+				return laterResult{}, fmt.Errorf("fallback profile IDs must not be empty")
+			}
+		}
+		body["fallback_execution_profile_ids"] = ids
 	}
 	if values.prompt != "" {
 		body["prompt"] = values.prompt

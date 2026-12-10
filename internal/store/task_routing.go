@@ -14,12 +14,15 @@ import (
 
 func routingProfile(ctx context.Context, tx *sql.Tx, id string) (domain.ExecutionProfile, error) {
 	var p domain.ExecutionProfile
-	var args string
-	err := tx.QueryRowContext(ctx, `SELECT id, provider_account_id, agent_context_id, harness_type, workspace_provider, workspace_args_json, repository, base_branch, require_clean, cleanup_policy, prepare_command, finalize_command, on_usage_limit_command, retry_after_usage_limit FROM execution_profiles WHERE id=?`, id).Scan(&p.ID, &p.ProviderAccountID, &p.AgentContextID, &p.HarnessType, &p.WorkspaceProvider, &args, &p.Repository, &p.BaseBranch, &p.RequireClean, &p.CleanupPolicy, &p.PrepareCommand, &p.FinalizeCommand, &p.OnUsageLimitCommand, &p.RetryAfterUsageLimit)
+	var args, harnessArgs string
+	err := tx.QueryRowContext(ctx, `SELECT id, provider_account_id, agent_context_id, harness_type, workspace_provider, workspace_args_json, repository, base_branch, require_clean, cleanup_policy, prepare_command, finalize_command, on_usage_limit_command, retry_after_usage_limit,model,harness_args_json,harness_command,budget_model_group FROM execution_profiles WHERE id=?`, id).Scan(&p.ID, &p.ProviderAccountID, &p.AgentContextID, &p.HarnessType, &p.WorkspaceProvider, &args, &p.Repository, &p.BaseBranch, &p.RequireClean, &p.CleanupPolicy, &p.PrepareCommand, &p.FinalizeCommand, &p.OnUsageLimitCommand, &p.RetryAfterUsageLimit, &p.Model, &harnessArgs, &p.HarnessCommand, &p.BudgetModelGroup)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, fmt.Errorf("execution profile %q does not exist", id)
 	}
 	if err != nil {
+		return p, err
+	}
+	if err = json.Unmarshal([]byte(harnessArgs), &p.HarnessArgs); err != nil {
 		return p, err
 	}
 	err = json.Unmarshal([]byte(args), &p.WorkspaceArgs)
@@ -68,9 +71,9 @@ func validateTaskRoutes(ctx context.Context, tx *sql.Tx, task domain.Task) error
 	return nil
 }
 
-// TaskAccountHold must be checked with fresh telemetry, even after the reset
-// deadline passes. The table is task/account scoped so other approved accounts
-// can continue immediately without re-spending an exhausted account.
+// TaskAccountHold returns the account-wide hold protecting this task and every
+// other queued task. Other approved accounts can continue with fresh telemetry.
+// The task argument is retained for callers that explain a specific task wait.
 func (d *DB) TaskAccountHold(ctx context.Context, taskID, providerID string) (notBefore, stoppedAt time.Time, err error) {
 	var n, s string
 	err = d.db.QueryRowContext(ctx, `SELECT not_before,stopped_at FROM provider_capacity_holds WHERE provider_account_id=?`, providerID).Scan(&n, &s)
@@ -90,4 +93,11 @@ func (d *DB) TaskAccountHold(ctx context.Context, taskID, providerID string) (no
 
 func eligibleProfile(task domain.Task, id string) bool {
 	return id == task.ExecutionProfileID || slices.Contains(task.FallbackExecutionProfileIDs, id)
+}
+
+// RecordCapacityHold stops every queued task on an exhausted account, including
+// accounts used by tasks that did not opt in to automatic continuation.
+func (d *DB) RecordCapacityHold(ctx context.Context, provider string, until, stopped time.Time) error {
+	_, err := d.db.ExecContext(ctx, `INSERT INTO provider_capacity_holds(provider_account_id,not_before,stopped_at) VALUES(?,?,?) ON CONFLICT(provider_account_id) DO UPDATE SET not_before=MAX(not_before,excluded.not_before),stopped_at=MAX(stopped_at,excluded.stopped_at)`, provider, formatTime(until), formatTime(stopped))
+	return err
 }

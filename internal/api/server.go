@@ -2514,7 +2514,7 @@ func (s *Server) dispatchCore(
 		return response, false, err
 	}
 	response.SelectedTask = &task
-	limits := store.AdmissionLimits{ExecutionProfileID: profile.ID, SnapshotObservedAt: response.Snapshot.ObservedAt, Provider: maxConcurrent, Pools: configuredProvider.PoolConcurrency, ProviderFiresale: firesale,
+	limits := store.AdmissionLimits{ProfileSnapshot: &profile, ExecutionProfileID: profile.ID, SnapshotObservedAt: response.Snapshot.ObservedAt, Provider: maxConcurrent, Pools: configuredProvider.PoolConcurrency, ProviderFiresale: firesale,
 		MaxActiveForReservation: creditsReservationLimit(configuredProvider, response.Snapshot)}
 	if profile.AgentContextID != "" {
 		agentContext, contextErr := s.store.GetAgentContext(ctx, profile.AgentContextID)
@@ -2763,7 +2763,10 @@ func (s *Server) evaluateCandidateProfile(
 		return verdict, nil
 	}
 	verdict.Revision = suppliedRevision
-	if verdict.Revision == "" && profile.Repository != "" {
+	if task.Continuation != nil {
+		verdict.Revision = task.Continuation.SourceRevision
+	}
+	if task.Continuation == nil && verdict.Revision == "" && profile.Repository != "" {
 		cached, ok := revisions[profile.ID]
 		if !ok {
 			cached.revision, cached.err = s.revision.Resolve(ctx, profile)

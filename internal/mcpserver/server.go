@@ -248,16 +248,19 @@ type taskView struct {
 }
 
 type runSummary struct {
-	ID                string          `json:"id"`
-	TaskID            string          `json:"task_id"`
-	ProviderAccountID string          `json:"provider_account_id"`
-	State             domain.RunState `json:"state"`
-	StartedAt         time.Time       `json:"started_at"`
-	CompletedAt       *time.Time      `json:"completed_at,omitempty"`
-	ExitCode          *int            `json:"exit_code,omitempty"`
-	Error             string          `json:"error,omitempty"`
-	FinalizeState     string          `json:"finalize_state,omitempty"`
-	FinalizeError     string          `json:"finalize_error,omitempty"`
+	ExecutionProfileID string          `json:"execution_profile_id,omitempty"`
+	ResumedFromRunID   string          `json:"resumed_from_run_id,omitempty"`
+	Outcome            string          `json:"outcome,omitempty"`
+	ID                 string          `json:"id"`
+	TaskID             string          `json:"task_id"`
+	ProviderAccountID  string          `json:"provider_account_id"`
+	State              domain.RunState `json:"state"`
+	StartedAt          time.Time       `json:"started_at"`
+	CompletedAt        *time.Time      `json:"completed_at,omitempty"`
+	ExitCode           *int            `json:"exit_code,omitempty"`
+	Error              string          `json:"error,omitempty"`
+	FinalizeState      string          `json:"finalize_state,omitempty"`
+	FinalizeError      string          `json:"finalize_error,omitempty"`
 }
 
 type runEventView struct {
@@ -869,6 +872,7 @@ func viewTask(item domain.Task, includePrompt bool) taskView {
 func summarizeRun(run domain.Run) runSummary {
 	return runSummary{
 		ID: run.ID, TaskID: run.TaskID, ProviderAccountID: run.ProviderAccountID,
+		ExecutionProfileID: run.ExecutionProfileID, ResumedFromRunID: run.ResumedFromRunID, Outcome: run.Outcome,
 		State: run.State, StartedAt: run.StartedAt, CompletedAt: run.CompletedAt,
 		ExitCode: run.ExitCode, Error: run.Error, FinalizeState: run.FinalizeState,
 		FinalizeError: run.FinalizeError,

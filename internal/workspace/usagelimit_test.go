@@ -15,6 +15,7 @@ func TestUsageLimitHookRunsInWorkspaceWithPromptAndContext(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses a POSIX shell")
 	}
+	t.Setenv("REDLINE_OPENAI_SESSION_KEY", "must-not-inherit")
 	dir := t.TempDir()
 	artifacts := t.TempDir()
 	manager := workspace.Manager{OutputDirectory: artifacts}
@@ -25,7 +26,7 @@ func TestUsageLimitHookRunsInWorkspaceWithPromptAndContext(t *testing.T) {
 			HarnessType: "claude-code",
 			OnUsageLimitCommand: `cat > handoff-prompt.txt; ` +
 				`printf '%s|%s|%s|%s|%s' "$REDLINE_HARNESS" "$REDLINE_HARNESS_SESSION_ID" "$REDLINE_USAGE_LIMIT_TYPE" "$REDLINE_USAGE_LIMIT_RESETS_AT" "$PWD" > handoff-env.txt; ` +
-				`echo took over`,
+				`test -z "$REDLINE_OPENAI_SESSION_KEY" || exit 17; echo took over`,
 		},
 		Workspace: domain.Workspace{Directory: dir},
 	}

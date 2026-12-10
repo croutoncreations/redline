@@ -270,10 +270,14 @@ func (d *DB) UpdateTask(ctx context.Context, task domain.Task, now time.Time) er
 	}
 	fallbackJSON, _ := json.Marshal(task.FallbackExecutionProfileIDs)
 	var state domain.TaskState
-	if err := tx.QueryRowContext(ctx, `SELECT state FROM tasks WHERE id = ?`, task.ID).Scan(&state); errors.Is(err, sql.ErrNoRows) {
+	var oldPrompt, oldPromptFile, continuationJSON string
+	if err := tx.QueryRowContext(ctx, `SELECT state,prompt,prompt_file,continuation_json FROM tasks WHERE id = ?`, task.ID).Scan(&state, &oldPrompt, &oldPromptFile, &continuationJSON); errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("%w: task %q", ErrNotFound, task.ID)
 	} else if err != nil {
 		return fmt.Errorf("read task state: %w", err)
+	}
+	if continuationJSON != "{}" && (task.Prompt != oldPrompt || task.PromptFile != oldPromptFile) {
+		return fmt.Errorf("%w: a continued task retains its original prompt; create a new task to change its scope", ErrConflict)
 	}
 	if state == domain.Running {
 		return fmt.Errorf("%w: running task %q cannot be edited", ErrConflict, task.ID)

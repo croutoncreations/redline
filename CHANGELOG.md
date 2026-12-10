@@ -26,6 +26,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   the Android app and the Mac menu bar, until you queue them with one tap (on your default account
   or one you pick), snooze, dismiss or let them expire. Also in the CLI (`redline followups`), the
   MCP server and the API. See [Follow-ups](docs/followups.md).
+- Jobs can list explicitly approved fallback execution profiles and start on whichever account
+  has eligible spare capacity. Quota-limited jobs with automatic retry enabled continue in the
+  same verified Git worktree or local DevX workspace, with progress notes and attempt lineage.
+  Exhausted accounts wait for reset and fresh telemetry; continuation never bypasses admission
+  policy or runs two attempts of a job concurrently. See `docs/profiles-and-tasks.md`.
+
 - Redline now recognizes a run that stopped because the account hit its usage limit, for
   Claude Code, Codex CLI, and pi. This includes Claude runs that exit 0 at the limit. Such a
   run is recorded as `usage_limited`, with the harness session ID and reset time, and its
