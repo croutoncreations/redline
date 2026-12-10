@@ -126,7 +126,7 @@ func TestDigestMigrationAppliesWithHigherVersionPresent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = raw.Exec(`DROP TABLE digest_checkpoint; DELETE FROM schema_migrations WHERE version=48; INSERT INTO schema_migrations(version) VALUES(50)`); err != nil {
+	if _, err = raw.Exec(`DROP TABLE digest_checkpoint; DELETE FROM schema_migrations WHERE version=48; INSERT OR IGNORE INTO schema_migrations(version) VALUES(50)`); err != nil {
 		t.Fatal(err)
 	}
 	raw.Close()
