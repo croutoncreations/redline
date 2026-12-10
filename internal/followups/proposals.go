@@ -173,6 +173,10 @@ func ReadProposals(path string, profiles []domain.ExecutionProfile, sourceProfil
 				reject("profile is not a Redline profile")
 				continue
 			}
+			if p.Repository != "" && cleanRepo(p.Repository) != repo {
+				reject("repository must match the selected profile")
+				continue
+			}
 			if p.Repository == "" {
 				p.Repository = repo
 			}

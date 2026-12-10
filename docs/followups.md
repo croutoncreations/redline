@@ -36,8 +36,9 @@ If you make it recurring, retain the same job and use stable finding IDs. Dedupl
 refreshes matching **open or snoozed** items from that job; it does not suppress a new proposal after
 an older one was queued or dismissed, or deduplicate across different discovery jobs. Check existing
 jobs and inbox history when access is available, and review repeated proposals before queueing.
-**Any account with surplus** currently chooses one profile when queueing; it does not keep the job
-eligible across accounts or transfer unfinished work between them.
+**Any account with surplus** snapshots the compatible subscription profiles when queueing. The job
+can run on any of those accounts as capacity becomes available; profiles added later are not silently
+included. The run records the account actually used.
 
 ## For job authors: proposing follow-ups
 
@@ -103,9 +104,11 @@ their reasons recorded on the run as a `followups.proposed` event; the valid one
 - **Badge.** The unread count shows in the dashboard topbar, the mobile Inbox tab, the Android app and
   the Mac menu bar. It counts open follow-ups you haven't acted on. Opening the inbox doesn't clear
   it; acting on an item or **Mark all as read** does.
-- **Queue** creates a one-off task on your default account. The caret next to it picks another
-  account. Accounts are listed with their weekly allowance left; ones that can't run now are shown
-  with the reason. **Queue now** also makes one budget-checked dispatch attempt, like **Run now**.
+- **Queue** creates one one-off task using your target setting. **Any account with surplus** keeps
+  it eligible across compatible subscription profiles; an explicitly chosen profile, source account
+  or specific-account default stays pinned. Accounts are listed with their weekly allowance left;
+  ones that can't run now are shown with the reason. **Queue now** checks the approved routes until
+  one admits the task, using the normal budget checks. If none can run, the task stays queued.
 - **Review** shows the finding beside the prompt. Edit the prompt; it's saved as a draft, marked
   *Edited*, with **Reset to proposed** to go back.
 - **Snooze** hides an item for 1, 3 or 7 days, and its expiry pauses while snoozed. **Dismiss** closes
@@ -118,12 +121,29 @@ their reasons recorded on the run as a `followups.proposed` event; the valid one
 
 | Setting | Default | |
 |---|---|---|
-| Default account | Any account with surplus | `any` picks the repository's profile whose account has the most weekly allowance left. `source` uses the proposing run's profile. Or pick one account. |
+| Default account | Any account with surplus | `any` snapshots compatible subscription profiles and selects an eligible account at dispatch. `source` uses the proposing run's profile. Or pick one account. |
 | Expiry | 30 days | 7, 14, 30, 90 days or never. Untouched items expire after this; expired items can be restored. |
 | Expiry by severity | Critical and high never expire | Overrides the default for a severity. |
 | Expiry per job | None | `task_ttl_days: {"<task id>": 14}` overrides the default for one job's items (not the severity overrides). |
 | Push | High and critical | `high`, `all` or `off`. |
 | Require review | Off | Every Queue becomes Review: a follow-up can only be queued from its review screen (or `redline followups queue --reviewed` after `show`). Queue all, one-tap notification Queue and the MCP queue tool are refused. |
+
+### Which profiles can share a queued follow-up?
+
+Automatic alternatives share the proposing profile's repository, base branch, workspace and lifecycle
+settings. A proposal naming another profile uses that profile as its compatibility anchor. Ordinary
+local harnesses may differ when both use default arguments and commands. Custom arguments or commands
+must match within a harness; cross-harness custom policies require explicit job-route configuration.
+Remote contexts, incompatible hooks, unconfigured accounts and API-credit accounts are not added by
+**Any account with surplus**. Choose an API-credit profile explicitly if that is where you want the job.
+A proposal's repository must match its named profile.
+
+Waiting, paused or signed-out subscription accounts may be retained as alternatives: queueing does
+not spend quota, and dispatch still requires valid login, fresh telemetry, policy permission and a
+free concurrency slot. If the requested repository differs from the proposing profile without a named
+matching profile, select the execution profile explicitly. Source/specific-account defaults never
+silently fall back to a different account. The initially preferred profile shown on the queued item is
+not a promise about which account will eventually execute it; inspect the run for that attribution.
 
 ## Notifications
 

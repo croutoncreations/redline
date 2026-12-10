@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -157,10 +159,11 @@ func (s *Server) editFollowup(w http.ResponseWriter, r *http.Request) {
 }
 
 type followupTargetsResponse struct {
-	DefaultProfileID string             `json:"default_profile_id,omitempty"`
-	DefaultError     string             `json:"default_error,omitempty"`
-	DefaultTarget    string             `json:"default_target"`
-	Targets          []followups.Target `json:"targets"`
+	DefaultProfileID   string             `json:"default_profile_id,omitempty"`
+	DefaultError       string             `json:"default_error,omitempty"`
+	DefaultTarget      string             `json:"default_target"`
+	FallbackProfileIDs []string           `json:"fallback_profile_ids,omitempty"`
+	Targets            []followups.Target `json:"targets"`
 }
 
 func (s *Server) followupTargets(w http.ResponseWriter, r *http.Request) {
@@ -176,10 +179,11 @@ func (s *Server) followupTargets(w http.ResponseWriter, r *http.Request) {
 	}
 	settings := followups.LoadSettings(r.Context(), s.store)
 	response := followupTargetsResponse{DefaultTarget: settings.DefaultTarget, Targets: followups.Targets(item, profiles, accounts)}
-	if target, err := followups.ResolveTarget(item, "", settings, profiles, accounts); err != nil {
+	if target, fallbacks, err := s.resolveFollowupQueueTargets(item, "", settings, profiles, accounts); err != nil {
 		response.DefaultError = err.Error()
 	} else {
 		response.DefaultProfileID = target.ProfileID
+		response.FallbackProfileIDs = fallbacks
 	}
 	writeJSON(w, http.StatusOK, response)
 }
@@ -325,11 +329,7 @@ func (s *Server) queueFollowup(w http.ResponseWriter, r *http.Request) {
 	}
 	response := queueFollowupResponse{Task: task}
 	if request.Now {
-		if profile, err := s.store.GetProfile(r.Context(), task.ExecutionProfileID); err != nil {
-			response.DispatchError = err.Error()
-		} else if dispatched, _, err := s.dispatch(r.Context(), schedulerRequest{
-			ProviderAccountID: profile.ProviderAccountID, RequestedTaskID: task.ID,
-		}, "manual-task"); err != nil {
+		if dispatched, _, err := s.dispatchAcrossTaskProfiles(r.Context(), task, "manual-task"); err != nil {
 			response.DispatchError = err.Error()
 		} else {
 			response.Dispatch = &dispatched
@@ -362,14 +362,85 @@ func (s *Server) queueOneFollowup(ctx context.Context, id string, request queueF
 	if settings.RequireReview && !request.Reviewed {
 		return domain.Task{}, fmt.Errorf("%w: review required: open the follow-up and queue it from its review", store.ErrConflict)
 	}
-	target, err := followups.ResolveTarget(item, request.ProfileID, settings, profiles, accounts)
+	target, fallbacks, err := s.resolveFollowupQueueTargets(item, request.ProfileID, settings, profiles, accounts)
 	if err != nil {
 		return domain.Task{}, fmt.Errorf("%w: %v", errBadTarget, err)
 	}
 	return s.store.QueueFollowup(ctx, id, store.QueueFollowupRequest{
-		ProfileID: target.ProfileID, Prompt: request.Prompt, Note: request.Note,
+		ProfileID: target.ProfileID, FallbackProfileIDs: fallbacks, Prompt: request.Prompt, Note: request.Note,
 		Footer: followupFooter(item),
 	}, s.now().UTC())
+}
+
+// resolveFollowupQueueTargets snapshots routing permission, not current capacity.
+// Paused, signed-out and waiting accounts may recover later; admission still
+// checks their live status. Paid API credits never join this automatic set.
+func (s *Server) resolveFollowupQueueTargets(item domain.Followup, explicit string, settings followups.Settings, profiles []domain.ExecutionProfile, accounts map[string]followups.AccountState) (followups.Target, []string, error) {
+	if explicit != "" || (settings.DefaultTarget != "" && settings.DefaultTarget != followups.TargetAnySurplus) {
+		target, err := followups.ResolveTarget(item, explicit, settings, profiles, accounts)
+		if err == nil && explicit == "" {
+			if (settings.DefaultTarget == followups.TargetSource && !target.Source) ||
+				(settings.DefaultTarget != followups.TargetSource && target.AccountID != settings.DefaultTarget) {
+				return followups.Target{}, nil, fmt.Errorf("the selected account cannot queue this follow-up; choose another profile or any account with surplus")
+			}
+		}
+		return target, nil, err
+	}
+	anchorID := item.ProfileID
+	if anchorID == "" {
+		anchorID = item.SourceProfile
+	}
+	var anchor domain.ExecutionProfile
+	for _, profile := range profiles {
+		if profile.ID == anchorID {
+			anchor = profile
+			break
+		}
+	}
+	if anchor.ID == "" {
+		return followups.Target{}, nil, fmt.Errorf("choose an execution profile: the proposing profile is no longer available")
+	}
+	if item.Repository != "" && filepath.Clean(item.Repository) != filepath.Clean(anchor.Repository) {
+		return followups.Target{}, nil, fmt.Errorf("choose an execution profile for this follow-up repository")
+	}
+	var eligible []domain.ExecutionProfile
+	for _, profile := range profiles {
+		provider, configured := s.config.Providers[profile.ProviderAccountID]
+		if !configured || provider.IsAPICredits() || domain.CompatibleExecutionProfiles(anchor, profile) != nil {
+			continue
+		}
+		// A cross-harness switch with custom arguments can silently alter
+		// permission policy. Such routes require explicit task-editor opt-in.
+		if profile.HarnessType == anchor.HarnessType {
+			if profile.HarnessCommand != anchor.HarnessCommand || !slices.Equal(profile.HarnessArgs, anchor.HarnessArgs) {
+				continue
+			}
+		} else if profile.HarnessCommand != "" || anchor.HarnessCommand != "" || len(profile.HarnessArgs) != 0 || len(anchor.HarnessArgs) != 0 {
+			continue
+		}
+		eligible = append(eligible, profile)
+	}
+	// Restrict to the requested repository as well as the lifecycle anchor.
+	targets := followups.Targets(item, eligible, accounts)
+	if len(targets) == 0 {
+		return followups.Target{}, nil, fmt.Errorf("choose an execution profile: no compatible subscription profile is available")
+	}
+	target, err := followups.ResolveTarget(item, "", settings, eligible, accounts)
+	if err != nil {
+		// Queueing is allowed even when all approved accounts are temporarily
+		// unavailable. This never bypasses scheduler admission.
+		target = targets[0]
+	}
+	fallbacks := make([]string, 0, len(targets)-1)
+	for _, candidate := range targets {
+		if candidate.ProfileID != target.ProfileID {
+			fallbacks = append(fallbacks, candidate.ProfileID)
+		}
+	}
+	if len(fallbacks) > 16 {
+		return followups.Target{}, nil, fmt.Errorf("more than 17 compatible profiles: choose a profile and configure its job routes explicitly")
+	}
+	return target, fallbacks, nil
 }
 
 // followupFooter tells the follow-up job where its work came from.

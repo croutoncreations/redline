@@ -129,3 +129,11 @@ func TestItemsWithoutATargetRunInTheProposingJobsRepository(t *testing.T) {
 		t.Fatalf("with no source profile it must be rejected: %+v", file)
 	}
 }
+
+func TestProposalCannotNameADifferentRepositoryFromItsProfile(t *testing.T) {
+	body := `{"version":1,"followups":[{"id":"mismatch","title":"Fix","finding":{"summary":"Needs work"},"severity":"low","profile":"nibit-joe","repository":"/repos/toneclone","prompt":"Fix it"}]}`
+	parsed, err := followups.ReadProposals(writeFile(t, body), profiles(), "")
+	if err != nil || len(parsed.Accepted) != 0 || len(parsed.Rejected) != 1 || !strings.Contains(parsed.Rejected[0].Reason, "must match") {
+		t.Fatalf("mismatched profile/repository: %+v, %v", parsed, err)
+	}
+}

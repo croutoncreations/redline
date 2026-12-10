@@ -45,7 +45,8 @@ A digest should link a discovery run to its actual inbox proposals and show thei
 Acknowledging the digest must not queue, dismiss or mark individual inbox proposals read implicitly.
 The digest's completion boundary and the inbox's review state serve different purposes.
 
-For multi-account execution, persist the owner's allowed profile candidates when queueing. Source
+For multi-account execution, the Any setting now persists compatible subscription profile candidates
+when queueing. Explicit profile/source/account choices stay pinned. Source
 repository/profile fields in a proposal describe context; agent-authored evidence must not grant
 permission to run on arbitrary accounts. Resolve among approved compatible profiles at dispatch,
 apply each account's normal budget and concurrency checks, and claim the logical job atomically.
@@ -62,5 +63,4 @@ just matching repository names or comparing allowance percentages.
 Reviewed against `origin/jf-followups` at `7583519` and issue sources at `a817761`. Local `jf-followups`
 contains two additional commits: `59a8874` prefers matching harness/model/arguments, and `d27cc47`
 prefers an account that can run now and reports waiting reasons. They improve queue-time selection
-but do not implement persistent multi-account eligibility. They are not included by this change;
-reconcile them when integrating follow-ups and the new execution work.
+but do not implement persistent multi-account eligibility. The routing change builds on both and extends queue-time selection into a durable candidate set.

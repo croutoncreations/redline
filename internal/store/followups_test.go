@@ -437,3 +437,64 @@ func TestDeletingAQueuedFollowupsJobReopensIt(t *testing.T) {
 		t.Fatalf("after deleting its job: %+v", got)
 	}
 }
+
+func TestFollowupRoutingAndInboxTransitionAreAtomic(t *testing.T) {
+	db := openTaskDB(t)
+	item := proposeOne(t, db, store.FollowupPolicy{})
+	profile, err := db.GetProfile(t.Context(), "tc-katie")
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile.ID, profile.ProviderAccountID, profile.HarnessType = "tc-codex", "codex-main", "codex-cli"
+	profile.FinalizeCommand = "git push"
+	if err := db.CreateProfile(t.Context(), profile, fuBase); err != nil {
+		t.Fatal(err)
+	}
+	request := store.QueueFollowupRequest{ProfileID: "tc-katie", FallbackProfileIDs: []string{"tc-codex"}}
+	if _, err := db.QueueFollowup(t.Context(), item.ID, request, fuBase); err == nil {
+		t.Fatal("incompatible lifecycle must reject the queue transaction")
+	}
+	unchanged, err := db.GetFollowup(t.Context(), item.ID)
+	if err != nil || unchanged.State != domain.FollowupProposed || unchanged.QueuedTaskID != "" {
+		t.Fatalf("failed routing must leave inbox open: %+v, %v", unchanged, err)
+	}
+	profile.FinalizeCommand = ""
+	if err := db.UpdateProfile(t.Context(), profile); err != nil {
+		t.Fatal(err)
+	}
+	// Concurrent queue actions must produce one logical task, including its
+	// approved routes, rather than one independently claimed task per account.
+	errs := make(chan error, 2)
+	start := make(chan struct{})
+	for i := 0; i < 2; i++ {
+		go func() {
+			<-start
+			_, err := db.QueueFollowup(t.Context(), item.ID, request, fuBase)
+			errs <- err
+		}()
+	}
+	close(start)
+	first, second := <-errs, <-errs
+	if (first == nil) == (second == nil) {
+		t.Fatalf("expected exactly one queue success: %v, %v", first, second)
+	}
+	failure := first
+	if failure == nil {
+		failure = second
+	}
+	if !errors.Is(failure, store.ErrConflict) {
+		t.Fatalf("duplicate queue must conflict: %v", failure)
+	}
+	queued, err := db.GetFollowup(t.Context(), item.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := db.GetTask(t.Context(), queued.QueuedTaskID)
+	if err != nil || task.ExecutionProfileID != "tc-katie" || len(task.FallbackExecutionProfileIDs) != 1 || task.FallbackExecutionProfileIDs[0] != "tc-codex" {
+		t.Fatalf("task routes were not stored with queue transition: %+v, %v", task, err)
+	}
+	tasks, err := db.ListTasks(t.Context())
+	if err != nil || len(tasks) != 2 {
+		t.Fatalf("want source task plus one queued follow-up: %v, %v", tasks, err)
+	}
+}

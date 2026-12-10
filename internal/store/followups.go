@@ -539,7 +539,10 @@ const MaxFollowupPromptBytes = 16 * 1024
 // QueueFollowupRequest is how one follow-up becomes a job. The caller has
 // already resolved which profile it runs on.
 type QueueFollowupRequest struct {
-	ProfileID string
+	// FallbackProfileIDs are owner-approved alternatives, stored with the task
+	// in the same transaction as the inbox transition.
+	FallbackProfileIDs []string
+	ProfileID          string
 	// Prompt, when set, is saved as the edited prompt before queueing.
 	Prompt string
 	Note   string
@@ -588,7 +591,7 @@ func (d *DB) QueueFollowup(ctx context.Context, id string, request QueueFollowup
 	task := domain.Task{
 		ID:   "followup-" + strings.TrimPrefix(item.ID, "fu_"),
 		Name: followupTaskName(item.Title), Prompt: strings.Join(sections, "\n\n"),
-		Priority: priority, ExecutionProfileID: request.ProfileID, Type: domain.OneOff,
+		Priority: priority, ExecutionProfileID: request.ProfileID, FallbackExecutionProfileIDs: request.FallbackProfileIDs, Type: domain.OneOff,
 		DispatchTier: tier, State: domain.Queued,
 	}
 	if err := validateTaskDefinition(task); err != nil {

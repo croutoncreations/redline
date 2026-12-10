@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +18,7 @@ import (
 
 // followupServer has two Claude accounts working on one repository and one
 // finished audit run that proposed two follow-ups.
-func followupServer(t *testing.T) (*httptest.Server, *store.DB) {
+func followupServer(t *testing.T, configure ...func(*config.Config)) (*httptest.Server, *store.DB) {
 	t.Helper()
 	server, db := newAPIServerConfigured(t, codexPayload, func(cfg *config.Config) {
 		// Same hermetic usage endpoint as the built-in test accounts, so
@@ -25,6 +26,9 @@ func followupServer(t *testing.T) (*httptest.Server, *store.DB) {
 		usage := cfg.Providers["claude-main"].OpenUsageURL
 		cfg.Providers["claude-katie"] = config.Provider{Provider: "claude", Label: "Katie", OpenUsageURL: usage, UsageSource: "openusage"}
 		cfg.Providers["claude-joe"] = config.Provider{Provider: "claude", Label: "Joe", OpenUsageURL: usage, UsageSource: "openusage"}
+		for _, fn := range configure {
+			fn(cfg)
+		}
 	})
 	ctx := t.Context()
 	for _, p := range []domain.ExecutionProfile{
@@ -368,5 +372,142 @@ func TestQueueTargetsSayWhetherAnAccountWouldRunNow(t *testing.T) {
 		if !target.RunsNow && target.Waiting == "" {
 			t.Fatalf("a target that won't run now must say why: %+v", target)
 		}
+	}
+}
+
+func TestFollowupAnySnapshotsCompatibleSubscriptionRoutes(t *testing.T) {
+	server, db := followupServer(t, func(cfg *config.Config) {
+		cfg.Providers["paid"] = config.Provider{Provider: config.ProviderAnthropicAPICredits}
+	})
+	base, err := db.GetProfile(t.Context(), "tc-katie")
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(id, account, harness string, change func(*domain.ExecutionProfile)) {
+		p := base
+		p.ID, p.ProviderAccountID, p.HarnessType = id, account, harness
+		if change != nil {
+			change(&p)
+		}
+		if err := db.CreateProfile(t.Context(), p, apiNow); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("tc-codex", "codex-main", "codex-cli", nil)
+	add("tc-paid", "paid", "claude-code", nil)
+	add("tc-missing", "missing", "claude-code", nil)
+	add("tc-publishing", "claude-joe", "claude-code", func(p *domain.ExecutionProfile) { p.FinalizeCommand = "git push" })
+	add("tc-permissions", "codex-main", "codex-cli", func(p *domain.ExecutionProfile) {
+		p.HarnessArgs = []string{"--dangerously-bypass-approvals-and-sandbox"}
+	})
+	if err := db.SetProviderPaused(t.Context(), "claude-katie", true); err != nil {
+		t.Fatal(err)
+	}
+	id := firstFollowupID(t, server.URL)
+	status, body := send(t, http.MethodPost, server.URL+"/v1/followups/"+id+"/queue", map[string]any{})
+	if status != http.StatusOK {
+		t.Fatalf("status=%d body=%s", status, body)
+	}
+	var result struct {
+		Task domain.Task `json:"task"`
+	}
+	if err := json.Unmarshal(body, &result); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := db.GetTask(t.Context(), result.Task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes := append([]string{stored.ExecutionProfileID}, stored.FallbackExecutionProfileIDs...)
+	slices.Sort(routes)
+	if !slices.Equal(routes, []string{"tc-codex", "tc-joe", "tc-katie"}) {
+		t.Fatalf("approved routes = %v", routes)
+	}
+	// A profile created later is not silently added to this job's permission set.
+	add("tc-later", "claude-joe", "claude-code", nil)
+	again, err := db.GetTask(t.Context(), stored.ID)
+	if err != nil || !slices.Equal(again.FallbackExecutionProfileIDs, stored.FallbackExecutionProfileIDs) {
+		t.Fatalf("routes changed after queue: %+v, %v", again, err)
+	}
+}
+
+func TestFollowupAnyCanQueueWhileAllAccountsArePaused(t *testing.T) {
+	server, db := followupServer(t)
+	for _, account := range []string{"claude-katie", "claude-joe"} {
+		if err := db.SetProviderPaused(t.Context(), account, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := firstFollowupID(t, server.URL)
+	status, body := send(t, http.MethodPost, server.URL+"/v1/followups/"+id+"/queue", map[string]any{})
+	if status != http.StatusOK {
+		t.Fatalf("status=%d body=%s", status, body)
+	}
+	var result struct {
+		Task domain.Task `json:"task"`
+	}
+	if err := json.Unmarshal(body, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Task.State != domain.Queued || len(result.Task.FallbackExecutionProfileIDs) != 1 {
+		t.Fatalf("job should wait across both accounts: %+v", result.Task)
+	}
+	runs, err := db.ListRuns(t.Context(), 20)
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("queue must not launch work: runs=%v err=%v", runs, err)
+	}
+}
+
+func TestFollowupExplicitSourceAndAccountChoicesStayPinned(t *testing.T) {
+	for _, tc := range []struct{ name, setting, explicit, want string }{
+		{"explicit", "any", "tc-katie", "tc-katie"},
+		{"source", "source", "", "tc-katie"},
+		{"account", "claude-joe", "", "tc-joe"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server, _ := followupServer(t)
+			status, body := send(t, http.MethodPatch, server.URL+"/v1/settings/followups", map[string]any{"default_target": tc.setting})
+			if status != http.StatusOK {
+				t.Fatalf("settings status=%d body=%s", status, body)
+			}
+			id := firstFollowupID(t, server.URL)
+			status, body = send(t, http.MethodPost, server.URL+"/v1/followups/"+id+"/queue", map[string]any{"profile_id": tc.explicit})
+			if status != http.StatusOK {
+				t.Fatalf("queue status=%d body=%s", status, body)
+			}
+			var result struct {
+				Task domain.Task `json:"task"`
+			}
+			if err := json.Unmarshal(body, &result); err != nil {
+				t.Fatal(err)
+			}
+			if result.Task.ExecutionProfileID != tc.want || len(result.Task.FallbackExecutionProfileIDs) != 0 {
+				t.Fatalf("explicit choice must stay pinned: %+v", result.Task)
+			}
+		})
+	}
+}
+
+func TestFollowupPinnedDefaultDoesNotSilentlySwitchPausedAccounts(t *testing.T) {
+	for _, setting := range []string{"source", "claude-katie"} {
+		t.Run(setting, func(t *testing.T) {
+			server, db := followupServer(t)
+			if err := db.SetProviderPaused(t.Context(), "claude-katie", true); err != nil {
+				t.Fatal(err)
+			}
+			status, body := send(t, http.MethodPatch, server.URL+"/v1/settings/followups", map[string]any{"default_target": setting})
+			if status != http.StatusOK {
+				t.Fatalf("settings status=%d body=%s", status, body)
+			}
+			id := firstFollowupID(t, server.URL)
+			status, body = send(t, http.MethodPost, server.URL+"/v1/followups/"+id+"/queue", map[string]any{})
+			if status != http.StatusBadRequest {
+				t.Fatalf("must not switch to Joe: status=%d body=%s", status, body)
+			}
+			item, err := db.GetFollowup(t.Context(), id)
+			if err != nil || item.State != domain.FollowupProposed {
+				t.Fatalf("item must remain proposed: %+v, %v", item, err)
+			}
+		})
 	}
 }
