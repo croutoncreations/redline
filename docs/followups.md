@@ -14,8 +14,7 @@ Each follow-up has two parts:
 ## Suggested jobs
 
 Choose **Suggest worthwhile jobs** in the new-job template picker, choose a repository, and select
-a local execution profile for that repository without repository-writing or publishing lifecycle
-hooks. Repository choices come from configured profiles; add a profile first for a new repository.
+a local execution profile for that repository without lifecycle commands. Repository choices come from configured profiles; add a profile first for a new repository.
 The template defaults to a one-off job, eligible when the account is well behind pace; it does not enable automatic dispatch. Its
 editable prompt reads the selected repository's backlog documents and, when access exists, issues
 and open pull requests. It proposes at most three repairs, documentation tasks or research jobs.
@@ -24,8 +23,8 @@ It does not scan personal notes or session history.
 The result uses this same inbox: inspect the evidence, edit the agent prompt, then queue, snooze or
 dismiss each item. Turn on **Require review** in Follow-ups settings if every queue action should
 require the review screen. The discovery run only writes its proposals artifact; it does not execute
-the suggested work. The profile prerequisite matters because lifecycle hooks still execute normally;
-a prompt alone cannot stop a configured hook from writing or publishing.
+the suggested work. The service rejects discovery profiles with lifecycle commands; the discovery prompt itself is
+not an OS sandbox.
 
 No new source service or proposal format is needed. The proposing job and run supply provenance,
 and each finding carries paths or URLs in its evidence and executable brief. Missing sources are
