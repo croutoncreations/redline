@@ -3,6 +3,49 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { loadDashboard, dashboardFixture, profileFixture, profileOptionsFixture } = require('./harness');
 
+test('job account choices survive edits and can be explicitly cleared', async ({ page }) => {
+  const state = await loadDashboard(page);
+  await page.getByRole('button', { name: '+ New job' }).click();
+  await page.locator('#task-name').fill('Work whenever quota is available');
+  await page.locator('#task-fallback-profiles input[value="pi-custom"]').check();
+  await page.getByRole('button', { name: 'Create enabled job' }).click();
+  await expect(page.locator('#task-dialog')).not.toBeVisible();
+  const created = state.requests.find(item => item.method === 'POST' && item.path === '/v1/tasks');
+  expect(created.body.fallback_execution_profile_ids).toEqual(['pi-custom']);
+
+  state.tasks['audit-auth'].fallback_execution_profile_ids = ['pi-custom'];
+  await page.locator('[data-task-row="audit-auth"]').click();
+  await expect(page.locator('#task-fallback-profiles input[value="pi-custom"]')).toBeChecked();
+  await page.locator('#task-fallback-profiles input[value="pi-custom"]').uncheck();
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(page.locator('#task-dialog')).not.toBeVisible();
+  expect(state.requests.find(item => item.method === 'PATCH' && item.path === '/v1/tasks/audit-auth').body.fallback_execution_profile_ids).toEqual([]);
+});
+
+test('changing the primary account removes it from the additional choices', async ({ page }) => {
+  await loadDashboard(page);
+  await page.getByRole('button', { name: '+ New job' }).click();
+  await page.locator('#task-fallback-profiles input[value="pi-custom"]').check();
+  await page.locator('#task-profile').selectOption('pi-custom');
+  await expect(page.locator('#task-fallback-profiles input[value="pi-custom"]')).toHaveCount(0);
+  await expect(page.locator('#task-fallback-profiles input[value="codex-devx"]')).not.toBeChecked();
+});
+
+test('unrelated workspaces cannot be added and existing invalid selections remain removable', async ({ page }) => {
+  const profiles = profileFixture();
+  profiles[1].repository = '/repo/another-project';
+  const state = await loadDashboard(page, { profiles });
+  await page.getByRole('button', { name: '+ New job' }).click();
+  await expect(page.locator('#task-fallback-profiles input[value="pi-custom"]')).toBeDisabled();
+  await expect(page.locator('#task-fallback-profiles')).toContainText('Different repository or workspace settings');
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  state.tasks['audit-auth'].fallback_execution_profile_ids = ['pi-custom'];
+  await page.locator('[data-task-row="audit-auth"]').click();
+  const selected = page.locator('#task-fallback-profiles input[value="pi-custom"]');
+  await expect(selected).toBeChecked();
+  await expect(selected).toBeEnabled();
+  await selected.uncheck();
+});
 
 test('renders operational state and applies live dashboard events', async ({ page }) => {
   const state = await loadDashboard(page);

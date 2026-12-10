@@ -233,6 +233,11 @@
         <label id="task-firesale-interval-field" class="field" hidden><span>Firesale interval <i class="help" tabindex="0" data-help="Optional. Used instead of the minimum interval for recurring jobs while this provider is in a firesale (any tier). Leave blank to keep the normal interval.">?</i></span><input id="task-firesale-interval" autocomplete="off" placeholder="10m" aria-describedby="task-firesale-interval-note"><small id="task-firesale-interval-note" class="field-note">Optional. Used instead of the minimum interval for recurring jobs while this provider is in a firesale (any tier). Leave blank to keep the normal interval.</small></label>
         <label class="field field-wide"><span>Prompt</span><textarea id="task-prompt" rows="6" placeholder="Give the agent a bounded, concrete objective."></textarea></label>
         <label class="field field-wide"><span>Prompt file <small>optional</small></span><input id="task-prompt-file" autocomplete="off" placeholder="e.g. tasks/review-auth.md"></label>
+        <fieldset class="field field-wide" id="task-fallback-field">
+          <legend>Use spare capacity on other accounts</legend>
+          <p class="field-note" id="task-fallback-note">Choose additional profiles for this job. Redline can start on any selected account with eligible capacity. Profiles must share the repository and workspace setup.</p>
+          <div id="task-fallback-profiles" aria-describedby="task-fallback-note"></div>
+        </fieldset>
         <label class="check-field field-wide"><input id="task-repo-change" type="checkbox"><span>Only rerun after the repository changes</span></label>
         <label id="task-enabled-field" class="check-field field-wide"><input id="task-enabled" type="checkbox" checked><span>Enabled after creation</span></label>
       </div>

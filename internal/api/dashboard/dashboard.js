@@ -1450,6 +1450,35 @@ function syncNewTaskActivation() {
   $('#task-enabled-field').hidden = !creating;
   $('#save-task').textContent = creating ? ($('#task-enabled').checked ? 'Create enabled job' : 'Create disabled job') : 'Save changes';
 }
+function taskFallbackProfileIDs() {
+  return Array.from(document.querySelectorAll('#task-fallback-profiles input:checked'), input => input.value);
+}
+function taskProfileCompatibility(primary, candidate) {
+  if (!primary || candidate.unavailable) return 'Unavailable';
+  if (primary.agent_context_id || candidate.agent_context_id || primary.harness_type === 'hermes' || candidate.harness_type === 'hermes') return 'Requires a local execution profile';
+  const fields = ['workspace_provider', 'repository', 'base_branch', 'cleanup_policy', 'prepare_command', 'finalize_command', 'on_usage_limit_command'];
+  if (fields.some(key => (primary[key] || '') !== (candidate[key] || '')) ||
+      !!primary.require_clean !== !!candidate.require_clean ||
+      !!primary.retry_after_usage_limit !== !!candidate.retry_after_usage_limit ||
+      JSON.stringify(primary.workspace_args || []) !== JSON.stringify(candidate.workspace_args || [])) return 'Different repository or workspace settings';
+  return '';
+}
+function renderTaskFallbackProfiles(selected = taskFallbackProfileIDs()) {
+  const primary = $('#task-profile').value;
+  const primaryProfile = profiles.find(profile => profile.id === primary);
+  const choices = profiles.filter(profile => profile.id !== primary);
+  // Retain unavailable selections on edits: never silently remove an account
+  // just because it was missing from a refreshed list of profiles.
+  for (const id of selected) {
+    if (id !== primary && !choices.some(profile => profile.id === id)) choices.push({ id, unavailable: true });
+  }
+  $('#task-fallback-profiles').innerHTML = choices.length ? choices.map(profile => {
+    const details = profile.unavailable ? 'Unavailable — remove before saving' : [profile.provider_account_id, profile.harness_type, profile.model].filter(Boolean).join(' · ');
+    const reason = taskProfileCompatibility(primaryProfile, profile);
+    const checked = selected.includes(profile.id);
+    return `<label class="check-field"><input type="checkbox" value="${escapeHTML(profile.id)}" ${checked ? 'checked' : ''} ${reason && !checked ? 'disabled' : ''}><span>${escapeHTML(profile.id)}<small class="field-note"> ${escapeHTML(details)}${reason ? ` · ${escapeHTML(reason)}` : ''}</small></span></label>`;
+  }).join('') : '<p class="field-note">Create another execution profile to use capacity from another account.</p>';
+}
 async function updateTaskRuntimeJobs(selected='') {
   const profile=profiles.find(item => item.id === $('#task-profile').value);
   const field=$('#task-runtime-job-field'), select=$('#task-runtime-job'), status=$('#task-runtime-job-status');
@@ -1491,6 +1520,7 @@ async function openTask(id='') {
     $('#task-template-description').textContent = 'Choose an editable starter prompt or begin from scratch.';
     $('#task-name').value = task?.name || '';
     $('#task-profile').value = task?.execution_profile_id || profiles[0]?.id || '';
+    renderTaskFallbackProfiles(task?.fallback_execution_profile_ids || []);
     await updateTaskRuntimeJobs(task?.runtime_job_id || '');
     $('#task-priority').value = task?.priority ?? 50;
     $('#task-tier').value = task?.dispatch_tier || 'behind';
@@ -1576,6 +1606,7 @@ async function saveTask(event) {
   }
   const id = $('#task-id').value, payload = {
     name:$('#task-name').value.trim(), execution_profile_id:$('#task-profile').value,
+    fallback_execution_profile_ids:taskFallbackProfileIDs(),
     runtime_job_id:$('#task-runtime-job-field').hidden ? '' : $('#task-runtime-job').value,
     priority, type:$('#task-type').value,
     dispatch_tier:$('#task-tier').value,
@@ -1863,7 +1894,7 @@ $('#mark-runs-read').addEventListener('click',async event => {
   finally { button.disabled = false; }
 });
 $('#task-form').addEventListener('submit',saveTask);
-$('#task-profile').addEventListener('change',() => { syncFiresaleWarning(); updateTaskRuntimeJobs(); });
+$('#task-profile').addEventListener('change',() => { syncFiresaleWarning(); renderTaskFallbackProfiles(); updateTaskRuntimeJobs(); });
 $('#task-tier').addEventListener('change',syncFiresaleWarning);
 $('#task-template').addEventListener('change',applyTaskTemplate);
 $('#task-type').addEventListener('change',syncIntervalField);
