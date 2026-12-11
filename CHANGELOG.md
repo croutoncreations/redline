@@ -81,6 +81,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   run low), matching the phone.
 
 ### Fixed
+- A failed Claude Code run is no longer reported as signed out, and its account paused, just because
+  its own tool output said "not logged in" (for example `gh auth status`); only Claude Code's
+  structured auth error or its stderr counts.
 
 - Token-usage sync from Gatepost no longer fails outright when one indexed Pi session file has
   since been deleted; the missing file is skipped and the other sessions are still counted.

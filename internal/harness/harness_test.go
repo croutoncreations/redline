@@ -676,3 +676,25 @@ func TestCursorHarnessArgsCannotMoveTheRunOrItsLogin(t *testing.T) {
 		t.Fatalf("other harnesses are not restricted: %v", err)
 	}
 }
+
+type claudeToolOutputRunner struct{}
+
+func (claudeToolOutputRunner) Run(_ context.Context, command redprocess.Command) (int, error) {
+	_, _ = io.WriteString(command.Stdout, `{"type":"user","message":{"content":[{"type":"tool_result","content":"You are not logged into any GitHub hosts. Run gh auth login"}]}}`+"\n")
+	return 1, nil
+}
+
+func TestClaudeAdapterIgnoresNotLoggedInTextInToolOutput(t *testing.T) {
+	result, err := (harness.Adapter{Runner: claudeToolOutputRunner{}}).Run(t.Context(), harness.Request{
+		RunID: "run-tool-output", OutputDirectory: t.TempDir(),
+		Task:      domain.Task{ID: "task", Prompt: "open a pr"},
+		Profile:   domain.ExecutionProfile{HarnessType: "claude-code", Model: "sonnet"},
+		Workspace: domain.Workspace{Directory: "/tmp/work"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Failure != "" {
+		t.Fatalf("a task's own tool output was read as a signed-out session: %q", result.Failure)
+	}
+}
