@@ -76,10 +76,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   key. `set-api-key` names a Console session key, a subscription (OAuth) token or an Admin key
   when given one, and `set-session-key` refuses all three kinds of API key.
 
-- On the web and mobile dashboards, "Run now" and the other triggered states are green instead of
-  the red used for failures, and allowance bars are green while healthy (amber, then red, as they
-  run low), matching the phone.
-
 ### Fixed
 
 - Banked reset expiry dates no longer come from resets you cannot use. A paused or not-yet-active
@@ -93,22 +89,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Run now** and healthy allowance bars read green instead of the red used for failures, errors and
   the offline pill. On the desktop dashboard the meter and chip bars fill green while healthy
   (amber, then red, as they run low), matching the `/m` dashboard, the phone and the credits bars.
-- Pairing a phone with `--host name:port` keeps the port in the QR endpoint instead of silently
-  using 443. A port of 0, above 65535 or not a number is refused. A port set on a trusted host
-  entry still wins.
-- A usage provider that answers 429 with an enormous `Retry-After` is now waited out. The value
-  used to overflow and Redline polled again after its one-minute minimum.
-- A harness artifact reporting a negative token count no longer stops Redline recovering usage from
-  a run's later artifacts; the malformed record is ignored.
-- The relay no longer reports a push device as unregistered after an unrelated 404 from Firebase, so
-  the desktop stops deleting still-valid device registrations. Only an explicit unregistered or
-  invalid-token answer removes one.
-- Keyboard navigation on the `/m` mobile dashboard tabs: Arrow, Home and End move between tabs, and
-  only the selected tab is a tab stop.
-- On the desktop job form, **Run when** is named for assistive technology, and the firesale
-  warning is read with it when shown.
-- When `cursor-agent models` fails, the error shown in the runtime catalog is no longer cut in the
-  middle of a multi-byte character.
 - The mobile web account carousel keeps a stable height at large text sizes. Its overview cue no
   longer wraps onto an extra line while individual account pages remain on one line.
 - API credits cards on every surface (desktop and mobile web dashboards, menu bar, Android): the
