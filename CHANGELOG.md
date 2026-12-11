@@ -126,6 +126,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Inbox bulk actions affect only the visible selected proposals, preserve snoozed suggestions,
+  and report the actual changed items for Undo. Android follow-up badge updates preserve
+  enabled low- and medium-priority delivery notifications.
+- Mobile web review keeps prompt edits and notes when queueing fails, and queues the exact
+  displayed prompt after pending draft saves finish. Additional-profile choices flag incompatible
+  settings before save; queued follow-up labels no longer imply a fixed account for routed jobs.
+
 - An unavailable continuation now leaves the job failed with a clear recovery explanation;
   explicit Retry starts fresh while retaining old workspace files and run history. Continuations
   retain the prompt loaded before execution, even if the agent changes its prompt file, and

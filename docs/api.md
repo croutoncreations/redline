@@ -382,12 +382,16 @@ POST   /v1/followups/{id}/undo           remove the queued job if it hasn't star
 POST   /v1/followups/{id}/dismiss        {reason?}
 POST   /v1/followups/{id}/snooze         {for: "3d"} | {until: RFC 3339}
 POST   /v1/followups/{id}/restore        dismissed or expired -> open
-POST   /v1/runs/{run}/followups/queue-all   -> {queued: [ids], failed: [{id, error}]}
-POST   /v1/runs/{run}/followups/dismiss-all -> {dismissed, failed}
+POST   /v1/runs/{run}/followups/queue-all   {ids?: [ids]} -> {queued: [ids], failed: [{id, error}]}
+POST   /v1/runs/{run}/followups/dismiss-all {ids?: [ids]} -> {dismissed, dismissed_ids: [ids], failed}
 GET    /v1/settings/followups
 PATCH  /v1/settings/followups            {default_target?, ttl_days?, ttl_days_by_severity?, push?,
                                           require_review?, task_ttl_days?: {task: days|null}}
 ```
+
+Run-level bulk actions affect only proposed items, never snoozed items. Send `ids` to restrict
+the action to the exact items shown; an empty list affects none. Responses identify the items
+actually changed so counts and Undo remain accurate after concurrent inbox activity.
 
 Queueing or acting on a follow-up that is no longer open returns `409`. With "require review" on,
 queueing returns `409` unless the request says `reviewed: true` (review screens send it), and
