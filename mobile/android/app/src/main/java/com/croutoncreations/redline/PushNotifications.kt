@@ -60,36 +60,24 @@ class PushNotifications(private val context: Context) {
         notify(id, builder)
     }
 
-    /**
-     * Keeps the launcher badge at the inbox's unread count: a silent
-     * notification carries the number, and at zero every follow-ups
-     * notification goes, and the badge with them.
-     */
+    /** The silent badge entry is independent of opted-in delivery notifications. */
     fun showFollowupBadge(unread: Int, unreadHigh: Int) {
-        when (val badge = followupBadge(unread, unreadHigh)) {
-            FollowupBadge.Clear -> cancelFollowups()
-            is FollowupBadge.Show -> {
-                val builder = builder(0, FOLLOWUP_BADGE_CHANNEL, badge.text, "Open the Inbox to queue, snooze or dismiss them.", inbox = true)
-                    .setNumber(badge.count)
-                    .setSilent(true)
-                    .setShowWhen(false)
-                    .setAutoCancel(false)
-                if (NotificationManagerCompat.from(context).areNotificationsEnabled()) {
-                    manager.notify(FOLLOWUP_BADGE_TAG, 0, builder.build())
-                }
+        updateFollowupBadgeNotification(unread, unreadHigh, cancel = { tag, id ->
+            manager.cancel(tag, id)
+        }, show = { tag, id, badge ->
+            val builder = builder(0, FOLLOWUP_BADGE_CHANNEL, badge.text, "Open the Inbox to queue, snooze or dismiss them.", inbox = true)
+                .setNumber(badge.count)
+                .setSilent(true)
+                .setShowWhen(false)
+                .setAutoCancel(false)
+            if (NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+                manager.notify(tag, id, builder.build())
             }
-        }
-    }
-
-    private fun cancelFollowups() {
-        manager.activeNotifications
-            .filter { it.notification.channelId == "followups" || it.notification.channelId == FOLLOWUP_BADGE_CHANNEL }
-            .forEach { manager.cancel(it.tag, it.id) }
+        })
     }
 
     private companion object {
         const val FOLLOWUP_BADGE_CHANNEL = "followups-badge"
-        const val FOLLOWUP_BADGE_TAG = "followups:badge"
     }
 
     private fun builder(id: Long, channel: String, title: String, text: String, inbox: Boolean = false): NotificationCompat.Builder {

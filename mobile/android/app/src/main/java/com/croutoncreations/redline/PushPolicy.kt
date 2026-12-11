@@ -85,12 +85,27 @@ sealed interface FollowupBadge {
 /**
  * The badge rides on a silent notification, so it is only posted while a
  * high or critical item is unread; low and medium items wait in the app
- * without putting anything in the shade.
+ * without adding a badge notification. Explicitly enabled delivery notifications
+ * have a separate lifetime and are not cleared by this badge policy.
  */
 fun followupBadge(unread: Int, unreadHigh: Int): FollowupBadge = when {
     unread <= 0 || unreadHigh <= 0 -> FollowupBadge.Clear
     unread == 1 -> FollowupBadge.Show(1, "1 follow-up to decide")
     else -> FollowupBadge.Show(unread, "$unread follow-ups to decide")
+}
+
+/** Updates only the badge entry; delivery notifications belong to the user until dismissed. */
+fun updateFollowupBadgeNotification(
+    unread: Int,
+    unreadHigh: Int,
+    cancel: (String, Int) -> Unit,
+    show: (String, Int, FollowupBadge.Show) -> Unit,
+) {
+    val tag = "followups:badge"
+    when (val badge = followupBadge(unread, unreadHigh)) {
+        FollowupBadge.Clear -> cancel(tag, 0)
+        is FollowupBadge.Show -> show(tag, 0, badge)
+    }
 }
 
 /** The deep link a follow-ups notification opens: the Inbox tab. */

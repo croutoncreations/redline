@@ -123,7 +123,28 @@ class PushPolicyTest {
     }
 
     @Test fun onlyImportantUnreadItemsKeepAnEntryInTheShade() {
-        // Low and medium items alone stay in the app: nothing in the shade.
+        // Low and medium items alone do not create a separate badge entry.
         assertEquals(FollowupBadge.Clear, followupBadge(3, 0))
     }
+
+    @Test fun clearingTheBadgePreservesExplicitlyEnabledFollowupDeliveries() {
+        val delivery = PushDelivery(7, "followup.proposed", "1 new follow-up", "Medium finding",
+            mapOf("count" to "1", "high" to "0", "push" to "true"))
+        assertTrue(delivery.shouldPost)
+        val deliveryKey = "delivery:${delivery.id}" to 0
+        val active = mutableMapOf(deliveryKey to delivery.message)
+        val cancel: (String, Int) -> Unit = { tag, id -> active.remove(tag to id) }
+        val show: (String, Int, FollowupBadge.Show) -> Unit = { tag, id, badge -> active[tag to id] = badge.text }
+
+        // An earlier important item produced a silent badge beside the delivery.
+        updateFollowupBadgeNotification(2, 1, cancel, show)
+        assertEquals(2, active.size)
+        // fetchWake posts the medium-only delivery before refreshing this count.
+        updateFollowupBadgeNotification(1, 0, cancel, show)
+        assertEquals(mapOf(deliveryKey to delivery.message), active)
+        // Reading the inbox also clears only the badge, not delivered alerts.
+        updateFollowupBadgeNotification(0, 0, cancel, show)
+        assertEquals(mapOf(deliveryKey to delivery.message), active)
+    }
+
 }
