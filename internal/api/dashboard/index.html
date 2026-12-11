@@ -7,6 +7,7 @@
   <title>Redline control room</title>
   <link rel="stylesheet" href="/assets/dashboard.css">
   <link rel="stylesheet" href="/assets/efficiency.css">
+  <link rel="stylesheet" href="/assets/briefing.css">
 </head>
 <body>
   <header class="topbar">
@@ -91,15 +92,14 @@
       </div>
     </section>
 
-    <section id="digest-panel" class="panel digest-panel" aria-labelledby="digest-title">
+    <section id="digest-panel" class="panel digest-panel briefing" aria-labelledby="digest-title">
       <div class="section-head">
-        <div><p class="eyebrow">YOUR WORK, CAUGHT UP</p><h2 id="digest-title">Since you last checked</h2></div>
-        <div class="section-actions"><button id="digest-refresh" class="ghost-button" type="button">Refresh results</button><button id="digest-check" class="quiet-button" type="button" hidden>Mark these checked</button></div>
+        <div><p class="eyebrow">YOUR WORK, CAUGHT UP</p><h2 id="digest-title">Briefing</h2></div>
+        <div class="section-actions"><button id="digest-refresh" data-briefing-refresh class="ghost-button" type="button">Refresh briefing</button></div>
       </div>
-      <p id="digest-meta" class="digest-meta">Loading results…</p>
-      <p id="digest-error" class="form-error" role="alert" hidden></p>
-      <div id="digest-runs" class="digest-runs"></div>
-      <p class="digest-footnote">Shared across your devices. Checking results leaves jobs and inbox decisions unchanged.</p>
+      <p id="digest-meta" data-briefing-meta class="digest-meta">Loading briefing…</p>
+      <p id="digest-error" data-briefing-error class="form-error" role="alert" hidden></p>
+      <div id="digest-runs" data-briefing-content></div>
     </section>
 
     <section id="inbox-panel" class="panel inbox-panel" aria-labelledby="inbox-title" hidden>
@@ -376,6 +376,7 @@
   <div id="fu-menu" class="fu-menu" role="menu" hidden></div>
   <div id="fu-toast" class="fu-toast" role="status" aria-live="polite" hidden></div>
   <script src="/assets/efficiency.js" defer></script>
+  <script src="/assets/briefing.js" defer></script>
   <script src="/assets/dashboard.js" defer></script>
 </body>
 </html>

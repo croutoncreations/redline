@@ -1003,7 +1003,7 @@ async function loadCapacityEvidence(card) {
   target.innerHTML = '<span class="capacity-loading">Loading empirical capacity evidence…</span>';
   try {
     const response = await fetch(`/v1/providers/${encodeURIComponent(providerID)}/capacity`), data = await response.json();
-    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    if (!response.ok) { if (response.status === 401) briefing.clear(); throw new Error(data.error || `HTTP ${response.status}`); }
     capacityCache.set(providerID, data);
     target.innerHTML = renderCapacityEvidence(data); target.dataset.loaded = 'true';
   } catch (error) {
@@ -1920,66 +1920,15 @@ async function deleteTask() {
   try { await apiRequest(`/v1/tasks/${encodeURIComponent(id)}`,{method:'DELETE'}); $('#task-dialog').close(); await refresh(); }
   catch (error) { showTaskError(error.message); }
 }
-let digestSnapshot = null, digestBusy = false;
-function renderDigest(data) {
-  digestSnapshot = data;
-  const runs = data.runs || [];
-  $('#digest-meta').textContent = data.total
-    ? `${data.completed} completed runs · ${data.failed} failed${data.waiting ? ` · ${data.waiting} paused for quota` : ''} · ${data.in_progress} in progress${data.more ? ` · showing oldest ${runs.length} of ${data.total} results` : ''}`
-    : `You're caught up.${data.in_progress ? ` ${data.in_progress} run${data.in_progress === 1 ? ' is' : 's are'} still in progress.` : ' New results will appear here.'}`;
-  const button = $('#digest-check');
-  button.hidden = runs.length === 0;
-  button.textContent = data.more ? `Mark these ${runs.length} checked & show next` : 'Mark these checked';
-  $('#digest-runs').innerHTML = runs.map(run => `<article class="digest-result">
-    <div class="digest-result-head"><h3>${escapeHTML(run.task_name || run.task_id)}</h3><span class="status ${escapeHTML(runStatusClass(run))}">${escapeHTML(run.outcome === 'waiting_for_capacity' ? 'Paused for quota' : title(run.state))}</span></div>
-    <p>${escapeHTML(run.summary || run.error || 'Open the run for its output and verification evidence.')}</p>
-    <p class="digest-meta">${escapeHTML(run.actual_provider || run.provider_account_id)}${run.actual_model ? ` · ${escapeHTML(run.actual_model)}` : ''} · ${escapeHTML(relative(run.completed_at))}${run.task_state ? ` · job ${escapeHTML(run.task_state)}` : ''}</p>
-    <div class="digest-result-actions"><button class="link-button" type="button" data-digest-run="${escapeHTML(run.id)}">${run.outcome === 'waiting_for_capacity' ? 'Review paused attempt' : run.state === 'failed' ? 'Inspect failure' : 'Review result'} →</button>${artifactLinks(run.artifacts)}${run.open_followups ? `<button class="link-button" type="button" data-digest-followups="${escapeHTML(run.id)}">Review ${run.open_followups} follow-up${run.open_followups === 1 ? '' : 's'} →</button>` : ''}</div>
-  </article>`).join('');
-  $('#digest-runs').querySelectorAll('[data-digest-run]').forEach(button => button.addEventListener('click', () => openLogs(button.dataset.digestRun)));
-  $('#digest-runs').querySelectorAll('[data-digest-followups]').forEach(button => button.addEventListener('click', async () => {
-    await loadFollowups(); showRunInInbox(button.dataset.digestFollowups);
-  }));
-}
-async function loadDigest() {
-  if (digestBusy) return;
-  digestBusy = true;
-  $('#digest-refresh').disabled = true;
-  $('#digest-check').disabled = true;
-  try {
-    const data = await apiRequest('/v1/digest');
-    renderDigest(data);
-    $('#digest-error').hidden = true;
-  } catch(error) {
-    $('#digest-error').textContent = `Could not load results: ${error.message}. Try Refresh results.`;
-    $('#digest-error').hidden = false;
-  } finally {
-    digestBusy = false;
-    $('#digest-refresh').disabled = false;
-    $('#digest-check').disabled = false;
-  }
-}
-$('#digest-refresh').addEventListener('click', loadDigest);
-$('#digest-check').addEventListener('click', async () => {
-  if (digestBusy || !digestSnapshot?.runs?.length) return;
-  const through = digestSnapshot.through_sequence;
-  digestBusy = true;
-  $('#digest-check').disabled = true;
-  $('#digest-refresh').disabled = true;
-  let checked = false;
-  try {
-    await apiRequest('/v1/digest/check', {method:'POST',body:JSON.stringify({through_sequence:through})});
-    checked = true;
-  } catch(error) {
-    $('#digest-error').textContent = `Could not mark results checked: ${error.message}. Your results are still here.`;
-    $('#digest-error').hidden = false;
-  } finally {
-    digestBusy = false;
-    $('#digest-check').disabled = false;
-    $('#digest-refresh').disabled = false;
-  }
-  if (checked) await loadDigest();
+let digestSnapshot = null;
+const briefing = RedlineBriefing.create({
+  root:$('#digest-panel'), request:apiRequest,
+  scope:() => location.origin,
+  onSnapshot:data => { digestSnapshot = data; },
+  onRun:openLogs,
+  onInbox:async () => { await loadFollowups(); $('#inbox-panel').scrollIntoView({behavior:'smooth'}); }
 });
+const loadDigest = options => briefing.load(options);
 
 async function refresh() {
   const button = $('#refresh'); button.disabled = true;
@@ -1995,11 +1944,11 @@ async function refresh() {
 function connectLive() {
   const stream = new EventSource('/v1/dashboard/events'), pill = $('#live-pill');
   stream.onopen = () => { pill.className = 'live-pill'; pill.innerHTML = '<i></i><span>live</span>'; };
-  stream.addEventListener('dashboard', event => { try { render(JSON.parse(event.data)); } catch (_) {} scheduleFollowups(); if (digestSnapshot && !digestSnapshot.runs?.length) loadDigest(); });
+  stream.addEventListener('dashboard', event => { try { render(JSON.parse(event.data)); } catch (_) {} scheduleFollowups(); });
   stream.onerror = () => { pill.className = 'live-pill offline'; pill.innerHTML = '<i></i><span>reconnecting</span>'; };
 }
 
-$('#refresh').addEventListener('click',async () => { await refresh(); await loadDigest(); });
+$('#refresh').addEventListener('click',async () => { await refresh(); await loadDigest({refresh:true}); });
 $('#new-task').addEventListener('click',async () => {
   try {
     await loadProfiles(true);

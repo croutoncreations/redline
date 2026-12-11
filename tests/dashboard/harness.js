@@ -8,6 +8,8 @@ const assets = {
   '/efficiency': [fs.readFileSync(path.join(dashboardRoot, 'index.html')), 'text/html'],
   '/assets/efficiency.js': [fs.readFileSync(path.join(dashboardRoot, 'efficiency.js')), 'text/javascript'],
   '/assets/efficiency.css': [fs.readFileSync(path.join(dashboardRoot, 'efficiency.css')), 'text/css'],
+  '/assets/briefing.js': [fs.readFileSync(path.join(dashboardRoot, 'briefing.js')), 'text/javascript'],
+  '/assets/briefing.css': [fs.readFileSync(path.join(dashboardRoot, 'briefing.css')), 'text/css'],
   '/assets/dashboard.js': [fs.readFileSync(path.join(dashboardRoot, 'dashboard.js')), 'text/javascript'],
   '/assets/dashboard.css': [fs.readFileSync(path.join(dashboardRoot, 'dashboard.css')), 'text/css'],
   '/assets/claude.svg': [fs.readFileSync(path.join(dashboardRoot, 'claude.svg')), 'image/svg+xml'],
@@ -326,13 +328,13 @@ async function loadDashboard(page, options = {}) {
     }
     if (url.pathname === '/v1/digest') return state.digestError
       ? json(500, {error:'digest unavailable'})
-      : json(200, state.digest || {checked_through:0, through_sequence:0, total:0, completed:0, failed:0, in_progress:0, more:false, runs:[]});
+      : json(200, state.digest || {cache_scope:'test-server', checked_through:0, through_sequence:0, total:0, completed:0, failed:0, in_progress:0, more:false, runs:[]});
     if (url.pathname === '/v1/digest/check' && method === 'POST') {
       const body = request.postDataJSON();
       (state.checkedDigestSequences ||= []).push(body.through_sequence);
       if (state.digestCheckError) return json(500, {error:'checkpoint unavailable'});
       if (state.onDigestCheck) state.onDigestCheck(body, state);
-      else state.digest = {checked_through:body.through_sequence, through_sequence:body.through_sequence, total:0, completed:0, failed:0, in_progress:0, more:false, runs:[]};
+      else state.digest = {cache_scope:state.digest?.cache_scope || 'test-server', checked_through:body.through_sequence, through_sequence:body.through_sequence, total:0, completed:0, failed:0, in_progress:0, more:false, runs:[]};
       return json(200, {checked:true});
     }
     if (url.pathname === '/v1/dashboard') {
@@ -549,13 +551,13 @@ async function loadMobileDashboard(page, options = {}) {
 
     if (url.pathname === '/v1/digest') return state.digestError
       ? json(500, {error:'digest unavailable'})
-      : json(200, state.digest || {checked_through:0, through_sequence:0, total:0, completed:0, failed:0, in_progress:0, more:false, runs:[]});
+      : json(200, state.digest || {cache_scope:'test-server', checked_through:0, through_sequence:0, total:0, completed:0, failed:0, in_progress:0, more:false, runs:[]});
     if (url.pathname === '/v1/digest/check' && method === 'POST') {
       const body = request.postDataJSON();
       (state.checkedDigestSequences ||= []).push(body.through_sequence);
       if (state.digestCheckError) return json(500, {error:'checkpoint unavailable'});
       if (state.onDigestCheck) state.onDigestCheck(body, state);
-      else state.digest = {checked_through:body.through_sequence, through_sequence:body.through_sequence, total:0, completed:0, failed:0, in_progress:0, more:false, runs:[]};
+      else state.digest = {cache_scope:state.digest?.cache_scope || 'test-server', checked_through:body.through_sequence, through_sequence:body.through_sequence, total:0, completed:0, failed:0, in_progress:0, more:false, runs:[]};
       return json(200, {checked:true});
     }
     if (url.pathname === '/v1/dashboard') {
