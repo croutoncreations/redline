@@ -126,6 +126,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- API-credit rate limits no longer trigger subscription cooldowns or automatic quota continuations.
+  Follow-up prompt edits and queueing commit together, and manual multi-account dispatch preserves
+  the first valid waiting explanation when later accounts are unavailable.
+
 - Inbox bulk actions affect only the visible selected proposals, preserve snoozed suggestions,
   and report the actual changed items for Undo. Android follow-up badge updates preserve
   enabled low- and medium-priority delivery notifications.
