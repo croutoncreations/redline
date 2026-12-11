@@ -154,7 +154,7 @@ function followupsAPI(fu) {
     const action = match[2];
     if (!action && method === 'GET') { await json(200, item); return true; }
     if (!action && method === 'PATCH') { item.prompt = body.prompt; item.edited = body.prompt !== item.proposed_prompt; await json(200, item); return true; }
-    if (action === 'targets') { await json(200, targetsFixture(item)); return true; }
+    if (action === 'targets') { await json(200, { ...targetsFixture(item), fallback_profile_ids: fu.fallbackProfiles || [] }); return true; }
     if (action === 'reset-prompt') { item.prompt = item.proposed_prompt; item.edited = false; await json(200, item); return true; }
     if (action === 'queue') {
       if (!open(item)) { await json(409, { error: 'follow-up is no longer open' }); return true; }
@@ -269,7 +269,8 @@ test('the Queue caret opens an account picker with weekly allowance, reasons and
   const options = menu.getByRole('menuitem', { name: /^Queue on/ });
   await expect(options).toHaveCount(5);
   await expect(options.nth(0)).toContainText('Any account with surplus');
-  await expect(options.nth(0)).toContainText('steve right now');
+  await expect(options.nth(0)).toContainText('steve');
+  await expect(options.nth(0)).not.toContainText('right now');
   await expect(options.nth(0)).toBeFocused();
   await expect(options.nth(1)).toHaveAccessibleName('Queue on steve · 97% left');
   await expect(options.nth(1)).toContainText('97% left');
@@ -727,4 +728,23 @@ test('bulk dismiss with no successful IDs never offers to restore unmodified ite
   await page.locator('#fu-toast').getByRole('button', { name: 'Undo' }).click();
   await expect.poll(() => fu.requests.filter(request => request.path === '/v1/followups').length).toBeGreaterThan(1);
   expect(fu.requests.some(request => request.path.endsWith('/restore'))).toBe(false);
+});
+
+
+test('default multi-profile routing is explained in account picker and review while explicit picks stay pinned', async ({ page }) => {
+  const { fu } = await loadWithFollowups(page, { fu: { fallbackProfiles: ['toneclone-cc-jon'] } });
+  await row(page, 'Confirmation email').getByRole('button', { name: /^Choose an account/ }).click();
+  const defaultChoice = page.getByRole('menuitem', { name: /^Queue on Any account with surplus/ });
+  await expect(defaultChoice).toContainText('any of 2 profiles');
+  await expect(defaultChoice).not.toContainText('steve right now');
+  await page.keyboard.press('Escape');
+  await row(page, 'Confirmation email').getByRole('button', { name: 'Review' }).click();
+  const dialog = page.locator('#followup-dialog');
+  await expect(dialog.locator('#fu-target option').first()).toHaveText('Any account with surplus (any of 2 profiles)');
+  await dialog.locator('#fu-target').selectOption('toneclone-cc-jon');
+  await dialog.getByRole('button', { name: 'Queue job', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect(fu.requests.find(request => request.path.endsWith('/queue')).body.profile_id).toBe('toneclone-cc-jon');
+  await expect(page.locator('#fu-toast')).toContainText('Queued on jon');
+  await expect(page.locator('#fu-toast')).not.toContainText('eligible on');
 });

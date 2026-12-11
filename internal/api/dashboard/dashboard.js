@@ -2619,10 +2619,15 @@ function targetState(target) {
   if (!target.known) return { text: 'usage unknown', tone: '' };
   return { text: `${percent(target.weekly_remaining)}% left`, tone: target.weekly_remaining >= .5 ? 'ok' : 'warn' };
 }
-function pickerHTML(item, data) {
+function defaultRouteLabel(data) {
+  if (data.default_error) return data.default_error;
+  if (data.fallback_profile_ids?.length) return `any of ${data.fallback_profile_ids.length + 1} profiles`;
   const chosen = data.targets.find(target => target.profile_id === data.default_profile_id);
+  return targetLabel(chosen);
+}
+function pickerHTML(item, data) {
   const defaultName = defaultTargetName(data.default_target);
-  const defaultSub = data.default_error ? data.default_error : chosen ? `${targetLabel(chosen)} right now` : '';
+  const defaultSub = defaultRouteLabel(data);
   // Each pick queues right away, so the items are named for what they do.
   const rows = data.targets.map(target => {
     const state = targetState(target), label = targetLabel(target);
@@ -2719,8 +2724,8 @@ function renderReviewFinding(item) {
 function renderReviewTargets(data) {
   const select = $('#fu-target');
   if (!data) { select.innerHTML = `<option value="">${escapeHTML(defaultTargetName())}</option>`; return; }
-  const chosen = data.targets.find(target => target.profile_id === data.default_profile_id);
-  select.innerHTML = `<option value="">${escapeHTML(defaultTargetName(data.default_target))}${chosen ? ` (${escapeHTML(targetLabel(chosen))} right now)` : ''}</option>` + data.targets.map(target => {
+  const routeLabel = defaultRouteLabel(data);
+  select.innerHTML = `<option value="">${escapeHTML(defaultTargetName(data.default_target))}${routeLabel ? ` (${escapeHTML(routeLabel)})` : ''}</option>` + data.targets.map(target => {
     const state = targetState(target);
     return `<option value="${escapeHTML(target.profile_id)}" ${target.available ? '' : 'disabled'}>${escapeHTML(targetLabel(target))}${target.source ? ' · source run' : ''} · ${escapeHTML(state.text)}</option>`;
   }).join('');
