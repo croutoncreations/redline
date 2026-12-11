@@ -66,9 +66,15 @@ type dashboardProvider struct {
 	// OpenUsageCard is the OpenUsage card this account reads, when bound
 	// to one. It is an opaque ID ("claude@ab12cd34"), not an identity.
 	OpenUsageCard string `json:"openusage_card,omitempty"`
+	// AntigravityPool is the Antigravity model group the account tracks:
+	// gemini, or partner (Claude and GPT models). Empty for other providers.
+	AntigravityPool string `json:"antigravity_pool,omitempty"`
 	// RunLoginUnknown explains why work never dispatches to this account:
 	// its runs would start as another login. Usage is still shown.
 	RunLoginUnknown string `json:"run_login_unknown,omitempty"`
+	// MonitorOnly explains why an account whose usage is shown never
+	// dispatches work: no harness can spend it yet (Google Antigravity).
+	MonitorOnly string `json:"monitor_only,omitempty"`
 	// AccountStatus is one of ok, stale, no_data, signed_out, error. It
 	// is derived from the fields below so every client words it the same.
 	AccountStatus            string                  `json:"account_status"`
@@ -472,7 +478,8 @@ func (s *Server) dashboardData(ctx context.Context) (dashboardResponse, error) {
 		configured := s.config.Providers[id]
 		item := dashboardProvider{ID: id, Provider: configured.Provider, UsageSource: s.usageSources.Status(id),
 			Label: configured.Label, OpenUsageCard: configured.OpenUsageCard, RunLoginUnknown: config.RunLoginUnknown(configured),
-			WeeklyPolicy: configured.WeeklyPolicy, SessionReserve: configured.EffectiveSessionReserve()}
+			WeeklyPolicy: configured.WeeklyPolicy, SessionReserve: configured.EffectiveSessionReserve(),
+			AntigravityPool: configured.EffectiveAntigravityPool(), MonitorOnly: config.MonitorOnlyReason(configured)}
 		selection, selectionErr := s.effectiveProviderPolicy(ctx, id)
 		if selectionErr != nil {
 			return dashboardResponse{}, selectionErr

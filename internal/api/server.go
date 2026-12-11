@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/croutoncreations/redline/internal/agyusage"
 	"github.com/croutoncreations/redline/internal/apicredits"
 	"github.com/croutoncreations/redline/internal/artifacts"
 	"github.com/croutoncreations/redline/internal/calibration"
@@ -118,8 +119,10 @@ type Server struct {
 	// cursorAccounts confirms the Cursor CLI and app share one account
 	// before a Cursor account's usage is read.
 	cursorAccounts cursorusage.AccountCheck
-	hermes         HermesDiscoverer
-	usageSources   *usage.Manager
+	// antigravity reads provider: antigravity accounts through the agy CLI.
+	antigravity  *agyusage.UsageSource
+	hermes       HermesDiscoverer
+	usageSources *usage.Manager
 	// cursorUsage is display-only Cursor and Grok Bot tracking. It is kept
 	// apart from usageSources so it can never reach scheduling decisions.
 	cursorUsage *cursorusage.Tracker
@@ -220,6 +223,14 @@ func (c cursorAccountCheck) Verify(ctx context.Context) error {
 // Cursor app are signed in to the same account. Tests use it to avoid
 // depending on this machine's Cursor sign-ins.
 func (s *Server) SetCursorAccountCheck(check cursorusage.AccountCheck) { s.cursorAccounts = check }
+
+// SetAgyRunner replaces how the agy CLI is run when reading Antigravity
+// usage. Tests use it to avoid depending on this machine's agy sign-in.
+func (s *Server) SetAgyRunner(run agyusage.Runner) {
+	if s.antigravity != nil {
+		s.antigravity.Run = run
+	}
+}
 
 // SetAPICredits replaces the credit grants client and secret store (tests).
 func (s *Server) SetAPICredits(client apicredits.Client, secrets apicredits.SecretStore) {
@@ -382,7 +393,11 @@ func newServer(
 			log.Printf("redline api credits: %s", problem)
 		}
 	}
-	server.apiCredits = &apicredits.UsageSource{Next: nativeWithCursor, Client: apicredits.Client{Now: now},
+	// provider: antigravity accounts read Google Antigravity's quota through
+	// the signed-in agy CLI; every other provider passes straight through.
+	nativeWithAntigravity := agyusage.NewUsageSource(nativeWithCursor, now)
+	server.antigravity = nativeWithAntigravity
+	server.apiCredits = &apicredits.UsageSource{Next: nativeWithAntigravity, Client: apicredits.Client{Now: now},
 		Console: apicredits.ConsoleClient{Now: now}, Secrets: server.apiCreditSecrets}
 	server.usageSources = usage.NewManager(openUsageWithCursor, apiCreditsSource{server}, now)
 	// Wrapping hides the native source's banked-reset lookup; keep it.
@@ -1516,6 +1531,8 @@ func (s *Server) providerDecision(w http.ResponseWriter, r *http.Request) {
 	// The budget read stays visible, but the decision is what dispatch does.
 	if reason := config.RunLoginUnknown(s.config.Providers[providerID]); reason != "" {
 		result.Decision, result.Mode, result.Reason = decision.Wait, decision.ModeLoginUnknown, reason
+	} else if reason := config.MonitorOnlyReason(s.config.Providers[providerID]); reason != "" {
+		result.Decision, result.Mode, result.Reason = decision.Wait, decision.ModeMonitorOnly, reason
 	}
 	writeJSON(w, http.StatusOK, decisionResponse{Snapshot: snapshot, Result: result})
 }
@@ -2212,6 +2229,9 @@ func (s *Server) providerCandidates(w http.ResponseWriter, r *http.Request) {
 	} else if reason := config.RunLoginUnknown(s.config.Providers[providerID]); reason != "" {
 		response.DispatchAvailable = false
 		response.ProviderReason = reason
+	} else if reason := config.MonitorOnlyReason(s.config.Providers[providerID]); reason != "" {
+		response.DispatchAvailable = false
+		response.ProviderReason = reason
 	} else if active, countErr := s.store.ActiveRunCount(r.Context(), providerID); countErr != nil {
 		writeError(w, countErr)
 		return
@@ -2422,6 +2442,11 @@ func (s *Server) dispatchCore(
 		response.Result = decision.Result{Decision: decision.Wait, Mode: decision.ModeLoginUnknown, Reason: reason}
 		return response, false, s.recordSchedulerResponse(ctx, request.ProviderAccountID, response)
 	}
+	// Watched but not spendable: never a RUN, never a firesale.
+	if reason := config.MonitorOnlyReason(configuredProvider); reason != "" {
+		response.Result = decision.Result{Decision: decision.Wait, Mode: decision.ModeMonitorOnly, Reason: reason}
+		return response, false, s.recordSchedulerResponse(ctx, request.ProviderAccountID, response)
+	}
 	// An API credits run is given its account's own API key; without one
 	// it would inherit whatever key the service has and bill an unknown
 	// organization. Checked before usage is read, like the login above.
@@ -2548,6 +2573,12 @@ func (s *Server) dispatchCore(
 // default login (or whichever one the service inherited) while being
 // scheduled against this account.
 func profileHarnessFitsAccount(profile domain.ExecutionProfile, account config.Provider) error {
+	// Antigravity is monitored only: no harness runs the agy CLI yet, and
+	// any other harness would bill a different provider than the quota the
+	// account is scheduled against.
+	if account.IsAntigravity() {
+		return fmt.Errorf("account %q is Google Antigravity, which Redline monitors but cannot run jobs on yet", profile.ProviderAccountID)
+	}
 	// API credits pay only for direct API calls made with the account's
 	// key, which Redline injects into pi and command runs (and, on a Claude
 	// account, claude-code runs). Anything else would be scheduled against
@@ -3292,6 +3323,9 @@ func (s *Server) evaluateScheduler(w http.ResponseWriter, r *http.Request) {
 	if !paused {
 		if reason := config.RunLoginUnknown(s.config.Providers[request.ProviderAccountID]); reason != "" {
 			held = decision.Result{Decision: decision.Wait, Mode: decision.ModeLoginUnknown, Reason: reason}
+			paused = true
+		} else if reason := config.MonitorOnlyReason(s.config.Providers[request.ProviderAccountID]); reason != "" {
+			held = decision.Result{Decision: decision.Wait, Mode: decision.ModeMonitorOnly, Reason: reason}
 			paused = true
 		}
 	}

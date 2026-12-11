@@ -86,6 +86,19 @@ providers:
   #     usage_source: openusage
   #     openusage_url: http://127.0.0.1:6736
   #     window_weekly_cost: 0.10
+  # Google Antigravity (Google AI Ultra/Pro) is monitored through the signed-in
+  # `agy` CLI (`agy usage --json`); jobs cannot run on it yet. Each model group
+  # has its own weekly and 5-hour windows, so add one account per group (see
+  # docs/profiles-and-tasks.md#google-antigravity):
+  #   antigravity-gemini:
+  #     provider: antigravity
+  #     antigravity_pool: gemini     # Gemini 4 Neon/Carbon/Hydrogen, Orchestrator
+  #     window_weekly_cost: 0.10
+  #   antigravity-partner:
+  #     provider: antigravity
+  #     antigravity_pool: partner    # Claude and GPT models
+  #     # agy_path: ~/.local/bin/agy # optional; default: agy on PATH
+  #     window_weekly_cost: 0.10
   codex-main:
     provider: codex
     # The banked_resets options shown under claude-main apply to Codex too.

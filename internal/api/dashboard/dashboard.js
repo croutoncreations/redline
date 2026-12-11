@@ -45,8 +45,12 @@ const onboardingStorage = {
 };
 
 function providerName(provider) {
-  return provider === 'claude' ? 'Claude' : provider === 'codex' ? 'Codex' : provider === 'cursor' ? 'Cursor' : API_CREDITS_NAMES[provider] || title(provider);
+  return provider === 'claude' ? 'Claude' : provider === 'codex' ? 'Codex' : provider === 'cursor' ? 'Cursor' : provider === 'antigravity' ? 'Antigravity' : API_CREDITS_NAMES[provider] || title(provider);
 }
+// An Antigravity account tracks one model group of the Google plan; the
+// group is named next to the account so two Antigravity tiles are told apart.
+const ANTIGRAVITY_POOLS = {gemini:'Gemini', partner:'Claude & GPT'};
+const antigravityPool = (item) => ANTIGRAVITY_POOLS[String(item?.antigravity_pool || '').toLowerCase()] || '';
 // An API credits account (OpenAI, or Claude via the Claude Console): a dollar
 // balance of promotional credit, not a subscription window. Only some runs
 // are given its API key, so they are the only harnesses a profile on it may
@@ -77,6 +81,7 @@ function providerSetupGuidance(provider, accountID = '<id>') {
   if (provider === 'claude') return {label:'Claude Code',login:'claude auth login',url:'https://docs.anthropic.com/en/docs/claude-code/getting-started'};
   if (provider === 'codex') return {label:'Codex CLI',login:'codex login',url:'https://developers.openai.com/codex/cli/'};
   if (provider === 'cursor') return {label:'Cursor CLI',login:'agent login',url:'https://cursor.com/docs/cli/installation'};
+  if (provider === 'antigravity') return {label:'Antigravity CLI',login:'agy login',url:'https://antigravity.google/'};
   return {label:providerName(provider),login:'',url:''};
 }
 
@@ -474,7 +479,7 @@ function concurrencyStatus(item) {
 // The command that signs a provider's CLI back in, or '' if unknown. Matches
 // ProviderRecovery.loginCommand on macOS.
 function loginCommand(provider) {
-  return {claude:'claude auth login', codex:'codex login', cursor:'agent login'}[String(provider || '').toLowerCase()] || '';
+  return {claude:'claude auth login', codex:'codex login', cursor:'agent login', antigravity:'agy login'}[String(provider || '').toLowerCase()] || '';
 }
 // Stale because the provider's CLI signed out: the one stale cause a person
 // fixes, so it is named rather than left as "usage unavailable".
@@ -499,11 +504,12 @@ function providerPressure(item) {
 function basePressure(item) {
   if (item.paused) return {label:'Paused',detail:'Scheduling is paused for this provider.',tone:'paused'};
   if (item.run_login_unknown) return {label:'Dispatch held · login unknown',detail:item.run_login_unknown,tone:'near'};
+  if (item.monitor_only && !item.snapshot_stale && !signedOut(item) && !accountMismatch(item)) return {label:'Monitoring only',detail:item.monitor_only,tone:'neutral'};
   if (item.snapshot?.weekly_unavailable && !item.snapshot_stale && item.weekly_policy === 'session_only') return {label:'Weekly not reported · session-only scheduling',detail:item.latest_decision?.reason || 'Scheduling uses the 5-hour window above its protected reserve; the hidden weekly cap is not reported.',tone:'neutral'};
   if (item.snapshot?.weekly_unavailable && !item.snapshot_stale && !['RUN','ADMIT'].includes(item.latest_decision?.decision)) return {label:'Dispatch held · weekly not reported',detail:'This account does not report a weekly limit, so Redline holds dispatch until a policy exists for it.',tone:'neutral'};
   if (accountMismatch(item)) return {
     label:'Accounts differ',
-    detail:`${item.usage_source?.last_error || 'The Cursor CLI and the Cursor app are signed in to different accounts.'} Scheduling is paused until they match.`,
+    detail:`${item.usage_source?.last_error || (item.provider === 'antigravity' ? 'The agy CLI is signed in to a different Google account than before.' : 'The Cursor CLI and the Cursor app are signed in to different accounts.')} Scheduling is paused until they match.`,
     tone:'near',
   };
   if (signedOut(item)) {
@@ -694,7 +700,7 @@ function providerCompact(item) {
   const snap = item.snapshot, provider = String(item.provider || item.id).toLowerCase();
   const stale = Boolean(item.snapshot_stale);
   const source = item.usage_source?.active || snap?.source || 'unknown';
-  const icon = provider === 'claude' ? 'claude.svg' : provider === 'cursor' ? '' : 'codex.svg';
+  const icon = provider === 'claude' ? 'claude.svg' : provider === 'cursor' || provider === 'antigravity' ? '' : 'codex.svg';
   // A Team seat reports no weekly window: no weekly number and no weekly
   // bar. Its 5-hour window is the number it does have, so the headline and
   // the bar show that instead, labelled 5h -- never as a weekly figure.
@@ -705,7 +711,7 @@ function providerCompact(item) {
     : null;
   const tone = weekly ? (value < 35 ? 'warn' : '') : shortHeadline !== null && shortHeadline < 35 ? 'warn' : '';
   // Several accounts of one provider: the owner's label names the tile.
-  const label = String(item.label || '').trim();
+  const label = String(item.label || '').trim() || antigravityPool(item);
   const plan = String(snap?.plan || '').trim();
   // Cursor's subscription resets monthly; its account window is not a week.
   const monthly = (weekly?.period_seconds || 0) > 8 * 86400;
@@ -715,7 +721,7 @@ function providerCompact(item) {
   // An untouched window has no reset yet: the provider starts its clock on
   // first use. It is full, not absent, and no reset time is invented for it.
   const login = loginCommand(item.provider);
-  const shortWindow = accountMismatch(item) ? 'CLI and app accounts differ' : signedOut(item) ? (login ? `Signed out · run ${login}` : 'Signed out') : stale ? 'Fresh usage required' : snap?.short
+  const shortWindow = accountMismatch(item) ? (provider === 'antigravity' ? 'Google account changed' : 'CLI and app accounts differ') : signedOut(item) ? (login ? `Signed out · run ${login}` : 'Signed out') : stale ? 'Fresh usage required' : snap?.short
     ? `5h ${percent(snap.short.remaining)}% · resets ${relative(snap.short.resets_at)}`
     : snap?.short_window_not_started ? '5h 100% · starts on first use'
     : snap?.short_window_unavailable ? '5h unavailable · dispatch held'

@@ -13,6 +13,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- Google Antigravity accounts (`provider: antigravity`) are monitored through Google's `agy` CLI:
+  one account per model group (`antigravity_pool: gemini` or `partner`), each with its own weekly
+  and 5-hour windows on the web dashboard and `/m`. Usage is read with `agy usage --json` and held
+  as unknown whenever the output is incomplete or the CLI is signed out or switched to another
+  Google account. `redline account add-antigravity` adds both accounts after checking the CLI.
+  Jobs cannot run on Antigravity accounts yet: they are shown as **Monitoring only** and their
+  decisions are always WAIT.
 - An **Efficiency** page on the web dashboard and an **Efficiency** tab in the Android app show how
   much of each account's allowance was used, how much expired unused at reset, and how much Redline
   jobs put to work, for the last window, the last 4 or 12 weeks (months for monthly quotas), or all time. Accounts are ranked from most

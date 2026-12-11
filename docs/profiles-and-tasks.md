@@ -159,6 +159,66 @@ providers:
     window_weekly_cost: 0.10   # one run's share of a pool; also the pool reserve if larger
 ```
 
+### Google Antigravity
+
+A `provider: antigravity` account watches the quota of a Google AI Ultra (or Pro) plan in Google
+Antigravity. Redline reads it with Google's own CLI on the Mac where it is signed in: it runs
+`agy login --status` and `agy usage --json`, never handles a Google token, and never calls
+Antigravity's endpoints itself.
+
+Antigravity accounts are **monitored only** for now. Their usage is shown and recorded, but no
+profile can run on them. Their decisions are always WAIT with mode `monitor_only`, so they never
+report RUN or start a firesale, and the dashboards label them **Monitoring only**.
+
+Antigravity meters each model group separately, with its own weekly and 5-hour windows, so each
+Redline account tracks one group:
+
+| `antigravity_pool` | Antigravity group | Models |
+| --- | --- | --- |
+| `gemini` | Gemini Models | Gemini 4 Neon, Carbon, Hydrogen; Orchestrator |
+| `partner` | Claude and GPT models | Claude Opus 5.5, Claude Sonnet 5.5 |
+
+On the Mac running Redline, `redline account add-antigravity` checks that `agy` is signed in with a
+Google account and can read both groups. It then adds one account per group
+(`antigravity-gemini`, `antigravity-partner`) with the path of the `agy` it checked, so the
+service runs the same CLI. `--pools`, `--prefix`, `--label`, `--agy-path` and `--dry-run` adjust
+it; restart Redline to apply. Or write the accounts in the config file:
+
+```yaml
+providers:
+  antigravity-gemini:
+    provider: antigravity
+    antigravity_pool: gemini
+    window_weekly_cost: 0.10
+  antigravity-partner:
+    provider: antigravity
+    antigravity_pool: partner
+    agy_path: ~/.local/bin/agy   # optional; default: agy on PATH
+    window_weekly_cost: 0.10
+```
+
+Usage always comes from the CLI (`usage_source` is `native`; OpenUsage has no Antigravity card).
+Both accounts share one `agy usage` call per poll, and `agy login --status` is checked before and
+after it. Anything Redline has not seen working is treated as unknown and holds the account rather
+than guessing:
+
+- a missing group or fraction;
+- a bucket that reports a count instead of a fraction;
+- a weekly window without a reset time;
+- a window other than `weekly` and `5h`;
+- a non-zero exit, or a status other than `SUCCESS`.
+
+A 5-hour window with no reset time counts as not started only when it is full; otherwise it is
+shown as unavailable.
+
+`agy` holds one Google login at a time. For each `agy` binary, Redline remembers the first account
+it sees (as a SHA-256 digest of the address, never the address). If `agy` is later signed in to a
+different account, the account shows **Accounts differ** and holds until `agy` is signed back in
+or Redline is restarted. A signed-out CLI shows **Signed out · run agy login**. Only Google OAuth
+sign-ins count. `GEMINI_API_KEY`, `GOOGLE_API_KEY` and the Vertex variables are removed from the
+CLI's environment, so a key elsewhere on the machine cannot change which bill is read. Each stored
+snapshot records the `agy --version` that produced it.
+
 The advanced **Allowance routing override** in the dashboard corresponds to `budget_model_group`;
 leave it automatic unless a provider exposes a separate model-specific pool that model-name
 inference cannot identify.
