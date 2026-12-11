@@ -126,6 +126,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Briefing acknowledgements recheck current visibility so delayed browser observers cannot mark
+  an off-screen summary as viewed. Android review refuses empty prompts and describes flexible
+  account routing without implying the job is pinned to one account.
+
 - API-credit rate limits no longer trigger subscription cooldowns or automatic quota continuations.
   Follow-up prompt edits and queueing commit together, and manual multi-account dispatch preserves
   the first valid waiting explanation when later accounts are unavailable.
