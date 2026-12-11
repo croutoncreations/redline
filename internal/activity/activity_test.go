@@ -160,3 +160,20 @@ func TestBuildIgnoresUnreadableOutputFileInsteadOfReturningGarbage(t *testing.T)
 		t.Fatalf("summary = %q, want default fallback", got.Summary)
 	}
 }
+
+// A log larger than the tail window is read from the middle of a line. That
+// cut-off fragment is not a message and must not become the run summary when
+// no later line carries one.
+func TestBuildIgnoresPartialLineAtStartOfTruncatedLog(t *testing.T) {
+	output := filepath.Join(t.TempDir(), "run.stdout.jsonl")
+	filler := `{"type":"system","subtype":"progress","note":"` + strings.Repeat("x", 1000) + `"}` + "\n"
+	log := `{"type":"assistant","message":{"content":[{"type":"text","text":"early summary"}]}}` + "\n" +
+		strings.Repeat(filler, 600)
+	if err := os.WriteFile(output, []byte(log), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := activity.Build(activity.Input{State: domain.RunCompleted, OutputFile: output})
+	if strings.Contains(got.Summary, "xxxx") {
+		t.Fatalf("summary = %.80q..., want the fragment cut by the tail window ignored", got.Summary)
+	}
+}

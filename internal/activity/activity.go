@@ -2,7 +2,9 @@ package activity
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
+	"os"
 	"regexp"
 	"strings"
 
@@ -110,6 +112,15 @@ func outputDetails(path string) (string, []domain.RunArtifact) {
 	data, err := artifacts.ReadFileTail(path, maxOutputBytes)
 	if err != nil {
 		return "", nil
+	}
+	// A log longer than the tail window is read from mid-line; that leading
+	// fragment is not a message, so drop it rather than report it as one.
+	if info, statErr := os.Stat(path); statErr == nil && info.Size() > int64(len(data)) {
+		if newline := bytes.IndexByte(data, '\n'); newline >= 0 {
+			data = data[newline+1:]
+		} else {
+			data = nil
+		}
 	}
 	var last string
 	var artifacts []domain.RunArtifact
