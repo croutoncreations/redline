@@ -406,7 +406,7 @@ private fun OverviewPage(accounts: List<ProviderUsage>, onOpen: (Int) -> Unit) {
     // needing attention are moved up, which changes nothing in that order but
     // keeps them in view with a desktop that still sends ID order.
     val shown = accounts.withIndex()
-        .sortedBy { (_, account) -> if (needsAttention(account)) 0 else 1 }
+        .sortedBy { (_, account) -> if (overviewNeedsLook(account)) 0 else 1 }
         .let { if (accounts.size > MAX_DOTS) it.take(OVERVIEW_ROWS_WHEN_MANY) else it }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         shown.forEach { (index, account) ->
@@ -422,7 +422,9 @@ private fun OverviewPage(accounts: List<ProviderUsage>, onOpen: (Int) -> Unit) {
     }
 }
 
-private fun needsAttention(account: ProviderUsage): Boolean =
+// Broader than the ring layout's needsAttention(): stale or no-data accounts also
+// sort first in the classic overview.
+private fun overviewNeedsLook(account: ProviderUsage): Boolean =
     account.stale || account.accountStatus in setOf("signed_out", "error", "no_data", "stale")
 
 @Composable
