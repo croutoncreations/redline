@@ -15,8 +15,12 @@ test('job account choices survive edits and can be explicitly cleared', async ({
 
   state.tasks['audit-auth'].fallback_execution_profile_ids = ['pi-custom'];
   await page.locator('[data-task-row="audit-auth"]').click();
+  // The closed create dialog still has its checked input while openTask loads.
+  // Wait for the edit form to finish rendering before reading or clearing it.
+  await expect(page.getByRole('dialog', { name: 'Manage scheduled job', exact: true })).toBeVisible();
   await expect(page.locator('#task-fallback-profiles input[value="pi-custom"]')).toBeChecked();
   await page.locator('#task-fallback-profiles input[value="pi-custom"]').uncheck();
+  await expect(page.locator('#task-fallback-profiles input[value="pi-custom"]')).not.toBeChecked();
   await page.getByRole('button', { name: 'Save changes', exact: true }).click();
   await expect(page.locator('#task-dialog')).not.toBeVisible();
   expect(state.requests.find(item => item.method === 'PATCH' && item.path === '/v1/tasks/audit-auth').body.fallback_execution_profile_ids).toEqual([]);
