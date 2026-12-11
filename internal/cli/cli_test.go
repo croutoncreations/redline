@@ -128,6 +128,34 @@ func TestCandidatesRequiresProvider(t *testing.T) {
 	}
 }
 
+func TestStatusMissingProviderListsAccountIDs(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/accounts" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		_, _ = fmt.Fprint(w, `{"accounts":[{"id":"claude-main"},{"id":"codex-main"}]}`)
+	}))
+	defer server.Close()
+	var stdout, stderr bytes.Buffer
+	exit := cli.Run([]string{"--api", server.URL, "status"}, &stdout, &stderr, time.Now)
+	want := "--provider is required (one of: claude-main, codex-main; see `redline account list`)"
+	if exit != 1 || !strings.Contains(stderr.String(), want) {
+		t.Fatalf("exit=%d stderr=%s", exit, stderr.String())
+	}
+}
+
+func TestStatusMissingProviderFallsBackWhenAPIUnreachable(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	url := server.URL
+	server.Close()
+	var stdout, stderr bytes.Buffer
+	exit := cli.Run([]string{"--api", url, "status"}, &stdout, &stderr, time.Now)
+	want := "run `redline account list` to see account IDs"
+	if exit != 1 || !strings.Contains(stderr.String(), "--provider is required") || !strings.Contains(stderr.String(), want) {
+		t.Fatalf("exit=%d stderr=%s", exit, stderr.String())
+	}
+}
+
 func TestPairQRWithExplicitTrustedHost(t *testing.T) {
 	configPath, token := writePairingConfig(t, []string{"redline.example.ts.net"})
 	pairingToken := strings.Repeat("one-time-pairing-", 3)
