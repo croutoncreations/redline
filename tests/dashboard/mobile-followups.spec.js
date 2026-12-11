@@ -224,7 +224,8 @@ test('the Queue caret opens an account sheet with state, reasons and the source 
   await expect(options).toHaveCount(5);
   await expect(options.first()).toBeChecked();
   await expect(sheet.locator('label').first()).toContainText('Any account with surplus');
-  await expect(sheet.locator('label').first()).toContainText('steve right now');
+  await expect(sheet.locator('label').first().locator('small')).toHaveText('steve');
+  await expect(sheet.locator('label').first()).not.toContainText('right now');
   await expect(sheet.locator('label').first()).not.toContainText('default ·');
   // Account labels only, never profile ids.
   await expect(sheet).not.toContainText('toneclone-cc-');
@@ -405,6 +406,9 @@ test('review queue label distinguishes default multi-profile routing from an exp
   await expect(review.getByRole('button', { name: 'Queue job · any of 3 profiles', exact: true })).toBeVisible();
   await review.getByRole('button', { name: 'Account', exact: true }).click();
   const accounts = page.getByRole('dialog', { name: 'Queue on…' });
+  await expect(accounts.locator('label').first().locator('small')).toHaveText('any of 3 profiles');
+  await expect(accounts.locator('label').first()).not.toContainText('steve');
+  await expect(accounts.locator('label').first()).not.toContainText('right now');
   await accounts.getByRole('radio', { name: /katie/ }).check();
   await accounts.getByRole('button', { name: 'Use this account' }).click();
   await expect(review.getByRole('button', { name: 'Queue job · katie', exact: true })).toBeVisible();
@@ -412,6 +416,20 @@ test('review queue label distinguishes default multi-profile routing from an exp
   await accounts.getByRole('radio', { name: /Any account with surplus/ }).check();
   await accounts.getByRole('button', { name: 'Use this account' }).click();
   await expect(review.getByRole('button', { name: 'Queue job · any of 3 profiles', exact: true })).toBeVisible();
+});
+
+test('default route errors take precedence over preferred and fallback account labels', async ({ page }) => {
+  const { inbox } = await openInbox(page);
+  inbox.targets.default_error = 'The default routing policy needs attention';
+  inbox.targets.fallback_profile_ids = ['toneclone-cc-jon'];
+  await card(page, 'Confirmation email').getByRole('button', { name: /Review/ }).click();
+  const review = page.locator('#m-fu-review');
+  await expect(review.getByRole('button', { name: 'Queue job · The default routing policy needs attention', exact: true })).toBeVisible();
+  await review.getByRole('button', { name: 'Account', exact: true }).click();
+  const account = page.getByRole('dialog', { name: 'Queue on…' }).locator('label').first();
+  await expect(account.locator('small')).toHaveText('The default routing policy needs attention');
+  await expect(account).not.toContainText('any of 2 profiles');
+  await expect(account).not.toContainText('steve');
 });
 
 test('multi-profile queue feedback does not promise a pinned account', async ({ page }) => {

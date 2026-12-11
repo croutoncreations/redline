@@ -1851,6 +1851,15 @@ function fuDefaultName(targets) {
   return 'Default account';
 }
 
+// The default can remain eligible across several profiles; it is not a promise
+// that its preferred account will run the job immediately.
+function fuDefaultRouteLabel(id, targets) {
+  if (!targets) return '';
+  if (targets.default_error) return targets.default_error;
+  if (targets.fallback_profile_ids?.length) return `any of ${targets.fallback_profile_ids.length + 1} profiles`;
+  return targets.default_profile_id ? fuProfileLabel(id, targets.default_profile_id) : 'no account available';
+}
+
 function fuTargetState(target) {
   if (!target.available) return {text: target.reason || 'unavailable', tone: 'muted'};
   if (!target.known) return {text: 'usage unknown', tone: 'muted'};
@@ -1875,14 +1884,13 @@ async function openFollowupSheet(id, mode, opener) {
   }
   if (fu.sheet?.id !== id) return;
   const current = mode === 'pick' ? (fu.review?.profileID || '') : '';
-  const defaultLabel = targets.default_profile_id ? fuProfileLabel(id, targets.default_profile_id) : '';
   const row = (value, name, sub, state, disabled, checked) => `<label class="m-fu-option${disabled ? ' disabled' : ''}">
       <input type="radio" name="m-fu-target" value="${esc(value)}"${disabled ? ' disabled' : ''}${checked ? ' checked' : ''}>
       <span class="m-fu-option-name"><b>${esc(name)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span>
       ${state ? `<span class="m-fu-option-state ${esc(state.tone)}">${esc(state.text)}</span>` : ''}
     </label>`;
   options.innerHTML = [
-    row('', fuDefaultName(targets), targets.default_profile_id ? `${defaultLabel} right now` : (targets.default_error || 'no account can run it now'),
+    row('', fuDefaultName(targets), fuDefaultRouteLabel(id, targets),
       null, !targets.default_profile_id, !current),
     ...(targets.targets || []).map(t => row(t.profile_id, t.account_label || t.account_id,
       t.source ? 'source run' : '', fuTargetState(t), !t.available, current === t.profile_id)),
@@ -2003,11 +2011,8 @@ function renderReviewQueueLabel() {
   const review = fu.review;
   if (!review) return;
   const targets = fu.targets.get(review.id);
-  const profile = review.profileID || targets?.default_profile_id;
-  const fallbacks = !review.profileID ? targets?.fallback_profile_ids || [] : [];
-  $('#m-fu-review-queue').textContent = fallbacks.length
-    ? `Queue job · any of ${fallbacks.length + 1} profiles`
-    : profile ? `Queue job · ${fuProfileLabel(review.id, profile)}` : 'Queue job';
+  const routeLabel = review.profileID ? fuProfileLabel(review.id, review.profileID) : fuDefaultRouteLabel(review.id, targets);
+  $('#m-fu-review-queue').textContent = routeLabel ? `Queue job · ${routeLabel}` : 'Queue job';
 }
 
 function selectReviewTab(name) {
