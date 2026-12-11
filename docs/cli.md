@@ -49,6 +49,24 @@ OpenAI API credits accounts are added and keyed only on the machine running Redl
 standard input; `clear-keys <id>` removes both. Keys are never printed and never pass through
 the HTTP API. See [OpenAI API credits](scheduling.md#openai-api-credits).
 
+Claude API credits accounts (subscription credit in a linked Claude Console organization) are
+added in one command from the login's `sessionKey` cookie:
+`pbpaste | redline account add-claude-credits <id> --session-key-stdin [--label L]`. Redline
+looks up the one Console organization with API access on that login, saves it as the account's
+organization and the key in the secret store, and prints the organization's UUID and name; a
+rejected key, a login with no API organization, or one with several (listed by UUID and name)
+is refused with what to do, and nothing is saved. The command takes the same flags as
+`add-openai-credits`: `[--organization-id UUID] [--min-balance USD] [--pacing firesale|even]
+[--firesale-window 72h] [--session-key-file PATH] [--api-key-file PATH]`; with
+`--organization-id` there is no lookup. `set-session-key`, `set-api-key` and `clear-keys`
+work for both vendors: the Claude session key is the `sessionKey` cookie (`sk-ant-sid…`) from
+platform.claude.com, and the API key is a personal (`sk-ant-usr…`) or service account
+(`sk-ant-svc…`) key, or a legacy workspace key (`sk-ant-api…`), from the linked Console
+organization. It must be scoped to one workspace, ideally a dedicated `redline` workspace with a
+spend limit. A key of the
+wrong kind or vendor is refused. See
+[Claude (Anthropic) API credits](scheduling.md#claude-anthropic-api-credits).
+
 ## Device sessions (owner only)
 
 ```bash
@@ -82,7 +100,8 @@ redline calibration --provider claude-main
 redline token sync --provider claude-main
 redline --config redline.yaml token rotate --yes          # replaces the master token; after a restart every device session and legacy pairing is signed out
 redline capacity --provider claude-main
-redline metrics launch --days 21
+redline metrics launch --days 21 --provider claude-main
+redline metrics rollovers --days 56 --provider claude-main   # weekly allowance left at each rollover
 ```
 
 ### Public reset-signal preview
@@ -259,7 +278,7 @@ in memory, so restarting a watcher begins at the latest completion, not the prev
 ## Machine-readable output
 
 `task list`, `profile list`, `run list`, `run show`, `run events`, `health`, `candidates`,
-`calibration`, `capacity`, `metrics launch`, `token sync`, `notification list`, `reset preview`,
+`calibration`, `capacity`, `metrics launch`, `metrics rollovers`, `token sync`, `notification list`, `reset preview`,
 `reset signals`, `reset firesale start|stop`, and the
 `scheduler status|history|attempts` commands print JSON on success. `status`, `decision`,
 `usage refresh`, `task add`, `later`, `reset redeem`, `notification test`, `scheduler evaluate|execute`, and `run logs` print JSON with
@@ -279,7 +298,7 @@ redline notification test --event all
 The test command sends synthetic data only; it never contacts providers or redeems a reset.
 Defaults: `reset.expiring`, first Codex account or otherwise first configured account (sorted by
 ID). Supported types: `run.started`, `run.completed`, `run.failed`, `scheduler.error`,
-`reset.expiring`, `reset.redeemed`, `reset.redeem_failed`, `firesale.started`, `firesale.ended`, `account.needs_login`, `account.session_key_needed`.
+`reset.expiring`, `reset.redeemed`, `reset.redeem_failed`, `firesale.started`, `firesale.ended`, `reset.announced`, `account.needs_login`, `account.session_key_needed`.
 `all` sends one of each about a second apart. Output includes the title/message and delivery
 status; `--json` returns the delivery record (an array for `all`). Failed deliveries exit 1.
 Explicit tests bypass `notifications.events`, but require `notifications.enabled: true` and the
@@ -296,12 +315,21 @@ The desktop has no built-in push provider. See [push notifications](push-notific
 ```bash
 redline --config redline.yaml pair --qr
 redline --config redline.yaml pair --qr --host macbook-pro.example.ts.net --port 8443
+redline --config redline.yaml pair --qr --relay-only
 ```
 
-`--qr` is required. Without `--host`, the Tailscale MagicDNS name is discovered automatically; either
-way the host must be listed in `api.trusted_hosts`. `--port` defaults to 443.
+`--qr` is required. Without `--host`, the running service uses the first entry in
+`api.trusted_hosts` (it does not auto-detect the Tailscale name); an explicit `--host` must be listed
+in `api.trusted_hosts` or the command fails. `--port` defaults to 443 and is overridden by a port
+written on the matching `trusted_hosts` entry. `--relay-only` omits the direct tailnet route and
+fails if the relay route is not currently usable; `--host` and `--port` then do not affect the
+code and are not checked against `api.trusted_hosts`, though `--port` must still be 1–65535. The code includes a relay route whenever the relay
+is connected, and the command prints the relay status before the QR code.
 
-See [Mobile dashboard setup](mobile.md).
+The relay is managed with `redline relay status|activate <key> [--label LABEL]|devices|device
+deactivate <id>|setup --url URL|off|deactivate`.
+
+See [Mobile dashboard setup](mobile.md) for the full pairing and relay flow.
 
 ## Related
 

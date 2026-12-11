@@ -191,6 +191,28 @@ test('banked resets row shows count and expiry, and is absent when unreported', 
   await expect(page.locator('[data-testid="provider-detail-codex-main"] [data-testid="banked-resets"]')).toHaveCount(0);
 });
 
+test('an announced Codex reset is noted on the collapsed card and in its details', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  const [, codex] = dashboard.providers;
+  codex.pending_reset = { kind: 'SCHEDULED', expected_by: '2026-07-20T21:00:00Z', source: 'thsottiaux', announcement_key: 'announcement:1', firesale: false };
+  await loadMobileDashboard(page, { dashboard });
+
+  const card = page.locator('[data-provider-id="codex-main"]');
+  const note = card.locator('[data-testid="pending-reset"]');
+  await expect(note).toBeVisible();
+  await expect(note).toContainText(/^Announced reset by .* \(in 2 hrs\)$/);
+  await expect(note).not.toContainText('firesale');
+  await expect(page.locator('[data-provider-id="claude-main"] [data-testid="pending-reset"]')).toHaveCount(0);
+
+  // Details open by default; the note also shows when they are collapsed.
+  const detail = page.locator('[data-testid="provider-detail-codex-main"] [data-testid="pending-reset-detail"]');
+  await expect(detail).toContainText('Scheduled to land by');
+  await expect(detail).toContainText('Announced by @thsottiaux');
+  await card.locator('[data-provider-toggle="codex-main"]').click();
+  await expect(detail).toBeHidden();
+  await expect(note).toBeVisible();
+});
+
 test('an untouched five hour window reads as full and starting on first use', async ({ page }) => {
   const dashboard = dashboardFixture();
   const [claude] = dashboard.providers;
@@ -674,6 +696,38 @@ test('tab bar buttons have accessible roles and labels', async ({ page }) => {
     await expect(btn).toHaveAttribute('role', 'tab');
     await expect(btn).toContainText(label);
   }
+});
+
+test('tab bar uses roving focus and arrow-key navigation', async ({ page }) => {
+  await loadMobileDashboard(page);
+  const usage = page.locator('#m-tab-usage');
+  const queue = page.locator('#m-tab-queue');
+  const runs = page.locator('#m-tab-runs');
+  // Only the selected tab may be a tab stop.
+  const expectTabStop = async selected => {
+    for (const tab of [usage, queue, runs]) {
+      await expect(tab).toHaveAttribute('tabindex', tab === selected ? '0' : '-1');
+    }
+  };
+
+  await expectTabStop(usage);
+
+  await usage.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(queue).toBeFocused();
+  await expect(queue).toHaveAttribute('aria-selected', 'true');
+  await expectTabStop(queue);
+  await expect(page.locator('#m-queue-panel')).toBeVisible();
+
+  await page.keyboard.press('End');
+  await expect(runs).toBeFocused();
+  await expect(runs).toHaveAttribute('aria-selected', 'true');
+  await expectTabStop(runs);
+
+  await page.keyboard.press('ArrowRight');
+  await expect(usage).toBeFocused();
+  await expect(usage).toHaveAttribute('aria-selected', 'true');
+  await expectTabStop(usage);
 });
 
 test('provider card headers are keyboard-focusable buttons', async ({ page }) => {

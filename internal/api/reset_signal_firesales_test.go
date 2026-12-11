@@ -55,6 +55,7 @@ func mustSnapshot(t *testing.T, s *Server) decision.UsageSnapshot {
 }
 
 func TestResetSignalFiresaleAutoQualificationAndRestart(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, mode, provider string
 		kind                 resetsignal.Kind
@@ -108,6 +109,7 @@ func TestResetSignalFiresaleAutoQualificationAndRestart(t *testing.T) {
 }
 
 func TestResetSignalFiresaleAutoOff(t *testing.T) {
+	t.Parallel()
 	for _, reason := range []string{"deadline_passed", "retracted", "completed", "disabled", "stopped"} {
 		t.Run(reason, func(t *testing.T) {
 			s, signal, n := firesaleFixture(t, "auto")
@@ -160,6 +162,7 @@ func TestResetSignalFiresaleAutoOff(t *testing.T) {
 }
 
 func TestResetSignalFiresaleRetainedFeedExpiresSafely(t *testing.T) {
+	t.Parallel()
 	s, signal, n := firesaleFixture(t, "auto")
 	now := s.now()
 	s.now = func() time.Time { return now }
@@ -210,6 +213,7 @@ func TestResetSignalFiresaleRetainedFeedExpiresSafely(t *testing.T) {
 }
 
 func TestResetSignalFiresaleDeadlineTracksSameAnnouncement(t *testing.T) {
+	t.Parallel()
 	s, signal, n := firesaleFixture(t, "auto")
 	if err := s.pollResetSignals(t.Context(), ""); err != nil {
 		t.Fatal(err)
@@ -228,6 +232,7 @@ func TestResetSignalFiresaleDeadlineTracksSameAnnouncement(t *testing.T) {
 }
 
 func TestResetSignalFiresaleSchedulerDoesNotDuplicateLifecycleNotifications(t *testing.T) {
+	t.Parallel()
 	s, signal, n := firesaleFixture(t, "auto")
 	if err := s.pollResetSignals(t.Context(), ""); err != nil {
 		t.Fatal(err)
@@ -275,6 +280,7 @@ func TestResetSignalFiresaleSchedulerDoesNotDuplicateLifecycleNotifications(t *t
 }
 
 func TestResetSignalFiresaleAPIAuthAndConflicts(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		want int
@@ -333,6 +339,7 @@ func TestResetSignalFiresaleAPIAuthAndConflicts(t *testing.T) {
 }
 
 func TestResetSignalFiresaleSchedulerTierAndSafety(t *testing.T) {
+	t.Parallel()
 	s, _, _ := firesaleFixture(t, "notify")
 	snapshot := mustSnapshot(t, s)
 	snapshot.Weekly.Remaining = .001
@@ -392,6 +399,7 @@ func TestResetSignalFiresaleSchedulerTierAndSafety(t *testing.T) {
 }
 
 func TestResetSignalFiresaleDifferentAnnouncementWaitsAndStopUsesActiveKey(t *testing.T) {
+	t.Parallel()
 	s, signal, n := firesaleFixture(t, "auto")
 	if err := s.pollResetSignals(t.Context(), ""); err != nil {
 		t.Fatal(err)
@@ -418,6 +426,7 @@ func TestResetSignalFiresaleDifferentAnnouncementWaitsAndStopUsesActiveKey(t *te
 }
 
 func TestResetSignalFiresaleStopWithoutViableAnnouncement(t *testing.T) {
+	t.Parallel()
 	s, signal, n := firesaleFixture(t, "auto")
 	if err := s.pollResetSignals(t.Context(), ""); err != nil {
 		t.Fatal(err)
@@ -442,6 +451,7 @@ func TestResetSignalFiresaleStopWithoutViableAnnouncement(t *testing.T) {
 }
 
 func TestResetSignalFiresaleIgnoresOlderCompletion(t *testing.T) {
+	t.Parallel()
 	s, signal, n := firesaleFixture(t, "auto")
 	if err := s.pollResetSignals(t.Context(), ""); err != nil {
 		t.Fatal(err)
@@ -467,6 +477,7 @@ func TestResetSignalFiresaleIgnoresOlderCompletion(t *testing.T) {
 }
 
 func TestResetSignalFiresaleDisableThenReenable(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"notify", "auto"} {
 		t.Run(mode, func(t *testing.T) {
 			s, _, n := firesaleFixture(t, mode)
@@ -497,6 +508,7 @@ func TestResetSignalFiresaleDisableThenReenable(t *testing.T) {
 }
 
 func TestResetSignalFiresaleAutoAnnouncementAndDashboardState(t *testing.T) {
+	t.Parallel()
 	s, _, n := firesaleFixture(t, "auto")
 	enableResetSignalNotifications(s)
 	if err := s.pollResetSignals(t.Context(), ""); err != nil {
@@ -512,6 +524,7 @@ func TestResetSignalFiresaleAutoAnnouncementAndDashboardState(t *testing.T) {
 }
 
 func TestResetSignalRetainsFailedFeedAndReplacesOnSuccess(t *testing.T) {
+	t.Parallel()
 	s, signal, _ := firesaleFixture(t, "notify")
 	fail := false
 	feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -546,6 +559,7 @@ func TestResetSignalRetainsFailedFeedAndReplacesOnSuccess(t *testing.T) {
 }
 
 func TestResetSignalFiresaleUnlinkedCompletionOnlyEndsWhenNewerAndFresh(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		freshness   resetsignal.Freshness
@@ -593,6 +607,7 @@ func TestResetSignalFiresaleUnlinkedCompletionOnlyEndsWhenNewerAndFresh(t *testi
 // time. The report's selected completion must still end the sale, even if a
 // better-mirrored promise occupies the alert-ranked announcement.
 func TestResetSignalFiresaleSameKeyCompletionEndsWithoutNewerTime(t *testing.T) {
+	t.Parallel()
 	s, signal, n := firesaleFixture(t, "auto")
 	if err := s.pollResetSignals(t.Context(), ""); err != nil {
 		t.Fatal(err)
@@ -620,6 +635,7 @@ func TestResetSignalFiresaleSameKeyCompletionEndsWithoutNewerTime(t *testing.T) 
 // An announcement the report already shows superseded by a newer completion
 // must not start (auto or manual): the end check would end it at once.
 func TestResetSignalFiresaleDoesNotStartAnAlreadyCompletedAnnouncement(t *testing.T) {
+	t.Parallel()
 	s, signal, n := firesaleFixture(t, "auto")
 	enableResetSignalNotifications(s)
 	// Older promise for post 123, mirrored by two feeds; a newer linked
@@ -656,6 +672,7 @@ func TestResetSignalFiresaleDoesNotStartAnAlreadyCompletedAnnouncement(t *testin
 // Alerts are at most once and never retried, so failing the scheduler's
 // evaluation over an undeliverable alert only loses a decision.
 func TestResetSignalFiresaleAlertFailureDoesNotFailScheduling(t *testing.T) {
+	t.Parallel()
 	s, _, _ := firesaleFixture(t, "off")
 	if err := s.pollResetSignals(t.Context(), ""); err != nil {
 		t.Fatal(err)
@@ -676,6 +693,7 @@ func TestResetSignalFiresaleAlertFailureDoesNotFailScheduling(t *testing.T) {
 // A better-mirrored announcement B can win the alert ranking while the active
 // sale's announcement A is still viable; A's deadline revisions must apply.
 func TestResetSignalFiresaleTracksActiveAnnouncementDeadlineByIdentity(t *testing.T) {
+	t.Parallel()
 	s, signal, _ := firesaleFixture(t, "notify")
 	if err := s.pollResetSignals(t.Context(), ""); err != nil {
 		t.Fatal(err)
@@ -709,6 +727,7 @@ func TestResetSignalFiresaleTracksActiveAnnouncementDeadlineByIdentity(t *testin
 // The active sale's own post marked completed must end it even when a
 // better-mirrored newer promise wins both the alert ranking and the report.
 func TestResetSignalFiresaleOwnCompletionEndsDespiteRanking(t *testing.T) {
+	t.Parallel()
 	s, signal, _ := firesaleFixture(t, "notify")
 	if err := s.pollResetSignals(t.Context(), ""); err != nil {
 		t.Fatal(err)
@@ -748,6 +767,7 @@ func (n *failingFiresaleNotifier) Notify(context.Context, domain.NotificationEve
 // A failing hook must not leave some accounts' sales running: every lifecycle
 // change is persisted first, and delivery errors are reported afterwards.
 func TestResetSignalFiresaleLifecycleSurvivesNotificationFailures(t *testing.T) {
+	t.Parallel()
 	s, _, _ := firesaleFixture(t, "notify")
 	s.config.Providers["second"] = s.config.Providers["main"]
 	n := &failingFiresaleNotifier{}
@@ -772,6 +792,7 @@ func TestResetSignalFiresaleLifecycleSurvivesNotificationFailures(t *testing.T) 
 // A delivery failure while reconciling ahead of a stop must not skip the stop:
 // in auto mode that reconcile can itself start a sale the user means to stop.
 func TestResetSignalFiresaleStopRunsDespiteReconcileDeliveryFailure(t *testing.T) {
+	t.Parallel()
 	s, _, _ := firesaleFixture(t, "auto")
 	n := &failingFiresaleNotifier{}
 	s.notifier = n
@@ -794,6 +815,7 @@ func TestResetSignalFiresaleStopRunsDespiteReconcileDeliveryFailure(t *testing.T
 }
 
 func TestResetSignalFiresaleNotifyStartStop(t *testing.T) {
+	t.Parallel()
 	s, signal, n := firesaleFixture(t, "notify")
 	enableResetSignalNotifications(s)
 	if err := s.pollResetSignals(t.Context(), ""); err != nil {

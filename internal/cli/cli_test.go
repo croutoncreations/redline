@@ -128,6 +128,34 @@ func TestCandidatesRequiresProvider(t *testing.T) {
 	}
 }
 
+func TestStatusMissingProviderListsAccountIDs(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/accounts" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		_, _ = fmt.Fprint(w, `{"accounts":[{"id":"claude-main"},{"id":"codex-main"}]}`)
+	}))
+	defer server.Close()
+	var stdout, stderr bytes.Buffer
+	exit := cli.Run([]string{"--api", server.URL, "status"}, &stdout, &stderr, time.Now)
+	want := "--provider is required (one of: claude-main, codex-main; see `redline account list`)"
+	if exit != 1 || !strings.Contains(stderr.String(), want) {
+		t.Fatalf("exit=%d stderr=%s", exit, stderr.String())
+	}
+}
+
+func TestStatusMissingProviderFallsBackWhenAPIUnreachable(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	url := server.URL
+	server.Close()
+	var stdout, stderr bytes.Buffer
+	exit := cli.Run([]string{"--api", url, "status"}, &stdout, &stderr, time.Now)
+	want := "run `redline account list` to see account IDs"
+	if exit != 1 || !strings.Contains(stderr.String(), "--provider is required") || !strings.Contains(stderr.String(), want) {
+		t.Fatalf("exit=%d stderr=%s", exit, stderr.String())
+	}
+}
+
 func TestPairQRWithExplicitTrustedHost(t *testing.T) {
 	configPath, token := writePairingConfig(t, []string{"redline.example.ts.net"})
 	pairingToken := strings.Repeat("one-time-pairing-", 3)
@@ -922,6 +950,24 @@ func TestLaunchMetricsConsumesServiceAPI(t *testing.T) {
 	}
 }
 
+func TestRolloverMetricsConsumesServiceAPI(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/metrics/rollovers" ||
+			r.URL.Query().Get("days") != "56" || r.URL.Query().Get("provider") != "claude-main" ||
+			r.URL.Query().Get("exclude_early") != "true" {
+			t.Errorf("request = %s %s", r.Method, r.URL.String())
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"since":"2026-08-12T00:00:00Z","until":"2026-10-07T00:00:00Z","accounts":[{"provider_account_id":"claude-main","provider":"claude","summary":{"rollovers":1,"scheduled_rollovers":1,"average_final_remaining_percent":12.5},"rollovers":[]}],"methodology":[]}`)
+	}))
+	defer server.Close()
+	var stdout, stderr bytes.Buffer
+	exit := cli.Run([]string{"--api", server.URL, "metrics", "rollovers", "--provider", "claude-main", "--exclude-early"}, &stdout, &stderr, time.Now)
+	if exit != 0 || !strings.Contains(stdout.String(), `"average_final_remaining_percent": 12.5`) {
+		t.Fatalf("exit=%d stdout=%s stderr=%s", exit, stdout.String(), stderr.String())
+	}
+}
+
 func TestTokenSyncConsumesServiceAPI(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/providers/codex-main/token-sync" {
@@ -1221,5 +1267,49 @@ policies:
 	}
 	if stdout.Len() != 0 {
 		t.Fatalf("no output expected on failure; got: %s", stdout.String())
+	}
+}
+
+func TestStatusExplainsConfiguredAccountWithoutSnapshot(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/providers/codex-main/status", "/v1/providers/ghost/status", "/v1/providers/codex-off/status":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = fmt.Fprint(w, `{"error":"record not found for provider account \"x\""}`)
+		case "/v1/providers/claude-new/status":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = fmt.Fprint(w, `{"error":"provider is not configured"}`)
+		case "/v1/accounts":
+			_, _ = fmt.Fprint(w, `{"accounts":[{"id":"codex-main","provider":"codex","running":true,"status":"error","last_error":"not signed in","sign_in":"Sign in with `+"`codex login`"+`"},`+
+				`{"id":"claude-new","provider":"claude","origin":"managed","pending":"add"},`+
+				`{"id":"codex-off","provider":"codex","origin":"managed","running":true,"disabled":true,"pending":"disable","status":"ok"}]}`)
+		}
+	}))
+	defer server.Close()
+	var stdout, stderr bytes.Buffer
+	exit := cli.Run([]string{"--api", server.URL, "status", "--provider", "codex-main"}, &stdout, &stderr, time.Now)
+	for _, want := range []string{"codex-main: no usage snapshot yet (account state: error - not signed in)", "codex login"} {
+		if exit != 2 || !strings.Contains(stderr.String(), want) || strings.Contains(stderr.String(), "404") {
+			t.Fatalf("exit=%d stderr=%s want %q", exit, stderr.String(), want)
+		}
+	}
+	stderr.Reset()
+	exit = cli.Run([]string{"--api", server.URL, "status", "--provider", "ghost"}, &stdout, &stderr, time.Now)
+	if exit != 1 || !strings.Contains(stderr.String(), "404") {
+		t.Fatalf("unknown account: exit=%d stderr=%s", exit, stderr.String())
+	}
+	// A running account disabled before its first snapshot keeps running
+	// until a restart, so its state reads as a pending disable.
+	stderr.Reset()
+	exit = cli.Run([]string{"--api", server.URL, "status", "--provider", "codex-off"}, &stdout, &stderr, time.Now)
+	if exit != 2 || !strings.Contains(stderr.String(), "codex-off: no usage snapshot yet (account state: pending disable (restart))") {
+		t.Fatalf("pending disable: exit=%d stderr=%s", exit, stderr.String())
+	}
+	// A saved account the service is not running yet (pending add, or
+	// disabled at startup) keeps the API's configuration error.
+	stderr.Reset()
+	exit = cli.Run([]string{"--api", server.URL, "status", "--provider", "claude-new"}, &stdout, &stderr, time.Now)
+	if exit != 1 || !strings.Contains(stderr.String(), "404 provider is not configured") || strings.Contains(stderr.String(), "no usage snapshot") {
+		t.Fatalf("not-running account: exit=%d stderr=%s", exit, stderr.String())
 	}
 }

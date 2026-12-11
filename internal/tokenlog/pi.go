@@ -6,8 +6,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"strconv"
 	"strings"
@@ -93,6 +95,11 @@ type piRecord struct {
 
 func loadPiFile(ctx context.Context, sessionID, path, targetProvider string, after time.Time) ([]capacity.TokenObservation, error) {
 	file, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		// Pi prunes old session files while Gatepost's index still lists them;
+		// one pruned file must not block every other session's usage.
+		return nil, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("open Pi session %q: %w", path, err)
 	}

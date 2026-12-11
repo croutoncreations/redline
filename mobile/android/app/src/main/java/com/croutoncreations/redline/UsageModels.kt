@@ -177,16 +177,70 @@ data class ProviderUsage(
     /** Where Redline will act on the meters. Null from a desktop that sends no policy. */
     val scheduling: Scheduling? = null,
     /**
-     * An OpenAI API credits account's dollar balance, already worded by the
-     * core. Set only for that provider, which has no session, weekly or pool
+     * An API credits account's (OpenAI or Claude) dollar balance, already
+     * worded by the core. Set only for those providers, which has no session, weekly or pool
      * windows; null for every other provider.
      */
     val credits: CreditsView? = null,
+    /**
+     * A publicly announced Codex reset whose deadline is still ahead. Tracker
+     * evidence of a global reset, not proof this account refills; it is never
+     * shown as the allowance's own reset. Null from an older desktop.
+     */
+    @SerialName("pending_reset") val pendingReset: PendingReset? = null,
+)
+
+/** An anticipated reset, already filtered to ones still ahead by the core. */
+@Serializable
+data class PendingReset(
+    /** "PROMISED" or "SCHEDULED". */
+    val kind: String = "",
+    @SerialName("expected_by") val expectedBy: String = "",
+    @SerialName("expected_in_seconds") val expectedInSeconds: Long = 0,
+    /** The announcing account's handle, when known. */
+    val source: String = "",
+    val url: String = "",
+    /** This account is running a firesale ahead of the reset. */
+    val firesale: Boolean = false,
 )
 
 /**
- * An OpenAI API credits account. Only promotional credit is capacity: the
- * bar and the headline are about it; paid credit is shown, never scheduled.
+ * Seconds until the announced deadline, measured now rather than when the
+ * core built the view: an offline screen keeps its last view, and a frozen
+ * countdown would outlive the deadline. Null once it has passed or when the
+ * time cannot be read, in which case the note is not shown.
+ */
+fun pendingResetSecondsLeft(reset: PendingReset, now: java.time.Instant = java.time.Instant.now()): Long? {
+    val at = runCatching { java.time.Instant.parse(reset.expectedBy) }.getOrNull() ?: return null
+    val seconds = java.time.Duration.between(now, at).seconds
+    return if (seconds > 0) seconds else null
+}
+
+/**
+ * One line for an account card: "Announced reset by 4:00 PM (in 3h)", plus
+ * "firesale running" when one is. The deadline is when the reset is due *by*;
+ * it is never worded as the allowance resetting.
+ */
+fun pendingResetLine(
+    reset: PendingReset,
+    secondsLeft: Long,
+    formatTime: (String) -> String = { formatResetAt(it) },
+): String = buildString {
+    append("Announced reset by ")
+    val at = formatTime(reset.expectedBy)
+    append(at.ifEmpty { "deadline" })
+    append(" (in ").append(formatCountdown(secondsLeft)).append(")")
+    if (reset.firesale) append(" · firesale running")
+}
+
+/** Who announced it, and that it is not confirmed for this account. */
+fun pendingResetSourceLine(reset: PendingReset): String =
+    "Announced by " + (if (reset.source.isNotBlank()) "@${reset.source}" else "a public post") +
+        " · not confirmed for this account"
+
+/**
+ * An API credits account (OpenAI or Claude). Only promotional credit is capacity: the
+ * bar and the headline are about it; other credit is shown, never scheduled.
  */
 @Serializable
 data class CreditsView(
@@ -198,11 +252,15 @@ data class CreditsView(
     @SerialName("expires_at") val expiresAt: String = "",
     /** Promotional credit left of what was granted, 0-100. */
     @SerialName("remaining_percent") val remainingPercent: Int = 0,
+    /** Seconds until [expiresAt], measured by the core; 0 when there is none. */
+    @SerialName("expires_in_seconds") val expiresInSeconds: Long = 0,
+    /** How far through the soonest grant's life now is, 0-100; 0 when unknown or from an older desktop. */
+    @SerialName("elapsed_percent") val elapsedPercent: Int = 0,
     /** "\$62.40 of \$100.00 left". */
     @SerialName("promo_label") val promoLabel: String = "",
     /** When jobs start: the dollar floor and the pacing. */
     @SerialName("rule_line") val ruleLine: String = "",
-    /** "\$7.25 · shown only, never scheduled"; empty when there is no paid credit. */
+    /** The "Other credit" row: "\$7.25 · shown only, never scheduled"; empty when there is none. */
     @SerialName("paid_label") val paidLabel: String = "",
     val grants: List<CreditGrantView> = emptyList(),
     /**
@@ -229,42 +287,40 @@ data class CreditGrantView(
 )
 
 /**
- * A credit expiry as a calendar date in the reader's timezone: "Thu, Nov 26",
- * or "Fri, Oct 15, 2027" when it is not this year. "" when unparseable.
+ * A credit expiry as a UTC calendar date: "Thu, Nov 26", or "Fri, Oct 15,
+ * 2027" when it is not this year. "" when unparseable. Grants lapse at 00:00
+ * UTC, so the phone's own timezone would show the day before in the Americas.
  */
 fun creditDateLabel(
     at: String,
-    zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
     now: java.time.Instant = java.time.Instant.now(),
     locale: java.util.Locale = java.util.Locale.getDefault(),
 ): String {
     val instant = runCatching { java.time.Instant.parse(at) }.getOrNull() ?: return ""
-    val date = instant.atZone(zone)
-    val pattern = if (date.year == now.atZone(zone).year) "EEE, MMM d" else "EEE, MMM d, yyyy"
+    val date = instant.atZone(java.time.ZoneOffset.UTC)
+    val pattern = if (date.year == now.atZone(java.time.ZoneOffset.UTC).year) "EEE, MMM d" else "EEE, MMM d, yyyy"
     return date.format(java.time.format.DateTimeFormatter.ofPattern(pattern, locale))
 }
 
 /** The line under the dollar headline: "Expires in 2 days · Thu, Nov 26". */
 fun creditsExpiryLine(
     credits: CreditsView,
-    zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
     now: java.time.Instant = java.time.Instant.now(),
     locale: java.util.Locale = java.util.Locale.getDefault(),
 ): String {
     // Signed out the detail is the fix; stale it is "Last sample 2 hrs ago".
     if (credits.signedOut || credits.noPromo || credits.stale) return credits.detail
-    val date = creditDateLabel(credits.expiresAt, zone, now, locale)
+    val date = creditDateLabel(credits.expiresAt, now, locale)
     return listOf(credits.detail, date).filter { it.isNotEmpty() }.joinToString(" · ")
 }
 
 /** A grant's expiry for the grants list: "expires Thu, Nov 26", or "no expiry". */
 fun creditGrantExpiry(
     grant: CreditGrantView,
-    zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
     now: java.time.Instant = java.time.Instant.now(),
     locale: java.util.Locale = java.util.Locale.getDefault(),
 ): String {
-    val date = creditDateLabel(grant.expiresAt, zone, now, locale)
+    val date = creditDateLabel(grant.expiresAt, now, locale)
     return if (date.isEmpty()) "no expiry" else "expires $date"
 }
 
@@ -593,7 +649,7 @@ data class OverviewEmptyState(val label: String, val detail: String)
  * never a weekly allowance; subscription providers keep the weekly wording.
  */
 fun overviewEmptyState(account: ProviderUsage): OverviewEmptyState = when {
-    account.provider.equals("openai-api-credits", ignoreCase = true) -> OverviewEmptyState("Credits", "Balance not read yet")
+    isAPICreditsProvider(account.provider) -> OverviewEmptyState("Credits", "Balance not read yet")
     account.weeklyNotReported -> OverviewEmptyState("Weekly", "Not reported")
     else -> OverviewEmptyState("Weekly", "No usage reported")
 }
@@ -604,8 +660,13 @@ fun providerDisplayName(provider: String): String = when (provider.lowercase()) 
     "codex" -> "Codex"
     "cursor" -> "Cursor"
     "openai-api-credits" -> "OpenAI API credits"
+    "anthropic-api-credits" -> "Claude API credits"
     else -> provider.replaceFirstChar { it.uppercase() }
 }
+
+/** OpenAI and Claude (Anthropic) API credits accounts: a dollar balance, not windows. */
+fun isAPICreditsProvider(provider: String): Boolean =
+    provider.equals("openai-api-credits", ignoreCase = true) || provider.equals("anthropic-api-credits", ignoreCase = true)
 
 /**
  * The one-line status shown under a provider's name.

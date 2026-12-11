@@ -26,6 +26,36 @@ function shortTime(value) {
   return value ? new Intl.DateTimeFormat(undefined, {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}).format(new Date(value)) : '—';
 }
 
+// A publicly announced Codex reset with a deadline that has not passed. It is
+// a tracker report of a global reset, not proof this account refills, so it is
+// worded as "expected" and never replaces the account's own reset times.
+function pendingReset(item) {
+  const p = item?.pending_reset;
+  return p && p.expected_by && new Date(p.expected_by) > Date.now() ? p : null;
+}
+// expected_by is the announced deadline, so the reset is due *by* then, not
+// at it: "Announced reset by 4:00 PM (in 3 hrs)".
+function pendingResetText(p) {
+  return `Announced reset by ${shortTime(p.expected_by)} (${relative(p.expected_by)})${p.firesale ? ' · firesale running' : ''}`;
+}
+function pendingResetNote(item) {
+  const p = pendingReset(item);
+  if (!p) return '';
+  return `<div class="m-pending-reset" data-testid="pending-reset">${esc(pendingResetText(p))}</div>`;
+}
+function pendingResetDetail(item) {
+  const p = pendingReset(item);
+  if (!p) return '';
+  const who = p.source ? `@${p.source}` : 'a public post';
+  // Tracker data is untrusted: only an https link is ever made clickable.
+  const link = /^https:\/\//i.test(p.url || '') ? ` · <a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" aria-label="View the announcement by ${esc(who)} (opens in a new tab)">view post</a>` : '';
+  return `<div class="m-pending-reset-detail" data-testid="pending-reset-detail">
+    <div class="m-meter-head"><span>Announced reset</span><b>unconfirmed</b></div>
+    <div class="m-reset">${esc(p.kind === 'SCHEDULED' ? 'Scheduled' : 'Promised')} to land by ${esc(shortTime(p.expected_by))}${p.firesale ? ' · firesale running' : ''}</div>
+    <div class="m-reset">Announced by ${esc(who)}${link} · not confirmed for this account</div>
+  </div>`;
+}
+
 // Banked resets by kind, as Claude Code names them. Null unless the live
 // details account for the whole aggregate count, so a partial or stale
 // breakdown is never shown.
@@ -170,22 +200,30 @@ function cursorPoolRing(snap, stale) {
   return `<span class="m-ring-cell">${ring(tightest?.remaining ?? null, 58, stale)}<small>${esc(label)}</small><em>${tightest ? 'lowest pool' : 'not available'}</em></span>`;
 }
 function providerLabel(provider) {
-  return {claude: 'Claude', codex: 'Codex', cursor: 'Cursor', [API_CREDITS]: 'OpenAI API credits'}[provider] || title(provider);
+  return {claude: 'Claude', codex: 'Codex', cursor: 'Cursor', [API_CREDITS]: 'OpenAI API credits', [CLAUDE_API_CREDITS]: 'Claude API credits'}[provider] || title(provider);
 }
 
-// ── OpenAI API credits ─────────────────────────────────────────────────────────────
+// ── API credits (OpenAI and Claude) ─────────────────────────────────────────────────────────────
 // A dollar balance of promotional credit, not a subscription window: dollars
 // and the grant's expiry, never session or weekly rings. Keys are never
 // entered on a phone; a signed-out account says to re-paste on the computer.
 const API_CREDITS = 'openai-api-credits';
-const isAPICredits = (provider) => String(provider || '').toLowerCase() === API_CREDITS;
+const CLAUDE_API_CREDITS = 'anthropic-api-credits';
+const isAPICredits = (provider) => [API_CREDITS, CLAUDE_API_CREDITS].includes(String(provider || '').toLowerCase());
+const isClaudeCredits = (provider) => String(provider || '').toLowerCase() === CLAUDE_API_CREDITS;
 const CREDITS_SIGNED_OUT = 'Session key expired · re-paste it on the computer running Redline';
+const CLAUDE_CREDITS_SIGNED_OUT = 'Session key expired · re-paste it from platform.claude.com on the computer running Redline';
+const creditsSignedOutText = (provider) => isClaudeCredits(provider) ? CLAUDE_CREDITS_SIGNED_OUT : CREDITS_SIGNED_OUT;
 const CREDIT_GRANT_KINDS = {promo: 'ChatGPT subscription grant', auto_recharge: 'Auto recharge', purchase: 'Purchased credit', other: 'Credit grant'};
+const CLAUDE_CREDIT_GRANT_KINDS = {...CREDIT_GRANT_KINDS, promo: 'Claude subscription credit', other: 'Other promotional credit'};
+const creditGrantKinds = (provider) => isClaudeCredits(provider) ? CLAUDE_CREDIT_GRANT_KINDS : CREDIT_GRANT_KINDS;
 function creditsSignedOut(item) {
   return item.account_status === 'signed_out' || signedOut(item);
 }
+// Grants lapse at 00:00 UTC, so the date is the UTC one: local time would
+// show the day before everywhere west of Greenwich.
 function creditsDate(value, year = false) {
-  return new Intl.DateTimeFormat(undefined, {weekday: 'short', month: 'short', day: 'numeric', ...(year ? {year: 'numeric'} : {})}).format(new Date(value));
+  return new Intl.DateTimeFormat(undefined, {weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC', ...(year ? {year: 'numeric'} : {})}).format(new Date(value));
 }
 function creditsPromoFraction(credits) {
   return credits?.promo_granted > 0 ? Math.max(0, Math.min(1, credits.promo_remaining / credits.promo_granted)) : 0;
@@ -205,7 +243,7 @@ function creditsRuleLine(credits) {
 /** The card's headline and secondary line, shared by the card and the carousel. */
 function creditsSummary(item) {
   const credits = item.snapshot?.credits, stale = Boolean(item.snapshot_stale);
-  if (creditsSignedOut(item)) return {headline: 'Session key needed', secondary: CREDITS_SIGNED_OUT, fraction: null};
+  if (creditsSignedOut(item)) return {headline: 'Session key needed', secondary: creditsSignedOutText(item.provider), fraction: null};
   if (!credits) return {headline: stale ? 'Usage unavailable' : '—', secondary: item.error || 'Waiting for the balance', fraction: null};
   if (stale) return {headline: `Last known ${money(credits.promo_remaining)}`, secondary: `Last sample ${relative(item.snapshot.observed_at)}`, fraction: null};
   if (!(credits.promo_remaining > 0)) return {headline: `${money(0)} promo`, secondary: 'No promotional credit', fraction: 0};
@@ -232,11 +270,11 @@ function creditsMeters(item) {
       </div>`;
   const rules = `<div class="m-credits-rules" data-testid="credits-rules">${esc(creditsRuleLine(credits))}</div>`;
   const paid = credits.paid_available > 0
-    ? `<div class="m-credits-row" data-testid="credits-paid"><span>Paid credit</span><b>${esc(`${money(credits.paid_available)} · shown only, never scheduled`)}</b></div>` : '';
-  const thisYear = new Date().getFullYear();
+    ? `<div class="m-credits-row" data-testid="credits-paid"><span>Other credit</span><b>${esc(`${money(credits.paid_available)} · shown only, never scheduled`)}</b></div>` : '';
+  const thisYear = new Date().getUTCFullYear(), kinds = creditGrantKinds(item.provider);
   const grants = (credits.grants || []).filter(g => g.remaining > 0).map(g => `<div class="m-credits-row" data-testid="credits-grant">
-      <span>${esc(CREDIT_GRANT_KINDS[g.kind] || CREDIT_GRANT_KINDS.other)}</span><b>${esc(`${money(g.remaining)} of ${money(g.amount)}`)}</b>
-      ${g.expires_at ? `<em>expires ${esc(creditsDate(g.expires_at, new Date(g.expires_at).getFullYear() !== thisYear))}</em>` : ''}
+      <span>${esc(kinds[g.kind] || kinds.other)}</span><b>${esc(`${money(g.remaining)} of ${money(g.amount)}`)}</b>
+      ${g.expires_at ? `<em>expires ${esc(creditsDate(g.expires_at, new Date(g.expires_at).getUTCFullYear() !== thisYear))}</em>` : ''}
     </div>`).join('');
   return `<div class="m-meters">${promo}${rules}${paid}${grants ? `<div class="m-credits-grants"><div class="m-pools-label">GRANTS</div>${grants}</div>` : ''}</div>`;
 }
@@ -291,7 +329,7 @@ function renderUsageProvider(item) {
   const paused = item.paused;
   const snap = item.snapshot;
   const provider = String(item.provider || item.id).toLowerCase();
-  const icon = provider === 'claude' ? '/assets/claude.svg' : provider === 'codex' ? '/assets/codex.svg' : '';
+  const icon = provider === 'claude' || isClaudeCredits(provider) ? '/assets/claude.svg' : provider === 'codex' ? '/assets/codex.svg' : '';
   const credits = isAPICredits(provider);
   const accountLabel = credits ? String(item.label || '').trim() : '';
   const accountAllowances = (snap?.allowances || []).filter(a => a.scope === 'account');
@@ -330,6 +368,7 @@ function renderUsageProvider(item) {
         <span class="m-ring-cell">${ring(weekly?.remaining ?? null, 58, stale)}<small>${monthly ? 'Monthly' : 'Weekly'}</small><em>${weekly ? `${weekly.reset_inferred ? '~ ' : ''}${relative(weekly.resets_at)}` : snap?.weekly_unavailable ? 'not reported' : 'not available'}</em></span>
       </span>`}
     </button>
+    ${pendingResetNote(item)}
     <div id="m-provider-detail-${esc(item.id)}" class="m-provider-detail" ${isOpen ? '' : 'hidden'} data-testid="provider-detail-${esc(item.id)}">
       ${detailHTML}
     </div>
@@ -471,6 +510,8 @@ function renderUsageDetail(item, opts = {}) {
         <div class="m-reset">${esc(detail)}</div>
       </div>`);
     }
+    const pendingDetail = pendingResetDetail(item);
+    if (pendingDetail) windows.push(pendingDetail);
     metersHTML = `<div class="m-meters"${outOfDate ? ' data-testid="stale-meters"' : ''}>${windows.join('')}</div>`;
   } else {
     metersHTML = `<p class="m-inline-muted">${esc(item.error || 'No usage data available.')}</p>`;
@@ -734,7 +775,7 @@ function accountDispatching(item) {
 function accountStateLine(item) {
   if (item.paused) return {text: 'Paused', tone: 'paused'};
   switch (accountState(item)) {
-    case 'signed_out': return {text: isAPICredits(item.provider) ? CREDITS_SIGNED_OUT : loginCommand(item.provider) ? `Signed out · run ${loginCommand(item.provider)}` : 'Signed out', tone: 'danger'};
+    case 'signed_out': return {text: isAPICredits(item.provider) ? creditsSignedOutText(item.provider) : loginCommand(item.provider) ? `Signed out · run ${loginCommand(item.provider)}` : 'Signed out', tone: 'danger'};
     case 'stale': return {text: 'Out of date · dispatch held', tone: 'near'};
     case 'error': return {text: 'Usage unavailable · dispatch held', tone: 'danger'};
     case 'no_data': return {text: 'No usage yet · dispatch held', tone: 'near'};
@@ -867,7 +908,8 @@ function renderOverviewRow(item, index) {
     ? {signed_out: 'Signed out', stale: 'Out of date', error: 'Usage unavailable', no_data: 'No usage yet'}[accountState(item)]
     : state.text;
   const plan = snap?.plan || item.snapshot?.plan || '';
-  const spoken = [accountName(item), plan ? `${plan} plan` : '', state.text, session.spoken, weekly.spoken, credits?.text || '']
+  const pending = pendingReset(item);
+  const spoken = [accountName(item), plan ? `${plan} plan` : '', state.text, session.spoken, weekly.spoken, credits?.text || '', pending ? pendingResetText(pending) : '']
     .filter(Boolean).join('. ');
   const cell = (w) => `<span class="m-acct-cell${w.percent == null ? ' muted' : ''}">
       <b>${esc(w.value)}</b><em>${esc(w.compactReset || w.reset || ' ')}</em></span>`;
@@ -875,7 +917,7 @@ function renderOverviewRow(item, index) {
       aria-label="${esc(spoken)}. Open ${esc(accountName(item))}">
     <span class="m-acct-name">
       <span class="m-acct-title">${esc(accountName(item))}</span>
-      <span class="m-acct-sub">${plan ? `<span class="m-acct-plan">${esc(plan)}</span>` : ''}<span class="m-acct-state ${esc(state.tone)}">${esc(compactState)}</span></span>
+      <span class="m-acct-sub">${plan ? `<span class="m-acct-plan">${esc(plan)}</span>` : ''}<span class="m-acct-state ${esc(state.tone)}">${esc(compactState)}</span>${pending ? '<span class="m-acct-pending" data-testid="overview-pending-reset">reset announced</span>' : ''}</span>
     </span>
     ${cell(session)}${cell(weekly)}
     <span class="m-acct-go" aria-hidden="true">›</span>
@@ -889,7 +931,7 @@ function renderAccountPage(item) {
       <span class="m-acct-title">${esc(accountName(item))}</span>
       <span class="m-acct-sub">${plan ? `<span class="m-acct-plan">${esc(plan)}</span>` : ''}<span class="m-acct-id">ID ${esc(item.id)}</span></span>
       <span class="m-acct-state ${esc(state.tone)}">${esc(state.text)}</span>
-    </div>${renderUsageDetail(item, {accountPage: true})}`;
+    </div>${pendingResetNote(item)}${renderUsageDetail(item, {accountPage: true})}`;
 }
 
 function renderFamily(group) {
@@ -899,8 +941,10 @@ function renderFamily(group) {
   const page = index >= 0 ? index + 1 : 0;
   if (index < 0 && selected) accountCarouselPage.set(provider, '');
   const name = providerLabel(provider);
-  const icon = provider === 'claude' ? '/assets/claude.svg' : provider === 'codex' ? '/assets/codex.svg' : '';
-  const position = page === 0 ? 'Overview · swipe or use › for each account' : `Account ${page} of ${accounts.length}`;
+  const icon = provider === 'claude' || isClaudeCredits(provider) ? '/assets/claude.svg' : provider === 'codex' ? '/assets/codex.svg' : '';
+  // Keep the overview cue compact enough to stay on one line at large text
+  // sizes. The adjacent arrow buttons already expose the non-swipe path.
+  const position = page === 0 ? 'Overview · swipe' : `Account ${page} of ${accounts.length}`;
   const pages = [
     `<div class="m-acct-page" data-page="0" ${page === 0 ? '' : 'hidden'} data-testid="carousel-page-0"
         role="group" aria-roledescription="slide" aria-label="Overview">
@@ -1144,7 +1188,7 @@ function renderQueueSelector(providers) {
   const sel = $('#m-queue-provider');
   const prev = sel.value;
   sel.innerHTML = (providers || []).map(p =>
-    `<option value="${esc(p.id)}">${esc(p.id)} · ${esc(isAPICredits(p.provider) ? providerLabel(API_CREDITS) : p.provider)}</option>`
+    `<option value="${esc(p.id)}">${esc(p.id)} · ${esc(isAPICredits(p.provider) ? providerLabel(String(p.provider).toLowerCase()) : p.provider)}</option>`
   ).join('');
   // Restore or set initial selection
   if (prev && providers.some(p => p.id === prev)) {
@@ -1458,6 +1502,7 @@ function switchTab(name) {
     const active = btn.dataset.tab === name;
     btn.classList.toggle('active', active);
     btn.setAttribute('aria-selected', String(active));
+    btn.tabIndex = active ? 0 : -1;
   });
   document.querySelectorAll('.m-panel').forEach(panel => {
     const active = panel.id === `m-${name}-panel`;
@@ -1656,8 +1701,20 @@ $('#m-queue-provider').addEventListener('change', () => {
 });
 
 // ── Tab wiring ────────────────────────────────────────────────────────────────
-document.querySelectorAll('.m-tab').forEach(btn => {
+const tabs = [...document.querySelectorAll('.m-tab')];
+tabs.forEach((btn, index) => {
   btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  btn.addEventListener('keydown', event => {
+    let target;
+    if (event.key === 'ArrowRight') target = tabs[(index + 1) % tabs.length];
+    else if (event.key === 'ArrowLeft') target = tabs[(index - 1 + tabs.length) % tabs.length];
+    else if (event.key === 'Home') target = tabs[0];
+    else if (event.key === 'End') target = tabs[tabs.length - 1];
+    if (!target) return;
+    event.preventDefault();
+    switchTab(target.dataset.tab);
+    target.focus();
+  });
 });
 
 // ── Run confirm sheet ─────────────────────────────────────────────────────────

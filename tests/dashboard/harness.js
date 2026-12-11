@@ -5,6 +5,9 @@ const path = require('node:path');
 const dashboardRoot = path.join(__dirname, '..', '..', 'internal', 'api', 'dashboard');
 const assets = {
   '/': [fs.readFileSync(path.join(dashboardRoot, 'index.html')), 'text/html'],
+  '/efficiency': [fs.readFileSync(path.join(dashboardRoot, 'index.html')), 'text/html'],
+  '/assets/efficiency.js': [fs.readFileSync(path.join(dashboardRoot, 'efficiency.js')), 'text/javascript'],
+  '/assets/efficiency.css': [fs.readFileSync(path.join(dashboardRoot, 'efficiency.css')), 'text/css'],
   '/assets/dashboard.js': [fs.readFileSync(path.join(dashboardRoot, 'dashboard.js')), 'text/javascript'],
   '/assets/dashboard.css': [fs.readFileSync(path.join(dashboardRoot, 'dashboard.css')), 'text/css'],
   '/assets/claude.svg': [fs.readFileSync(path.join(dashboardRoot, 'claude.svg')), 'image/svg+xml'],
@@ -133,6 +136,96 @@ function apiCreditsNoPromoFixture() {
   return item;
 }
 
+// A provider: anthropic-api-credits account (Claude subscription API credit
+// in a linked Claude Console organization), shaped exactly like the OpenAI
+// one: $62.40 of a $100 subscription credit left, plus $7.25 purchased.
+// Synthetic values; no real org, key or email.
+function claudeCreditsProviderFixture() {
+  const item = apiCreditsProviderFixture();
+  item.id = 'claude-credits'; item.provider = 'anthropic-api-credits'; item.label = 'Console org';
+  item.snapshot.provider = 'anthropic-api-credits';
+  item.snapshot.credits.grants[1] = { ...item.snapshot.credits.grants[1], kind: 'purchase', amount: 10, expires_at: undefined };
+  return item;
+}
+
+// GET /v1/metrics/efficiency, built the way internal/efficiency builds it:
+// windows are filtered by range and the early-reset setting, then summed per
+// account and per group. Synthetic labels and values; deterministic.
+//   accounts: 1 | 2 | 8 (8 = seven weekly accounts plus one monthly Cursor)
+//   redlineNull: every Redline share unknown (uncalibrated)
+//   empty: no completed windows yet
+const EFFICIENCY_ACCOUNTS = [
+  // Invented values. Claude · main's last window is used 54%, lost 46%, Redline 5%.
+  { id: 'claude-main', label: 'Claude · main', provider: 'claude', count: 20, mean: .7, last: { used: .54, redline: .05 }, redline: true, end: '2026-07-17T15:00:00Z' },
+  { id: 'codex-main', label: 'Codex · main', provider: 'codex', count: 30, mean: .74, earlyEvery: 3, last: { used: .96, redline: .3, early: true }, redline: true, end: '2026-07-18T09:20:00Z' },
+  { id: 'claude-alpha', label: 'Alpha', provider: 'claude', count: 6, mean: .72, last: { used: .71 }, end: '2026-07-16T20:00:00Z' },
+  { id: 'claude-bravo', label: 'Bravo', provider: 'claude', count: 5, mean: .6, last: { used: .62 }, end: '2026-07-13T06:00:00Z' },
+  { id: 'claude-charlie', label: 'Charlie', provider: 'claude', count: 8, mean: .5, last: { used: 1 }, end: '2026-07-15T02:00:00Z' },
+  { id: 'claude-delta', label: 'Delta', provider: 'claude', count: 5, mean: .4, last: { used: .45 }, end: '2026-07-15T06:00:00Z' },
+  { id: 'claude-echo', label: 'Echo', provider: 'claude', count: 6, mean: .55, last: { used: .3 }, end: '2026-07-18T11:00:00Z' },
+  { id: 'cursor-main', label: 'Cursor', provider: 'cursor', monthly: true, count: 4, mean: .2, last: { used: .22 }, end: '2026-07-02T08:00:00Z' },
+];
+
+function efficiencyFixture(options = {}) {
+  const { accounts = 8, range = 'last', excludeEarly = false, redlineNull = false, empty = false, end: endOverride } = options;
+  const report = { range: range || 'last', exclude_early: excludeEarly, groups: [] };
+  if (empty) return report;
+  const day = 864e5, now = new Date(FIXTURE_NOW).getTime();
+  // "4" and "12" count each account's own windows: weeks, or months for monthly accounts.
+  const count = { 4: 4, 12: 12 }[range] || 0;
+  const sinceFor = monthly => !count ? 0 : monthly ? new Date(now).setUTCMonth(new Date(now).getUTCMonth() - count) : now - count * 7 * day;
+  const chosen = accounts === 1 ? EFFICIENCY_ACCOUNTS.slice(0, 1) : accounts === 2 ? EFFICIENCY_ACCOUNTS.slice(0, 2) : EFFICIENCY_ACCOUNTS;
+  const round = (value) => Math.round(value * 1000) / 1000;
+  const groups = { weekly: [], monthly: [] };
+  for (const [index, spec] of chosen.entries()) {
+    let seed = 7 + index * 101;
+    const random = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    const windows = [];
+    // `end` moves the first account's last window (time-zone tests).
+    let end = new Date(index === 0 && endOverride ? endOverride : spec.end).getTime();
+    for (let i = 0; i < spec.count; i++) {
+      const last = i === 0;
+      const early = last ? Boolean(spec.last.early) : Boolean(spec.earlyEvery && i % spec.earlyEvery === 1);
+      const length = spec.monthly ? 30 * day : early ? (1 + Math.floor(random() * 4)) * day : 7 * day;
+      const used = last ? spec.last.used : round(Math.min(1, Math.max(.05, spec.mean + (random() - .5) * .6)));
+      const redline = redlineNull || !spec.redline ? null : last ? spec.last.redline : round(Math.min(used, random() * .15));
+      windows.unshift({ started_at: new Date(end - length).toISOString(), ended_at: new Date(end).toISOString(), kind: early ? 'early' : 'scheduled',
+        used, lost: round(1 - used), redline, redline_runs: redline ? Math.round(redline * 200) : 0 });
+      end -= length + (early ? 0 : 3600e3);
+      // A gap in tracking, like a machine that was off for a couple of weeks.
+      if (i === Math.floor(spec.count * .7)) end -= 14 * day;
+    }
+    let kept = windows.filter(window => !(excludeEarly && window.kind === 'early') && new Date(window.ended_at).getTime() >= sinceFor(spec.monthly));
+    if (!kept.length) continue;
+    if ((range || 'last') === 'last') kept = kept.slice(-1);
+    const lastWindow = { ...kept[kept.length - 1] };
+    const start = new Date(lastWindow.started_at).getTime(), stop = new Date(lastWindow.ended_at).getTime();
+    lastWindow.curve = Array.from({ length: 48 }, (_, i) => {
+      const t = i / 47, used = round(lastWindow.used * (i === 47 ? 1 : Math.pow(t, 1.4)));
+      const redline = lastWindow.redline ? round(Math.min(used, lastWindow.redline * Math.max(0, (t - .6) / .4))) : 0;
+      return { at: new Date(start + t * (stop - start)).toISOString(), used, redline };
+    });
+    const lost = kept.reduce((sum, window) => sum + window.lost, 0);
+    const known = kept.filter(window => window.redline !== null);
+    groups[spec.monthly ? 'monthly' : 'weekly'].push({
+      provider_account_id: spec.id, label: spec.label, provider: spec.provider,
+      windows: kept.length, early_windows: kept.filter(window => window.kind === 'early').length,
+      used: 1 - lost / kept.length, lost, redline: known.length ? known.reduce((sum, window) => sum + window.redline, 0) : null,
+      history: kept, last_window: lastWindow,
+    });
+  }
+  for (const [period, list] of Object.entries(groups)) {
+    if (!list.length) continue;
+    list.sort((a, b) => b.used - a.used);
+    const windows = list.reduce((sum, account) => sum + account.windows, 0), lost = list.reduce((sum, account) => sum + account.lost, 0);
+    const known = list.filter(account => account.redline !== null);
+    report.groups.push({ period, unit: period === 'weekly' ? 'wk' : 'mo', accounts: list, totals: {
+      windows, early_windows: list.reduce((sum, account) => sum + account.early_windows, 0), used: 1 - lost / windows, lost,
+      redline: known.length ? known.reduce((sum, account) => sum + account.redline, 0) : null } });
+  }
+  return report;
+}
+
 function profileFixture() {
   return [
     { id: 'codex-devx', provider_account_id: 'codex-main', harness_type: 'codex-cli', model: 'gpt-5.5', workspace_provider: 'devx', repository: '/repo/redline' },
@@ -193,7 +286,8 @@ async function loadDashboard(page, options = {}) {
     runtimeConnections: [], agentContexts: [],
     runtimeJobs: {},
     requests: [], dashboardError: false, profileError: false, blockProfileDelete: false, taskCreateError: '',
-    providerRefreshSnapshots: {}, profileResponses: null, waitForReady: true, ...options,
+    providerRefreshSnapshots: {}, profileResponses: null, waitForReady: true,
+    efficiency: {}, efficiencyRequests: [], efficiencyStatus: 0, ...options,
   };
 	if (state.pauseDashboard) state.dashboardGate = new Promise(resolve => { state.releaseDashboard = resolve; });
   state.tasks = {
@@ -220,7 +314,7 @@ async function loadDashboard(page, options = {}) {
     const request = route.request(), url = new URL(request.url()), method = request.method();
     if (assets[url.pathname]) {
       const [body, contentType] = assets[url.pathname];
-      const headers = url.pathname === '/' ? {
+      const headers = url.pathname === '/' || url.pathname === '/efficiency' ? {
         'Content-Security-Policy': "default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'",
       } : {};
       return route.fulfill({ status: 200, body, contentType, headers });
@@ -229,6 +323,14 @@ async function loadDashboard(page, options = {}) {
     if (url.pathname === '/v1/dashboard') {
 		if (state.dashboardGate) { await state.dashboardGate; state.dashboardGate = null; }
       return state.dashboardError ? json(500, { error: 'dashboard unavailable' }) : json(200, state.dashboard);
+    }
+    if (url.pathname === '/v1/metrics/efficiency') {
+      const params = Object.fromEntries(url.searchParams);
+      state.efficiencyRequests.push(params);
+      if (state.efficiencyGate) await state.efficiencyGate;
+      if (state.efficiencyStatus) return json(state.efficiencyStatus, { error: state.efficiencyStatus === 404 ? `unhandled ${method} ${url.pathname}` : 'efficiency unavailable' });
+      const report = typeof state.efficiency === 'function' ? state.efficiency(params) : efficiencyFixture({ ...state.efficiency, range: params.range, excludeEarly: params.exclude_early === 'true' });
+      return json(200, report);
     }
     if (url.pathname === '/v1/profile-options') return json(200, state.profileOptions);
     if (url.pathname === '/v1/task-templates') return json(200, state.taskTemplates);
@@ -358,7 +460,7 @@ async function loadDashboard(page, options = {}) {
     return json(404, { error: `unhandled ${method} ${url.pathname}` });
   });
 
-  await page.goto('http://redline.test/');
+  await page.goto(`http://redline.test${state.path || '/'}`);
 	if (state.waitForReady) {
 		await expect(page.getByRole('heading', { name: 'Scheduled jobs' })).toBeVisible();
 		await expect(page.locator('#tasks-body').getByText('Audit authentication')).toBeVisible();
@@ -510,4 +612,4 @@ async function loadMobileDashboard(page, options = {}) {
   return state;
 }
 
-module.exports = { assets, loadDashboard, loadMobileDashboard, candidatesFixture, dashboardFixture, cursorUsageFixture, cursorProviderFixture, apiCreditsProviderFixture, apiCreditsNoPromoFixture, profileFixture, profileOptionsFixture, taskTemplatesFixture, capacityFixture };
+module.exports = { assets, efficiencyFixture, loadDashboard, loadMobileDashboard, candidatesFixture, dashboardFixture, cursorUsageFixture, cursorProviderFixture, apiCreditsProviderFixture, apiCreditsNoPromoFixture, claudeCreditsProviderFixture, profileFixture, profileOptionsFixture, taskTemplatesFixture, capacityFixture };

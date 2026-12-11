@@ -30,6 +30,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
@@ -41,6 +42,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -57,6 +59,7 @@ internal class PairedViewModelStore : ViewModelStoreOwner {
 /** The screens reachable from the bottom bar. */
 private enum class Tab(val label: String) {
     CAPACITY("Usage"),
+    EFFICIENCY("Efficiency"),
     QUEUE("Queue"),
     RUNS("Runs"),
 }
@@ -175,6 +178,19 @@ class MainActivity : ComponentActivity() {
                 },
             )
 
+            // The paired store is rebuilt with the activity, so the open
+            // account, range and early choice are kept in instance state and
+            // handed to each new view model: rotation keeps the detail open.
+            val efficiencySaved = rememberSaveable(saver = savedStateHandleSaver) { SavedStateHandle() }
+            val efficiencyModel: EfficiencyViewModel = viewModel(
+                factory = object : ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                        EfficiencyViewModel(CoreEfficiencySource(holder), saved = efficiencySaved) as T
+                },
+            )
+            val efficiencyState by efficiencyModel.state.collectAsState()
+
             val accountsModel: AccountsViewModel = viewModel(
                 factory = object : ViewModelProvider.Factory {
                     @Suppress("UNCHECKED_CAST")
@@ -192,9 +208,15 @@ class MainActivity : ComponentActivity() {
             // off screen.
             val tabStates = rememberSaveableStateHolder()
 
-            var tab by remember { mutableStateOf(Tab.CAPACITY) }
+            var tab by rememberSaveable { mutableStateOf(Tab.CAPACITY) }
+            // Bumped when Usage is tapped while already open: back to every account.
+            var closeUsageDetails by rememberSaveable { mutableIntStateOf(0) }
             val usageState by usageModel.state.collectAsState()
+            val display = remember { DisplayPreferences(this) }
+            var ringsLayout by remember { mutableStateOf(display.ringsLayout) }
             PushSettings(push, isPaired, settingsOpen,
+                ringsLayout = ringsLayout,
+                onRingsLayout = { ringsLayout = it; display.ringsLayout = it },
                 host = android.net.Uri.parse(settings.baseUrl).host ?: "Paired Mac (relay-only)",
                 connection = when {
                     usageState.failure != null -> "Unavailable · last route ${if (usageState.transport == Transport.Relay) "relay" else "direct"}"
@@ -243,6 +265,7 @@ class MainActivity : ComponentActivity() {
                 }
                 when (tab) {
                     Tab.CAPACITY -> { usageModel.refresh(); firesaleModel.refresh() }
+                    Tab.EFFICIENCY -> efficiencyModel.refresh()
                     Tab.QUEUE -> queueModel.refresh()
                     Tab.RUNS -> runsModel.refresh()
                 }
@@ -303,6 +326,17 @@ class MainActivity : ComponentActivity() {
                             accountSelection = accountSelection,
                             onOpenSettings = { setSettingsOpen(true) },
                             onUnpair = unpair,
+                            rings = ringsLayout,
+                            closeDetails = closeUsageDetails,
+                        )
+
+                        Tab.EFFICIENCY -> EfficiencyScreen(
+                            state = efficiencyState,
+                            onSelectRange = efficiencyModel::selectRange,
+                            onSetIncludeEarly = efficiencyModel::setIncludeEarly,
+                            onRefresh = efficiencyModel::refresh,
+                            onOpenAccount = efficiencyModel::openAccount,
+                            onCloseAccount = efficiencyModel::closeAccount,
                         )
 
                         Tab.QUEUE -> QueueScreen(
@@ -331,11 +365,15 @@ class MainActivity : ComponentActivity() {
                 TabBar(
                     selected = tab,
                     onSelect = { chosen ->
+                        // Tapping Usage or Efficiency again goes back to every account.
+                        if (chosen == Tab.EFFICIENCY && tab == Tab.EFFICIENCY) efficiencyModel.closeAccount()
+                        if (chosen == Tab.CAPACITY && tab == Tab.CAPACITY) closeUsageDetails++
                         tab = chosen
                         // Switching tabs should show current data, not whatever
                         // was loaded the last time this tab was open.
                         when (chosen) {
                             Tab.CAPACITY -> { usageModel.refresh(); firesaleModel.refresh() }
+                            Tab.EFFICIENCY -> efficiencyModel.refresh()
                             Tab.QUEUE -> queueModel.refresh()
                             Tab.RUNS -> {
                                 runsModel.refresh()
@@ -350,6 +388,12 @@ class MainActivity : ComponentActivity() {
             }
     }
 }
+
+/** Saves a [SavedStateHandle]'s plain values (strings, booleans) as instance state. */
+private val savedStateHandleSaver = Saver<SavedStateHandle, HashMap<String, Any?>>(
+    save = { handle -> HashMap(handle.keys().associateWith { handle.get<Any?>(it) }) },
+    restore = { SavedStateHandle(it) },
+)
 
 /** Test tag on the app's root content, used to check it clears the system bars. */
 internal const val ROOT_CONTENT_TAG = "root-content"
