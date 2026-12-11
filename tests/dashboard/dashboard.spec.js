@@ -1828,12 +1828,14 @@ test('briefing remains stable on reload and refresh with no newer results update
   await expect(page.locator('#digest-runs')).not.toContainText('Fix this');
   await expect(page.locator('#digest-meta')).toContainText('New results available');
   expect(state.checkedDigestSequences).toEqual([20]);
-  state.digest = {...state.digest,through_sequence:20,briefing:{...state.digest.briefing,total_jobs:0,headline:'No new outcomes',outcomes:[],summary:[]}};
+  state.digest = {...state.digest,through_sequence:20,briefing:{...state.digest.briefing,total_jobs:0,headline:'No new outcomes',outcomes:[],summary:[],counts:{needs_you:0,waiting:0,running:0},background:{in_progress:0}}};
   await page.locator('#digest-refresh').click();
   await expect(page.locator('#digest-meta')).toContainText('No newer results');
   await expect(page.locator('#digest-runs')).toContainText('1 job result ready.');
   await expect(page.locator('#digest-runs')).toContainText('Job reports: verified retry examples.');
   await expect(page.locator('.briefing-attention')).toContainText('Nothing needs your attention');
+  await expect(page.locator('.briefing-background')).not.toContainText('waiting for capacity');
+  await expect(page.locator('.briefing-background')).not.toContainText('in progress');
 });
 
 test('briefing saves only while visible and retries failed acknowledgements explicitly', async ({ page }) => {
@@ -1868,6 +1870,32 @@ test('briefing waits until an obscuring dialog closes before acknowledging', asy
   expect(state.checkedDigestSequences).toBeUndefined();
   await page.evaluate(() => document.querySelector('#logs-dialog').close());
   await expect.poll(() => state.checkedDigestSequences).toEqual([20]);
+});
+
+test('briefing requires the overview to be visible and disables refresh during acknowledgement', async ({ page }) => {
+  let releaseAck, ackStarted = false;
+  const heldAck = new Promise(resolve => { releaseAck=resolve; });
+  const state = await loadDashboard(page,{digest:briefingFixture(),extraRoutes:[async ({url,method,json}) => {
+    if (url.pathname !== '/v1/digest/check' || method !== 'POST') return false;
+    ackStarted=true;
+    await heldAck;
+    await json(200,{checked:true});
+    return true;
+  }]});
+  await page.evaluate(() => {
+    const panel=document.querySelector('#digest-panel');
+    panel.style.marginTop='1200px';
+    const overview=panel.querySelector('.briefing-overview');
+    scrollTo(0, scrollY + overview.getBoundingClientRect().top - innerHeight + 3);
+  });
+  await page.clock.runFor(1500);
+  expect(ackStarted).toBe(false);
+  await page.locator('.briefing-overview').scrollIntoViewIfNeeded();
+  await expect.poll(() => ackStarted).toBe(true);
+  await expect(page.locator('#digest-refresh')).toBeDisabled();
+  releaseAck();
+  await expect(page.locator('#digest-refresh')).toBeEnabled();
+  await expect(page.locator('#digest-runs')).toContainText('One job completed');
 });
 
 test('briefing renders empty state and safely escapes attention and overflow', async ({ page }) => {

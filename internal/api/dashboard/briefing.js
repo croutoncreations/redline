@@ -33,17 +33,18 @@
       const attention = b.needs_you || [], outcomes = b.outcomes || [];
       const omitted = Object.entries(b.omitted_counts || {}).filter(([,count]) => count > 0).map(([status,count]) => `${count} ${status.replaceAll('_',' ')}`).join(', ');
       meta.textContent = [time(data.generated_at) ? `As of ${time(data.generated_at)}` : 'Since your previous visit', note].filter(Boolean).join(' · ');
-      const attentionText = counts.needs_you ? `${counts.needs_you} job${counts.needs_you === 1 ? '' : 's'} needs attention` : 'Nothing needs your attention';
-      content.innerHTML = `<div class="briefing-overview"><h3>${esc(b.headline || 'No new outcomes yet')}</h3>${(b.summary || []).slice(0,3).map((line,index) => `<p>${esc(line)}${b.summary_sources?.[index]?.run_id ? ` <button type="button" data-briefing-run="${esc(b.summary_sources[index].run_id)}">Source run →</button>` : ''}</p>`).join('')}${!b.total_jobs && !(b.summary || []).length ? '<p>Finished work will be summarized here. There is nothing to catch up on.</p>' : ''}</div><section class="briefing-attention${counts.needs_you ? ' has-attention' : ''}" aria-label="Needs you"><h3>Needs you</h3><p>${esc(attentionText)}.${data.attention_checked_at ? ` Checked ${esc(time(data.attention_checked_at))}.` : ''}</p>${attention.map(job => `<article><h4>${esc(job.task_name || job.task_id)}</h4><p>${esc(job.reason || job.summary || 'This job stopped with an error. Open its run details to decide what to do next.')}</p>${evidence(job)}</article>`).join('')}</section>${outcomes.length ? `<details class="briefing-evidence"><summary>Evidence · ${outcomes.length} job${outcomes.length === 1 ? '' : 's'}</summary>${outcomes.map(evidence).join('')}</details>` : ''}${omitted ? `<p class="briefing-background">More jobs in this briefing: ${esc(omitted)}. Open Runs for the remaining details.</p>` : ''}<div class="briefing-background">${background.in_progress ? `<p>${background.in_progress} run${background.in_progress === 1 ? '' : 's'} in progress.</p>` : ''}${counts.waiting ? `<p>${counts.waiting} job${counts.waiting === 1 ? '' : 's'} queued or waiting for capacity.</p>` : ''}${background.open_followups ? `<p><button type="button" data-briefing-inbox>${background.open_followups} optional suggestion${background.open_followups === 1 ? '' : 's'} in Inbox →</button></p>` : ''}</div>`;
+      const attentionText = counts.needs_you ? `${counts.needs_you} job${counts.needs_you === 1 ? ' needs' : 's need'} attention` : 'Nothing needs your attention';
+      content.innerHTML = `<div class="briefing-overview"><h3>${esc(b.headline || 'No new outcomes yet')}</h3>${(b.summary || []).slice(0,3).map((line,index) => `<p>${esc(line)}${b.summary_sources?.[index]?.run_id ? ` <button type="button" data-briefing-run="${esc(b.summary_sources[index].run_id)}">Source run →</button>` : ''}</p>`).join('')}${!b.total_jobs && !(b.summary || []).length ? '<p>Finished work will be summarized here. There is nothing to catch up on.</p>' : ''}</div><section class="briefing-attention${counts.needs_you ? ' has-attention' : ''}" aria-label="Needs you"><h3>Needs you</h3><p>${esc(attentionText)}.${data.attention_checked_at ? ` Checked ${esc(time(data.attention_checked_at))}.` : ''}</p>${attention.map(job => `<article><h4>${esc(job.task_name || job.task_id)}</h4><p>${esc(job.reason || job.summary || 'This job stopped with an error. Open its run details to decide what to do next.')}</p>${evidence(job)}</article>`).join('')}</section>${outcomes.length ? `<details class="briefing-evidence"><summary>Evidence · ${outcomes.length} job${outcomes.length === 1 ? '' : 's'}</summary>${outcomes.map(evidence).join('')}</details>` : ''}${omitted ? `<p class="briefing-background">Additional outcomes summarized: ${esc(omitted)}. Individual details are omitted here.</p>` : ''}<div class="briefing-background">${background.in_progress ? `<p>${background.in_progress} run${background.in_progress === 1 ? '' : 's'} in progress.</p>` : ''}${counts.waiting ? `<p>${counts.waiting} job${counts.waiting === 1 ? '' : 's'} queued or waiting for capacity.</p>` : ''}${background.open_followups ? `<p><button type="button" data-briefing-inbox>${background.open_followups} optional suggestion${background.open_followups === 1 ? '' : 's'} in Inbox →</button></p>` : ''}</div>`;
       content.querySelectorAll('[data-briefing-run]').forEach(button => button.addEventListener('click', () => onRun?.(button.dataset.briefingRun)));
       content.querySelectorAll('[data-briefing-inbox]').forEach(button => button.addEventListener('click', () => onInbox?.()));
+      intersects = false; observer.disconnect(); observer.observe(content.querySelector('.briefing-overview'));
     }
     function visible() { return intersects && document.visibilityState === 'visible' && isActive() && !root.hidden; }
     async function acknowledge() {
       if (!snapshot || acknowledged || ackBusy || ackFailed || !visible()) return;
       const data = snapshot, epoch = generation;
       if (!(data.through_sequence > (data.checked_through || 0))) { acknowledged = true; store(); return; }
-      ackBusy = true;
+      ackBusy = true; refresh.disabled = true;
       try {
         await request('/v1/digest/check', {method:'POST',body:JSON.stringify({through_sequence:data.through_sequence, ...(data.cache_scope ? {cache_scope:data.cache_scope} : {})})});
         if (epoch !== generation || snapshot !== data) return;
@@ -52,7 +53,7 @@
         if (epoch !== generation) return;
         if (err.status === 401) { clear(); showError('Sign in again to load your briefing.'); }
         else { ackFailed = true; showError('Could not save this visit. Your briefing is still here. Refresh briefing to retry.'); }
-      } finally { ackBusy = false; }
+      } finally { ackBusy = false; refresh.disabled = busy; }
     }
     function visibilityChanged() {
       clearTimeout(timer); timer = null;
@@ -65,7 +66,7 @@
       const attention = needs ? `${needs} job${needs === 1 ? ' needs' : 's need'} your attention.` : '';
       const headline = [ready,attention].filter(Boolean).join(' ') || 'No new results since your last visit.';
       const runs = new Map([...(base.runs || []), ...(fresh.runs || [])].map(run => [run.id,run]));
-      return {...base, attention_checked_at:fresh.generated_at, runs:[...runs.values()], briefing:{...old, headline, needs_you:next.needs_you || [], background:next.background || {}, counts:{...old.counts, needs_you:next.counts?.needs_you || 0}, omitted_counts:{...old.omitted_counts, needs_you:next.omitted_counts?.needs_you || 0}}};
+      return {...base, attention_checked_at:fresh.generated_at, runs:[...runs.values()], briefing:{...old, headline, needs_you:next.needs_you || [], background:next.background || {}, counts:{...old.counts, needs_you:next.counts?.needs_you || 0, waiting:next.counts?.waiting || 0, running:next.counts?.running || 0}, omitted_counts:{...old.omitted_counts, needs_you:next.omitted_counts?.needs_you || 0}}};
     }
     async function load({refresh:explicit = false} = {}) {
       if (busy || ackBusy) return false;
@@ -105,8 +106,7 @@
       snapshot = null; acknowledged = false; ackFailed = false; onSnapshot(null);
       content.replaceChildren(); meta.textContent = 'Briefing unavailable';
     }
-    const observer = new IntersectionObserver(entries => { intersects = entries.some(entry => entry.isIntersecting); visibilityChanged(); }, {threshold:0});
-    observer.observe(root);
+    const observer = new IntersectionObserver(entries => { intersects = entries.some(entry => entry.isIntersecting && entry.intersectionRatio >= 0.5); visibilityChanged(); }, {threshold:0.5});
     // A modal can obscure an intersecting panel without scrolling it away.
     new MutationObserver(visibilityChanged).observe(document.body, {subtree:true, attributes:true, attributeFilter:['open']});
     document.addEventListener('visibilitychange', visibilityChanged);
