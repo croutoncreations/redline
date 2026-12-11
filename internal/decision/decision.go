@@ -125,6 +125,44 @@ type UsageSnapshot struct {
 	// their freshness interval (OpenUsage's "stale"). Redline still applies
 	// its own max snapshot age on top.
 	SourceStale bool `json:"source_stale,omitempty"`
+	// Credits is set only for OpenAI API credits accounts: a dollar balance
+	// rather than a subscription window. When promotional credit remains,
+	// Weekly mirrors it as a fraction of the grant resetting at expiry;
+	// otherwise Weekly is unavailable and Credits says why.
+	Credits *CreditsBalance `json:"credits,omitempty"`
+}
+
+// CreditsBalance is an OpenAI API organization's credit, in US dollars.
+type CreditsBalance struct {
+	// PromoRemaining and PromoGranted sum the available promotional
+	// (ChatGPT subscription) grants. Only promotional credit is capacity.
+	PromoRemaining float64 `json:"promo_remaining"`
+	PromoGranted   float64 `json:"promo_granted"`
+	// NextExpiring is what lapses at ExpiresAt, the soonest promo expiry.
+	NextExpiring float64    `json:"next_expiring"`
+	EffectiveAt  *time.Time `json:"effective_at,omitempty"`
+	ExpiresAt    *time.Time `json:"expires_at,omitempty"`
+	// PaidAvailable is purchased and auto-recharge credit: shown, never
+	// scheduled against.
+	PaidAvailable float64 `json:"paid_available"`
+	// MinPromoBalance and Pacing are the account's settings when observed,
+	// so every client explains a hold the same way.
+	MinPromoBalance float64 `json:"min_promo_balance"`
+	Pacing          string  `json:"pacing,omitempty"`
+	// FiresaleWindowSeconds is how long before expiry firesale pacing runs.
+	FiresaleWindowSeconds int64 `json:"firesale_window_seconds,omitempty"`
+	// Grants lists the grants that still hold money, soonest expiry first.
+	Grants []CreditGrant `json:"grants,omitempty"`
+}
+
+// CreditGrant is one grant with money left. Kind is promo, auto_recharge,
+// purchase or other.
+type CreditGrant struct {
+	Kind        string     `json:"kind"`
+	Amount      float64    `json:"amount"`
+	Remaining   float64    `json:"remaining"`
+	EffectiveAt *time.Time `json:"effective_at,omitempty"`
+	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
 }
 
 // BankedReset describes one grant or credit, not additional scheduling capacity.
@@ -290,6 +328,9 @@ type BankedResets struct {
 	// Expiries is every reported deadline, soonest first. Optional.
 	Expiries []time.Time
 	Details  []BankedReset
+	// ObservedAt is when Available was counted. Optional: when zero, the
+	// snapshot's ObservedAt stands in.
+	ObservedAt time.Time
 }
 
 // ApplyBankedResets copies a reset report onto the snapshot. A nil report
@@ -316,8 +357,16 @@ func (s *UsageSnapshot) ApplyBankedResets(resets *BankedResets) {
 	if count > 0 {
 		expiries := resets.Expiries
 		if len(expiries) == 0 {
+			// Judge spendability when the report counted, which can differ
+			// from when the snapshot was observed for a cached report.
+			countedAt := resets.ObservedAt
+			if countedAt.IsZero() {
+				countedAt = s.ObservedAt
+			}
 			for _, detail := range s.BankedResetDetails {
-				if detail.ExpiresAt != nil && detail.ResetsLeft > 0 {
+				// Held resets are not counted, so their deadlines would
+				// displace those of the resets that are.
+				if detail.ExpiresAt != nil && detail.Spendable(countedAt) {
 					expiries = append(expiries, *detail.ExpiresAt)
 				}
 			}
@@ -415,7 +464,7 @@ func (s UsageSnapshot) Validate() error {
 				return fmt.Errorf("an unreported weekly window cannot have a weekly allowance")
 			}
 		}
-		if s.Short == nil && !s.ShortWindowNotStarted && !s.ShortWindowUnavailable && len(s.Allowances) == 0 && s.BankedResets == nil {
+		if s.Short == nil && !s.ShortWindowNotStarted && !s.ShortWindowUnavailable && len(s.Allowances) == 0 && s.BankedResets == nil && s.Credits == nil {
 			return fmt.Errorf("a snapshot without a weekly window must report something else")
 		}
 	} else {
@@ -431,6 +480,16 @@ func (s UsageSnapshot) Validate() error {
 	}
 	if s.BankedResets != nil && *s.BankedResets < 0 {
 		return fmt.Errorf("banked resets cannot be negative")
+	}
+	if c := s.Credits; c != nil {
+		for _, amount := range []float64{c.PromoRemaining, c.PromoGranted, c.NextExpiring, c.PaidAvailable, c.MinPromoBalance} {
+			if math.IsNaN(amount) || math.IsInf(amount, 0) || amount < 0 {
+				return fmt.Errorf("credit amounts must be finite and non-negative")
+			}
+		}
+		if c.PromoRemaining > 0 && c.ExpiresAt == nil {
+			return fmt.Errorf("promotional credit requires an expiry")
+		}
 	}
 	if s.BankedResetsExpireAt != nil && (s.BankedResets == nil || *s.BankedResets == 0) {
 		return fmt.Errorf("banked reset expiry requires at least one banked reset")
@@ -595,6 +654,11 @@ type Result struct {
 }
 
 func Evaluate(in Input) Result {
+	// A dollar balance has its own rules: a floor and expiry pacing rather
+	// than subscription windows.
+	if in.Snapshot.Credits != nil {
+		return EvaluateCredits(in)
+	}
 	if err := in.Snapshot.Validate(); err != nil {
 		return unknown(err.Error())
 	}
@@ -660,6 +724,11 @@ func Evaluate(in Input) Result {
 // future interactive usage and returns nil when flat usage never qualifies.
 func ProjectTriggerAt(in Input, pollInterval time.Duration) *time.Time {
 	if pollInterval <= 0 || in.Now.IsZero() || !in.Snapshot.Weekly.ResetsAt.After(in.Now) {
+		return nil
+	}
+	// A credits balance at or below its floor never qualifies without new
+	// money; skip the poll-by-poll walk to its expiry.
+	if c := in.Snapshot.Credits; c != nil && c.PromoRemaining <= c.MinPromoBalance {
 		return nil
 	}
 	if result := Evaluate(in); result.Decision == Admit {

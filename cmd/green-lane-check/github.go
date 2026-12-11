@@ -89,11 +89,17 @@ func (c *GitHubClient) GetPR(ctx context.Context, n int) (greenlane.PRInfo, erro
 	if err != nil {
 		return pr, err
 	}
+	var drift []string
+	driftKnown := false
+	if c.config.MergeQueue {
+		drift, driftKnown = c.mainDrift(ctx, before.Base.Ref, before.Head.SHA)
+	}
 	after, err := c.metadata(ctx, n)
 	if err != nil {
 		return pr, err
 	}
 	pr = greenlane.PRInfo{
+		MainDrift: drift, MainDriftKnown: driftKnown,
 		CheckEvidence: checkEvidence, AutomatedReviews: automated,
 		Repository: c.owner + "/" + c.repo, Number: before.Number, Title: before.Title, Body: before.Body,
 		State: before.State, UpdatedAt: before.UpdatedAt, HeadSHA: before.Head.SHA, BaseSHA: before.Base.SHA,
@@ -289,13 +295,15 @@ func (c *GitHubClient) reviews(ctx context.Context, n int) ([]greenlane.Review, 
 			Submitted time.Time `json:"submitted_at"`
 			User      struct {
 				Login string `json:"login"`
+				ID    int64  `json:"id"`
+				Type  string `json:"type"`
 			} `json:"user"`
 		}
 		if err := json.Unmarshal(data, &rows); err != nil {
 			return nil, err
 		}
 		for _, r := range rows {
-			all = append(all, greenlane.Review{ID: r.ID, User: r.User.Login, State: r.State, Body: r.Body, CommitID: r.Commit, SubmittedAt: r.Submitted})
+			all = append(all, greenlane.Review{ID: r.ID, User: r.User.Login, UserID: r.User.ID, UserType: r.User.Type, State: r.State, Body: r.Body, CommitID: r.Commit, SubmittedAt: r.Submitted})
 		}
 		if len(rows) < 100 {
 			return all, nil
@@ -453,10 +461,37 @@ func sameEvidence(a, b greenlane.PRInfo) bool {
 func (c *GitHubClient) doRequest(ctx context.Context, method, u string) ([]byte, error) {
 	return c.request(ctx, method, u, nil)
 }
+
+// retryBackoff is the wait before each retry of a transient GitHub failure.
+// Every request this client makes is a read (REST GET or GraphQL query), so a
+// retry cannot duplicate a side effect. Tests shorten it.
+var retryBackoff = []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second}
+
+// transientStatus reports GitHub responses that are worth retrying: server
+// errors and gateway timeouts, which GitHub returns intermittently under load.
+func transientStatus(code int) bool {
+	return code == http.StatusInternalServerError || code == http.StatusBadGateway ||
+		code == http.StatusServiceUnavailable || code == http.StatusGatewayTimeout
+}
+
 func (c *GitHubClient) request(ctx context.Context, method, u string, body []byte) ([]byte, error) {
+	for attempt := 0; ; attempt++ {
+		data, retryable, err := c.requestOnce(ctx, method, u, body)
+		if err == nil || !retryable || attempt >= len(retryBackoff) {
+			return data, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(retryBackoff[attempt]):
+		}
+	}
+}
+
+func (c *GitHubClient) requestOnce(ctx context.Context, method, u string, body []byte) ([]byte, bool, error) {
 	req, err := http.NewRequestWithContext(ctx, method, u, bytes.NewReader(body))
 	if err != nil {
-		return nil, fmt.Errorf("create GitHub API %s request for %q: %w", method, u, err)
+		return nil, false, fmt.Errorf("create GitHub API %s request for %q: %w", method, u, err)
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Accept", "application/vnd.github+json")
@@ -468,17 +503,17 @@ func (c *GitHubClient) request(ctx context.Context, method, u string, body []byt
 		if errors.As(err, &urlError) {
 			err = urlError.Err
 		}
-		return nil, fmt.Errorf("GitHub API %s %s failed: %w; check network connectivity and GitHub availability", method, req.URL.Redacted(), err)
+		return nil, ctx.Err() == nil, fmt.Errorf("GitHub API %s %s failed: %w; check network connectivity and GitHub availability", method, req.URL.Redacted(), err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		return nil, githubAPIResponseError(req, resp)
+		return nil, transientStatus(resp.StatusCode), githubAPIResponseError(req, resp)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
 	if err != nil {
-		return nil, fmt.Errorf("read GitHub API %s %s response: %w", method, req.URL.Redacted(), err)
+		return nil, ctx.Err() == nil, fmt.Errorf("read GitHub API %s %s response: %w", method, req.URL.Redacted(), err)
 	}
-	return data, nil
+	return data, false, nil
 }
 
 func githubAPIResponseError(req *http.Request, resp *http.Response) error {
