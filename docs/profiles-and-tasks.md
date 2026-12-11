@@ -228,7 +228,9 @@ Claude Code, Codex CLI, and pi runs are checked for a usage-limit stop. The chec
 CLI's own error events (Claude's rejected `rate_limit_event` or an `is_error` result saying the
 limit was hit, Codex's `error`/`turn.failed` events, pi's `stopReason: "error"`). Tool output in
 the transcript is not checked, so a task that only mentions a limit is not flagged. Claude Code
-can exit 0 when it stops at the limit; that still counts as a stop.
+can exit 0 when it stops at the limit; that still counts as a stop. API-credit accounts
+use ordinary failure handling for request throttling; they do not receive subscription quota
+holds, automatic continuations, or usage-limit handoffs.
 
 On a usage-limit stop, Redline:
 
@@ -254,9 +256,12 @@ environment:
 
 Exit 0 means the command finished the job. The run then completes with outcome `handed_off`,
 and finalize and cleanup run as for a success. Any other exit leaves the run failed and the
-workspace kept. Output goes to the `usage_limit_stdout` and `usage_limit_stderr` log streams
-(`redline run logs <run-id> --stream usage_limit_stdout`). Finalize hooks also get
-`REDLINE_RUN_OUTCOME` (`completed`, `failed`, `usage_limited`, or `handed_off`).
+workspace kept, without running finalize or cleanup. Output goes to the `usage_limit_stdout` and
+`usage_limit_stderr` log streams (`redline run logs <run-id> --stream usage_limit_stdout`).
+Finalize hooks also get
+`REDLINE_RUN_OUTCOME` (`completed`, `failed`, or `handed_off`). A quota stop with no successful
+handoff skips both finalize and cleanup to preserve unfinished work, including when automatic
+continuation is disabled.
 
 `examples/on-usage-limit-overflow.sh` continues the job in pi on another model, for example an
 OpenAI-compatible endpoint:

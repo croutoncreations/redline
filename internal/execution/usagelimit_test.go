@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/croutoncreations/redline/internal/domain"
 	"github.com/croutoncreations/redline/internal/execution"
 	"github.com/croutoncreations/redline/internal/harness"
+	redprocess "github.com/croutoncreations/redline/internal/process"
 	"github.com/croutoncreations/redline/internal/store"
 	"github.com/croutoncreations/redline/internal/workspace"
 )
@@ -302,7 +305,7 @@ func TestUsageLimitHookUsesTheHarnessPromptOrRefusesWithoutOne(t *testing.T) {
 	}
 }
 
-// A reset that passes while the hook or finalize runs still holds the
+// A reset that passes while the harness stops still holds the
 // retry until reset plus margin, not the one-hour fallback.
 func TestUsageLimitRetryKeepsResetPlusMarginWhenTheResetJustPassed(t *testing.T) {
 	db, run, task, profile := admittedRun(t, domain.OneOff, func(p *domain.ExecutionProfile) { p.RetryAfterUsageLimit = true })
@@ -327,4 +330,85 @@ func TestUsageLimitRetryKeepsResetPlusMarginWhenTheResetJustPassed(t *testing.T)
 func (h *hookWorkspaces) ValidateContinuation(_ context.Context, _ string, _ domain.ExecutionProfile, w domain.Workspace) (domain.Workspace, error) {
 	w.Branch = "test-branch"
 	return w, nil
+}
+
+// An ordinary API 429 must never create a subscription-wide capacity hold,
+// preserve a quota continuation, or invoke an overflow command.
+func TestAPICreditsRateLimitDoesNotHoldOrContinueSubscriptionWork(t *testing.T) {
+	for _, scenario := range []struct {
+		name             string
+		exitCode         int
+		alternateAdapter bool
+		hook             bool
+	}{
+		{name: "api429", exitCode: 1},
+		{name: "api429-zero-exit", exitCode: 0},
+		{name: "alternate-adapter", exitCode: 1, alternateAdapter: true},
+		{name: "overflow-hook", exitCode: 1, hook: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			db, run, task, profile := admittedRun(t, domain.OneOff, func(p *domain.ExecutionProfile) {
+				p.HarnessType = "claude-code"
+				p.CleanupPolicy = "always"
+				p.RetryAfterUsageLimit = !scenario.hook
+				if scenario.hook {
+					p.OnUsageLimitCommand = "./take-over.sh"
+				}
+			})
+			// These runtime fields are injected by the service, not stored on profiles.
+			profile.APICreditsVendor = "anthropic"
+			profile.APICreditsKey = "synthetic-api-key"
+			workspaces := &hookWorkspaces{fakeWorkspaces: fakeWorkspaces{workspace: domain.Workspace{Directory: t.TempDir()}}}
+			executor := execution.Executor{
+				Store: db, Workspaces: workspaces,
+				Harness:         harness.Adapter{Runner: apiRateLimitedRunner{exitCode: scenario.exitCode}},
+				OutputDirectory: t.TempDir(), Now: steppedClock(run.StartedAt),
+			}
+			if scenario.alternateAdapter {
+				result := limitedResult()
+				result.Failure = "API request was rate-limited."
+				executor.Harness = &fakeHarness{result: result}
+			}
+			if err := executor.Execute(t.Context(), run, task, profile); err != nil {
+				t.Fatal(err)
+			}
+			stored, err := db.GetRun(t.Context(), run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stored.State != domain.RunFailed || stored.Outcome == "usage_limited" || stored.Outcome == "waiting_for_capacity" || !strings.Contains(stored.Error, "rate-limited") {
+				t.Fatalf("run = %#v", stored)
+			}
+			storedTask, err := db.GetTask(t.Context(), task.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if storedTask.State != domain.Failed || storedTask.ContinuationRunID != "" || storedTask.RetryNotBefore != nil || storedTask.UsageLimitRetries != 0 {
+				t.Fatalf("task = %#v", storedTask)
+			}
+			until, stopped, err := db.TaskAccountHold(t.Context(), task.ID, run.ProviderAccountID)
+			if err != nil || !until.IsZero() || !stopped.IsZero() {
+				t.Fatalf("unexpected capacity hold: until=%v stopped=%v err=%v", until, stopped, err)
+			}
+			if workspaces.hookRequest != nil || !workspaces.finalized || !workspaces.cleaned || workspaces.finalizeOut != "failed" {
+				t.Fatalf("ordinary failure lifecycle: hook=%v finalize=%q cleaned=%v", workspaces.hookRequest, workspaces.finalizeOut, workspaces.cleaned)
+			}
+			events, err := db.ListRunEvents(t.Context(), run.ID, 100)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, event := range events {
+				if strings.HasPrefix(event.Type, "usage_limit.") {
+					t.Errorf("unexpected subscription quota event %s", event.Type)
+				}
+			}
+		})
+	}
+}
+
+type apiRateLimitedRunner struct{ exitCode int }
+
+func (r apiRateLimitedRunner) Run(_ context.Context, command redprocess.Command) (int, error) {
+	_, err := io.WriteString(command.Stdout, `{"type":"result","subtype":"error_during_execution","is_error":true,"result":"API Error: 429 This request would exceed your account's rate limit."}`)
+	return r.exitCode, err
 }

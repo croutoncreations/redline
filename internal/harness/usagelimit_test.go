@@ -173,3 +173,23 @@ func TestDetectUsageLimitFollowsTheLatestRateLimitStateAndFinalCodexFailure(t *t
 		t.Errorf("a final sign-out was reported as a usage limit: %#v", limit)
 	}
 }
+
+func TestAdapterKeepsAPICreditsThrottlingOutOfSubscriptionUsageLimits(t *testing.T) {
+	for _, exitCode := range []int{0, 1} {
+		result, err := (harness.Adapter{Runner: transcriptRunner{
+			transcript: `{"type":"result","is_error":true,"result":"API Error: 429 This request would exceed your account's rate limit."}`,
+			exitCode:   exitCode,
+		}}).Run(t.Context(), harness.Request{
+			RunID: "api429", OutputDirectory: t.TempDir(),
+			Task:      domain.Task{ID: "task", Prompt: "work"},
+			Profile:   domain.ExecutionProfile{HarnessType: "claude-code", APICreditsVendor: "anthropic", APICreditsKey: "synthetic-api-key"},
+			Workspace: domain.Workspace{Directory: t.TempDir()},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.UsageLimit != nil || result.ExitCode == 0 || !strings.Contains(result.Failure, "rate-limited") {
+			t.Fatalf("exit %d: result = %#v", exitCode, result)
+		}
+	}
+}

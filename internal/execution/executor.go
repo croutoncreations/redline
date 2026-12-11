@@ -240,8 +240,11 @@ func (e Executor) Execute(
 			e.recordEvent(ctx, run.ID, domain.RunEventUsageRecorded, map[string]any{"inserted": inserted})
 		}
 	}
-	usageLimit := harnessErr == nil && harnessResult.UsageLimit != nil
-	agentSucceeded := harnessErr == nil && harnessResult.ExitCode == 0 && !usageLimit
+	// Runtime API-credit credentials distinguish request throttling from
+	// subscription allowance exhaustion, even for alternate harness adapters.
+	apiCreditsRun := profile.APICreditsVendor != "" || profile.APICreditsKey != ""
+	usageLimit := harnessErr == nil && harnessResult.UsageLimit != nil && !apiCreditsRun
+	agentSucceeded := harnessErr == nil && harnessResult.ExitCode == 0 && harnessResult.UsageLimit == nil
 	state := domain.RunCompleted
 	agentError := ""
 	handedOff := false
@@ -325,11 +328,8 @@ func (e Executor) Execute(
 		status = "failed"
 	}
 	outcome := status
-	if usageLimit {
-		outcome = "usage_limited"
-		if handedOff {
-			outcome = "handed_off"
-		}
+	if handedOff {
+		outcome = "handed_off"
 	}
 	finalizeState := "completed"
 	var lifecycleErrors []string
@@ -352,24 +352,17 @@ func (e Executor) Execute(
 			"configured": profile.FinalizeCommand != "", "artifacts": e.lifecycleArtifacts(run.ID, "finalize"),
 		})
 	}
-	cleanupProfile := profile
-	if usageLimit && !handedOff {
-		// The job stopped part way through with nothing to pick it up, so
-		// its workspace and session are kept for a resume whatever the
-		// cleanup policy says.
-		cleanupProfile.CleanupPolicy = "never"
-	}
 	e.recordEvent(ctx, run.ID, domain.RunEventCleanupStarted, map[string]any{
-		"policy": cleanupProfile.CleanupPolicy, "workspace": prepared,
+		"policy": profile.CleanupPolicy, "workspace": prepared,
 	})
 	if err := e.Workspaces.Cleanup(ctx, workspace.CleanupRequest{
-		Success: agentSucceeded, Profile: cleanupProfile, Workspace: prepared,
+		Success: agentSucceeded, Profile: profile, Workspace: prepared,
 	}); err != nil {
 		finalizeState = "failed"
 		lifecycleErrors = append(lifecycleErrors, err.Error())
 		e.recordEvent(ctx, run.ID, domain.RunEventCleanupFailed, map[string]any{"error": err.Error()})
 	} else {
-		e.recordEvent(ctx, run.ID, domain.RunEventCleanupCompleted, map[string]any{"policy": cleanupProfile.CleanupPolicy})
+		e.recordEvent(ctx, run.ID, domain.RunEventCleanupCompleted, map[string]any{"policy": profile.CleanupPolicy})
 	}
 
 	intakeErr := e.takeFollowups(ctx, run, task)
@@ -384,22 +377,12 @@ func (e Executor) Execute(
 		activityResult.Warnings = append(activityResult.Warnings, "Suggestions were not imported: "+intakeErr.Error())
 		activityResult.Summary += " Suggestions were not imported; review the run warning."
 	}
-	var retryAt *time.Time
-	if usageLimit {
-		if handedOff {
-			activityResult.Outcome = "handed_off"
-			activityResult.Summary = "Usage limit reached; on_usage_limit_command took over the job."
-			activityResult.Warnings = append(activityResult.Warnings, agentError)
-			// The run itself did not fail, so its error is cleared.
-			agentError = ""
-		} else {
-			activityResult.Outcome = "usage_limited"
-			activityResult.Summary = agentError
-			retryAt = e.usageLimitRetry(ctx, run, task, profile, harnessResult.UsageLimit)
-			if retryAt != nil {
-				activityResult.Summary += " Redline will retry it after " + retryAt.Format(time.RFC3339) + "."
-			}
-		}
+	if handedOff {
+		activityResult.Outcome = "handed_off"
+		activityResult.Summary = "Usage limit reached; on_usage_limit_command took over the job."
+		activityResult.Warnings = append(activityResult.Warnings, agentError)
+		// The run itself did not fail, so its error is cleared.
+		agentError = ""
 	}
 	return e.complete(ctx, run, task, domain.RunCompletion{
 		State: state, ExitCode: harnessResult.ExitCode,
@@ -409,7 +392,6 @@ func (e Executor) Execute(
 		Summary:       activityResult.Summary, Outcome: activityResult.Outcome,
 		Artifacts: activityResult.Artifacts, Warnings: activityResult.Warnings,
 		ActualProvider: activityResult.ActualProvider, ActualModel: activityResult.ActualModel,
-		RetryAt: retryAt,
 	})
 }
 
@@ -435,8 +417,8 @@ func (e Executor) usageLimitRetry(
 	now := e.now().UTC()
 	retryAt := now.Add(usageLimitRetryFallback)
 	if limit != nil && limit.ResetsAt != nil {
-		// Compared after the margin: a reset that passed while the hook or
-		// finalize ran still holds the retry until reset plus margin.
+		// Compared after the margin: a reset that passed while the harness
+		// stopped still holds the retry until reset plus margin.
 		if deadline := limit.ResetsAt.UTC().Add(usageLimitRetryMargin); deadline.After(now) {
 			retryAt = deadline
 		} else {
