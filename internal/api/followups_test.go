@@ -511,3 +511,61 @@ func TestFollowupPinnedDefaultDoesNotSilentlySwitchPausedAccounts(t *testing.T) 
 		})
 	}
 }
+
+func TestRunBulkFollowupsRespectVisibleSelectionAndSnooze(t *testing.T) {
+	for _, action := range []string{"queue-all", "dismiss-all"} {
+		for _, selection := range []string{"all-proposed", "visible-ids", "empty-ids"} {
+			t.Run(action+"/"+selection, func(t *testing.T) {
+				server, db := followupServer(t)
+				items, err := db.ListFollowups(t.Context(), store.FollowupFilter{RunID: "run-1"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				visible, snoozed := items[0], items[1]
+				if err := db.SnoozeFollowup(t.Context(), snoozed.ID, apiNow.Add(24*time.Hour), apiNow); err != nil {
+					t.Fatal(err)
+				}
+				_, err = db.ProposeFollowups(t.Context(), "run-1", []domain.FollowupProposal{{Key: "newly-arrived", Title: "New finding", Finding: domain.FollowupFinding{Summary: "Not yet rendered"}, Severity: domain.SeverityLow, Repository: "/repos/toneclone", Prompt: "Inspect new finding"}}, store.FollowupPolicy{TTL: 24 * time.Hour}, apiNow)
+				if err != nil {
+					t.Fatal(err)
+				}
+				body := map[string]any{}
+				want := 2
+				if selection == "visible-ids" {
+					body["ids"] = []string{visible.ID, snoozed.ID, "unrelated-id"}
+					want = 1
+				}
+				if selection == "empty-ids" {
+					body["ids"] = []string{}
+					want = 0
+				}
+				result := postJSON[struct {
+					Queued       []string `json:"queued"`
+					Dismissed    int      `json:"dismissed"`
+					DismissedIDs []string `json:"dismissed_ids"`
+					Failed       []any    `json:"failed"`
+				}](t, server.URL+"/v1/runs/run-1/followups/"+action, body)
+				ids := result.Queued
+				if action == "dismiss-all" {
+					ids = result.DismissedIDs
+					if result.Dismissed != len(ids) {
+						t.Fatalf("count differs from IDs: %+v", result)
+					}
+				}
+				if len(ids) != want || len(result.Failed) != 0 {
+					t.Fatalf("bulk result=%+v want %d affected", result, want)
+				}
+				if selection == "visible-ids" && ids[0] != visible.ID {
+					t.Fatalf("acted on unseen item: %v", ids)
+				}
+				after, err := db.GetFollowup(t.Context(), snoozed.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if after.State != domain.FollowupSnoozed || after.SnoozedUntil == nil || !after.SnoozedUntil.Equal(apiNow.Add(24*time.Hour)) {
+					t.Fatalf("bulk action changed snoozed item: %+v", after)
+				}
+			})
+		}
+	}
+}

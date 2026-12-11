@@ -350,15 +350,21 @@ WHERE read_at IS NULL AND state IN ('proposed','snoozed') AND `+where, args...);
 
 // DismissFollowup closes an open follow-up without queueing it.
 func (d *DB) DismissFollowup(ctx context.Context, id, reason string, now time.Time) error {
-	return d.transitionFollowup(ctx, id, `state = 'dismissed', dismissed_reason = ?`, []any{reason}, now)
+	return d.transitionFollowup(ctx, id, `state = 'dismissed', dismissed_reason = ?`, []any{reason}, now, false)
+}
+
+// DismissProposedFollowup is the bulk-action variant: a concurrent snooze must
+// not turn a visible selection into permission to dismiss a hidden item.
+func (d *DB) DismissProposedFollowup(ctx context.Context, id string, now time.Time) error {
+	return d.transitionFollowup(ctx, id, `state = 'dismissed', dismissed_reason = ?`, []any{""}, now, true)
 }
 
 // transitionFollowup acts on one open follow-up; acting also marks it read.
-func (d *DB) transitionFollowup(ctx context.Context, id, set string, args []any, now time.Time) error {
+func (d *DB) transitionFollowup(ctx context.Context, id, set string, args []any, now time.Time, proposedOnly bool) error {
 	stamp := formatTime(now)
-	args = append(args, stamp, stamp, stamp, id)
+	args = append(args, stamp, stamp, stamp, id, proposedOnly)
 	result, err := d.db.ExecContext(ctx, `UPDATE followups SET `+set+`,
-read_at = COALESCE(read_at, ?), acted_at = ?, updated_at = ? WHERE id = ? AND state IN ('proposed','snoozed')`, args...)
+read_at = COALESCE(read_at, ?), acted_at = ?, updated_at = ? WHERE id = ? AND state IN ('proposed','snoozed') AND (NOT ? OR state = 'proposed')`, args...)
 	if err != nil {
 		return fmt.Errorf("update follow-up: %w", err)
 	}
@@ -457,7 +463,7 @@ func (d *DB) SnoozeFollowup(ctx context.Context, id string, until, now time.Time
 	return d.transitionFollowup(ctx, id, `state = 'snoozed', snoozed_until = ?,
 ttl_seconds = CASE WHEN expires_at IS NULL THEN ttl_seconds
   ELSE MAX(0, CAST(ROUND((julianday(expires_at) - julianday(?)) * 86400) AS INTEGER)) END,
-expires_at = NULL`, []any{formatTime(until), stamp}, now)
+expires_at = NULL`, []any{formatTime(until), stamp}, now, false)
 }
 
 // RestoreFollowup reopens a dismissed or expired follow-up as unread, with a
@@ -554,6 +560,8 @@ const MaxFollowupPromptBytes = 16 * 1024
 // QueueFollowupRequest is how one follow-up becomes a job. The caller has
 // already resolved which profile it runs on.
 type QueueFollowupRequest struct {
+	// ProposedOnly limits bulk actions to items still visible in the open inbox.
+	ProposedOnly bool
 	// FallbackProfileIDs are owner-approved alternatives, stored with the task
 	// in the same transaction as the inbox transition.
 	FallbackProfileIDs []string
@@ -620,7 +628,7 @@ func (d *DB) QueueFollowup(ctx context.Context, id string, request QueueFollowup
 	stamp := formatTime(now)
 	result, err := tx.ExecContext(ctx, `UPDATE followups SET state = 'queued', queued_task_id = ?,
 queued_profile_id = ?, snoozed_until = NULL, read_at = COALESCE(read_at, ?), acted_at = ?, updated_at = ?
-WHERE id = ? AND state IN ('proposed','snoozed')`, task.ID, request.ProfileID, stamp, stamp, stamp, id)
+WHERE id = ? AND state IN ('proposed','snoozed') AND (NOT ? OR state = 'proposed')`, task.ID, request.ProfileID, stamp, stamp, stamp, id, request.ProposedOnly)
 	if err != nil {
 		return domain.Task{}, fmt.Errorf("mark follow-up queued: %w", err)
 	}

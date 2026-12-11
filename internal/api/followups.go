@@ -299,10 +299,11 @@ func snoozeUntil(until *time.Time, duration string, now time.Time) (time.Time, e
 }
 
 type queueFollowupRequest struct {
-	ProfileID string `json:"profile_id"`
-	Prompt    string `json:"prompt"`
-	Note      string `json:"note"`
-	Now       bool   `json:"now"`
+	ProposedOnly bool   `json:"-"`
+	ProfileID    string `json:"profile_id"`
+	Prompt       string `json:"prompt"`
+	Note         string `json:"note"`
+	Now          bool   `json:"now"`
 	// Reviewed says the owner saw the prompt (a review screen sends it).
 	// With "require review" on, queueing without it is refused.
 	Reviewed bool `json:"reviewed"`
@@ -368,7 +369,7 @@ func (s *Server) queueOneFollowup(ctx context.Context, id string, request queueF
 	}
 	return s.store.QueueFollowup(ctx, id, store.QueueFollowupRequest{
 		ProfileID: target.ProfileID, FallbackProfileIDs: fallbacks, Prompt: request.Prompt, Note: request.Note,
-		Footer: followupFooter(item),
+		Footer: followupFooter(item), ProposedOnly: request.ProposedOnly,
 	}, s.now().UTC())
 }
 
@@ -461,31 +462,47 @@ func (s *Server) runFollowupsAction(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, problem{Error: "unknown follow-up action"})
 		return
 	}
-	if err := decodeOptionalJSON(r, &struct{}{}); err != nil {
+	var request struct {
+		IDs []string `json:"ids"`
+	}
+	if err := decodeOptionalJSON(r, &request); err != nil {
 		writeError(w, err)
 		return
 	}
 	open, err := s.store.ListFollowups(r.Context(), store.FollowupFilter{RunID: runID,
-		States: []domain.FollowupState{domain.FollowupProposed, domain.FollowupSnoozed}})
+		States: []domain.FollowupState{domain.FollowupProposed}, Limit: 500})
 	if err != nil {
 		writeError(w, err)
 		return
+	}
+	if request.IDs != nil {
+		selected := make(map[string]bool, len(request.IDs))
+		for _, id := range request.IDs {
+			selected[id] = true
+		}
+		visible := open[:0]
+		for _, item := range open {
+			if selected[item.ID] {
+				visible = append(visible, item)
+			}
+		}
+		open = visible
 	}
 	type failure struct {
 		ID    string `json:"id"`
 		Error string `json:"error"`
 	}
 	if action == "dismiss-all" {
-		dismissed := 0
+		dismissed := make([]string, 0, len(open))
 		var failed []failure
 		for _, item := range open {
-			if err := s.store.DismissFollowup(r.Context(), item.ID, "", s.now().UTC()); err != nil {
+			if err := s.store.DismissProposedFollowup(r.Context(), item.ID, s.now().UTC()); err != nil {
 				failed = append(failed, failure{ID: item.ID, Error: err.Error()})
 				continue
 			}
-			dismissed++
+			dismissed = append(dismissed, item.ID)
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"dismissed": dismissed, "failed": nonNil(failed)})
+		writeJSON(w, http.StatusOK, map[string]any{"dismissed": len(dismissed), "dismissed_ids": dismissed, "failed": nonNil(failed)})
 		return
 	}
 	if followups.LoadSettings(r.Context(), s.store).RequireReview {
@@ -495,7 +512,7 @@ func (s *Server) runFollowupsAction(w http.ResponseWriter, r *http.Request) {
 	queued := make([]string, 0, len(open))
 	var failed []failure
 	for _, item := range open {
-		if _, err := s.queueOneFollowup(r.Context(), item.ID, queueFollowupRequest{}); err != nil {
+		if _, err := s.queueOneFollowup(r.Context(), item.ID, queueFollowupRequest{ProposedOnly: true}); err != nil {
 			failed = append(failed, failure{ID: item.ID, Error: err.Error()})
 			continue
 		}

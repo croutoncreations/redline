@@ -498,3 +498,31 @@ func TestFollowupRoutingAndInboxTransitionAreAtomic(t *testing.T) {
 		t.Fatalf("want source task plus one queued follow-up: %v, %v", tasks, err)
 	}
 }
+
+func TestBulkFollowupMutationsRefuseItemSnoozedAfterSelection(t *testing.T) {
+	for _, action := range []string{"queue", "dismiss"} {
+		t.Run(action, func(t *testing.T) {
+			db := openTaskDB(t)
+			item := proposeOne(t, db, store.FollowupPolicy{TTL: 24 * time.Hour})
+			if err := db.SnoozeFollowup(t.Context(), item.ID, fuBase.Add(12*time.Hour), fuBase); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			if action == "queue" {
+				_, err = db.QueueFollowup(t.Context(), item.ID, store.QueueFollowupRequest{ProfileID: "tc-katie", ProposedOnly: true}, fuBase)
+			} else {
+				err = db.DismissProposedFollowup(t.Context(), item.ID, fuBase)
+			}
+			if !errors.Is(err, store.ErrConflict) {
+				t.Fatalf("expected stale selection conflict, got %v", err)
+			}
+			got, err := db.GetFollowup(t.Context(), item.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.State != domain.FollowupSnoozed || got.QueuedTaskID != "" {
+				t.Fatalf("snoozed item changed: %+v", got)
+			}
+		})
+	}
+}
