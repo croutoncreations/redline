@@ -76,6 +76,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   key. `set-api-key` names a Console session key, a subscription (OAuth) token or an Admin key
   when given one, and `set-session-key` refuses all three kinds of API key.
 
+- On the web and mobile dashboards, "Run now" and the other triggered states are green instead of
+  the red used for failures, and allowance bars are green while healthy (amber, then red, as they
+  run low), matching the phone.
+
 ### Fixed
 
 - Token-usage sync from Gatepost no longer fails outright when one indexed Pi session file has
@@ -121,6 +125,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   now names only the Gateway host and the cause. Upgrading does not rewrite run history or
   notifications already sent: if one shows `token=` followed by anything but `[REDACTED]`, rotate
   that Hermes session token.
+- `redline pair --host name:8443` now puts the port in the QR endpoint instead of silently using
+  443. A port set on the matching `api.trusted_hosts` entry still wins, and a zero, non-numeric
+  or out-of-range port is refused.
+- An oversized `Retry-After` from a provider (larger than a duration can hold) no longer wraps
+  to a negative delay that made usage polling resume early; it is capped at the longest delay.
+- The relay no longer reports an ordinary upstream 404 from Firebase as an unregistered phone, so
+  a still-valid device registration isn't deleted. Only an `UNREGISTERED` or invalid-token reply
+  removes it.
+- A run artifact with a negative token counter no longer stops usage recovery for the run's
+  other artifacts; the malformed record is skipped.
+- Links in run summaries that end in a balanced closing parenthesis, such as a Wikipedia-style
+  URL, keep it instead of being cut short.
+- When `cursor-agent models` fails, the shortened error in the model catalog no longer ends in a
+  half-cut multi-byte character.
+- Dashboard accessibility: the mobile dashboard's tabs work with the arrow, Home and End keys, the
+  priority help marker and the "Run when" select have proper accessible names, and the firesale
+  warning is read with the select.
 
 ## [0.1.14] - 2026-11-26
 
