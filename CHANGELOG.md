@@ -82,6 +82,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- A run whose output log is longer than 512 KB no longer shows the half-line cut off at the start of
+  the tail window as its summary.
 - The web dashboard shows a recurring job interval that is not a whole number of hours in minutes
   (for example "90m") instead of rounding it to "2h". Intervals are shown rounded to the nearest
   minute, so "90m30s" reads as "91m".
