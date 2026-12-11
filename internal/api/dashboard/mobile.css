@@ -699,11 +699,7 @@ body.m-fu-reviewing { overflow: hidden; }
 }
 @media (prefers-reduced-motion: reduce) { .m-fu-card { transition: none; } }
 
-.m-digest{padding:16px;margin-bottom:16px;border:1px solid var(--line);border-radius:12px}
-.m-digest h2{font-size:18px;margin:0 0 10px}
-#m-digest-meta{font-size:12px;line-height:1.5;color:var(--muted)}
-#m-digest-results{max-height:55vh;overflow:auto}
-.m-digest-result{border-top:1px solid var(--line);padding:12px 0}
-.m-digest-result h3{font-size:14px;margin:0}
-.m-digest-result p{font-size:12px;line-height:1.5}
-.m-digest-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+
+#m-digest{padding:16px;margin-bottom:16px;border:1px solid var(--line);border-radius:12px}
+#m-digest>h2{font-size:18px;margin:0 0 10px}
+#m-digest-refresh{margin-top:12px}

@@ -1424,7 +1424,8 @@ function renderRuns(runs, unread) {
 
 async function openRunDetail(runID) {
   currentRunID = runID;
-  const run = (dashboard?.runs || []).find(r => r.id === runID) || digestSnapshot?.runs?.find(r => r.id === runID);
+  mobileBriefing.visibilityChanged();
+  let run = (dashboard?.runs || []).find(r => r.id === runID) || digestSnapshot?.runs?.find(r => r.id === runID);
   const taskName = run ? (run.task_name || taskNames.get(run.task_id) || run.task_id) : runID;
 
   // Show detail panel over list
@@ -1435,6 +1436,17 @@ async function openRunDetail(runID) {
 
   const body = $('#m-run-detail-body');
   body.innerHTML = '<p class="m-inline-muted">Loading…</p>';
+  if (!run) {
+    try {
+      run = await apiFetch(`/v1/runs/${encodeURIComponent(runID)}`);
+      if (currentRunID !== runID) return;
+      $('#m-run-detail-title').textContent = run.task_name || taskNames.get(run.task_id) || run.task_id || runID;
+    } catch (err) {
+      if (err.status === 401) handleExpiredSession();
+      if (currentRunID === runID) body.textContent = `Could not load run data: ${err.message}`;
+      return;
+    }
+  }
 
   // Mark read — only for runs that are actually still unread, so reopening an
   // already-read run can't decrement the badge for other genuinely unread runs.
@@ -1457,7 +1469,7 @@ async function openRunDetail(runID) {
       apiFetch(`/v1/runs/${encodeURIComponent(runID)}/events`).catch(() => []),
       apiFetch(`/v1/runs/${encodeURIComponent(runID)}/logs?stream=stderr`).catch(() => null),
     ]);
-    renderRunDetail(run, events, logs?.content);
+    if (currentRunID === runID) renderRunDetail(run, events, logs?.content);
   } catch (err) {
     body.innerHTML = `<p class="m-inline-error">Could not load run data: ${esc(err.message)}</p>`;
   }
@@ -1496,6 +1508,7 @@ function renderRunDetail(run, events, stderr) {
 
 function closeRunDetail() {
   currentRunID = null;
+  mobileBriefing.visibilityChanged();
   $('#m-run-detail').classList.remove('visible');
   $('#m-runs-list').classList.remove('m-runs-obscured');
   $('#m-runs-empty').classList.remove('m-runs-obscured');
@@ -2082,6 +2095,7 @@ function switchTab(name) {
   if (name === 'queue' && selectedQueueProvider) {
     loadCandidates(selectedQueueProvider);
   }
+  mobileBriefing.visibilityChanged();
   if (name === 'usage') fixCarouselHeights(document);
   if (name === 'inbox') loadInbox();
   else closeFollowupReview();
@@ -2094,38 +2108,20 @@ function switchTab(name) {
   }
 }
 
-// The digest is a stable page, independent of the Runs tab's read badges.
-let digestSnapshot = null, digestBusy = false;
-function renderDigest(data) {
-  digestSnapshot = data;
-  const runs = data.runs || [];
-  $('#m-digest-meta').textContent = data.total
-    ? `${data.completed} completed runs · ${data.failed} failed${data.waiting ? ` · ${data.waiting} paused for quota` : ''} · ${data.in_progress} in progress${data.more ? ` · oldest ${runs.length} of ${data.total} results` : ''}`
-    : `You're caught up.${data.in_progress ? ` ${data.in_progress} still in progress.` : ' New results will appear here.'}`;
-  $('#m-digest-check').hidden = !runs.length;
-  $('#m-digest-check').textContent = data.more ? `Check these ${runs.length} & show next` : 'Mark these checked';
-  $('#m-digest-results').innerHTML = runs.map(run => `<article class="m-digest-result"><h3>${esc(run.task_name || run.task_id)}</h3><p>${esc(run.outcome === 'waiting_for_capacity' ? 'Paused for quota' : title(run.state))}${run.task_state ? ` · job ${esc(run.task_state)}` : ''} · ${esc(run.actual_provider || run.provider_account_id)}</p><p>${esc(run.summary || run.error || 'Open the run for its output and verification evidence.')}</p><div class="m-digest-actions"><button type="button" class="m-btn compact" data-digest-run="${esc(run.id)}">${run.outcome === 'waiting_for_capacity' ? 'Review paused attempt' : run.state === 'failed' ? 'Inspect failure' : 'Review result'}</button>${(run.artifacts || []).filter(a => /^https?:\/\//i.test(a.url || '')).map(a => `<a class="m-run-artifact" href="${esc(a.url)}" target="_blank" rel="noreferrer">${esc(a.label || 'Artifact')} ↗</a>`).join('')}${run.open_followups ? `<button type="button" class="m-btn compact" data-digest-inbox>${run.open_followups} follow-up${run.open_followups === 1 ? '' : 's'} · Open inbox</button>` : ''}</div></article>`).join('');
-  $('#m-digest-results').querySelectorAll('[data-digest-run]').forEach(button => button.addEventListener('click', () => openRunDetail(button.dataset.digestRun)));
-  $('#m-digest-results').querySelectorAll('[data-digest-inbox]').forEach(button => button.addEventListener('click', () => switchTab('inbox')));
-}
-async function loadDigest() {
-  if (digestBusy) return;
-  digestBusy = true;
-  $('#m-digest-check').disabled = true; $('#m-digest-refresh').disabled = true;
-  try { renderDigest(await apiFetch('/v1/digest')); $('#m-digest-error').hidden = true; }
-  catch (err) { $('#m-digest-error').textContent = `Could not load results: ${err.message}. Try Refresh results.`; $('#m-digest-error').hidden = false; }
-  finally { digestBusy = false; $('#m-digest-check').disabled = false; $('#m-digest-refresh').disabled = false; }
-}
-$('#m-digest-refresh').addEventListener('click', loadDigest);
-$('#m-digest-check').addEventListener('click', async () => {
-  if (digestBusy || !digestSnapshot?.runs?.length) return;
-  const through = digestSnapshot.through_sequence;
-  digestBusy = true; $('#m-digest-check').disabled = true; $('#m-digest-refresh').disabled = true;
-  let checked = false;
-  try { await apiFetch('/v1/digest/check', {method:'POST',body:JSON.stringify({through_sequence:through})}); checked = true; }
-  catch(err) { $('#m-digest-error').textContent = `Could not mark results checked: ${err.message}. Your results are still here.`; $('#m-digest-error').hidden = false; }
-  finally { digestBusy = false; $('#m-digest-check').disabled = false; $('#m-digest-refresh').disabled = false; }
-  if (checked) await loadDigest();
+// The briefing owns its stable display and automatic, visibility-gated checkpoint.
+let digestSnapshot = null;
+let briefingAuthenticated = false;
+const mobileBriefing = window.RedlineBriefing.create({
+  root: $('#m-digest'),
+  request: async (path, options) => {
+    try { return await apiFetch(path, options); }
+    catch (err) { if (err.status === 401) handleExpiredSession(); throw err; }
+  },
+  scope: () => location.origin,
+  isActive: () => briefingAuthenticated && !sessionExpired && activeTab === 'runs' && !currentRunID,
+  onRun: openRunDetail,
+  onInbox: () => switchTab('inbox'),
+  onSnapshot: data => { digestSnapshot = data; },
 });
 
 // ── Dashboard data render ─────────────────────────────────────────────────────
@@ -2143,7 +2139,6 @@ function render(data) {
   renderRuns(data.runs || [], data.unread_runs || 0);
   renderHealth(data);
   refreshFollowupsOnTick();
-  if (digestSnapshot && !digestSnapshot.runs?.length) loadDigest();
 
   // Update live pill updated time
   if (data.generated_at) {
@@ -2176,6 +2171,9 @@ let sessionExpired = false;
 function handleExpiredSession() {
   if (sessionExpired) return;
   sessionExpired = true;
+  briefingAuthenticated = false;
+  mobileBriefing.clear();
+  digestSnapshot = null;
   if (eventSource) { eventSource.close(); eventSource = null; }
   setLivePill('offline');
   // Drop the cached shell so a device that re-pairs later cannot render markup
@@ -2192,7 +2190,8 @@ async function refreshDashboard() {
     const data = await apiFetch('/v1/dashboard');
     sessionExpired = false;
     render(data);
-    if (!digestSnapshot) await loadDigest();
+    briefingAuthenticated = true;
+    if (!digestSnapshot) await mobileBriefing.load();
     showError('');
   } catch (err) {
     if (err.status === 401) {
@@ -2280,6 +2279,7 @@ function probeSessionAfterStreamFailure() {
 
 // Visibility API: close when hidden, force GET + reconnect when visible.
 document.addEventListener('visibilitychange', () => {
+  mobileBriefing.visibilityChanged();
   if (document.hidden) {
     if (eventSource) { eventSource.close(); eventSource = null; }
   } else {

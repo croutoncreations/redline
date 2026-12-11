@@ -13,6 +13,7 @@
   <link rel="manifest" href="/assets/mobile/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/assets/mobile/icon-192.png">
   <link rel="stylesheet" href="/assets/mobile/mobile.css">
+  <link rel="stylesheet" href="/assets/briefing.css">
 </head>
 <body>
 
@@ -102,13 +103,12 @@
 
   <!-- ── Runs panel ── -->
   <section id="m-runs-panel" class="m-panel" role="tabpanel" aria-labelledby="m-tab-runs" hidden>
-    <section id="m-digest" class="m-digest" aria-labelledby="m-digest-title">
-      <h2 id="m-digest-title">Since you last checked</h2>
-      <p id="m-digest-meta">Loading results…</p>
-      <p id="m-digest-error" class="m-inline-error" role="alert" hidden></p>
-      <div id="m-digest-results"></div>
-      <div class="m-digest-actions"><button id="m-digest-refresh" class="m-btn compact" type="button">Refresh results</button><button id="m-digest-check" class="m-btn compact" type="button" hidden>Mark these checked</button></div>
-      <p class="m-inline-muted">Shared across devices. Jobs and inbox decisions stay unchanged.</p>
+    <section id="m-digest" class="briefing" aria-labelledby="m-digest-title">
+      <h2 id="m-digest-title">Briefing</h2>
+      <p id="m-digest-meta" data-briefing-meta>Loading briefing…</p>
+      <p id="m-digest-error" data-briefing-error class="m-inline-error" role="alert" hidden></p>
+      <div id="m-digest-results" data-briefing-content></div>
+      <button id="m-digest-refresh" data-briefing-refresh class="m-btn compact" type="button">Refresh briefing</button>
     </section>
     <div id="m-runs-list" aria-label="Recent runs"></div>
     <div id="m-runs-empty" class="m-empty" hidden>No runs yet. Completed and failed runs will appear here.</div>
@@ -249,6 +249,7 @@
     </div>
   </div>
 
+  <script src="/assets/briefing.js" defer></script>
   <script src="/assets/mobile/mobile.js" defer></script>
 </body>
 </html>
