@@ -88,10 +88,6 @@ data class InboxUiState(
     val knownUnread: Int? get() = if (summaryLoaded) summary.unread else null
     val knownUnreadHigh: Int get() = summary.unreadHigh
 
-    /** An account's label from any loaded account list; the profile id only when none knows it. */
-    fun accountLabel(profileId: String): String =
-        targets.values.firstNotNullOfOrNull { list -> list.targets.find { it.profileId == profileId }?.label } ?: profileId
-
     /** "2 of 5": where the reviewed follow-up sits in the list on screen. */
     val reviewPosition: Pair<Int, Int>? get() {
         val items = list?.items ?: return null
@@ -123,7 +119,6 @@ class InboxViewModel(
     private var autosaveJob: Job? = null
 
     /** Profiles whose account label was looked up for the Done list, so a missing one is not asked for again. */
-    private val labelLookups = mutableSetOf<String>()
 
     fun refresh() {
         val filter = _state.value.filter
@@ -142,7 +137,6 @@ class InboxViewModel(
                     _state.update {
                         it.copy(loading = false, list = list, summary = list.summary, summaryLoaded = true, failure = null)
                     }
-                    loadQueuedLabels(list.items)
                 },
                 onFailure = { error -> applyFailure(error) },
             )
@@ -229,7 +223,7 @@ class InboxViewModel(
             val result = redlineJson.decodeFromString(FollowupQueueResult.serializer(), raw)
             val profile = result.task.executionProfileId.ifBlank { profileId }
             val known = _state.value.targets.values.any { list -> list.targets.any { it.profileId == profile } }
-            val text = queuedText(if (known) _state.value.accountLabel(profile) else "", result.dispatchError)
+            val text = queuedText(result.task, FollowupTargets(targets = _state.value.targets.values.flatMap { it.targets }), result.dispatchError)
             applyItem(result.followup)
             _state.update {
                 it.copy(
@@ -239,12 +233,12 @@ class InboxViewModel(
                 )
             }
             // A one-tap queue has no account list yet; name the account once it arrives.
-            if (!known && profile.isNotBlank()) {
+            if (!known && profile.isNotBlank() && result.task.fallbackExecutionProfileIds.isEmpty()) {
                 loadTargets(id, quiet = true) { targets ->
-                    val label = targets.targets.find { it.profileId == profile }?.label ?: return@loadTargets
+                    if (targets.targets.none { it.profileId == profile }) return@loadTargets
                     _state.update { state ->
                         if (state.message?.undoId == id && state.message.text == text) {
-                            state.copy(message = InboxMessage(queuedText(label, result.dispatchError), undoId = id))
+                            state.copy(message = InboxMessage(queuedText(result.task, targets, result.dispatchError), undoId = id))
                         } else state
                     }
                 }
@@ -253,8 +247,8 @@ class InboxViewModel(
         }) { source.queueFollowupJson(id, profileId, prompt, note, reviewed) }
     }
 
-    private fun queuedText(label: String, dispatchError: String): String =
-        (if (label.isBlank()) "Queued" else "Queued on $label") + if (dispatchError.isNotBlank()) " · couldn't start now" else ""
+    private fun queuedText(task: FollowupQueuedTask, targets: FollowupTargets?, dispatchError: String): String =
+        followupQueuedText(task, targets) + if (dispatchError.isNotBlank()) " · couldn't start now" else ""
 
     fun undo(id: String) {
         val restores = _state.value.message?.let { it.undoId == id && it.undoRestores } ?: false
@@ -393,6 +387,10 @@ class InboxViewModel(
         val review = _state.value.review ?: return
         val item = _state.value.reviewItem ?: return
         autosaveJob?.cancel()
+        if (review.draft.isBlank()) {
+            _state.update { it.copy(message = InboxMessage("Enter a prompt before queueing."), review = review.copy(tab = ReviewTab.PROMPT)) }
+            return
+        }
         val prompt = if (review.draft != item.prompt) review.draft else ""
         send(review.id, review.profileId, prompt, review.note.trim(), reviewed = true)
     }
@@ -415,15 +413,6 @@ class InboxViewModel(
             result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
             result.getOrNull()?.let { settings -> _state.update { it.copy(requireReview = settings.requireReview) } }
         }
-    }
-
-    /** Done cards name the account each item was queued on; one account list covers them all. */
-    private fun loadQueuedLabels(items: List<Followup>) {
-        val known = _state.value.targets.values.flatMap { list -> list.targets.map { it.profileId } }.toSet()
-        val missing = items.filter { it.queuedProfileId.isNotBlank() && it.queuedProfileId !in known && it.queuedProfileId !in labelLookups }
-        val first = missing.firstOrNull() ?: return
-        labelLookups += missing.map { it.queuedProfileId }
-        loadTargets(first.id, quiet = true)
     }
 
     private fun updateReview(change: (InboxReview) -> InboxReview) =

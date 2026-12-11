@@ -235,7 +235,7 @@ private fun FollowupCard(item: Followup, state: InboxUiState, actions: InboxActi
                 Spacer(Modifier.height(4.dp))
                 Text(item.finding.summary, color = TextMuted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            followupStateLine(item, state::accountLabel)?.let {
+            followupStateLine(item)?.let {
                 Spacer(Modifier.height(6.dp))
                 Text(it, color = TextMuted, fontSize = 12.sp)
             }
@@ -251,7 +251,7 @@ private fun FollowupCard(item: Followup, state: InboxUiState, actions: InboxActi
                             modifier = Modifier.weight(1f),
                         )
                     } else {
-                        val account = state.targets[item.id]?.takeIf { it.defaultProfileId.isNotBlank() }?.defaultLabel
+                        val account = state.targets[item.id]?.takeIf { it.defaultProfileId.isNotBlank() }?.defaultRowTitle
                         QueueSplitButton(
                             label = if (working) "Working…" else "Queue",
                             description = "Queue \"${item.title}\" on " + (account ?: "your default account"),
@@ -273,11 +273,11 @@ private fun FollowupCard(item: Followup, state: InboxUiState, actions: InboxActi
 }
 
 /** Where a follow-up outside the open list went. */
-private fun followupStateLine(item: Followup, accountLabel: (String) -> String): String? = when (item.state) {
+private fun followupStateLine(item: Followup): String? = when (item.state) {
     "snoozed" -> "Snoozed" + (item.snoozedUntil?.let { until ->
         runCatching { " until " + firesaleDeadline(until) }.getOrDefault("")
     } ?: "")
-    "queued" -> "Queued" + (item.queuedProfileId.takeIf { it.isNotBlank() }?.let { " on ${accountLabel(it)}" } ?: "")
+    "queued" -> "Queued" // The saved preferred profile does not identify the eventual runner.
     "dismissed" -> "Dismissed" + (item.dismissedReason.takeIf { it.isNotBlank() }?.let { ": \"$it\"" } ?: "")
     "expired" -> "Expired"
     else -> null
@@ -610,10 +610,10 @@ private fun ReviewScreen(state: InboxUiState, review: InboxReview, item: Followu
                     }
                 }
                 val account = if (review.profileId.isNotBlank()) targets?.labelFor(review.profileId) ?: review.profileId
-                else targets?.defaultLabel.orEmpty()
+                else targets?.defaultRowTitle.orEmpty()
                 InboxPrimaryButton(
                     if (working) "Working…" else if (account.isBlank()) "Queue job" else "Queue job · $account",
-                    enabled = !working,
+                    enabled = !working && review.draft.isNotBlank(),
                     onClick = actions.onQueueReviewed,
                     modifier = Modifier.weight(1f),
                 )
@@ -682,6 +682,8 @@ private fun PromptTab(state: InboxUiState, review: InboxReview, item: Followup, 
     OutlinedTextField(
         value = review.draft,
         onValueChange = actions.onEditPrompt,
+        isError = review.draft.isBlank(),
+        supportingText = if (review.draft.isBlank()) ({ Text("Enter a prompt before queueing.") }) else null,
         enabled = item.isOpen,
         textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = TextPrimary),
         colors = fieldColors,

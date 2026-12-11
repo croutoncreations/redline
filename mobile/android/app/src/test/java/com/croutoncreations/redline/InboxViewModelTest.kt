@@ -61,7 +61,7 @@ class InboxModelsTest {
         assertEquals("paused", targets.targets[1].detail)
         assertEquals("p3", targets.labelFor("p3"))
         assertEquals("Any account with surplus", targets.defaultRowTitle)
-        assertEquals("Steve right now", targets.defaultRowDetail)
+        assertEquals("Chooses an eligible compatible account at dispatch", targets.defaultRowDetail)
     }
 
     @Test fun settingsReadRequireReviewAndToleratesOtherFields() {
@@ -73,15 +73,18 @@ class InboxModelsTest {
         assertFalse(redlineJson.decodeFromString(FollowupSettings.serializer(), "{}").requireReview)
     }
 
-    @Test fun aNotificationQueueNamesTheAccountOrTheDefault() {
+    @Test fun aNotificationQueueNamesOnlyPinnedAccounts() {
         val targets = FollowupTargets(
             defaultProfileId = "p1",
             targets = listOf(FollowupTarget(profileId = "p1", accountLabel = "steve")),
         )
-        assertEquals("Queued on steve", followupQueuedText("p1", targets))
-        assertEquals("Queued on your default account", followupQueuedText("p9", targets))
-        assertEquals("Queued on your default account", followupQueuedText("p1", null))
-        assertEquals("Queued on your default account", followupQueuedText("", targets))
+        assertEquals("Queued on steve", followupQueuedText(FollowupQueuedTask(executionProfileId = "p1"), targets))
+        assertEquals("Queued", followupQueuedText(FollowupQueuedTask(executionProfileId = "p9"), targets))
+        assertEquals("Queued", followupQueuedText(FollowupQueuedTask(executionProfileId = "p1"), null))
+        assertEquals("Queued", followupQueuedText(FollowupQueuedTask(), targets))
+        val flexible = redlineJson.decodeFromString(FollowupQueuedTask.serializer(),
+            """{"execution_profile_id":"p1","fallback_execution_profile_ids":["p2"]}""")
+        assertEquals("Queued · any of 2 profiles", followupQueuedText(flexible, targets))
     }
 }
 
@@ -98,6 +101,7 @@ class InboxViewModelTest {
         val calls = mutableListOf<String>()
         var refuse: String? = null
         var requireReview = false
+        var flexibleQueue = false
 
         private fun list() = """{"items":[${items.joinToString(",")}],"summary":{"open":${items.size},"unread":$unread}}"""
         private fun answer(call: String, body: () -> String): String {
@@ -117,7 +121,7 @@ class InboxViewModelTest {
         override fun queueFollowupJson(id: String, profileId: String, prompt: String, note: String, reviewed: Boolean) =
             answer("queue $id|$profileId|$prompt|$note|$reviewed") {
                 items.removeAll { it.contains("\"id\":\"$id\"") }
-                """{"followup":${item(id, "r1", state = "queued")},"task":{"id":"followup-1","execution_profile_id":"${profileId.ifBlank { "p1" }}"}}"""
+                """{"followup":${item(id, "r1", state = "queued")},"task":{"id":"followup-1","execution_profile_id":"${profileId.ifBlank { "p1" }}","fallback_execution_profile_ids":${if (flexibleQueue) "[\"p2\"]" else "[]"}}}"""
             }
         override fun dismissFollowupJson(id: String) = answer("dismiss $id") { item(id, "r1", state = "dismissed") }
         override fun snoozeFollowupJson(id: String, duration: String) = answer("snooze $id $duration") { item(id, "r1", state = "snoozed") }
@@ -377,6 +381,40 @@ class InboxViewModelTest {
         assertFalse(source.calls.any { it.startsWith("save") })
     }
 
+    @Test fun blankReviewedPromptsNeverQueueThePreviouslySavedDraft() = runTest(dispatcher) {
+        for (blank in listOf("", " \t\n ")) {
+            val source = Source()
+            source.items[0] = item("a", "r1", "high", edited = true, prompt = "saved edit")
+            val model = InboxViewModel(source, dispatcher)
+            model.refresh(); dispatcher.scheduler.advanceUntilIdle()
+            model.openReview("a"); dispatcher.scheduler.advanceUntilIdle()
+            assertEquals("saved edit", model.state.value.review?.draft)
+            model.editNote("keep this note")
+            model.editPrompt(blank)
+            model.queueReviewed(); dispatcher.scheduler.advanceUntilIdle()
+            assertFalse(source.calls.any { it.startsWith("queue") || it.startsWith("save") })
+            assertEquals(blank, model.state.value.review?.draft)
+            assertEquals("keep this note", model.state.value.review?.note)
+            assertEquals(ReviewTab.PROMPT, model.state.value.review?.tab)
+            assertEquals("Enter a prompt before queueing.", model.state.value.message?.text)
+            assertTrue(model.state.value.working.isEmpty())
+            assertEquals("saved edit", model.state.value.reviewItem?.prompt)
+
+            model.editPrompt("replacement")
+            model.queueReviewed(); dispatcher.scheduler.advanceUntilIdle()
+            assertTrue("queue a||replacement|keep this note|true" in source.calls)
+        }
+    }
+
+    @Test fun aFlexibleQueuedJobDoesNotPromiseThePreferredAccountWillRunIt() = runTest(dispatcher) {
+        val source = Source().apply { flexibleQueue = true }
+        val model = InboxViewModel(source, dispatcher)
+        model.refresh(); dispatcher.scheduler.advanceUntilIdle()
+        model.openAccounts("a"); dispatcher.scheduler.advanceUntilIdle()
+        model.queue("a"); dispatcher.scheduler.advanceUntilIdle()
+        assertEquals("Queued · any of 2 profiles", model.state.value.message?.text)
+    }
+
     @Test fun restoreBringsADismissedFollowupBack() = runTest(dispatcher) {
         val source = Source()
         source.items = mutableListOf(item("x", "r1", state = "dismissed"), item("y", "r1", state = "expired"))
@@ -388,15 +426,14 @@ class InboxViewModelTest {
         assertEquals("Back in the inbox", model.state.value.message?.text)
     }
 
-    @Test fun doneCardsNameTheAccountNotTheProfile() = runTest(dispatcher) {
+    @Test fun doneCardsDoNotMistakePreferredProfilesForActualExecutionAccounts() = runTest(dispatcher) {
         val source = Source()
         source.items = mutableListOf(item("q", "r1", state = "queued", queuedOn = "p2"), item("z", "r1", state = "queued", queuedOn = "p2"))
         val model = InboxViewModel(source, dispatcher)
         model.selectFilter(InboxFilter.DONE); dispatcher.scheduler.advanceUntilIdle()
-        // One targets call names every account.
-        assertEquals(listOf("targets q"), source.calls.filter { it.startsWith("targets") })
-        assertEquals("katie", model.state.value.accountLabel("p2"))
-        assertEquals("p9", model.state.value.accountLabel("p9"))
+        // The list has only preferred profiles, so Done cards remain simply "Queued".
+        assertFalse(source.calls.any { it.startsWith("targets") })
+        assertTrue(model.state.value.targets.isEmpty())
     }
 
     @Test fun theBadgeIsKnownOnlyOnceTheDesktopAnswered() = runTest(dispatcher) {

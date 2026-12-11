@@ -202,7 +202,7 @@ class PushClient(
 
     /**
      * Queues a follow-up from its notification on the desktop's default
-     * account and returns the result line naming the account. The desktop
+     * routing policy and returns the result line describing the eligible routes. The desktop
      * refuses it when "Require review" is on, and then sends no Queue action.
      */
     suspend fun queueFollowup(identity: String, followupId: String): String = lock.withLock {
@@ -210,12 +210,12 @@ class PushClient(
         require(followupId.isNotBlank()) { "Invalid follow-up" }
         val client = corePushCall { holder.client() }
         val raw = corePushCall { client.queueFollowup(followupId, "", "", "", false, false) }
-        val profile = redlineJson.decodeFromString(FollowupQueueResult.serializer(), raw).task.executionProfileId
+        val task = redlineJson.decodeFromString(FollowupQueueResult.serializer(), raw).task
         val targets = runCatching {
             redlineJson.decodeFromString(FollowupTargets.serializer(), corePushCall { client.followupTargets(followupId) })
         }.getOrNull()
         updateFollowupBadgeLocked()
-        followupQueuedText(profile, targets)
+        followupQueuedText(task, targets)
     }
 
     /** Sets the launcher badge to the unread count, unless follow-up alerts are off on this phone. */

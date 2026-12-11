@@ -107,20 +107,22 @@ data class FollowupTargets(
         else -> "Default account"
     }
 
-    /** Which account the default picks now, or why it cannot. */
+    /** Flexible routing is decided at dispatch, not pinned to this preview. */
     val defaultRowDetail: String get() = when {
-        defaultProfileId.isNotBlank() -> "$defaultLabel right now"
+        defaultProfileId.isNotBlank() && defaultTarget in listOf("", "any") -> "Chooses an eligible compatible account at dispatch"
+        defaultProfileId.isNotBlank() -> defaultLabel
         else -> defaultError.ifBlank { "no account can run it now" }
     }
 }
 
-/**
- * The notification Queue's result line. It names the account when the
- * desktop's account list knows the profile, and never shows a profile id.
- */
-fun followupQueuedText(profileId: String, targets: FollowupTargets?): String {
-    val label = targets?.targets?.find { it.profileId == profileId && profileId.isNotBlank() }?.label
-    return if (label.isNullOrBlank()) "Queued on your default account" else "Queued on $label"
+/** Names only pinned routes; a preferred profile does not identify the eventual runner. */
+fun followupQueuedText(task: FollowupQueuedTask, targets: FollowupTargets?): String {
+    if (task.fallbackExecutionProfileIds.isNotEmpty()) {
+        val count = (listOf(task.executionProfileId) + task.fallbackExecutionProfileIds).filter { it.isNotBlank() }.distinct().size
+        return "Queued · any of $count profiles"
+    }
+    val label = targets?.targets?.find { it.profileId == task.executionProfileId && task.executionProfileId.isNotBlank() }?.label
+    return if (label.isNullOrBlank()) "Queued" else "Queued on $label"
 }
 
 /** The desktop's follow-up settings; only what the app acts on. */
@@ -134,6 +136,7 @@ data class FollowupQueuedTask(
     val id: String = "",
     val name: String = "",
     @SerialName("execution_profile_id") val executionProfileId: String = "",
+    @SerialName("fallback_execution_profile_ids") val fallbackExecutionProfileIds: List<String> = emptyList(),
 )
 
 /** The desktop's answer to a queue. A failed immediate dispatch still leaves the job queued. */
