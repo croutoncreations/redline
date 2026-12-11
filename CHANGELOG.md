@@ -83,10 +83,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Fixed
 
 - The Android credits card no longer words a sample just under an hour or a day old as "60 mins ago" or "24 hrs ago"; it rolls over to "1 hr ago" or "1 day ago".
+- Banked reset expiry dates no longer come from resets you cannot use. A paused or not-yet-active
+  Claude reset could replace the spendable reset's deadline in the menu bar, the mobile web
+  dashboard and the Android app (for example "1 available" with the paused reset's date).
 - Token-usage sync from Gatepost no longer fails outright when one indexed Pi session file has
   since been deleted; the missing file is skipped and the other sessions are still counted.
 - The Android app no longer garbles a decision reason or reset note that starts with a non-ASCII letter when it capitalises the first letter.
-
 - Cursor plan names that begin with a non-ASCII character are no longer corrupted when Redline
   title-cases them for display.
 - **Run now** and healthy allowance bars read green instead of the red used for failures, errors and
