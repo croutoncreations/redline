@@ -168,10 +168,12 @@ class PushClient(
             return@withLock
         }
         // Drain full pages while the service's outer deadline permits it.
+        var badgeDue = false
         do {
             val raw = corePushCall { client.fetchNotificationsAfter(cursor.lastSeenId!!, 50) }
             val deliveries = redlineJson.decodeFromString<List<PushDelivery>>(raw)
             var advanced = false
+            if (deliveries.any { it.changesFollowupBadge }) badgeDue = true
             for (delivery in deliveries) {
                 currentCoroutineContext().ensureActive()
                 if (!cursor.shouldNotify(delivery.id)) continue
@@ -182,6 +184,7 @@ class PushClient(
                 advanced = true
             }
         } while (deliveries.size == 50 && advanced)
+        if (badgeDue) updateFollowupBadgeLocked()
     }
 
     suspend fun firesaleAction(identity: String, target: String, action: String, kind: String = "announcement", until: String = "15m") = lock.withLock {
@@ -196,6 +199,43 @@ class PushClient(
             }
         }
     }
+
+    /**
+     * Queues a follow-up from its notification on the desktop's default
+     * routing policy and returns the result line describing the eligible routes. The desktop
+     * refuses it when "Require review" is on, and then sends no Queue action.
+     */
+    suspend fun queueFollowup(identity: String, followupId: String): String = lock.withLock {
+        check(settings.isPaired && identity == PushClient.identity(settings)) { "This notification belongs to a previous pairing" }
+        require(followupId.isNotBlank()) { "Invalid follow-up" }
+        val client = corePushCall { holder.client() }
+        val raw = corePushCall { client.queueFollowup(followupId, "", "", "", false, false) }
+        val task = redlineJson.decodeFromString(FollowupQueueResult.serializer(), raw).task
+        val targets = runCatching {
+            redlineJson.decodeFromString(FollowupTargets.serializer(), corePushCall { client.followupTargets(followupId) })
+        }.getOrNull()
+        updateFollowupBadgeLocked()
+        followupQueuedText(task, targets)
+    }
+
+    /** Sets the launcher badge to the unread count, unless follow-up alerts are off on this phone. */
+    fun showFollowupBadge(unread: Int, unreadHigh: Int) {
+        if (unread > 0 && (!BuildConfig.PUSH_ENABLED || !enabled || !canNotify())) return
+        PushNotifications(context).showFollowupBadge(unread, unreadHigh)
+    }
+
+    /** Reads the unread count after a follow-ups change; a failure keeps the badge as it was. */
+    private suspend fun updateFollowupBadgeLocked() {
+        val client = corePushCall { holder.client() }
+        val summary = runCatching {
+            redlineJson.decodeFromString(FollowupSummary.serializer(), corePushCall { client.followupSummary() })
+        }.getOrNull() ?: return
+        showFollowupBadge(summary.unread, summary.unreadHigh)
+    }
+
+    /** The desktop's own reason for a refused follow-up action. */
+    fun followupError(error: Exception): String =
+        runCatching { Core.followupErrorMessage(error) }.getOrNull()?.takeIf { it.isNotBlank() } ?: "desktop unreachable"
 
     private suspend fun firebaseToken(): String = suspendCancellableCoroutine { continuation ->
         FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->

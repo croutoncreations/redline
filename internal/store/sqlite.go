@@ -853,6 +853,63 @@ CREATE UNIQUE INDEX IF NOT EXISTS manual_firesales_active ON manual_firesales(pr
 			return err
 		}
 	}
+	// Migration 47: follow-ups that finished runs propose, and their settings.
+	// Additive and schema-guarded like 41-44.
+	if _, err := tx.ExecContext(ctx, followupsSchema); err != nil {
+		return fmt.Errorf("create follow-ups: %w", err)
+	}
+	if err := addColumnIfMissing(ctx, tx, "tasks", "followup_ttl", "INTEGER"); err != nil {
+		return err
+	}
+	if err := recordMigration(ctx, tx, 47, "follow-ups"); err != nil {
+		return err
+	}
+	// Migration 48: a shared, explicit checkpoint for the since-checked digest.
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS digest_checkpoint (
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ through_sequence INTEGER NOT NULL DEFAULT 0 CHECK(through_sequence >= 0),
+ checked_at TEXT
+);
+INSERT OR IGNORE INTO digest_checkpoint(id,through_sequence)
+SELECT 1, COALESCE(MAX(completion_sequence),0) FROM runs;`); err != nil {
+		return fmt.Errorf("create digest checkpoint: %w", err)
+	}
+	if err := recordMigration(ctx, tx, 48, "digest checkpoint"); err != nil {
+		return err
+	}
+	// Migration 50 adds usage-limit retry and continuation state.
+	for _, column := range []struct{ table, name, definition string }{
+		{"execution_profiles", "on_usage_limit_command", "TEXT NOT NULL DEFAULT ''"},
+		{"execution_profiles", "retry_after_usage_limit", "INTEGER NOT NULL DEFAULT 0"},
+		{"tasks", "retry_not_before", "TEXT"},
+		{"tasks", "usage_limit_retries", "INTEGER NOT NULL DEFAULT 0"},
+		{"tasks", "fallback_execution_profile_ids", "TEXT NOT NULL DEFAULT '[]'"},
+		{"tasks", "continuation_json", "TEXT NOT NULL DEFAULT '{}'"},
+		{"runs", "execution_profile_id", "TEXT NOT NULL DEFAULT ''"},
+		{"runs", "resumed_from_run_id", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		if err := addColumnIfMissing(ctx, tx, column.table, column.name, column.definition); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS task_account_holds (
+ task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+ provider_account_id TEXT NOT NULL, not_before TEXT NOT NULL, stopped_at TEXT NOT NULL,
+ PRIMARY KEY(task_id, provider_account_id));
+ CREATE TABLE IF NOT EXISTS provider_capacity_holds (provider_account_id TEXT PRIMARY KEY, not_before TEXT NOT NULL, stopped_at TEXT NOT NULL)`); err != nil {
+		return err
+	}
+	if err := recordMigration(ctx, tx, 50, "usage limit continuation and routing"); err != nil {
+		return fmt.Errorf("record usage limit command migration: %w", err)
+	}
+	for _, name := range []string{"suggestion_schedule", "suggestion_resolution"} {
+		if err := addColumnIfMissing(ctx, tx, "tasks", name, "TEXT NOT NULL DEFAULT ''"); err != nil {
+			return err
+		}
+	}
+	if err := recordMigration(ctx, tx, 51, "suggestion discovery schedules"); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit migration: %w", err)
 	}

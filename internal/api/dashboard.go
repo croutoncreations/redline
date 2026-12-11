@@ -175,23 +175,32 @@ type dashboardDecision struct {
 // dashboardTask intentionally excludes prompts and harness commands. The dashboard is
 // operational telemetry, not a second task-definition API.
 type dashboardTask struct {
-	ID                  string              `json:"id"`
-	Name                string              `json:"name"`
-	Priority            int                 `json:"priority"`
-	Type                domain.TaskType     `json:"type"`
-	State               domain.TaskState    `json:"state"`
-	Enabled             bool                `json:"enabled"`
-	ExecutionProfileID  string              `json:"execution_profile_id"`
-	ProviderAccountID   string              `json:"provider_account_id"`
-	HarnessType         string              `json:"harness_type"`
-	Model               string              `json:"model,omitempty"`
-	WorkspaceProvider   string              `json:"workspace_provider"`
-	MinInterval         time.Duration       `json:"min_interval"`
-	FiresaleMinInterval time.Duration       `json:"firesale_min_interval"`
-	RequireRepoChange   bool                `json:"require_repo_change"`
-	DispatchTier        domain.DispatchTier `json:"dispatch_tier"`
-	LastStartedAt       *time.Time          `json:"last_started_at,omitempty"`
-	LastCompletedAt     *time.Time          `json:"last_completed_at,omitempty"`
+	SuggestionWaitReason string `json:"suggestion_wait_reason,omitempty"`
+	Repository           string `json:"repository,omitempty"`
+	SuggestionSchedule   string `json:"suggestion_schedule,omitempty"`
+	SuggestionResolution string `json:"suggestion_resolution,omitempty"`
+
+	ID                          string              `json:"id"`
+	Name                        string              `json:"name"`
+	Priority                    int                 `json:"priority"`
+	Type                        domain.TaskType     `json:"type"`
+	State                       domain.TaskState    `json:"state"`
+	Enabled                     bool                `json:"enabled"`
+	ExecutionProfileID          string              `json:"execution_profile_id"`
+	FallbackExecutionProfileIDs []string            `json:"fallback_execution_profile_ids,omitempty"`
+	ContinuationRunID           string              `json:"continuation_run_id,omitempty"`
+	ProviderAccountID           string              `json:"provider_account_id"`
+	HarnessType                 string              `json:"harness_type"`
+	Model                       string              `json:"model,omitempty"`
+	WorkspaceProvider           string              `json:"workspace_provider"`
+	MinInterval                 time.Duration       `json:"min_interval"`
+	FiresaleMinInterval         time.Duration       `json:"firesale_min_interval"`
+	RequireRepoChange           bool                `json:"require_repo_change"`
+	DispatchTier                domain.DispatchTier `json:"dispatch_tier"`
+	LastStartedAt               *time.Time          `json:"last_started_at,omitempty"`
+	LastCompletedAt             *time.Time          `json:"last_completed_at,omitempty"`
+	// RetryNotBefore is set while a usage-limited job waits for its reset.
+	RetryNotBefore *time.Time `json:"retry_not_before,omitempty"`
 }
 
 func (s *Server) dashboardPage(w http.ResponseWriter, r *http.Request) {
@@ -208,6 +217,10 @@ func (s *Server) dashboardAsset(w http.ResponseWriter, r *http.Request) {
 		s.serveDashboardFile(w, "dashboard/dashboard.css", "text/css; charset=utf-8")
 	case "dashboard.js":
 		s.serveDashboardFile(w, "dashboard/dashboard.js", "text/javascript; charset=utf-8")
+	case "briefing.css":
+		s.serveDashboardFile(w, "dashboard/briefing.css", "text/css; charset=utf-8")
+	case "briefing.js":
+		s.serveDashboardFile(w, "dashboard/briefing.js", "text/javascript; charset=utf-8")
 	case "efficiency.css":
 		s.serveDashboardFile(w, "dashboard/efficiency.css", "text/css; charset=utf-8")
 	case "efficiency.js":
@@ -594,13 +607,21 @@ func (s *Server) dashboardData(ctx context.Context) (dashboardResponse, error) {
 		if profileErr != nil {
 			return dashboardResponse{}, profileErr
 		}
+		waitReason, err := s.store.SuggestionWaitReason(ctx, task)
+		if err != nil {
+			return dashboardResponse{}, err
+		}
 		result.Tasks = append(result.Tasks, dashboardTask{
-			ID: task.ID, Name: task.Name, Priority: task.Priority, Type: task.Type, State: task.State, Enabled: task.Enabled,
+			SuggestionWaitReason: waitReason,
+			ID:                   task.ID, Name: task.Name, Priority: task.Priority, Type: task.Type, State: task.State, Enabled: task.Enabled,
 			ExecutionProfileID: task.ExecutionProfileID, ProviderAccountID: profile.ProviderAccountID,
+			Repository: profile.Repository, SuggestionSchedule: task.SuggestionSchedule, SuggestionResolution: task.SuggestionResolution,
+			FallbackExecutionProfileIDs: task.FallbackExecutionProfileIDs, ContinuationRunID: task.ContinuationRunID,
 			HarnessType: profile.HarnessType, Model: profile.Model, WorkspaceProvider: profile.WorkspaceProvider,
 			MinInterval: task.MinInterval, FiresaleMinInterval: task.FiresaleMinInterval, RequireRepoChange: task.RequireRepoChange,
 			DispatchTier:  task.DispatchTier,
 			LastStartedAt: task.LastStartedAt, LastCompletedAt: task.LastCompletedAt,
+			RetryNotBefore: task.RetryNotBefore,
 		})
 	}
 	result.Runs, err = s.store.ListRuns(ctx, 20)

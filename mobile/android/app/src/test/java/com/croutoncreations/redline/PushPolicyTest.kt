@@ -49,6 +49,46 @@ class PushPolicyTest {
         assertNull(delivery.copy(data = mapOf("manual_account" to " ")).firesaleAction)
     }
 
+    @Test fun followupsUseTheirOwnChannelAndPostOnlyWhenPushWorthy() {
+        val delivery = PushDelivery(3, "followup.proposed", "2 new follow-ups", "ToneClone onboarding: 1 important. Email slow",
+            mapOf("count" to "2", "high" to "1", "push" to "true"))
+        assertEquals("followups", delivery.channel)
+        assertTrue(delivery.shouldPost)
+        assertTrue(delivery.opensInbox)
+        assertTrue(delivery.changesFollowupBadge)
+        assertFalse(delivery.copy(data = delivery.data + ("push" to "false")).shouldPost)
+        assertFalse(delivery.copy(data = delivery.data - "push").shouldPost)
+        // Other events keep posting whatever their data says.
+        assertTrue(PushDelivery(1, "run.failed", "", "", mapOf("push" to "false")).shouldPost)
+        assertFalse(PushDelivery(1, "run.failed", "", "").opensInbox)
+        assertFalse(PushDelivery(1, "run.failed", "", "").changesFollowupBadge)
+    }
+
+    @Test fun followupQueueActionOnlyForASingleImportantItem() {
+        val many = PushDelivery(4, "followup.proposed", "3 new follow-ups", "", mapOf("count" to "3", "push" to "true"))
+        assertNull(many.notificationAction)
+        assertEquals(listOf("Open inbox"), many.actionLabels)
+
+        val one = many.copy(data = mapOf("count" to "1", "push" to "true", "followup_id" to "fu-1"))
+        assertEquals(PushAction("queue", "fu-1", "Queue", "followup"), one.notificationAction)
+        assertEquals(listOf("Queue", "Open inbox"), one.actionLabels)
+        assertNull(one.copy(data = one.data + ("followup_id" to " ")).notificationAction)
+        // A followup_id on another event never becomes a Queue action.
+        assertNull(PushDelivery(1, "run.failed", "", "", mapOf("followup_id" to "fu-1")).notificationAction)
+    }
+
+    @Test fun firesaleActionsAreTheNotificationActionForResets() {
+        val delivery = PushDelivery(1, "reset.announced", "", "", mapOf("kind" to "SCHEDULED", "key" to "k"))
+        assertEquals(delivery.firesaleAction, delivery.notificationAction)
+    }
+
+    @Test fun inboxDeepLinkIsRecognised() {
+        assertTrue(isInboxDeepLink("redline://inbox"))
+        assertTrue(isInboxDeepLink("redline://inbox/"))
+        assertFalse(isInboxDeepLink("redline://notification/1/open"))
+        assertFalse(isInboxDeepLink(null))
+    }
+
     @Test fun cursorInitialisesWithoutReplayingAndNeverRegresses() {
         val first = PushCursor(null)
         assertFalse(first.shouldNotify(12))
@@ -75,4 +115,36 @@ class PushPolicyTest {
         assertTrue(PushRegistration.isDue("same", "same", 100, 100 + week))
         assertTrue(PushRegistration.isDue("same", "same", 100, 99))
     }
+
+    @Test fun theLauncherBadgeFollowsTheUnreadCount() {
+        assertEquals(FollowupBadge.Clear, followupBadge(0, 0))
+        assertEquals(FollowupBadge.Show(1, "1 follow-up to decide"), followupBadge(1, 1))
+        assertEquals(FollowupBadge.Show(4, "4 follow-ups to decide"), followupBadge(4, 2))
+    }
+
+    @Test fun onlyImportantUnreadItemsKeepAnEntryInTheShade() {
+        // Low and medium items alone do not create a separate badge entry.
+        assertEquals(FollowupBadge.Clear, followupBadge(3, 0))
+    }
+
+    @Test fun clearingTheBadgePreservesExplicitlyEnabledFollowupDeliveries() {
+        val delivery = PushDelivery(7, "followup.proposed", "1 new follow-up", "Medium finding",
+            mapOf("count" to "1", "high" to "0", "push" to "true"))
+        assertTrue(delivery.shouldPost)
+        val deliveryKey = "delivery:${delivery.id}" to 0
+        val active = mutableMapOf(deliveryKey to delivery.message)
+        val cancel: (String, Int) -> Unit = { tag, id -> active.remove(tag to id) }
+        val show: (String, Int, FollowupBadge.Show) -> Unit = { tag, id, badge -> active[tag to id] = badge.text }
+
+        // An earlier important item produced a silent badge beside the delivery.
+        updateFollowupBadgeNotification(2, 1, cancel, show)
+        assertEquals(2, active.size)
+        // fetchWake posts the medium-only delivery before refreshing this count.
+        updateFollowupBadgeNotification(1, 0, cancel, show)
+        assertEquals(mapOf(deliveryKey to delivery.message), active)
+        // Reading the inbox also clears only the badge, not delivered alerts.
+        updateFollowupBadgeNotification(0, 0, cancel, show)
+        assertEquals(mapOf(deliveryKey to delivery.message), active)
+    }
+
 }

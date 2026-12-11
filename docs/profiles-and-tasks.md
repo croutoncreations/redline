@@ -222,6 +222,126 @@ and custom harness commands do not change repository files, commit, push, open p
 publish, deploy, or release. A task prompt does not disable these commands; prepare hooks run
 before the agent receives the prompt.
 
+## When a job hits the usage limit
+
+Claude Code, Codex CLI, and pi runs are checked for a usage-limit stop. The check reads the
+CLI's own error events (Claude's rejected `rate_limit_event` or an `is_error` result saying the
+limit was hit, Codex's `error`/`turn.failed` events, pi's `stopReason: "error"`). Tool output in
+the transcript is not checked, so a task that only mentions a limit is not flagged. Claude Code
+can exit 0 when it stops at the limit; that still counts as a stop. API-credit accounts
+use ordinary failure handling for request throttling; they do not receive subscription quota
+holds, automatic continuations, or usage-limit handoffs.
+
+On a usage-limit stop, Redline:
+
+- records a `usage_limit.reached` run event with the harness session ID, the window that ran
+  out, and its reset time when the CLI reported them;
+- marks the run failed with outcome `usage_limited`. It does not pause the provider the way a
+  sign-out does, because the scheduler already reads the limit from usage polling;
+- keeps the workspace, whatever the cleanup policy, so the job can be resumed.
+
+Set `on_usage_limit_command` to hand the job to something else at that point. It runs in the
+kept workspace before finalize and cleanup. The task prompt arrives on stdin, along with this
+environment:
+
+| Variable | Meaning |
+| --- | --- |
+| `REDLINE_HARNESS`, `REDLINE_MODEL` | The harness and model that stopped |
+| `REDLINE_HARNESS_SESSION_ID` | Its session, for `claude --resume`, `codex exec resume`, or `pi --session` |
+| `REDLINE_CLAUDE_CONFIG_DIR` | The Claude Code profile directory a profile-bound account ran with; resume its sessions with `CLAUDE_CONFIG_DIR=$REDLINE_CLAUDE_CONFIG_DIR claude --resume ...`. Empty for the default login. `CLAUDE_CONFIG_DIR` itself is not set, so the hook does not spend the account that ran out. |
+| `REDLINE_USAGE_LIMIT_TYPE`, `REDLINE_USAGE_LIMIT_RESETS_AT`, `REDLINE_USAGE_LIMIT_MESSAGE` | What ran out and when it resets (RFC 3339), when known |
+| `REDLINE_WORKSPACE_DIR`, `REDLINE_WORKSPACE_BRANCH` | The kept workspace |
+| `REDLINE_OUTPUT_FILE`, `REDLINE_ERROR_FILE` | The stopped harness's transcript and stderr |
+| `REDLINE_RUN_ID`, `REDLINE_TASK_ID`, `REDLINE_TASK_NAME`, `REDLINE_PROVIDER_ACCOUNT_ID`, `REDLINE_REPO`, `REDLINE_BASE_BRANCH`, `REDLINE_RESULT_FILE` | Run context |
+
+Exit 0 means the command finished the job. The run then completes with outcome `handed_off`,
+and finalize and cleanup run as for a success. Any other exit leaves the run failed and the
+workspace kept, without running finalize or cleanup. Output goes to the `usage_limit_stdout` and
+`usage_limit_stderr` log streams (`redline run logs <run-id> --stream usage_limit_stdout`).
+Finalize hooks also get
+`REDLINE_RUN_OUTCOME` (`completed`, `failed`, or `handed_off`). A quota stop with no successful
+handoff skips both finalize and cleanup to preserve unfinished work, including when automatic
+continuation is disabled.
+
+`examples/on-usage-limit-overflow.sh` continues the job in pi on another model, for example an
+OpenAI-compatible endpoint:
+
+```yaml
+# Copy the example somewhere stable first; the command runs in the job's workspace.
+on_usage_limit_command: OVERFLOW_MODEL=openrouter/qwen/qwen3-coder /path/to/on-usage-limit-overflow.sh
+```
+
+The run stays active until the command exits, and Redline sets no timeout on it. Until then it
+keeps its account's concurrency slot, so give a long-running hook its own timeout (for example
+`timeout 2h ...`). Whatever the other harness or endpoint costs is not counted against any
+Redline account.
+
+### Continuing after a usage limit
+
+Set `retry_after_usage_limit: true` on a local `git-worktree` or DevX execution profile to
+continue work after a quota stop. Redline preserves the same managed workspace, records the
+attempt as `waiting_for_capacity`, and queues the task again. It verifies the originating
+worktree path, registered Git branch, and DevX session identity before continuing. Missing,
+moved, symlinked, or switched workspaces stop with `continuation_unavailable`. The job remains
+failed and its automatic continuation pointer is cleared; existing files and earlier run records
+are left untouched. Inspect that earlier work before choosing **Retry**, which starts in a new
+workspace. Redline never recreates or deletes the invalid workspace automatically.
+Existing-directory, command-prepared and remote runtime workspaces are not supported for
+automatic continuation. A service crash still requires explicit inspection and retry.
+
+The next attempt receives the original task and the path to a progress note under
+`.redline/progress/<origin-run-id>.md`. Agents are instructed to update that note at milestones;
+a hard interruption may leave it incomplete, so the next agent also inspects the actual files.
+The local `.redline` directory is ignored before an agent starts, keeping progress notes out of
+ordinary commits. Existing tracked files or redirected progress directories stop preparation
+rather than being overwritten. The original prompt is captured before execution, so an agent
+editing or deleting `prompt_file` cannot change the next attempt's instructions.
+Continuation starts a fresh harness session, possibly with another approved harness. It does not
+try to transplant a provider's private conversation state. Prepare hooks run once; finalize and
+cleanup run after successful completion. Quota stops preserve the workspace without either hook.
+
+The exhausted account is held until the reported reset plus two minutes, or for one hour if no
+reset was reported. A newly observed allowance reading is also required. This hold protects other
+queued jobs on that account. Every attempt still passes ordinary reserves, model pools, pause,
+freshness, dispatch-tier and concurrency checks. Three automatic continuations are allowed; a
+fourth quota stop leaves the task failed for inspection. Waiting for capacity sends no failure
+notification. Manual retry resets the retry count but cannot bypass an account's capacity hold.
+
+Do not combine automatic retry with `on_usage_limit_command`: that command can cause external
+side effects, and Redline cannot safely repeat it. A configured hook remains a separate, manual
+escape hatch for profiles without automatic retry or multi-profile routing.
+
+### Using spare capacity on any approved account
+
+A task can name `fallback_execution_profile_ids` alongside its usual `execution_profile_id`:
+
+```yaml
+id: improve-tests
+name: Improve tests when capacity is available
+prompt: Find and close one meaningful test gap. Run the affected tests.
+execution_profile_id: claude-repo
+fallback_execution_profile_ids: [codex-repo, claude-second-account-repo]
+type: one_off
+```
+
+Create this with `redline task add --file task.yaml`, or use `--fallback-profiles codex-repo,claude-second-account-repo` with `task add`/`later`. Set the same fields through the tasks
+HTTP API or MCP. These profiles are eligible **from the first attempt**, not just after a failure.
+Each account's scheduler can claim the task when its own capacity is eligible; the transaction
+allows only one attempt at a time. Manual Run now tries the approved accounts in list order.
+
+Profiles must share repository, base branch, workspace configuration, cleanup policy, prepare
+and finalize commands, and automatic-retry setting. Their harness, model, and harness arguments
+may differ because selecting them explicitly authorizes those execution choices. Remote contexts
+and usage-limit hooks cannot be mixed into automatic routing. Removing a referenced profile or
+editing it into an incompatible configuration is refused. To enable automatic quota handoff,
+enable retry on every selected profile. With retry disabled, multi-account routing chooses the
+first attempt's account but does not automatically continue a quota-limited run.
+
+Run records expose the actual `execution_profile_id` and `resumed_from_run_id`; the task retains
+its preferred profile and its explicit fallback list. A task waiting to continue exposes
+`continuation_run_id`. The original prompt is retained across attempts; changing its scope
+requires a new task rather than silently changing partially completed work.
+
 ## Minimal profiles
 
 For small, self-contained tasks, the minimal example profiles suppress personal hooks, plugin

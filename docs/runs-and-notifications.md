@@ -13,6 +13,48 @@ redline run logs <run-id> --stream stderr --tail-bytes 8192
 redline run logs <run-id> --json
 ```
 
+A run can also propose follow-up jobs by writing JSON to `REDLINE_FOLLOWUPS_FILE`. They wait in your
+inbox until you queue them; see [Follow-ups](followups.md).
+
+## Since your last visit
+
+The web dashboard and mobile web **Runs** tab lead with an outcome briefing, rather than a list of
+attempts to mark read. Related attempts are grouped by job. Up to three short, attributed result
+summaries give the overview; expandable evidence links to the recorded runs and artifacts. These
+are summaries of recorded agent reports, not an independent verification of their claims.
+
+**Needs you** shows jobs that currently need failure recovery. An earlier failed attempt is not an
+outstanding problem when the job has since succeeded, is running again, or is queued to continue.
+Quota waits stay in the background. Optional follow-up proposals remain separate from required
+intervention; seeing the briefing never queues, dismisses or marks those proposals read.
+
+The briefing covers all completions in its snapshot and bounds its detailed representatives to
+100 jobs, prioritizing attention items. It shows counts and statuses for omitted job details;
+the underlying run records remain unchanged.
+Current unresolved failures remain visible even after you have seen an earlier briefing; visiting
+does not resolve them. In-progress runs are never acknowledged as completed work.
+
+The client records your visit after at least half the overview has been visible for one second
+in the foreground, without an obscuring dialog. It keeps that snapshot stable
+while you read, including a short reload within the same visit. **Refresh briefing** explicitly
+checks for newer results. The service checkpoint is shared across devices and advances only through
+the displayed snapshot: work completed while you read remains for the next briefing. Run read badges
+and inbox decisions are independent. Older output remains in Activity.
+
+- `GET /v1/digest` leaves the visit checkpoint unchanged and returns whole-period attempt counts and a
+  `briefing` containing job-level outcomes and current attention items. `runs` contains bounded
+  representative evidence for drill-down, rather than an oldest-first page to clear.
+- `POST /v1/digest/check` with `{"through_sequence": <value from the displayed briefing>}` advances
+  the checkpoint monotonically. Future and negative sequences are rejected; an older tab cannot
+  move it backwards. Both endpoints require normal API authentication.
+
+Briefing caches are scoped to the service instance and restored only after an authenticated fetch.
+The client includes that scope when acknowledging a snapshot; a different paired service cannot
+accept its checkpoint. A service restart invalidates the short-lived client cache.
+
+This is an on-demand briefing, with no scheduled notification, message delivery or additional model
+call. The existing upgrade checkpoint continues to separate new results from historical Activity.
+
 ## Lifecycle events
 
 The lifecycle timeline records workspace preparation, harness execution, finalization, cleanup,

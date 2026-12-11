@@ -1052,3 +1052,132 @@ test.describe('Cursor usage card in another timezone', () => {
     await expect(page.getByTestId('cursor-meter-grokBot').locator('.m-reset')).toContainText('Thu 23 Jul, 05:22 BST');
   });
 });
+
+function mobileBriefingFixture(overrides = {}) {
+  const run = {...dashboardFixture().runs[0], state:'completed', task_name:'Improve the quickstart', summary:'Verified all installation steps.'};
+  return {cache_scope:'paired-host-a', checked_through:0, through_sequence:7, total:1, completed:1, failed:0, in_progress:0, more:false, runs:[run],
+    briefing:{headline:'One job completed', summary:['Improve the quickstart: Verified all installation steps.'], total_jobs:1,
+      counts:{completed:1,needs_you:0,running:0,waiting:0,stopped:0}, needs_you:[],
+      outcomes:[{task_id:run.task_id,task_name:run.task_name,run_id:run.id,status:'completed',attempts:1,summary:run.summary}],
+      background:{in_progress:0,open_followups:0},omitted_jobs:0}, ...overrides};
+}
+
+async function showMobileBriefing(page) {
+  await page.getByRole('tab',{name:/Runs/}).click();
+  await expect(page.locator('#m-digest-results')).toContainText('Improve the quickstart');
+}
+
+test('mobile briefing acknowledges only after Runs is visible and preserves its summary', async ({ page }) => {
+  const state=await loadMobileDashboard(page,{digest:mobileBriefingFixture()});
+  await page.clock.runFor(1500);
+  expect(state.checkedDigestSequences || []).toEqual([]);
+  await showMobileBriefing(page);
+  await page.clock.runFor(1100);
+  await expect.poll(() => state.checkedDigestSequences).toEqual([7]);
+  await expect(page.locator('#m-digest-results')).toContainText('Verified all installation steps.');
+  await expect(page.getByRole('button',{name:/mark.*checked/i})).toHaveCount(0);
+  await page.reload();
+  await showMobileBriefing(page);
+  await page.clock.runFor(1100);
+  expect(state.checkedDigestSequences).toEqual([7]);
+});
+
+test('mobile briefing cancels acknowledgement when Runs is hidden or outside the viewport', async ({ page }) => {
+  const state=await loadMobileDashboard(page,{digest:mobileBriefingFixture()});
+  await showMobileBriefing(page);
+  await page.getByRole('tab',{name:'Usage',exact:true}).click();
+  await page.clock.runFor(1500);
+  expect(state.checkedDigestSequences || []).toEqual([]);
+  await page.locator('#m-digest').evaluate(el => {el.style.marginTop='2000px';});
+  await page.getByRole('tab',{name:/Runs/}).click();
+  await page.clock.runFor(1500);
+  expect(state.checkedDigestSequences || []).toEqual([]);
+});
+
+test('mobile briefing does not persist an unsuccessful acknowledgement', async ({ page }) => {
+  const state=await loadMobileDashboard(page,{digest:mobileBriefingFixture(),digestCheckError:true});
+  await showMobileBriefing(page);
+  await page.clock.runFor(1100);
+  await expect(page.locator('#m-digest-error')).toBeVisible();
+  await expect(page.locator('#m-digest-results')).toContainText('Verified all installation steps.');
+  state.digestCheckError=false;
+  await page.locator('#m-digest-refresh').click();
+  await page.clock.runFor(1100);
+  await expect.poll(() => state.checkedDigestSequences?.length).toBe(2);
+  await expect(page.locator('#m-digest-error')).toBeHidden();
+});
+
+test('mobile briefing clears private cached content after expired authentication', async ({ page }) => {
+  const state=await loadMobileDashboard(page,{digest:mobileBriefingFixture()});
+  await showMobileBriefing(page);await page.clock.runFor(1100);
+  await expect.poll(() => state.checkedDigestSequences).toEqual([7]);
+  state.sessionExpired=true;
+  await page.evaluate(() => window.__redlineEventSources[0].fail());
+  await expect(page.locator('#m-error-banner')).toContainText('Session expired');
+  await expect(page.locator('#m-digest-results')).not.toContainText('Improve the quickstart');
+  await page.reload();
+  await expect(page.locator('#m-error-banner')).toContainText('Session expired');
+  await expect(page.locator('#m-digest-results')).not.toContainText('Improve the quickstart');
+});
+
+test('mobile briefing cache never crosses a newly paired host at the same origin', async ({ page }) => {
+  const state=await loadMobileDashboard(page,{digest:mobileBriefingFixture()});
+  await showMobileBriefing(page);await page.clock.runFor(1100);
+  await expect.poll(() => state.checkedDigestSequences).toEqual([7]);
+  state.digest=mobileBriefingFixture({cache_scope:'paired-host-b',checked_through:7,total:0,runs:[],briefing:{headline:'No new results',summary:[],needs_you:[],outcomes:[],counts:{completed:0,needs_you:0},background:{in_progress:0,open_followups:0}}});
+  await page.reload();
+  await page.getByRole('tab',{name:/Runs/}).click();
+  await expect(page.locator('#m-digest-results')).toContainText('No new results');
+  await expect(page.locator('#m-digest-results')).not.toContainText('Improve the quickstart');
+});
+
+test('mobile briefing refresh updates Needs you without new results and escapes source text', async ({ page }) => {
+  const state=await loadMobileDashboard(page,{digest:mobileBriefingFixture()});
+  await showMobileBriefing(page);await page.clock.runFor(1100);
+  await expect.poll(() => state.checkedDigestSequences).toEqual([7]);
+  state.digest=mobileBriefingFixture({total:0,runs:[],briefing:{headline:'A job needs you',summary:[],needs_you:[{task_id:'failed',task_name:'<img src=x onerror=alert(1)>',run_id:'failed-run',status:'needs_you',reason:'Review this failure',summary:'<script>alert(1)</script>'}],outcomes:[],counts:{completed:0,needs_you:1},background:{in_progress:0,open_followups:0}}});
+  await page.locator('#m-digest-refresh').click();
+  await expect(page.locator('#m-digest-results')).toContainText('Review this failure');
+  await expect(page.locator('#m-digest-results')).toContainText('<img src=x onerror=alert(1)>');
+  await expect(page.locator('#m-digest-results img, #m-digest-results script')).toHaveCount(0);
+});
+
+test('mobile briefing cancels acknowledgement while the browser is backgrounded', async ({ page }) => {
+  const state=await loadMobileDashboard(page,{digest:mobileBriefingFixture()});
+  await showMobileBriefing(page);
+  await page.evaluate(() => {
+    Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});
+    Object.defineProperty(document,'hidden',{configurable:true,value:true});
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.clock.runFor(1500);
+  expect(state.checkedDigestSequences || []).toEqual([]);
+});
+
+test('mobile briefing opens older run evidence absent from the recent runs list', async ({ page }) => {
+  const run={...dashboardFixture().runs[0],id:'older-run',task_name:'Older failure',summary:'The targeted verification failed.'};
+  const digest=mobileBriefingFixture();
+  digest.briefing.needs_you=[{task_id:run.task_id,task_name:run.task_name,run_id:run.id,status:'needs_you',reason:'Inspect the failed check'}];
+  digest.briefing.counts.needs_you=1;
+  await loadMobileDashboard(page,{digest});
+  await page.route('http://redline.test/v1/runs/older-run',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(run)}));
+  await showMobileBriefing(page);
+  await page.locator('.briefing-attention .briefing-job > summary').click();
+  await page.locator('.briefing-attention [data-briefing-run]').click();
+  await expect(page.locator('#m-run-detail-title')).toContainText('Older failure');
+  await expect(page.locator('#m-run-detail-body')).not.toContainText('Run not found');
+  await expect(page.locator('#m-run-detail-body')).toContainText('The targeted verification failed.');
+});
+
+test('mobile quota-paused attempts stay neutral in activity and details', async ({ page }) => {
+  const dashboard=dashboardFixture();
+  const run=dashboard.runs[0];
+  Object.assign(run,{state:'failed',outcome:'waiting_for_capacity',summary:'Progress saved; waiting for spare quota.'});
+  dashboard.runs=[run];
+  await loadMobileDashboard(page,{dashboard});
+  await page.getByRole('tab',{name:/Runs/}).click();
+  await expect(page.locator('#m-runs-list .m-run-dot')).toHaveClass(/wait/);
+  await expect(page.locator('#m-runs-list')).toContainText('Paused for quota');
+  await page.locator('#m-runs-list [data-run]').click();
+  await expect(page.locator('#m-run-detail-body')).toContainText('Paused for quota');
+});

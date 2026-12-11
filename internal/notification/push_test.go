@@ -108,3 +108,48 @@ func TestRecordedDeliveryWakesRegisteredDevicesWithoutContent(t *testing.T) {
 		}
 	}
 }
+
+func TestQuietFollowupProposalsDoNotWakeDevices(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	at := time.Now().UTC()
+	if err := db.CreateDeviceSession(t.Context(), store.DeviceSession{ID: "phone", Name: "phone", Kind: "mobile", CreatedAt: at, LastUsedAt: at}, "phone", "current"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpsertPushRegistration(t.Context(), store.PushRegistration{DeviceSessionID: "phone", Platform: "android", Provider: "example", Token: "phone"}, at); err != nil {
+		t.Fatal(err)
+	}
+	received := make(chan push.Wake, 4)
+	relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var wake push.Wake
+		body, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(body, &wake)
+		received <- wake
+	}))
+	defer relay.Close()
+	dispatcher := push.NewDispatcher(db, "current", &push.RelayTransport{BaseURL: relay.URL, AuthToken: "test-secret"}, nil)
+	defer dispatcher.Close()
+	service := notification.Service{Enabled: true, Events: map[string]bool{}, Store: db, Sink: notification.CommandSink{}, Push: dispatcher}
+	if err := service.Notify(t.Context(), domain.NotificationEvent{Type: domain.EventFollowupProposed, Data: map[string]string{"push": "false"}}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-received:
+		t.Fatal("a quiet follow-up proposal woke the phone")
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := service.Notify(t.Context(), domain.NotificationEvent{Type: domain.EventFollowupProposed, Data: map[string]string{"push": "true"}}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case wake := <-received:
+		if wake.Hint.Kind != "followup" {
+			t.Fatalf("hint kind = %q", wake.Hint.Kind)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("an important follow-up proposal did not wake the phone")
+	}
+}

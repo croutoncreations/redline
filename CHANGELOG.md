@@ -13,6 +13,50 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- The dashboard and mobile web digest now lead with an outcome briefing and a separate **Needs you**
+  section. Related attempts are grouped by job, routine quota waits stay in the background, and
+  recorded evidence is available on expansion. Visible briefings advance the shared visit checkpoint
+  without a mark-read chore; unresolved failures and inbox decisions remain actionable.
+
+- Suggested-job discovery can target a configured repository and run once, at a regular minimum
+  interval, or after its earlier suggestions are handled. Choose whether queueing is enough or
+  queued jobs must succeed before discovery resumes; all runs still require eligible capacity.
+
+- The job editor's additional-account checklist now has **Select all compatible** and **Clear all**
+  controls. Clear all also removes unavailable saved routes without changing the primary profile.
+
+- Follow-ups queued with **Any account with surplus** remain eligible across compatible subscription
+  profiles, including other providers with matching workspace and lifecycle settings. Queue now
+  checks those routes without bypassing admission; explicit account choices remain pinned. Proposals
+  from interrupted attempts remain in the inbox, attributed to the account and profile that ran them.
+
+- **Suggest worthwhile jobs** is an opt-in starter template that turns repository backlog evidence
+  into up to three editable inbox proposals. It discovers work without implementing or queueing it.
+
+- **Follow-ups.** Audit and walkthrough jobs can propose follow-up jobs by writing them to
+  `REDLINE_FOLLOWUPS_FILE`, one per finding. Each pairs a finding for you with an agent prompt
+  you can edit. They wait in an inbox with an unread badge on the dashboard, the mobile web app,
+  the Android app and the Mac menu bar, until you queue them with one tap (on your default account
+  or one you pick), snooze, dismiss or let them expire. Also in the CLI (`redline followups`), the
+  MCP server and the API. See [Follow-ups](docs/followups.md).
+- Jobs can list explicitly approved fallback execution profiles and start on whichever account
+  has eligible spare capacity. Quota-limited jobs with automatic retry enabled continue in the
+  same verified Git worktree or local DevX workspace, with progress notes and attempt lineage.
+  Exhausted accounts wait for reset and fresh telemetry; continuation never bypasses admission
+  policy or runs two attempts of a job concurrently. See `docs/profiles-and-tasks.md`.
+
+- Redline now recognizes a run that stopped because the account hit its usage limit, for
+  Claude Code, Codex CLI, and pi. This includes Claude runs that exit 0 at the limit. Such a
+  run is recorded as `usage_limited`, with the harness session ID and reset time, and its
+  workspace is kept for a resume whatever the cleanup policy. A new profile setting,
+  `on_usage_limit_command`, can pick the job up from there, for example in another harness
+  or on an OpenAI-compatible endpoint. If it exits 0, the run completes as `handed_off`.
+  The other new setting, `retry_after_usage_limit`, puts a usage-limited job back in the queue,
+  while the exhausted account is held until its limit resets and fresh capacity is observed.
+  Another explicitly approved account can continue earlier. At most three automatic continuation
+  attempts are scheduled; a fourth quota stop leaves the job failed for inspection.
+  See "When a job hits the usage limit" in `docs/profiles-and-tasks.md`.
+
 - An **Efficiency** page on the web dashboard and an **Efficiency** tab in the Android app show how
   much of each account's allowance was used, how much expired unused at reset, and how much Redline
   jobs put to work, for the last window, the last 4 or 12 weeks (months for monthly quotas), or all time. Accounts are ranked from most
@@ -81,6 +125,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   run low), matching the phone.
 
 ### Fixed
+
+- Briefing acknowledgements recheck current visibility so delayed browser observers cannot mark
+  an off-screen summary as viewed. Android review refuses empty prompts and describes flexible
+  account routing without implying the job is pinned to one account.
+
+- API-credit rate limits no longer trigger subscription cooldowns or automatic quota continuations.
+  Follow-up prompt edits and queueing commit together, and manual multi-account dispatch preserves
+  the first valid waiting explanation when later accounts are unavailable.
+
+- Inbox bulk actions affect only the visible selected proposals, preserve snoozed suggestions,
+  and report the actual changed items for Undo. Android follow-up badge updates preserve
+  enabled low- and medium-priority delivery notifications.
+- Mobile web review keeps prompt edits and notes when queueing fails, and queues the exact
+  displayed prompt after pending draft saves finish. Additional-profile choices flag incompatible
+  settings before save; queued follow-up labels no longer imply a fixed account for routed jobs.
+
+- An unavailable continuation now leaves the job failed with a clear recovery explanation;
+  explicit Retry starts fresh while retaining old workspace files and run history. Continuations
+  retain the prompt loaded before execution, even if the agent changes its prompt file, and
+  managed workspace progress notes are ignored by Git before the agent starts.
+
+- Mobile inbox undo messages expire after a touch ends instead of remaining stuck on touch-only
+  screens. Holding a touch, hovering with a mouse, or focusing Undo still keeps the action available.
 
 - The web dashboard shows a recurring job interval that is not a whole number of hours in minutes
   (for example "90m") instead of rounding it to "2h". Intervals are shown rounded to the nearest

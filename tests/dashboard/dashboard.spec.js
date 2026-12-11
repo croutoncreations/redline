@@ -1,8 +1,150 @@
 const { test, expect } = require('@playwright/test');
 const fs = require('node:fs');
 const path = require('node:path');
-const { loadDashboard, dashboardFixture, profileFixture, profileOptionsFixture } = require('./harness');
+const { loadDashboard, dashboardFixture, profileFixture, profileOptionsFixture, taskTemplatesFixture } = require('./harness');
 
+test('job account choices survive edits and can be explicitly cleared', async ({ page }) => {
+  const state = await loadDashboard(page);
+  await page.getByRole('button', { name: '+ New job' }).click();
+  await page.locator('#task-name').fill('Work whenever quota is available');
+  await page.locator('#task-fallback-profiles input[value="pi-custom"]').check();
+  await page.getByRole('button', { name: 'Create enabled job' }).click();
+  await expect(page.locator('#task-dialog')).not.toBeVisible();
+  const created = state.requests.find(item => item.method === 'POST' && item.path === '/v1/tasks');
+  expect(created.body.fallback_execution_profile_ids).toEqual(['pi-custom']);
+
+  state.tasks['audit-auth'].fallback_execution_profile_ids = ['pi-custom'];
+  await page.locator('[data-task-row="audit-auth"]').click();
+  // The closed create dialog still has its checked input while openTask loads.
+  // Wait for the edit form to finish rendering before reading or clearing it.
+  await expect(page.getByRole('dialog', { name: 'Manage scheduled job', exact: true })).toBeVisible();
+  await expect(page.locator('#task-fallback-profiles input[value="pi-custom"]')).toBeChecked();
+  await page.locator('#task-fallback-profiles input[value="pi-custom"]').uncheck();
+  await expect(page.locator('#task-fallback-profiles input[value="pi-custom"]')).not.toBeChecked();
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(page.locator('#task-dialog')).not.toBeVisible();
+  expect(state.requests.find(item => item.method === 'PATCH' && item.path === '/v1/tasks/audit-auth').body.fallback_execution_profile_ids).toEqual([]);
+});
+
+test('bulk profile selection adds only compatible alternatives and preserves the primary', async ({ page }) => {
+  const profiles = profileFixture();
+  profiles.push({ ...profiles[1], id: 'claude-second' });
+  profiles.push({ ...profiles[1], id: 'different-repo', repository: '/repo/another-project' });
+  profiles.push({ ...profiles[1], id: 'remote', agent_context_id: 'remote-context' });
+  const state = await loadDashboard(page, { profiles });
+  await page.getByRole('button', { name: '+ New job' }).click();
+  await page.locator('#task-name').fill('Use any compatible account');
+  const routing = page.locator('#task-fallback-field');
+  const selectAll = routing.getByRole('button', { name: 'Select all compatible', exact: true });
+  const clearAll = routing.getByRole('button', { name: 'Clear all', exact: true });
+  await expect(clearAll).toBeDisabled();
+  await selectAll.click();
+  await expect(page.locator('#task-profile')).toHaveValue('codex-devx');
+  await expect(routing.locator('input:checked')).toHaveCount(2);
+  await expect(routing.locator('input[value="pi-custom"]')).toBeChecked();
+  await expect(routing.locator('input[value="claude-second"]')).toBeChecked();
+  await expect(routing.locator('input[value="different-repo"]')).not.toBeChecked();
+  await expect(routing.locator('input[value="different-repo"]')).toBeDisabled();
+  await expect(routing.locator('input[value="remote"]')).not.toBeChecked();
+  await expect(selectAll).toBeDisabled();
+  await expect(page.locator('#task-dialog')).toBeVisible();
+  expect(state.requests.some(item => item.method === 'POST' && item.path === '/v1/tasks')).toBe(false);
+  if (process.env.REDLINE_PROOF_DIR) {
+    fs.mkdirSync(process.env.REDLINE_PROOF_DIR, { recursive: true });
+    await page.locator('#task-dialog').screenshot({ path: path.join(process.env.REDLINE_PROOF_DIR, 'compatible-profiles-selected.png') });
+  }
+  await clearAll.click();
+  await expect(routing.locator('input:checked')).toHaveCount(0);
+  await expect(clearAll).toBeDisabled();
+  await expect(selectAll).toBeEnabled();
+  await expect(page.locator('#task-profile')).toHaveValue('codex-devx');
+  await selectAll.click();
+  await page.getByRole('button', { name: 'Create enabled job' }).click();
+  await expect(page.locator('#task-dialog')).not.toBeVisible();
+  const created = state.requests.find(item => item.method === 'POST' && item.path === '/v1/tasks');
+  expect(created.body.execution_profile_id).toBe('codex-devx');
+  expect(created.body.fallback_execution_profile_ids).toEqual(['pi-custom', 'claude-second']);
+});
+
+test('clear all removes stale selected routes without allowing bulk re-selection', async ({ page }) => {
+  const profiles = profileFixture();
+  profiles[1].repository = '/repo/another-project';
+  profiles.push({ ...profiles[0], id: 'compatible-alternative' });
+  const state = await loadDashboard(page, { profiles });
+  state.tasks['audit-auth'].fallback_execution_profile_ids = ['pi-custom', 'missing-profile'];
+  await page.locator('[data-task-row="audit-auth"]').click();
+  const routing = page.locator('#task-fallback-field');
+  await expect(routing.locator('input[value="pi-custom"]')).toBeChecked();
+  await expect(routing.locator('input[value="missing-profile"]')).toBeChecked();
+  // Existing incompatible selections remain enabled so the owner can remove them.
+  await routing.locator('input[value="pi-custom"]').uncheck();
+  await routing.getByRole('button', { name: 'Select all compatible', exact: true }).click();
+  await expect(routing.locator('input[value="pi-custom"]')).not.toBeChecked();
+  await expect(routing.locator('input[value="compatible-alternative"]')).toBeChecked();
+  await routing.getByRole('button', { name: 'Clear all', exact: true }).click();
+  await expect(routing.locator('input:checked')).toHaveCount(0);
+  await expect(routing.locator('input[value="pi-custom"]')).toBeDisabled();
+  await expect(routing.locator('input[value="missing-profile"]')).toHaveCount(0);
+  await expect(page.locator('#task-profile')).toHaveValue('codex-devx');
+  if (process.env.REDLINE_PROOF_DIR) {
+    fs.mkdirSync(process.env.REDLINE_PROOF_DIR, { recursive: true });
+    await page.locator('#task-dialog').screenshot({ path: path.join(process.env.REDLINE_PROOF_DIR, 'compatible-profiles-cleared.png') });
+  }
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(page.locator('#task-dialog')).not.toBeVisible();
+  const saved = state.requests.find(item => item.method === 'PATCH' && item.path === '/v1/tasks/audit-auth');
+  expect(saved.body.execution_profile_id).toBe('codex-devx');
+  expect(saved.body.fallback_execution_profile_ids).toEqual([]);
+});
+
+test('changing the primary account removes it from the additional choices', async ({ page }) => {
+  await loadDashboard(page);
+  await page.getByRole('button', { name: '+ New job' }).click();
+  await page.locator('#task-fallback-profiles input[value="pi-custom"]').check();
+  await page.locator('#task-profile').selectOption('pi-custom');
+  await expect(page.locator('#task-fallback-profiles input[value="pi-custom"]')).toHaveCount(0);
+  await expect(page.locator('#task-fallback-profiles input[value="codex-devx"]')).not.toBeChecked();
+});
+
+test('unrelated workspaces cannot be added and existing invalid selections remain removable', async ({ page }) => {
+  const profiles = profileFixture();
+  profiles[1].repository = '/repo/another-project';
+  const state = await loadDashboard(page, { profiles });
+  await page.getByRole('button', { name: '+ New job' }).click();
+  await expect(page.locator('#task-fallback-profiles input[value="pi-custom"]')).toBeDisabled();
+  await expect(page.locator('#task-fallback-profiles')).toContainText('Different repository or workspace settings');
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  state.tasks['audit-auth'].fallback_execution_profile_ids = ['pi-custom'];
+  await page.locator('[data-task-row="audit-auth"]').click();
+  const selected = page.locator('#task-fallback-profiles input[value="pi-custom"]');
+  await expect(selected).toBeChecked();
+  await expect(selected).toBeEnabled();
+  await selected.uncheck();
+});
+
+test('queue explains that a preserved job can resume on any selected profile', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  dashboard.scheduler.enabled = true;
+  dashboard.tasks[0].fallback_execution_profile_ids = ['pi-custom'];
+  dashboard.tasks[0].continuation_run_id = 'run-first-attempt';
+  await loadDashboard(page, { dashboard });
+  const row = page.locator('[data-task-row="audit-auth"]');
+  await expect(row).toContainText('Any of 2 profiles');
+  await expect(row).toContainText('Waiting to resume');
+  await expect(row).not.toContainText('failed');
+});
+
+test('equivalent repository paths allow routing but remote profiles do not offer it', async ({ page }) => {
+  const profiles = profileFixture();
+  profiles[1].repository = '/repo/./redline/';
+  profiles.push({ ...profiles[0], id: 'remote', harness_type: 'hermes', agent_context_id: 'remote-context' });
+  await loadDashboard(page, { profiles });
+  await page.getByRole('button', { name: '+ New job' }).click();
+  await expect(page.locator('#task-fallback-profiles input[value="pi-custom"]')).toBeEnabled();
+  await expect(page.locator('#task-fallback-profiles input[value="remote"]')).toBeDisabled();
+  await page.locator('#task-profile').selectOption('remote');
+  await expect(page.locator('#task-fallback-field')).not.toBeVisible();
+});
 
 test('renders operational state and applies live dashboard events', async ({ page }) => {
   const state = await loadDashboard(page);
@@ -727,6 +869,14 @@ test('describes enabled jobs as waiting when the global scheduler is off', async
   await expect(page.locator('#tasks-body')).not.toContainText('Always eligible');
 });
 
+test('shows a usage-limited job waiting for its reset', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  dashboard.tasks[0] = { ...dashboard.tasks[0], state: 'queued', retry_not_before: new Date(Date.now() + 3 * 3600 * 1000).toISOString() };
+  await loadDashboard(page, { dashboard });
+
+  await expect(page.getByTestId('usage-limit-hold')).toContainText('Retry after');
+});
+
 test('gives actionable install and sign-in guidance when account readiness is missing', async ({ page }) => {
   const dashboard = dashboardFixture();
   dashboard.tasks = [];
@@ -1008,7 +1158,7 @@ test('preserves advanced fields when revisiting a resumed profile', async ({ pag
     harness_type: 'command', model: 'private-model', budget_model_group: 'premium',
     workspace_provider: 'command', repository: '/repo/advanced', base_branch: 'develop',
     harness_command: 'agent-run', harness_args: ['--json'], workspace_args: ['--isolated'],
-    prepare_command: './prepare.sh', finalize_command: './finalize.sh', require_clean: true, cleanup_policy: 'always',
+    prepare_command: './prepare.sh', finalize_command: './finalize.sh', on_usage_limit_command: './overflow.sh', require_clean: true, cleanup_policy: 'always',
   };
   const state = await loadDashboard(page, { dashboard, profiles: [advancedProfile], waitForReady: false });
   await page.getByRole('region', { name: 'Getting started' }).getByRole('button', { name: 'Resume setup' }).click();
@@ -1019,7 +1169,7 @@ test('preserves advanced fields when revisiting a resumed profile', async ({ pag
   expect(state.requests.find(item => item.path === '/v1/profiles/advanced-command').body).toMatchObject({
     agent_context_id: 'context-1', harness_type: 'command', model: 'private-model', budget_model_group: 'premium',
     workspace_provider: 'command', harness_command: 'agent-run', harness_args: ['--json'], workspace_args: ['--isolated'],
-    prepare_command: './prepare.sh', finalize_command: './finalize.sh', require_clean: true, cleanup_policy: 'always',
+    prepare_command: './prepare.sh', finalize_command: './finalize.sh', on_usage_limit_command: './overflow.sh', require_clean: true, cleanup_policy: 'always',
   });
 });
 
@@ -1166,6 +1316,120 @@ test('validates job priority in-product before saving', async ({ page }) => {
   expect(state.requests.some(item => item.method === 'POST' && item.path === '/v1/tasks')).toBe(false);
 });
 
+test('suggestion discovery scopes profiles to a repository and saves each schedule', async ({ page }) => {
+  const profiles = [...profileFixture(), {...profileFixture()[0], id:'other-repo', repository:'/repo/other'}, {...profileFixture()[0], id:'remote', repository:'/repo/remote', harness_type:'hermes'}];
+  const state = await loadDashboard(page, {profiles});
+  await page.getByRole('button', {name:'+ New job'}).click();
+  await page.locator('#task-fallback-select-all').click();
+  await page.locator('#task-template').selectOption('suggest-jobs');
+  await expect(page.locator('#task-repository')).toHaveValue('/repo/redline');
+  await expect(page.locator('#task-repository option')).toHaveCount(2);
+  await expect(page.locator('#task-profile option')).toHaveCount(2);
+  await expect(page.locator('#task-type-field')).toBeHidden();
+  await page.locator('#task-fallback-select-all').click();
+  await page.locator('#task-repository').selectOption('/repo/other');
+  await expect(page.locator('#task-profile')).toHaveValue('other-repo');
+  await expect(page.locator('#task-profile option')).toHaveCount(1);
+  await expect(page.locator('#task-fallback-profiles input:checked')).toHaveCount(0);
+  await page.locator('#task-suggestion-schedule').selectOption('after_resolved');
+  await expect(page.locator('#task-interval')).toHaveValue('24h');
+  await expect(page.locator('#task-interval-label')).toHaveText('Check again no sooner than');
+  await expect(page.locator('#task-suggestion-resolution')).toHaveValue('completed');
+  await expect(page.locator('#task-firesale-interval-field')).toBeHidden();
+  if (process.env.REDLINE_PROOF_DIR) {
+    fs.mkdirSync(process.env.REDLINE_PROOF_DIR, {recursive:true});
+    await page.locator('#task-dialog').screenshot({path:path.join(process.env.REDLINE_PROOF_DIR, 'suggestion-discovery-schedule.png')});
+  }
+  await page.locator('#task-interval').fill('');
+  await page.getByRole('button', {name:'Create enabled job'}).click();
+  await expect(page.locator('#task-form-error')).toContainText('positive minimum interval');
+  await page.locator('#task-interval').fill('12h');
+  await page.locator('#task-suggestion-resolution').selectOption('queued');
+  await page.getByRole('button', {name:'Create enabled job'}).click();
+  await expect(page.locator('#task-dialog')).toBeHidden();
+  const created = state.requests.find(request => request.method === 'POST' && request.path === '/v1/tasks').body;
+  expect(created).toMatchObject({execution_profile_id:'other-repo', suggestion_schedule:'after_resolved', suggestion_resolution:'queued', type:'recurring', min_interval:'12h', fallback_execution_profile_ids:[]});
+
+  Object.assign(state.tasks['audit-auth'], created, {min_interval:43200000000000});
+  Object.assign(state.dashboard.tasks[0], {suggestion_schedule:'after_resolved', repository:'/repo/other'});
+  await page.locator('[data-task-row="audit-auth"]').click();
+  await expect(page.locator('#task-repository')).toHaveValue('/repo/other');
+  await expect(page.locator('#task-suggestion-schedule')).toHaveValue('after_resolved');
+  await expect(page.locator('#task-suggestion-resolution')).toHaveValue('queued');
+  await page.locator('#task-suggestion-schedule').selectOption('interval');
+  await expect(page.locator('#task-suggestion-resolution-field')).toBeHidden();
+  await page.getByRole('button', {name:'Save changes', exact:true}).click();
+  await expect(page.locator('#task-dialog')).toBeHidden();
+  expect(state.requests.filter(request => request.method === 'PATCH' && request.path === '/v1/tasks/audit-auth').at(-1).body).toMatchObject({suggestion_schedule:'interval', suggestion_resolution:'', type:'recurring', min_interval:'12h'});
+  await expect(page.locator('[data-task-row="audit-auth"]')).toContainText('Suggestions · after previous suggestions resolved · /repo/other');
+  await page.locator('[data-task-row="audit-auth"]').click();
+  await page.locator('#task-suggestion-schedule').selectOption('once');
+  await expect(page.locator('#task-interval-field')).toBeHidden();
+  await page.getByRole('button', {name:'Save changes', exact:true}).click();
+  await expect(page.locator('#task-dialog')).toBeHidden();
+  expect(state.requests.filter(request => request.method === 'PATCH' && request.path === '/v1/tasks/audit-auth').at(-1).body).toMatchObject({suggestion_schedule:'once', suggestion_resolution:'', type:'one_off', min_interval:''});
+  await page.locator('[data-task-row="audit-auth"]').click();
+  await expect(page.locator('#task-repository')).toHaveValue('/repo/other');
+  await expect(page.locator('#task-suggestion-schedule')).toHaveValue('once');
+});
+
+test('suggestion discovery uses template metadata instead of its name', async ({ page }) => {
+  const marked = {...taskTemplatesFixture()[1], id:'weekly-research', name:'Find useful research', suggestion_schedule:'after_resolved', suggestion_resolution:'queued'};
+  const unmarked = {...taskTemplatesFixture()[1], suggestion_schedule:''};
+  await loadDashboard(page, {taskTemplates:[marked, unmarked]});
+  await page.getByRole('button', {name:'+ New job'}).click();
+  await page.locator('#task-template').selectOption('weekly-research');
+  await expect(page.locator('#task-repository-field')).toBeVisible();
+  await expect(page.locator('#task-suggestion-schedule')).toHaveValue('after_resolved');
+  await expect(page.locator('#task-suggestion-resolution')).toHaveValue('queued');
+  await expect(page.locator('#task-interval')).toHaveValue('24h');
+  await page.locator('#task-template').selectOption('suggest-jobs');
+  await expect(page.locator('#task-repository-field')).toBeHidden();
+  await expect(page.locator('#task-suggestion-schedule-field')).toBeHidden();
+});
+
+test('suggestion discovery shows its waiting reason as escaped visible text', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  const reason = 'Waiting for 2 suggestions; queued job <repair> failed. Retry it or count queued suggestions.';
+  Object.assign(dashboard.tasks[0], {suggestion_schedule:'after_resolved', suggestion_wait_reason:reason, repository:'/repo/redline'});
+  const state = await loadDashboard(page, {dashboard});
+  const row = page.locator('[data-task-row="audit-auth"]');
+  await expect(row.getByTestId('suggestion-wait-reason')).toBeVisible();
+  await expect(row.getByTestId('suggestion-wait-reason')).toHaveText(reason);
+  await expect(row.locator('repair')).toHaveCount(0);
+  state.dashboard.tasks[0].suggestion_wait_reason = '';
+  await page.getByRole('button', {name:'Refresh dashboard', exact:true}).click();
+  await expect(row.getByTestId('suggestion-wait-reason')).toHaveCount(0);
+});
+
+test('suggestion discovery does not silently replace a saved profile that gained lifecycle commands', async ({ page }) => {
+  const profiles = profileFixture();
+  profiles[0].prepare_command = './prepare.sh';
+  const state = await loadDashboard(page, {profiles});
+  state.tasks['audit-auth'].suggestion_schedule = 'interval';
+  await page.locator('[data-task-row="audit-auth"]').click();
+  await expect(page.locator('#task-profile')).toHaveValue('');
+  await expect(page.locator('#task-repository-note')).toContainText('saved profile is no longer suitable');
+  await expect(page.locator('#task-profile option[value="codex-devx"]')).toHaveCount(0);
+  await page.locator('#task-profile').selectOption('pi-custom');
+  await page.getByRole('button', {name:'Save changes', exact:true}).click();
+  await expect(page.locator('#task-dialog')).toBeHidden();
+  expect(state.requests.find(request => request.method === 'PATCH' && request.path === '/v1/tasks/audit-auth').body).toMatchObject({execution_profile_id:'pi-custom', suggestion_schedule:'interval'});
+});
+
+test('suggestion discovery explains missing local repositories and resets for ordinary templates', async ({ page }) => {
+  await loadDashboard(page, {profiles:[{...profileFixture()[0], repository:'', id:'no-repo'}]});
+  await page.getByRole('button', {name:'+ New job'}).click();
+  await page.locator('#task-template').selectOption('suggest-jobs');
+  await expect(page.locator('#task-repository-note')).toContainText('Add an execution profile with a repository in Profiles');
+  await expect(page.locator('#task-profile option')).toHaveCount(0);
+  await page.locator('#task-template').selectOption('bug-hunt');
+  await expect(page.locator('#task-repository-field')).toBeHidden();
+  await expect(page.locator('#task-suggestion-schedule-field')).toBeHidden();
+  await expect(page.locator('#task-type-field')).toBeVisible();
+  await expect(page.locator('#task-profile')).toHaveValue('no-repo');
+});
+
 test('starts a job from an editable prompt template', async ({ page }) => {
   const state = await loadDashboard(page);
   await page.getByRole('button', { name: '+ New job' }).click();
@@ -1192,9 +1456,12 @@ test('creates a Pi profile and surfaces blocked deletion errors', async ({ page 
   await page.locator('#profile-harness').selectOption('pi');
   await page.locator('#profile-model-choice').selectOption('openai-codex/gpt-5.6-sol');
   await page.locator('#profile-repository').fill('/repo/redline');
+  await page.locator('#profile-advanced-config summary, details:has(#profile-on-usage-limit) > summary').first().click();
+  await page.locator('#profile-on-usage-limit').fill('./overflow.sh');
+  await page.locator('#profile-retry-usage-limit').check();
   await page.getByRole('button', { name: 'Save profile' }).click();
   await expect.poll(() => state.requests.filter(item => item.path === '/v1/profiles').length).toBe(1);
-  expect(state.requests.find(item => item.path === '/v1/profiles').body).toMatchObject({ id: 'pi-codex', provider_account_id: 'codex-main', harness_type: 'pi', model: 'openai-codex/gpt-5.6-sol' });
+  expect(state.requests.find(item => item.path === '/v1/profiles').body).toMatchObject({ id: 'pi-codex', provider_account_id: 'codex-main', harness_type: 'pi', model: 'openai-codex/gpt-5.6-sol', on_usage_limit_command: './overflow.sh', retry_after_usage_limit: true });
 	await page.locator('#profile-base-branch').fill('main');
 	await page.getByRole('button', { name: 'Save profile' }).click();
 	await expect.poll(() => state.requests.some(item => item.method === 'PATCH' && item.path === '/v1/profiles/pi-codex')).toBe(true);
@@ -1229,6 +1496,9 @@ test('imports Hermes Desktop and creates a remote profile from discovered contex
   await page.locator('#profile-provider').selectOption('codex-main');
   await page.locator('#profile-harness').selectOption('hermes');
   await expect(page.locator('#profile-hermes-fields')).toBeVisible();
+  await expect(page.locator('#profile-on-usage-limit')).toBeDisabled();
+  await expect(page.locator('#profile-retry-usage-limit')).toBeDisabled();
+  await expect(page.locator('#profile-usage-limit-note')).toContainText('Hermes runs do not support');
   await page.getByRole('button', { name: 'Import Desktop' }).click();
   await expect(page.locator('#profile-hermes-status')).toContainText('1 profile discovered');
   await expect(page.locator('#profile-runtime-profile')).toHaveValue('default');
@@ -1523,4 +1793,228 @@ test('allowance bars are green when healthy, amber when low and red when nearly 
     expect(fill[`${bar}.warn::-webkit-progress-value`]).toBe('var(--amber)');
   }
   expect(fill['.meter-progress.danger::-webkit-progress-value']).toBe('rgb(255, 123, 114)');
+});
+
+function briefingFixture() {
+  const run = dashboardFixture().runs.find(run => run.state === 'completed');
+  const job = {task_id:run.task_id, task_name:'Document retry behavior', run_id:run.id, status:'completed', attempts:3, summary:'Verified retry examples.', artifacts:[{label:'Review PR',url:'https://example.com/pull/42'}, {label:'Unsafe',url:'javascript:alert(1)'}]};
+  return {cache_scope:'test-server', generated_at:'2026-07-20T19:00:00Z', checked_through:0, through_sequence:20, total:3, runs:[{...run,summary:job.summary}], briefing:{headline:'One job completed',summary:['Job reports: verified retry examples.'],summary_sources:[{run_id:run.id,task_id:run.task_id}],total_jobs:1,counts:{completed:1,needs_you:0,waiting:1},needs_you:[],outcomes:[job],background:{in_progress:2,open_followups:2},omitted_counts:{}}};
+}
+
+test('briefing groups job evidence and acknowledges only the visible snapshot', async ({ page }) => {
+  const state = await loadDashboard(page, {digest:briefingFixture()});
+  await page.locator('#digest-panel').scrollIntoViewIfNeeded();
+  await expect(page.locator('#digest-runs')).toContainText('One job completed');
+  await expect(page.locator('#digest-runs')).toContainText('Nothing needs your attention');
+  await expect(page.locator('.briefing-evidence')).not.toHaveAttribute('open', '');
+  await page.locator('.briefing-evidence > summary').click();
+  await page.locator('.briefing-job > summary').click();
+  await expect(page.getByRole('link', {name:'Review PR'})).toHaveAttribute('href','https://example.com/pull/42');
+  await expect(page.getByRole('link', {name:'Unsafe'})).toHaveCount(0);
+  await expect(page.locator('.briefing-job')).toContainText('3 attempts');
+  await expect(page.locator('.briefing-attention')).not.toContainText('capacity');
+  // The newer completion arrives before acknowledgement, but must not be swallowed.
+  state.digest = {...briefingFixture(), through_sequence:21, briefing:{...briefingFixture().briefing, headline:'A newer result'}};
+  state.onDigestCheck = () => {};
+  await page.evaluate(next => window.__redlineEventSources[0].emit('dashboard',next),state.dashboard);
+  await expect.poll(() => state.checkedDigestSequences).toEqual([20]);
+  expect(state.requests.find(r => r.path === '/v1/digest/check').body.cache_scope).toBe('test-server');
+  await expect(page.locator('#digest-runs')).toContainText('One job completed');
+  await page.locator('#digest-refresh').click();
+  await expect(page.locator('#digest-runs')).toContainText('A newer result');
+  await expect.poll(() => state.checkedDigestSequences).toEqual([20,21]);
+});
+
+test('briefing remains stable on reload and refresh with no newer results updates attention', async ({ page }) => {
+  const digest = briefingFixture();
+  digest.briefing.needs_you = [{task_id:'failed',task_name:'Fix this',run_id:'failed-run',status:'needs_you',attempts:0,reason:'Tests failed'}];
+  digest.briefing.counts.needs_you = 1;
+  digest.briefing.headline = '1 job result ready. 1 job needs your attention.';
+  const state = await loadDashboard(page, {digest});
+  await page.locator('#digest-panel').scrollIntoViewIfNeeded();
+  await expect.poll(() => state.checkedDigestSequences).toEqual([20]);
+  state.digest = {...briefingFixture(), checked_through:20, through_sequence:21, briefing:{...briefingFixture().briefing,headline:'Newer work'}};
+  await page.reload();
+  await expect(page.locator('#digest-runs')).toContainText('1 job result ready.');
+  await expect(page.locator('.briefing-overview h3')).not.toContainText('needs your attention');
+  await expect(page.locator('#digest-runs')).not.toContainText('Fix this');
+  await expect(page.locator('#digest-meta')).toContainText('New results available');
+  expect(state.checkedDigestSequences).toEqual([20]);
+  state.digest = {...state.digest,through_sequence:20,briefing:{...state.digest.briefing,total_jobs:0,headline:'No new outcomes',outcomes:[],summary:[],counts:{needs_you:0,waiting:0,running:0},background:{in_progress:0}}};
+  await page.locator('#digest-refresh').click();
+  await expect(page.locator('#digest-meta')).toContainText('No newer results');
+  await expect(page.locator('#digest-runs')).toContainText('1 job result ready.');
+  await expect(page.locator('#digest-runs')).toContainText('Job reports: verified retry examples.');
+  await expect(page.locator('.briefing-attention')).toContainText('Nothing needs your attention');
+  await expect(page.locator('.briefing-background')).not.toContainText('waiting for capacity');
+  await expect(page.locator('.briefing-background')).not.toContainText('in progress');
+});
+
+test('briefing saves only while visible and retries failed acknowledgements explicitly', async ({ page }) => {
+  await page.addInitScript(() => { window.briefingHidden=true; Object.defineProperty(document,'visibilityState',{get:() => window.briefingHidden ? 'hidden' : 'visible'}); });
+  const state = await loadDashboard(page,{digest:briefingFixture(),digestCheckError:true});
+  await page.locator('#digest-panel').scrollIntoViewIfNeeded();
+  await page.clock.runFor(1200);
+  expect(state.checkedDigestSequences).toBeUndefined();
+  await page.evaluate(() => { window.briefingHidden=false; document.dispatchEvent(new Event('visibilitychange')); });
+  await expect.poll(() => state.checkedDigestSequences).toEqual([20]);
+  await expect(page.locator('#digest-error')).toContainText('Refresh briefing to retry');
+  await page.clock.runFor(4000);
+  expect(state.checkedDigestSequences).toEqual([20]);
+  expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.startsWith('redline.briefing.')))).toEqual([]);
+  state.digestCheckError=false;
+  await page.locator('#digest-refresh').click();
+  await expect.poll(() => state.checkedDigestSequences).toEqual([20,20]);
+  await expect(page.locator('#digest-runs')).toContainText('One job completed');
+  state.digestError=true;
+  await page.locator('#digest-refresh').click();
+  await expect(page.locator('#digest-error')).toContainText('Try Refresh briefing');
+  state.digestError=false;
+  await page.locator('#digest-refresh').click();
+  await expect(page.locator('#digest-error')).toBeHidden();
+});
+
+test('briefing waits until an obscuring dialog closes before acknowledging', async ({ page }) => {
+  const state = await loadDashboard(page,{digest:briefingFixture()});
+  await page.locator('#digest-panel').scrollIntoViewIfNeeded();
+  await page.evaluate(() => document.querySelector('#logs-dialog').showModal());
+  await page.clock.runFor(1300);
+  expect(state.checkedDigestSequences).toBeUndefined();
+  await page.evaluate(() => document.querySelector('#logs-dialog').close());
+  await expect.poll(() => state.checkedDigestSequences).toEqual([20]);
+});
+
+test('briefing requires the overview to be visible and disables refresh during acknowledgement', async ({ page }) => {
+  // Keep the initial load from acknowledging before this test positions the panel.
+  await page.addInitScript(() => { window.briefingHidden=true; Object.defineProperty(document,'visibilityState',{get:() => window.briefingHidden ? 'hidden' : 'visible'}); });
+  let releaseAck, ackStarted = false;
+  const heldAck = new Promise(resolve => { releaseAck=resolve; });
+  const state = await loadDashboard(page,{digest:briefingFixture(),extraRoutes:[async ({url,method,json}) => {
+    if (url.pathname !== '/v1/digest/check' || method !== 'POST') return false;
+    ackStarted=true;
+    await heldAck;
+    await json(200,{checked:true});
+    return true;
+  }]});
+  await expect(page.locator('.briefing-overview')).toBeVisible();
+  await page.evaluate(() => {
+    const panel=document.querySelector('#digest-panel');
+    panel.style.marginTop='1200px';
+    const overview=panel.querySelector('.briefing-overview');
+    scrollTo(0, scrollY + overview.getBoundingClientRect().top - innerHeight + 3);
+    window.briefingHidden=false;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.clock.runFor(1500);
+  expect(ackStarted).toBe(false);
+  await page.locator('.briefing-overview').scrollIntoViewIfNeeded();
+  await expect.poll(() => ackStarted).toBe(true);
+  await expect(page.locator('#digest-refresh')).toBeDisabled();
+  releaseAck();
+  await expect(page.locator('#digest-refresh')).toBeEnabled();
+  await expect(page.locator('#digest-runs')).toContainText('One job completed');
+});
+
+test('briefing renders empty state and safely escapes attention and overflow', async ({ page }) => {
+  const digest = briefingFixture();
+  digest.briefing.needs_you = [{task_id:'bad',task_name:'<img src=x onerror=alert(1)>',run_id:'failed-run',status:'needs_you',attempts:0,reason:'<script>unsafe</script>',warnings:['<b>Warning</b>']}];
+  digest.briefing.counts.needs_you=2;
+  digest.briefing.omitted_counts={needs_you:1,completed:3};
+  const state = await loadDashboard(page,{digest});
+  await expect(page.locator('.briefing-attention')).toContainText('<script>unsafe</script>');
+  await expect(page.locator('.briefing-attention script, .briefing-attention img')).toHaveCount(0);
+  await expect(page.locator('.briefing-attention')).not.toContainText('0 attempts');
+  await expect(page.locator('#digest-runs')).toContainText('1 needs you, 3 completed');
+  state.digest = {cache_scope:'different-server',through_sequence:0,checked_through:0,briefing:{total_jobs:0,counts:{},background:{},needs_you:[],outcomes:[]}};
+  await page.locator('#digest-refresh').click();
+  await expect(page.locator('#digest-runs')).toContainText('No new outcomes yet');
+  await expect(page.locator('#digest-runs')).not.toContainText('verified retry examples');
+});
+
+test('quota-paused attempts stay neutral in activity and run details', async ({ page }) => {
+  const dashboard=dashboardFixture();
+  const run=dashboard.runs[0];
+  Object.assign(run,{state:'failed',outcome:'waiting_for_capacity',summary:'Progress saved; waiting for spare quota.'});
+  dashboard.runs=[run];
+  await loadDashboard(page,{dashboard});
+  await expect(page.locator('#runs-list .activity-dot')).toHaveClass(/wait/);
+  await expect(page.locator('#runs-list')).toContainText('Paused for quota');
+  await expect(page.locator('#failure-alert')).toBeHidden();
+  await page.locator(`#runs-list [data-run="${run.id}"]`).click();
+  await expect(page.locator('#log-context')).toContainText('Paused for quota');
+});
+
+
+test('usage-limit commands are excluded from automatic profile routing even when identical', async ({ page }) => {
+  const profiles = profileFixture();
+  profiles[0].on_usage_limit_command = 'finish-elsewhere';
+  profiles[1].on_usage_limit_command = 'finish-elsewhere';
+  await loadDashboard(page, { profiles });
+  await page.getByRole('button', { name: '+ New job' }).click();
+  const routing = page.locator('#task-fallback-field');
+  await expect(routing.locator('input[value="pi-custom"]')).toBeDisabled();
+  await expect(routing).toContainText('Usage-limit commands cannot be combined with automatic routing');
+  await expect(routing.getByRole('button', { name: 'Select all compatible' })).toBeDisabled();
+});
+
+test('changing the primary profile flags incompatible saved choices and blocks submission until removed', async ({ page }) => {
+  const profiles = profileFixture();
+  profiles.push({ ...profiles[0], id: 'other-repo', repository: '/repo/another-project' });
+  const state = await loadDashboard(page, { profiles });
+  await page.getByRole('button', { name: '+ New job' }).click();
+  await page.locator('#task-name').fill('Switch repository');
+  await page.locator('#task-fallback-profiles input[value="pi-custom"]').check();
+  await page.locator('#task-profile').selectOption('other-repo');
+  await expect(page.locator('#task-fallback-profiles')).toContainText('Incompatible — remove before saving');
+  await page.getByRole('button', { name: 'Create enabled job' }).click();
+  await expect(page.locator('#task-form-error')).toContainText('Remove incompatible additional profiles');
+  expect(state.requests.some(item => item.method === 'POST' && item.path === '/v1/tasks')).toBe(false);
+  await page.locator('#task-fallback-clear-all').click();
+  await page.getByRole('button', { name: 'Create enabled job' }).click();
+  await expect(page.locator('#task-dialog')).not.toBeVisible();
+});
+
+
+test('briefing rechecks current geometry when its visibility observer is delayed', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.briefingHidden = true;
+    Object.defineProperty(document, 'visibilityState', { get: () => window.briefingHidden ? 'hidden' : 'visible' });
+    const nativeFetch = window.fetch;
+    window.fetch = (...args) => {
+      if (String(args[0]).endsWith('/v1/digest/check')) window.briefingAckRequested = true;
+      return nativeFetch(...args);
+    };
+    const NativeObserver = window.IntersectionObserver;
+    window.IntersectionObserver = class extends NativeObserver {
+      constructor(callback, options) {
+        super((entries, observer) => {
+          const overview = entries.find(entry => entry.target.matches('.briefing-overview'));
+          if (overview) window.briefingIntersection = overview.intersectionRatio;
+          if (!window.holdBriefingObserver) callback(entries, observer);
+        }, options);
+      }
+    };
+  });
+  const state = await loadDashboard(page, { digest: briefingFixture() });
+  await page.locator('.briefing-overview').scrollIntoViewIfNeeded();
+  await expect.poll(() => page.evaluate(() => window.briefingIntersection >= .5)).toBe(true);
+  await page.evaluate(() => {
+    window.holdBriefingObserver = true;
+    window.briefingHidden = false;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.clock.runFor(500);
+  await page.evaluate(() => {
+    const panel = document.querySelector('#digest-panel');
+    panel.style.marginTop = '1200px';
+    const overview = panel.querySelector('.briefing-overview');
+    scrollTo(0, scrollY + overview.getBoundingClientRect().top - innerHeight + 3);
+  });
+  await page.clock.runFor(600);
+  expect(await page.evaluate(() => Boolean(window.briefingAckRequested))).toBe(false);
+  expect(state.checkedDigestSequences).toBeUndefined();
+  await page.evaluate(() => { window.holdBriefingObserver = false; });
+  await page.locator('.briefing-overview').scrollIntoViewIfNeeded();
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect.poll(() => state.checkedDigestSequences).toEqual([20]);
 });

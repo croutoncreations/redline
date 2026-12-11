@@ -203,7 +203,8 @@ func TestGenericCommandHarnessReceivesPromptAndEnvironment(t *testing.T) {
 		t.Fatalf("command=%#v stdin=%q", runner.command, runner.stdin)
 	}
 	if !contains(runner.command.Env, "REDLINE_RUN_ID=run-3") ||
-		!contains(runner.command.Env, "REDLINE_RESULT_FILE="+harness.ResultFilePath(outputDirectory, "run-3")) {
+		!contains(runner.command.Env, "REDLINE_RESULT_FILE="+harness.ResultFilePath(outputDirectory, "run-3")) ||
+		!contains(runner.command.Env, "REDLINE_FOLLOWUPS_FILE="+harness.FollowupsFilePath(outputDirectory, "run-3")) {
 		t.Fatalf("environment = %#v", runner.command.Env)
 	}
 }

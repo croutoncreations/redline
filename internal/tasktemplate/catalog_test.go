@@ -1,11 +1,14 @@
 package tasktemplate_test
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/croutoncreations/redline/internal/domain"
+	"github.com/croutoncreations/redline/internal/followups"
 	"github.com/croutoncreations/redline/internal/tasktemplate"
 )
 
@@ -212,4 +215,39 @@ func TestMaintenanceRepairsStopWhenAnOpenPullRequestDuplicatesTheIssue(t *testin
 			}
 		})
 	}
+}
+
+// The starter embeds the wire example an agent is asked to produce. Validate
+// it through the real intake parser so changes cannot silently teach an
+// incompatible proposal format.
+func TestSuggestedJobsExampleUsesExistingInboxProtocol(t *testing.T) {
+	for _, template := range tasktemplate.Catalog() {
+		if template.ID != "suggest-jobs" {
+			continue
+		}
+		if template.Type != domain.OneOff || template.RequireRepoChange {
+			t.Fatal("discovery must remain an opt-in one-off job")
+		}
+		var example string
+		for _, line := range strings.Split(template.Prompt, "\n") {
+			if strings.HasPrefix(line, `{"version":`) {
+				example = line
+				break
+			}
+		}
+		path := filepath.Join(t.TempDir(), "followups.json")
+		if err := os.WriteFile(path, []byte(example), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		profile := domain.ExecutionProfile{ID: "discovery", Repository: "/repos/example"}
+		parsed, err := followups.ReadProposals(path, []domain.ExecutionProfile{profile}, profile.ID)
+		if err != nil || len(parsed.Rejected) != 0 || len(parsed.Accepted) != 1 {
+			t.Fatalf("starter example must pass intake: %+v, %v", parsed, err)
+		}
+		if got := parsed.Accepted[0].Repository; got != profile.Repository {
+			t.Fatalf("proposal repository = %q; want selected profile's repository", got)
+		}
+		return
+	}
+	t.Fatal("suggest-jobs template missing")
 }

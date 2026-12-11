@@ -72,6 +72,7 @@ var knownNotificationEvents = map[string]bool{
 	"run.started":     true, "run.completed": true, "run.failed": true, "scheduler.error": true,
 	"reset.expiring": true, "reset.redeemed": true, "reset.redeem_failed": true, "firesale.started": true, "firesale.ended": true,
 	"account.needs_login": true, "account.session_key_needed": true,
+	"followup.proposed": true,
 }
 
 func (c Config) NotificationTimeout() time.Duration {
@@ -923,7 +924,7 @@ func (cfg *Config) validate(validateBootstrapRelay bool) error {
 	}
 	for _, event := range cfg.Notifications.Events {
 		if !knownNotificationEvents[event] {
-			return fmt.Errorf("notifications event %q is not recognized (want one of run.started, run.completed, run.failed, scheduler.error, reset.announced, reset.expiring, reset.redeemed, reset.redeem_failed, firesale.started, firesale.ended)", event)
+			return fmt.Errorf("notifications event %q is not recognized (want one of run.started, run.completed, run.failed, scheduler.error, reset.announced, reset.expiring, reset.redeemed, reset.redeem_failed, firesale.started, firesale.ended, account.needs_login, account.session_key_needed, followup.proposed)", event)
 		}
 	}
 	return cfg.Push.Validate()

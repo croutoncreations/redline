@@ -1,5 +1,6 @@
 package com.croutoncreations.redline
 
+import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -17,7 +18,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -61,18 +64,37 @@ private enum class Tab(val label: String) {
     CAPACITY("Usage"),
     EFFICIENCY("Efficiency"),
     QUEUE("Queue"),
+    INBOX("Inbox"),
     RUNS("Runs"),
 }
 
 class MainActivity : ComponentActivity() {
 
+    /**
+     * Bumped each time a redline://inbox link arrives (a follow-ups
+     * notification), so the paired content switches to the Inbox tab.
+     */
+    private val inboxRequests = mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Only a fresh launch: a restored activity already shows the tab it had.
+        if (savedInstanceState == null) handleDeepLink(intent)
 
         val settings = RedlineSettings(this)
         val holder = CoreClientHolder.shared(settings)
 
         setContent { AppRoot { Content(settings, holder) } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleDeepLink(intent)
+    }
+
+    private fun handleDeepLink(intent: Intent?) {
+        if (isInboxDeepLink(intent?.dataString)) inboxRequests.intValue++
     }
 
     @Composable
@@ -177,6 +199,21 @@ class MainActivity : ComponentActivity() {
                         QueueViewModel(CoreQueueSource(holder)) as T
                 },
             )
+            val inboxModel: InboxViewModel = viewModel(
+                factory = object : ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                        InboxViewModel(CoreInboxSource(holder)) as T
+                },
+            )
+            val inboxState by inboxModel.state.collectAsState()
+            // The launcher badge follows the inbox's unread count whenever the
+            // desktop reports it: after a refresh, an action or Mark all as read.
+            val knownUnread = inboxState.knownUnread
+            val knownUnreadHigh = inboxState.knownUnreadHigh
+            LaunchedEffect(knownUnread, knownUnreadHigh) {
+                if (knownUnread != null) push.showFollowupBadge(knownUnread, knownUnreadHigh)
+            }
 
             // The paired store is rebuilt with the activity, so the open
             // account, range and early choice are kept in instance state and
@@ -211,6 +248,15 @@ class MainActivity : ComponentActivity() {
             var tab by rememberSaveable { mutableStateOf(Tab.CAPACITY) }
             // Bumped when Usage is tapped while already open: back to every account.
             var closeUsageDetails by rememberSaveable { mutableIntStateOf(0) }
+            // A follow-ups notification opens the Inbox, over Accounts too.
+            val inboxRequest by inboxRequests
+            LaunchedEffect(inboxRequest) {
+                if (inboxRequest > 0) {
+                    accountsOpen = false
+                    tab = Tab.INBOX
+                    inboxModel.refresh()
+                }
+            }
             val usageState by usageModel.state.collectAsState()
             val display = remember { DisplayPreferences(this) }
             var ringsLayout by remember { mutableStateOf(display.ringsLayout) }
@@ -259,6 +305,9 @@ class MainActivity : ComponentActivity() {
             }
 
             OnResume {
+                // The Inbox badge is on the tab bar, so it stays current
+                // whichever tab is showing.
+                if (tab != Tab.INBOX) inboxModel.refreshSummary()
                 if (accountsOpen) {
                     accountsModel.refresh()
                     return@OnResume
@@ -267,6 +316,7 @@ class MainActivity : ComponentActivity() {
                     Tab.CAPACITY -> { usageModel.refresh(); firesaleModel.refresh() }
                     Tab.EFFICIENCY -> efficiencyModel.refresh()
                     Tab.QUEUE -> queueModel.refresh()
+                    Tab.INBOX -> inboxModel.refresh()
                     Tab.RUNS -> runsModel.refresh()
                 }
             }
@@ -347,6 +397,34 @@ class MainActivity : ComponentActivity() {
                             onRetry = queueModel::refresh,
                         )
 
+                        Tab.INBOX -> InboxScreen(
+                            state = inboxState,
+                            actions = InboxActions(
+                                onRetry = inboxModel::refresh,
+                                onSelectFilter = inboxModel::selectFilter,
+                                onMarkAllRead = inboxModel::markAllRead,
+                                onMarkRead = inboxModel::markRead,
+                                onQueue = { id -> inboxModel.queue(id) },
+                                onQueueOn = { id, profile -> inboxModel.queue(id, profileId = profile) },
+                                onOpenAccounts = inboxModel::openAccounts,
+                                onCloseAccounts = inboxModel::closeAccounts,
+                                onSnooze = inboxModel::snooze,
+                                onDismiss = inboxModel::dismiss,
+                                onUndo = inboxModel::undo,
+                                onRestore = inboxModel::restore,
+                                onDismissMessage = inboxModel::dismissMessage,
+                                onOpenReview = inboxModel::openReview,
+                                onCloseReview = inboxModel::closeReview,
+                                onSelectReviewTab = inboxModel::selectReviewTab,
+                                onEditPrompt = inboxModel::editPrompt,
+                                onEditNote = inboxModel::editNote,
+                                onChooseReviewAccount = inboxModel::chooseReviewAccount,
+                                onSavePrompt = inboxModel::savePrompt,
+                                onResetPrompt = inboxModel::resetPrompt,
+                                onQueueReviewed = inboxModel::queueReviewed,
+                            ),
+                        )
+
                         Tab.RUNS -> RunsScreen(
                             state = runsState,
                             onRetry = runsModel::refresh,
@@ -364,6 +442,7 @@ class MainActivity : ComponentActivity() {
                 }
                 TabBar(
                     selected = tab,
+                    badges = mapOf(Tab.INBOX to inboxState.badge),
                     onSelect = { chosen ->
                         // Tapping Usage or Efficiency again goes back to every account.
                         if (chosen == Tab.EFFICIENCY && tab == Tab.EFFICIENCY) efficiencyModel.closeAccount()
@@ -375,6 +454,9 @@ class MainActivity : ComponentActivity() {
                             Tab.CAPACITY -> { usageModel.refresh(); firesaleModel.refresh() }
                             Tab.EFFICIENCY -> efficiencyModel.refresh()
                             Tab.QUEUE -> queueModel.refresh()
+                            // Opening the inbox does not clear its badge:
+                            // only acting or Mark all read does.
+                            Tab.INBOX -> inboxModel.refresh()
                             Tab.RUNS -> {
                                 runsModel.refresh()
                                 // Opening the runs tab is the moment the user
@@ -421,7 +503,7 @@ private fun AppRoot(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun TabBar(selected: Tab, onSelect: (Tab) -> Unit) {
+private fun TabBar(selected: Tab, badges: Map<Tab, Int>, onSelect: (Tab) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -436,14 +518,30 @@ private fun TabBar(selected: Tab, onSelect: (Tab) -> Unit) {
                     .clickable { onSelect(tab) },
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    tab.label,
-                    color = if (active) TextPrimary else TextMuted,
-                    fontSize = 13.sp,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.height(20.dp),
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        tab.label,
+                        color = if (active) TextPrimary else TextMuted,
+                        fontSize = 13.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.height(20.dp),
+                    )
+                    val badge = badges[tab] ?: 0
+                    if (badge > 0) {
+                        Text(
+                            if (badge > 99) "99+" else badge.toString(),
+                            color = TextPrimary,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .padding(start = 4.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Accent)
+                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                        )
+                    }
+                }
             }
         }
     }

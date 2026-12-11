@@ -83,7 +83,7 @@ func TestTaskAddWithFlagsCreatesTaskWithoutYAML(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	exit := cli.RunWithInput([]string{"--api", server.URL, "task", "add",
 		"--name", "Parser tests", "--prompt", "-", "--profile", "claude-repo",
-		"--tier", "well_behind", "--priority", "70", "--disabled", "--json"},
+		"--tier", "well_behind", "--priority", "70", "--disabled", "--json", "--fallback-profiles", "codex-repo, claude-second"},
 		strings.NewReader("Add table tests for the parser.\n"), &stdout, &stderr, time.Now)
 	if exit != 0 {
 		t.Fatalf("exit=%d stderr=%s", exit, stderr.String())
@@ -93,6 +93,10 @@ func TestTaskAddWithFlagsCreatesTaskWithoutYAML(t *testing.T) {
 		api.created["dispatch_tier"] != "well_behind" || api.created["type"] != "one_off" ||
 		api.created["priority"] != float64(70) || api.created["enabled"] != false {
 		t.Fatalf("create body = %#v", api.created)
+	}
+	fallbacks, ok := api.created["fallback_execution_profile_ids"].([]any)
+	if !ok || len(fallbacks) != 2 || fallbacks[0] != "codex-repo" || fallbacks[1] != "claude-second" {
+		t.Fatalf("fallbacks=%#v", api.created)
 	}
 	var output struct {
 		ID string `json:"id"`
@@ -373,5 +377,19 @@ func TestRunWatchRequiresJSONL(t *testing.T) {
 	exit := cli.Run([]string{"--api", "http://127.0.0.1:1", "run", "watch"}, &stdout, &stderr, time.Now)
 	if exit != 1 || !strings.Contains(stderr.String(), "--jsonl") {
 		t.Fatalf("exit=%d stderr=%s", exit, stderr.String())
+	}
+}
+
+func TestTaskAddSuggestionScheduleFlags(t *testing.T) {
+	api := &taskAPI{t: t, profiles: "[]"}
+	server := httptest.NewServer(api.handler())
+	defer server.Close()
+	var stdout, stderr bytes.Buffer
+	exit := cli.RunWithInput([]string{"--api", server.URL, "task", "add", "--name", "Discover", "--prompt", "Propose work", "--profile", "repo", "--type", "recurring", "--min-interval", "24h", "--suggestion-schedule", "after_resolved", "--suggestion-resolution", "queued"}, strings.NewReader(""), &stdout, &stderr, time.Now)
+	if exit != 0 {
+		t.Fatalf("exit=%d stderr=%s", exit, stderr.String())
+	}
+	if api.created["suggestion_schedule"] != "after_resolved" || api.created["suggestion_resolution"] != "queued" {
+		t.Fatalf("body=%v", api.created)
 	}
 }

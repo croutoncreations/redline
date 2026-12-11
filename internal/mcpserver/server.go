@@ -69,39 +69,47 @@ type runEventsInput struct {
 
 type runLogsInput struct {
 	RunID    string `json:"run_id" jsonschema:"Redline run ID"`
-	Stream   string `json:"stream,omitempty" jsonschema:"stdout, stderr, prepare_stdout, prepare_stderr, finalize_stdout, or finalize_stderr"`
+	Stream   string `json:"stream,omitempty" jsonschema:"stdout, stderr, prepare_stdout, prepare_stderr, finalize_stdout, finalize_stderr, usage_limit_stdout, or usage_limit_stderr"`
 	TailByte int64  `json:"tail_bytes,omitempty" jsonschema:"bytes to read from the end; defaults to 8192 and is capped at 32768"`
 }
 
 type taskCreateInput struct {
-	ID                  string `json:"id,omitempty" jsonschema:"optional stable task ID"`
-	Name                string `json:"name" jsonschema:"human-readable task name"`
-	Prompt              string `json:"prompt,omitempty" jsonschema:"agent instructions; use prompt_file instead when appropriate"`
-	PromptFile          string `json:"prompt_file,omitempty" jsonschema:"path to a prompt file available to the Redline service"`
-	Priority            int    `json:"priority" jsonschema:"higher values run before lower values within the unlocked dispatch tier"`
-	ExecutionProfileID  string `json:"execution_profile_id" jsonschema:"existing execution profile ID"`
-	RuntimeJobID        string `json:"runtime_job_id,omitempty" jsonschema:"existing Hermes job ID to trigger instead of starting a new prompt session"`
-	Type                string `json:"type" jsonschema:"one_off or recurring"`
-	DispatchTier        string `json:"dispatch_tier" jsonschema:"behind, well_behind, expiring, or firesale"`
-	MinInterval         string `json:"min_interval,omitempty" jsonschema:"minimum interval between recurring runs, such as 6h or 7d"`
-	FiresaleMinInterval string `json:"firesale_min_interval,omitempty" jsonschema:"positive cooldown during provider firesale, such as 10m; omitted uses normal interval"`
-	RequireRepoChange   bool   `json:"require_repo_change,omitempty" jsonschema:"only rerun after the source revision changes"`
-	Enabled             *bool  `json:"enabled,omitempty" jsonschema:"set false to create the task disabled as a draft; defaults to true"`
+	SuggestionSchedule   string `json:"suggestion_schedule,omitempty" jsonschema:"discovery schedule: once (one_off), interval, or after_resolved (recurring with positive min_interval); omit for ordinary jobs; discovery identity cannot change after a run"`
+	SuggestionResolution string `json:"suggestion_resolution,omitempty" jsonschema:"after_resolved only: queued counts queueing as handled; completed (default) waits for queued jobs to succeed; dismissed and expired suggestions clear either policy"`
+
+	FallbackExecutionProfileIDs []string `json:"fallback_execution_profile_ids,omitempty" jsonschema:"explicit compatible profiles eligible whenever they have spare capacity"`
+	ID                          string   `json:"id,omitempty" jsonschema:"optional stable task ID"`
+	Name                        string   `json:"name" jsonschema:"human-readable task name"`
+	Prompt                      string   `json:"prompt,omitempty" jsonschema:"agent instructions; use prompt_file instead when appropriate"`
+	PromptFile                  string   `json:"prompt_file,omitempty" jsonschema:"path to a prompt file available to the Redline service"`
+	Priority                    int      `json:"priority" jsonschema:"higher values run before lower values within the unlocked dispatch tier"`
+	ExecutionProfileID          string   `json:"execution_profile_id" jsonschema:"existing execution profile ID"`
+	RuntimeJobID                string   `json:"runtime_job_id,omitempty" jsonschema:"existing Hermes job ID to trigger instead of starting a new prompt session"`
+	Type                        string   `json:"type" jsonschema:"one_off or recurring"`
+	DispatchTier                string   `json:"dispatch_tier" jsonschema:"behind, well_behind, expiring, or firesale"`
+	MinInterval                 string   `json:"min_interval,omitempty" jsonschema:"minimum interval between recurring runs, such as 6h or 7d"`
+	FiresaleMinInterval         string   `json:"firesale_min_interval,omitempty" jsonschema:"positive cooldown during provider firesale, such as 10m; omitted uses normal interval"`
+	RequireRepoChange           bool     `json:"require_repo_change,omitempty" jsonschema:"only rerun after the source revision changes"`
+	Enabled                     *bool    `json:"enabled,omitempty" jsonschema:"set false to create the task disabled as a draft; defaults to true"`
 }
 
 type taskUpdateInput struct {
-	ID                  string  `json:"id" jsonschema:"task ID"`
-	Name                *string `json:"name,omitempty" jsonschema:"new human-readable name"`
-	Prompt              *string `json:"prompt,omitempty" jsonschema:"new inline agent instructions"`
-	PromptFile          *string `json:"prompt_file,omitempty" jsonschema:"new prompt file path"`
-	Priority            *int    `json:"priority,omitempty" jsonschema:"new priority"`
-	ExecutionProfileID  *string `json:"execution_profile_id,omitempty" jsonschema:"new execution profile ID"`
-	RuntimeJobID        *string `json:"runtime_job_id,omitempty" jsonschema:"new existing Hermes job ID; empty clears it"`
-	Type                *string `json:"type,omitempty" jsonschema:"one_off or recurring"`
-	DispatchTier        *string `json:"dispatch_tier,omitempty" jsonschema:"behind, well_behind, expiring, or firesale"`
-	MinInterval         *string `json:"min_interval,omitempty" jsonschema:"new minimum interval; an empty string clears it"`
-	FiresaleMinInterval *string `json:"firesale_min_interval,omitempty" jsonschema:"positive cooldown during provider firesale; empty clears it"`
-	RequireRepoChange   *bool   `json:"require_repo_change,omitempty" jsonschema:"whether source revision must change before rerun"`
+	SuggestionSchedule   *string `json:"suggestion_schedule,omitempty" jsonschema:"discovery schedule: once (one_off), interval, or after_resolved (recurring with positive min_interval); omit for ordinary jobs; discovery identity cannot change after a run"`
+	SuggestionResolution *string `json:"suggestion_resolution,omitempty" jsonschema:"after_resolved only: queued counts queueing as handled; completed (default) waits for queued jobs to succeed; dismissed and expired suggestions clear either policy"`
+
+	FallbackExecutionProfileIDs *[]string `json:"fallback_execution_profile_ids,omitempty" jsonschema:"replace eligible fallback profile IDs; empty list pins to primary"`
+	ID                          string    `json:"id" jsonschema:"task ID"`
+	Name                        *string   `json:"name,omitempty" jsonschema:"new human-readable name"`
+	Prompt                      *string   `json:"prompt,omitempty" jsonschema:"new inline agent instructions"`
+	PromptFile                  *string   `json:"prompt_file,omitempty" jsonschema:"new prompt file path"`
+	Priority                    *int      `json:"priority,omitempty" jsonschema:"new priority"`
+	ExecutionProfileID          *string   `json:"execution_profile_id,omitempty" jsonschema:"new execution profile ID"`
+	RuntimeJobID                *string   `json:"runtime_job_id,omitempty" jsonschema:"new existing Hermes job ID; empty clears it"`
+	Type                        *string   `json:"type,omitempty" jsonschema:"one_off or recurring"`
+	DispatchTier                *string   `json:"dispatch_tier,omitempty" jsonschema:"behind, well_behind, expiring, or firesale"`
+	MinInterval                 *string   `json:"min_interval,omitempty" jsonschema:"new minimum interval; an empty string clears it"`
+	FiresaleMinInterval         *string   `json:"firesale_min_interval,omitempty" jsonschema:"positive cooldown during provider firesale; empty clears it"`
+	RequireRepoChange           *bool     `json:"require_repo_change,omitempty" jsonschema:"whether source revision must change before rerun"`
 }
 
 type taskControlInput struct {
@@ -125,41 +133,45 @@ type schedulerInput struct {
 }
 
 type profileCreateInput struct {
-	ID                string   `json:"id,omitempty" jsonschema:"optional stable profile ID"`
-	ProviderAccountID string   `json:"provider_account_id" jsonschema:"configured Redline provider account ID"`
-	AgentContextID    string   `json:"agent_context_id,omitempty" jsonschema:"Hermes agent context ID when harness_type is hermes"`
-	HarnessType       string   `json:"harness_type" jsonschema:"codex-cli, claude-code, pi, command, or another supported harness"`
-	Model             string   `json:"model,omitempty" jsonschema:"model identifier passed to the harness"`
-	BudgetModelGroup  string   `json:"budget_model_group,omitempty" jsonschema:"optional model-specific allowance routing override such as fable"`
-	HarnessCommand    string   `json:"harness_command,omitempty" jsonschema:"custom harness command when harness_type is command"`
-	HarnessArgs       []string `json:"harness_args,omitempty" jsonschema:"additional harness command arguments"`
-	WorkspaceProvider string   `json:"workspace_provider" jsonschema:"devx, git-worktree, existing-directory, or command"`
-	WorkspaceArgs     []string `json:"workspace_args,omitempty" jsonschema:"additional workspace-provider arguments"`
-	Repository        string   `json:"repository,omitempty" jsonschema:"absolute repository or working-directory path"`
-	BaseBranch        string   `json:"base_branch,omitempty" jsonschema:"base branch used for isolated workspaces"`
-	RequireClean      bool     `json:"require_clean,omitempty" jsonschema:"require a clean existing checkout"`
-	CleanupPolicy     string   `json:"cleanup_policy,omitempty" jsonschema:"never, on_success, always, or empty for the default"`
-	PrepareCommand    string   `json:"prepare_command,omitempty" jsonschema:"optional shell command run before the harness"`
-	FinalizeCommand   string   `json:"finalize_command,omitempty" jsonschema:"optional shell command run after the harness"`
+	ID                   string   `json:"id,omitempty" jsonschema:"optional stable profile ID"`
+	ProviderAccountID    string   `json:"provider_account_id" jsonschema:"configured Redline provider account ID"`
+	AgentContextID       string   `json:"agent_context_id,omitempty" jsonschema:"Hermes agent context ID when harness_type is hermes"`
+	HarnessType          string   `json:"harness_type" jsonschema:"codex-cli, claude-code, pi, command, or another supported harness"`
+	Model                string   `json:"model,omitempty" jsonschema:"model identifier passed to the harness"`
+	BudgetModelGroup     string   `json:"budget_model_group,omitempty" jsonschema:"optional model-specific allowance routing override such as fable"`
+	HarnessCommand       string   `json:"harness_command,omitempty" jsonschema:"custom harness command when harness_type is command"`
+	HarnessArgs          []string `json:"harness_args,omitempty" jsonschema:"additional harness command arguments"`
+	WorkspaceProvider    string   `json:"workspace_provider" jsonschema:"devx, git-worktree, existing-directory, or command"`
+	WorkspaceArgs        []string `json:"workspace_args,omitempty" jsonschema:"additional workspace-provider arguments"`
+	Repository           string   `json:"repository,omitempty" jsonschema:"absolute repository or working-directory path"`
+	BaseBranch           string   `json:"base_branch,omitempty" jsonschema:"base branch used for isolated workspaces"`
+	RequireClean         bool     `json:"require_clean,omitempty" jsonschema:"require a clean existing checkout"`
+	CleanupPolicy        string   `json:"cleanup_policy,omitempty" jsonschema:"never, on_success, always, or empty for the default"`
+	PrepareCommand       string   `json:"prepare_command,omitempty" jsonschema:"optional shell command run before the harness"`
+	FinalizeCommand      string   `json:"finalize_command,omitempty" jsonschema:"optional shell command run after the harness"`
+	OnUsageLimitCommand  string   `json:"on_usage_limit_command,omitempty" jsonschema:"optional shell command run in the kept workspace when the harness stops at its usage limit; the task prompt is on stdin, and exit 0 means it finished the job"`
+	RetryAfterUsageLimit bool     `json:"retry_after_usage_limit,omitempty" jsonschema:"re-queue a job that stopped at the usage limit, held until the limit resets (at most 3 retries in a row)"`
 }
 
 type profileUpdateInput struct {
-	ID                string    `json:"id" jsonschema:"execution profile ID"`
-	ProviderAccountID *string   `json:"provider_account_id,omitempty" jsonschema:"new configured provider account ID"`
-	AgentContextID    *string   `json:"agent_context_id,omitempty" jsonschema:"new Hermes agent context ID"`
-	HarnessType       *string   `json:"harness_type,omitempty" jsonschema:"new harness type"`
-	Model             *string   `json:"model,omitempty" jsonschema:"new model identifier; an empty string clears it"`
-	BudgetModelGroup  *string   `json:"budget_model_group,omitempty" jsonschema:"new allowance routing override; an empty string clears it"`
-	HarnessCommand    *string   `json:"harness_command,omitempty" jsonschema:"new custom harness command; an empty string clears it"`
-	HarnessArgs       *[]string `json:"harness_args,omitempty" jsonschema:"replacement harness argument list"`
-	WorkspaceProvider *string   `json:"workspace_provider,omitempty" jsonschema:"new workspace provider"`
-	WorkspaceArgs     *[]string `json:"workspace_args,omitempty" jsonschema:"replacement workspace-provider argument list"`
-	Repository        *string   `json:"repository,omitempty" jsonschema:"new repository path; an empty string clears it"`
-	BaseBranch        *string   `json:"base_branch,omitempty" jsonschema:"new base branch; an empty string clears it"`
-	RequireClean      *bool     `json:"require_clean,omitempty" jsonschema:"whether a clean existing checkout is required"`
-	CleanupPolicy     *string   `json:"cleanup_policy,omitempty" jsonschema:"new cleanup policy; an empty string clears it"`
-	PrepareCommand    *string   `json:"prepare_command,omitempty" jsonschema:"new prepare command; an empty string clears it"`
-	FinalizeCommand   *string   `json:"finalize_command,omitempty" jsonschema:"new finalize command; an empty string clears it"`
+	ID                   string    `json:"id" jsonschema:"execution profile ID"`
+	ProviderAccountID    *string   `json:"provider_account_id,omitempty" jsonschema:"new configured provider account ID"`
+	AgentContextID       *string   `json:"agent_context_id,omitempty" jsonschema:"new Hermes agent context ID"`
+	HarnessType          *string   `json:"harness_type,omitempty" jsonschema:"new harness type"`
+	Model                *string   `json:"model,omitempty" jsonschema:"new model identifier; an empty string clears it"`
+	BudgetModelGroup     *string   `json:"budget_model_group,omitempty" jsonschema:"new allowance routing override; an empty string clears it"`
+	HarnessCommand       *string   `json:"harness_command,omitempty" jsonschema:"new custom harness command; an empty string clears it"`
+	HarnessArgs          *[]string `json:"harness_args,omitempty" jsonschema:"replacement harness argument list"`
+	WorkspaceProvider    *string   `json:"workspace_provider,omitempty" jsonschema:"new workspace provider"`
+	WorkspaceArgs        *[]string `json:"workspace_args,omitempty" jsonschema:"replacement workspace-provider argument list"`
+	Repository           *string   `json:"repository,omitempty" jsonschema:"new repository path; an empty string clears it"`
+	BaseBranch           *string   `json:"base_branch,omitempty" jsonschema:"new base branch; an empty string clears it"`
+	RequireClean         *bool     `json:"require_clean,omitempty" jsonschema:"whether a clean existing checkout is required"`
+	CleanupPolicy        *string   `json:"cleanup_policy,omitempty" jsonschema:"new cleanup policy; an empty string clears it"`
+	PrepareCommand       *string   `json:"prepare_command,omitempty" jsonschema:"new prepare command; an empty string clears it"`
+	FinalizeCommand      *string   `json:"finalize_command,omitempty" jsonschema:"new finalize command; an empty string clears it"`
+	OnUsageLimitCommand  *string   `json:"on_usage_limit_command,omitempty" jsonschema:"new usage limit command; an empty string clears it"`
+	RetryAfterUsageLimit *bool     `json:"retry_after_usage_limit,omitempty" jsonschema:"whether to re-queue a job that stopped at the usage limit until the limit resets"`
 }
 
 type runtimeConnectionCreateInput struct {
@@ -216,6 +228,11 @@ type agentContextUpdateInput struct {
 }
 
 type taskView struct {
+	SuggestionSchedule   string `json:"suggestion_schedule,omitempty" jsonschema:"discovery schedule: once (one_off), interval, or after_resolved (recurring with positive min_interval); omit for ordinary jobs; discovery identity cannot change after a run"`
+	SuggestionResolution string `json:"suggestion_resolution,omitempty" jsonschema:"after_resolved only: queued counts queueing as handled; completed (default) waits for queued jobs to succeed; dismissed and expired suggestions clear either policy"`
+
+	FallbackExecutionProfileIDs  []string            `json:"fallback_execution_profile_ids,omitempty"`
+	ContinuationRunID            string              `json:"continuation_run_id,omitempty"`
 	ID                           string              `json:"id"`
 	Name                         string              `json:"name"`
 	Prompt                       string              `json:"prompt,omitempty"`
@@ -235,19 +252,24 @@ type taskView struct {
 	LastStartedAt                *time.Time          `json:"last_started_at,omitempty"`
 	LastCompletedAt              *time.Time          `json:"last_completed_at,omitempty"`
 	LastSuccessfulSourceRevision string              `json:"last_successful_source_revision,omitempty"`
+	RetryNotBefore               *time.Time          `json:"retry_not_before,omitempty"`
+	UsageLimitRetries            int                 `json:"usage_limit_retries,omitempty"`
 }
 
 type runSummary struct {
-	ID                string          `json:"id"`
-	TaskID            string          `json:"task_id"`
-	ProviderAccountID string          `json:"provider_account_id"`
-	State             domain.RunState `json:"state"`
-	StartedAt         time.Time       `json:"started_at"`
-	CompletedAt       *time.Time      `json:"completed_at,omitempty"`
-	ExitCode          *int            `json:"exit_code,omitempty"`
-	Error             string          `json:"error,omitempty"`
-	FinalizeState     string          `json:"finalize_state,omitempty"`
-	FinalizeError     string          `json:"finalize_error,omitempty"`
+	ExecutionProfileID string          `json:"execution_profile_id,omitempty"`
+	ResumedFromRunID   string          `json:"resumed_from_run_id,omitempty"`
+	Outcome            string          `json:"outcome,omitempty"`
+	ID                 string          `json:"id"`
+	TaskID             string          `json:"task_id"`
+	ProviderAccountID  string          `json:"provider_account_id"`
+	State              domain.RunState `json:"state"`
+	StartedAt          time.Time       `json:"started_at"`
+	CompletedAt        *time.Time      `json:"completed_at,omitempty"`
+	ExitCode           *int            `json:"exit_code,omitempty"`
+	Error              string          `json:"error,omitempty"`
+	FinalizeState      string          `json:"finalize_state,omitempty"`
+	FinalizeError      string          `json:"finalize_error,omitempty"`
 }
 
 type runEventView struct {
@@ -336,6 +358,7 @@ func New(client apiclient.Client) *mcp.Server {
 		"Evaluate current usage and task eligibility without launching a task.", false, false, false), s.schedulerEvaluate)
 	mcp.AddTool(result, mutationTool("redline_scheduler_dispatch", "Dispatch scheduler task",
 		"Evaluate and, when admitted, launch the highest-priority eligible task. The launched harness runs to completion.", true, false, true), s.schedulerDispatch)
+	registerFollowupTools(result, s)
 	return result
 }
 
@@ -519,11 +542,14 @@ func (s *server) taskCreate(ctx context.Context, _ *mcp.CallToolRequest, input t
 
 func (s *server) taskUpdate(ctx context.Context, _ *mcp.CallToolRequest, input taskUpdateInput) (*mcp.CallToolResult, Output, error) {
 	body := map[string]any{}
+	putOptional(body, "suggestion_schedule", input.SuggestionSchedule)
+	putOptional(body, "suggestion_resolution", input.SuggestionResolution)
 	putOptional(body, "name", input.Name)
 	putOptional(body, "prompt", input.Prompt)
 	putOptional(body, "prompt_file", input.PromptFile)
 	putOptional(body, "priority", input.Priority)
 	putOptional(body, "execution_profile_id", input.ExecutionProfileID)
+	putOptional(body, "fallback_execution_profile_ids", input.FallbackExecutionProfileIDs)
 	putOptional(body, "runtime_job_id", input.RuntimeJobID)
 	putOptional(body, "type", input.Type)
 	putOptional(body, "dispatch_tier", input.DispatchTier)
@@ -585,6 +611,8 @@ func (s *server) profileUpdate(ctx context.Context, _ *mcp.CallToolRequest, inpu
 	putOptional(body, "cleanup_policy", input.CleanupPolicy)
 	putOptional(body, "prepare_command", input.PrepareCommand)
 	putOptional(body, "finalize_command", input.FinalizeCommand)
+	putOptional(body, "on_usage_limit_command", input.OnUsageLimitCommand)
+	putOptional(body, "retry_after_usage_limit", input.RetryAfterUsageLimit)
 	var item domain.ExecutionProfile
 	if err := s.client.Do(ctx, http.MethodPatch, "/v1/profiles/"+url.PathEscape(input.ID), body, &item); err != nil {
 		return nil, Output{}, err
@@ -811,7 +839,8 @@ func listOutput[T any](kind string, items []T, requested int) (*mcp.CallToolResu
 }
 
 func validLogStream(stream string) bool {
-	return oneOf(stream, "stdout", "stderr", "prepare_stdout", "prepare_stderr", "finalize_stdout", "finalize_stderr")
+	return oneOf(stream, "stdout", "stderr", "prepare_stdout", "prepare_stderr", "finalize_stdout", "finalize_stderr",
+		"usage_limit_stdout", "usage_limit_stderr")
 }
 
 func oneOf(value string, choices ...string) bool {
@@ -837,11 +866,14 @@ func viewTask(item domain.Task, includePrompt bool) taskView {
 	result := taskView{
 		ID: item.ID, Name: item.Name, PromptFile: item.PromptFile, Priority: item.Priority,
 		QueueSequence: item.QueueSequence, ExecutionProfileID: item.ExecutionProfileID,
+		SuggestionSchedule: item.SuggestionSchedule, SuggestionResolution: item.SuggestionResolution,
+		FallbackExecutionProfileIDs: item.FallbackExecutionProfileIDs, ContinuationRunID: item.ContinuationRunID,
 		RuntimeJobID: item.RuntimeJobID,
 		Type:         item.Type, DispatchTier: item.DispatchTier, MinInterval: item.MinInterval.String(), FiresaleMinInterval: item.FiresaleMinInterval.String(),
 		RequireRepoChange: item.RequireRepoChange, Enabled: item.Enabled, State: item.State,
 		LastStartedAt: item.LastStartedAt, LastCompletedAt: item.LastCompletedAt,
 		LastSuccessfulSourceRevision: item.LastSuccessfulSourceRevision,
+		RetryNotBefore:               item.RetryNotBefore, UsageLimitRetries: item.UsageLimitRetries,
 	}
 	if includePrompt {
 		result.Prompt, result.PromptTruncated = truncateString(item.Prompt, maxPromptBytes)
@@ -852,6 +884,7 @@ func viewTask(item domain.Task, includePrompt bool) taskView {
 func summarizeRun(run domain.Run) runSummary {
 	return runSummary{
 		ID: run.ID, TaskID: run.TaskID, ProviderAccountID: run.ProviderAccountID,
+		ExecutionProfileID: run.ExecutionProfileID, ResumedFromRunID: run.ResumedFromRunID, Outcome: run.Outcome,
 		State: run.State, StartedAt: run.StartedAt, CompletedAt: run.CompletedAt,
 		ExitCode: run.ExitCode, Error: run.Error, FinalizeState: run.FinalizeState,
 		FinalizeError: run.FinalizeError,

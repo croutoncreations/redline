@@ -8,6 +8,8 @@ const assets = {
   '/efficiency': [fs.readFileSync(path.join(dashboardRoot, 'index.html')), 'text/html'],
   '/assets/efficiency.js': [fs.readFileSync(path.join(dashboardRoot, 'efficiency.js')), 'text/javascript'],
   '/assets/efficiency.css': [fs.readFileSync(path.join(dashboardRoot, 'efficiency.css')), 'text/css'],
+  '/assets/briefing.js': [fs.readFileSync(path.join(dashboardRoot, 'briefing.js')), 'text/javascript'],
+  '/assets/briefing.css': [fs.readFileSync(path.join(dashboardRoot, 'briefing.css')), 'text/css'],
   '/assets/dashboard.js': [fs.readFileSync(path.join(dashboardRoot, 'dashboard.js')), 'text/javascript'],
   '/assets/dashboard.css': [fs.readFileSync(path.join(dashboardRoot, 'dashboard.css')), 'text/css'],
   '/assets/claude.svg': [fs.readFileSync(path.join(dashboardRoot, 'claude.svg')), 'image/svg+xml'],
@@ -258,7 +260,7 @@ function taskTemplatesFixture() {
     priority: 80, type: 'recurring', dispatch_tier: 'behind',
     min_interval: 259200000000000, require_repo_change: true,
     requirements: ['Repository access', 'Test and static-analysis tools'],
-  }];
+  }, {id:'suggest-jobs', suggestion_schedule:'once', name:'Suggest useful next jobs', description:'Propose bounded work for review in the inbox.', prompt:'Find up to three useful repository-local jobs and propose them for review.', priority:50, type:'one_off', dispatch_tier:'behind', min_interval:0, require_repo_change:false}];
 }
 
 function capacityFixture(provider) {
@@ -320,6 +322,22 @@ async function loadDashboard(page, options = {}) {
       return route.fulfill({ status: 200, body, contentType, headers });
     }
     const json = (status, body) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+    // Feature specs add their own API routes without editing this file.
+    for (const handler of state.extraRoutes || []) {
+      if (await handler({ route, request, url, method, json, state })) return;
+    }
+    if (url.pathname === '/v1/digest') return state.digestError
+      ? json(500, {error:'digest unavailable'})
+      : json(200, state.digest || {cache_scope:'test-server', checked_through:0, through_sequence:0, total:0, completed:0, failed:0, in_progress:0, more:false, runs:[]});
+    if (url.pathname === '/v1/digest/check' && method === 'POST') {
+      const body = request.postDataJSON();
+      state.requests.push({method, path:url.pathname, body});
+      (state.checkedDigestSequences ||= []).push(body.through_sequence);
+      if (state.digestCheckError) return json(500, {error:'checkpoint unavailable'});
+      if (state.onDigestCheck) state.onDigestCheck(body, state);
+      else state.digest = {cache_scope:state.digest?.cache_scope || 'test-server', checked_through:body.through_sequence, through_sequence:body.through_sequence, total:0, completed:0, failed:0, in_progress:0, more:false, runs:[]};
+      return json(200, {checked:true});
+    }
     if (url.pathname === '/v1/dashboard') {
 		if (state.dashboardGate) { await state.dashboardGate; state.dashboardGate = null; }
       return state.dashboardError ? json(500, { error: 'dashboard unavailable' }) : json(200, state.dashboard);
@@ -532,6 +550,18 @@ async function loadMobileDashboard(page, options = {}) {
 
     const json = (status, body) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
+    if (url.pathname === '/v1/digest') return state.digestError
+      ? json(500, {error:'digest unavailable'})
+      : json(200, state.digest || {cache_scope:'test-server', checked_through:0, through_sequence:0, total:0, completed:0, failed:0, in_progress:0, more:false, runs:[]});
+    if (url.pathname === '/v1/digest/check' && method === 'POST') {
+      const body = request.postDataJSON();
+      state.requests.push({method, path:url.pathname, body});
+      (state.checkedDigestSequences ||= []).push(body.through_sequence);
+      if (state.digestCheckError) return json(500, {error:'checkpoint unavailable'});
+      if (state.onDigestCheck) state.onDigestCheck(body, state);
+      else state.digest = {cache_scope:state.digest?.cache_scope || 'test-server', checked_through:body.through_sequence, through_sequence:body.through_sequence, total:0, completed:0, failed:0, in_progress:0, more:false, runs:[]};
+      return json(200, {checked:true});
+    }
     if (url.pathname === '/v1/dashboard') {
       state.requests.push({ method, path: url.pathname });
       if (state.sessionExpired) return json(401, { error: 'Redline API authentication is required' });

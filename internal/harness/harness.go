@@ -49,12 +49,22 @@ func ResultFilePath(outputDirectory, runID string) string {
 	return filepath.Join(outputDirectory, runID+".result.json")
 }
 
+// FollowupsFilePath is where a run may write the follow-ups it proposes.
+// Redline reads it after the run; nothing else in the run's output can
+// create a follow-up.
+func FollowupsFilePath(outputDirectory, runID string) string {
+	return filepath.Join(outputDirectory, runID+".followups.json")
+}
+
 type Result struct {
 	ExitCode   int            `json:"exit_code"`
 	OutputFile string         `json:"output_file"`
 	ErrorFile  string         `json:"error_file"`
 	Failure    string         `json:"failure,omitempty"`
 	Metadata   map[string]any `json:"metadata,omitempty"`
+	// UsageLimit is set when the harness stopped because the account's
+	// usage limit was reached. Such a run failed even if the CLI exited 0.
+	UsageLimit *UsageLimit `json:"usage_limit,omitempty"`
 }
 
 func IsAuthenticationFailure(failure string) bool {
@@ -113,9 +123,26 @@ func (a Adapter) Run(ctx context.Context, request Request) (Result, error) {
 	if err != nil {
 		return result, fmt.Errorf("launch %s harness: %w", request.Profile.HarnessType, err)
 	}
+	_ = stdout.Sync()
+	_ = stderr.Sync()
+	// Claude Code can end a limited run as a "success" with is_error set,
+	// so the transcript is checked whatever the exit code.
+	if limit := DetectUsageLimit(request.Profile.HarnessType, result.OutputFile); limit != nil {
+		// API request throttling is not a subscription allowance stop. Keep
+		// it an ordinary failure without scheduling quota holds or handoff.
+		if request.Profile.APICreditsVendor != "" || request.Profile.APICreditsKey != "" {
+			result.Failure = "API request was rate-limited; see the run logs for details."
+			if result.ExitCode == 0 {
+				result.ExitCode = 1
+			}
+			return result, nil
+		}
+		limit.Prompt = prompt
+		result.UsageLimit = limit
+		result.Failure = UsageLimitFailure(request.Profile.HarnessType, *limit)
+		return result, nil
+	}
 	if exitCode != 0 {
-		_ = stdout.Sync()
-		_ = stderr.Sync()
 		result.Failure = diagnoseFailure(request.Profile.HarnessType, result.OutputFile, result.ErrorFile)
 		// A profile run's sign-in is that profile's, not the default one.
 		// The "Claude Code is signed out." prefix stays, so the run still
@@ -509,6 +536,7 @@ func buildHarnessCommand(
 			"REDLINE_WORKSPACE_DIR="+request.Workspace.Directory,
 			"REDLINE_SESSION_ID="+request.Workspace.SessionID,
 			"REDLINE_RESULT_FILE="+ResultFilePath(request.OutputDirectory, request.RunID),
+			"REDLINE_FOLLOWUPS_FILE="+FollowupsFilePath(request.OutputDirectory, request.RunID),
 		),
 	}
 	// The platform session key carries full dashboard access; no run may
@@ -707,6 +735,12 @@ func claudeWorkspaceBoundary(directory string) string {
 			`Do not read or modify a parent checkout or another worktree.`,
 		directory,
 	)
+}
+
+// LoadPrompt returns the task's prompt, reading prompt_file from the
+// workspace with the same confinement the harness uses.
+func LoadPrompt(task domain.Task, workspaceDirectory string) (string, error) {
+	return loadPrompt(task, workspaceDirectory)
 }
 
 func loadPrompt(task domain.Task, workspaceDirectory string) (string, error) {

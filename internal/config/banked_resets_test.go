@@ -94,7 +94,7 @@ func TestResetNotificationEvents(t *testing.T) {
 			t.Fatalf("defaults=%v missing %s", defaults, event)
 		}
 	}
-	for _, event := range []string{"reset.expiring", "reset.redeemed", "reset.redeem_failed", "firesale.started", "firesale.ended"} {
+	for _, event := range []string{"reset.expiring", "reset.redeemed", "reset.redeem_failed", "firesale.started", "firesale.ended", "followup.proposed"} {
 		cfg, err := config.Load(writeConfig(t, validConfig+"\nnotifications:\n  events: ["+event+"]\n"))
 		if defaults[event] {
 			t.Fatalf("new event %s is enabled by default", event)

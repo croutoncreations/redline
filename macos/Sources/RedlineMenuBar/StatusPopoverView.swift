@@ -32,6 +32,7 @@ struct StatusPopoverView: View {
                     builderUpdatesPrompt
                     installationSafetySection
                     failureSection
+                    followupInboxSection
                     providerGrid
                     if let cursor = snapshot?.cursorUsage {
                         CursorUsageSection(
@@ -157,7 +158,11 @@ struct StatusPopoverView: View {
 
     private var header: some View {
         HStack(spacing: 11) {
-            Image(nsImage: GaugeIcon.image(activity: trayState?.activity, remainingPercent: trayState?.lowestWeeklyPercent))
+            Image(nsImage: GaugeIcon.image(
+                activity: trayState?.activity,
+                remainingPercent: trayState?.lowestWeeklyPercent,
+                followupDot: FollowupInbox.showsGaugeDot(model.followupSummary)
+            ))
                 .resizable()
                 .frame(width: 26, height: 26)
             VStack(alignment: .leading, spacing: 2) {
@@ -327,6 +332,44 @@ struct StatusPopoverView: View {
         .padding(12)
         .frame(maxWidth: .infinity)
         .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 11))
+    }
+
+    /// Follow-ups waiting for the owner. Opens the dashboard, where the Inbox
+    /// lives; hidden until the service has answered with a summary.
+    @ViewBuilder private var followupInboxSection: some View {
+        if let summary = model.followupSummary, FollowupInbox.showsRow(summary) {
+            VStack(alignment: .leading, spacing: 6) {
+                Button(action: actions.showDashboard) {
+                    HStack(spacing: 9) {
+                        Image(systemName: "tray.full").foregroundStyle(summary.unread > 0 ? .red : .secondary)
+                        Text(FollowupInbox.rowTitle(summary)).font(.system(size: 12, weight: .semibold))
+                        Spacer()
+                        Text(FollowupInbox.rowDetail(summary))
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                        Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Open the follow-ups Inbox in the dashboard")
+                if FollowupInbox.offersMarkAllRead(summary) {
+                    Button("Mark all follow-ups as read") {
+                        Task { await model.markAllFollowupsRead() }
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 11))
+                }
+            }
+            .padding(10)
+            .background(
+                summary.unread > 0 ? Color.red.opacity(0.07) : Color.secondary.opacity(0.06),
+                in: RoundedRectangle(cornerRadius: 8)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 8).stroke(summary.unread > 0 ? Color.red.opacity(0.25) : Color.clear)
+            }
+        }
     }
 
     private var activitySection: some View {
