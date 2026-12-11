@@ -367,7 +367,11 @@ func (s *UsageSnapshot) ApplyBankedResets(resets *BankedResets) {
 				// Held resets are not counted, so their deadlines would
 				// displace those of the resets that are.
 				if detail.ExpiresAt != nil && detail.Spendable(countedAt) {
-					expiries = append(expiries, *detail.ExpiresAt)
+					// One deadline per reset: a multi-use grant holds
+					// several that share its deadline.
+					for range min(detail.ResetsLeft, count) {
+						expiries = append(expiries, *detail.ExpiresAt)
+					}
 				}
 			}
 		}

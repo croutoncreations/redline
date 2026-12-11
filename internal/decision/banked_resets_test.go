@@ -145,3 +145,19 @@ func TestBankedResetDetailsValidation(t *testing.T) {
 		}
 	}
 }
+
+// One grant can hold several resets sharing its deadline, and the deadline
+// list names each reset's own, so such a grant must contribute one per reset.
+func TestApplyBankedResetsListsADeadlinePerResetOfAMultiUseGrant(t *testing.T) {
+	now := time.Date(2026, 9, 10, 0, 0, 0, 0, time.UTC)
+	soon, later := now.Add(24*time.Hour), now.Add(30*24*time.Hour)
+	snapshot := decision.UsageSnapshot{ObservedAt: now}
+	snapshot.ApplyBankedResets(&decision.BankedResets{Available: 3, Details: []decision.BankedReset{
+		{ID: "multi", ResetsLeft: 2, ExpiresAt: &soon},
+		{ID: "single", ResetsLeft: 1, ExpiresAt: &later},
+	}})
+	want := []time.Time{soon, soon, later}
+	if !reflect.DeepEqual(snapshot.BankedResetsExpiries, want) {
+		t.Fatalf("expiries = %v, want %v", snapshot.BankedResetsExpiries, want)
+	}
+}
