@@ -2004,7 +2004,10 @@ function renderReviewQueueLabel() {
   if (!review) return;
   const targets = fu.targets.get(review.id);
   const profile = review.profileID || targets?.default_profile_id;
-  $('#m-fu-review-queue').textContent = profile ? `Queue job · ${fuProfileLabel(review.id, profile)}` : 'Queue job';
+  const fallbacks = !review.profileID ? targets?.fallback_profile_ids || [] : [];
+  $('#m-fu-review-queue').textContent = fallbacks.length
+    ? `Queue job · any of ${fallbacks.length + 1} profiles`
+    : profile ? `Queue job · ${fuProfileLabel(review.id, profile)}` : 'Queue job';
 }
 
 function selectReviewTab(name) {

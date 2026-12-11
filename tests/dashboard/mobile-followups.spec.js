@@ -397,6 +397,23 @@ test('an empty review prompt never queues the earlier saved draft', async ({ pag
   }
 });
 
+test('review queue label distinguishes default multi-profile routing from an explicit account', async ({ page }) => {
+  const { inbox } = await openInbox(page);
+  inbox.targets.fallback_profile_ids = ['toneclone-cc-jon', 'toneclone-cc-katie'];
+  await card(page, 'Confirmation email').getByRole('button', { name: /Review/ }).click();
+  const review = page.locator('#m-fu-review');
+  await expect(review.getByRole('button', { name: 'Queue job · any of 3 profiles', exact: true })).toBeVisible();
+  await review.getByRole('button', { name: 'Account', exact: true }).click();
+  const accounts = page.getByRole('dialog', { name: 'Queue on…' });
+  await accounts.getByRole('radio', { name: /katie/ }).check();
+  await accounts.getByRole('button', { name: 'Use this account' }).click();
+  await expect(review.getByRole('button', { name: 'Queue job · katie', exact: true })).toBeVisible();
+  await review.getByRole('button', { name: 'Account', exact: true }).click();
+  await accounts.getByRole('radio', { name: /Any account with surplus/ }).check();
+  await accounts.getByRole('button', { name: 'Use this account' }).click();
+  await expect(review.getByRole('button', { name: 'Queue job · any of 3 profiles', exact: true })).toBeVisible();
+});
+
 test('multi-profile queue feedback does not promise a pinned account', async ({ page }) => {
   const { inbox } = await openInbox(page);
   inbox.queueFallbacks = ['toneclone-cc-jon', 'toneclone-cc-katie'];
