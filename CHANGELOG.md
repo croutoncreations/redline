@@ -82,6 +82,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Editing a recurring job in the web dashboard no longer nudges an interval that isn't a whole
+  number of hours (for example 61 minutes) by a nanosecond when the form is saved: the interval
+  field now shows it in minutes instead of a long decimal number of hours.
 - The web dashboard shows a recurring job interval that is not a whole number of hours in minutes
   (for example "90m") instead of rounding it to "2h". Intervals are shown rounded to the nearest
   minute, so "90m30s" reads as "91m".

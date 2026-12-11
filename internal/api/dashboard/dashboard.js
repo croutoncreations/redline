@@ -1277,7 +1277,9 @@ function durationInput(nanos) {
   if (!nanos) return '';
   const hours = nanos / 3.6e12;
   if (hours >= 24 && hours % 24 === 0) return `${hours/24}d`;
-  if (hours >= 1) return `${hours}h`;
+  // Only whole hours read as hours: the server parses "1.0166666666666666h" as
+  // 1h0m59.999999999s, so a saved 61m would drift by a nanosecond on re-save.
+  if (hours >= 1 && Number.isInteger(hours)) return `${hours}h`;
   return `${nanos/6e10}m`;
 }
 async function apiRequest(path,options={}) {
