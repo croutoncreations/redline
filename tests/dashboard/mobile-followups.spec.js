@@ -446,18 +446,24 @@ test('multi-profile queue feedback does not promise a pinned account', async ({ 
 test('a swipe right queues and a swipe left dismisses', async ({ page }) => {
   const { inbox } = await openInbox(page);
   const swipe = async (title, dx) => {
-    const box = await card(page, title).boundingBox();
-    await page.evaluate(({ title, box, dx }) => {
-      const el = [...document.querySelectorAll('.m-fu-card')].find(c => c.textContent.includes(title));
+    const target = card(page, title);
+    await expect(target).toBeVisible();
+    await target.scrollIntoViewIfNeeded();
+    // A queue response refreshes the cards. Resolve the live locator and read
+    // its bounds in the same browser callback that dispatches the gesture,
+    // rather than carrying a stale/null bounding box across that refresh.
+    await target.evaluate((el, dx) => {
+      const box = el.getBoundingClientRect();
       const y = box.y + 20, x0 = box.x + box.width / 2;
       const touch = x => new Touch({ identifier: 1, target: el, clientX: x, clientY: y });
       el.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches: [touch(x0)], changedTouches: [touch(x0)] }));
       for (let i = 1; i <= 5; i++) el.dispatchEvent(new TouchEvent('touchmove', { bubbles: true, cancelable: true, touches: [touch(x0 + dx * i / 5)], changedTouches: [touch(x0 + dx * i / 5)] }));
       el.dispatchEvent(new TouchEvent('touchend', { bubbles: true, touches: [], changedTouches: [touch(x0 + dx)] }));
-    }, { title, box, dx });
+    }, dx);
   };
   await swipe('Tone preview spinner', 160);
   await expect.poll(() => posts(inbox, '/fu-tone-preview/queue').length).toBe(1);
+  await expect(card(page, 'Tone preview spinner')).toHaveCount(0);
   await swipe('Welcome email copy', -160);
   await expect.poll(() => posts(inbox, '/fu-welcome-copy/dismiss').length).toBe(1);
 });
