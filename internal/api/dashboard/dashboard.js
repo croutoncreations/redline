@@ -1003,7 +1003,7 @@ async function loadCapacityEvidence(card) {
   target.innerHTML = '<span class="capacity-loading">Loading empirical capacity evidence…</span>';
   try {
     const response = await fetch(`/v1/providers/${encodeURIComponent(providerID)}/capacity`), data = await response.json();
-    if (!response.ok) { if (response.status === 401) briefing.clear(); throw new Error(data.error || `HTTP ${response.status}`); }
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
     capacityCache.set(providerID, data);
     target.innerHTML = renderCapacityEvidence(data); target.dataset.loaded = 'true';
   } catch (error) {
@@ -1934,11 +1934,13 @@ async function refresh() {
   const button = $('#refresh'); button.disabled = true;
   try {
     const response = await fetch('/v1/dashboard',{headers:{Accept:'application/json'}}), data = await response.json();
-    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    if (!response.ok) { if (response.status === 401) briefing.clear(); throw new Error(data.error || `HTTP ${response.status}`); }
     render(data);
     if (!digestSnapshot) await loadDigest();
+    return true;
   } catch (error) {
     $('#error-banner').hidden = false; $('#error-banner').textContent = `Dashboard refresh failed: ${error.message}`;
+    return false;
   } finally { button.disabled = false; }
 }
 function connectLive() {
@@ -1948,7 +1950,7 @@ function connectLive() {
   stream.onerror = () => { pill.className = 'live-pill offline'; pill.innerHTML = '<i></i><span>reconnecting</span>'; };
 }
 
-$('#refresh').addEventListener('click',async () => { await refresh(); await loadDigest({refresh:true}); });
+$('#refresh').addEventListener('click',async () => { if (await refresh()) await loadDigest({refresh:true}); });
 $('#new-task').addEventListener('click',async () => {
   try {
     await loadProfiles(true);

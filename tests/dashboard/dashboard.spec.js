@@ -1783,45 +1783,94 @@ test('allowance bars are green when healthy, amber when low and red when nearly 
   expect(fill['.meter-progress.danger::-webkit-progress-value']).toBe('rgb(255, 123, 114)');
 });
 
-test('digest checks only its displayed snapshot and keeps newer work for the next page', async ({ page }) => {
-  const run = dashboardFixture().runs.find(r => r.state === 'completed');
-  const state = await loadDashboard(page, {digest: {
-    checked_through:0, through_sequence:20, total:23, completed:22, failed:1, in_progress:2, more:true,
-    runs:[{...run, task_name:'Document the retry behavior', summary:'Added verified retry examples.', open_followups:2,
-      artifacts:[{label:'Review PR',url:'https://example.com/pull/42'},{label:'Unsafe',url:'javascript:alert(1)'}]}],
-  }});
-  await expect(page.locator('#digest-meta')).toContainText('22 completed runs · 1 failed · 2 in progress');
-  await expect(page.locator('#digest-runs')).toContainText('Document the retry behavior');
-  await expect(page.locator('#digest-runs').getByRole('link', {name:'Review PR'})).toHaveAttribute('href','https://example.com/pull/42');
-  await expect(page.locator('#digest-runs').getByRole('link', {name:'Unsafe'})).toHaveCount(0);
-  expect(state.checkedDigestSequences).toBeUndefined();
-  // New results are now available, but live dashboard events must not replace the page being read.
-  state.digest = {...state.digest, through_sequence:24, total:4, completed:3, failed:1, more:false,
-    runs:[{...run,id:'newer-run',task_name:'New result',summary:'Finished while you were reading.'}]};
+function briefingFixture() {
+  const run = dashboardFixture().runs.find(run => run.state === 'completed');
+  const job = {task_id:run.task_id, task_name:'Document retry behavior', run_id:run.id, status:'completed', attempts:3, summary:'Verified retry examples.', artifacts:[{label:'Review PR',url:'https://example.com/pull/42'}, {label:'Unsafe',url:'javascript:alert(1)'}]};
+  return {cache_scope:'test-server', generated_at:'2026-07-20T19:00:00Z', checked_through:0, through_sequence:20, total:3, runs:[{...run,summary:job.summary}], briefing:{headline:'One job completed',summary:['Job reports: verified retry examples.'],summary_sources:[{run_id:run.id,task_id:run.task_id}],total_jobs:1,counts:{completed:1,needs_you:0,waiting:1},needs_you:[],outcomes:[job],background:{in_progress:2,open_followups:2},omitted_counts:{}}};
+}
+
+test('briefing groups job evidence and acknowledges only the visible snapshot', async ({ page }) => {
+  const state = await loadDashboard(page, {digest:briefingFixture()});
+  await page.locator('#digest-panel').scrollIntoViewIfNeeded();
+  await expect(page.locator('#digest-runs')).toContainText('One job completed');
+  await expect(page.locator('#digest-runs')).toContainText('Nothing needs your attention');
+  await expect(page.locator('.briefing-evidence')).not.toHaveAttribute('open', '');
+  await page.locator('.briefing-evidence > summary').click();
+  await page.locator('.briefing-job > summary').click();
+  await expect(page.getByRole('link', {name:'Review PR'})).toHaveAttribute('href','https://example.com/pull/42');
+  await expect(page.getByRole('link', {name:'Unsafe'})).toHaveCount(0);
+  await expect(page.locator('.briefing-job')).toContainText('3 attempts');
+  await expect(page.locator('.briefing-attention')).not.toContainText('capacity');
+  // The newer completion arrives before acknowledgement, but must not be swallowed.
+  state.digest = {...briefingFixture(), through_sequence:21, briefing:{...briefingFixture().briefing, headline:'A newer result'}};
   state.onDigestCheck = () => {};
   await page.evaluate(next => window.__redlineEventSources[0].emit('dashboard',next),state.dashboard);
-  await expect(page.locator('#digest-runs')).toContainText('Document the retry behavior');
-  await page.locator('#digest-check').click();
-  expect(state.checkedDigestSequences).toEqual([20]);
-  await expect(page.locator('#digest-runs')).toContainText('New result');
+  await expect.poll(() => state.checkedDigestSequences).toEqual([20]);
+  expect(state.requests.find(r => r.path === '/v1/digest/check').body.cache_scope).toBe('test-server');
+  await expect(page.locator('#digest-runs')).toContainText('One job completed');
+  await page.locator('#digest-refresh').click();
+  await expect(page.locator('#digest-runs')).toContainText('A newer result');
+  await expect.poll(() => state.checkedDigestSequences).toEqual([20,21]);
 });
 
-test('digest preserves its results on acknowledgement failure and offers retry after load failure', async ({ page }) => {
-  const run = dashboardFixture().runs.find(r => r.state === 'failed') || dashboardFixture().runs[0];
-  const state = await loadDashboard(page,{digest:{through_sequence:2,total:1,completed:0,failed:1,in_progress:0,runs:[{...run,state:'failed',task_name:'Failed check',summary:'Tests need attention.'}]},digestCheckError:true});
-  await page.locator('#digest-check').click();
-  await expect(page.locator('#digest-error')).toContainText('Your results are still here');
-  await expect(page.locator('#digest-runs')).toContainText('Failed check');
+test('briefing remains stable on reload and refresh with no newer results updates attention', async ({ page }) => {
+  const digest = briefingFixture();
+  digest.briefing.needs_you = [{task_id:'failed',task_name:'Fix this',run_id:'failed-run',status:'needs_you',attempts:0,reason:'Tests failed'}];
+  digest.briefing.counts.needs_you = 1;
+  const state = await loadDashboard(page, {digest});
+  await page.locator('#digest-panel').scrollIntoViewIfNeeded();
+  await expect.poll(() => state.checkedDigestSequences).toEqual([20]);
+  state.digest = {...briefingFixture(), checked_through:20, through_sequence:21, briefing:{...briefingFixture().briefing,headline:'Newer work'}};
+  await page.reload();
+  await expect(page.locator('#digest-runs')).toContainText('One job completed');
+  await expect(page.locator('#digest-runs')).not.toContainText('Fix this');
+  await expect(page.locator('#digest-meta')).toContainText('Saved for this visit');
+  expect(state.checkedDigestSequences).toEqual([20]);
+  state.digest = {...state.digest,through_sequence:20,briefing:{...state.digest.briefing,total_jobs:0,headline:'No new outcomes',outcomes:[],summary:[]}};
+  await page.locator('#digest-refresh').click();
+  await expect(page.locator('#digest-meta')).toContainText('No newer results');
+  await expect(page.locator('#digest-runs')).toContainText('One job completed');
+  await expect(page.locator('.briefing-attention')).toContainText('Nothing needs your attention');
+});
+
+test('briefing saves only while visible and retries failed acknowledgements explicitly', async ({ page }) => {
+  await page.addInitScript(() => { window.briefingHidden=true; Object.defineProperty(document,'visibilityState',{get:() => window.briefingHidden ? 'hidden' : 'visible'}); });
+  const state = await loadDashboard(page,{digest:briefingFixture(),digestCheckError:true});
+  await page.locator('#digest-panel').scrollIntoViewIfNeeded();
+  await page.clock.runFor(1200);
+  expect(state.checkedDigestSequences).toBeUndefined();
+  await page.evaluate(() => { window.briefingHidden=false; document.dispatchEvent(new Event('visibilitychange')); });
+  await expect.poll(() => state.checkedDigestSequences).toEqual([20]);
+  await expect(page.locator('#digest-error')).toContainText('Refresh briefing to retry');
+  await page.clock.runFor(4000);
+  expect(state.checkedDigestSequences).toEqual([20]);
+  expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.startsWith('redline.briefing.')))).toEqual([]);
   state.digestCheckError=false;
-  await page.locator('#digest-check').click();
-  await expect(page.locator('#digest-meta')).toContainText("You're caught up");
-  await expect(page.locator('#digest-check')).toBeHidden();
+  await page.locator('#digest-refresh').click();
+  await expect.poll(() => state.checkedDigestSequences).toEqual([20,20]);
+  await expect(page.locator('#digest-runs')).toContainText('One job completed');
   state.digestError=true;
   await page.locator('#digest-refresh').click();
-  await expect(page.locator('#digest-error')).toContainText('Try Refresh results');
+  await expect(page.locator('#digest-error')).toContainText('Try Refresh briefing');
   state.digestError=false;
   await page.locator('#digest-refresh').click();
   await expect(page.locator('#digest-error')).toBeHidden();
+});
+
+test('briefing renders empty state and safely escapes attention and overflow', async ({ page }) => {
+  const digest = briefingFixture();
+  digest.briefing.needs_you = [{task_id:'bad',task_name:'<img src=x onerror=alert(1)>',run_id:'failed-run',status:'needs_you',attempts:0,reason:'<script>unsafe</script>',warnings:['<b>Warning</b>']}];
+  digest.briefing.counts.needs_you=2;
+  digest.briefing.omitted_counts={needs_you:1,completed:3};
+  const state = await loadDashboard(page,{digest});
+  await expect(page.locator('.briefing-attention')).toContainText('<script>unsafe</script>');
+  await expect(page.locator('.briefing-attention script, .briefing-attention img')).toHaveCount(0);
+  await expect(page.locator('.briefing-attention')).not.toContainText('0 attempts');
+  await expect(page.locator('#digest-runs')).toContainText('1 needs you, 3 completed');
+  state.digest = {cache_scope:'different-server',through_sequence:0,checked_through:0,briefing:{total_jobs:0,counts:{},background:{},needs_you:[],outcomes:[]}};
+  await page.locator('#digest-refresh').click();
+  await expect(page.locator('#digest-runs')).toContainText('No new outcomes yet');
+  await expect(page.locator('#digest-runs')).not.toContainText('verified retry examples');
 });
 
 test('quota-paused attempts stay neutral in activity and run details', async ({ page }) => {
