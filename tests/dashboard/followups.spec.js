@@ -392,6 +392,10 @@ test('activity rows show a follow-ups chip that filters the inbox to that run', 
 
 test('follow-ups refresh on live dashboard events without a request storm', async ({ page }) => {
   const { state, fu } = await loadWithFollowups(page);
+  // Dashboard readiness precedes the async first inbox load. Measure only
+  // requests caused by the event burst, after that initial response renders.
+  await expect(page.locator('#inbox-badge')).toHaveText('3');
+  await expect(inbox(page).locator('.fu-row')).toHaveCount(7);
   const lists = () => fu.requests.filter(request => request.path === '/v1/followups' && !request.query.includes('run=')).length;
   const before = lists();
   fu.items.push(followup({ id: 'fu_08new', key: 'new', title: 'Onboarding email has a broken logo', severity: 'high', finding: { summary: 'The logo URL 404s.' } }));
