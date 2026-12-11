@@ -1273,7 +1273,7 @@ policies:
 func TestStatusExplainsConfiguredAccountWithoutSnapshot(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/v1/providers/codex-main/status", "/v1/providers/ghost/status":
+		case "/v1/providers/codex-main/status", "/v1/providers/ghost/status", "/v1/providers/codex-off/status":
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = fmt.Fprint(w, `{"error":"record not found for provider account \"x\""}`)
 		case "/v1/providers/claude-new/status":
@@ -1281,7 +1281,8 @@ func TestStatusExplainsConfiguredAccountWithoutSnapshot(t *testing.T) {
 			_, _ = fmt.Fprint(w, `{"error":"provider is not configured"}`)
 		case "/v1/accounts":
 			_, _ = fmt.Fprint(w, `{"accounts":[{"id":"codex-main","provider":"codex","running":true,"status":"error","last_error":"not signed in","sign_in":"Sign in with `+"`codex login`"+`"},`+
-				`{"id":"claude-new","provider":"claude","origin":"managed","pending":"add"}]}`)
+				`{"id":"claude-new","provider":"claude","origin":"managed","pending":"add"},`+
+				`{"id":"codex-off","provider":"codex","origin":"managed","running":true,"disabled":true,"pending":"disable","status":"ok"}]}`)
 		}
 	}))
 	defer server.Close()
@@ -1296,6 +1297,13 @@ func TestStatusExplainsConfiguredAccountWithoutSnapshot(t *testing.T) {
 	exit = cli.Run([]string{"--api", server.URL, "status", "--provider", "ghost"}, &stdout, &stderr, time.Now)
 	if exit != 1 || !strings.Contains(stderr.String(), "404") {
 		t.Fatalf("unknown account: exit=%d stderr=%s", exit, stderr.String())
+	}
+	// A running account disabled before its first snapshot keeps running
+	// until a restart, so its state reads as a pending disable.
+	stderr.Reset()
+	exit = cli.Run([]string{"--api", server.URL, "status", "--provider", "codex-off"}, &stdout, &stderr, time.Now)
+	if exit != 2 || !strings.Contains(stderr.String(), "codex-off: no usage snapshot yet (account state: pending disable (restart))") {
+		t.Fatalf("pending disable: exit=%d stderr=%s", exit, stderr.String())
 	}
 	// A saved account the service is not running yet (pending add, or
 	// disabled at startup) keeps the API's configuration error.

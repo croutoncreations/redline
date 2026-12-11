@@ -896,11 +896,15 @@ func explainNoSnapshot(client apiclient.Client, provider string, stderr io.Write
 		if !account.Running {
 			return false
 		}
+		// Same precedence as `account list`: a running account's saved
+		// change (such as a disable) only applies after a restart.
 		state := account.Status
-		if account.Disabled {
+		switch {
+		case account.Pending != "":
+			state = "pending " + account.Pending + " (restart)"
+		case account.Disabled:
 			state = "disabled"
-		}
-		if state == "" {
+		case state == "":
 			state = "unknown"
 		}
 		fmt.Fprintf(stderr, "%s: no usage snapshot yet (account state: %s", provider, state)
