@@ -377,6 +377,26 @@ test('review queues the displayed original prompt after an earlier autosave fini
   expect(inbox.requests.slice(queueIndex + 1).filter(r => r.method === 'PATCH')).toHaveLength(0);
 });
 
+test('an empty review prompt never queues the earlier saved draft', async ({ page }) => {
+  const { inbox } = await openInbox(page);
+  await card(page, 'Confirmation email').getByRole('button', { name: /Review/ }).click();
+  const review = page.locator('#m-fu-review');
+  await review.getByRole('tab', { name: 'Agent prompt' }).click();
+  const editor = review.getByRole('textbox', { name: 'Agent prompt' });
+  await editor.fill('An earlier saved draft that must not run.');
+  await expect.poll(() => inbox.items.find(item => item.id === 'fu-confirm-email').prompt).toBe('An earlier saved draft that must not run.');
+  for (const blank of ['', '   \n  ']) {
+    await editor.fill(blank);
+    await review.getByRole('button', { name: /Queue job/ }).click();
+    await expect(review.getByRole('alert')).toHaveText('Enter an agent prompt before queueing.');
+    await expect(review).toBeVisible();
+    await expect(editor).toHaveValue(blank);
+    await expect(editor).toBeFocused();
+    await expect(review.getByRole('button', { name: /Queue job/ })).toBeEnabled();
+    expect(posts(inbox, '/fu-confirm-email/queue')).toHaveLength(0);
+  }
+});
+
 test('multi-profile queue feedback does not promise a pinned account', async ({ page }) => {
   const { inbox } = await openInbox(page);
   inbox.queueFallbacks = ['toneclone-cc-jon', 'toneclone-cc-katie'];

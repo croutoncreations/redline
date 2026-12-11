@@ -2088,6 +2088,12 @@ async function queueFromReview() {
   clearTimeout(review.saveTimer);
   const prompt = $('#m-fu-prompt-text').value;
   const note = $('#m-fu-note').value.trim();
+  if (!prompt.trim()) {
+    fuSetReviewError('Enter an agent prompt before queueing.');
+    selectReviewTab('prompt');
+    $('#m-fu-prompt-text').focus();
+    return;
+  }
   setReviewBusy(true);
   fuSetReviewError('');
   // Finish earlier draft writes before queueing. Always send the displayed prompt,
