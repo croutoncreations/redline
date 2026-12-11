@@ -17,15 +17,21 @@ func (s *Server) getDigest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	digest.GeneratedAt = generatedAt
+	digest.CacheScope = s.digestCacheScope
 	writeJSON(w, http.StatusOK, digest)
 }
 
 func (s *Server) checkDigest(w http.ResponseWriter, r *http.Request) {
 	var request struct {
-		ThroughSequence *int64 `json:"through_sequence"`
+		ThroughSequence *int64  `json:"through_sequence"`
+		CacheScope      *string `json:"cache_scope"`
 	}
 	if err := decodeJSON(r, &request); err != nil {
 		writeJSON(w, http.StatusBadRequest, problem{Error: err.Error()})
+		return
+	}
+	if request.CacheScope != nil && *request.CacheScope != s.digestCacheScope {
+		writeJSON(w, http.StatusConflict, problem{Error: "digest belongs to another server instance; refresh before acknowledging"})
 		return
 	}
 	if request.ThroughSequence == nil {

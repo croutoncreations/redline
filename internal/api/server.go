@@ -83,6 +83,8 @@ type HermesDiscoverer interface {
 }
 
 type Server struct {
+	// digestCacheScope isolates browser briefing caches across server instances.
+	digestCacheScope   string
 	efficiencyCapacity efficiencyCapacityCache
 	config             config.Config
 	store              *store.DB
@@ -347,7 +349,8 @@ func newServer(
 	notifier Notifier,
 ) *Server {
 	server := &Server{
-		config: cfg, store: database, now: now, executor: executor, revision: revision, notifier: notifier,
+		digestCacheScope: uuid.NewString(),
+		config:           cfg, store: database, now: now, executor: executor, revision: revision, notifier: notifier,
 		pairing:  make(map[string]time.Time),
 		redeemed: make(map[string]time.Time),
 		relayRuntime: config.NewRelayCoordinator(config.ResolvedRelay{

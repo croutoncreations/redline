@@ -16,6 +16,7 @@ var ErrDigestSequence = errors.New("invalid digest sequence")
 // Digest is a bounded, consistent view of results since the last explicit
 // acknowledgement. Reading it never changes the checkpoint or run read badges.
 type Digest struct {
+	CacheScope      string         `json:"cache_scope,omitempty"`
 	GeneratedAt     string         `json:"generated_at"`
 	CheckedThrough  int64          `json:"checked_through"`
 	ThroughSequence int64          `json:"through_sequence"`
@@ -104,7 +105,7 @@ const digestJobs = `WITH period AS (
 // RunDigest reads the cursor, full-interval aggregates and bounded evidence in
 // one snapshot. Concurrent completions remain beyond through_sequence.
 func (d *DB) RunDigest(ctx context.Context) (Digest, error) {
-	out := Digest{GeneratedAt: time.Now().UTC().Format(time.RFC3339Nano), Runs: []DigestRun{}, Briefing: DigestBriefing{Summary: []string{}, NeedsYou: []DigestJob{}, Outcomes: []DigestJob{}}}
+	out := Digest{Runs: []DigestRun{}, Briefing: DigestBriefing{Summary: []string{}, NeedsYou: []DigestJob{}, Outcomes: []DigestJob{}}}
 	tx, err := d.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return out, err

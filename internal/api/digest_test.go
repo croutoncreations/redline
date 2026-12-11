@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/croutoncreations/redline/internal/api"
+	"github.com/croutoncreations/redline/internal/domain"
 	"github.com/croutoncreations/redline/internal/store"
 )
 
@@ -56,5 +57,109 @@ func TestDigestAPIAuthenticationAndValidation(t *testing.T) {
 			}
 		}
 		response.Body.Close()
+	}
+}
+
+func TestDigestCacheScopeIsStableOnlyWithinServerInstance(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "scope.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	cfg := testConfig("http://unused")
+	cfg.APIToken = "test-token-that-is-at-least-thirty-two-characters"
+	first := httptest.NewServer(api.NewServer(cfg, db, func() time.Time { return apiNow }))
+	defer first.Close()
+	second := httptest.NewServer(api.NewServer(cfg, db, func() time.Time { return apiNow }))
+	defer second.Close()
+	scope := func(server *httptest.Server) string {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, server.URL+"/v1/digest", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+cfg.APIToken)
+		response, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("status=%d", response.StatusCode)
+		}
+		var digest store.Digest
+		if err := json.NewDecoder(response.Body).Decode(&digest); err != nil {
+			t.Fatal(err)
+		}
+		if digest.CacheScope == "" || digest.CacheScope == cfg.APIToken {
+			t.Fatalf("invalid cache scope %q", digest.CacheScope)
+		}
+		return digest.CacheScope
+	}
+	original := scope(first)
+	body, err := json.Marshal(map[string]any{"through_sequence": 0, "cache_scope": original})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, _ := http.NewRequest(http.MethodPost, first.URL+"/v1/digest/check", strings.NewReader(string(body)))
+	req.Header.Set("Authorization", "Bearer "+cfg.APIToken)
+	response, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("matching scope status=%d", response.StatusCode)
+	}
+
+	if scope(first) != original {
+		t.Fatal("same server changed scope")
+	}
+	if scope(second) == original {
+		t.Fatal("new instance reused scope despite identical database and credentials")
+	}
+}
+
+func TestDigestCheckRejectsMismatchedScopeBeforeAcknowledgement(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "scope.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	cfg := testConfig("http://unused")
+	cfg.APIToken = "test-token-that-is-at-least-thirty-two-characters"
+	server := httptest.NewServer(api.NewServer(cfg, db, func() time.Time { return apiNow }))
+	defer server.Close()
+	profile := domain.ExecutionProfile{ID: "scope-profile", ProviderAccountID: "codex-main", HarnessType: "codex-cli", WorkspaceProvider: "existing-directory"}
+	if err := db.CreateProfile(t.Context(), profile, apiNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateTask(t.Context(), domain.Task{ID: "scope-job", Name: "Finished job", ExecutionProfileID: profile.ID, Type: domain.OneOff}, apiNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.AdmitTask(t.Context(), "scope-run", "scope-job", profile.ProviderAccountID, "", apiNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CompleteRun(t.Context(), "scope-run", domain.RunCompletion{State: domain.RunCompleted}, apiNow); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{`{"through_sequence":1,"cache_scope":"another-server"}`, `{"through_sequence":1,"cache_scope":""}`} {
+		req, _ := http.NewRequest(http.MethodPost, server.URL+"/v1/digest/check", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+cfg.APIToken)
+		response, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		if response.StatusCode != http.StatusConflict {
+			t.Fatalf("mismatched scope status=%d", response.StatusCode)
+		}
+		digest, err := db.RunDigest(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if digest.CheckedThrough != 0 || digest.Total != 1 {
+			t.Fatalf("wrong-server acknowledgement changed checkpoint: %+v", digest)
+		}
 	}
 }
