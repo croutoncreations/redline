@@ -3,6 +3,7 @@ package apiauth_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -104,5 +105,104 @@ func TestRotateTokenRejectsInsecurePermissions(t *testing.T) {
 	}
 	if strings.TrimSpace(string(data)) != "abcdefghijklmnopqrstuvwxyz1234567890" {
 		t.Fatalf("refused rotation modified the token file: %q", string(data))
+	}
+}
+
+func TestReadTokenEnforcesLengthBounds(t *testing.T) {
+	cases := []struct {
+		name  string
+		token string
+		ok    bool
+	}{
+		{"empty", "", false},
+		{"whitespace only", "   \n", false},
+		{"one short of minimum", strings.Repeat("a", 31), false},
+		{"minimum", strings.Repeat("a", 32), true},
+		{"maximum", strings.Repeat("a", 256), true},
+		{"one over maximum", strings.Repeat("a", 257), false},
+		{"surrounding whitespace is trimmed before measuring", "  " + strings.Repeat("a", 32) + " \r\n", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			configPath := filepath.Join(t.TempDir(), "redline.yaml")
+			if err := os.WriteFile(apiauth.TokenPath(configPath), []byte(tc.token), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := apiauth.ReadToken(configPath)
+			if tc.ok {
+				if err != nil || got != strings.TrimSpace(tc.token) {
+					t.Fatalf("ReadToken = %q, %v; want trimmed token", got, err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("ReadToken accepted invalid token %q", got)
+			}
+			if strings.Contains(err.Error(), strings.TrimSpace(tc.token)) && strings.TrimSpace(tc.token) != "" {
+				t.Fatalf("error leaks token contents: %v", err)
+			}
+		})
+	}
+}
+
+// EnsureToken must fail closed on an existing but unusable token file. Silently
+// regenerating would revoke every paired device; returning a weak token would
+// weaken authentication.
+func TestEnsureTokenDoesNotReplaceUnusableExistingToken(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		mode os.FileMode
+	}{
+		{"too short", "short\n", 0o600},
+		{"group readable", strings.Repeat("a", 40) + "\n", 0o640},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.mode != 0o600 && runtime.GOOS == "windows" {
+				t.Skip("Windows has no POSIX permission bits")
+			}
+			configPath := filepath.Join(t.TempDir(), "redline.yaml")
+			path := apiauth.TokenPath(configPath)
+			if err := os.WriteFile(path, []byte(tc.body), tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(path, tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			if token, err := apiauth.EnsureToken(configPath); err == nil {
+				t.Fatalf("EnsureToken returned %q for an unusable token file", token)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(data) != tc.body {
+				t.Fatalf("EnsureToken rewrote the existing file: %q", data)
+			}
+		})
+	}
+}
+
+func TestRotateTokenLeavesNoTemporaryFilesAndProducesValidToken(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "redline.yaml")
+	if _, err := apiauth.EnsureToken(configPath); err != nil {
+		t.Fatal(err)
+	}
+	rotated, err := apiauth.RotateToken(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := apiauth.ReadToken(configPath)
+	if err != nil || stored != rotated {
+		t.Fatalf("stored token = %q, %v; want %q", stored, err, rotated)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "api-token" {
+		t.Fatalf("directory contains leftovers: %v", entries)
 	}
 }
