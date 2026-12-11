@@ -473,7 +473,13 @@ func matchPattern(path, pattern string) bool {
 			if suffix == "" {
 				return strings.HasPrefix(path, prefix)
 			}
-			return strings.HasPrefix(path, prefix) && strings.Contains(path, suffix)
+			// The suffix must be whole path components, not a substring of one.
+			remaining := strings.TrimPrefix(path, prefix)
+			return strings.HasPrefix(path, prefix) &&
+				(remaining == suffix ||
+					strings.HasPrefix(remaining, suffix+"/") ||
+					strings.HasSuffix(remaining, "/"+suffix) ||
+					strings.Contains(remaining, "/"+suffix+"/"))
 		}
 	}
 
