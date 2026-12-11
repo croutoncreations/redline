@@ -376,10 +376,7 @@ func (m Manager) requireClean(ctx context.Context, repository string) error {
 }
 
 func (m Manager) runner() redprocess.Runner {
-	if m.Runner != nil {
-		return m.Runner
-	}
-	return redprocess.ExecRunner{}
+	return redprocess.OrExec(m.Runner)
 }
 
 func ArtifactPath(outputDirectory, runID, phase, stream string) string {
