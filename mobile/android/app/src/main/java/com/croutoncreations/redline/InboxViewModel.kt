@@ -118,8 +118,6 @@ class InboxViewModel(
     private var loadJob: Job? = null
     private var autosaveJob: Job? = null
 
-    /** Profiles whose account label was looked up for the Done list, so a missing one is not asked for again. */
-
     fun refresh() {
         val filter = _state.value.filter
         loadSettings()
