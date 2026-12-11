@@ -22,8 +22,7 @@ queued job to complete successfully. Proposed and snoozed items block; dismissed
 do not. Missing queued jobs fail closed. A positive interval limits repeated empty scans, while
 continuation attempts bypass this new-cycle gate so their own proposals cannot deadlock them.
 
-The workflow
-It supports repository-local backlog documents and existing read-only issue/PR access. A complete
+The discovery workflow supports repository-local backlog documents and existing read-only issue/PR access. A complete
 proposed brief includes expected deliverables and verification. Personal notes and session histories
 are outside the initial source scope. The template's requirements exclude writing/publishing hooks;
 agent instructions are not an OS sandbox or a replacement for execution-profile policy.

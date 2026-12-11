@@ -6,16 +6,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
-### Fixed
-
-- An unavailable continuation now leaves the job failed with a clear recovery explanation;
-  explicit Retry starts fresh while retaining old workspace files and run history. Continuations
-  retain the prompt loaded before execution, even if the agent changes its prompt file, and
-  managed workspace progress notes are ignored by Git before the agent starts.
-
-- Mobile inbox undo messages expire after a touch ends instead of remaining stuck on touch-only
-  screens. Holding a touch, hovering with a mouse, or focusing Undo still keeps the action available.
-
 ### Documentation
 
 - Profiles and tasks now lists the `REDLINE_*` environment variables that prepare and finalize
@@ -135,6 +125,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   run low), matching the phone.
 
 ### Fixed
+
+- An unavailable continuation now leaves the job failed with a clear recovery explanation;
+  explicit Retry starts fresh while retaining old workspace files and run history. Continuations
+  retain the prompt loaded before execution, even if the agent changes its prompt file, and
+  managed workspace progress notes are ignored by Git before the agent starts.
+
+- Mobile inbox undo messages expire after a touch ends instead of remaining stuck on touch-only
+  screens. Holding a touch, hovering with a mouse, or focusing Undo still keeps the action available.
 
 - The web dashboard shows a recurring job interval that is not a whole number of hours in minutes
   (for example "90m") instead of rounding it to "2h". Intervals are shown rounded to the nearest

@@ -217,6 +217,11 @@ service environment):
 The harness itself also gets `REDLINE_RUN_ID`, `REDLINE_TASK_ID`, `REDLINE_TASK_NAME`,
 `REDLINE_WORKSPACE_DIR`, `REDLINE_SESSION_ID` and `REDLINE_RESULT_FILE`.
 
+For report-only tasks such as release readiness, choose a profile whose prepare/finalize hooks
+and custom harness commands do not change repository files, commit, push, open pull requests,
+publish, deploy, or release. A task prompt does not disable these commands; prepare hooks run
+before the agent receives the prompt.
+
 ## When a job hits the usage limit
 
 Claude Code, Codex CLI, and pi runs are checked for a usage-limit stop. The check reads the
@@ -331,11 +336,6 @@ Run records expose the actual `execution_profile_id` and `resumed_from_run_id`; 
 its preferred profile and its explicit fallback list. A task waiting to continue exposes
 `continuation_run_id`. The original prompt is retained across attempts; changing its scope
 requires a new task rather than silently changing partially completed work.
-
-For report-only tasks such as release readiness, choose a profile whose prepare/finalize hooks
-and custom harness commands do not change repository files, commit, push, open pull requests,
-publish, deploy, or release. A task prompt does not disable these commands; prepare hooks run
-before the agent receives the prompt.
 
 ## Minimal profiles
 
