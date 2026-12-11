@@ -16,32 +16,38 @@ redline run logs <run-id> --json
 A run can also propose follow-up jobs by writing JSON to `REDLINE_FOLLOWUPS_FILE`. They wait in your
 inbox until you queue them; see [Follow-ups](followups.md).
 
-## Since you last checked
+## Since your last visit
 
-The web dashboard and mobile web **Runs** tab show a digest of results after your last explicit
-check. Each result includes its summary, artifact links, current job state and any open follow-ups.
-Quota-paused attempts are labelled separately from failures. Counts describe **run attempts**, so a
-job continued on another account can have more than one result. In-progress runs are counted
-separately and never acknowledged before completion.
+The web dashboard and mobile web **Runs** tab lead with an outcome briefing, rather than a list of
+attempts to mark read. Related attempts are grouped by job. Up to three short, attributed result
+summaries give the overview; expandable evidence links to the recorded runs and artifacts. These
+are summaries of recorded agent reports, not an independent verification of their claims.
 
-**Mark these checked** acknowledges only the displayed page (up to 20 attempts, oldest first).
-When more results remain, the next page appears. Results completed while you read remain for the
-next page too. Viewing the digest or opening a result does not acknowledge it. **Refresh results**
-loads a new snapshot; live dashboard updates leave the page you are reading in place.
+**Needs you** shows jobs that currently need failure recovery. An earlier failed attempt is not an
+outstanding problem when the job has since succeeded, is running again, or is queued to continue.
+Quota waits stay in the background. Optional follow-up proposals remain separate from required
+intervention; seeing the briefing never queues, dismisses or marks those proposals read.
 
-The checkpoint is stored by the service and shared across devices, so checking on your phone also
-catches up the desktop. It is independent of run read badges and inbox review/queue/dismiss actions.
-On upgrade, the initial checkpoint starts after existing completed runs, so the digest begins with
-new results. Older results remain available in Activity; upgrading does not change their read badges.
+The briefing covers all completions in its snapshot and bounds its detailed representatives to
+100 jobs, prioritizing attention items. It tells you when more job details remain in Activity.
+Current unresolved failures remain visible even after you have seen an earlier briefing; visiting
+does not resolve them. In-progress runs are never acknowledged as completed work.
 
-- `GET /v1/digest` returns `checked_through`, `through_sequence`, optional `checked_at`, total
-  completed/failed/paused counts (`completed`, `failed`, `waiting`), `in_progress`, `more`, and `runs`.
-  Each run includes `task_name`, `task_state`, and `open_followups` alongside the ordinary run fields.
-- `POST /v1/digest/check` with `{"through_sequence": <value from the displayed page>}` advances
+The client records your visit only after the briefing is visible. It keeps that snapshot stable
+while you read, including a short reload within the same visit. **Refresh briefing** explicitly
+checks for newer results. The service checkpoint is shared across devices and advances only through
+the displayed snapshot: work completed while you read remains for the next briefing. Run read badges
+and inbox decisions are independent. Older output remains in Activity.
+
+- `GET /v1/digest` is read-only and returns the checkpoint, whole-period attempt counts and a
+  `briefing` containing job-level outcomes and current attention items. `runs` contains bounded
+  representative evidence for drill-down, rather than an oldest-first page to clear.
+- `POST /v1/digest/check` with `{"through_sequence": <value from the displayed briefing>}` advances
   the checkpoint monotonically. Future and negative sequences are rejected; an older tab cannot
   move it backwards. Both endpoints require normal API authentication.
 
-This is an on-demand digest, with no scheduled notification or message delivery.
+This is an on-demand briefing, with no scheduled notification, message delivery or additional model
+call. The existing upgrade checkpoint continues to separate new results from historical Activity.
 
 ## Lifecycle events
 

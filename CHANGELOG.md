@@ -18,16 +18,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- The dashboard and mobile web digest now lead with an outcome briefing and a separate **Needs you**
+  section. Related attempts are grouped by job, routine quota waits stay in the background, and
+  recorded evidence is available on expansion. Visible briefings advance the shared visit checkpoint
+  without a mark-read chore; unresolved failures and inbox decisions remain actionable.
+
 - Suggested-job discovery can target a configured repository and run once, at a regular minimum
   interval, or after its earlier suggestions are handled. Choose whether queueing is enough or
   queued jobs must succeed before discovery resumes; all runs still require eligible capacity.
 
 - The job editor's additional-account checklist now has **Select all compatible** and **Clear all**
   controls. Clear all also removes unavailable saved routes without changing the primary profile.
-
-- **Since you last checked.** The dashboard and mobile web Runs tab collect completed, failed,
-  and quota-paused run results with artifact links and follow-ups. Explicitly checking a page
-  saves a shared checkpoint across devices, leaving newer results and inbox decisions untouched.
 
 - Follow-ups queued with **Any account with surplus** remain eligible across compatible subscription
   profiles, including other providers with matching workspace and lifecycle settings. Queue now
