@@ -82,6 +82,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- A Codex usage response whose 5-hour or weekly window has no reset time is now rejected as
+  incomplete. It was read as resetting at 1970-01-01, which fed the scheduler a window that looked
+  already over.
 - Banked reset expiry dates no longer come from resets you cannot use. A paused or not-yet-active
   Claude reset could replace the spendable reset's deadline in the menu bar, the mobile web
   dashboard and the Android app (for example "1 available" with the paused reset's date).
