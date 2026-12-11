@@ -191,3 +191,21 @@ func TestEvaluateRoutesCreditsSnapshots(t *testing.T) {
 		t.Fatalf("evaluate = %+v", got)
 	}
 }
+
+// A grant that already lapsed can no longer be spent, so it must not drive
+// firesale on the grants that are still live.
+func TestCreditsFiresaleIgnoresAnAlreadyExpiredGrant(t *testing.T) {
+	later := now.Add(29 * 24 * time.Hour)
+	lapsed := now.Add(-time.Hour)
+	s := creditsSnapshot(150, 29*24*time.Hour, "firesale")
+	s.Credits.PromoGranted = 200
+	s.Weekly.Remaining = 150.0 / 200
+	s.Credits.Grants = []decision.CreditGrant{
+		{Kind: "promo", Amount: 100, Remaining: 50, ExpiresAt: &lapsed},
+		{Kind: "promo", Amount: 100, Remaining: 100, ExpiresAt: &later},
+	}
+	got := decision.EvaluateCredits(creditsInput(s))
+	if got.Decision != decision.Wait || got.Firesale {
+		t.Fatalf("an expired grant triggered firesale on a fresh grant: %+v", got)
+	}
+}
