@@ -29,11 +29,13 @@ Quota waits stay in the background. Optional follow-up proposals remain separate
 intervention; seeing the briefing never queues, dismisses or marks those proposals read.
 
 The briefing covers all completions in its snapshot and bounds its detailed representatives to
-100 jobs, prioritizing attention items. It tells you when more job details remain in Activity.
+100 jobs, prioritizing attention items. It shows counts and statuses for omitted job details;
+the underlying run records remain unchanged.
 Current unresolved failures remain visible even after you have seen an earlier briefing; visiting
 does not resolve them. In-progress runs are never acknowledged as completed work.
 
-The client records your visit only after the briefing is visible. It keeps that snapshot stable
+The client records your visit after at least half the overview has been visible for one second
+in the foreground, without an obscuring dialog. It keeps that snapshot stable
 while you read, including a short reload within the same visit. **Refresh briefing** explicitly
 checks for newer results. The service checkpoint is shared across devices and advances only through
 the displayed snapshot: work completed while you read remains for the next briefing. Run read badges
