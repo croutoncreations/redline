@@ -212,3 +212,26 @@ func TestClaudeNativeAcceptsOnlyAnExplicitlyInactiveShortWindow(t *testing.T) {
 		})
 	}
 }
+
+// A window with no reset time must not be read as resetting at the Unix epoch:
+// a fresh-looking snapshot with a 1970 reset would feed the scheduler a window
+// that is already "over".
+func TestCodexNativeRejectsWindowWithoutResetTime(t *testing.T) {
+	for name, body := range map[string]string{
+		"weekly":      `{"rate_limit":{"primary_window":{"used_percent":2,"limit_window_seconds":604800}}}`,
+		"weekly zero": `{"rate_limit":{"primary_window":{"used_percent":2,"limit_window_seconds":604800,"reset_at":0,"reset_after_seconds":0}}}`,
+		"five hour":   `{"rate_limit":{"primary_window":{"used_percent":30,"limit_window_seconds":18000},"secondary_window":{"used_percent":40,"limit_window_seconds":604800,"reset_at":1785259059}}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(body))
+			}))
+			defer server.Close()
+			client := nativeusage.Client{HTTPClient: server.Client(), Credentials: staticCredentials{token: "token"}, CodexUsageURL: server.URL, Now: time.Now}
+			got, _, err := client.Fetch(context.Background(), config.Provider{Provider: "codex"})
+			if err == nil {
+				t.Fatalf("snapshot=%#v, want an error for a window with no reset time", got)
+			}
+		})
+	}
+}
