@@ -103,6 +103,8 @@
     }
     const observer = new IntersectionObserver(entries => { intersects = entries.some(entry => entry.isIntersecting); visibilityChanged(); }, {threshold:0});
     observer.observe(root);
+    // A modal can obscure an intersecting panel without scrolling it away.
+    new MutationObserver(visibilityChanged).observe(document.body, {subtree:true, attributes:true, attributeFilter:['open']});
     document.addEventListener('visibilitychange', visibilityChanged);
     window.addEventListener('pageshow', visibilityChanged);
     refresh.addEventListener('click', () => load({refresh:true}));

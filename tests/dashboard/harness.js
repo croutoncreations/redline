@@ -331,6 +331,7 @@ async function loadDashboard(page, options = {}) {
       : json(200, state.digest || {cache_scope:'test-server', checked_through:0, through_sequence:0, total:0, completed:0, failed:0, in_progress:0, more:false, runs:[]});
     if (url.pathname === '/v1/digest/check' && method === 'POST') {
       const body = request.postDataJSON();
+      state.requests.push({method, path:url.pathname, body});
       (state.checkedDigestSequences ||= []).push(body.through_sequence);
       if (state.digestCheckError) return json(500, {error:'checkpoint unavailable'});
       if (state.onDigestCheck) state.onDigestCheck(body, state);
@@ -554,6 +555,7 @@ async function loadMobileDashboard(page, options = {}) {
       : json(200, state.digest || {cache_scope:'test-server', checked_through:0, through_sequence:0, total:0, completed:0, failed:0, in_progress:0, more:false, runs:[]});
     if (url.pathname === '/v1/digest/check' && method === 'POST') {
       const body = request.postDataJSON();
+      state.requests.push({method, path:url.pathname, body});
       (state.checkedDigestSequences ||= []).push(body.through_sequence);
       if (state.digestCheckError) return json(500, {error:'checkpoint unavailable'});
       if (state.onDigestCheck) state.onDigestCheck(body, state);

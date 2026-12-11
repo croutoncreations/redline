@@ -1304,7 +1304,10 @@ async function apiRequest(path,options={}) {
   const response = await fetch(path,{...options,headers:{Accept:'application/json','Content-Type':'application/json',...(options.headers || {})}});
   if (response.status === 204) return null;
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(new Error(data.error || `HTTP ${response.status}`),{status:response.status});
+  if (!response.ok) {
+    if (response.status === 401) briefing.clear();
+    throw Object.assign(new Error(data.error || `HTTP ${response.status}`),{status:response.status});
+  }
   return data;
 }
 async function loadTaskTemplates() {
@@ -1924,6 +1927,7 @@ let digestSnapshot = null;
 const briefing = RedlineBriefing.create({
   root:$('#digest-panel'), request:apiRequest,
   scope:() => location.origin,
+  isActive:() => !document.querySelector('dialog[open]'),
   onSnapshot:data => { digestSnapshot = data; },
   onRun:openLogs,
   onInbox:async () => { await loadFollowups(); $('#inbox-panel').scrollIntoView({behavior:'smooth'}); }

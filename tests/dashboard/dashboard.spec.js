@@ -1857,6 +1857,16 @@ test('briefing saves only while visible and retries failed acknowledgements expl
   await expect(page.locator('#digest-error')).toBeHidden();
 });
 
+test('briefing waits until an obscuring dialog closes before acknowledging', async ({ page }) => {
+  const state = await loadDashboard(page,{digest:briefingFixture()});
+  await page.locator('#digest-panel').scrollIntoViewIfNeeded();
+  await page.evaluate(() => document.querySelector('#logs-dialog').showModal());
+  await page.clock.runFor(1300);
+  expect(state.checkedDigestSequences).toBeUndefined();
+  await page.evaluate(() => document.querySelector('#logs-dialog').close());
+  await expect.poll(() => state.checkedDigestSequences).toEqual([20]);
+});
+
 test('briefing renders empty state and safely escapes attention and overflow', async ({ page }) => {
   const digest = briefingFixture();
   digest.briefing.needs_you = [{task_id:'bad',task_name:'<img src=x onerror=alert(1)>',run_id:'failed-run',status:'needs_you',attempts:0,reason:'<script>unsafe</script>',warnings:['<b>Warning</b>']}];
