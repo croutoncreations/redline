@@ -508,7 +508,7 @@ func claudeBankedResets(status *claudeResetStatus, now time.Time) *decision.Bank
 	if status == nil || !status.Eligible {
 		return nil
 	}
-	resets := decision.BankedResets{}
+	resets := decision.BankedResets{ObservedAt: now}
 	for _, grant := range status.Grants {
 		if grant.ResetsLeft == nil || *grant.ResetsLeft < 0 {
 			return nil

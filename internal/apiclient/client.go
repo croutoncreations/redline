@@ -17,6 +17,17 @@ type Client struct {
 	HTTPClient *http.Client
 }
 
+// StatusError is a non-2xx API response.
+type StatusError struct {
+	Method, Path string
+	Code         int
+	Message      string
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("%s %s: %d %s", e.Method, e.Path, e.Code, e.Message)
+}
+
 func (c Client) Do(ctx context.Context, method, path string, body, output any) error {
 	var reader io.Reader
 	if body != nil {
@@ -55,7 +66,7 @@ func (c Client) Do(ctx context.Context, method, path string, body, output any) e
 		if problem.Error == "" {
 			problem.Error = resp.Status
 		}
-		return fmt.Errorf("%s %s: %d %s", method, path, resp.StatusCode, problem.Error)
+		return &StatusError{Method: method, Path: path, Code: resp.StatusCode, Message: problem.Error}
 	}
 	if output != nil {
 		if err := json.NewDecoder(resp.Body).Decode(output); err != nil {
