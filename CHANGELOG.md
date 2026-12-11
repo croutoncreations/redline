@@ -83,6 +83,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Fixed
 
 - The Android credits card no longer words a sample just under an hour or a day old as "60 mins ago" or "24 hrs ago"; it rolls over to "1 hr ago" or "1 day ago".
+- `redline status --provider <id>` for an account that is configured but has no usage snapshot yet (for example before the provider login) now says so, with the account state and sign-in hint from `redline account list`, and exits 2, instead of failing with a 404 `record not found`.
 - Banked reset expiry dates no longer come from resets you cannot use. A paused or not-yet-active
   Claude reset could replace the spendable reset's deadline in the menu bar, the mobile web
   dashboard and the Android app (for example "1 available" with the paused reset's date).
