@@ -1817,19 +1817,22 @@ test('briefing remains stable on reload and refresh with no newer results update
   const digest = briefingFixture();
   digest.briefing.needs_you = [{task_id:'failed',task_name:'Fix this',run_id:'failed-run',status:'needs_you',attempts:0,reason:'Tests failed'}];
   digest.briefing.counts.needs_you = 1;
+  digest.briefing.headline = '1 job result ready. 1 job needs your attention.';
   const state = await loadDashboard(page, {digest});
   await page.locator('#digest-panel').scrollIntoViewIfNeeded();
   await expect.poll(() => state.checkedDigestSequences).toEqual([20]);
   state.digest = {...briefingFixture(), checked_through:20, through_sequence:21, briefing:{...briefingFixture().briefing,headline:'Newer work'}};
   await page.reload();
-  await expect(page.locator('#digest-runs')).toContainText('One job completed');
+  await expect(page.locator('#digest-runs')).toContainText('1 job result ready.');
+  await expect(page.locator('.briefing-overview h3')).not.toContainText('needs your attention');
   await expect(page.locator('#digest-runs')).not.toContainText('Fix this');
-  await expect(page.locator('#digest-meta')).toContainText('Saved for this visit');
+  await expect(page.locator('#digest-meta')).toContainText('New results available');
   expect(state.checkedDigestSequences).toEqual([20]);
   state.digest = {...state.digest,through_sequence:20,briefing:{...state.digest.briefing,total_jobs:0,headline:'No new outcomes',outcomes:[],summary:[]}};
   await page.locator('#digest-refresh').click();
   await expect(page.locator('#digest-meta')).toContainText('No newer results');
-  await expect(page.locator('#digest-runs')).toContainText('One job completed');
+  await expect(page.locator('#digest-runs')).toContainText('1 job result ready.');
+  await expect(page.locator('#digest-runs')).toContainText('Job reports: verified retry examples.');
   await expect(page.locator('.briefing-attention')).toContainText('Nothing needs your attention');
 });
 
