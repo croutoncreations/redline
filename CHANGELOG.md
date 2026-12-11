@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- Config validation errors now include the offending value and a fix hint: a missing or unknown
+  `active_policy`, `database`, or `providers` entry, `weekly_policy`, `session_reserve`,
+  `banked_resets` `on_expiry`, and `reset_signals` `poll_interval`/`firesale` settings.
+
 ### Documentation
 
 - Profiles and tasks now lists the `REDLINE_*` environment variables that prepare and finalize
