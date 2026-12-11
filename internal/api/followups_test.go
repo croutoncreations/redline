@@ -569,3 +569,13 @@ func TestRunBulkFollowupsRespectVisibleSelectionAndSnooze(t *testing.T) {
 		}
 	}
 }
+
+func TestRunBulkFollowupsBoundsExplicitSelection(t *testing.T) {
+	server, _ := followupServer(t)
+	for _, action := range []string{"queue-all", "dismiss-all"} {
+		status, _ := send(t, http.MethodPost, server.URL+"/v1/runs/run-1/followups/"+action, map[string]any{"ids": make([]string, 501)})
+		if status != http.StatusBadRequest {
+			t.Fatalf("%s oversized selection status=%d", action, status)
+		}
+	}
+}

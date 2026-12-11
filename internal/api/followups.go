@@ -469,6 +469,10 @@ func (s *Server) runFollowupsAction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	if len(request.IDs) > 500 {
+		writeJSON(w, http.StatusBadRequest, problem{Error: "at most 500 follow-up ids are allowed"})
+		return
+	}
 	open, err := s.store.ListFollowups(r.Context(), store.FollowupFilter{RunID: runID,
 		States: []domain.FollowupState{domain.FollowupProposed}, Limit: 500})
 	if err != nil {
