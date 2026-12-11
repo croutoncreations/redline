@@ -39,12 +39,16 @@ checks for newer results. The service checkpoint is shared across devices and ad
 the displayed snapshot: work completed while you read remains for the next briefing. Run read badges
 and inbox decisions are independent. Older output remains in Activity.
 
-- `GET /v1/digest` is read-only and returns the checkpoint, whole-period attempt counts and a
+- `GET /v1/digest` leaves the visit checkpoint unchanged and returns whole-period attempt counts and a
   `briefing` containing job-level outcomes and current attention items. `runs` contains bounded
   representative evidence for drill-down, rather than an oldest-first page to clear.
 - `POST /v1/digest/check` with `{"through_sequence": <value from the displayed briefing>}` advances
   the checkpoint monotonically. Future and negative sequences are rejected; an older tab cannot
   move it backwards. Both endpoints require normal API authentication.
+
+Briefing caches are scoped to the service instance and restored only after an authenticated fetch.
+The client includes that scope when acknowledging a snapshot; a different paired service cannot
+accept its checkpoint. A service restart invalidates the short-lived client cache.
 
 This is an on-demand briefing, with no scheduled notification, message delivery or additional model
 call. The existing upgrade checkpoint continues to separate new results from historical Activity.
