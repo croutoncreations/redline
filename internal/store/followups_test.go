@@ -2,6 +2,8 @@ package store_test
 
 import (
 	"errors"
+	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -524,5 +526,155 @@ func TestBulkFollowupMutationsRefuseItemSnoozedAfterSelection(t *testing.T) {
 				t.Fatalf("snoozed item changed: %+v", got)
 			}
 		})
+	}
+}
+
+func TestFailedFollowupQueuePreservesDraftAndInbox(t *testing.T) {
+	for _, failure := range []string{"missing profile", "invalid tier", "incompatible route", "duplicate task", "bulk snoozed"} {
+		t.Run(failure, func(t *testing.T) {
+			t.Parallel()
+			db := openTaskDB(t)
+			item := proposeOne(t, db, store.FollowupPolicy{})
+			if err := db.SaveFollowupPrompt(t.Context(), item.ID, "Keep the earlier saved draft.", fuBase); err != nil {
+				t.Fatal(err)
+			}
+			request := store.QueueFollowupRequest{ProfileID: "tc-katie", Prompt: "An edit submitted with the failed queue action."}
+			switch failure {
+			case "missing profile":
+				request.ProfileID = "missing"
+			case "invalid tier":
+				request.Tier = "invalid"
+			case "incompatible route":
+				profile, err := db.GetProfile(t.Context(), request.ProfileID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				profile.ID, profile.Repository = "other-repo", "/repos/other"
+				if err := db.CreateProfile(t.Context(), profile, fuBase); err != nil {
+					t.Fatal(err)
+				}
+				request.FallbackProfileIDs = []string{profile.ID}
+			case "duplicate task":
+				task := domain.Task{ID: "followup-" + strings.TrimPrefix(item.ID, "fu_"), Name: "Existing job", ExecutionProfileID: request.ProfileID, Type: domain.OneOff}
+				if err := db.CreateTask(t.Context(), task, fuBase); err != nil {
+					t.Fatal(err)
+				}
+			case "bulk snoozed":
+				request.ProposedOnly = true
+				if err := db.SnoozeFollowup(t.Context(), item.ID, fuBase.Add(time.Hour), fuBase); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, err := db.GetFollowup(t.Context(), item.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tasksBefore, err := db.ListTasks(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.QueueFollowup(t.Context(), item.ID, request, fuBase.Add(time.Minute)); err == nil {
+				t.Fatal("queue should fail")
+			}
+			after, err := db.GetFollowup(t.Context(), item.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(before, after) {
+				t.Fatalf("failed queue changed follow-up:\nbefore: %+v\nafter: %+v", before, after)
+			}
+			tasksAfter, err := db.ListTasks(t.Context())
+			if err != nil || !reflect.DeepEqual(tasksBefore, tasksAfter) {
+				t.Fatalf("failed queue changed tasks: before=%+v after=%+v err=%v", tasksBefore, tasksAfter, err)
+			}
+		})
+	}
+}
+
+func TestFollowupQueueCommitsTheSelectedPrompt(t *testing.T) {
+	for _, mode := range []string{"current draft", "queue edit", "return to proposal"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			db := openTaskDB(t)
+			item := proposeOne(t, db, store.FollowupPolicy{})
+			want := "The latest saved draft."
+			if err := db.SaveFollowupPrompt(t.Context(), item.ID, want, fuBase); err != nil {
+				t.Fatal(err)
+			}
+			request := store.QueueFollowupRequest{ProfileID: "tc-katie"}
+			switch mode {
+			case "queue edit":
+				want = "The prompt submitted with Queue."
+				request.Prompt = want
+			case "return to proposal":
+				want = item.ProposedPrompt
+				request.Prompt = want
+			}
+			task, err := db.QueueFollowup(t.Context(), item.ID, request, fuBase.Add(time.Minute))
+			if err != nil {
+				t.Fatal(err)
+			}
+			queued, err := db.GetFollowup(t.Context(), item.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if task.Prompt != want || queued.Prompt != want || queued.Edited != (want != item.ProposedPrompt) || queued.State != domain.FollowupQueued {
+				t.Fatalf("task and queued draft must match %q: task=%+v follow-up=%+v", want, task, queued)
+			}
+		})
+	}
+}
+
+func TestConcurrentDraftSaveAndFollowupQueueUseOnePrompt(t *testing.T) {
+	db := openTaskDB(t)
+	fuRun(t, db, "tc-audit", "run-concurrent")
+	proposals := make([]domain.FollowupProposal, 40)
+	for i := range proposals {
+		proposals[i] = emailProposal()
+		proposals[i].Key = fmt.Sprintf("concurrent-%d", i)
+	}
+	if _, err := db.ProposeFollowups(t.Context(), "run-concurrent", proposals, store.FollowupPolicy{}, fuBase); err != nil {
+		t.Fatal(err)
+	}
+	items, err := db.ListFollowups(t.Context(), store.FollowupFilter{RunID: "run-concurrent"})
+	if err != nil || len(items) != len(proposals) {
+		t.Fatalf("items=%d err=%v", len(items), err)
+	}
+	// Either operation may win. A successful edit must be the prompt queued;
+	// if queue wins, the editor must receive a conflict rather than save a
+	// draft which differs from the job that will run.
+	for _, item := range items {
+		start := make(chan struct{})
+		saved := make(chan error, 1)
+		type queueResult struct {
+			task domain.Task
+			err  error
+		}
+		queued := make(chan queueResult, 1)
+		const edited = "The edit racing the queue action."
+		go func() {
+			<-start
+			saved <- db.SaveFollowupPrompt(t.Context(), item.ID, edited, fuBase.Add(time.Minute))
+		}()
+		go func() {
+			<-start
+			task, err := db.QueueFollowup(t.Context(), item.ID, store.QueueFollowupRequest{ProfileID: "tc-katie"}, fuBase.Add(time.Minute))
+			queued <- queueResult{task, err}
+		}()
+		close(start)
+		saveErr, result := <-saved, <-queued
+		if result.err != nil {
+			t.Fatal(result.err)
+		}
+		want := edited
+		if errors.Is(saveErr, store.ErrConflict) {
+			want = item.ProposedPrompt
+		} else if saveErr != nil {
+			t.Fatal(saveErr)
+		}
+		stored, err := db.GetFollowup(t.Context(), item.ID)
+		if err != nil || stored.Prompt != want || result.task.Prompt != want {
+			t.Fatalf("save=%v queued prompt=%q stored prompt=%q want=%q err=%v", saveErr, result.task.Prompt, stored.Prompt, want, err)
+		}
 	}
 }

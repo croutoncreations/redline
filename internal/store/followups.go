@@ -420,17 +420,26 @@ WHERE state IN ('proposed','snoozed') GROUP BY state, severity, read_at IS NULL`
 // SaveFollowupPrompt stores an edited agent prompt for an open follow-up.
 // Saving the proposed text again clears the edit.
 func (d *DB) SaveFollowupPrompt(ctx context.Context, id, prompt string, now time.Time) error {
+	if err := validateFollowupPrompt(prompt); err != nil {
+		return err
+	}
+	result, err := d.db.ExecContext(ctx, saveFollowupPromptSQL, prompt, prompt, prompt, formatTime(now), formatTime(now), id)
+	return d.requireOpenChange(ctx, id, result, err, "save follow-up prompt")
+}
+
+const saveFollowupPromptSQL = `UPDATE followups SET
+edited_prompt = CASE WHEN ? = proposed_prompt THEN NULL ELSE ? END,
+edited_at = CASE WHEN ? = proposed_prompt THEN NULL ELSE ? END, updated_at = ?
+WHERE id = ? AND state IN ('proposed','snoozed')`
+
+func validateFollowupPrompt(prompt string) error {
 	if strings.TrimSpace(prompt) == "" {
 		return fmt.Errorf("prompt is required")
 	}
 	if len(prompt) > MaxFollowupPromptBytes {
 		return fmt.Errorf("prompt must be at most %d bytes", MaxFollowupPromptBytes)
 	}
-	result, err := d.db.ExecContext(ctx, `UPDATE followups SET
-edited_prompt = CASE WHEN ? = proposed_prompt THEN NULL ELSE ? END,
-edited_at = CASE WHEN ? = proposed_prompt THEN NULL ELSE ? END, updated_at = ?
-WHERE id = ? AND state IN ('proposed','snoozed')`, prompt, prompt, prompt, formatTime(now), formatTime(now), id)
-	return d.requireOpenChange(ctx, id, result, err, "save follow-up prompt")
+	return nil
 }
 
 // ResetFollowupPrompt returns to the prompt the run proposed.
@@ -566,7 +575,7 @@ type QueueFollowupRequest struct {
 	// in the same transaction as the inbox transition.
 	FallbackProfileIDs []string
 	ProfileID          string
-	// Prompt, when set, is saved as the edited prompt before queueing.
+	// Prompt, when set, is saved as the edited prompt in the queue transaction.
 	Prompt string
 	Note   string
 	// Footer is the provenance block appended to the prompt.
@@ -579,22 +588,42 @@ type QueueFollowupRequest struct {
 // follow-up queued, in one transaction.
 func (d *DB) QueueFollowup(ctx context.Context, id string, request QueueFollowupRequest, now time.Time) (domain.Task, error) {
 	if request.Prompt != "" {
-		if err := d.SaveFollowupPrompt(ctx, id, request.Prompt, now); err != nil {
+		if err := validateFollowupPrompt(request.Prompt); err != nil {
 			return domain.Task{}, err
 		}
-	}
-	item, err := d.GetFollowup(ctx, id)
-	if err != nil {
-		return domain.Task{}, err
-	}
-	if item.State != domain.FollowupProposed && item.State != domain.FollowupSnoozed {
-		return domain.Task{}, fmt.Errorf("%w: follow-up %q is %s", ErrConflict, id, item.State)
 	}
 	if request.ProfileID == "" {
 		return domain.Task{}, fmt.Errorf("profile is required to queue a follow-up")
 	}
-	if _, err := d.GetProfile(ctx, request.ProfileID); err != nil {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.Task{}, fmt.Errorf("begin queue follow-up: %w", err)
+	}
+	defer tx.Rollback()
+	// Read the current draft under the same transaction that claims the item.
+	// A concurrent editor must either finish before this read or see it queued.
+	item, err := scanFollowup(tx.QueryRowContext(ctx, followupSelect+` WHERE f.id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Task{}, fmt.Errorf("%w: follow-up %q", ErrNotFound, id)
+	}
+	if err != nil {
 		return domain.Task{}, err
+	}
+	if (item.State != domain.FollowupProposed && item.State != domain.FollowupSnoozed) || (request.ProposedOnly && item.State != domain.FollowupProposed) {
+		return domain.Task{}, fmt.Errorf("%w: follow-up %q is %s", ErrConflict, id, item.State)
+	}
+	var profileID string
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM execution_profiles WHERE id = ?`, request.ProfileID).Scan(&profileID); errors.Is(err, sql.ErrNoRows) {
+		return domain.Task{}, ErrNotFound
+	} else if err != nil {
+		return domain.Task{}, fmt.Errorf("read follow-up profile: %w", err)
+	}
+	stamp := formatTime(now)
+	if request.Prompt != "" {
+		if _, err := tx.ExecContext(ctx, saveFollowupPromptSQL, request.Prompt, request.Prompt, request.Prompt, stamp, stamp, id); err != nil {
+			return domain.Task{}, fmt.Errorf("save queued follow-up prompt: %w", err)
+		}
+		item.Prompt = request.Prompt
 	}
 	sections := []string{strings.TrimSpace(item.Prompt)}
 	if note := strings.TrimSpace(request.Note); note != "" {
@@ -620,12 +649,6 @@ func (d *DB) QueueFollowup(ctx context.Context, id string, request QueueFollowup
 	if err := validateTaskDefinition(task); err != nil {
 		return domain.Task{}, err
 	}
-	tx, err := d.db.BeginTx(ctx, nil)
-	if err != nil {
-		return domain.Task{}, fmt.Errorf("begin queue follow-up: %w", err)
-	}
-	defer tx.Rollback()
-	stamp := formatTime(now)
 	result, err := tx.ExecContext(ctx, `UPDATE followups SET state = 'queued', queued_task_id = ?,
 queued_profile_id = ?, snoozed_until = NULL, read_at = COALESCE(read_at, ?), acted_at = ?, updated_at = ?
 WHERE id = ? AND state IN ('proposed','snoozed') AND (NOT ? OR state = 'proposed')`, task.ID, request.ProfileID, stamp, stamp, stamp, id, request.ProposedOnly)
