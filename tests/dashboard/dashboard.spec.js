@@ -1885,6 +1885,8 @@ test('briefing waits until an obscuring dialog closes before acknowledging', asy
 });
 
 test('briefing requires the overview to be visible and disables refresh during acknowledgement', async ({ page }) => {
+  // Keep the initial load from acknowledging before this test positions the panel.
+  await page.addInitScript(() => { window.briefingHidden=true; Object.defineProperty(document,'visibilityState',{get:() => window.briefingHidden ? 'hidden' : 'visible'}); });
   let releaseAck, ackStarted = false;
   const heldAck = new Promise(resolve => { releaseAck=resolve; });
   const state = await loadDashboard(page,{digest:briefingFixture(),extraRoutes:[async ({url,method,json}) => {
@@ -1894,11 +1896,14 @@ test('briefing requires the overview to be visible and disables refresh during a
     await json(200,{checked:true});
     return true;
   }]});
+  await expect(page.locator('.briefing-overview')).toBeVisible();
   await page.evaluate(() => {
     const panel=document.querySelector('#digest-panel');
     panel.style.marginTop='1200px';
     const overview=panel.querySelector('.briefing-overview');
     scrollTo(0, scrollY + overview.getBoundingClientRect().top - innerHeight + 3);
+    window.briefingHidden=false;
+    document.dispatchEvent(new Event('visibilitychange'));
   });
   await page.clock.runFor(1500);
   expect(ackStarted).toBe(false);
@@ -1967,4 +1972,49 @@ test('changing the primary profile flags incompatible saved choices and blocks s
   await page.locator('#task-fallback-clear-all').click();
   await page.getByRole('button', { name: 'Create enabled job' }).click();
   await expect(page.locator('#task-dialog')).not.toBeVisible();
+});
+
+
+test('briefing rechecks current geometry when its visibility observer is delayed', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.briefingHidden = true;
+    Object.defineProperty(document, 'visibilityState', { get: () => window.briefingHidden ? 'hidden' : 'visible' });
+    const nativeFetch = window.fetch;
+    window.fetch = (...args) => {
+      if (String(args[0]).endsWith('/v1/digest/check')) window.briefingAckRequested = true;
+      return nativeFetch(...args);
+    };
+    const NativeObserver = window.IntersectionObserver;
+    window.IntersectionObserver = class extends NativeObserver {
+      constructor(callback, options) {
+        super((entries, observer) => {
+          const overview = entries.find(entry => entry.target.matches('.briefing-overview'));
+          if (overview) window.briefingIntersection = overview.intersectionRatio;
+          if (!window.holdBriefingObserver) callback(entries, observer);
+        }, options);
+      }
+    };
+  });
+  const state = await loadDashboard(page, { digest: briefingFixture() });
+  await page.locator('.briefing-overview').scrollIntoViewIfNeeded();
+  await expect.poll(() => page.evaluate(() => window.briefingIntersection >= .5)).toBe(true);
+  await page.evaluate(() => {
+    window.holdBriefingObserver = true;
+    window.briefingHidden = false;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.clock.runFor(500);
+  await page.evaluate(() => {
+    const panel = document.querySelector('#digest-panel');
+    panel.style.marginTop = '1200px';
+    const overview = panel.querySelector('.briefing-overview');
+    scrollTo(0, scrollY + overview.getBoundingClientRect().top - innerHeight + 3);
+  });
+  await page.clock.runFor(600);
+  expect(await page.evaluate(() => Boolean(window.briefingAckRequested))).toBe(false);
+  expect(state.checkedDigestSequences).toBeUndefined();
+  await page.evaluate(() => { window.holdBriefingObserver = false; });
+  await page.locator('.briefing-overview').scrollIntoViewIfNeeded();
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect.poll(() => state.checkedDigestSequences).toEqual([20]);
 });

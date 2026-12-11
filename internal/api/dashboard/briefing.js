@@ -39,7 +39,17 @@
       content.querySelectorAll('[data-briefing-inbox]').forEach(button => button.addEventListener('click', () => onInbox?.()));
       intersects = false; observer.disconnect(); observer.observe(content.querySelector('.briefing-overview'));
     }
-    function visible() { return intersects && document.visibilityState === 'visible' && isActive() && !root.hidden; }
+    function visible() {
+      if (!intersects || document.visibilityState !== 'visible' || !isActive() || root.hidden) return false;
+      // Observer delivery can lag a scroll or layout change. Recheck geometry
+      // at the acknowledgement deadline instead of trusting its cached ratio.
+      const overview = content.querySelector('.briefing-overview');
+      const rect = overview?.getBoundingClientRect();
+      if (!rect || rect.width <= 0 || rect.height <= 0 || getComputedStyle(overview).visibility !== 'visible') return false;
+      const width = Math.max(0, Math.min(rect.right, document.documentElement.clientWidth) - Math.max(rect.left, 0));
+      const height = Math.max(0, Math.min(rect.bottom, document.documentElement.clientHeight) - Math.max(rect.top, 0));
+      return width * height >= rect.width * rect.height * 0.5;
+    }
     async function acknowledge() {
       if (!snapshot || acknowledged || ackBusy || ackFailed || !visible()) return;
       const data = snapshot, epoch = generation;
