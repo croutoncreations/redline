@@ -1629,7 +1629,7 @@ function fuGroups(items) {
 const fuOrdered = () => fuGroups(fu.items).flatMap(group => group.items);
 
 function fuDoneLabel(item) {
-  if (item.state === 'queued') return `Queued${item.queued_profile_id ? ` on ${fuProfileLabel(item.id, item.queued_profile_id)}` : ''}`;
+  if (item.state === 'queued') return 'Queued';
   if (item.state === 'dismissed') return `Dismissed${item.dismissed_reason ? ` · ${item.dismissed_reason}` : ''}`;
   return title(item.state);
 }
@@ -1728,12 +1728,14 @@ function fuRemoveLocally(id) {
   renderInbox();
 }
 
-async function fuAct(id, action, body, done) {
+async function fuAct(id, action, body, done, onError) {
+  let result;
   fuSetError('');
   try {
-    const result = await fuFetch(fuPath(id, action), body);
+    result = await fuFetch(fuPath(id, action), body);
     await done?.(result);
   } catch (err) {
+    if (onError) { onError(err); return; }
     if (err.status === 401) return;
     if (err.status === 409 && action === 'queue' && /review required/i.test(err.message) && !body?.reviewed) {
       // Review became required since the settings were loaded: open the review instead.
@@ -1746,6 +1748,7 @@ async function fuAct(id, action, body, done) {
     fuSetError(err.status === 409 ? 'That follow-up was already handled elsewhere. The inbox is up to date.' : `Could not ${action} the follow-up: ${err.message}`);
   }
   await loadInbox({force: true});
+  return result;
 }
 
 function fuProfileLabel(id, profileID) {
@@ -1764,13 +1767,14 @@ async function queueFollowup(id, options = {}) {
   if (options.prompt !== undefined) body.prompt = options.prompt;
   if (options.note) body.note = options.note;
   if (options.reviewed) body.reviewed = true;
-  await fuAct(id, 'queue', body, async result => {
+  return fuAct(id, 'queue', body, async result => {
     fuRemoveLocally(id);
     const profile = result.followup?.queued_profile_id || body.profile_id;
     if (profile && !fu.targets.has(id)) await fuTargets(id).catch(() => null);
-    const where = profile ? ` on ${fuProfileLabel(id, profile)}` : '';
+    const routes = result.task?.fallback_execution_profile_ids || [];
+    const where = routes.length ? ` · any of ${routes.length + 1} profiles` : profile ? ` on ${fuProfileLabel(id, profile)}` : '';
     showSnackbar(`Queued${where}${result.dispatch_error ? " · couldn't start now" : ''}`, () => fuAct(id, 'undo', undefined, () => showSnackbar('Back in the inbox')));
-  });
+  }, options.onError);
 }
 
 async function dismissFollowup(id) {
@@ -1914,7 +1918,8 @@ async function confirmFollowupSheet() {
 async function openFollowupReview(id) {
   const item = fuItem(id);
   if (!item) return;
-  fu.review = {id, item, profileID: '', saveTimer: null, opener: document.activeElement};
+  if (fu.review?.busy) return;
+  const review = fu.review = {id, item, profileID: '', saveTimer: null, editVersion: 0, opener: document.activeElement};
   const order = fuOrdered();
   $('#m-fu-review-pos').textContent = `${order.findIndex(x => x.id === id) + 1} of ${order.length}`;
   $('#m-fu-note').value = '';
@@ -1926,13 +1931,13 @@ async function openFollowupReview(id) {
   $('#m-fu-review-back').focus();
   const open = item.state === 'proposed' || item.state === 'snoozed';
   $('#m-fu-review-queue').disabled = $('#m-fu-review-account').disabled = !open;
-  $('#m-fu-prompt-text').readOnly = !open;
+  setReviewBusy(false);
   try {
     const fresh = await fuFetch(fuPath(id), undefined, 'GET');
-    if (fu.review?.id === id && !fu.review.dirty) { fu.review.item = fresh; renderReview(fresh); }
+    if (fu.review === review && !review.editVersion && !review.busy) { review.item = fresh; renderReview(fresh); }
   } catch (_) { /* the list copy is shown */ }
   if (open) await fuTargets(id).catch(() => null);
-  if (fu.review?.id === id) renderReviewQueueLabel();
+  if (fu.review === review) renderReviewQueueLabel();
 }
 
 function renderReview(item) {
@@ -1969,7 +1974,7 @@ function fuSetReviewError(message) {
 
 async function markReviewRead() {
   const review = fu.review;
-  if (!review) return;
+  if (!review || review.busy) return;
   try {
     fu.summary = await fuFetch('/v1/followups/read', {ids: [review.id]});
     review.item.read = true;
@@ -1977,10 +1982,12 @@ async function markReviewRead() {
     if (listed) listed.read = true;
     fuRenderBadge();
     renderInbox();
-    renderReview(review.item);
-    $('#m-fu-review-back').focus();
+    if (fu.review === review) {
+      $('#m-fu-review-read').hidden = true;
+      if (!review.busy) $('#m-fu-review-back').focus();
+    }
   } catch (err) {
-    if (err.status !== 401) fuSetReviewError(`Could not mark it read: ${err.message}`);
+    if (fu.review === review && err.status !== 401) fuSetReviewError(`Could not mark it read: ${err.message}`);
   }
 }
 
@@ -2009,65 +2016,103 @@ function selectReviewTab(name) {
   });
 }
 
-// Prompt edits are saved as a draft on the follow-up shortly after typing stops.
+// Prompt edits are saved in order so an older request cannot overwrite a newer draft.
 function scheduleReviewSave() {
   const review = fu.review;
-  if (!review) return;
+  if (!review || review.busy) return;
+  review.editVersion++;
   review.dirty = true;
   clearTimeout(review.saveTimer);
   $('#m-fu-save-state').textContent = '';
-  review.saveTimer = setTimeout(() => saveReviewPrompt(), 600);
+  review.saveTimer = setTimeout(() => { if (fu.review === review) saveReviewPrompt(); }, 600);
 }
 
 async function saveReviewPrompt() {
   const review = fu.review;
-  if (!review || !review.dirty) return;
+  if (!review || review.busy || !review.dirty) return;
   clearTimeout(review.saveTimer);
   review.dirty = false;
   const prompt = $('#m-fu-prompt-text').value;
-  const request = fuFetch(fuPath(review.id), {prompt}, 'PATCH');
+  const request = Promise.resolve(review.saving).then(() => fuFetch(fuPath(review.id), {prompt}, 'PATCH'));
   review.saving = request.catch(() => null);
   try {
     review.item = await request;
-    if (fu.review === review) $('#m-fu-save-state').textContent = 'Draft saved';
+    if (fu.review === review && !review.busy && !review.dirty && $('#m-fu-prompt-text').value === prompt) {
+      $('#m-fu-save-state').textContent = 'Draft saved';
+    }
   } catch (err) {
-    if (fu.review === review) $('#m-fu-save-state').textContent = err.status === 401 ? '' : `Not saved: ${err.message}`;
+    if (fu.review === review) {
+      review.dirty = true;
+      if (!review.busy) $('#m-fu-save-state').textContent = err.status === 401 ? '' : `Not saved: ${err.message}`;
+    }
   }
+}
+
+function setReviewBusy(busy) {
+  const review = fu.review;
+  if (!review) return;
+  review.busy = busy;
+  const open = ['proposed', 'snoozed'].includes(review.item.state);
+  $('#m-fu-review-back').disabled = $('#m-fu-review-read').disabled = busy;
+  $('#m-fu-review-queue').disabled = $('#m-fu-review-account').disabled = busy || !open;
+  $('#m-fu-prompt-text').readOnly = $('#m-fu-note').readOnly = busy || !open;
+  $('#m-fu-review').setAttribute('aria-busy', String(busy));
+  renderReviewEdited();
 }
 
 async function resetReviewPrompt() {
   const review = fu.review;
-  if (!review) return;
+  if (!review || review.busy) return;
   clearTimeout(review.saveTimer);
-  review.dirty = false;
+  review.editVersion++;
+  setReviewBusy(true);
+  fuSetReviewError('');
   await review.saving;  // a draft save still in flight must not land after the reset
   try {
     review.item = await fuFetch(fuPath(review.id, 'reset-prompt'));
-    $('#m-fu-prompt-text').value = review.item.proposed_prompt || '';
-    $('#m-fu-save-state').textContent = 'Back to the proposed prompt';
-    renderReviewEdited();
+    review.dirty = false;
+    if (fu.review === review) {
+      $('#m-fu-prompt-text').value = review.item.proposed_prompt || '';
+      $('#m-fu-save-state').textContent = 'Back to the proposed prompt';
+    }
   } catch (err) {
-    if (err.status !== 401) $('#m-fu-save-state').textContent = `Could not reset: ${err.message}`;
+    if (fu.review === review && err.status !== 401) fuSetReviewError(`Could not reset: ${err.message}`);
+  } finally {
+    if (fu.review === review) setReviewBusy(false);
   }
 }
 
 async function queueFromReview() {
   const review = fu.review;
-  if (!review) return;
+  if (!review || review.busy) return;
   clearTimeout(review.saveTimer);
-  review.dirty = false;  // the prompt goes with the queue call; no separate draft save
   const prompt = $('#m-fu-prompt-text').value;
   const note = $('#m-fu-note').value.trim();
-  const options = {profileID: review.profileID, note, reviewed: true};
-  // What you see is what runs: an edited prompt is sent with the queue call.
-  if (prompt !== (review.item.proposed_prompt || '')) options.prompt = prompt;
-  closeFollowupReview();
-  await queueFollowup(review.id, options);
+  setReviewBusy(true);
+  fuSetReviewError('');
+  // Finish earlier draft writes before queueing. Always send the displayed prompt,
+  // including when the owner reverted a saved edit to the original proposal.
+  await review.saving;
+  const result = await queueFollowup(review.id, {
+    profileID: review.profileID, prompt, note, reviewed: true,
+    onError: err => {
+      if (fu.review === review && err.status !== 401) fuSetReviewError(`Could not queue the follow-up: ${err.message}`);
+    },
+  });
+  if (fu.review !== review) return;
+  setReviewBusy(false);
+  if (result) {
+    review.dirty = false;
+    closeFollowupReview();
+  } else {
+    review.dirty = prompt !== (review.item.prompt || review.item.proposed_prompt || '');
+  }
 }
 
 function closeFollowupReview() {
   const review = fu.review;
-  if (!review) return;
+  if (!review || review.busy) return;
+  clearTimeout(review.saveTimer);
   if (review.dirty) saveReviewPrompt();
   fu.review = null;
   $('#m-fu-review').hidden = true;
@@ -2079,6 +2124,7 @@ function closeFollowupReview() {
 
 // ── Tab switching ─────────────────────────────────────────────────────────────
 function switchTab(name) {
+  if (fu.review?.busy && name !== 'inbox') return;
   activeTab = name;
   document.querySelectorAll('.m-tab').forEach(btn => {
     const active = btn.dataset.tab === name;

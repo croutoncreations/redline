@@ -107,6 +107,7 @@ function followupsRoute(inbox) {
     if (!p.startsWith('/v1/followups')) return false;
     const body = method === 'GET' ? null : (request.postData() ? request.postDataJSON() : {});
     inbox.requests.push({ method, path: p + url.search, body });
+    if (await inbox.beforeRequest?.({path: p, method, body, json})) return true;
     if (p === '/v1/followups/summary') return json(200, summary()), true;
     if (p === '/v1/followups' && method === 'GET') {
       const param = url.searchParams.get('state') || 'open';
@@ -135,7 +136,7 @@ function followupsRoute(inbox) {
       if (!open) return json(409, { error: 'follow-up is no longer open' }), true;
       if (inbox.settings.require_review && !body.reviewed) return json(409, { error: 'review required: open the follow-up and queue it from its review' }), true;
       Object.assign(item, { state: 'queued', read: true, queued_task_id: `followup-${item.id}`, queued_profile_id: body.profile_id || inbox.targets.default_profile_id });
-      return json(200, { followup: item, task: { id: item.queued_task_id, name: `Follow-up: ${item.title}` } }), true;
+      return json(200, { followup: item, task: { id: item.queued_task_id, name: `Follow-up: ${item.title}`, fallback_execution_profile_ids: inbox.queueFallbacks || [] } }), true;
     }
     if (action === 'undo') { Object.assign(item, { state: 'proposed', queued_task_id: undefined }); return json(200, item), true; }
     if (action === 'dismiss') { Object.assign(item, { state: 'dismissed', read: true }); return json(200, item), true; }
@@ -307,6 +308,84 @@ test('Review shows the finding, and the agent prompt can be edited, reset and qu
   await expect(review).toBeHidden();
   expect(posts(inbox, '/fu-confirm-email/queue')[0].body).toEqual({ profile_id: 'toneclone-cc-katie', prompt: edited, note: 'Check SES first.', reviewed: true });
   await expect(page.locator('#m-snackbar')).toContainText('Queued on katie');
+});
+
+for (const status of [400, 409, 503]) {
+  test(`failed review queue (${status}) keeps the edited prompt and note for retry`, async ({ page }) => {
+    const { inbox } = await openInbox(page);
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    inbox.beforeRequest = async ({path, json}) => {
+      if (!path.endsWith('/queue')) return false;
+      await pending;
+      await json(status, {error: 'The selected account is unavailable'});
+      return true;
+    };
+    await card(page, 'Confirmation email').getByRole('button', { name: /Review/ }).click();
+    const review = page.locator('#m-fu-review');
+    await review.getByRole('tab', { name: 'Agent prompt' }).click();
+    const editor = review.getByRole('textbox', { name: 'Agent prompt' });
+    const note = review.getByRole('textbox', { name: 'Note' });
+    await editor.fill('Keep my revised execution instructions.');
+    await note.fill('Keep my note as well.');
+    await review.getByRole('button', { name: /Queue job/ }).click();
+    await expect.poll(() => posts(inbox, '/fu-confirm-email/queue').length).toBe(1);
+    await expect(review.getByRole('button', { name: /Queue job/ })).toBeDisabled();
+    await expect(review.getByRole('button', { name: 'Back to inbox' })).toBeDisabled();
+    await expect(review.getByRole('button', { name: 'Account' })).toBeDisabled();
+    await expect(review.getByRole('button', { name: 'Reset to proposed' })).toBeDisabled();
+    await expect(editor).toHaveAttribute('readonly', '');
+    await expect(note).toHaveAttribute('readonly', '');
+    await page.keyboard.press('Escape');
+    await expect(review).toBeVisible();
+    release();
+    await expect(review.getByRole('alert')).toContainText('The selected account is unavailable');
+    await expect(editor).toHaveValue('Keep my revised execution instructions.');
+    await expect(note).toHaveValue('Keep my note as well.');
+    await expect(review.getByRole('button', { name: /Queue job/ })).toBeEnabled();
+    inbox.beforeRequest = undefined;
+    await review.getByRole('button', { name: /Queue job/ }).click();
+    await expect(review).toBeHidden();
+    expect(posts(inbox, '/fu-confirm-email/queue').at(-1).body).toEqual({
+      prompt: 'Keep my revised execution instructions.', note: 'Keep my note as well.', reviewed: true,
+    });
+  });
+}
+
+test('review queues the displayed original prompt after an earlier autosave finishes', async ({ page }) => {
+  const { inbox } = await openInbox(page);
+  let release;
+  const saving = new Promise(resolve => { release = resolve; });
+  inbox.beforeRequest = async ({method}) => {
+    if (method === 'PATCH') await saving;
+    return false;
+  };
+  await card(page, 'Confirmation email').getByRole('button', { name: /Review/ }).click();
+  const review = page.locator('#m-fu-review');
+  await review.getByRole('tab', { name: 'Agent prompt' }).click();
+  const editor = review.getByRole('textbox', { name: 'Agent prompt' });
+  await editor.fill('An older saved draft that must not run.');
+  await expect.poll(() => inbox.requests.filter(r => r.method === 'PATCH').length).toBe(1);
+  await editor.fill(CONFIRMATION_PROMPT);
+  await review.getByRole('button', { name: /Queue job/ }).click();
+  await expect(review.getByRole('button', { name: /Queue job/ })).toBeDisabled();
+  expect(posts(inbox, '/fu-confirm-email/queue')).toHaveLength(0);
+  release();
+  await expect(review).toBeHidden();
+  expect(posts(inbox, '/fu-confirm-email/queue')[0].body).toEqual({prompt: CONFIRMATION_PROMPT, reviewed: true});
+  const queueIndex = inbox.requests.findIndex(r => r.path.endsWith('/queue'));
+  expect(inbox.requests.slice(queueIndex + 1).filter(r => r.method === 'PATCH')).toHaveLength(0);
+});
+
+test('multi-profile queue feedback does not promise a pinned account', async ({ page }) => {
+  const { inbox } = await openInbox(page);
+  inbox.queueFallbacks = ['toneclone-cc-jon', 'toneclone-cc-katie'];
+  await card(page, 'Confirmation email').getByRole('button', { name: 'Queue', exact: true }).click();
+  await expect(page.locator('#m-snackbar-text')).toHaveText('Queued · any of 3 profiles');
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  const done = card(page, 'Confirmation email');
+  await expect(done.locator('.m-fu-status')).toHaveText('Queued');
+  await expect(done).not.toContainText('Queued on');
 });
 
 test('a swipe right queues and a swipe left dismisses', async ({ page }) => {
