@@ -217,6 +217,10 @@ func (s *Server) dashboardAsset(w http.ResponseWriter, r *http.Request) {
 		s.serveDashboardFile(w, "dashboard/dashboard.css", "text/css; charset=utf-8")
 	case "dashboard.js":
 		s.serveDashboardFile(w, "dashboard/dashboard.js", "text/javascript; charset=utf-8")
+	case "briefing.css":
+		s.serveDashboardFile(w, "dashboard/briefing.css", "text/css; charset=utf-8")
+	case "briefing.js":
+		s.serveDashboardFile(w, "dashboard/briefing.js", "text/javascript; charset=utf-8")
 	case "efficiency.css":
 		s.serveDashboardFile(w, "dashboard/efficiency.css", "text/css; charset=utf-8")
 	case "efficiency.js":
