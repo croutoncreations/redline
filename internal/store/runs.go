@@ -389,9 +389,6 @@ usage_limit_retries = 0, continuation_json = '{}', updated_at = ? WHERE id = ?`,
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE tasks SET state=CASE WHEN enabled=1 THEN 'queued' ELSE 'disabled' END, retry_not_before=NULL, continuation_json=?, usage_limit_retries=usage_limit_retries+1, updated_at=? WHERE id=?`, string(raw), formatTime(now), taskID)
 		if err == nil {
-			_, err = tx.ExecContext(ctx, `INSERT INTO task_account_holds(task_id,provider_account_id,not_before,stopped_at) SELECT task_id,provider_account_id,?,? FROM runs WHERE id=? ON CONFLICT(task_id,provider_account_id) DO UPDATE SET not_before=excluded.not_before,stopped_at=excluded.stopped_at`, formatTime(*completion.RetryAt), formatTime(now), runID)
-		}
-		if err == nil {
 			_, err = tx.ExecContext(ctx, `INSERT INTO provider_capacity_holds(provider_account_id,not_before,stopped_at) SELECT provider_account_id,?,? FROM runs WHERE id=? ON CONFLICT(provider_account_id) DO UPDATE SET not_before=MAX(not_before,excluded.not_before),stopped_at=MAX(stopped_at,excluded.stopped_at)`, formatTime(*completion.RetryAt), formatTime(now), runID)
 		}
 	} else if completion.RetryAt != nil {

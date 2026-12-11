@@ -54,16 +54,21 @@ func (s *Server) dispatchAcrossTaskProfiles(ctx context.Context, task domain.Tas
 	for _, id := range append([]string{task.ExecutionProfileID}, task.FallbackExecutionProfileIDs...) {
 		profile, err := s.store.GetProfile(ctx, id)
 		if err != nil {
-			return response, false, err
+			if isContextCancellation(err) {
+				return response, false, err
+			}
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
 		}
 		if seen[profile.ProviderAccountID] {
 			continue
 		}
 		seen[profile.ProviderAccountID] = true
-		var admitted bool
-		response, admitted, err = s.dispatch(ctx, schedulerRequest{ProviderAccountID: profile.ProviderAccountID, RequestedTaskID: task.ID}, trigger)
+		candidate, admitted, err := s.dispatch(ctx, schedulerRequest{ProviderAccountID: profile.ProviderAccountID, RequestedTaskID: task.ID}, trigger)
 		if admitted {
-			return response, true, err
+			return candidate, true, err
 		}
 		if err != nil {
 			if isContextCancellation(err) {
@@ -74,7 +79,12 @@ func (s *Server) dispatchAcrossTaskProfiles(ctx context.Context, task domain.Tas
 			}
 			continue
 		}
-		evaluated = true
+		// Keep the first valid evaluation when no route admits the task. A
+		// later paused or failing fallback must not replace the primary's WAIT.
+		if !evaluated {
+			response = candidate
+			evaluated = true
+		}
 	}
 	if !evaluated && firstErr != nil {
 		return response, false, firstErr
