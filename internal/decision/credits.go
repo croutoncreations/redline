@@ -69,7 +69,7 @@ func EvaluateCredits(in Input) Result {
 	if window <= 0 {
 		window = defaultCreditsFiresaleWindow
 	}
-	grants := promoGrants(credits, expiry)
+	grants := promoGrants(credits, expiry, in.Now)
 	// Firesale follows the money that is actually lapsing: a grant inside
 	// the window with at least the floor (and at least a cent) still on it.
 	// A scrap left on an expiring grant is no reason to spend a fresh grant
@@ -128,11 +128,12 @@ func roundDuration(d time.Duration) string {
 
 // promoGrants is the account's available promotional grants. Snapshots
 // without a grant list (older rows) are treated as one grant covering the
-// whole balance over the account window.
-func promoGrants(credits *CreditsBalance, expiry time.Time) []CreditGrant {
+// whole balance over the account window. Grants that already lapsed are
+// skipped: that money can no longer be spent.
+func promoGrants(credits *CreditsBalance, expiry, now time.Time) []CreditGrant {
 	var grants []CreditGrant
 	for _, grant := range credits.Grants {
-		if grant.Kind == "promo" && grant.Remaining > 0 && grant.ExpiresAt != nil {
+		if grant.Kind == "promo" && grant.Remaining > 0 && grant.ExpiresAt != nil && grant.ExpiresAt.After(now) {
 			grants = append(grants, grant)
 		}
 	}
