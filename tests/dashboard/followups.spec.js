@@ -106,6 +106,7 @@ function followupsAPI(fu) {
     if (body.prompt) { item.prompt = body.prompt; item.edited = body.prompt !== item.proposed_prompt; }
     Object.assign(item, { state: 'queued', read: true, queued_profile_id: profile, queued_task_id: `followup-${item.id.slice(3)}` });
     const task = { id: item.queued_task_id, name: `Follow-up: ${item.title}`, priority: 80, type: 'one_off', state: 'queued', enabled: true, execution_profile_id: profile, provider_account_id: 'claude-main', harness_type: 'claude-code', dispatch_tier: 'behind' };
+    if (!body.profile_id && fu.fallbackProfiles) task.fallback_execution_profile_ids = fu.fallbackProfiles;
     dashboard.tasks.unshift(task);
     return task;
   };
@@ -141,10 +142,10 @@ function followupsAPI(fu) {
     }
     const runMatch = p.match(/^\/v1\/runs\/([^/]+)\/followups\/(queue-all|dismiss-all)$/);
     if (runMatch) {
-      const items = fu.items.filter(item => item.run_id === runMatch[1] && open(item));
+      const items = fu.items.filter(item => item.run_id === runMatch[1] && item.state === 'proposed' && (!body.ids || body.ids.includes(item.id)));
       if (runMatch[2] === 'queue-all' && fu.settings.require_review) { await json(409, { error: 'review required: queue follow-ups one at a time from their review' }); return true; }
       if (runMatch[2] === 'queue-all') { items.forEach(item => queue(item, {}, state.dashboard)); await json(200, { queued: items.map(item => item.id), failed: [] }); }
-      else { items.forEach(item => { item.state = 'dismissed'; item.read = true; }); await json(200, { dismissed: items.length, failed: [] }); }
+      else { items.forEach(item => { item.state = 'dismissed'; item.read = true; }); await json(200, { dismissed: items.length, dismissed_ids: items.map(item => item.id), failed: [] }); }
       return true;
     }
     const match = p.match(/^\/v1\/followups\/([^/]+)(?:\/([a-z-]+))?$/);
@@ -159,6 +160,7 @@ function followupsAPI(fu) {
       if (!open(item)) { await json(409, { error: 'follow-up is no longer open' }); return true; }
       if ((fu.serverRequireReview || fu.settings.require_review) && !body.reviewed) { await json(409, { error: 'review required: open the follow-up and queue it from its review' }); return true; }
       const task = queue(item, body, state.dashboard);
+      state.tasks[task.id] = task;
       await json(200, { followup: item, task }); return true;
     }
     if (action === 'undo') {
@@ -448,7 +450,9 @@ test('Done lists queued, dismissed and expired follow-ups, and Restore brings on
   await expect.poll(() => fu.requests.some(request => request.path === '/v1/followups' && request.query === '?state=queued,dismissed,expired')).toBe(true);
   await expect(inbox(page).locator('.fu-row')).toHaveCount(3);
   const queued = row(page, 'Add a resend link');
-  await expect(queued).toContainText('Queued on steve');
+  await expect(queued).toContainText('Queued');
+  await expect(queued).not.toContainText('Queued on');
+  await expect(queued.getByRole('button', { name: 'View job' })).toBeVisible();
   await expect(queued.getByRole('button', { name: 'Restore' })).toHaveCount(0);
   await expect(row(page, 'Footer year')).toContainText('Dismissed · not worth a job');
   await expect(row(page, 'Favicon')).toContainText('Expired');
@@ -622,4 +626,101 @@ test('follow-up screenshots', async ({ page }) => {
   await page.screenshot({ path: path.join(dir, 'followups-06-queued-job-marker.png'), fullPage: true });
   await page.setViewportSize({ width: 412, height: 915 });
   await page.screenshot({ path: path.join(dir, 'followups-07-narrow.png'), fullPage: true });
+});
+
+
+test('routed follow-ups show eligibility rather than a promised account and link the queued job', async ({ page }) => {
+  await loadWithFollowups(page, { fu: { fallbackProfiles: ['toneclone-cc-jon'] } });
+  await row(page, 'Confirmation email').getByRole('button', { name: /^Queue “/ }).click();
+  await expect(page.locator('#fu-toast')).toContainText('Queued · eligible on 2 profiles');
+  await expect(page.locator('#fu-toast')).not.toContainText('Queued on steve');
+  await inbox(page).getByRole('button', { name: 'Done', exact: true }).click();
+  const queued = row(page, 'Confirmation email');
+  await expect(queued).not.toContainText('Queued on');
+  await queued.getByRole('button', { name: 'View job' }).click();
+  await expect(page.locator('#task-dialog')).toBeVisible();
+  await expect(page.locator('#task-name')).toHaveValue('Follow-up: Confirmation email takes 3+ minutes to arrive');
+});
+
+for (const action of ['queue-all', 'dismiss-all']) {
+  test(`${action} submits only visible proposed IDs and undo uses the successful response`, async ({ page }) => {
+    const hidden = followup({ id: 'fu_hidden', key: 'hidden', title: 'Hidden snoozed issue', severity: 'low', state: 'snoozed', snoozed_until: ahead(7), finding: { summary: 'Not ready yet.' } });
+    const visible = followupsFixture().filter(item => item.run_id === TONE_RUN);
+    const { fu } = await loadWithFollowups(page, { fu: { items: [...visible, hidden] } });
+    // This arrives on the server after the displayed list was rendered.
+    const unseen = followup({ id: 'fu_unseen', key: 'unseen', title: 'New unrendered issue', severity: 'low', finding: { summary: 'Arrived later.' } });
+    const target = visible[0].id;
+    await page.route(`**/v1/runs/${TONE_RUN}/followups/${action}`, async route => {
+      fu.items.push(unseen);
+      fu.requests.push({ method: 'POST', path: new URL(route.request().url()).pathname, body: route.request().postDataJSON() });
+      visible[0].state = action === 'queue-all' ? 'queued' : 'dismissed';
+      await route.fulfill({ json: action === 'queue-all' ? { queued: [target], failed: [] } : { dismissed: 1, dismissed_ids: [target], failed: [] } });
+    });
+    const group = inbox(page).locator('.fu-group', { hasText: 'ToneClone onboarding audit' });
+    await group.getByRole('button', { name: action === 'queue-all' ? 'Queue all 5' : 'Dismiss all', exact: true }).click();
+    await expect(page.locator('#fu-toast')).toContainText(`${action === 'queue-all' ? 'Queued' : 'Dismissed'} 1 follow-up.`);
+    expect(fu.requests.find(request => request.path.endsWith(`/followups/${action}`)).body.ids.sort()).toEqual(visible.map(item => item.id).sort());
+    await page.locator('#fu-toast').getByRole('button', { name: 'Undo' }).click();
+    await expect.poll(() => fu.requests.some(request => request.path === `/v1/followups/${target}/${action === 'queue-all' ? 'undo' : 'restore'}`)).toBe(true);
+    expect(fu.requests.filter(request => /\/(undo|restore)$/.test(request.path)).map(request => request.path)).toEqual([`/v1/followups/${target}/${action === 'queue-all' ? 'undo' : 'restore'}`]);
+    expect(hidden.state).toBe('snoozed');
+    expect(unseen.state).toBe('proposed');
+  });
+}
+
+
+test('failed review queue preserves drafts and notes while blocking conflicting actions', async ({ page }) => {
+  const { fu } = await loadWithFollowups(page);
+  await row(page, 'Confirmation email').getByRole('button', { name: 'Review' }).click();
+  const dialog = page.locator('#followup-dialog');
+  const edited = 'Keep this reviewed draft after a queue failure.';
+  await dialog.locator('#fu-note').fill('Keep this note too.');
+  await dialog.locator('#fu-prompt').fill(edited);
+  // Simulate offline autosave too, so a failed queue must not mark this text saved.
+  fu.failures = [{ method: 'PATCH', path: /\/followups\/fu_01confirm$/, error: 'offline', once: true }];
+  let releaseQueue;
+  const pending = new Promise(resolve => { releaseQueue = resolve; });
+  let queueStarted = false;
+  await page.route('**/v1/followups/fu_01confirm/queue', async route => {
+    queueStarted = true;
+    await pending;
+    await route.fulfill({ status: 400, json: { error: 'profile unavailable' } });
+  });
+  await dialog.getByRole('button', { name: 'Queue job', exact: true }).click();
+  await expect.poll(() => queueStarted).toBe(true);
+  for (const id of ['fu-queue', 'fu-queue-now', 'fu-dismiss', 'fu-snooze', 'fu-save', 'fu-next', 'close-followup', 'fu-target', 'fu-prompt', 'fu-note']) await expect(dialog.locator(`#${id}`)).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeVisible();
+  releaseQueue();
+  await expect(dialog.locator('#fu-dialog-error')).toContainText('profile unavailable');
+  await expect(dialog.locator('#fu-prompt')).toHaveValue(edited);
+  await expect(dialog.locator('#fu-note')).toHaveValue('Keep this note too.');
+  await expect(dialog.locator('#fu-queue')).toBeEnabled();
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect(fu.items.find(item => item.id === 'fu_01confirm').prompt).toBe(edited);
+});
+
+test('review rejects an empty prompt instead of running a saved draft', async ({ page }) => {
+  const { fu } = await loadWithFollowups(page);
+  await row(page, 'Confirmation email').getByRole('button', { name: 'Review' }).click();
+  const dialog = page.locator('#followup-dialog');
+  await dialog.locator('#fu-prompt').fill('   ');
+  await dialog.getByRole('button', { name: 'Queue job', exact: true }).click();
+  await expect(dialog.locator('#fu-dialog-error')).toContainText('Enter a prompt');
+  expect(fu.requests.some(request => request.path.endsWith('/queue'))).toBe(false);
+  await expect(dialog).toBeVisible();
+});
+
+
+test('bulk dismiss with no successful IDs never offers to restore unmodified items', async ({ page }) => {
+  const { fu } = await loadWithFollowups(page);
+  await page.route(`**/v1/runs/${TONE_RUN}/followups/dismiss-all`, route => route.fulfill({ json: { dismissed: 0, dismissed_ids: null, failed: [] } }));
+  const group = inbox(page).locator('.fu-group', { hasText: 'ToneClone onboarding audit' });
+  await group.getByRole('button', { name: 'Dismiss all', exact: true }).click();
+  await expect(page.locator('#fu-toast')).toContainText('Dismissed 0 follow-ups.');
+  await expect(group.locator('.acted-chip')).toHaveCount(0);
+  await page.locator('#fu-toast').getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(() => fu.requests.filter(request => request.path === '/v1/followups').length).toBeGreaterThan(1);
+  expect(fu.requests.some(request => request.path.endsWith('/restore'))).toBe(false);
 });

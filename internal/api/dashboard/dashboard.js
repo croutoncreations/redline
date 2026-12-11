@@ -1537,6 +1537,7 @@ function cleanProfileRepository(value) {
 }
 function taskProfileCompatibility(primary, candidate) {
   if (!primary || candidate.unavailable) return 'Unavailable';
+  if (primary.on_usage_limit_command || candidate.on_usage_limit_command) return 'Usage-limit commands cannot be combined with automatic routing';
   if (primary.agent_context_id || candidate.agent_context_id || primary.harness_type === 'hermes' || candidate.harness_type === 'hermes') return 'Requires a local execution profile';
   const fields = ['workspace_provider', 'base_branch', 'cleanup_policy', 'prepare_command', 'finalize_command', 'on_usage_limit_command'];
   if (cleanProfileRepository(primary.repository) !== cleanProfileRepository(candidate.repository) ||
@@ -1560,7 +1561,7 @@ function renderTaskFallbackProfiles(selected = taskFallbackProfileIDs()) {
     const details = profile.unavailable ? 'Unavailable — remove before saving' : [profile.provider_account_id, profile.harness_type, profile.model].filter(Boolean).join(' · ');
     const reason = taskProfileCompatibility(primaryProfile, profile);
     const checked = selected.includes(profile.id);
-    return `<label class="check-field"><input type="checkbox" value="${escapeHTML(profile.id)}" data-compatible="${!reason}" ${checked ? 'checked' : ''} ${reason && !checked ? 'disabled' : ''}><span>${escapeHTML(profile.id)}<small class="field-note"> ${escapeHTML(details)}${reason ? ` · ${escapeHTML(reason)}` : ''}</small></span></label>`;
+    return `<label class="check-field"><input type="checkbox" value="${escapeHTML(profile.id)}" data-compatible="${!reason}" ${checked ? 'checked' : ''} ${reason && !checked ? 'disabled' : ''}><span>${escapeHTML(profile.id)}<small class="field-note"> ${escapeHTML(details)}${reason ? ` · ${checked ? 'Incompatible — remove before saving: ' : ''}${escapeHTML(reason)}` : ''}</small></span></label>`;
   }).join('') : '<p class="field-note">Create another execution profile to use capacity from another account.</p>';
   syncTaskFallbackActions();
 }
@@ -1692,6 +1693,8 @@ async function saveTask(event) {
   event.preventDefault(); showTaskError('');
   if (!$('#task-name').value.trim()) { showTaskError('Name the job before saving it.'); $('#task-name').focus(); return; }
   if (!$('#task-profile').value) { showTaskError('Create or choose an execution profile before saving this job.'); $('#task-profile').focus(); return; }
+  const incompatibleRoute = document.querySelector('#task-fallback-profiles input[data-compatible="false"]:checked');
+  if (incompatibleRoute) { showTaskError('Remove incompatible additional profiles before saving this job.'); incompatibleRoute.focus(); return; }
   const priorityInput = $('#task-priority').value.trim(), priority = Number(priorityInput);
   if (!priorityInput || !Number.isInteger(priority) || priority < 0 || priority > 100) { showTaskError('Priority must be a whole number between 0 and 100.'); $('#task-priority').focus(); return; }
   const recurring = $('#task-type').value === 'recurring';
@@ -2207,11 +2210,8 @@ function followupActions(item) {
   return `${queue}<button class="quiet-button" type="button" data-fu-snooze="${id}" aria-haspopup="menu" aria-expanded="false">Snooze</button><button class="ghost-button" type="button" data-fu-dismiss="${id}">Dismiss</button><button class="ghost-button more-button" type="button" data-fu-more="${id}" aria-haspopup="menu" aria-expanded="false" aria-label="More actions for “${name}”">⋯</button>`;
 }
 function doneStatus(item) {
-  if (item.state === 'queued') {
-    const target = (fuTargets.get(item.id)?.targets || []).find(entry => entry.profile_id === item.queued_profile_id);
-    const label = targetLabel(target) || item.queued_profile_id;
-    return `Queued${label ? ` on ${label}` : ''}`;
-  }
+  // The preferred queue profile is not evidence of where a routed job ran.
+  if (item.state === 'queued') return 'Queued';
   if (item.state === 'dismissed') return `Dismissed${item.dismissed_reason ? ` · ${item.dismissed_reason}` : ''}`;
   return title(item.state);
 }
@@ -2219,7 +2219,9 @@ function doneRow(item) {
   const id = escapeHTML(item.id), when = item.acted_at || item.updated_at;
   const restore = item.state === 'dismissed' || item.state === 'expired'
     ? `<button class="quiet-button" type="button" data-fu-restore="${id}" aria-label="Restore “${escapeHTML(item.title)}”">Restore</button>` : '';
-  return `<article class="fu-row read done" data-fu-row="${id}" aria-label="${escapeHTML(severityLabel(item.severity))}: ${escapeHTML(item.title)}"><span class="sev sev-${escapeHTML(item.severity)}">${escapeHTML(severityLabel(item.severity))}</span><div class="fu-main"><h3 class="fu-title">${escapeHTML(item.title)}</h3><p class="fu-reason">${escapeHTML(item.finding?.summary || '')}</p></div><div class="fu-actions"><span class="via done-status">${escapeHTML(doneStatus(item))}${when ? ` · ${escapeHTML(relative(when))}` : ''}</span>${restore}</div></article>`;
+  const job = item.state === 'queued' && item.queued_task_id
+    ? `<button class="quiet-button" type="button" data-fu-job="${escapeHTML(item.queued_task_id)}">View job</button>` : '';
+  return `<article class="fu-row read done" data-fu-row="${id}" aria-label="${escapeHTML(severityLabel(item.severity))}: ${escapeHTML(item.title)}"><span class="sev sev-${escapeHTML(item.severity)}">${escapeHTML(severityLabel(item.severity))}</span><div class="fu-main"><h3 class="fu-title">${escapeHTML(item.title)}</h3><p class="fu-reason">${escapeHTML(item.finding?.summary || '')}</p></div><div class="fu-actions"><span class="via done-status">${escapeHTML(doneStatus(item))}${when ? ` · ${escapeHTML(relative(when))}` : ''}</span>${job}${restore}</div></article>`;
 }
 function followupRow(item) {
   const acted = fuActed.get(item.id);
@@ -2315,6 +2317,7 @@ function wireInboxBody() {
   const body = $('#inbox-body');
   body.querySelectorAll('[data-fu-queue]').forEach(button => button.addEventListener('click', () => queueFollowup(button.dataset.fuQueue, {}, button)));
   body.querySelectorAll('[data-fu-pick]').forEach(button => button.addEventListener('click', () => openAccountPicker(button)));
+  body.querySelectorAll('[data-fu-job]').forEach(button => button.addEventListener('click', () => openTask(button.dataset.fuJob)));
   body.querySelectorAll('[data-fu-review]').forEach(button => button.addEventListener('click', () => openReview(button.dataset.fuReview)));
   body.querySelectorAll('[data-fu-snooze]').forEach(button => button.addEventListener('click', () => openSnoozeMenu(button, button.dataset.fuSnooze)));
   body.querySelectorAll('[data-fu-dismiss]').forEach(button => button.addEventListener('click', () => dismissFollowup(button.dataset.fuDismiss, button)));
@@ -2370,8 +2373,6 @@ async function loadDoneFollowups() {
     const data = await apiRequest('/v1/followups?state=queued,dismissed,expired');
     fuDoneItems = data.items || [];
     if (fuErrorKind === 'done') followupError('');
-    // Name the account each queued item went to; the targets call knows the labels.
-    await Promise.all(fuDoneItems.filter(item => item.state === 'queued' && item.queued_profile_id).slice(0, 20).map(item => loadTargets(item.id).catch(() => null)));
   } catch (error) { followupError(`Couldn't load done follow-ups: ${error.message}`, () => setInboxView('done'), 'done'); }
 }
 async function restoreFollowup(id, button) {
@@ -2465,10 +2466,11 @@ async function queueFollowup(id, body = {}, button = null, fromReview = false) {
     let targets = fuTargets.get(id);
     if (!targets && profile) targets = await loadTargets(id).catch(() => null);
     const target = (targets?.targets || []).find(entry => entry.profile_id === profile);
-    const label = targetLabel(target) || profile;
+    const routes = result.task?.fallback_execution_profile_ids || [];
+    const label = routes.length ? `eligible on ${routes.length + 1} profiles` : targetLabel(target) || profile;
     if (item) markActed({ ...item, ...result.followup }, 'queued', label);
     if (result.task?.id || result.followup?.queued_task_id) fuTaskSources.set(result.task?.id || result.followup.queued_task_id, runTitle(result.followup || item || {}));
-    showToast(`Queued${label ? ` on ${label}` : ''}${result.dispatch_error ? " · couldn't start now" : ''}`, () => undoFollowup(id, 'queued'));
+    showToast(`Queued${label ? `${routes.length ? ' · ' : ' on '}${label}` : ''}${result.dispatch_error ? " · couldn't start now" : ''}`, () => undoFollowup(id, 'queued'));
     await Promise.all([loadFollowups(), refresh()]);
     return true;
   } catch (error) {
@@ -2527,9 +2529,11 @@ async function runBulk(runID, action, button) {
   const items = fuItems.filter(item => item.run_id === runID && item.state === 'proposed' && !fuActed.has(item.id));
   button.disabled = true;
   try {
-    const result = await apiRequest(`/v1/runs/${encodeURIComponent(runID)}/followups/${action}`, { method:'POST', body:'{}' });
+    const result = await apiRequest(`/v1/runs/${encodeURIComponent(runID)}/followups/${action}`, { method:'POST', body: JSON.stringify({ ids: items.map(item => item.id) }) });
     const kind = action === 'queue-all' ? 'queued' : 'dismissed';
-    const ids = kind === 'queued' ? result.queued || [] : items.filter(item => !(result.failed || []).some(fail => fail.id === item.id)).map(item => item.id);
+    const ids = kind === 'queued' ? result.queued || []
+      : Object.prototype.hasOwnProperty.call(result, 'dismissed_ids') ? result.dismissed_ids || []
+      : result.dismissed === 0 ? [] : items.filter(item => !(result.failed || []).some(fail => fail.id === item.id)).map(item => item.id);
     for (const item of items) if (ids.includes(item.id)) markActed(item, kind, '', false);
     const failed = (result.failed || []).length;
     showToast(`${kind === 'queued' ? 'Queued' : 'Dismissed'} ${plural(ids.length,'follow-up')}.${failed ? ` ${failed} could not be ${kind}.` : ''}`, async () => {
@@ -2677,7 +2681,7 @@ function renderDiff() {
 // Blur, close and next can all ask to save at once; saves run one at a time.
 async function saveReviewDraft() {
   const review = fuReview;
-  if (!review) return;
+  if (!review || review.busy) return review?.chain;
   review.chain = (review.chain || Promise.resolve()).then(() => saveDraftNow(review));
   return review.chain;
 }
@@ -2722,6 +2726,7 @@ function renderReviewTargets(data) {
   }).join('');
 }
 async function openReview(id) {
+  if (fuReview?.busy) return;
   closeMenu(); closeInboxPopover();
   if (fuReview) await saveReviewDraft();
   let item = itemByID(id);
@@ -2751,23 +2756,38 @@ async function openReview(id) {
   if (open) loadTargets(id, true).then(data => { if (fuReview?.item.id === id) renderReviewTargets(data); }).catch(() => {});
 }
 async function closeReview() {
+  if (fuReview?.busy) return;
   closeMenu();
   await saveReviewDraft();
   fuReview = null;
   if ($('#followup-dialog').open) $('#followup-dialog').close();
 }
 async function queueFromReview(now) {
-  if (!fuReview) return;
-  const item = fuReview.item, button = now ? $('#fu-queue-now') : $('#fu-queue');
+  const review = fuReview;
+  if (!review || review.busy) return;
+  const item = review.item;
   const body = { prompt: $('#fu-prompt').value, note: $('#fu-note').value.trim(), reviewed: true };
+  if (!body.prompt.trim()) { showReviewError('Enter a prompt before queueing this follow-up.'); $('#fu-prompt').focus(); return; }
   if ($('#fu-target').value) body.profile_id = $('#fu-target').value;
   if (now) body.now = true;
-  if (body.prompt === item.proposed_prompt && !item.edited) delete body.prompt;
   if (!body.note) delete body.note;
-  button.disabled = true;
-  fuReview.saved = $('#fu-prompt').value;
-  if (await queueFollowup(item.id, body, null, true)) { fuReview = null; $('#followup-dialog').close(); }
-  else { button.disabled = false; showReviewError(fuLastQueueError); }
+  showReviewError('');
+  review.busy = true;
+  const controls = [...$('#followup-dialog').querySelectorAll('button, input, select, textarea')].map(control => [control, control.disabled]);
+  controls.forEach(([control]) => { control.disabled = true; });
+  try {
+    // Blur may already have started an autosave. Finish it before queueing the
+    // exact reviewed prompt so no late draft request races the queue transition.
+    await review.chain;
+    if (await queueFollowup(item.id, body, null, true)) {
+      review.saved = body.prompt;
+      fuReview = null;
+      $('#followup-dialog').close();
+    } else showReviewError(fuLastQueueError);
+  } finally {
+    review.busy = false;
+    controls.forEach(([control, disabled]) => { control.disabled = disabled; });
+  }
 }
 async function stepReview(delta) {
   if (!fuReview) return;

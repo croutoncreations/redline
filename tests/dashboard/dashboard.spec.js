@@ -1934,3 +1934,33 @@ test('quota-paused attempts stay neutral in activity and run details', async ({ 
   await page.locator(`#runs-list [data-run="${run.id}"]`).click();
   await expect(page.locator('#log-context')).toContainText('Paused for quota');
 });
+
+
+test('usage-limit commands are excluded from automatic profile routing even when identical', async ({ page }) => {
+  const profiles = profileFixture();
+  profiles[0].on_usage_limit_command = 'finish-elsewhere';
+  profiles[1].on_usage_limit_command = 'finish-elsewhere';
+  await loadDashboard(page, { profiles });
+  await page.getByRole('button', { name: '+ New job' }).click();
+  const routing = page.locator('#task-fallback-field');
+  await expect(routing.locator('input[value="pi-custom"]')).toBeDisabled();
+  await expect(routing).toContainText('Usage-limit commands cannot be combined with automatic routing');
+  await expect(routing.getByRole('button', { name: 'Select all compatible' })).toBeDisabled();
+});
+
+test('changing the primary profile flags incompatible saved choices and blocks submission until removed', async ({ page }) => {
+  const profiles = profileFixture();
+  profiles.push({ ...profiles[0], id: 'other-repo', repository: '/repo/another-project' });
+  const state = await loadDashboard(page, { profiles });
+  await page.getByRole('button', { name: '+ New job' }).click();
+  await page.locator('#task-name').fill('Switch repository');
+  await page.locator('#task-fallback-profiles input[value="pi-custom"]').check();
+  await page.locator('#task-profile').selectOption('other-repo');
+  await expect(page.locator('#task-fallback-profiles')).toContainText('Incompatible — remove before saving');
+  await page.getByRole('button', { name: 'Create enabled job' }).click();
+  await expect(page.locator('#task-form-error')).toContainText('Remove incompatible additional profiles');
+  expect(state.requests.some(item => item.method === 'POST' && item.path === '/v1/tasks')).toBe(false);
+  await page.locator('#task-fallback-clear-all').click();
+  await page.getByRole('button', { name: 'Create enabled job' }).click();
+  await expect(page.locator('#task-dialog')).not.toBeVisible();
+});
