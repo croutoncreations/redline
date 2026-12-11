@@ -3,17 +3,20 @@ package api
 import (
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/croutoncreations/redline/internal/store"
 )
 
 func (s *Server) getDigest(w http.ResponseWriter, r *http.Request) {
 	s.sweepFollowups(r.Context())
+	generatedAt := s.now().UTC().Format(time.RFC3339Nano)
 	digest, err := s.store.RunDigest(r.Context())
 	if err != nil {
 		writeError(w, err)
 		return
 	}
+	digest.GeneratedAt = generatedAt
 	writeJSON(w, http.StatusOK, digest)
 }
 

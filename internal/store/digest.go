@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/croutoncreations/redline/internal/domain"
@@ -15,16 +16,18 @@ var ErrDigestSequence = errors.New("invalid digest sequence")
 // Digest is a bounded, consistent view of results since the last explicit
 // acknowledgement. Reading it never changes the checkpoint or run read badges.
 type Digest struct {
-	CheckedThrough  int64       `json:"checked_through"`
-	ThroughSequence int64       `json:"through_sequence"`
-	CheckedAt       *string     `json:"checked_at,omitempty"`
-	Total           int         `json:"total"`
-	Completed       int         `json:"completed"`
-	Failed          int         `json:"failed"`
-	Waiting         int         `json:"waiting"`
-	InProgress      int         `json:"in_progress"`
-	More            bool        `json:"more"`
-	Runs            []DigestRun `json:"runs"`
+	GeneratedAt     string         `json:"generated_at"`
+	CheckedThrough  int64          `json:"checked_through"`
+	ThroughSequence int64          `json:"through_sequence"`
+	CheckedAt       *string        `json:"checked_at,omitempty"`
+	Total           int            `json:"total"`
+	Completed       int            `json:"completed"`
+	Failed          int            `json:"failed"`
+	Waiting         int            `json:"waiting"`
+	InProgress      int            `json:"in_progress"`
+	More            bool           `json:"more"`
+	Runs            []DigestRun    `json:"runs"`
+	Briefing        DigestBriefing `json:"briefing"`
 }
 
 type DigestRun struct {
@@ -34,62 +37,214 @@ type DigestRun struct {
 	OpenFollowups int              `json:"open_followups"`
 }
 
-// RunDigest reads the cursor, counts and page in one snapshot. A completion
-// committed while the caller reads this page remains after through_sequence.
+// DigestBriefing counts logical jobs across the entire snapshot interval. Detail
+// lists are bounded; omitted jobs are still included in counts and acknowledgement.
+// TotalJobs and outcome counts cover the interval; NeedsYou counts all currently
+// failed jobs, including previously acknowledged results still awaiting resolution.
+type DigestBriefing struct {
+	Headline      string           `json:"headline"`
+	Summary       []string         `json:"summary"`
+	TotalJobs     int              `json:"total_jobs"`
+	Counts        DigestJobCounts  `json:"counts"`
+	NeedsYou      []DigestJob      `json:"needs_you"`
+	Outcomes      []DigestJob      `json:"outcomes"`
+	Background    DigestBackground `json:"background"`
+	OmittedJobs   int              `json:"omitted_jobs"`
+	OmittedCounts DigestJobCounts  `json:"omitted_counts"`
+}
+type DigestJobCounts struct {
+	Completed int `json:"completed"`
+	NeedsYou  int `json:"needs_you"`
+	Running   int `json:"running"`
+	Waiting   int `json:"waiting"`
+	Stopped   int `json:"stopped"`
+}
+type DigestBackground struct {
+	InProgress    int `json:"in_progress"`
+	OpenFollowups int `json:"open_followups"`
+}
+type DigestJob struct {
+	TaskID        string               `json:"task_id"`
+	TaskName      string               `json:"task_name"`
+	TaskState     domain.TaskState     `json:"task_state"`
+	RunID         string               `json:"run_id"`
+	Status        string               `json:"status"`
+	Attempts      int                  `json:"attempts"`
+	Summary       string               `json:"summary"`
+	Reason        string               `json:"reason,omitempty"`
+	Artifacts     []domain.RunArtifact `json:"artifacts"`
+	Warnings      []string             `json:"warnings"`
+	OpenFollowups int                  `json:"open_followups"`
+}
+
+// Current task state wins over old attempts: a queued retry or active run is
+// background work, not a failure requiring the owner. A recurring job whose last
+// attempt succeeded remains a completed outcome while awaiting its next schedule.
+const digestJobs = `WITH period AS (
+ SELECT task_id, COUNT(*) attempts, MAX(completion_sequence) sequence FROM runs
+ WHERE completion_sequence > ? AND completion_sequence <= ? GROUP BY task_id
+), grouped AS (
+ SELECT * FROM period
+ UNION ALL
+ SELECT t.id, 0, MAX(r.completion_sequence) FROM tasks t JOIN runs r ON r.task_id=t.id
+ WHERE t.state='failed' AND NOT EXISTS (SELECT 1 FROM period p WHERE p.task_id=t.id)
+ AND r.completion_sequence IS NOT NULL GROUP BY t.id
+), jobs AS (
+ SELECT g.*, r.id run_id, t.name task_name, t.state task_state,
+ CASE WHEN t.state='running' THEN 'running'
+ WHEN t.state='disabled' THEN 'stopped'
+ WHEN t.state='failed' THEN 'needs_you'
+ WHEN r.state='completed' THEN 'completed'
+ WHEN t.state='queued' THEN 'waiting'
+ ELSE 'needs_you' END status,
+ (SELECT COUNT(*) FROM followups f WHERE f.task_id=g.task_id AND f.state='proposed') open_followups
+ FROM grouped g JOIN runs r ON r.completion_sequence=g.sequence JOIN tasks t ON t.id=g.task_id
+) `
+
+// RunDigest reads the cursor, full-interval aggregates and bounded evidence in
+// one snapshot. Concurrent completions remain beyond through_sequence.
 func (d *DB) RunDigest(ctx context.Context) (Digest, error) {
-	out := Digest{Runs: []DigestRun{}}
+	out := Digest{GeneratedAt: time.Now().UTC().Format(time.RFC3339Nano), Runs: []DigestRun{}, Briefing: DigestBriefing{Summary: []string{}, NeedsYou: []DigestJob{}, Outcomes: []DigestJob{}}}
 	tx, err := d.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return out, err
 	}
 	defer tx.Rollback()
-	if err := tx.QueryRowContext(ctx, `SELECT through_sequence, checked_at FROM digest_checkpoint WHERE id = 1`).Scan(&out.CheckedThrough, &out.CheckedAt); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT through_sequence, checked_at FROM digest_checkpoint WHERE id=1`).Scan(&out.CheckedThrough, &out.CheckedAt); err != nil {
 		return out, err
 	}
-	out.ThroughSequence = out.CheckedThrough
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(state='completed' AND COALESCE(activity_outcome,'') != 'waiting_for_capacity'),0), COALESCE(SUM(state='failed' AND COALESCE(activity_outcome,'') != 'waiting_for_capacity'),0), COALESCE(SUM(activity_outcome='waiting_for_capacity'),0) FROM runs WHERE completion_sequence > ?`, out.CheckedThrough).Scan(&out.Total, &out.Completed, &out.Failed, &out.Waiting); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(completion_sequence),?) FROM runs`, out.CheckedThrough).Scan(&out.ThroughSequence); err != nil {
+		return out, err
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(state='completed' AND COALESCE(activity_outcome,'') != 'waiting_for_capacity'),0), COALESCE(SUM(state='failed' AND COALESCE(activity_outcome,'') != 'waiting_for_capacity'),0), COALESCE(SUM(activity_outcome='waiting_for_capacity'),0) FROM runs WHERE completion_sequence > ? AND completion_sequence <= ?`, out.CheckedThrough, out.ThroughSequence).Scan(&out.Total, &out.Completed, &out.Failed, &out.Waiting); err != nil {
 		return out, err
 	}
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE state IN ('preparing','running')`).Scan(&out.InProgress); err != nil {
 		return out, err
 	}
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(completion_sequence), ?) FROM (SELECT completion_sequence FROM runs WHERE completion_sequence > ? ORDER BY completion_sequence LIMIT 20)`, out.CheckedThrough, out.CheckedThrough).Scan(&out.ThroughSequence); err != nil {
+	b := &out.Briefing
+	b.Background.InProgress = out.InProgress
+	c := &b.Counts
+	var allJobs int
+	if err := tx.QueryRowContext(ctx, digestJobs+`SELECT COUNT(*), COALESCE(SUM(attempts>0),0), COALESCE(SUM(status='completed' AND attempts>0),0), COALESCE(SUM(status='needs_you'),0), COALESCE(SUM(status='running' AND attempts>0),0), COALESCE(SUM(status='waiting' AND attempts>0),0), COALESCE(SUM(status='stopped' AND attempts>0),0) FROM jobs`, out.CheckedThrough, out.ThroughSequence).Scan(&allJobs, &b.TotalJobs, &c.Completed, &c.NeedsYou, &c.Running, &c.Waiting, &c.Stopped); err != nil {
 		return out, err
 	}
-	rows, err := tx.QueryContext(ctx, runSelect+` WHERE completion_sequence > ? AND completion_sequence <= ? ORDER BY completion_sequence`, out.CheckedThrough, out.ThroughSequence)
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM followups WHERE state='proposed'`).Scan(&b.Background.OpenFollowups); err != nil {
+		return out, err
+	}
+	rows, err := tx.QueryContext(ctx, digestJobs+`SELECT task_id,task_name,task_state,run_id,status,attempts,open_followups FROM jobs ORDER BY (status='needs_you') DESC, sequence DESC, task_id LIMIT 100`, out.CheckedThrough, out.ThroughSequence)
 	if err != nil {
 		return out, err
 	}
+	jobs := []DigestJob{}
 	for rows.Next() {
-		run, err := scanRun(rows)
-		if err != nil {
+		var j DigestJob
+		if err := rows.Scan(&j.TaskID, &j.TaskName, &j.TaskState, &j.RunID, &j.Status, &j.Attempts, &j.OpenFollowups); err != nil {
 			rows.Close()
 			return out, err
 		}
-		out.Runs = append(out.Runs, DigestRun{Run: run})
+		if j.TaskName == "" {
+			j.TaskName = j.TaskID
+		}
+		jobs = append(jobs, j)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
 		return out, err
 	}
 	rows.Close()
-	for i := range out.Runs {
-		run := &out.Runs[i]
-		if err := tx.QueryRowContext(ctx, `SELECT name,state FROM tasks WHERE id=?`, run.TaskID).Scan(&run.TaskName, &run.TaskState); err != nil && err != sql.ErrNoRows {
+	b.OmittedCounts = b.Counts
+	for _, j := range jobs {
+		switch j.Status {
+		case "completed":
+			b.OmittedCounts.Completed--
+		case "needs_you":
+			b.OmittedCounts.NeedsYou--
+		case "running":
+			b.OmittedCounts.Running--
+		case "waiting":
+			b.OmittedCounts.Waiting--
+		case "stopped":
+			b.OmittedCounts.Stopped--
+		}
+		run, err := scanRun(tx.QueryRowContext(ctx, runSelect+` WHERE id=?`, j.RunID))
+		if err != nil {
 			return out, err
 		}
-		if run.TaskName == "" {
-			run.TaskName = run.TaskID
+		out.Runs = append(out.Runs, DigestRun{Run: run, TaskName: j.TaskName, TaskState: j.TaskState, OpenFollowups: j.OpenFollowups})
+		j.Summary = digestExcerpt(run.Summary, 200)
+		if j.Status == "needs_you" {
+			j.Reason = digestExcerpt(run.Error, 200)
 		}
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM followups WHERE run_id=? AND state='proposed'`, run.ID).Scan(&run.OpenFollowups); err != nil {
-			return out, err
+		j.Warnings = []string{}
+		for _, warning := range run.Warnings {
+			if len(j.Warnings) == 5 {
+				break
+			}
+			j.Warnings = append(j.Warnings, digestExcerpt(warning, 200))
+		}
+		j.Artifacts = append([]domain.RunArtifact{}, run.Artifacts...)
+		if len(j.Artifacts) > 5 {
+			j.Artifacts = j.Artifacts[:5]
+		}
+		if j.Status == "needs_you" {
+			b.NeedsYou = append(b.NeedsYou, j)
+		} else {
+			b.Outcomes = append(b.Outcomes, j)
 		}
 	}
-	out.More = out.Total > len(out.Runs)
+	b.OmittedJobs = allJobs - len(jobs)
+	// Completed reports lead the briefing even when persistent failures occupy
+	// every detail slot. These three snippets are independently bounded in SQL.
+	summaries, err := tx.QueryContext(ctx, digestJobs+`SELECT j.task_name,j.task_id,COALESCE(r.activity_summary,'') FROM jobs j JOIN runs r ON r.id=j.run_id WHERE j.status='completed' AND j.attempts>0 AND TRIM(COALESCE(r.activity_summary,''))!='' ORDER BY j.sequence DESC,j.task_id LIMIT 3`, out.CheckedThrough, out.ThroughSequence)
+	if err != nil {
+		return out, err
+	}
+	for summaries.Next() {
+		var name, id, summary string
+		if err := summaries.Scan(&name, &id, &summary); err != nil {
+			summaries.Close()
+			return out, err
+		}
+		if name == "" {
+			name = id
+		}
+		b.Summary = append(b.Summary, fmt.Sprintf("%s — job reports: %s", name, digestExcerpt(summary, 200)))
+	}
+	if err := summaries.Err(); err != nil {
+		summaries.Close()
+		return out, err
+	}
+	summaries.Close()
+	b.Headline = "No new results since your last visit."
+	headline := []string{}
+	if b.TotalJobs == 1 {
+		headline = append(headline, "1 job result ready.")
+	} else if b.TotalJobs > 1 {
+		headline = append(headline, fmt.Sprintf("%d job results ready.", b.TotalJobs))
+	}
+	if c.NeedsYou == 1 {
+		headline = append(headline, "1 job needs your attention.")
+	} else if c.NeedsYou > 1 {
+		headline = append(headline, fmt.Sprintf("%d jobs need your attention.", c.NeedsYou))
+	}
+	if len(headline) > 0 {
+		b.Headline = strings.Join(headline, " ")
+	}
+
 	return out, tx.Commit()
 }
 
-// AcknowledgeDigest advances monotonically to the page the user saw. It must
+func digestExcerpt(value string, limit int) string {
+	value = strings.Join(strings.Fields(value), " ")
+	chars := []rune(value)
+	if len(chars) > limit {
+		return string(chars[:limit]) + "…"
+	}
+	return value
+}
+
+// AcknowledgeDigest advances monotonically to the briefing the user saw. It must
 // never use the latest cursor at acknowledgement time or mark unseen runs read.
 func (d *DB) AcknowledgeDigest(ctx context.Context, through int64, now time.Time) error {
 	if through < 0 {
