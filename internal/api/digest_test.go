@@ -52,7 +52,7 @@ func TestDigestAPIAuthenticationAndValidation(t *testing.T) {
 			if err := json.NewDecoder(response.Body).Decode(&digest); err != nil {
 				t.Fatal(err)
 			}
-			if digest.Runs == nil || digest.Total != 0 || digest.CheckedAt != nil || digest.GeneratedAt != apiNow.UTC().Format(time.RFC3339Nano) || digest.Briefing.Summary == nil || digest.Briefing.NeedsYou == nil || digest.Briefing.Outcomes == nil || digest.Briefing.Headline == "" {
+			if digest.Runs == nil || digest.Total != 0 || digest.CheckedAt != nil || digest.GeneratedAt != apiNow.UTC().Format(time.RFC3339Nano) || digest.Briefing.Summary == nil || digest.Briefing.SummarySources == nil || digest.Briefing.NeedsYou == nil || digest.Briefing.Outcomes == nil || digest.Briefing.Headline == "" {
 				t.Errorf("empty digest=%+v", digest)
 			}
 		}

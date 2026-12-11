@@ -43,16 +43,23 @@ type DigestRun struct {
 // TotalJobs and outcome counts cover the interval; NeedsYou counts all currently
 // failed jobs, including previously acknowledged results still awaiting resolution.
 type DigestBriefing struct {
-	Headline      string           `json:"headline"`
-	Summary       []string         `json:"summary"`
-	TotalJobs     int              `json:"total_jobs"`
-	Counts        DigestJobCounts  `json:"counts"`
-	NeedsYou      []DigestJob      `json:"needs_you"`
-	Outcomes      []DigestJob      `json:"outcomes"`
-	Background    DigestBackground `json:"background"`
-	OmittedJobs   int              `json:"omitted_jobs"`
-	OmittedCounts DigestJobCounts  `json:"omitted_counts"`
+	Headline       string                `json:"headline"`
+	Summary        []string              `json:"summary"`
+	SummarySources []DigestSummarySource `json:"summary_sources"`
+	TotalJobs      int                   `json:"total_jobs"`
+	Counts         DigestJobCounts       `json:"counts"`
+	NeedsYou       []DigestJob           `json:"needs_you"`
+	Outcomes       []DigestJob           `json:"outcomes"`
+	Background     DigestBackground      `json:"background"`
+	OmittedJobs    int                   `json:"omitted_jobs"`
+	OmittedCounts  DigestJobCounts       `json:"omitted_counts"`
 }
+type DigestSummarySource struct {
+	TaskName string `json:"task_name"`
+	TaskID   string `json:"task_id"`
+	RunID    string `json:"run_id"`
+}
+
 type DigestJobCounts struct {
 	Completed int `json:"completed"`
 	NeedsYou  int `json:"needs_you"`
@@ -105,7 +112,7 @@ const digestJobs = `WITH period AS (
 // RunDigest reads the cursor, full-interval aggregates and bounded evidence in
 // one snapshot. Concurrent completions remain beyond through_sequence.
 func (d *DB) RunDigest(ctx context.Context) (Digest, error) {
-	out := Digest{Runs: []DigestRun{}, Briefing: DigestBriefing{Summary: []string{}, NeedsYou: []DigestJob{}, Outcomes: []DigestJob{}}}
+	out := Digest{Runs: []DigestRun{}, Briefing: DigestBriefing{Summary: []string{}, SummarySources: []DigestSummarySource{}, NeedsYou: []DigestJob{}, Outcomes: []DigestJob{}}}
 	tx, err := d.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return out, err
@@ -197,13 +204,13 @@ func (d *DB) RunDigest(ctx context.Context) (Digest, error) {
 	b.OmittedJobs = allJobs - len(jobs)
 	// Completed reports lead the briefing even when persistent failures occupy
 	// every detail slot. These three snippets are independently bounded in SQL.
-	summaries, err := tx.QueryContext(ctx, digestJobs+`SELECT j.task_name,j.task_id,COALESCE(r.activity_summary,'') FROM jobs j JOIN runs r ON r.id=j.run_id WHERE j.status='completed' AND j.attempts>0 AND TRIM(COALESCE(r.activity_summary,''))!='' ORDER BY j.sequence DESC,j.task_id LIMIT 3`, out.CheckedThrough, out.ThroughSequence)
+	summaries, err := tx.QueryContext(ctx, digestJobs+`SELECT j.task_name,j.task_id,j.run_id,COALESCE(r.activity_summary,'') FROM jobs j JOIN runs r ON r.id=j.run_id WHERE j.status='completed' AND j.attempts>0 AND TRIM(COALESCE(r.activity_summary,''))!='' ORDER BY j.sequence DESC,j.task_id LIMIT 3`, out.CheckedThrough, out.ThroughSequence)
 	if err != nil {
 		return out, err
 	}
 	for summaries.Next() {
-		var name, id, summary string
-		if err := summaries.Scan(&name, &id, &summary); err != nil {
+		var name, id, runID, summary string
+		if err := summaries.Scan(&name, &id, &runID, &summary); err != nil {
 			summaries.Close()
 			return out, err
 		}
@@ -211,6 +218,7 @@ func (d *DB) RunDigest(ctx context.Context) (Digest, error) {
 			name = id
 		}
 		b.Summary = append(b.Summary, fmt.Sprintf("%s — job reports: %s", name, digestExcerpt(summary, 200)))
+		b.SummarySources = append(b.SummarySources, DigestSummarySource{TaskID: id, RunID: runID, TaskName: name})
 	}
 	if err := summaries.Err(); err != nil {
 		summaries.Close()

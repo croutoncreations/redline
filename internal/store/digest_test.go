@@ -391,7 +391,7 @@ func TestDigestBriefingBoundsPersistentAttention(t *testing.T) {
 		t.Fatal(err)
 	}
 	b = digest.Briefing
-	if len(b.Outcomes) != 0 || len(b.Summary) != 1 || !strings.Contains(b.Summary[0], "Completed research — job reports:") || b.OmittedCounts.Completed != 1 || b.Headline != "1 job result ready. 103 jobs need your attention." {
+	if len(b.Outcomes) != 0 || len(b.Summary) != 1 || len(b.SummarySources) != 1 || b.SummarySources[0].RunID != "success" || b.SummarySources[0].TaskID != "success" || b.SummarySources[0].TaskName != "Completed research" || !strings.Contains(b.Summary[0], "Completed research — job reports:") || b.OmittedCounts.Completed != 1 || b.Headline != "1 job result ready. 103 jobs need your attention." {
 		t.Fatalf("completed outcome crowded out of briefing: %+v", b)
 	}
 }
