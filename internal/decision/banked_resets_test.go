@@ -74,6 +74,22 @@ func TestApplyBankedResetsIgnoresDeadlinesOfHeldResets(t *testing.T) {
 	}
 }
 
+// A cached report counts at its own time, so a reset that started between the
+// snapshot and the report is counted and its deadline must be kept.
+func TestApplyBankedResetsJudgesDerivedDeadlinesAtReportTime(t *testing.T) {
+	observed := time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC)
+	startsAt, counted := observed.Add(time.Minute), observed.Add(2*time.Minute)
+	soon, later := observed.Add(24*time.Hour), observed.Add(7*24*time.Hour)
+	snapshot := decision.UsageSnapshot{ObservedAt: observed}
+	snapshot.ApplyBankedResets(&decision.BankedResets{Available: 2, NextExpiresAt: &soon, ObservedAt: counted, Details: []decision.BankedReset{
+		{ID: "new", ResetsLeft: 1, StartsAt: &startsAt, ExpiresAt: &soon},
+		{ID: "old", ResetsLeft: 1, ExpiresAt: &later},
+	}})
+	if want := []time.Time{soon, later}; !reflect.DeepEqual(snapshot.BankedResetsExpiries, want) {
+		t.Fatalf("expiries = %v, want %v", snapshot.BankedResetsExpiries, want)
+	}
+}
+
 // A Fable reset clears the 5-hour window and the Fable allowance
 // (seven_day_overage_included) but not the week. Mapping that allowance to
 // "weekly" would treat it as a weekly reset when scheduling and verifying.
