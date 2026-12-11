@@ -78,6 +78,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- `POST /v1/tasks/{id}/{control}` with an unsupported control (anything but `enable`, `disable`,
+  or `retry`) now answers **404** like the provider controls, not **500**.
 - Token-usage sync from Gatepost no longer fails outright when one indexed Pi session file has
   since been deleted; the missing file is skipped and the other sessions are still counted.
 - The Android app no longer garbles a decision reason or reset note that starts with a non-ASCII letter when it capitalises the first letter.
