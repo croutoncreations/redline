@@ -1588,7 +1588,7 @@ func TestListAndTaskControlEndpoints(t *testing.T) {
 		t.Fatalf("enabled = %#v", enabled)
 	}
 	requestStatus(t, http.MethodPost, server.URL+"/v1/tasks/missing/disable", `{}`, http.StatusNotFound)
-	requestStatus(t, http.MethodPost, server.URL+"/v1/tasks/controlled-task/archive", `{}`, http.StatusInternalServerError)
+	requestStatus(t, http.MethodPost, server.URL+"/v1/tasks/controlled-task/archive", `{}`, http.StatusNotFound)
 }
 
 func TestProfileAndTaskValidationErrorsOverServiceAPI(t *testing.T) {
