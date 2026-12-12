@@ -140,6 +140,35 @@ func TestRunListViewCountsFailures(t *testing.T) {
 	}
 }
 
+// A result manifest names its own outcome, so a successful run need not say
+// "completed". Only the run state and exit code say whether it worked, unless
+// the manifest itself reports failure.
+func TestFetchRunsAcceptsCustomOutcomeOnSuccessfulRun(t *testing.T) {
+	body := `[
+	  {"id":"a1111111","task_id":"t","state":"completed","outcome":"changes_proposed","exit_code":0,"started_at":"2026-09-02T11:00:00Z","completed_at":"2026-09-02T11:01:00Z"},
+	  {"id":"b2222222","task_id":"t","state":"completed","outcome":"failed","exit_code":0,"started_at":"2026-09-02T10:00:00Z","completed_at":"2026-09-02T10:01:00Z"}
+	]`
+	server, _ := runsServer(t, body, http.StatusOK)
+
+	raw, err := NewClient(server.URL, "token").FetchRuns()
+	if err != nil {
+		t.Fatalf("FetchRuns: %v", err)
+	}
+	var view RunListView
+	if err := json.Unmarshal([]byte(raw), &view); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if !view.Runs[0].Succeeded {
+		t.Error("a completed run with a custom outcome must read as succeeded")
+	}
+	if view.Runs[1].Succeeded {
+		t.Error("a run that reports a failed outcome must not read as succeeded")
+	}
+	if view.FailedCount != 1 {
+		t.Errorf("failed count = %d, want 1", view.FailedCount)
+	}
+}
+
 func TestFetchRunsRejectsUnauthorized(t *testing.T) {
 	server, _ := runsServer(t, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 	client := NewClient(server.URL, "bad")

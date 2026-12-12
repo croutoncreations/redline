@@ -181,15 +181,12 @@ func metaLabel(record runRecord) string {
 	return strings.Join(parts, " \u00b7 ")
 }
 
-// isSuccessfulRun trusts the service's own outcome rather than inferring
-// success from the exit code, because a run can finish cleanly and still be
-// recorded as failed by the finalize step.
+// isSuccessfulRun judges success by the service's run state, not the exit code
+// alone. Outcome is free text from the run's result manifest
+// ("changes_proposed", for example), so it only counts against a run when it
+// explicitly says "failed".
 func isSuccessfulRun(record runRecord) bool {
-	outcome := record.Outcome
-	if outcome == "" {
-		outcome = record.State
-	}
-	return outcome == "completed" && record.ExitCode == 0
+	return record.State == "completed" && record.ExitCode == 0 && record.Outcome != "failed"
 }
 
 // shortRunID takes the leading segment of a UUID. Full run IDs are 36

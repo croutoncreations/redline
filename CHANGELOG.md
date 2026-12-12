@@ -152,6 +152,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Dashboard accessibility: the mobile dashboard's tabs work with the arrow, Home and End keys, the
   priority help marker and the "Run when" select have proper accessible names, and the firesale
   warning is read with the select.
+- The Android app showed a successful run as "Failed", and counted it among the failures, when the
+  run's result manifest (`REDLINE_RESULT_FILE`) named its own outcome, such as `changes_proposed`.
 
 ## [0.1.14] - 2026-11-26
 
