@@ -19,9 +19,25 @@ type PushRegistration struct {
 }
 
 func (d *DB) UpsertPushRegistration(ctx context.Context, r PushRegistration, at time.Time) error {
-	_, err := d.db.ExecContext(ctx, `INSERT INTO push_registrations(device_session_id,platform,provider,token,created_at,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(device_session_id) DO UPDATE SET platform=excluded.platform,provider=excluded.provider,token=excluded.token,updated_at=excluded.updated_at`, r.DeviceSessionID, r.Platform, r.Provider, r.Token, formatTime(at), formatTime(at))
-	return err
+	// The session can be revoked after HTTP authentication. Check it inside
+	// the write so a late refresh cannot recreate a deleted registration.
+	result, err := d.db.ExecContext(ctx, `
+INSERT INTO push_registrations(device_session_id,platform,provider,token,created_at,updated_at)
+SELECT id,?,?,?,?,? FROM device_sessions WHERE id=? AND revoked_at IS NULL
+ON CONFLICT(device_session_id) DO UPDATE SET
+    platform=excluded.platform, provider=excluded.provider, token=excluded.token, updated_at=excluded.updated_at`,
+		r.Platform, r.Provider, r.Token, formatTime(at), formatTime(at), r.DeviceSessionID)
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
+
 func (d *DB) DeletePushRegistration(ctx context.Context, id string) error {
 	_, err := d.db.ExecContext(ctx, `DELETE FROM push_registrations WHERE device_session_id=?`, id)
 	return err

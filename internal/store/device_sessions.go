@@ -88,13 +88,22 @@ func (d *DB) DeviceSessions(ctx context.Context) ([]DeviceSession, error) {
 }
 
 func (d *DB) RevokeDeviceSession(ctx context.Context, id string, at time.Time) error {
-	result, err := d.db.ExecContext(ctx, `UPDATE device_sessions SET revoked_at=COALESCE(revoked_at,?) WHERE id=?`, formatTime(at), id)
+	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	n, err := result.RowsAffected()
-	if err == nil && n == 0 {
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `UPDATE device_sessions SET revoked_at=COALESCE(revoked_at,?) WHERE id=?`, formatTime(at), id)
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
 		return ErrNotFound
 	}
-	return err
+	if _, err := tx.ExecContext(ctx, `DELETE FROM push_registrations WHERE device_session_id=?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

@@ -58,6 +58,13 @@ func Open(path string) (*DB, error) {
 		database.Close()
 		return nil, err
 	}
+	// Older desktops retained push tokens when revoking a session. Prune
+	// those records on open, including after a downgrade and re-upgrade.
+	if _, err := database.Exec(`DELETE FROM push_registrations WHERE device_session_id IN
+		(SELECT id FROM device_sessions WHERE revoked_at IS NOT NULL)`); err != nil {
+		database.Close()
+		return nil, fmt.Errorf("prune revoked push registrations: %w", err)
+	}
 	return store, nil
 }
 
