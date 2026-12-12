@@ -85,6 +85,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Creating, cleaning up and resolving a job's Git worktree now ignore `GIT_DIR`, `GIT_WORK_TREE` and
+  other `GIT_*` variables inherited by the service, so a service started from a Git hook no longer
+  creates the job branch in an unrelated repository.
 - The Android credits card no longer words a sample just under an hour or a day old as "60 mins ago" or "24 hrs ago"; it rolls over to "1 hr ago" or "1 day ago".
 - Paging completed runs no longer crashes the service when a run finishes while a page is being read.
 - The web dashboard shows a recurring job interval that is not a whole number of hours in minutes
