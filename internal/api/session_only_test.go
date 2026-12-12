@@ -15,7 +15,7 @@ import (
 	"github.com/croutoncreations/redline/internal/config"
 	"github.com/croutoncreations/redline/internal/decision"
 	"github.com/croutoncreations/redline/internal/domain"
-	"github.com/croutoncreations/redline/internal/store"
+	"github.com/croutoncreations/redline/internal/store/storetest"
 )
 
 func claudeTeamAllowancePayload(short, fable float64) string {
@@ -35,7 +35,7 @@ func TestSessionOnlyExecutesBehindTask(t *testing.T) {
 				_, _ = fmt.Fprint(w, claudeTeamAllowancePayload(.8, .9))
 			}))
 			defer usage.Close()
-			db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+			db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 			if err != nil {
 				t.Fatal(err)
 			}

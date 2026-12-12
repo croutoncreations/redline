@@ -11,7 +11,7 @@ import (
 
 	"github.com/croutoncreations/redline/internal/api"
 	"github.com/croutoncreations/redline/internal/config"
-	"github.com/croutoncreations/redline/internal/store"
+	"github.com/croutoncreations/redline/internal/store/storetest"
 )
 
 // Synthetic two-card OpenUsage limits response. Display names hold a fake
@@ -72,7 +72,7 @@ func TestTwoClaudeAccountsReadTheirOwnCards(t *testing.T) {
 		_, _ = w.Write([]byte(twoClaudeCards))
 	}))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
