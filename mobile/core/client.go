@@ -17,20 +17,16 @@ import (
 
 const defaultTimeout = 20 * time.Second
 
-// directGiveUp bounds how long the direct route may stay silent (connect plus
-// response headers) when a relay is there to take over. A tailnet peer that
-// drops off does not refuse connections, so without this the phone sat on the
-// direct attempt for the whole request timeout before trying the relay. Only
-// the wait for an answer is bounded: a desktop that has started responding
-// keeps the full timeout to finish.
+// directGiveUp caps the direct dial and TLS handshake when a relay is
+// available. Reads also use this limit while waiting for response headers.
 const directGiveUp = 5 * time.Second
 
 // relayAwareTransport is used once a relay fallback is installed.
-func relayAwareTransport() http.RoundTripper {
+func relayAwareTransport(headerTimeout time.Duration) *http.Transport {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.DialContext = (&net.Dialer{Timeout: directGiveUp, KeepAlive: 30 * time.Second}).DialContext
 	transport.TLSHandshakeTimeout = directGiveUp
-	transport.ResponseHeaderTimeout = directGiveUp
+	transport.ResponseHeaderTimeout = headerTimeout
 	return transport
 }
 
@@ -45,10 +41,11 @@ type directAttemptTimeoutKey struct{}
 // struct literal and holds no exported fields: gomobile binds methods, not
 // struct internals.
 type Client struct {
-	baseURL    string
-	token      string
-	httpClient *http.Client
-	clock      func() time.Time
+	baseURL        string
+	token          string
+	httpClient     *http.Client
+	writeTransport *http.Transport
+	clock          func() time.Time
 	// relay carries requests when the direct route is unreachable. Nil means
 	// direct only, which is every desktop paired before relays existed.
 	relay RelayFallback
@@ -214,7 +211,10 @@ func (c *Client) SetRelayFallback(fallback RelayFallback) {
 // quickly. A transport a test injected is left alone.
 func (c *Client) boundDirectAttempts() {
 	if c.httpClient.Transport == nil {
-		c.httpClient.Transport = relayAwareTransport()
+		c.httpClient.Transport = relayAwareTransport(directGiveUp)
+		// A connected write cannot fall back. Let it use the full request
+		// deadline, with a separate pool so concurrent reads stay bounded.
+		c.writeTransport = relayAwareTransport(0)
 	}
 }
 
@@ -357,6 +357,9 @@ func (c *Client) send(ctx context.Context, method, path string, body any) (*http
 	readOnly := method == http.MethodGet || method == http.MethodHead
 	var acquiring, connected atomic.Bool
 	if !readOnly {
+		if c.writeTransport != nil {
+			httpClient.Transport = c.writeTransport
+		}
 		// A 307/308 would otherwise replay the same mutation automatically.
 		httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 		if c.relay != nil {

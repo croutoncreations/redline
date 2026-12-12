@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -12,7 +13,7 @@ import (
 
 // The Mac can commit a change before the phone sees response headers. A
 // timeout at that point must not turn one tap into a second command.
-func TestDirectHeaderTimeoutOnlyReplaysReads(t *testing.T) {
+func TestDirectTimeoutOnlyReplaysReads(t *testing.T) {
 	for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodDelete} {
 		t.Run(method, func(t *testing.T) {
 			var received atomic.Int32
@@ -28,7 +29,11 @@ func TestDirectHeaderTimeoutOnlyReplaysReads(t *testing.T) {
 				relayed++
 				return http.StatusOK, "{}", nil
 			}))
-			client.httpClient.Transport.(*http.Transport).ResponseHeaderTimeout = 100 * time.Millisecond
+			if method == http.MethodGet {
+				client.httpClient.Transport.(*http.Transport).ResponseHeaderTimeout = 100 * time.Millisecond
+			} else {
+				client.httpClient.Timeout = 100 * time.Millisecond
+			}
 			var body any
 			if method == http.MethodPut {
 				body = map[string]string{"name": "test"}
@@ -75,5 +80,25 @@ func TestMutationDoesNotFollowRedirect(t *testing.T) {
 	client := NewClient(server.URL, "token")
 	if _, err := client.DispatchTask("example"); err == nil {
 		t.Fatal("expected a redirect error")
+	}
+}
+
+// Once connected, a mutation cannot use the relay. A valid direct answer
+// after the short read fallback window should still reach the caller.
+func TestDispatchWaitsPastReadFallbackWindow(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(directGiveUp + 150*time.Millisecond)
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer server.Close()
+	client := NewClient(server.URL, "token")
+	client.SetRelayFallback(RelayFallbackWithStatus(func(method, path, body string) (int, string, error) {
+		t.Error("replayed a slow dispatch")
+		return http.StatusConflict, "{}", nil
+	}))
+	result, err := client.DispatchTask("slow")
+	if err != nil || !strings.Contains(result, `"started":true`) {
+		t.Fatalf("lost slow dispatch result: %s, %v", result, err)
 	}
 }
