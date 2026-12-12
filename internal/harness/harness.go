@@ -161,7 +161,11 @@ func diagnoseFailure(harnessType string, paths ...string) string {
 	normalized := strings.ToLower(evidence.String())
 	switch harnessType {
 	case "claude-code":
-		if strings.Contains(normalized, "not logged in") ||
+		// stdout is the stream-json transcript, which carries the task's own
+		// tool output (`gh auth status` says "not logged in"). Only its
+		// structured error marker, which tool output cannot produce unescaped,
+		// counts there; the free-text phrase is trusted from stderr alone.
+		if (len(paths) == 2 && strings.Contains(strings.ToLower(stderrEvidence(paths[1])), "not logged in")) ||
 			strings.Contains(normalized, `"error":"authentication_failed"`) {
 			return "Claude Code is signed out. Run `claude auth login`, then retry this job."
 		}
@@ -179,6 +183,14 @@ func diagnoseFailure(harnessType string, paths ...string) string {
 		}
 	}
 	return ""
+}
+
+func stderrEvidence(path string) string {
+	data, err := artifacts.ReadFileTail(path, 64*1024)
+	if err != nil {
+		return ""
+	}
+	return string(data)
 }
 
 func (a Adapter) runHermesJob(

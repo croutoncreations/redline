@@ -85,6 +85,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- A failed Claude Code run is no longer reported as signed out, and its account paused, just because
+  its own tool output said "not logged in" (for example `gh auth status`); only Claude Code's
+  structured auth error or its stderr counts.
 - The web dashboard shows a recurring job interval that is not a whole number of hours in minutes
   (for example "90m") instead of rounding it to "2h". Intervals are shown rounded to the nearest
   minute, so "90m30s" reads as "91m".
