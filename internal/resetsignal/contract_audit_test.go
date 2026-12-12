@@ -48,7 +48,7 @@ func TestCodexResetBankedStateIsSupplementalToACompletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	if signal.Kind != KindCompleted || signal.PublishedAt == nil || !signal.PublishedAt.Equal(fixtureNow.Add(-2*time.Hour)) ||
-		!keepsBankedState(t, signal) || !contains(signal.Warnings, `banked_state "available" is a separate, supplemental fact`) {
+		!keepsBankedState(t, signal) || !anyContains(signal.Warnings, `banked_state "available" is a separate, supplemental fact`) {
 		t.Fatalf("last_reset_at beside banked_state: signal = %+v", signal)
 	}
 	if report := auditCodexReport(t, signal); report.State != KindCompleted {

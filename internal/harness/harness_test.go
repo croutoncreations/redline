@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -202,8 +203,8 @@ func TestGenericCommandHarnessReceivesPromptAndEnvironment(t *testing.T) {
 	if runner.command.Name != wantName || strings.Join(runner.command.Args, " ") != strings.Join(wantArgs, " ") || runner.stdin != "do work" {
 		t.Fatalf("command=%#v stdin=%q", runner.command, runner.stdin)
 	}
-	if !contains(runner.command.Env, "REDLINE_RUN_ID=run-3") ||
-		!contains(runner.command.Env, "REDLINE_RESULT_FILE="+harness.ResultFilePath(outputDirectory, "run-3")) {
+	if !slices.Contains(runner.command.Env, "REDLINE_RUN_ID=run-3") ||
+		!slices.Contains(runner.command.Env, "REDLINE_RESULT_FILE="+harness.ResultFilePath(outputDirectory, "run-3")) {
 		t.Fatalf("environment = %#v", runner.command.Env)
 	}
 }
@@ -557,15 +558,6 @@ func (r *captureRunner) Run(_ context.Context, command redprocess.Command) (int,
 		_, _ = io.WriteString(command.Stdout, `{"type":"result"}`)
 	}
 	return 0, nil
-}
-
-func contains(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
 }
 
 func TestCursorAdapterBuildsHeadlessCommandWithPromptOnStdin(t *testing.T) {

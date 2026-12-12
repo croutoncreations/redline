@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -302,7 +303,7 @@ func (s Service) configuredPiModels(provider string, qualify bool) []Model {
 		models = append(models, Model{
 			ID: id, Label: configuredModel.Name, Source: "pi_config",
 			ContextWindow: formatTokens(configuredModel.ContextWindow), MaxOutput: formatTokens(configuredModel.MaxTokens),
-			Thinking: configuredModel.Reasoning, Images: contains(configuredModel.Input, "image"),
+			Thinking: configuredModel.Reasoning, Images: slices.Contains(configuredModel.Input, "image"),
 		})
 	}
 	return models
@@ -319,15 +320,6 @@ func formatTokens(tokens int) string {
 		return fmt.Sprintf("%dK", tokens/1_000)
 	}
 	return fmt.Sprintf("%d", tokens)
-}
-
-func contains(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
 }
 
 func (s Service) codexModels() []Model {

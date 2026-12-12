@@ -19,7 +19,7 @@ func TestReportDeduplicatesMirroredPostAndAttributesPredictions(t *testing.T) {
 	if report.State != KindPromised || len(report.Evidence) != 1 || report.UniqueOriginalAnnouncements != 1 || report.Evidence[0].DirectSourceVerified || len(report.Evidence[0].MirrorFeeds) != 3 {
 		t.Fatalf("report = %+v", report)
 	}
-	if report.CombinedProbability != nil || len(report.CurrentPredictions) != 1 || len(report.HistoricalPredictions) != 1 || !contains(report.Uncertainty, "not averaged") {
+	if report.CombinedProbability != nil || len(report.CurrentPredictions) != 1 || len(report.HistoricalPredictions) != 1 || !anyContains(report.Uncertainty, "not averaged") {
 		t.Fatalf("predictions/uncertainty = %+v / %+v / %v", report.CurrentPredictions, report.HistoricalPredictions, report.Uncertainty)
 	}
 }
@@ -40,7 +40,7 @@ func TestReportDeduplicatesAcrossURLAndAnnouncementIDIdentities(t *testing.T) {
 	if group.ClaimedOriginalURL != url || group.AnnouncementID != id || len(group.MirrorFeeds) != 2 || group.DirectSourceVerified {
 		t.Fatalf("group = %+v", group)
 	}
-	if !contains(report.Uncertainty, "one original announcement reference") {
+	if !anyContains(report.Uncertainty, "one original announcement reference") {
 		t.Fatalf("uncertainty = %v", report.Uncertainty)
 	}
 }
@@ -107,7 +107,7 @@ func TestResetBeaconPastDeadlineIsNotCurrent(t *testing.T) {
 	signal.Feed = "resetbeacon"
 	report := BuildReport(fixtureNow, []SourceResult{{Signal: &signal}})
 	if report.State != KindUnknown || !strings.Contains(report.Summary, "historical") ||
-		!contains(report.Uncertainty, "reported window expired") {
+		!anyContains(report.Uncertainty, "reported window expired") {
 		t.Fatalf("report = %+v", report)
 	}
 }
@@ -124,7 +124,7 @@ func TestResetBeaconDeadlineBeforeExpiryStaysAnAttributedPromise(t *testing.T) {
 	}
 	signal.Feed = "resetbeacon"
 	report := BuildReport(fixtureNow, []SourceResult{{Signal: &signal}})
-	if report.State != KindPromised || !contains(report.Uncertainty, "no independently verified explicit source window") {
+	if report.State != KindPromised || !anyContains(report.Uncertainty, "no independently verified explicit source window") {
 		t.Fatalf("report = %+v", report)
 	}
 }
@@ -146,7 +146,7 @@ func TestResetBeaconCompletedPastDeadlineStaysCompleted(t *testing.T) {
 	}
 	signal.Feed = "resetbeacon"
 	report := BuildReport(fixtureNow, []SourceResult{{Signal: &signal}})
-	if report.State != KindCompleted || contains(report.Uncertainty, "reported window expired") {
+	if report.State != KindCompleted || anyContains(report.Uncertainty, "reported window expired") {
 		t.Fatalf("report = %+v", report)
 	}
 }
@@ -412,7 +412,7 @@ func TestResetBeaconPastDeadlinePredictionIsNotCurrent(t *testing.T) {
 			signal.Feed = "resetbeacon"
 			report := BuildReport(fixtureNow, []SourceResult{{Signal: &signal}})
 			if report.State != KindUnknown || !strings.Contains(report.Summary, "historical") ||
-				!contains(report.Uncertainty, "reported window expired") {
+				!anyContains(report.Uncertainty, "reported window expired") {
 				t.Fatalf("report = %+v", report)
 			}
 		})
@@ -465,7 +465,7 @@ func TestFutureTimestampAndStaleUnrelatedCorrectionDoNotDriveCurrentState(t *tes
 
 func TestReportSurfacesSourceErrorsAndNeverAddsActions(t *testing.T) {
 	report := BuildReport(fixtureNow, []SourceResult{{Error: &SourceError{Feed: "one", Code: "rate_limited"}}})
-	if report.State != KindUnknown || !contains(report.Uncertainty, "rate_limited") || report.AdvisoryAssessment != "disabled" {
+	if report.State != KindUnknown || !anyContains(report.Uncertainty, "rate_limited") || report.AdvisoryAssessment != "disabled" {
 		t.Fatalf("report = %+v", report)
 	}
 }
@@ -480,7 +480,7 @@ func TestUntrustedFeedTextRemainsQuotedData(t *testing.T) {
 	}
 }
 
-func contains(values []string, substring string) bool {
+func anyContains(values []string, substring string) bool {
 	for _, value := range values {
 		if strings.Contains(value, substring) {
 			return true
