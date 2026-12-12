@@ -1001,6 +1001,7 @@ func TestChannelCloseAllowsFreshNoiseOnTheSameHostConnection(t *testing.T) {
 }
 
 func TestDialerReconnectReadsLatestTokenSource(t *testing.T) {
+	t.Parallel()
 	var token atomic.Value
 	token.Store("old-token")
 	handshakes := make(chan string, 3)
