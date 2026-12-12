@@ -429,6 +429,11 @@ policies:
 	if exit != 1 || !strings.Contains(stderr.String(), "address already in use") {
 		t.Fatalf("exit=%d stdout=%s stderr=%s", exit, stdout.String(), stderr.String())
 	}
+	for _, want := range []string{"redline serve: cannot listen on " + occupied.Addr().String(), "pass --listen with a different address"} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("stderr missing %q: %s", want, stderr.String())
+		}
+	}
 	if _, err := os.Stat(database); !os.IsNotExist(err) {
 		t.Fatalf("database was touched before listener ownership was established: %v", err)
 	}
@@ -1267,6 +1272,49 @@ policies:
 	}
 	if stdout.Len() != 0 {
 		t.Fatalf("no output expected on failure; got: %s", stdout.String())
+	}
+}
+
+func TestServeNamesConfigAndDatabaseWhenStartupFails(t *testing.T) {
+	root := t.TempDir()
+	missing := filepath.Join(root, "absent.yaml")
+	var stdout, stderr bytes.Buffer
+	exit := cli.Run([]string{"--config", missing, "serve", "--listen", "127.0.0.1:0"}, &stdout, &stderr, time.Now)
+	if exit != 1 || !strings.Contains(stderr.String(), "redline serve: read config: open "+missing) {
+		t.Fatalf("exit=%d stderr=%s", exit, stderr.String())
+	}
+
+	// A directory where the database file belongs makes store.Open fail.
+	database := filepath.Join(root, "db-is-a-dir")
+	if err := os.Mkdir(database, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(root, "redline.yaml")
+	config := fmt.Sprintf(`
+database: %s
+active_policy: standard
+scheduler:
+  enabled: false
+usage_monitor:
+  enabled: false
+providers:
+  codex-main:
+    provider: codex
+    usage_source: native
+    window_weekly_cost: 0.10
+policies:
+  standard:
+    trigger_margin: 0.02
+    rolling_reserve: 0.25
+`, database)
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stderr.Reset()
+	exit = cli.Run([]string{"--config", configPath, "serve", "--listen", "127.0.0.1:0"}, &stdout, &stderr, time.Now)
+	want := "redline serve: open database " + database + " (from config " + configPath + ")"
+	if exit != 1 || !strings.Contains(stderr.String(), want) {
+		t.Fatalf("exit=%d stderr=%s want %q", exit, stderr.String(), want)
 	}
 }
 
