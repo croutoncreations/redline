@@ -4,6 +4,9 @@ const path = require('node:path');
 
 const dashboardRoot = path.join(__dirname, '..', '..', 'internal', 'api', 'dashboard');
 const assets = {
+  '/assets/blend.js': [fs.readFileSync(path.join(dashboardRoot, 'blend.js')), 'text/javascript'],
+  '/assets/capacity.js': [fs.readFileSync(path.join(dashboardRoot, 'capacity.js')), 'text/javascript'],
+  '/assets/blend.css': [fs.readFileSync(path.join(dashboardRoot, 'blend.css')), 'text/css'],
   '/': [fs.readFileSync(path.join(dashboardRoot, 'index.html')), 'text/html'],
   '/efficiency': [fs.readFileSync(path.join(dashboardRoot, 'index.html')), 'text/html'],
   '/assets/efficiency.js': [fs.readFileSync(path.join(dashboardRoot, 'efficiency.js')), 'text/javascript'],
@@ -294,6 +297,12 @@ async function loadDashboard(page, options = {}) {
     'audit-auth': { id: 'audit-auth', name: 'Audit authentication', priority: 70, type: 'recurring', state: 'queued', enabled: true, execution_profile_id: 'codex-devx', min_interval: 86400000000000, prompt: 'Inspect one bounded area.', require_repo_change: true, dispatch_tier: 'well_behind' },
   };
 
+  // Existing specs exercise the Classic surface. New-layout tests start with
+  // clean browser storage so the default and switch both get exercised.
+  if (!options.newLayout) await page.addInitScript(() => {
+    if (!localStorage.getItem('redline.dashboard.layout')) localStorage.setItem('redline.dashboard.layout', 'classic');
+  });
+
   // Freeze the page clock to the fixture's reference instant so dashboard.js's
   // relative-time formatting can't drift across a bucket boundary (e.g. "1 day" vs
   // "24 hrs") based on how long the browser takes to load and render.
@@ -402,6 +411,14 @@ async function loadDashboard(page, options = {}) {
       provider.policy_source = body.policy ? 'override' : 'global';
       return json(200, { policy: provider.policy, source: provider.policy_source });
     }
+    const resumeMatch = url.pathname.match(/^\/v1\/providers\/([^/]+)\/resume$/);
+    if (resumeMatch && method === 'POST') {
+      const provider = state.dashboard.providers.find(item => item.id === decodeURIComponent(resumeMatch[1]));
+      if (!provider) return json(404, { error: 'provider is not configured' });
+      state.requests.push({method, path: url.pathname});
+      provider.paused = false;
+      return json(200, provider);
+    }
     const providerRefreshMatch = url.pathname.match(/^\/v1\/providers\/([^/]+)\/refresh$/);
     if (providerRefreshMatch && method === 'POST') {
       const id = decodeURIComponent(providerRefreshMatch[1]);
@@ -461,7 +478,9 @@ async function loadDashboard(page, options = {}) {
   });
 
   await page.goto(`http://redline.test${state.path || '/'}`);
-	if (state.waitForReady) {
+	if (state.waitForReady && state.newLayout) {
+    await expect(page.locator('#jobsLive')).toContainText('Audit authentication');
+  } else if (state.waitForReady) {
 		await expect(page.getByRole('heading', { name: 'Scheduled jobs' })).toBeVisible();
 		await expect(page.locator('#tasks-body').getByText('Audit authentication')).toBeVisible();
 	}
