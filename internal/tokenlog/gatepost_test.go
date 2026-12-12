@@ -202,3 +202,46 @@ func TestLoadGatepostPiSkipsSessionFilesThatNoLongerExist(t *testing.T) {
 		t.Fatalf("observations=%#v err=%v", got, err)
 	}
 }
+
+// A Pi session can hold one enormous line (a tool result carrying an embedded
+// file). Reading it must not discard the usage recorded in the same file, or
+// in any other session, for the whole provider.
+func TestLoadGatepostPiSkipsOversizedLineAndKeepsOtherRecords(t *testing.T) {
+	directory := t.TempDir()
+	databasePath := filepath.Join(directory, "viewer.db")
+	sessionPath := filepath.Join(directory, "pi.jsonl")
+	file, err := os.Create(sessionPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(data []byte) {
+		if _, err := file.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write([]byte(`{"type":"message","id":"before","timestamp":"2026-07-18T00:00:01Z","message":{"role":"assistant","provider":"anthropic-cli","usage":{"output":1}}}` + "\n"))
+	write([]byte(`{"type":"toolResult","blob":"`))
+	chunk := make([]byte, 1<<20)
+	for i := range chunk {
+		chunk[i] = 'x'
+	}
+	for range 65 {
+		write(chunk)
+	}
+	write([]byte("\"}\n"))
+	write([]byte(`{"type":"message","id":"after","timestamp":"2026-07-18T00:00:03Z","message":{"role":"assistant","provider":"anthropic-cli","usage":{"output":2}}}` + "\n"))
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, _ := sql.Open("sqlite", databasePath)
+	_, err = db.Exec(`CREATE TABLE sessions (id TEXT PRIMARY KEY, agent TEXT NOT NULL, source_path TEXT, started_at INTEGER, ended_at INTEGER);
+INSERT INTO sessions VALUES ('pi:s1', 'pi', ?, 1784332800000, 1784332810000);`, sessionPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	got, err := tokenlog.LoadGatepostPi(context.Background(), databasePath, "claude", time.Time{})
+	if err != nil || len(got) != 2 || got[0].SourceID != "pi:s1:before" || got[1].SourceID != "pi:s1:after" {
+		t.Fatalf("observations=%#v err=%v", got, err)
+	}
+}
