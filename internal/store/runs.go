@@ -378,7 +378,14 @@ func (d *DB) ListCompletedRuns(ctx context.Context, after int64, limit int) ([]d
 	if after < 0 {
 		return nil, after, fmt.Errorf("completion cursor must not be negative")
 	}
-	rows, err := d.db.QueryContext(ctx, `SELECT completion_sequence FROM runs
+	// Both queries must see the same snapshot: a run completing between them
+	// would otherwise make the page longer than the cursors read.
+	tx, err := d.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, after, fmt.Errorf("begin completed run page: %w", err)
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, `SELECT completion_sequence FROM runs
 WHERE completion_sequence > ? ORDER BY completion_sequence ASC LIMIT ?`, after, limit)
 	if err != nil {
 		return nil, after, fmt.Errorf("list completed run cursors: %w", err)
@@ -402,7 +409,7 @@ WHERE completion_sequence > ? ORDER BY completion_sequence ASC LIMIT ?`, after, 
 	}
 	// Fetch full run details with the sequence in one ordered query. The
 	// sequence is immutable after completion.
-	rows, err = d.db.QueryContext(ctx, runSelect+`
+	rows, err = tx.QueryContext(ctx, runSelect+`
  WHERE completion_sequence > ? ORDER BY completion_sequence ASC LIMIT ?`, after, limit)
 	if err != nil {
 		return nil, after, fmt.Errorf("list completed runs: %w", err)
