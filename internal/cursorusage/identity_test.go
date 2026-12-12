@@ -105,6 +105,7 @@ func TestParseCLIAccountSkipsBracesInSurroundingText(t *testing.T) {
 		"brace in progress text": "Checking login {attempt 1}...\n{\"isAuthenticated\":true,\"userInfo\":{\"email\":\"a@example.com\"}}\n",
 		"brace-led progress":     "{retrying}\n{\n  \"isAuthenticated\": true,\n  \"userInfo\": {\"email\": \"a@example.com\"}\n}\n",
 		"trailing notice":        "{\"isAuthenticated\":true,\"userInfo\":{\"email\":\"a@example.com\"}}\nUpdate available {2026.11}\n",
+		"json progress object":   "{}\n{\"progress\":1}\n{\"isAuthenticated\":true,\"userInfo\":{\"email\":\"a@example.com\"}}\n",
 	} {
 		email, err := parseCLIAccount([]byte(output))
 		if err != nil || email != "a@example.com" {
