@@ -1,4 +1,11 @@
-import type { Dashboard, Job, Provider, Run, UsageWindow } from "./types";
+import type {
+  Dashboard,
+  Job,
+  Provider,
+  Run,
+  SearchDashboard,
+  UsageWindow,
+} from "./types";
 
 export function escapeMarkdown(value: string): string {
   return value.replace(/[\\`*_{}[\]()<>#+!|]/g, "\\$&");
@@ -46,29 +53,94 @@ export function safeArtifactURL(value?: string): string | undefined {
 
 // Avoid launcher-specific fuzzy matching: every query word must occur in the
 // job/run's searchable text. Normalize accents so "cafe" can find "café".
-export function matchesSearch(
-  query: string,
-  ...values: (string | undefined)[]
-): boolean {
-  const normalize = (value: string) =>
-    value
-      .toLocaleLowerCase()
-      .normalize("NFKD")
-      .replace(/\p{Diacritic}/gu, "");
-  const words = normalize(query).trim().split(/\s+/).filter(Boolean);
-  const text = normalize(values.filter(Boolean).join(" "));
-  return words.every((word) => text.includes(word));
+function normalize(value: string) {
+  return value
+    .toLocaleLowerCase()
+    .normalize("NFKD")
+    .replace(/\p{Diacritic}/gu, "");
 }
 
-export function providerState(provider: Provider): string {
-  if (provider.paused) return "Paused";
-  if (provider.run_login_unknown) return "Login needs attention";
-  if (provider.account_status === "signed_out") return "Signed out";
+function searchText(...values: (string | undefined)[]) {
+  return normalize(values.filter(Boolean).join(" "));
+}
+
+export function searchMatcher(query: string) {
+  const words = normalize(query).trim().split(/\s+/).filter(Boolean);
+  return (text: string) => words.every((word) => text.includes(word));
+}
+
+export function buildSearchIndex(dashboard: SearchDashboard, runs: Run[]) {
+  const providers = new Map(dashboard.providers.map((p) => [p.id, p]));
+  const jobs = new Map(dashboard.tasks.map((job) => [job.id, job]));
+  return {
+    tasks: dashboard.tasks.map((job) => ({
+      job,
+      text: searchText(
+        job.name,
+        job.id,
+        job.execution_profile_id,
+        job.provider_account_id,
+        job.harness_type,
+        job.dispatch_tier,
+      ),
+      markdown: jobMarkdown(
+        job,
+        providers.get(job.provider_account_id || ""),
+        dashboard.scheduler.enabled,
+      ),
+    })),
+    runs: runs.map((run) => {
+      const job = jobs.get(run.task_id);
+      const title = job?.name || run.task_id;
+      return {
+        run,
+        title,
+        text: searchText(
+          title,
+          run.id,
+          run.task_id,
+          job?.execution_profile_id,
+          run.provider_account_id,
+          run.summary,
+        ),
+        markdown: runMarkdown(run, title),
+      };
+    }),
+  };
+}
+
+function accountIssue(provider: Provider) {
+  if (provider.run_login_unknown)
+    return {
+      state: "Login needs attention",
+      reason: provider.run_login_unknown,
+    };
+  if (provider.account_status === "signed_out")
+    return {
+      state: "Signed out",
+      reason:
+        "Sign this account in on the machine running Redline. Open Redline for account recovery instructions.",
+    };
+  if (provider.account_status === "error")
+    return {
+      state: "Usage error",
+      reason:
+        "Usage collection failed. Open Redline for account recovery instructions.",
+    };
+}
+
+export function providerState(
+  provider: Provider,
+  schedulerEnabled: boolean,
+): string {
+  const issue = accountIssue(provider);
+  if (provider.paused) return issue ? "Paused · " + issue.state : "Paused";
+  if (issue) return issue.state;
   if (provider.snapshot_stale || provider.account_status === "stale")
     return "Stale data";
   if (!provider.snapshot || provider.account_status === "no_data")
     return "No usage data";
-  if (provider.account_status === "error") return "Usage error";
+  if (!schedulerEnabled) return "Dispatch off";
   return provider.latest_decision?.decision || "Waiting for a decision";
 }
 
@@ -76,17 +148,17 @@ export function providerReason(
   provider: Provider,
   schedulerEnabled: boolean,
 ): string {
-  if (provider.paused)
-    return "Automatic dispatch is paused for this account. Existing runs may continue.";
-  if (provider.run_login_unknown) return provider.run_login_unknown;
-  if (provider.account_status === "signed_out")
-    return "Sign this account in on the machine running Redline. Open Redline for account recovery instructions.";
+  const issue = accountIssue(provider);
+  if (provider.paused) {
+    const paused =
+      "Automatic dispatch is paused for this account. Existing runs may continue.";
+    return issue ? paused + " " + issue.reason : paused;
+  }
+  if (issue) return issue.reason;
   if (provider.snapshot_stale || provider.account_status === "stale")
     return "Usage data is stale. Redline waits for fresh telemetry before dispatching.";
   if (!provider.snapshot || provider.account_status === "no_data")
     return "Redline has not received usage data for this account yet.";
-  if (provider.account_status === "error")
-    return "Usage collection failed. Open Redline for account recovery instructions.";
   if (!schedulerEnabled)
     return "Automatic dispatch is off. Enable it in Redline when you are ready.";
   return (
@@ -128,7 +200,7 @@ export function providerMarkdown(
   const lines = [
     `# ${escapeMarkdown(provider.label || provider.id)}`,
     `${escapeMarkdown(provider.id)} · ${escapeMarkdown(provider.provider)}`,
-    `## ${providerState(provider)}`,
+    `## ${providerState(provider, dashboard.scheduler.enabled)}`,
     escapeMarkdown(providerReason(provider, dashboard.scheduler.enabled)),
     `**Active runs:** ${provider.active_runs}`,
   ];

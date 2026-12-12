@@ -13,6 +13,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   delivery links, and view allowance and scheduler explanations with per-provider pause/resume.
   Every disconnected command includes Redline download and setup instructions. The extension
   connects to the existing local API and leaves dispatch decisions with the service.
+  Search opens exact jobs and runs using short-lived, single-use browser codes. Earlier services
+  use launcher previews. The dashboard closes background streams and limits simultaneous live
+  connections in browsers that support Web Locks.
 
 - Codex account cards note an announced reset that is still pending: "Announced reset by 4:00 PM
   (in 3 hrs)" on the web dashboard, the `/m` mobile dashboard, the Android app and the macOS menu

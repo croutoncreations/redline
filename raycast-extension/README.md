@@ -13,7 +13,7 @@ This extension requires [Redline](https://github.com/croutoncreations/redline), 
    ```
 
 2. Launch **Redline** from Applications. Follow its setup guide to connect an account and create an execution profile for a repository. Keep Redline running. Automatic dispatch stays off until you enable it.
-3. Install this extension using the developer instructions below. It has not been published to the Raycast Store yet.
+3. For a development build, follow [Build and develop](#build-and-develop). Skip this step if you already installed the extension.
 4. Open **Queue Redline Job**, **Search Redline Jobs**, or **Redline Status**. A standard Redline installation connects automatically.
 
 Every command includes installation links, the Homebrew command, and connection troubleshooting when it cannot connect. See Redline's [five-minute setup guide](https://github.com/croutoncreations/redline/blob/main/docs/getting-started.md).
@@ -32,9 +32,11 @@ You can pass instructions through the command's optional text argument or a deep
 
 ### Search Redline Jobs
 
-Search current job definitions and the latest 100 runs by job name, profile, account, run ID, and result summary. Filter queued, running, completed, failed, or disabled work. Press Enter on a result to **Open Job in Redline** or **Open Run in Redline**, directly at that job's management dialog or that run's result and logs. Result previews, summaries, delivery links, and bounded stdout/stderr tails remain available in the action menu.
+Search job definitions and the latest 100 runs by job name, profile, account, run ID, or result summary. Filter by state. The action menu includes result previews, summaries, delivery links, and the last 16 KiB of each log stream.
 
-These links require a Redline service with dashboard permalink support. Clean links use `/#/jobs/<encoded-job-id>` and `/#/runs/<encoded-run-id>` on the configured service. Run links also fetch older runs outside the dashboard's recent-history list. Links do not change job settings or dispatch work; opening a completed run marks it read, just like opening it from the dashboard. The native app's internal run window is separate; links open the web dashboard in your browser.
+Press **Enter** to open the selected job or run. On Redline v0.1.13 and other versions without secure launcher links, Enter opens the preview in Raycast. **Open Redline Dashboard** opens the local dashboard. If it asks you to sign in, choose **Open Dashboard** in the Redline menu bar app.
+
+When Redline supports secure launcher links, Enter opens the exact job settings or run result in your browser. Opening a completed or failed run in the dashboard marks it read. You can still preview it in Raycast without marking it read.
 
 ### Redline Status
 
@@ -50,13 +52,17 @@ Pause/resume applies to the selected provider's automatic dispatch. Pausing does
 | API Token File      | Blank uses `~/Library/Application Support/Redline/api-token`; custom installations use the file beside their configuration |
 | Selected Text       | Off; optionally prefill new instructions with selected text                                                                |
 
-The extension reads the local owner credential for each request, including after token rotation. It never reads Claude/Codex credentials or Redline's database. It does not copy the credential into extension storage or send it to remote services; HTTP redirects are refused. **Open Redline Dashboard** uses the same local cookie bootstrap as the native app and `redline dashboard`: the local URL contains the credential briefly and Redline redirects to a clean URL. Do not share or log that transient URL.
+The extension reads Redline’s local API token for each request, including after rotation. It never reads provider credentials or the database. It keeps the owner token out of browser URLs, extension storage, and process arguments.
+
+For authenticated launcher links, Redline issues a single-use code that expires after 30 seconds. The browser removes the code from the URL and exchanges it locally, reusing a valid browser session when available. Open the result again if a link expires. A new browser profile or cleared cookies can create another **Launcher browser** device. Use `redline devices list` and `redline devices revoke DEVICE_ID` to remove unused sessions.
+
+The extension uses macOS’s built-in `/usr/bin/curl` because Tinycast 0.17 does not reliably enforce fetch redirect and cancellation options. Both launchers use the same loopback-only transport with a timeout, response size limit, and redirects, proxies, and user curl configuration disabled. The extension passes the credential and request body through standard input without invoking a shell.
 
 For legacy/custom configuration locations, explicitly set **API Token File**. A missing token means Redline has not been started yet, the file cannot be read, or a different configuration is in use. HTTP 401/403 usually means the URL and token file do not belong to the same running instance. Remote/Tailscale/relay connections are outside this first version's scope.
 
 ## Build and develop
 
-Requires Node.js 22 or later, npm, and Raycast on macOS.
+From a checkout of the [Redline repository](https://github.com/croutoncreations/redline), use Node.js 22 or later, npm, and Raycast on macOS.
 
 ```bash
 cd raycast-extension
@@ -80,6 +86,6 @@ The service smoke test uses a temporary synthetic demo, then closes it and remov
 
 ## Tinycast
 
-The same extension build was tested in Tinycast 0.17.0 on macOS 26.6.2; no Raycast account is needed to use it there. First enable **Settings → Extensions → Enable extensions**. Build with `npm run build`, then choose **Install → Add from folder** on that page and select `raycast-extension/dist/`. Alternatively, import it after registering it with Raycast. Set connection preferences in Tinycast separately. macOS may ask Tinycast for Local Network access on the first connection.
+Tinycast users can install the built extension without a Raycast account. First enable **Settings → Extensions → Enable extensions**. Build with `npm run build`, then choose **Install → Add from folder** on that page and select `raycast-extension/dist/`. Alternatively, import it after registering it with Raycast. Set connection preferences in Tinycast separately. macOS may ask Tinycast for Local Network access on the first connection.
 
-Core commands use common List, Form, Detail, ActionPanel, preferences, local storage, and Node file APIs. See [Tinycast's compatibility documentation](https://tinycast.dev/docs/extensions/compatibility/) and [installation instructions](https://tinycast.dev/docs/extensions/installing/). See `docs/raycast.md` in the repository for the tested application versions and known limits.
+Core commands use common List, Form, Detail, ActionPanel, preferences, local storage, and Node file APIs. See [Tinycast's compatibility documentation](https://tinycast.dev/docs/extensions/compatibility/) and [installation instructions](https://tinycast.dev/docs/extensions/installing/). See [the launcher guide](https://github.com/croutoncreations/redline/blob/main/docs/raycast.md) for the tested application versions and known limits.

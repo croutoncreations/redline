@@ -90,7 +90,34 @@ async function main() {
     });
     assert.equal(queued.state, "queued");
     assert.equal(queued.enabled, true);
-    const updated = await client.dashboard();
+    const updated = await client.dashboard("search");
+    assert(await client.isDemo());
+    const links = await client.supportsLinks();
+    assert.equal(links, process.env.REDLINE_LEGACY !== "1");
+    if (links) {
+      for (const [kind, id] of [
+        ["jobs", draft.id],
+        ["runs", runs[0].id],
+      ] as const) {
+        await client.openDashboard(
+          async (url) => {
+            assert.equal(
+              url,
+              origin + "/#/" + kind + "/" + encodeURIComponent(id),
+            );
+          },
+          { kind, id },
+        );
+      }
+    } else {
+      await client.openDashboard(async (url) => {
+        assert.equal(url, origin + "/");
+      });
+    }
+    console.log(
+      "PASS dashboard links:",
+      links ? "exact target" : "legacy previews",
+    );
     assert(updated.tasks.some((job) => job.id === draft.id && !job.enabled));
     assert(updated.tasks.some((job) => job.id === queued.id));
     console.log(

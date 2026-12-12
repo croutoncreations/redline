@@ -1833,12 +1833,75 @@ async function refresh() {
     $('#error-banner').hidden = false; $('#error-banner').textContent = `Dashboard refresh failed: ${error.message}`;
   } finally { button.disabled = false; }
 }
-function connectLive() {
-  const stream = new EventSource('/v1/dashboard/events'), pill = $('#live-pill');
-  stream.onopen = () => { pill.className = 'live-pill'; pill.innerHTML = '<i></i><span>live</span>'; };
-  stream.addEventListener('dashboard', event => { try { render(JSON.parse(event.data)); } catch (_) {} });
-  stream.onerror = () => { pill.className = 'live-pill offline'; pill.innerHTML = '<i></i><span>reconnecting</span>'; };
+// Hidden tabs must release their HTTP/1 connection. The server sends a
+// fresh snapshot immediately on reconnect, including after a bfcache restore.
+let liveConnection = null;
+function disconnectLive() {
+  const connection = liveConnection;
+  liveConnection = null;
+  connection?.stream?.close();
+  clearTimeout(connection?.retry);
+  connection?.release?.();
 }
+function connectLive() {
+  if (document.hidden) return disconnectLive();
+  if (liveConnection) return;
+  const connection = liveConnection = {};
+  // Several windows may all be visible. Reserve one streaming connection
+  // per origin and use short requests elsewhere, leaving room for navigation.
+  if (!navigator.locks) return startStream(connection);
+  navigator.locks.request('redline-dashboard-live', { ifAvailable: true }, lock => {
+    if (connection !== liveConnection) return;
+    if (!lock) {
+      const pill = $('#live-pill');
+      pill.className = 'live-pill';
+      pill.textContent = 'polling';
+      connection.retry = setTimeout(async () => {
+        if (connection !== liveConnection) return;
+        await refresh();
+        if (connection !== liveConnection) return;
+        disconnectLive();
+        connectLive();
+      }, 10000);
+      return;
+    }
+    startStream(connection);
+    return new Promise(resolve => { connection.release = resolve; });
+  }).catch(() => {
+    // Some browsing contexts expose the API but restrict lock access.
+    if (connection === liveConnection && !connection.stream) startStream(connection);
+  });
+}
+function startStream(connection) {
+  const stream = new EventSource('/v1/dashboard/events'), pill = $('#live-pill');
+  connection.stream = stream;
+  stream.onopen = () => {
+    if (liveConnection !== connection) return;
+    pill.className = 'live-pill'; pill.innerHTML = '<i></i><span>live</span>';
+  };
+  stream.addEventListener('dashboard', event => {
+    if (liveConnection !== connection) return;
+    try { render(JSON.parse(event.data)); } catch (_) {}
+  });
+  stream.onerror = () => {
+    if (liveConnection !== connection) return;
+    pill.className = 'live-pill offline'; pill.innerHTML = '<i></i><span>reconnecting</span>';
+    // EventSource retries transient disconnects itself. A terminal error
+    // must also release the lock so another window can take over.
+    if (stream.readyState === 2) {
+      disconnectLive();
+      const waiting = liveConnection = {};
+      waiting.retry = setTimeout(() => {
+        if (liveConnection !== waiting) return;
+        disconnectLive();
+        connectLive();
+      }, 10000);
+    }
+  };
+}
+document.addEventListener('visibilitychange', connectLive);
+window.addEventListener('pagehide', disconnectLive);
+window.addEventListener('pageshow', connectLive);
 
 $('#refresh').addEventListener('click',refresh);
 $('#new-task').addEventListener('click',async () => {

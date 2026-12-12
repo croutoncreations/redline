@@ -27,11 +27,11 @@ export default function QueueJob(
 ) {
   const resource = useResource(async () => {
     const client = getClient();
-    const [dashboard, profiles] = await Promise.all([
-      client.dashboard(),
+    const [demo, profiles] = await Promise.all([
+      client.isDemo(),
       client.profiles(),
     ]);
-    return { dashboard, profiles };
+    return { demo, profiles };
   });
   const [prompt, setPrompt] = useState(
     props.arguments?.prompt || props.fallbackText || "",
@@ -155,7 +155,7 @@ export default function QueueJob(
         </ActionPanel>
       }
     >
-      {resource.data?.dashboard.demo?.synthetic && (
+      {resource.data?.demo && (
         <Form.Description
           title="DEMO"
           text="Synthetic data. No agent commands will run."

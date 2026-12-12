@@ -68,10 +68,12 @@ export interface Provider {
 export interface Dashboard {
   generated_at: string;
   providers: Provider[];
-  tasks: Job[];
-  runs: Run[];
   scheduler: { enabled: boolean; running: boolean };
   demo?: { scenario: string; synthetic: boolean };
+}
+
+export interface SearchDashboard extends Dashboard {
+  tasks: Job[];
 }
 
 export interface NewJob {

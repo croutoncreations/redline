@@ -1,5 +1,5 @@
 import { Action, ActionPanel, Color, Detail, Icon, List } from "@raycast/api";
-import { useState } from "react";
+import { useState, useRef } from "react";
 import {
   ConnectionScreen,
   DashboardAction,
@@ -7,10 +7,9 @@ import {
 } from "./components/shared";
 import { getClient } from "./lib/connection";
 import {
-  jobMarkdown,
+  buildSearchIndex,
   logCodeBlock,
-  matchesSearch,
-  runMarkdown,
+  searchMatcher,
   safeArtifactURL,
 } from "./lib/presentation";
 import { useResource } from "./lib/use-resource";
@@ -40,7 +39,7 @@ function DeliveryActions({ run }: { run: Run }) {
   );
 }
 
-function RunLogs({ run }: { run: Run }) {
+function RunLogs({ run, links }: { run: Run; links: boolean }) {
   const resource = useResource(async () => {
     const client = getClient();
     const [stdout, stderr] = await Promise.all([
@@ -59,7 +58,9 @@ function RunLogs({ run }: { run: Run }) {
       actions={
         <ActionPanel>
           <RefreshAction reload={resource.reload} />
-          <DashboardAction target={{ kind: "runs", id: run.id }} />
+          <DashboardAction
+            target={links ? { kind: "runs", id: run.id } : undefined}
+          />
         </ActionPanel>
       }
     />
@@ -67,26 +68,50 @@ function RunLogs({ run }: { run: Run }) {
 }
 
 export default function SearchJobs() {
+  const capability = useRef<
+    { origin: string; links: boolean; checkedAt: number } | undefined
+  >(undefined);
   const resource = useResource(async () => {
     const client = getClient();
-    const [dashboard, runs] = await Promise.all([
-      client.dashboard(),
+    const cached = capability.current;
+    const checkLinks =
+      !cached ||
+      cached.origin !== client.origin ||
+      Date.now() - cached.checkedAt >= 60_000;
+    const [dashboard, runs, links] = await Promise.all([
+      client.dashboard("search"),
       client.runs(),
+      checkLinks ? client.supportsLinks() : cached.links,
     ]);
-    return { dashboard, runs };
+    if (checkLinks)
+      capability.current = {
+        origin: client.origin,
+        links,
+        checkedAt: Date.now(),
+      };
+    return {
+      demo: dashboard.demo,
+      links,
+      ...buildSearchIndex(dashboard, runs),
+    };
   }, 20_000);
   const [filter, setFilter] = useState("all");
   const [query, setQuery] = useState("");
+  const refresh = () => {
+    capability.current = undefined;
+    return resource.reload();
+  };
   if (resource.error)
     return (
       <ConnectionScreen
         error={resource.error}
-        reload={resource.reload}
+        reload={refresh}
         isLoading={resource.isLoading}
       />
     );
-  const dashboard = resource.data?.dashboard;
-  const tasks = dashboard?.tasks || [];
+  const links = resource.data?.links === true;
+  const tasks = resource.data?.tasks || [];
+  const matchText = searchMatcher(query);
   const runs = resource.data?.runs || [];
   const matches = (state: string) =>
     filter === "all" ||
@@ -95,7 +120,7 @@ export default function SearchJobs() {
   return (
     <List
       navigationTitle={
-        dashboard?.demo?.synthetic
+        resource.data?.demo?.synthetic
           ? "Search Redline Jobs · DEMO"
           : "Search Redline Jobs"
       }
@@ -125,32 +150,17 @@ export default function SearchJobs() {
         actions={
           <ActionPanel>
             <DashboardAction />
-            <RefreshAction reload={resource.reload} />
+            <RefreshAction reload={refresh} />
           </ActionPanel>
         }
       />
       <List.Section title="Jobs" subtitle="Current job definitions">
         {tasks
-          .filter((job) => matches(job.enabled ? job.state : "disabled"))
-          .filter((job) =>
-            matchesSearch(
-              query,
-              job.name,
-              job.id,
-              job.execution_profile_id,
-              job.provider_account_id,
-              job.harness_type,
-              job.dispatch_tier,
-            ),
+          .filter(
+            ({ job, text }) =>
+              matches(job.enabled ? job.state : "disabled") && matchText(text),
           )
-          .map((job) => {
-            const markdown = jobMarkdown(
-              job,
-              dashboard?.providers.find(
-                (provider) => provider.id === job.provider_account_id,
-              ),
-              dashboard?.scheduler.enabled,
-            );
+          .map(({ job, markdown }) => {
             return (
               <List.Item
                 key={`job-${job.id}`}
@@ -167,7 +177,9 @@ export default function SearchJobs() {
                 detail={<List.Item.Detail markdown={markdown} />}
                 actions={
                   <ActionPanel>
-                    <DashboardAction target={{ kind: "jobs", id: job.id }} />
+                    {links && (
+                      <DashboardAction target={{ kind: "jobs", id: job.id }} />
+                    )}
                     <Action.Push
                       title="View Job"
                       icon={Icon.Eye}
@@ -177,14 +189,18 @@ export default function SearchJobs() {
                           actions={
                             <ActionPanel>
                               <DashboardAction
-                                target={{ kind: "jobs", id: job.id }}
+                                target={
+                                  links
+                                    ? { kind: "jobs", id: job.id }
+                                    : undefined
+                                }
                               />
                             </ActionPanel>
                           }
                         />
                       }
                     />
-                    <RefreshAction reload={resource.reload} />
+                    <RefreshAction reload={refresh} />
                     <Action.CopyToClipboard
                       title="Copy Job ID"
                       content={job.id}
@@ -197,21 +213,8 @@ export default function SearchJobs() {
       </List.Section>
       <List.Section title="Recent Runs" subtitle="Latest 100 runs">
         {runs
-          .filter((run) => matches(run.state))
-          .filter((run) =>
-            matchesSearch(
-              query,
-              tasks.find((job) => job.id === run.task_id)?.name,
-              run.id,
-              run.task_id,
-              run.provider_account_id,
-              run.summary,
-            ),
-          )
-          .map((run) => {
-            const title =
-              tasks.find((job) => job.id === run.task_id)?.name || run.task_id;
-            const markdown = runMarkdown(run, title);
+          .filter(({ run, text }) => matches(run.state) && matchText(text))
+          .map(({ run, title, markdown }) => {
             const color =
               run.state === "failed"
                 ? Color.Red
@@ -242,7 +245,9 @@ export default function SearchJobs() {
                 detail={<List.Item.Detail markdown={markdown} />}
                 actions={
                   <ActionPanel>
-                    <DashboardAction target={{ kind: "runs", id: run.id }} />
+                    {links && (
+                      <DashboardAction target={{ kind: "runs", id: run.id }} />
+                    )}
                     <Action.Push
                       title="View Run Result"
                       icon={Icon.Eye}
@@ -255,10 +260,14 @@ export default function SearchJobs() {
                               <Action.Push
                                 title="View Run Logs"
                                 icon={Icon.Terminal}
-                                target={<RunLogs run={run} />}
+                                target={<RunLogs run={run} links={links} />}
                               />
                               <DashboardAction
-                                target={{ kind: "runs", id: run.id }}
+                                target={
+                                  links
+                                    ? { kind: "runs", id: run.id }
+                                    : undefined
+                                }
                               />
                             </ActionPanel>
                           }
@@ -269,9 +278,9 @@ export default function SearchJobs() {
                     <Action.Push
                       title="View Run Logs"
                       icon={Icon.Terminal}
-                      target={<RunLogs run={run} />}
+                      target={<RunLogs run={run} links={links} />}
                     />
-                    <RefreshAction reload={resource.reload} />
+                    <RefreshAction reload={refresh} />
                   </ActionPanel>
                 }
               />

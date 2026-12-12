@@ -262,86 +262,120 @@ test("pause/resume uses the explicit provider and missing logs do not hide other
   }
 });
 
-test("opens an authenticated local dashboard, without surfacing URL launch errors", async () => {
-  const f = await fixture((_req, res) => res.end("{}"));
+test("launch codes stay in fragments, IDs are encoded, and opener errors are redacted", async () => {
+  const code = "Z".repeat(43);
+  const f = await fixture((req, res) => {
+    assert.equal(req.method, "POST");
+    assert.equal(req.url, "/v1/dashboard/launch");
+    assert.equal(req.headers.authorization, "Bearer " + TOKEN);
+    res.end(JSON.stringify({ code }));
+  });
   try {
-    let opened = "";
-    await f.client.openDashboard(async (url) => {
-      opened = url;
-    });
-    assert.equal(new URL(opened).origin, f.origin);
-    assert.equal(new URL(opened).searchParams.get("access_token"), TOKEN);
-    await assert.rejects(
-      f.client.openDashboard(async (url) => {
-        throw new Error(url);
-      }),
-      (error) => error instanceof Error && !error.message.includes(TOKEN),
-    );
-  } finally {
-    await f.close();
-  }
-});
-
-test("opens exact job and run links on the configured service with encoded IDs", async () => {
-  const f = await fixture((_req, res) => res.end("{}"));
-  try {
+    const id = "review/auth café 🦊?#%";
     for (const kind of ["jobs", "runs"] as const) {
-      const id = "review/auth café 🦊?#%";
       await f.client.openDashboard(
-        async (opened) => {
-          const url = new URL(opened);
-          assert.equal(url.origin, f.origin);
-          assert.equal(url.pathname, "/");
-          assert.equal(url.hash, `#/${kind}/${encodeURIComponent(id)}`);
-          assert.equal(url.searchParams.get("access_token"), TOKEN);
-          url.searchParams.delete("access_token");
-          assert(!url.toString().includes(TOKEN));
+        async (url) => {
+          assert.equal(
+            url,
+            f.origin +
+              "/launch#" +
+              code +
+              "/" +
+              kind +
+              "/" +
+              encodeURIComponent(id),
+          );
+          assert(!url.includes(TOKEN));
+          assert(!new URL(url).search);
         },
         { kind, id },
       );
     }
+    await f.client.openDashboard(async (url) => {
+      assert.equal(url, f.origin + "/launch#" + code);
+    });
     await assert.rejects(
-      f.client.openDashboard(
-        async (url) => {
-          throw new Error(url);
-        },
-        { kind: "runs", id: "run-1" },
-      ),
-      (error) => error instanceof Error && !error.message.includes(TOKEN),
+      f.client.openDashboard(async (url) => {
+        throw new Error(url);
+      }),
+      (error) => error instanceof Error && !error.message.includes(code),
     );
   } finally {
     await f.close();
   }
 });
 
-test("dashboard links work with Tinycast's non-normalizing URL hash setter", async () => {
-  const f = await fixture((_req, res) => res.end("{}"));
-  const NativeURL = globalThis.URL;
-  // Model the Tinycast 0.17 URL shim: hash is stored verbatim, then appended to href.
-  class LauncherURL extends NativeURL {
-    private fragment = "";
-    override get hash() {
-      return this.fragment;
+test("legacy services offer previews and open only a clean dashboard root", async () => {
+  const f = await fixture((req, res) => {
+    if (req.url === "/v1/health") res.end('{"status":"ok"}');
+    else {
+      res.writeHead(404);
+      res.end("Not found");
     }
-    override set hash(value: string) {
-      this.fragment = value;
-    }
-    override toString() {
-      return super.toString() + this.fragment;
-    }
-  }
+  });
   try {
-    globalThis.URL = LauncherURL;
-    await f.client.openDashboard(
-      async (opened) => {
-        const url = new NativeURL(opened);
-        assert.equal(url.searchParams.get("access_token"), TOKEN);
-        assert.equal(url.hash, "#/jobs/release-notes");
-      },
-      { kind: "jobs", id: "release-notes" },
+    assert.equal(await f.client.supportsLinks(), false);
+    await f.client.openDashboard(async (url) => {
+      assert.equal(url, f.origin + "/");
+    });
+    await assert.rejects(
+      f.client.openDashboard(async () => assert.fail(), {
+        kind: "runs",
+        id: "run-1",
+      }),
+      /preview/,
     );
   } finally {
-    globalThis.URL = NativeURL;
+    await f.close();
+  }
+});
+
+test("launch failures and malformed codes never fall back to owner-token links", async () => {
+  for (const status of [200, 401, 429, 500]) {
+    const f = await fixture((_, res) => {
+      res.writeHead(status);
+      res.end('{"code":"invalid"}');
+    });
+    try {
+      let opened = false;
+      await assert.rejects(
+        f.client.openDashboard(async () => {
+          opened = true;
+        }),
+      );
+      assert(!opened);
+    } finally {
+      await f.close();
+    }
+  }
+});
+
+test("commands request only their dashboard fields and never duplicate run history", async () => {
+  const paths: string[] = [];
+  const f = await fixture((req, res) => {
+    paths.push(req.url!);
+    res.end(
+      JSON.stringify({
+        generated_at: "now",
+        providers: [],
+        tasks: [],
+        scheduler: { enabled: false },
+        dashboard_launch: "v1",
+      }),
+    );
+  });
+  try {
+    assert(await f.client.supportsLinks());
+    assert.equal(await f.client.isDemo(), false);
+    await f.client.dashboard();
+    await f.client.dashboard("search");
+    assert.deepEqual(paths, [
+      "/v1/health",
+      "/v1/dashboard?fields=demo",
+      "/v1/dashboard?fields=providers,scheduler,demo",
+      "/v1/dashboard?fields=providers,scheduler,demo,tasks",
+    ]);
+  } finally {
     await f.close();
   }
 });

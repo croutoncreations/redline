@@ -56,11 +56,11 @@ export default function Status() {
         }
       >
         {(dashboard?.providers || []).map((provider) => {
-          const state = providerState(provider);
+          const state = providerState(provider, dashboard!.scheduler.enabled);
           const color =
             state === "RUN"
               ? Color.Green
-              : state === "WAIT" || state === "Paused"
+              : state === "WAIT" || provider.paused
                 ? Color.Orange
                 : Color.SecondaryText;
           return (

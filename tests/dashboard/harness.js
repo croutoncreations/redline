@@ -224,7 +224,7 @@ async function loadDashboard(page, options = {}) {
       addEventListener(name, listener) { (this.listeners[name] ||= []).push(listener); }
       emit(name, data) { for (const listener of this.listeners[name] || []) listener({ data: JSON.stringify(data) }); }
       fail() { this.onerror?.({}); }
-      close() {}
+      close() { this.closed = true; }
     };
   });
 

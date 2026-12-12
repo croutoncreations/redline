@@ -1,7 +1,14 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import type { Dashboard, Job, NewJob, Profile, Run } from "./types";
+import type {
+  Dashboard,
+  Job,
+  NewJob,
+  Profile,
+  Run,
+  SearchDashboard,
+} from "./types";
 import { localRequest } from "./transport";
 
 export type ConnectionIssue = "token" | "offline" | "auth" | "config" | "api";
@@ -148,15 +155,36 @@ export class RedlineClient {
     }
   }
 
-  async dashboard(): Promise<Dashboard> {
+  async supportsLinks(): Promise<boolean> {
+    const health = await this.request<{ dashboard_launch?: string }>(
+      "/v1/health",
+    );
+    return health?.dashboard_launch === "v1";
+  }
+
+  async isDemo(): Promise<boolean> {
+    const data = await this.request<Pick<Dashboard, "demo" | "generated_at">>(
+      "/v1/dashboard?fields=demo",
+    );
+    if (typeof data?.generated_at !== "string")
+      throw new RedlineError(
+        "api",
+        "Check the service address and update Redline.",
+      );
+    return data.demo?.synthetic === true;
+  }
+
+  async dashboard(): Promise<Dashboard>;
+  async dashboard(view: "search"): Promise<SearchDashboard>;
+  async dashboard(view?: "search"): Promise<Dashboard> {
     const data = await this.request<Dashboard>(
-      "/v1/dashboard?fields=providers,tasks,runs,scheduler,demo",
+      "/v1/dashboard?fields=providers,scheduler,demo" +
+        (view === "search" ? ",tasks" : ""),
     );
     if (
       !data ||
       !Array.isArray(data.providers) ||
-      !Array.isArray(data.tasks) ||
-      !Array.isArray(data.runs) ||
+      (view === "search" && !("tasks" in data && Array.isArray(data.tasks))) ||
       typeof data.scheduler?.enabled !== "boolean"
     ) {
       throw new RedlineError(
@@ -215,16 +243,47 @@ export class RedlineClient {
     openURL: (url: string) => Promise<unknown>,
     target?: { kind: "jobs" | "runs"; id: string },
   ): Promise<void> {
-    await this.request("/v1/health");
-    const token = await this.credential();
-    const url = new URL(this.origin);
-    // Tinycast's URL shim needs the leading # explicitly; Node adds it automatically.
-    if (target) url.hash = `#/${target.kind}/${encodeURIComponent(target.id)}`;
-    url.searchParams.set("access_token", token);
+    const route = target
+      ? `/${target.kind}/${encodeURIComponent(target.id)}`
+      : "";
+    let launch: { code?: string; demo?: boolean };
+    let legacy = false;
     try {
-      // Same local cookie bootstrap as the native app and `redline dashboard`.
-      // Never copy, persist, log, or display this credential-bearing URL.
-      await openURL(url.toString());
+      launch = await this.request("/v1/dashboard/launch", "POST");
+    } catch (error) {
+      if (
+        !(
+          error instanceof RedlineError &&
+          (error.status === 404 || error.status === 405)
+        )
+      )
+        throw error;
+      if (target)
+        throw new RedlineError(
+          "api",
+          "Update Redline to open this link or use the result preview.",
+        );
+      // Older installations can use an existing browser cookie or the local sign-in guide.
+      legacy = true;
+      launch = {};
+    }
+    let path = "/";
+    if (launch?.demo === true) {
+      if (route) path += "#" + route;
+    } else if (
+      typeof launch?.code === "string" &&
+      /^[A-Za-z0-9_-]{43}$/.test(launch.code)
+    ) {
+      // Explicit fragment works with both Node and Tinycast's URL shim.
+      path = "/launch#" + launch.code + route;
+    } else if (!legacy) {
+      throw new RedlineError(
+        "api",
+        "Update Redline and try opening the dashboard again.",
+      );
+    }
+    try {
+      await openURL(this.origin + path);
     } catch {
       throw new Error(
         "Could not open the dashboard. Open the Redline app instead.",

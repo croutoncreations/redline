@@ -56,9 +56,9 @@ Redline's [mobile dashboard](mobile.md) or other supported clients.
   you to enable them in Redline. An enabled job may start immediately if automatic dispatch is
   on and admission rules permit it.
 - **Search Redline Jobs:** search job definitions and the latest 100 runs, filter by state,
-  read result summaries, open delivery links, and inspect recent logs. Press Enter to open the
-  exact job's management dialog or run's result and logs in the browser dashboard. Open Redline for full
-  history and editing.
+  read result summaries, open delivery links, and inspect recent logs. On a service advertising `dashboard_launch: "v1"`
+  in `/v1/health`, Enter opens the exact job or run in the web dashboard. Earlier versions,
+  including v0.1.13, open an in-launcher preview. Use the menu bar app to sign in if needed.
 - **Redline Status:** inspect remaining allowance, reset times, active runs, and the reason
   Redline is waiting or running. Pause/resume affects one provider's automatic dispatch;
   it does not stop an active run or enable the global scheduler.
@@ -67,13 +67,40 @@ Search and status refresh every 20 seconds while open. Selected-text prefill is 
 off by default. Enable it in extension preferences; the launcher may need Accessibility
 permission. Typed and pasted instructions work without selection access.
 
+## Dashboard handoff
+
+For a local authenticated service, the launcher posts to `/v1/dashboard/launch` using its
+owner bearer. The browser opens `/launch` with a 30-second, single-use code and optional
+target in the fragment. The page clears the fragment, redeems the code in a same-origin
+POST, then replaces the page with `/#/jobs/<encoded-id>` or `/#/runs/<encoded-id>`.
+The owner token stays out of the URL. A browser with a valid device cookie keeps its session.
+Demo services skip authentication. A client must never fall back to putting a bearer in a URL.
+
 ## Verification
+
+Run the smoke test with `REDLINE_LEGACY=1` when testing a service without secure dashboard
+links, such as v0.1.13. The default expects support and checks both target types.
 
 Run `npm run check` in `raycast-extension/` for type checks, unit tests, lint, and build.
 Run the actual service contract smoke test as described in the
 [extension README](../raycast-extension/README.md#build-and-develop).
 
-Native verification on December 2, 2026 used a disposable Tart workspace through MacBroker:
+On December 12, 2026, a fresh Tart VM through MacBroker ran Raycast 2.16.2.0 and
+Tinycast 0.19.1 against a synthetic demo. Both opened selected job settings and completed
+run artifacts in Safari, displayed provider status, and loaded the queue form. Tinycast
+activates a result with a single click. In Raycast, the disconnected view showed setup
+instructions and the service URL preference connected to the custom demo port.
+The three [Store screenshots](../raycast-extension/metadata/) use Raycast's Capture Window
+command with synthetic data.
+
+The extension passed 22 unit tests and service checks against the source build and
+v0.1.13. A separate Chromium test opened nine links concurrently against an authenticated
+service from a signed-out browser. All nine reached the intended target, the browser
+created one device session, and replaying a launch code failed.
+
+### Earlier native coverage
+
+The broader December 2, 2026 checks used a separate disposable Tart VM through MacBroker.
 
 | Component | Tested version |
 | --- | --- |
@@ -100,7 +127,7 @@ Intel Macs, or future launcher releases. Optional selected-text prefill was not 
 natively; typed/pasted input and command arguments were tested. Full agent execution and
 remote connections remain the existing Redline service's responsibility.
 
-The same build uses common Raycast APIs in both launchers. Tinycast 0.17's HTTP bridge does not
+The extension uses common Raycast APIs in both launchers. Tinycast 0.17's HTTP bridge does not
 forward fetch redirect/abort options, so the extension uses macOS's built-in `/usr/bin/curl`
 with a bounded timeout and no redirects. Credentials and request bodies travel over stdin,
 not process arguments; user curl configuration and proxies are disabled for these local calls.

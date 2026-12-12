@@ -4,7 +4,8 @@ import {
   dateTime,
   jobMarkdown,
   logCodeBlock,
-  matchesSearch,
+  buildSearchIndex,
+  searchMatcher,
   percent,
   providerAllowance,
   providerMarkdown,
@@ -37,18 +38,58 @@ test("logs use a literal code fence longer than anything in agent output", () =>
   assert.equal(logCodeBlock("hello\nworld"), "```text\nhello\nworld\n```");
 });
 
-test("search finds words across fields without fuzzy matches and normalizes accents", () => {
-  assert(matchesSearch("cafe codex", "Café regression tests", "repo-codex"));
-  assert(
-    matchesSearch("cache", "Find a real bug", "Fixed a cache refresh race"),
+test("indexed search matches across job, run, and summary fields and normalizes accents", () => {
+  const job = {
+    id: "task",
+    name: "Café tests",
+    enabled: true,
+    state: "queued",
+    execution_profile_id: "repo-codex",
+    type: "one_off",
+    dispatch_tier: "behind",
+    priority: 50,
+  };
+  const index = buildSearchIndex(
+    { ...dashboard, providers: [], tasks: [job] },
+    [
+      {
+        id: "run",
+        task_id: "task",
+        provider_account_id: "work",
+        state: "completed",
+        started_at: "",
+        summary: "Fixed cache refresh",
+      },
+    ],
   );
-  assert(
-    !matchesSearch(
-      "cache",
-      "Raycast native capture: Synthetic validation only.",
-    ),
+  assert(searchMatcher("cafe codex")(index.tasks[0].text));
+  assert(searchMatcher("cache cafe work codex")(index.runs[0].text));
+  assert(!searchMatcher("cache")(index.tasks[0].text));
+  assert(searchMatcher(" ")(index.tasks[0].text));
+  assert.match(index.runs[0].markdown, /Café tests/);
+});
+
+test("dispatch off overrides a historical RUN and a collection error without a snapshot stays visible", () => {
+  const disabled = {
+    ...dashboard,
+    scheduler: { enabled: false, running: false },
+  };
+  assert.equal(providerState(provider, false), "Dispatch off");
+  assert.doesNotMatch(providerMarkdown(provider, disabled), /## RUN/);
+  const failure = { ...provider, snapshot: undefined, account_status: "error" };
+  assert.equal(providerState(failure, true), "Usage error");
+  assert.equal(
+    providerState({ ...failure, snapshot_stale: true }, true),
+    "Usage error",
   );
-  assert(matchesSearch("  ", "Any job"));
+  const paused = { ...provider, paused: true, account_status: "signed_out" };
+  assert.equal(providerState(paused, true), "Paused · Signed out");
+  assert.match(providerReason(paused, true), /Sign this account in/);
+  assert.match(providerReason(failure, true), /collection failed/);
+  assert.equal(
+    providerState({ ...failure, account_status: "no_data" }, true),
+    "No usage data",
+  );
 });
 
 test("job state explains holds before provider capacity", () => {
@@ -70,9 +111,9 @@ test("job state explains holds before provider capacity", () => {
 });
 
 test("stale, paused, signed-out and login-mismatch states override old RUN decisions", () => {
-  assert.equal(providerState({ ...provider, paused: true }), "Paused");
+  assert.equal(providerState({ ...provider, paused: true }, true), "Paused");
   assert.equal(
-    providerState({ ...provider, snapshot_stale: true }),
+    providerState({ ...provider, snapshot_stale: true }, true),
     "Stale data",
   );
   assert.match(

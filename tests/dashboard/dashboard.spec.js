@@ -1597,3 +1597,106 @@ test('allowance bars are green when healthy, amber when low and red when nearly 
   }
   expect(fill['.meter-progress.danger::-webkit-progress-value']).toBe('rgb(255, 123, 114)');
 });
+
+test('background tabs release live connections and ignore late events until resumed', async ({ page }) => {
+  const state = await loadDashboard(page, { hash: '#/jobs/audit-auth' });
+  await expect(page.locator('#task-dialog')).toBeVisible();
+  const original = await page.locator('#active-runs').textContent();
+  const next = { ...state.dashboard, health: { ...state.dashboard.health, active_runs: 987 } };
+  const lifecycle = await page.evaluate(next => {
+    const sources = window.__redlineEventSources;
+    let hidden = true;
+    Object.defineProperty(document, 'hidden', { get: () => hidden });
+    document.dispatchEvent(new Event('visibilitychange'));
+    hidden = false;
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('pageshow'));
+    sources[0].emit('dashboard', next);
+    return [sources[0].closed, sources.length];
+  }, next);
+  expect(lifecycle).toEqual([true, 2]);
+  await expect(page.locator('#active-runs')).toHaveText(original);
+  await page.evaluate(next => window.__redlineEventSources[1].emit('dashboard', next), next);
+  await expect(page.locator('#active-runs')).toHaveText('987');
+  await expect(page.locator('#task-dialog')).toBeVisible();
+});
+
+test('concurrent windows poll while the live stream is occupied and take it over when free', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__lockAvailable = false;
+    Object.defineProperty(navigator, 'locks', {value: {
+      async request(name, options, run) {
+        if (name !== 'redline-dashboard-live' || !options.ifAvailable) throw new Error('unexpected lock');
+        await run(window.__lockAvailable ? {} : null);
+        if (window.__lockAvailable) window.__released = true;
+      },
+    }});
+  });
+  const state = await loadDashboard(page);
+  await expect(page.locator('#live-pill')).toHaveText('polling');
+  expect(await page.evaluate(() => window.__redlineEventSources.length)).toBe(0);
+  state.dashboard.health.active_runs = 123;
+  await page.evaluate(() => { window.__lockAvailable = true; });
+  await page.clock.fastForward(10001);
+  await expect(page.locator('#active-runs')).toHaveText('123');
+  await expect(page.locator('#live-pill')).toHaveText('live');
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  expect(await page.evaluate(() => window.__released && window.__redlineEventSources[0].closed)).toBe(true);
+});
+
+test('launcher exchange strips the one-use code before redeeming and preserves the encoded target', async ({ page }) => {
+  const code = 'a'.repeat(43);
+  const target = '/runs/old%2Frun%20%23';
+  const requests = [];
+  await page.addInitScript(() => {
+    const request = navigator.locks.request.bind(navigator.locks);
+    window.__launchLocks = [];
+    navigator.locks.request = (name, fn) => {
+      window.__launchLocks.push(name);
+      return request(name, fn);
+    };
+  });
+  await page.route('http://127.0.0.1:7436/**', async route => {
+    const req = route.request();
+    const {pathname} = new URL(req.url());
+    requests.push(req.url());
+    if (pathname === '/launch' || pathname === '/launch.js') {
+      const file = pathname === '/launch' ? 'launch.html' : 'launch.js';
+      return route.fulfill({path:path.join(__dirname, '../../internal/api/dashboard', file)});
+    }
+    if (pathname === '/v1/dashboard/launch/redeem') {
+      expect(page.url()).toBe('http://127.0.0.1:7436/launch');
+      expect(req.method()).toBe('POST');
+      expect(req.headers()['x-redline-launch']).toBe(code);
+      expect(await page.evaluate(() => window.__launchLocks)).toEqual(['redline-dashboard-launch']);
+      return route.fulfill({status:204});
+    }
+    return route.fulfill({body:'dashboard', contentType:'text/html'});
+  });
+  await page.goto('http://127.0.0.1:7436/launch#' + code + target);
+  await expect(page).toHaveURL('http://127.0.0.1:7436/#' + target);
+  expect(requests.every(url => !url.includes(code))).toBe(true);
+});
+
+test('a terminal SSE failure releases the stream lock and retries without a second stream', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__released = 0;
+    Object.defineProperty(navigator, 'locks', {value: {
+      async request(name, options, run) {
+        await run({});
+        window.__released++;
+      },
+    }});
+  });
+  await loadDashboard(page);
+  await expect(page.locator('#live-pill')).toHaveText('live');
+  await page.evaluate(() => {
+    const stream = window.__redlineEventSources[0];
+    stream.readyState = 2;
+    stream.fail();
+  });
+  expect(await page.evaluate(() => window.__released)).toBe(1);
+  await page.clock.fastForward(10001);
+  await expect(page.locator('#live-pill')).toHaveText('live');
+  expect(await page.evaluate(() => window.__redlineEventSources.length)).toBe(2);
+});
