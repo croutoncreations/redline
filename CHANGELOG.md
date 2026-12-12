@@ -85,6 +85,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- A Cursor account is no longer held as "cannot confirm which account the CLI is signed in to"
+  when `cursor-agent status` prints text containing braces before or after its JSON.
 - The web dashboard shows a recurring job interval that is not a whole number of hours in minutes
   (for example "90m") instead of rounding it to "2h". Intervals are shown rounded to the nearest
   minute, so "90m30s" reads as "91m".
