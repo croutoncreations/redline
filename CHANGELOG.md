@@ -98,6 +98,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The Android app no longer garbles a decision reason or reset note that starts with a non-ASCII letter when it capitalises the first letter.
 - Cursor plan names that begin with a non-ASCII character are no longer corrupted when Redline
   title-cases them for display.
+- `redline account profiles` no longer corrupts the suggested label for a Claude Code profile
+  directory whose name (or a word in it) begins with a non-ASCII character, such as `élan`.
 - **Run now** and healthy allowance bars read green instead of the red used for failures, errors and
   the offline pill. On the desktop dashboard the meter and chip bars fill green while healthy
   (amber, then red, as they run low), matching the `/m` dashboard, the phone and the credits bars.
