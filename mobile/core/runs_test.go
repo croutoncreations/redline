@@ -814,3 +814,11 @@ func TestRunEventLabelsCoverFailures(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderLogsHidesUserEntryWithStringContent(t *testing.T) {
+	log := `{"type":"user","message":{"role":"user","content":"fix the bug"}}` + "\n" +
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"On it."}]}}`
+	if got := renderLogs(log); got != "On it." {
+		t.Fatalf("renderLogs = %q, want only the assistant text", got)
+	}
+}
