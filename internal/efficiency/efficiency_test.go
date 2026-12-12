@@ -448,3 +448,18 @@ func TestLastShownSkipsResetsBuildLeavesOut(t *testing.T) {
 		t.Fatal("a reset observed after now must not be shown")
 	}
 }
+
+func TestRangeSinceClampsToEndOfShorterMonth(t *testing.T) {
+	aug := time.Date(2026, time.August, 31, 12, 0, 0, 0, time.UTC)
+	// Four months before Aug 31 is Apr 30; Go's AddDate would normalize the
+	// nonexistent Apr 31 to May 1 and drop a day of history.
+	want := time.Date(2026, time.April, 30, 12, 0, 0, 0, time.UTC)
+	if got := efficiency.Range4.Since(aug, true); !got.Equal(want) {
+		t.Fatalf("Range4.Since(%s, monthly) = %s, want %s", aug, got, want)
+	}
+	march := time.Date(2026, time.March, 31, 0, 0, 0, 0, time.UTC)
+	wantYear := time.Date(2025, time.March, 31, 0, 0, 0, 0, time.UTC)
+	if got := efficiency.Range12.Since(march, true); !got.Equal(wantYear) {
+		t.Fatalf("Range12.Since = %s, want %s", got, wantYear)
+	}
+}
