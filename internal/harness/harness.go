@@ -765,8 +765,5 @@ func confineToWorkspace(root, path, promptFile string) error {
 }
 
 func (a Adapter) runner() redprocess.Runner {
-	if a.Runner != nil {
-		return a.Runner
-	}
-	return redprocess.ExecRunner{}
+	return redprocess.OrExec(a.Runner)
 }
