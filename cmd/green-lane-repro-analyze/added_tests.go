@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"fmt"
 	"io"
 	"regexp"
 	"strings"
@@ -70,15 +69,4 @@ func addedTestIDs(diff io.Reader) []addedTest {
 		}
 	}
 	return found
-}
-
-// runAddedTests implements "green-lane-repro-analyze added-tests": it reads a
-// unified diff on stdin and writes one "file<TAB>TestName" line per added test.
-func runAddedTests(stdin io.Reader, stdout io.Writer) error {
-	for _, test := range addedTestIDs(stdin) {
-		if _, err := fmt.Fprintf(stdout, "%s\t%s\n", test.File, test.Name); err != nil {
-			return err
-		}
-	}
-	return nil
 }
