@@ -87,7 +87,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - A notification command, hook or job command that leaves a background process holding its output
   no longer keeps Redline waiting on it past the timeout; Redline stops waiting five seconds after
-  the command exits or is cancelled.
+  the command exits or is cancelled. A command that exited successfully still counts as succeeded.
 - The web dashboard shows a recurring job interval that is not a whole number of hours in minutes
   (for example "90m") instead of rounding it to "2h". Intervals are shown rounded to the nearest
   minute, so "90m30s" reads as "91m".

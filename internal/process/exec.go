@@ -44,6 +44,12 @@ func (ExecRunner) Run(ctx context.Context, command Command) (int, error) {
 	if err == nil {
 		return 0, nil
 	}
+	// The command exited successfully but a background child still held its
+	// output pipe when waitDelay expired. The command itself succeeded, so
+	// report success; only the orphan's remaining output is dropped.
+	if errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.Success() {
+		return 0, nil
+	}
 	var exitError *exec.ExitError
 	if errors.As(err, &exitError) {
 		return exitError.ExitCode(), nil
