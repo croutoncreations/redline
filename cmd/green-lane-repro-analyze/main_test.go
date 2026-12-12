@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestParseResults(t *testing.T) {
@@ -915,5 +916,19 @@ func TestReproNoChangedTests(t *testing.T) {
 	}
 	if got := r.baseFailureOutput(); !strings.Contains(got, "no base failure output") {
 		t.Errorf("base_failure_output.txt should be written with an explicit empty marker:\n%s", got)
+	}
+}
+
+func TestTruncateKeepsUTF8Valid(t *testing.T) {
+	// "é" is two bytes; cutting at an odd byte offset must not split it.
+	got := truncate(strings.Repeat("é", 10), 5)
+	if !utf8.ValidString(got) {
+		t.Fatalf("truncate produced invalid UTF-8: %q", got)
+	}
+	if got != "éé…" {
+		t.Fatalf("truncate = %q, want %q", got, "éé…")
+	}
+	if got := truncate("abc", 5); got != "abc" {
+		t.Fatalf("short string changed: %q", got)
 	}
 }
