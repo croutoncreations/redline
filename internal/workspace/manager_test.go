@@ -540,3 +540,77 @@ func (f *fakeRunner) Run(_ context.Context, command redprocess.Command) (int, er
 	}
 	return f.run(command)
 }
+
+func TestGitWorktreeCleanupRefusesDirectoriesOutsideManagedRoot(t *testing.T) {
+	repo := t.TempDir()
+	root := filepath.Join(repo, ".redline", "worktrees")
+	for name, directory := range map[string]string{
+		"repository itself":         repo,
+		"managed root itself":       root,
+		"sibling of managed root":   filepath.Join(repo, ".redline", "worktrees-other", "run-1"),
+		"parent of managed root":    filepath.Join(repo, ".redline"),
+		"escape via dot-dot":        filepath.Join(root, "..", "..", "src"),
+		"unrelated absolute path":   filepath.Join(t.TempDir(), "run-1"),
+		"relative path vs abs root": "run-1",
+	} {
+		t.Run(name, func(t *testing.T) {
+			called := false
+			manager := workspace.Manager{Runner: &fakeRunner{run: func(redprocess.Command) (int, error) {
+				called = true
+				return 0, nil
+			}}}
+			err := manager.Cleanup(context.Background(), workspace.CleanupRequest{
+				Success:   true,
+				Profile:   domain.ExecutionProfile{WorkspaceProvider: "git-worktree", Repository: repo, CleanupPolicy: "always"},
+				Workspace: domain.Workspace{Directory: directory},
+			})
+			if err == nil || !strings.Contains(err.Error(), "outside managed worktree root") {
+				t.Fatalf("err = %v, want refusal", err)
+			}
+			if called {
+				t.Fatal("git worktree remove --force must not run for an unmanaged directory")
+			}
+		})
+	}
+}
+
+func TestGitWorktreeCleanupRemovesManagedWorktree(t *testing.T) {
+	repo := t.TempDir()
+	directory := filepath.Join(repo, ".redline", "worktrees", "run-1")
+	var got redprocess.Command
+	manager := workspace.Manager{Runner: &fakeRunner{run: func(command redprocess.Command) (int, error) {
+		got = command
+		return 0, nil
+	}}}
+	err := manager.Cleanup(context.Background(), workspace.CleanupRequest{
+		Success:   true,
+		Profile:   domain.ExecutionProfile{WorkspaceProvider: "git-worktree", Repository: repo, CleanupPolicy: "on_success"},
+		Workspace: domain.Workspace{Directory: directory},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "-C " + repo + " worktree remove --force " + directory
+	if got.Name != "git" || strings.Join(got.Args, " ") != want {
+		t.Fatalf("command = %s %v, want git %s", got.Name, got.Args, want)
+	}
+}
+
+func TestCleanupRejectsUnknownPolicyAndProvider(t *testing.T) {
+	manager := workspace.Manager{Runner: &fakeRunner{run: func(redprocess.Command) (int, error) {
+		t.Fatal("no command should run")
+		return 0, nil
+	}}}
+	err := manager.Cleanup(context.Background(), workspace.CleanupRequest{
+		Success: true, Profile: domain.ExecutionProfile{WorkspaceProvider: "devx", CleanupPolicy: "sometimes"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "unsupported cleanup policy") {
+		t.Fatalf("policy err = %v", err)
+	}
+	err = manager.Cleanup(context.Background(), workspace.CleanupRequest{
+		Success: true, Profile: domain.ExecutionProfile{WorkspaceProvider: "mystery", CleanupPolicy: "always"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "unsupported workspace provider") {
+		t.Fatalf("provider err = %v", err)
+	}
+}
