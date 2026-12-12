@@ -500,3 +500,34 @@ func testRelay(t *testing.T) *httptest.Server {
 	t.Cleanup(server.Close)
 	return server
 }
+
+func TestRateKeysAreEphemeralAndExpireWithoutTraffic(t *testing.T) {
+	b, _ := newTestBroker(t, func(c *Config) { c.RateWindow = 100 * time.Millisecond })
+	other, _ := newTestBroker(t, nil)
+	r := httptest.NewRequest("POST", "https://demo.example.com"+SessionPath, nil)
+	r.RemoteAddr = "192.0.2.42:8112"
+	key := b.clientKey(r)
+	if strings.Contains(key, "192.0.2.42") || key == other.clientKey(r) || key != b.clientKey(r) {
+		t.Error("expected a broker-local opaque key")
+	}
+	r.RemoteAddr = "[2001:db8::1]:1234"
+	v6 := b.clientKey(r)
+	r.RemoteAddr = "[2001:db8::2]:5555"
+	if v6 != b.clientKey(r) || v6 == key {
+		t.Error("IPv6 rate limits must still group each /64")
+	}
+	b.mu.Lock()
+	b.admitRateLocked(key, time.Now())
+	b.mu.Unlock()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		b.mu.Lock()
+		n := len(b.rates)
+		b.mu.Unlock()
+		if n == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("idle broker retained expired client keys")
+}

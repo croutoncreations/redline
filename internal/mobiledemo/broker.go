@@ -4,6 +4,7 @@ package mobiledemo
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -54,14 +55,15 @@ type Config struct {
 }
 
 type Broker struct {
-	config   Config
-	ctx      context.Context
-	cancel   context.CancelFunc
-	mu       sync.Mutex
-	closed   bool
-	sessions map[[32]byte]*session
-	rates    map[string]rate
-	wg       sync.WaitGroup
+	config     Config
+	ctx        context.Context
+	cancel     context.CancelFunc
+	mu         sync.Mutex
+	closed     bool
+	sessions   map[[32]byte]*session
+	rates      map[string]rate
+	rateSecret [32]byte
+	wg         sync.WaitGroup
 }
 
 type rate struct {
@@ -141,7 +143,9 @@ func New(config Config) (*Broker, error) {
 	}
 	config.StateRoot = root
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Broker{config: config, ctx: ctx, cancel: cancel, sessions: make(map[[32]byte]*session), rates: make(map[string]rate)}, nil
+	var secret [32]byte
+	rand.Read(secret[:])
+	return &Broker{rateSecret: secret, config: config, ctx: ctx, cancel: cancel, sessions: make(map[[32]byte]*session), rates: make(map[string]rate)}, nil
 }
 
 func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -198,7 +202,7 @@ func (b *Broker) create(w http.ResponseWriter, r *http.Request) {
 	key := sha256.Sum256([]byte(releaseToken))
 	deadline := time.Now().Add(b.config.Lifetime)
 	ctx, cancel := context.WithDeadline(b.ctx, deadline)
-	client := b.clientIP(r)
+	client := b.clientKey(r)
 	s := &session{cancel: cancel, deadline: deadline, done: make(chan struct{}), client: client}
 	b.mu.Lock()
 	if b.closed {
@@ -399,25 +403,43 @@ func (b *Broker) liveSessionsLocked(client string) int {
 	return live
 }
 
-func (b *Broker) admitRateLocked(ip string, now time.Time) bool {
+func (b *Broker) admitRateLocked(client string, now time.Time) bool {
 	for key, value := range b.rates {
 		if !now.Before(value.until) {
 			delete(b.rates, key)
 		}
 	}
-	value, exists := b.rates[ip]
+	value, exists := b.rates[client]
 	if !exists {
 		if len(b.rates) >= 2048 {
 			return false
 		}
 		value.until = now.Add(b.config.RateWindow)
+		// One timer per window, bounded by the map size. A delayed callback
+		// must not remove a newer window for the same client.
+		until := value.until
+		time.AfterFunc(time.Until(until), func() {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			if b.rates[client].until == until {
+				delete(b.rates, client)
+			}
+		})
 	}
 	if value.count >= b.config.CreationsPerWindow {
 		return false
 	}
 	value.count++
-	b.rates[ip] = value
+	b.rates[client] = value
 	return true
+}
+
+// Group requests within this broker lifetime without retaining readable
+// addresses or exposing a stable cross-restart identifier.
+func (b *Broker) clientKey(r *http.Request) string {
+	mac := hmac.New(sha256.New, b.rateSecret[:])
+	mac.Write([]byte(b.clientIP(r)))
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
 func (b *Broker) clientIP(r *http.Request) string {
