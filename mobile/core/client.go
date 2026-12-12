@@ -8,8 +8,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -347,25 +349,32 @@ func (c *Client) send(ctx context.Context, method, path string, body any) (*http
 		request.Header.Set("Authorization", "Bearer "+c.token)
 	}
 
-	httpClient := c.httpClient
+	// Keep per-request timeout and redirect policies off the shared client.
+	httpClient := *c.httpClient
 	if timeout, ok := ctx.Value(directAttemptTimeoutKey{}).(time.Duration); ok {
-		// A per-request copy preserves the shared transport without changing
-		// timeouts for concurrent screen refreshes. net/http keeps this timer
-		// alive until the response body is closed, not just until headers arrive.
-		timed := *httpClient
-		timed.Timeout = timeout
-		httpClient = &timed
+		httpClient.Timeout = timeout
+	}
+	readOnly := method == http.MethodGet || method == http.MethodHead
+	var acquiring, connected atomic.Bool
+	if !readOnly {
+		// A 307/308 would otherwise replay the same mutation automatically.
+		httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		if c.relay != nil {
+			// GotConn runs before any request bytes can be sent. Waiting for
+			// WroteRequest would miss partial writes and late callbacks. Require
+			// GetConn too so an untraced transport fails closed.
+			trace := &httptrace.ClientTrace{
+				GetConn: func(string) { acquiring.Store(true) },
+				GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+			}
+			request = request.WithContext(httptrace.WithClientTrace(request.Context(), trace))
+		}
 	}
 	response, err := httpClient.Do(request)
 	if err != nil {
-		// The direct route is unreachable. If a relay is configured, try it
-		// before giving up: this is the whole point of having one, and it is
-		// exactly the case where the phone has left the tailnet.
-		//
-		// Only transport failures fall back. An HTTP error response means the
-		// desktop answered, so the relay would only reach the same desktop and
-		// get the same answer more slowly.
-		if c.relay != nil {
+		// Once connected the desktop may have committed the change even if
+		// its response timed out. Only reads can safely retry in that case.
+		if c.relay != nil && ctx.Err() == nil && (readOnly || (acquiring.Load() && !connected.Load())) {
 			if relayed, relayErr := c.relayRequestWithContext(ctx, method, path, body); relayErr == nil {
 				markRelayed(ctx)
 				return relayed, nil
