@@ -19,6 +19,7 @@ redline --config redline.yaml serve --listen 127.0.0.1:17436
 redline dashboard                                         # open the authenticated local dashboard
 redline --config redline.yaml --api http://127.0.0.1:17436 dashboard
 redline mcp                                               # stdio MCP server (see mcp.md)
+redline demo list                                         # demo scenarios; `demo serve` runs one (see demo-staging.md)
 redline health
 redline health --window 24h
 ```
@@ -31,6 +32,22 @@ use `redline pair` instead. Opening the bare dashboard URL in a browser shows th
 instructions; API requests continue to require authentication.
 
 ## Managed accounts
+
+```bash
+redline account list [--json]                     # accounts, where each comes from, and their status
+redline account discover claude [--json]          # OpenUsage cards on this Mac (or: codex)
+redline account profiles [--prefix .claude-cc-] [--json]   # Claude Code profile directories in your home folder
+redline account add work --provider claude --label Work [--card claude@abcd1234] [--source openusage|auto|native]
+redline account edit work --label "Work seat"
+redline account disable work                      # keep it on file but stop watching; `enable` reverses
+redline account remove work                       # refused while profiles use it
+```
+
+`add`, `edit`, `disable`, `enable` and `remove` change Redline-managed accounts through the local
+API and print `Restart the Redline service to apply account changes.` when needed. `add` and `edit`
+also accept `--openusage-url URL` and `--json`; `--provider` is required on `add` and cannot be
+changed by `edit`. `profiles` and `add-profile` read this Mac's files directly (add-profile also takes
+`--label` and `--dry-run`). `redline account` with no subcommand prints the full usage.
 
 `redline account add <id> --provider claude`, `redline account add-profile <id> --dir <path>`,
 and `redline account edit <id>` accept
@@ -102,6 +119,7 @@ redline --config redline.yaml token rotate --yes          # replaces the master 
 redline capacity --provider claude-main
 redline metrics launch --days 21 --provider claude-main
 redline metrics rollovers --days 56 --provider claude-main   # weekly allowance left at each rollover
+redline metrics rollovers --exclude-early                 # hide early (redeemed or provider-issued) rollovers
 ```
 
 ### Public reset-signal preview
