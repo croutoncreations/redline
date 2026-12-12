@@ -106,3 +106,93 @@ func TestRotateTokenRejectsInsecurePermissions(t *testing.T) {
 		t.Fatalf("refused rotation modified the token file: %q", string(data))
 	}
 }
+
+func TestReadTokenRejectsInvalidLengths(t *testing.T) {
+	for name, content := range map[string]string{
+		"empty":      "",
+		"short":      strings.Repeat("a", 31) + "\n",
+		"too long":   strings.Repeat("a", 257) + "\n",
+		"whitespace": "   \n\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			configPath := filepath.Join(t.TempDir(), "redline.yaml")
+			if err := os.WriteFile(apiauth.TokenPath(configPath), []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := apiauth.ReadToken(configPath); err == nil {
+				t.Fatal("expected invalid length error")
+			}
+		})
+	}
+	for name, token := range map[string]string{
+		"minimum": strings.Repeat("a", 32),
+		"maximum": strings.Repeat("a", 256),
+	} {
+		t.Run(name, func(t *testing.T) {
+			configPath := filepath.Join(t.TempDir(), "redline.yaml")
+			if err := os.WriteFile(apiauth.TokenPath(configPath), []byte(token+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := apiauth.ReadToken(configPath)
+			if err != nil || got != token {
+				t.Fatalf("ReadToken = %q, %v", got, err)
+			}
+		})
+	}
+}
+
+// A damaged or unsafe existing token must surface as an error. EnsureToken
+// silently replacing it would revoke every paired device without the operator
+// asking for a rotation.
+func TestEnsureTokenDoesNotOverwriteUnusableExistingToken(t *testing.T) {
+	for name, tc := range map[string]struct {
+		content string
+		mode    os.FileMode
+	}{
+		"broad permissions": {strings.Repeat("a", 40) + "\n", 0o644},
+		"too short":         {"short\n", 0o600},
+	} {
+		t.Run(name, func(t *testing.T) {
+			configPath := filepath.Join(t.TempDir(), "redline.yaml")
+			path := apiauth.TokenPath(configPath)
+			if err := os.WriteFile(path, []byte(tc.content), tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(path, tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			if token, err := apiauth.EnsureToken(configPath); err == nil {
+				t.Fatalf("EnsureToken returned %q, want error", token)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(data) != tc.content {
+				t.Fatalf("EnsureToken modified the existing token file: %q", data)
+			}
+		})
+	}
+}
+
+// Rotation writes via a private temp file; none may be left behind holding a
+// credential once the rename completes.
+func TestRotateTokenLeavesNoTemporaryFiles(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "redline.yaml")
+	if _, err := apiauth.EnsureToken(configPath); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		if _, err := apiauth.RotateToken(configPath); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "api-token" {
+		t.Fatalf("directory entries = %v, want only api-token", entries)
+	}
+}
