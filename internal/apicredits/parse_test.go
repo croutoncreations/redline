@@ -167,3 +167,21 @@ func TestParseIgnoresUsageAboveAmount(t *testing.T) {
 		t.Fatalf("overused grant = %+v", report.Grants[0])
 	}
 }
+
+// Grants sharing the soonest expiry all lapse together, so NextExpiring is
+// their combined remainder, as it is for Claude Console tranches.
+func TestParseSumsPromoGrantsSharingTheSoonestExpiry(t *testing.T) {
+	start := fixtureNow.Add(-24 * time.Hour)
+	soon, later := fixtureNow.Add(48*time.Hour), fixtureNow.Add(96*time.Hour)
+	report, err := Parse(summary(
+		promoGrant(100, 25, unix(start), unix(soon), ""),
+		promoGrant(50, 10, unix(start), unix(soon), ""),
+		promoGrant(50, 20, unix(start), unix(later), ""),
+	), fixtureNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Promo.NextExpiring != 115 {
+		t.Fatalf("next expiring = %v, want 115 (both grants expiring soonest)", report.Promo.NextExpiring)
+	}
+}
