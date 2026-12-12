@@ -92,6 +92,8 @@ final class PushState {
         status = "Notifications are off"
     }
 
+    var needsRemoteRemoval: Bool { enabled || defaults.bool(forKey: "pushRemovalPending") }
+
     func forgetPairing() {
         disable()
         defaults.removeObject(forKey: "pushRemovalPending")

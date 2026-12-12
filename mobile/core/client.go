@@ -215,6 +215,9 @@ func (c *Client) boundDirectAttempts() {
 		// A connected write cannot fall back. Let it use the full request
 		// deadline, with a separate pool so concurrent reads stay bounded.
 		c.writeTransport = relayAwareTransport(0)
+		// A stale socket from a prior network would count as connected and
+		// suppress safe fallback. Establish a fresh route for each command.
+		c.writeTransport.DisableKeepAlives = true
 	}
 }
 

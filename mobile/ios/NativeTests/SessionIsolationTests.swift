@@ -304,6 +304,20 @@ extension SessionIsolationTests {
         XCTAssertEqual(finalTokens, registrations)
     }
 
+    func testUnpairOnlyRequestsRemovalForEnabledOrPendingAlerts() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertFalse(PushState(defaults: defaults, unregister: {}).needsRemoteRemoval)
+        defaults.set(true, forKey: "notificationsEnabled")
+        let push = PushState(defaults: defaults, unregister: {})
+        XCTAssertTrue(push.needsRemoteRemoval)
+        push.disable()
+        XCTAssertTrue(push.needsRemoteRemoval)
+        push.forgetPairing()
+        XCTAssertFalse(push.needsRemoteRemoval)
+    }
+
     func testOfflineDisableWarnsAndRetriesWhenMacReturns() async throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

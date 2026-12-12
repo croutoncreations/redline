@@ -102,3 +102,23 @@ func TestDispatchWaitsPastReadFallbackWindow(t *testing.T) {
 		t.Fatalf("lost slow dispatch result: %s, %v", result, err)
 	}
 }
+
+// A cached socket from before a network change would suppress fallback even
+// though a fresh dial could prove the direct route was unavailable.
+func TestWriteRedialsAfterRouteChange(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusAccepted) }))
+	defer server.Close()
+	client := NewClient(server.URL, "token")
+	relayed := 0
+	client.SetRelayFallback(RelayFallbackWithStatus(func(method, path, body string) (int, string, error) { relayed++; return http.StatusAccepted, "{}", nil }))
+	if _, err := client.DispatchTask("first"); err != nil {
+		t.Fatal(err)
+	}
+	server.Listener.Close() // Existing keep-alive connections could still answer.
+	if _, err := client.DispatchTask("second"); err != nil {
+		t.Fatal(err)
+	}
+	if relayed != 1 {
+		t.Fatalf("relay calls = %d, want 1", relayed)
+	}
+}

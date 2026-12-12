@@ -135,8 +135,9 @@ final class AppModel {
     func unpair() {
         do { if pairing != nil && !isDemo && !hostedSession { try store.clear() } }
         catch { actionMessage = error.localizedDescription; return }
-        let unregister = !isDemo && pairing != nil
-        if unregister {
+        let realPairing = !isDemo && pairing != nil
+        let unregister = realPairing && PushState.shared.needsRemoteRemoval
+        if realPairing {
             PushState.shared.forgetPairing()
             UNUserNotificationCenter.current().removeAllDeliveredNotifications()
             UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
