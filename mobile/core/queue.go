@@ -134,6 +134,8 @@ func cooldownLabel(remaining time.Duration) string {
 		// is about to become eligible rather than blocked for a negative time.
 		return "cooldown just ended"
 	}
+	// Under a second left is still a cooldown; durationLabel would say "0s".
+	remaining = max(remaining, time.Second)
 	return "cooldown for " + durationLabel(remaining)
 }
 

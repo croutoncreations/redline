@@ -222,3 +222,17 @@ func TestFetchQueuePrefersTheStructuredCooldown(t *testing.T) {
 		t.Errorf("reason = %q, want the wait derived from eligible_at", view.Candidates[0].Reason)
 	}
 }
+
+// A cooldown with under a second left is still a cooldown; it must not read
+// "cooldown for 0s".
+func TestCooldownLabelRoundsSubSecondRemainderUp(t *testing.T) {
+	for remaining, want := range map[time.Duration]string{
+		400 * time.Millisecond: "cooldown for 1s",
+		time.Second:            "cooldown for 1s",
+		0:                      "cooldown just ended",
+	} {
+		if got := cooldownLabel(remaining); got != want {
+			t.Errorf("cooldownLabel(%v) = %q, want %q", remaining, got, want)
+		}
+	}
+}
