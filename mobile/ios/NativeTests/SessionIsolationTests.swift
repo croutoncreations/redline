@@ -52,6 +52,23 @@ final class SessionIsolationTests: XCTestCase {
         resumed.cancel(); await resumed.value
     }
 
+    func testDirectPollAfterRelayRestartsLiveStream() async throws {
+        let source = ControlledService(holdStream: true)
+        let model = AppModel(service: source)
+        let loop = Task { await model.runForeground(pollInterval: .milliseconds(100)) }
+        await source.waitForRequest()
+        try await source.succeed()
+        await source.waitForStream()
+        await source.finishWithRelay()
+        await source.waitForRequest()
+        try await source.succeed()
+        let restarted = await waitUntil { await source.streamCount == 2 }
+        loop.cancel()
+        await source.finishPending()
+        await loop.value
+        XCTAssertTrue(restarted)
+    }
+
     func testLiveStreamWithoutFreshDataDoesNotPreventAutomaticRecovery() async throws {
         let source = ControlledService(holdStream: true)
         let model = AppModel(service: source)
@@ -165,6 +182,15 @@ private actor ControlledService: MobileService {
     var usageCount: Int { requests.count }
     init(holdStream: Bool = false) { self.holdStream = holdStream }
     func waitForStream() async { if stream == nil { await withCheckedContinuation { streamWaiter = $0 } } }
+    private(set) var streamCount = 0
+    func finishWithRelay() {
+        stream?.yield(.state("relayed"))
+        stream?.finish()
+    }
+    func finishPending() {
+        for request in requests { request?.resume(throwing: CancellationError()) }
+        requests.removeAll()
+    }
     func emit(_ event: UsageEvent) { stream?.yield(event) }
     private var requests: [CheckedContinuation<UsageView, Error>?] = []
     private var waiter: CheckedContinuation<Void, Never>?
@@ -226,6 +252,7 @@ private actor ControlledService: MobileService {
     }
     func usageEvents() -> AsyncStream<UsageEvent> {
         guard holdStream else { return AsyncStream { $0.finish() } }
+        streamCount += 1
         return AsyncStream { stream = $0; streamWaiter?.resume(); streamWaiter = nil }
     }
     func close() {}

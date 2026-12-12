@@ -199,11 +199,7 @@ final class AppModel {
         await withTaskGroup(of: Void.self) { group in
             if visibleTab == .usage {
                 group.addTask { [weak self] in
-                    let events = await service.usageEvents()
-                    for await event in events {
-                        guard !Task.isCancelled else { break }
-                        await self?.apply(event, identity: identity, foreground: token)
-                    }
+                    await self?.followUsage(service, identity: identity, foreground: token, pollInterval: pollInterval)
                 }
             }
             group.addTask { [weak self] in
@@ -215,6 +211,23 @@ final class AppModel {
             await group.waitForAll()
         }
         if identity == generation && token == foregroundToken { fresh = false }
+    }
+    private func followUsage(_ service: any MobileService, identity: UUID, foreground: UUID, pollInterval: Duration) async {
+        while !Task.isCancelled, identity == generation, foreground == foregroundToken {
+            for await event in await service.usageEvents() {
+                guard !Task.isCancelled, identity == generation, foreground == foregroundToken else { return }
+                apply(event, identity: identity, foreground: foreground)
+            }
+            // The relay carries individual reads only. Resume streaming when a
+            // subsequent poll reaches the desktop directly, without reopening Usage.
+            guard streamState == "relayed", pairing?.baseUrl.isEmpty != true else { return }
+            let previous = lastReceived
+            repeat {
+                do { try await Task.sleep(for: pollInterval) } catch { return }
+                guard identity == generation, foreground == foregroundToken else { return }
+            } while lastReceived == previous || snapshotStale || usageData?.relayed == true
+            streamState = "connecting"
+        }
     }
     private func apply(_ event: UsageEvent, identity: UUID, foreground: UUID) {
         guard !Task.isCancelled, !foregroundSuspended, identity == generation, foreground == foregroundToken else { return }
