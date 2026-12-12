@@ -106,3 +106,95 @@ func TestRotateTokenRejectsInsecurePermissions(t *testing.T) {
 		t.Fatalf("refused rotation modified the token file: %q", string(data))
 	}
 }
+
+func TestReadTokenEnforcesLengthBounds(t *testing.T) {
+	cases := []struct {
+		name    string
+		content string
+		wantOK  bool
+	}{
+		{"too short", strings.Repeat("a", 31) + "\n", false},
+		{"minimum", strings.Repeat("a", 32) + "\n", true},
+		{"maximum", strings.Repeat("a", 256) + "\n", true},
+		{"too long", strings.Repeat("a", 257) + "\n", false},
+		{"empty", "\n", false},
+		{"whitespace is trimmed before measuring", "  " + strings.Repeat("a", 32) + " \r\n", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			configPath := filepath.Join(t.TempDir(), "redline.yaml")
+			if err := os.WriteFile(apiauth.TokenPath(configPath), []byte(tc.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := apiauth.ReadToken(configPath)
+			if (err == nil) != tc.wantOK {
+				t.Fatalf("ReadToken err = %v, wantOK = %v", err, tc.wantOK)
+			}
+		})
+	}
+}
+
+// EnsureToken must fail closed on a credential it cannot trust instead of
+// silently minting a new one, which would invalidate every paired device
+// and hide that the file was tampered with or truncated.
+func TestEnsureTokenDoesNotReplaceUnusableExistingCredential(t *testing.T) {
+	cases := map[string]struct {
+		content string
+		mode    os.FileMode
+	}{
+		"truncated":            {"short\n", 0o600},
+		"oversized":            {strings.Repeat("a", 300) + "\n", 0o600},
+		"group/other readable": {strings.Repeat("a", 40) + "\n", 0o644},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			configPath := filepath.Join(t.TempDir(), "redline.yaml")
+			path := apiauth.TokenPath(configPath)
+			if err := os.WriteFile(path, []byte(tc.content), tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(path, tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			if token, err := apiauth.EnsureToken(configPath); err == nil {
+				t.Fatalf("EnsureToken returned %q, want error", token)
+			}
+			got, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tc.content {
+				t.Fatalf("existing credential was modified: %q", got)
+			}
+		})
+	}
+}
+
+func TestRotateTokenFailureLeavesPreviousCredentialIntact(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "redline.yaml")
+	original, err := apiauth.EnsureToken(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A directory cannot be created at the rename target's temp location if the
+	// parent is read-only, so make the config directory unwritable.
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if f, err := os.CreateTemp(dir, "probe"); err == nil {
+		f.Close()
+		t.Skip("directory permissions are not enforced (running as root?)")
+	}
+	if _, err := apiauth.RotateToken(configPath); err == nil {
+		t.Fatal("expected rotation to fail in a read-only directory")
+	}
+	stored, err := apiauth.ReadToken(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored != original {
+		t.Fatalf("failed rotation changed the token: %q != %q", stored, original)
+	}
+}
