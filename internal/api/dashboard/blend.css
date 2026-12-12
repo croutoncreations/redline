@@ -28,6 +28,7 @@ body > main {
   border-right: 1px solid var(--line);
   padding: 28px 14px;
   z-index: 22;
+  overflow-y: auto;
 }
 #side .brand {
   padding: 0 12px;
@@ -609,6 +610,10 @@ dialog::backdrop {
     font-size: 11px;
   }
 }
+.jobLive .compactRule,
+.compactRule span {
+  display: none;
+}
 @media (max-width: 1080px) {
   body {
     --rail: 175px;
@@ -619,6 +624,10 @@ dialog::backdrop {
   }
   .updated {
     display: none;
+  }
+  .jobLive .compactRule {
+    display: block;
+    white-space: normal;
   }
   .jobLive .timeRule {
     display: none;
@@ -670,9 +679,7 @@ dialog::backdrop {
     grid-template-columns: 1fr;
   }
   .spacer,
-  .updated,
-  .top-actions .health-wrap,
-  #scheduleState {
+  .updated {
     display: none;
   }
   body > main,
@@ -717,6 +724,9 @@ dialog::backdrop {
   .jobLive {
     padding: 13px;
     gap: 8px;
+  }
+  .compactRule span {
+    display: inline;
   }
   .jobLive .priority,
   .jobLive > span:last-child {
@@ -786,9 +796,7 @@ dialog::backdrop {
   #side .brand {
     margin-right: 0;
   }
-  #scheduleState {
-    display: block;
-  }
+
   body .topbar {
     padding-block: 7px;
   }
@@ -1227,5 +1235,27 @@ dialog::backdrop {
   }
   #templateSearch {
     font-size: 16px;
+  }
+}
+
+#draftPrompt:focus-visible {
+  outline: 2px solid #ff8b83;
+  outline-offset: -3px;
+  border-radius: 8px;
+}
+#account-error {
+  margin: 10px 16px;
+  flex: none;
+}
+@media (max-width: 730px) {
+  #scheduleState {
+    display: block;
+  }
+  .top-actions .health-pill {
+    padding: 10px 6px;
+  }
+  .top-actions .health-explainer {
+    width: min(290px, 90vw);
+    right: -38px;
   }
 }

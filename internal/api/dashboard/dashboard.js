@@ -719,7 +719,7 @@ function providerCompact(item) {
     ? `5h ${percent(snap.short.remaining)}% · resets ${relative(snap.short.resets_at)}`
     : snap?.short_window_not_started ? '5h 100% · starts on first use'
     : snap?.short_window_unavailable ? '5h unavailable · dispatch held'
-    : 'No 5h limit';
+    : layout ? '5h not reported' : 'No 5h limit';
   let details = `<p class="no-data">${escapeHTML(item.error || 'Waiting for usage data.')}</p>`;
   if (snap) {
     const windows = [];
@@ -895,6 +895,11 @@ function alignProviderDetail(card) {
   const width = detail.offsetWidth || 390;
   card.classList.toggle('detail-left', card.getBoundingClientRect().left + 8 + width > document.documentElement.clientWidth - 8);
 }
+function providerError(message) {
+  const banner = $('#accountSheet')?.open ? $('#account-error') : $('#error-banner');
+  banner.hidden = false;
+  banner.textContent = message;
+}
 function wireProviderDetails() {
   document.querySelectorAll('.provider-compact:not(.cursor-compact)').forEach(card => {
     const trigger = card.querySelector('.provider-trigger');
@@ -922,8 +927,7 @@ function wireProviderDetails() {
         });
         await refresh();
       } catch (error) {
-        $('#error-banner').hidden = false;
-        $('#error-banner').textContent = `Could not update provider policy: ${error.message}`;
+        providerError(`Could not update provider policy: ${error.message}`);
         control.disabled = false;
       }
     });
@@ -935,8 +939,7 @@ function wireProviderDetails() {
       const control = event.currentTarget, providerID = control.dataset.providerConcurrency;
       const limit = Number(control.value);
       if (!Number.isInteger(limit) || limit < 1 || limit > 32) {
-        $('#error-banner').hidden = false;
-        $('#error-banner').textContent = 'Provider parallel runs must be between 1 and 32.';
+        providerError('Provider parallel runs must be between 1 and 32.');
         return;
       }
       control.disabled = true;
@@ -946,8 +949,7 @@ function wireProviderDetails() {
         });
         await refresh();
       } catch (error) {
-        $('#error-banner').hidden = false;
-        $('#error-banner').textContent = `Could not update provider concurrency: ${error.message}`;
+        providerError(`Could not update provider concurrency: ${error.message}`);
         control.disabled = false;
       }
     });
@@ -963,8 +965,7 @@ function wireProviderDetails() {
         });
         await refresh();
       } catch (error) {
-        $('#error-banner').hidden = false;
-        $('#error-banner').textContent = `Could not reset provider concurrency: ${error.message}`;
+        providerError(`Could not reset provider concurrency: ${error.message}`);
         control.disabled = false;
       }
     });
@@ -1298,7 +1299,9 @@ async function loadProfiles(force=false) {
   if (force || !profilesLoaded) {
     profiles = await apiRequest('/v1/profiles');
     profilesLoaded = true;
+    layout?.profilesLoaded();
   }
+  if ($('#task-dialog').open) return;
   $('#task-profile').innerHTML = profiles.map(profile => `<option value="${escapeHTML(profile.id)}">${escapeHTML(profile.id)} · ${escapeHTML(profile.provider_account_id)}${profile.model ? ` · ${escapeHTML(profile.model)}` : ''}</option>`).join('');
 }
 async function loadProfileOptions(force=false) {
@@ -1448,7 +1451,9 @@ function syncNewTaskActivation() {
   $('#task-enabled-field').hidden = !creating;
   $('#save-task').textContent = creating ? ($('#task-enabled').checked ? 'Create enabled job' : 'Create disabled job') : 'Save changes';
 }
+let runtimeJobsRequest = 0;
 async function updateTaskRuntimeJobs(selected='') {
+  const request = ++runtimeJobsRequest;
   const profile=profiles.find(item => item.id === $('#task-profile').value);
   const field=$('#task-runtime-job-field'), select=$('#task-runtime-job'), status=$('#task-runtime-job-status');
   if (profile?.harness_type !== 'hermes') {
@@ -1461,9 +1466,11 @@ async function updateTaskRuntimeJobs(selected='') {
     status.textContent='This profile has no Hermes connection.';
     return;
   }
+  select.innerHTML='<option value="">New Hermes session from prompt</option>';
   status.textContent='Discovering existing Hermes jobs…';
   try {
     const jobs=await apiRequest(`/v1/runtime-connections/${encodeURIComponent(context.runtime_connection_id)}/jobs`);
+    if (request !== runtimeJobsRequest) return;
     select.innerHTML='<option value="">New Hermes session from prompt</option>' + jobs.map(job => {
       const details=[job.provider,job.model,job.enabled ? '' : 'disabled'].filter(Boolean).join(' · ');
       return `<option value="${escapeHTML(job.id)}">${escapeHTML(job.name || job.id)}${details ? ` - ${escapeHTML(details)}` : ''}</option>`;
@@ -1474,11 +1481,12 @@ async function updateTaskRuntimeJobs(selected='') {
     select.value=selected || '';
     status.textContent=`${jobs.length} existing job${jobs.length === 1 ? '' : 's'} available from ${context.runtime_connection_id}.`;
   } catch(error) {
+    if (request !== runtimeJobsRequest) return;
     select.innerHTML='<option value="">New Hermes session from prompt</option>';
     status.textContent=`Could not load Hermes jobs: ${error.message}`;
   }
 }
-async function openTask(id='') {
+async function openTask(id='', profileID='') {
   try {
     await Promise.all([loadProfiles(),loadTaskTemplates(),loadRuntimeConfiguration()]); showTaskError(''); $('#task-form').reset(); $('#task-id').value = id;
     let task = null;
@@ -1488,7 +1496,7 @@ async function openTask(id='') {
     $('#task-template').innerHTML = '<option value="">Blank job</option>' + taskTemplates.map(template => `<option value="${escapeHTML(template.id)}">${escapeHTML(template.name)}</option>`).join('');
     $('#task-template-description').textContent = 'Choose an editable starter prompt or begin from scratch.';
     $('#task-name').value = task?.name || '';
-    $('#task-profile').value = task?.execution_profile_id || profiles[0]?.id || '';
+    $('#task-profile').value = task?.execution_profile_id || (layout ? profileID : profiles[0]?.id) || '';
     await updateTaskRuntimeJobs(task?.runtime_job_id || '');
     $('#task-priority').value = task?.priority ?? 50;
     $('#task-tier').value = task?.dispatch_tier || 'behind';
@@ -1562,7 +1570,7 @@ function validTaskDuration(value) {
 async function saveTask(event) {
   event.preventDefault(); showTaskError('');
   if (!$('#task-name').value.trim()) { showTaskError('Name the job before saving it.'); $('#task-name').focus(); return; }
-  if (!$('#task-profile').value) { showTaskError('Create or choose an execution profile before saving this job.'); $('#task-profile').focus(); return; }
+  if (!$('#task-profile').value) { showTaskError('Create or choose an execution profile before saving this job.'); ($('#task-profileSearch') || $('#task-profile')).focus(); return; }
   const priorityInput = $('#task-priority').value.trim(), priority = Number(priorityInput);
   if (!priorityInput || !Number.isInteger(priority) || priority < 0 || priority > 100) { showTaskError('Priority must be a whole number between 0 and 100.'); $('#task-priority').focus(); return; }
   const recurring = $('#task-type').value === 'recurring';

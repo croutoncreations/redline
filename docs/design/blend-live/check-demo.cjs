@@ -65,6 +65,8 @@ async function test() {
       }),
       ["unknown", "even", "even"],
     );
+    await page.click("#quickProfileSearch");
+    await page.press("#quickProfileSearch", "Enter");
     await page.fill("#composeLive textarea", name);
     await page.click("#composeLive .primary-button");
     await page.waitForSelector("#task-dialog[open]");

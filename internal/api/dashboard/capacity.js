@@ -103,7 +103,9 @@ function windowsFor(p) {
         label: "Not started",
         fill: "#72d9a4",
       }
-    : liveWindow(snap.short, 18000, now);
+    : snap.short_window_unavailable
+      ? null
+      : liveWindow(snap.short, 18000, now);
   return [week, short];
 }
 function paceLine(label, d) {
@@ -128,7 +130,7 @@ function ringSummary(p, large = false) {
       ? weekly +
         (short || p.snapshot?.short_window_unavailable
           ? paceLine("5-hour", short)
-          : '<span class="paceLine"><span>5-hour</span><span>No limit</span></span>')
+          : '<span class="paceLine"><span>5-hour</span><span>Not reported</span></span>')
       : `<small class="behind">${escapeHTML(status)}</small>`;
   return `${capacityRing(week, short)}<span class="ringCopy"><strong title="${escapeHTML(name)}">${escapeHTML(name)}</strong>${info}${large ? "" : pendingResetNote(p)}${large ? "" : `<small>${escapeHTML([p.snapshot?.plan, !week && !short ? "" : p.paused ? "Paused" : p.active_runs ? p.active_runs + " running" : pressure.label].filter(Boolean).join(" · "))}</small>`}</span>`;
 }

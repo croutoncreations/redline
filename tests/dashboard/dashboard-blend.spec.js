@@ -94,7 +94,7 @@ test('account controls stay connected through live refresh and address the right
   await expect(page.locator('#accountFilter')).toHaveValue('codex-main');
   await page.click('.jobLive');
   await expect(page.locator('#task-profileSearch')).toHaveValue('codex-devx');
-  await page.click('.moreJob summary');
+  await expect(page.locator('#task-interval')).toBeVisible();
   await page.fill('#task-priority', '92');
   await page.click('#save-task');
   await expect(page.locator('#task-dialog')).toBeHidden();
@@ -225,3 +225,87 @@ test('a paused provider resumes before retrying a failed job', async ({
     )
     .toEqual(['/v1/providers/codex-main/resume', '/v1/tasks/audit-auth/retry']);
 });
+
+test('review requires a deliberate profile and exposes template timing and requirements', async ({
+  page,
+}) => {
+  const state = await open(page);
+  await page.click('#useTemplate');
+  await page.click('[data-choice="bug-hunt"]');
+  await page.click('#composeLive .primary-button');
+  await expect(page.locator('#task-profileSearch')).toHaveValue('');
+  await expect(page.locator('#task-interval')).toBeVisible();
+  await expect(page.locator('.moreJob summary')).toContainText('3d');
+  await expect(page.locator('#task-dialog')).toContainText('Repository access');
+  await page.click('#save-task');
+  await expect(page.locator('#task-profileSearch')).toBeFocused();
+  expect(state.requests.filter((r) => r.method === 'POST')).toEqual([]);
+});
+
+test('mobile health, job tier, and zero-result filters survive a live change', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 820 });
+  const state = await open(page);
+  await expect(page.locator('#health-pill')).toBeVisible();
+  await expect(page.locator('#scheduleState')).toBeVisible();
+  await expect(page.locator('.compactRule')).toBeVisible();
+  await expect(page.locator('.compactRule')).toContainText('P70');
+  await page.selectOption('#statusFilter', 'queued');
+  state.dashboard.tasks[0].state = 'running';
+  await emit(page, state.dashboard);
+  await expect(page.locator('#statusFilter')).toHaveValue('queued');
+  await expect(page.locator('#jobsLive')).toContainText('No matching jobs');
+  await page.selectOption('#statusFilter', '');
+  await page.fill('#query', 'well_behind');
+  await expect(page.locator('.jobLive')).toBeVisible();
+});
+
+test('switching between accounts stays live and missing session data is not labeled unlimited', async ({
+  page,
+}) => {
+  const dashboard = dashboardFixture();
+  dashboard.providers.push({ ...dashboard.providers[1], id: 'codex-extra' });
+  await open(page, { dashboard });
+  const account = page.locator('[data-account="codex-main"]');
+  await expect(account).toContainText('Not reported');
+  await page.click('[data-style="bars"]');
+  await expect(account).not.toContainText('No 5h limit');
+  await account.click();
+  const select = page.locator('.switchAccount select');
+  await select.focus();
+  dashboard.providers[1].snapshot.weekly.remaining = 0.31;
+  await emit(page, dashboard);
+  await expect(page.locator('.heroRing')).toContainText('31%');
+  await expect(select).toBeFocused();
+});
+
+for (const newLayout of [true, false])
+  test(
+    'parallel run limits and task saves in ' +
+      (newLayout ? 'Queue' : 'Classic'),
+    async ({ page }) => {
+      const state = await loadDashboard(page, { newLayout });
+      const calls = [];
+      await page.route('**/providers/codex-main/concurrency', async (route) => {
+        calls.push(route.request().postDataJSON());
+        await route.fulfill({ json: {} });
+      });
+      const root = newLayout ? '#sheetBody' : '[data-provider-id="codex-main"]';
+      await page.click(
+        newLayout ? '[data-account="codex-main"]' : root + ' .provider-trigger',
+      );
+      const control = page.locator(root + ' [data-provider-concurrency]');
+      await control.fill('4');
+      await control.blur();
+      await expect.poll(() => calls).toEqual([{ max_concurrent_runs: 4 }]);
+      if (newLayout) await page.click('#closeSheet');
+      else await page.click('.queue-panel h1');
+      await page.click(newLayout ? '.jobLive' : '[data-task-row="audit-auth"]');
+      await page.fill('#task-name', 'Renamed job');
+      await page.click('#save-task');
+      await expect
+        .poll(() => state.tasks['audit-auth'].name)
+        .toBe('Renamed job');
+    },
+  );

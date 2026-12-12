@@ -21,10 +21,11 @@ function createDashboardLayout() {
     "body",
     "afterbegin",
     `<aside id="side"><nav>${pages.map((p) => `<a href="${p === "Efficiency" ? "/efficiency" : "/#" + p}" data-view="${p}">${icon(p)}${p}</a>`).join("")}<button id="profilesLink">${icon("Profiles")}Profiles</button></nav><div class="spacer"></div></aside>
-<dialog id="accountSheet"><div class="dialog-head"><h2 id="accountName"></h2><button id="closeSheet" aria-label="Close">×</button></div><div id="sheetBody"></div></dialog>`,
+<dialog id="accountSheet" aria-labelledby="accountName"><div class="dialog-head"><h2 id="accountName"></h2><button id="closeSheet" aria-label="Close">×</button></div><div id="account-error" role="alert" class="error-banner" hidden></div><div id="sheetBody"></div></dialog>`,
   );
   $("#side").prepend($(".brand"));
   $("#side").append($("#layout-switch"));
+  if (!eff) $(".brand").href = "#Queue";
   click("#profilesLink", () => $("#manage-profiles").click());
   add(
     ".topbar",
@@ -70,9 +71,11 @@ function createDashboardLayout() {
       : pages.slice(0, 4).find((p) => location.hash === "#" + p) || "Queue";
     $("#pageTitle").textContent = view;
     document.title = view + " · Redline";
-    all("a[data-view]").forEach((el) =>
-      el.classList.toggle("active", el.dataset.view === view),
-    );
+    all("a[data-view]").forEach((el) => {
+      if (el.classList.toggle("active", el.dataset.view === view))
+        el.setAttribute("aria-current", "page");
+      else el.removeAttribute("aria-current");
+    });
     for (const [selector, visible] of Object.entries({
       "#composeLive": view === "Queue",
       "#capacityView": ["Queue", "Usage"].includes(view),
@@ -288,20 +291,12 @@ function createDashboardLayout() {
     $("#error-banner").hidden = false;
     $("#error-banner").textContent = msg;
   }
-  if (!eff)
-    loadProfiles()
-      .then(fillProfiles)
-      .catch(() => {});
+
   $("#task-dialog").addEventListener("close", () => {
     reviewedDraft = null;
     fillProfiles();
   });
 
-  $("#profiles-dialog").addEventListener("close", () => {
-    loadProfiles(true)
-      .then(fillProfiles)
-      .catch(() => {});
-  });
   const advanced = document.createElement("details");
   advanced.className = "moreJob";
   advanced.innerHTML =
@@ -318,6 +313,9 @@ function createDashboardLayout() {
     advanced.lastChild.append($("#task-" + name).closest("label"));
   $("#task-enabled-field").before(advanced);
   $("#task-prompt").closest("label").before($("#task-name").closest("label"));
+  const templateNote = document.createElement("small");
+  templateNote.className = "field-note";
+  advanced.before(templateNote);
   const workspaceAdvanced = $("#profile-form details.advanced-fields");
   if (workspaceAdvanced) {
     workspaceAdvanced.querySelector("summary").textContent =
@@ -332,26 +330,37 @@ function createDashboardLayout() {
         .prepend($("#" + id).closest("label"));
   }
   function taskOpened(id) {
-    advanced.open = false;
+    templateNote.hidden = true;
+    advanced.open = Boolean(id && $("#task-prompt-file").value);
     syncEditor();
-    if (id) advanced.open = !!$("#task-prompt-file").value;
 
     $("#task-form .form-body").scrollTop = 0;
     $("#task-form .eyebrow").textContent = id ? "JOB · " + id : "NEW JOB";
     $("#task-dialog-title").textContent = id ? "Manage job" : "Review job";
     syncSummary();
-  };
+  }
   function syncSummary() {
     const field = $("#task-tier");
+    const recurring = $("#task-type").value === "recurring";
+    const interval = $("#task-interval").value.trim();
+    const firesale = $("#task-firesale-interval").value.trim();
+    if (recurring || !$("#task-firesale-warning").hidden) advanced.open = true;
     advanced.firstChild.textContent =
       (field.selectedOptions[0]?.textContent || "Timing") +
       " · " +
-      ($("#task-type").value === "recurring" ? "Recurring" : "Once") +
+      (recurring
+        ? "Recurring · " +
+          (interval || "Set interval") +
+          (firesale ? " · Firesale " + firesale : "")
+        : "Once") +
       " · P" +
       $("#task-priority").value +
       " · Options";
   }
   $("#task-form").addEventListener("change", syncSummary);
+  $("#task-form").addEventListener("input", (e) => {
+    if (advanced.contains(e.target)) syncSummary();
+  });
   $("#task-form").addEventListener("focusin", (e) => {
     if (advanced.lastChild.contains(e.target)) advanced.open = true;
   });
@@ -359,6 +368,11 @@ function createDashboardLayout() {
     if (!$("#task-form-error").hidden) advanced.open = true;
   }).observe($("#task-form-error"), { attributes: true });
   const draft = $("#draftPrompt");
+  const efficiency = $('a[data-view="Efficiency"]');
+  // Efficiency is a separate document. Keep an in-progress draft in its tab.
+  efficiency.addEventListener("click", () => {
+    efficiency.target = draft.value ? "_blank" : "_self";
+  });
   const templateHistory = [];
   let starter = null;
   function timing(t) {
@@ -448,20 +462,16 @@ function createDashboardLayout() {
           "That profile is no longer available. Choose another profile.",
         );
       }
-      await openTask();
+      await openTask("", profile);
       if (!$("#task-dialog").open) return;
-      if (profile && profiles.some((p) => p.id === profile)) {
-        $("#task-profile").value = profile;
-        syncEditor();
-        syncFiresaleWarning();
-        await updateTaskRuntimeJobs();
-      }
       // The native template helper initializes timing and other job defaults.
       // Use the edited draft verbatim, even if the original text was removed.
       const prompt = draft.value;
       if (starter) {
         $("#task-template").value = starter.id;
         applyTaskTemplate();
+        templateNote.textContent = $("#task-template-description").textContent;
+        templateNote.hidden = false;
         syncSummary();
       } else if (prompt)
         $("#task-name").value = prompt.split("\n")[0].slice(0, 72);
@@ -549,6 +559,8 @@ function createDashboardLayout() {
   function queue(tasks) {
     const counts = new Map();
     for (const t of tasks) counts.set(t.state, (counts.get(t.state) || 0) + 1);
+    const activeState = $("#statusFilter").value;
+    if (activeState && !counts.has(activeState)) counts.set(activeState, 0);
     options($("#statusFilter"), [
       ["", "All states"],
       ...[...counts].map(([s, n]) => [s, title(s) + " (" + n + ")"]),
@@ -570,9 +582,10 @@ function createDashboardLayout() {
             t.name,
             t.execution_profile_id,
             t.provider_account_id,
-            t.execution_profile_id,
             t.model,
             t.harness_type,
+            t.dispatch_tier,
+            dispatchTierLabel(t.dispatch_tier || "behind"),
           ]
             .join(" ")
             .toLowerCase()
@@ -589,7 +602,10 @@ function createDashboardLayout() {
       if (counts.get(state))
         $("#task-count").textContent += " · " + counts.get(state) + " " + state;
     }
-    $("#task-count").classList.toggle("count-attention", counts.has("failed"));
+    $("#task-count").classList.toggle(
+      "count-attention",
+      !!counts.get("failed"),
+    );
     $("#previous").disabled = page === 0;
     $("#next").disabled = start + pageSize >= n;
     $("#pagination").hidden = n <= pageSize;
@@ -620,7 +636,8 @@ function createDashboardLayout() {
           ]
             .filter(Boolean)
             .join(" · ");
-          return `<button class="jobLive" title="${html(t.id + " · " + details)}" data-job="${html(t.id)}"><span class="priority">P${html(t.priority)}</span><span class="jobTitle"><strong>${html(t.name)}</strong><small>${html(details)}</small></span><span class="timeRule">${html(dispatchTierLabel(t.dispatch_tier || "behind"))}</span><span class="status ${html(t.state)}">${html(status)}</span><span>›</span></button>`;
+          const tier = html(dispatchTierLabel(t.dispatch_tier || "behind"));
+          return `<button class="jobLive" title="${html(t.id + " · " + details)}" data-job="${html(t.id)}"><span class="priority">P${html(t.priority)}</span><span class="jobTitle"><strong>${html(t.name)}</strong><small>${html(details)}</small><small class="compactRule"><span>P${html(t.priority)} · </span>${tier}</small></span><span class="timeRule">${tier}</span><span class="status ${html(t.state)}">${html(status)}</span><span>›</span></button>`;
         })
         .join("") || '<p class="empty">No matching jobs.</p>',
     );
@@ -746,9 +763,12 @@ function createDashboardLayout() {
       ${report ? `<button type="button" data-cursor="all" class="moreAccounts">${!weekly ? "Grok Bot not reported · " : ""}Usage, spend & credits →</button>` : ""}</section>`;
   }
   function capacity(data) {
-    all("[data-style]").forEach((b) =>
-      b.classList.toggle("selected", b.dataset.style === chart),
-    );
+    all("[data-style]").forEach((b) => {
+      b.setAttribute(
+        "aria-pressed",
+        b.classList.toggle("selected", b.dataset.style === chart),
+      );
+    });
     const groups = new Map(),
       credits = new Map();
     for (const p of data.providers) {
@@ -802,6 +822,8 @@ function createDashboardLayout() {
     const detail = card.querySelector(".provider-detail");
     if (!detail) return;
     const body = $("#sheetBody");
+    $("#account-error").hidden = true;
+    const switching = document.activeElement.matches(".switchAccount select");
     const scroll = body.scrollTop;
     const peers = p
       ? latestDashboard.providers.filter((item) => item.provider === p.provider)
@@ -854,6 +876,7 @@ function createDashboardLayout() {
         setTimeout(() => $("#filters").scrollIntoView({ block: "center" }), 30);
       });
     }
+    if (switching) $(".switchAccount select")?.focus({ preventScroll: true });
     body.scrollTop = scroll;
   }
   function restoreDetail() {
@@ -891,25 +914,35 @@ function createDashboardLayout() {
     }
     if (latestDashboard) capacity(latestDashboard);
   });
-  // Classic also calls this with just the report when the grace period expires
-  // without a new dashboard event. Keep both Blend surfaces in sync.
+  // Refresh the report when its grace period expires between live events.
   function cursorExpired() {
     if (latestDashboard && !eff) {
       capacity(latestDashboard);
       if (sheet.open && selected === null) sheetContent();
     }
-  };
+  }
   function beforeRender(data) {
     // Detach the open panel while the native dashboard wires fresh controls.
     const old = $("#sheetBody .provider-detail");
     const editing =
       sheet.open &&
-      document.activeElement.matches("#sheetBody input,#sheetBody select") &&
+      document.activeElement.matches(
+        "#sheetBody [data-provider-policy],#sheetBody [data-provider-concurrency]",
+      ) &&
       data.providers.some((p) => p.id === selected);
     if (old && !editing) old.remove();
     return editing;
   }
+  let demoProfilesRequested = false;
   function afterRender(data, editing) {
+    // Synthetic dashboards skip the first-run guide which normally loads profiles.
+    if (!eff && data.demo?.synthetic && !demoProfilesRequested) {
+      demoProfilesRequested = true;
+      loadProfiles().catch((e) => {
+        demoProfilesRequested = false;
+        error(e.message);
+      });
+    }
     $("#scheduleState").textContent = data.scheduler.enabled
       ? "Auto-run on"
       : "Auto-run off";
@@ -917,10 +950,11 @@ function createDashboardLayout() {
     const unread = data.unread_runs || 0;
     $("a[data-view=Activity]").dataset.unread = unread ? String(unread) : "";
     if (sheet.open && !editing) sheetContent();
-  };
+  }
   document.addEventListener("keydown", (e) => {
     if (
-      eff || e.ctrlKey ||
+      eff ||
+      e.ctrlKey ||
       e.metaKey ||
       e.altKey ||
       $("dialog[open]") ||
@@ -933,5 +967,13 @@ function createDashboardLayout() {
       $(e.key === "/" ? "#query" : "#composeLive textarea").focus();
     }
   });
-  return { queue, beforeRender, afterRender, taskOpened, taskCreated, cursorExpired };
+  return {
+    profilesLoaded: fillProfiles,
+    queue,
+    beforeRender,
+    afterRender,
+    taskOpened,
+    taskCreated,
+    cursorExpired,
+  };
 }
