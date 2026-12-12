@@ -457,7 +457,18 @@ func TestListCompletedRunsToleratesConcurrentCompletions(t *testing.T) {
 		done <- nil
 	}()
 	cursor, seen := int64(0), 0
+	writerDone := false
 	for seen < total {
+		if !writerDone {
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatalf("complete run: %v", err)
+				}
+				writerDone = true
+			default:
+			}
+		}
 		page, next, err := db.ListCompletedRuns(ctx, cursor, 100)
 		if err != nil {
 			t.Fatal(err)
@@ -465,8 +476,10 @@ func TestListCompletedRunsToleratesConcurrentCompletions(t *testing.T) {
 		seen += len(page)
 		cursor = next
 	}
-	if err := <-done; err != nil {
-		t.Fatal(err)
+	if !writerDone {
+		if err := <-done; err != nil {
+			t.Fatalf("complete run: %v", err)
+		}
 	}
 	if seen != total {
 		t.Fatalf("saw %d runs, want %d", seen, total)
