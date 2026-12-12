@@ -333,6 +333,10 @@ type BankedResets struct {
 	ObservedAt time.Time
 }
 
+// maxListedBankedResetExpiries caps how many banked-reset deadlines a
+// snapshot lists. The soonest are kept; the count itself is not capped.
+const maxListedBankedResetExpiries = 100
+
 // ApplyBankedResets copies a reset report onto the snapshot. A nil report
 // leaves the snapshot saying nothing about resets.
 func (s *UsageSnapshot) ApplyBankedResets(resets *BankedResets) {
@@ -355,6 +359,9 @@ func (s *UsageSnapshot) ApplyBankedResets(resets *BankedResets) {
 		s.BankedResetsExpireAt = &expires
 	}
 	if count > 0 {
+		// The list is bounded independently of the provider's count, so an
+		// implausible count cannot make it allocate one deadline per unit.
+		listed := min(count, maxListedBankedResetExpiries)
 		expiries := resets.Expiries
 		if len(expiries) == 0 {
 			// Judge spendability when the report counted, which can differ
@@ -369,7 +376,7 @@ func (s *UsageSnapshot) ApplyBankedResets(resets *BankedResets) {
 				if detail.ExpiresAt != nil && detail.Spendable(countedAt) {
 					// One deadline per reset: a multi-use grant holds
 					// several that share its deadline.
-					for range min(detail.ResetsLeft, count) {
+					for range min(detail.ResetsLeft, listed) {
 						expiries = append(expiries, *detail.ExpiresAt)
 					}
 				}
@@ -381,8 +388,8 @@ func (s *UsageSnapshot) ApplyBankedResets(resets *BankedResets) {
 			}
 		}
 		sort.Slice(s.BankedResetsExpiries, func(i, j int) bool { return s.BankedResetsExpiries[i].Before(s.BankedResetsExpiries[j]) })
-		if len(s.BankedResetsExpiries) > count {
-			s.BankedResetsExpiries = s.BankedResetsExpiries[:count]
+		if len(s.BankedResetsExpiries) > listed {
+			s.BankedResetsExpiries = s.BankedResetsExpiries[:listed]
 		}
 		if s.BankedResetsExpireAt == nil && len(s.BankedResetsExpiries) > 0 {
 			soonest := s.BankedResetsExpiries[0]
