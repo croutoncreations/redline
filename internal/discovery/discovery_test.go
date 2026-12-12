@@ -378,3 +378,19 @@ func TestCursorModelListFailureKeepsValidUTF8WhenTruncated(t *testing.T) {
 		t.Fatalf("error is not valid UTF-8: %q", cursor.Error)
 	}
 }
+
+// The CLI marks the active model "(current)" and the default "(default)", or
+// both together; none of those markers is part of the model's name.
+func TestParseCursorModelsDropsEverySessionMarker(t *testing.T) {
+	models := discovery.ParseCursorModels("Available models\n\nauto - Auto (default)\ngpt-5 - GPT-5 (current)\nsonnet - Sonnet 4 (current, default)\nplain - Plain (beta)\n")
+	got := map[string]string{}
+	for _, model := range models {
+		got[model.ID] = model.Label
+	}
+	want := map[string]string{"auto": "Auto", "gpt-5": "GPT-5", "sonnet": "Sonnet 4", "plain": "Plain (beta)"}
+	for id, label := range want {
+		if got[id] != label {
+			t.Errorf("%s label = %q, want %q", id, got[id], label)
+		}
+	}
+}

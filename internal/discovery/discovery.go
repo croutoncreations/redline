@@ -181,8 +181,8 @@ func (s Service) inspect(ctx context.Context, id, label, binary string, args []s
 }
 
 // ParseCursorModels reads `agent models`: "id - Label" lines under a header.
-// The CLI marks the current default with "(current, default)"; that is a
-// session detail, not part of the model's name.
+// The CLI marks the active and default models with "(current)", "(default)"
+// or "(current, default)"; those are session details, not part of the model's name.
 func ParseCursorModels(output string) []Model {
 	models := []Model{}
 	seen := map[string]bool{}
@@ -198,7 +198,13 @@ func ParseCursorModels(output string) []Model {
 			}
 			return r
 		}, label)
-		label = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(label), "(current, default)"))
+		label = strings.TrimSpace(label)
+		for _, marker := range []string{"(current, default)", "(default, current)", "(current)", "(default)"} {
+			if strings.HasSuffix(label, marker) {
+				label = strings.TrimSpace(strings.TrimSuffix(label, marker))
+				break
+			}
+		}
 		label = strings.Join(strings.Fields(label), " ")
 		seen[id] = true
 		models = append(models, Model{ID: id, Label: label, Source: "cursor_cli"})
