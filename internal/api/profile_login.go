@@ -34,21 +34,17 @@ func newProfileLogins(cfg config.Config, logins profilelogin.LoginReader, renewe
 	}
 }
 
-// profileDir is the account's Claude Code profile directory, or "" for any
-// account the keep-alive must not touch: the default login (OpenUsage or a
-// running Claude Code keeps it fresh) and every other provider.
-func profileDir(provider config.Provider) string {
-	if !strings.EqualFold(provider.Provider, "claude") {
-		return ""
-	}
-	return config.NormalizeClaudeConfigDir(provider.ClaudeConfigDir)
-}
-
 // keepProfileLoginFresh renews the account's profile login when it is due.
 // force renews now: the collector just found the token expired.
 func (s *Server) keepProfileLoginFresh(ctx context.Context, providerID string, force bool) profilelogin.Result {
 	configured, ok := s.config.Providers[providerID]
-	dir := profileDir(configured)
+	// Only a profile login is kept alive: OpenUsage or a running Claude Code
+	// keeps the default login fresh. Unlike ClaudeProfileDir on its own, this
+	// also skips a provider name written with surrounding spaces.
+	var dir string
+	if strings.EqualFold(configured.Provider, "claude") {
+		dir = configured.ClaudeProfileDir()
+	}
 	if s.profileLogins == nil || !ok || dir == "" {
 		return profilelogin.Result{Outcome: profilelogin.OutcomeFresh}
 	}

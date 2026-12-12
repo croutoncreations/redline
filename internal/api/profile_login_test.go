@@ -120,7 +120,11 @@ func TestAnExpiredProfileIsRenewedAndReadInTheSameCycle(t *testing.T) {
 // touched.
 func TestOnlyProfileAccountsAreKeptAlive(t *testing.T) {
 	s, frank, _, _, _ := keepAliveServer(t, time.Minute, true)
-	for _, id := range []string{"main", "codex1"} {
+	// A directory on another provider, and a provider name with stray
+	// spaces, are left alone too.
+	s.config.Providers["codex-dir"] = config.Provider{Provider: "codex", ClaudeConfigDir: "/p/.claude-cc-frank"}
+	s.config.Providers["padded"] = config.Provider{Provider: "claude ", ClaudeConfigDir: "/p/.claude-cc-frank"}
+	for _, id := range []string{"main", "codex1", "codex-dir", "padded"} {
 		if got := s.keepProfileLoginFresh(context.Background(), id, true); got.Outcome != profilelogin.OutcomeFresh {
 			t.Fatalf("%s: %+v", id, got)
 		}

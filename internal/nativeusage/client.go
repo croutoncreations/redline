@@ -62,7 +62,7 @@ func (c Client) Name() string { return "native" }
 
 func (c Client) Fetch(ctx context.Context, provider config.Provider) (decision.UsageSnapshot, []byte, error) {
 	name := strings.ToLower(strings.TrimSpace(provider.Provider))
-	body, err := c.fetchBody(ctx, name, profileDir(name, provider), false)
+	body, err := c.fetchBody(ctx, name, provider.ClaudeProfileDir(), false)
 	if err != nil {
 		return decision.UsageSnapshot{}, body, err
 	}
@@ -100,7 +100,7 @@ func (c Client) BankedResets(ctx context.Context, provider config.Provider) (*de
 		return nil, fmt.Errorf("native banked resets for %q are unsupported", name)
 	}
 	// Supplementary: never refresh Claude Code's shared token for this.
-	body, err := c.fetchBody(ctx, name, profileDir(name, provider), true)
+	body, err := c.fetchBody(ctx, name, provider.ClaudeProfileDir(), true)
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +133,7 @@ func (c Client) BankedResetsAtLimit(ctx context.Context, provider config.Provide
 	if url == "" {
 		url = defaultClaudeUsageURL
 	}
-	body, err := c.fetchBodyURL(ctx, name, profileDir(name, provider), true, withQuery(url, claudeAtLimitQuery))
+	body, err := c.fetchBodyURL(ctx, name, provider.ClaudeProfileDir(), true, withQuery(url, claudeAtLimitQuery))
 	if err != nil {
 		return ClaudeResetsAtLimit{}, err
 	}
@@ -161,15 +161,6 @@ func (c Client) now() time.Time {
 		return c.Now().UTC()
 	}
 	return time.Now().UTC()
-}
-
-// profileDir is the Claude Code profile directory an account reads, or ""
-// for the default login.
-func profileDir(name string, provider config.Provider) string {
-	if name != "claude" {
-		return ""
-	}
-	return config.NormalizeClaudeConfigDir(provider.ClaudeConfigDir)
 }
 
 func (c Client) fetchBody(ctx context.Context, name, profile string, readOnly bool) ([]byte, error) {

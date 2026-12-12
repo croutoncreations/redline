@@ -175,3 +175,34 @@ func TestReadOnlyStoreHidesWrites(t *testing.T) {
 		t.Fatal("readOnlyStore must not expose CompareAndSwap")
 	}
 }
+
+func TestProfileMessagesUnderHomeUseATilde(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	dir := filepath.Join(home, ".claude-cc-alpha")
+	_, accessErr := (&DefaultCredentials{}).AccessClaudeProfile(context.Background(), dir)
+	_, inspectErr := InspectClaudeProfile(context.Background(), dir)
+	for _, err := range []error{accessErr, inspectErr, ProfileNeedsSession(dir)} {
+		if err == nil || !strings.Contains(err.Error(), "~/.claude-cc-alpha") || strings.Contains(err.Error(), home) {
+			t.Errorf("err = %v, want the profile shown as ~/.claude-cc-alpha", err)
+		}
+	}
+}
+
+// Only a claude account has a profile login; the provider's spelling does not
+// matter, and a directory on any other provider is ignored.
+func TestOnlyClaudeAccountsReadAProfileLogin(t *testing.T) {
+	dir := t.TempDir()
+	var opened []string
+	credentials := &DefaultCredentials{
+		ClaudeProfileStore: func(dir string) secretStore { opened = append(opened, dir); return &missingStore{} },
+		CodexStore:         &memorySecretStore{},
+	}
+	client := Client{Credentials: credentials}
+	_, _, _ = client.Fetch(context.Background(), config.Provider{Provider: " Claude ", ClaudeConfigDir: dir + "/"})
+	_, _, _ = client.Fetch(context.Background(), config.Provider{Provider: "codex", ClaudeConfigDir: dir})
+	if strings.Join(opened, ",") != dir {
+		t.Fatalf("profile stores opened = %v, want only %q", opened, dir)
+	}
+}
