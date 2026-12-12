@@ -44,6 +44,11 @@ reset time. When a five-hour limit exists, Redline shows that too.
 - If credentials have expired, Redline pauses that provider and offers the appropriate login
   command instead of failing every queued job.
 
+Open **Usage** to see every account. On subscription cards, the outer ring shows weekly
+capacity remaining and the inner ring shows the five-hour window. The white marks show
+even pacing. Select a card for reset times, the scheduler's decision, and account controls.
+Choose **Bars** for a linear view.
+
 Usage monitoring does not enable automatic dispatch.
 
 If a ChatGPT Pro/Business or Claude subscription grants you monthly API credit, you can add it
@@ -77,10 +82,16 @@ account, harness, model, workspace, cadence, and activation state. Because this 
 explicitly chose to create, it is saved **enabled**. The global scheduler is still off on a stock
 installation, so the job waits until you deliberately enable scheduling.
 
-Later, choose **+ New job** to add another job from an editable prompt preset or from scratch. New
-jobs default to **Enabled after creation**; clear that option when you intentionally want to save a
-disabled draft. A good first job is bounded, reviewable, and safe to repeat, such as closing one
-high-risk test gap.
+For later jobs, open **Queue** and type a prompt in **New job**. You can also search
+**Templates** to insert editable instructions above your draft. Choose an execution
+profile by name, repository, account, model, or harness. Select **Review job** to check
+the schedule and priority. Templates can set a recurring schedule.
+
+Clear **Enabled after creation** to save a disabled draft. A good first job is bounded,
+reviewable, and safe to repeat, such as closing one high-risk test gap.
+
+To return to the original layout, choose **Switch to Classic**. Select **Use new dashboard**
+to switch back. The browser remembers your choice. Both layouts manage the same jobs.
 
 The **Run when** setting controls how much spare capacity must accumulate:
 

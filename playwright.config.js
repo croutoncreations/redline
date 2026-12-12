@@ -17,6 +17,11 @@ module.exports = defineConfig({
       },
     },
     {
+      name: 'queue-efficiency',
+      testMatch: /dashboard-efficiency\.spec\.js/,
+      use: { browserName: 'chromium', headless: true, viewport: { width: 1280, height: 900 } },
+    },
+    {
       name: 'mobile',
       testMatch: /mobile(?:-screenshots|-accounts)?\.spec\.js|sw\.spec\.js|dashboard-cursor-provider\.spec\.js|dashboard-(?:api|claude)-credits\.spec\.js/,
       use: {

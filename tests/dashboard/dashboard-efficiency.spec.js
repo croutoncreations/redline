@@ -6,24 +6,28 @@ const { efficiencyFixture, loadDashboard } = require('./harness');
 
 test.use({ timezoneId: 'UTC', locale: 'en-US' });
 
+const newLayout = () => test.info().project.name === 'queue-efficiency';
+
 async function openEfficiency(page, options = {}) {
-  const state = await loadDashboard(page, { path: options.query ? `/efficiency?${options.query}` : '/efficiency', waitForReady: false, ...options });
+  const state = await loadDashboard(page, { newLayout: newLayout(), path: options.query ? `/efficiency?${options.query}` : '/efficiency', waitForReady: false, ...options });
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   return state;
 }
 
 test('topbar navigation reaches Efficiency and returns to the control room', async ({ page }) => {
-  const state = await loadDashboard(page);
+  const state = await loadDashboard(page, { newLayout: newLayout() });
+  const home = newLayout() ? 'Queue' : 'Control room';
+  const jobs = newLayout() ? 'Jobs' : 'Scheduled jobs';
   const nav = page.getByRole('navigation', { name: 'Dashboard pages' });
-  await expect(nav.getByRole('link', { name: 'Control room' })).toHaveAttribute('aria-current', 'page');
+  await expect(nav.getByRole('link', { name: home })).toHaveAttribute('aria-current', 'page');
   await nav.getByRole('link', { name: 'Efficiency' }).click();
   await expect(page).toHaveURL(/\/efficiency$/);
   await expect(nav.getByRole('link', { name: 'Efficiency' })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('heading', { name: 'How much of the last window did you use?' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Scheduled jobs' })).toBeHidden();
+  await expect(page.getByRole('heading', { name: jobs })).toBeHidden();
   expect(state.efficiencyRequests[0]).toEqual({ range: 'last' });
-  await page.getByRole('navigation', { name: 'Dashboard pages' }).getByRole('link', { name: 'Control room' }).click();
-  await expect(page.getByRole('heading', { name: 'Scheduled jobs' })).toBeVisible();
+  await page.getByRole('navigation', { name: 'Dashboard pages' }).getByRole('link', { name: home }).click();
+  await expect(page.getByRole('heading', { name: jobs })).toBeVisible();
 });
 
 test('range control requests the range, retitles the page and keeps it in the URL', async ({ page }) => {

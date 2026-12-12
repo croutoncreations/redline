@@ -309,3 +309,22 @@ for (const newLayout of [true, false])
         .toBe('Renamed job');
     },
   );
+
+test('refreshing profiles preserves a chosen account or clears a removed one', async ({
+  page,
+}) => {
+  const state = await open(page);
+  await page.click('.jobLive');
+  const picker = page.locator('#task-profileSearch');
+  await expect(picker).toHaveValue('codex-devx');
+  state.profiles.unshift({ ...state.profiles[1], id: 'another-profile' });
+  await page.evaluate(() => loadProfiles(true));
+  await expect(page.locator('#task-profile')).toHaveValue('codex-devx');
+  await picker.fill('another-profile');
+  await picker.press('Enter');
+  await expect(page.locator('#task-profile')).toHaveValue('another-profile');
+  state.profiles.shift();
+  await page.evaluate(() => loadProfiles(true));
+  await expect(picker).toHaveValue('');
+  await expect(page.locator('#task-profile')).toHaveValue('');
+});

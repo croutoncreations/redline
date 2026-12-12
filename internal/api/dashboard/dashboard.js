@@ -1299,10 +1299,16 @@ async function loadProfiles(force=false) {
   if (force || !profilesLoaded) {
     profiles = await apiRequest('/v1/profiles');
     profilesLoaded = true;
-    layout?.profilesLoaded();
   }
-  if ($('#task-dialog').open) return;
+  // A profile refresh must never silently change an open job's account.
+  const editing = $('#task-dialog').open;
+  const selected = $('#task-profile').value;
   $('#task-profile').innerHTML = profiles.map(profile => `<option value="${escapeHTML(profile.id)}">${escapeHTML(profile.id)} · ${escapeHTML(profile.provider_account_id)}${profile.model ? ` · ${escapeHTML(profile.model)}` : ''}</option>`).join('');
+  if (editing) {
+    $('#task-profile').value = selected;
+    if ($('#task-profile').value !== selected) $('#task-profile').dispatchEvent(new Event('change', {bubbles:true}));
+  }
+  layout?.profilesLoaded();
 }
 async function loadProfileOptions(force=false) {
   const catalog = await apiRequest(`/v1/profile-options${force ? '?refresh=true' : ''}`);

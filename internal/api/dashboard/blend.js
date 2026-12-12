@@ -20,7 +20,7 @@ function createDashboardLayout() {
   add(
     "body",
     "afterbegin",
-    `<aside id="side"><nav>${pages.map((p) => `<a href="${p === "Efficiency" ? "/efficiency" : "/#" + p}" data-view="${p}">${icon(p)}${p}</a>`).join("")}<button id="profilesLink">${icon("Profiles")}Profiles</button></nav><div class="spacer"></div></aside>
+    `<aside id="side"><nav aria-label="Dashboard pages">${pages.map((p) => `<a href="${p === "Efficiency" ? "/efficiency" : "/#" + p}" data-view="${p}">${icon(p)}${p}</a>`).join("")}<button id="profilesLink">${icon("Profiles")}Profiles</button></nav><div class="spacer"></div></aside>
 <dialog id="accountSheet" aria-labelledby="accountName"><div class="dialog-head"><h2 id="accountName"></h2><button id="closeSheet" aria-label="Close">×</button></div><div id="account-error" role="alert" class="error-banner" hidden></div><div id="sheetBody"></div></dialog>`,
   );
   $("#side").prepend($(".brand"));
@@ -30,7 +30,7 @@ function createDashboardLayout() {
   add(
     ".topbar",
     "afterbegin",
-    '<h1 id="pageTitle"></h1><span id="scheduleState"></span>',
+    (eff ? '<span id="pageTitle"></span>' : '<h1 id="pageTitle"></h1>') + '<span id="scheduleState"></span>',
   );
   add(
     ".summary-rail",
@@ -56,7 +56,7 @@ function createDashboardLayout() {
     "afterend",
     `<div id="filters"><input type="search" placeholder="Search jobs, profiles, models…" aria-label="Search jobs" id="query"><select id="statusFilter" aria-label="Job status"></select><select id="accountFilter" aria-label="Account"></select></div><div id="jobsLive"></div><div id="pagination"><button id="previous">← Previous</button><span></span><button id="next">Next →</button></div>`,
   );
-  $(".queue-panel h1").textContent = "Jobs";
+  $(".queue-panel h1").outerHTML = "<h2>Jobs</h2>";
   $("#runs-list").parentElement.id = "activityView";
   $("#attempts-list").parentElement.id = "decisionView";
   let view = "Queue",
