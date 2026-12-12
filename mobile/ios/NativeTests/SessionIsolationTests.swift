@@ -304,6 +304,27 @@ extension SessionIsolationTests {
         XCTAssertEqual(finalTokens, registrations)
     }
 
+    func testMissingTokenTimesOutAndDeniedPermissionRequestsCleanup() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "notificationsEnabled")
+        let push = PushState(defaults: defaults, unregister: {})
+        push.waitForToken(timeout: .milliseconds(1))
+        let timedOut = await waitUntil { push.status.contains("Still waiting") }
+        XCTAssertTrue(timedOut)
+        let desktop = RegistrationSpy()
+        push.receivedToken("late")
+        await push.synchronize(with: desktop)
+        XCTAssertTrue(push.status.contains("Set up push"))
+        push.permissionDenied()
+        XCTAssertFalse(push.enabled)
+        XCTAssertTrue(push.needsRemoteRemoval)
+        await push.synchronize(with: desktop)
+        let removals = await desktop.removals
+        XCTAssertEqual(removals, 1)
+    }
+
     func testUnpairOnlyRequestsRemovalForEnabledOrPendingAlerts() throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

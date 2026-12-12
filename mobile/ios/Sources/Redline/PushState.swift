@@ -45,7 +45,7 @@ final class PushState {
             guard allowed else { permissionDenied(); return }
             enabled = true
             defaults.set(true, forKey: "notificationsEnabled")
-            status = "Registering for alerts…"
+            waitForToken()
             UIApplication.shared.registerForRemoteNotifications()
         } catch {
             if identity == request { status = "Notification permission could not be requested." }
@@ -58,13 +58,27 @@ final class PushState {
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         guard identity == request, enabled, !Task.isCancelled else { return }
         if settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional {
+            waitForToken()
             UIApplication.shared.registerForRemoteNotifications()
         } else { permissionDenied() }
     }
 
-    private func permissionDenied() {
+    // A token callback is not guaranteed while the device is offline.
+    // Late tokens remain valid, but timers from previous attempts do not.
+    func waitForToken(timeout: Duration = .seconds(20)) {
         token = nil
         request = UUID()
+        let identity = request
+        status = "Registering for alerts…"
+        Task { [weak self] in
+            do { try await Task.sleep(for: timeout) } catch { return }
+            guard let self, self.enabled, self.request == identity else { return }
+            self.status = "Still waiting for this device’s notification token. Check your connection and refresh registration."
+        }
+    }
+
+    func permissionDenied() {
+        if enabled { disable() }
         status = "Allow notifications for Redline in Settings to receive alerts."
     }
 
