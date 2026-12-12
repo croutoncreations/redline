@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- The Android health line says "1 dispatch error" and "1 notification failure" instead of
+  "1 dispatch errors" and "1 notification failures".
+
 ### Documentation
 
 - Profiles and tasks now lists the `REDLINE_*` environment variables that prepare and finalize
