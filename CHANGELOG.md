@@ -105,10 +105,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   on the computer removes its push registration.
 - The optional hosted demo now limits sessions using temporary network fingerprints.
   Release builds default to the built-in demo.
-
 - The phone apps fall back to the relay within a few seconds when the tailnet drops, instead of
-  sitting on "reconnecting" for up to a minute: a silent direct route now gives up after 5 seconds
-  when a relay is configured.
+  sitting on "reconnecting" for up to a minute: direct connections time out after 5 seconds
+  when a relay is configured. Commands already sent wait for the original deadline.
 - The web dashboard shows a recurring job interval that is not a whole number of hours in minutes
   (for example "90m") instead of rounding it to "2h". Intervals are shown rounded to the nearest
   minute, so "90m30s" reads as "91m".

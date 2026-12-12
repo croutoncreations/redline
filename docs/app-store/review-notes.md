@@ -22,8 +22,6 @@ HOW TO REVIEW WITHOUT A MAC
    - Queue: tap "Simulate run", then confirm with "Simulate run".
    - Runs: open a run to see its timeline and logs.
    - Gear icon → Settings: switch the layout to Classic, or "Leave demo".
-3. Optional live demo: if "Connect to hosted demo" appears on the welcome screen, it pairs with a temporary synthetic Mac through our end-to-end encrypted relay. That session expires after 30 minutes. Use the built-in demo for account management, efficiency and firesales. Neither demo registers for alerts.
-
 PAIRING WITH A REAL MAC (optional)
 Install Redline on a Mac, open its menu-bar app, choose Pair a Device, and scan the QR code with "Scan pairing code" (the camera is used only for this). A pairing URL can also be pasted.
 
@@ -48,8 +46,10 @@ personal data is visible.
 ## Guideline notes for the submitter
 
 - **2.1 / 4.2 (completeness, minimum functionality):** lead with the built-in demo. Include a pairing video and offer a live review path if requested.
-- **2.1 (hosted demo):** the broker allows 2 live sessions and 5 creations per IP per 10
-  minutes, and 8 hosts in total. Reviewers share egress IPs. Consider raising
+- **2.1 (hosted demo):** only for builds with this option, explain that the hosted demo
+  expires after 30 minutes and omits account management, efficiency, firesales and alerts.
+  The broker allows 2 live sessions and 5 creation attempts per 10 minutes per network
+  fingerprint (IPv4 address or IPv6 /64), with 8 hosts total. Reviewers may share a network. Consider raising
   `--sessions-per-client` and `--max-sessions` during review, or rely only on the offline demo.
 - **3.1.1 / 3.1.3:** the app has no purchase UI, pricing, or calls to action. Relay error text
   is neutral ("Relay access is unavailable. Check the relay settings in Redline on your Mac.").

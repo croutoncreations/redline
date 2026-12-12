@@ -35,5 +35,5 @@ images.
 4. `04-queue`: **Run the next job from your phone**. The queue for an account.
 5. `05-runs`: **Follow every agent run**. Run history.
 6. `06-run-detail`: **Logs and timelines for each run**. Run timeline and output.
-7. `07-grok`: **Grok model pools, paced**. Nested Grok rings.
+7. `07-grok`: **Model pools, paced**. Nested allowance rings.
 8. `08-firesale`: **Spend allowance before it resets**. Firesale duration picker.

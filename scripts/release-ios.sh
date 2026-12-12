@@ -28,8 +28,12 @@ if [[ -n "${REDLINE_IOS_APP_PROFILE:-}${REDLINE_IOS_EXTENSION_PROFILE:-}" ]]; th
 else
   signing_args=(CODE_SIGN_STYLE=Automatic)
 fi
+# Validate the archived value on upload even when the build environment differs.
+if [[ "$action" == upload ]]; then
+  demo_endpoint="$(/usr/libexec/PlistBuddy -c 'Print :RedlineDemoSessionURL' "$archive_path/Products/Applications/Redline.app/Info.plist")"
+fi
 python3 - "${release_version}" "${release_build}" "${release_team}" "${demo_endpoint}" <<'PY'
-import re,sys,urllib.parse
+import ipaddress,re,sys,urllib.parse
 version,build,team,endpoint=sys.argv[1:]
 if not re.fullmatch(r'(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})',version): raise SystemExit('Use a three-part numeric release version, e.g. 1.0.0.')
 if not re.fullmatch(r'[1-9][0-9]{0,8}',build): raise SystemExit('Set REDLINE_IOS_BUILD_NUMBER to an increasing positive integer (up to 9 digits).')
@@ -37,7 +41,16 @@ if not re.fullmatch(r'[A-Z0-9]{10}',team): raise SystemExit('Invalid Apple team 
 if not endpoint: sys.exit(0)
 url=urllib.parse.urlsplit(endpoint)
 if url.scheme!='https' or not url.hostname or url.username or url.password or url.query or url.fragment or url.path!='/v1/mobile/demo/session': raise SystemExit('Use an HTTPS hosted demo session endpoint.')
-if url.hostname in ('localhost','127.0.0.1') or url.hostname.endswith(('.localhost','.example.com','.test')): raise SystemExit('A release requires the real hosted demo endpoint, not a local test fixture.')
+host=url.hostname.rstrip('.')
+reserved=('localhost','local','invalid','test','example','example.com','example.net','example.org')
+try:
+ address=ipaddress.ip_address(host)
+except ValueError:
+ if '.' not in host or any(host==suffix or host.endswith('.'+suffix) for suffix in reserved):
+  raise SystemExit('Use a public demo hostname.')
+else:
+ if not address.is_global: raise SystemExit('Use a public demo address.')
+
 PY
 command -v xcodegen >/dev/null || { printf 'Install XcodeGen first.\n' >&2; exit 1; }
 xcodebuild -version
@@ -75,10 +88,10 @@ else: options['signingStyle']='automatic'
 with open(path,'wb') as output: plistlib.dump(options,output)
 PY
 if [[ "${action}" == upload ]]; then
-  # Verify the endpoint embedded in the archive, even when export uses a
-  # different environment from archive.
-  demo_endpoint="$(/usr/libexec/PlistBuddy -c 'Print :RedlineDemoSessionURL' "$archive_path/Products/Applications/Redline.app/Info.plist")"
-  curl --fail --silent --show-error --location --max-time 15 https://croutoncreations.com/privacy/redline >/dev/null
+  # TestFlight can precede publication of the reviewed notice.
+  if ! curl --fail --silent --show-error --location --max-time 15 https://croutoncreations.com/privacy/redline | grep -F 'Privacy Policy for Redline' >/dev/null; then
+    echo "Warning: verify the public privacy notice before submitting for review." >&2
+  fi
   if [[ -n "$demo_endpoint" ]]; then
     broker_health="${demo_endpoint%/session}/health"
     curl --fail --silent --show-error --max-time 15 "${broker_health}" >/dev/null

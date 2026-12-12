@@ -32,7 +32,14 @@ func TestIOSDemoPreflight(t *testing.T) {
 		url   string
 		valid bool
 	}{
-		{"", true}, {"https://demo.example.org/v1/mobile/demo/session", true}, {"http://demo.example.org/v1/mobile/demo/session", false}, {"https://demo.example.org/wrong", false},
+		{"", true},
+		{"https://redline-relay.croutonhq.com/v1/mobile/demo/session", true},
+		{"http://redline-relay.croutonhq.com/v1/mobile/demo/session", false},
+		{"https://redline-relay.croutonhq.com/wrong", false},
+		{"https://demo.example.org/v1/mobile/demo/session", false},
+		{"https://demo.invalid/v1/mobile/demo/session", false},
+		{"https://demo.local/v1/mobile/demo/session", false},
+		{"https://[::1]/v1/mobile/demo/session", false},
 	} {
 		cmd := exec.Command("bash", "../../scripts/release-ios.sh", "preflight")
 		cmd.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "REDLINE_IOS_BUILD_NUMBER=1", "REDLINE_IOS_DEMO_SESSION_URL=" + tc.url}

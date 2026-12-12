@@ -68,6 +68,6 @@ In order. Items in **bold** need the account owner.
 14. Paste [listing.md](listing.md) into the version page. Upload screenshots from
     [screenshots.md](screenshots.md) (6.9" iPhone required; 13" iPad if iPad is supported).
 15. Verify [App Privacy](privacy.md), content rights and age rating against the release build.
-16. Remove the optional hosted demo step for offline-only builds. Paste [review-notes.md](review-notes.md) into App Review Information. Sign-in isn't
+16. Paste [review-notes.md](review-notes.md) into App Review Information. Sign-in isn't
     required.
 17. Choose manual release. **Submit for review.**
