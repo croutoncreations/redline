@@ -5,10 +5,10 @@ set -euo pipefail
 repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 action="${1:-preflight}"
 case "${action}" in preflight|archive|export|upload) ;; *) printf 'Usage: %s [preflight|archive|export|upload]\n' "$0" >&2; exit 1 ;; esac
-release_version="${REDLINE_IOS_VERSION:-0.1.0}"
+release_version="${REDLINE_IOS_VERSION:-1.0.0}"
 release_build="${REDLINE_IOS_BUILD_NUMBER:-}"
 release_team="${REDLINE_IOS_TEAM_ID:-VALSDN267N}"
-demo_endpoint="${REDLINE_IOS_DEMO_SESSION_URL:-https://redline-relay.croutonhq.com/v1/mobile/demo/session}"
+demo_endpoint="${REDLINE_IOS_DEMO_SESSION_URL-}"
 archive_path="${REDLINE_IOS_ARCHIVE_PATH:-${repository_root}/dist/ios/Redline.xcarchive}"
 export_path="${REDLINE_IOS_EXPORT_PATH:-${repository_root}/dist/ios/export}"
 export_options="${repository_root}/dist/ios/ExportOptions.plist"
@@ -31,9 +31,10 @@ fi
 python3 - "${release_version}" "${release_build}" "${release_team}" "${demo_endpoint}" <<'PY'
 import re,sys,urllib.parse
 version,build,team,endpoint=sys.argv[1:]
-if not re.fullmatch(r'(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})',version): raise SystemExit('Use a three-part numeric release version, e.g. 0.1.0.')
+if not re.fullmatch(r'(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})',version): raise SystemExit('Use a three-part numeric release version, e.g. 1.0.0.')
 if not re.fullmatch(r'[1-9][0-9]{0,8}',build): raise SystemExit('Set REDLINE_IOS_BUILD_NUMBER to an increasing positive integer (up to 9 digits).')
 if not re.fullmatch(r'[A-Z0-9]{10}',team): raise SystemExit('Invalid Apple team identifier.')
+if not endpoint: sys.exit(0)
 url=urllib.parse.urlsplit(endpoint)
 if url.scheme!='https' or not url.hostname or url.username or url.password or url.query or url.fragment or url.path!='/v1/mobile/demo/session': raise SystemExit('Use an HTTPS hosted demo session endpoint.')
 if url.hostname in ('localhost','127.0.0.1') or url.hostname.endswith(('.localhost','.example.com','.test')): raise SystemExit('A release requires the real hosted demo endpoint, not a local test fixture.')
@@ -42,7 +43,8 @@ command -v xcodegen >/dev/null || { printf 'Install XcodeGen first.\n' >&2; exit
 xcodebuild -version
 printf 'Preparing Redline iOS %s (%s), team %s\n' "${release_version}" "${release_build}" "${release_team}"
 if [[ "${action}" == preflight ]]; then
-  printf 'Configuration is valid. App IDs, profiles, an App Store Connect app record, and a working demo endpoint are required before upload.\n'
+  printf 'Configuration is valid. Verify signing and the store record before upload.\n'
+  if [[ -z "$demo_endpoint" ]]; then echo "Built-in demo only"; else echo "Hosted demo enabled"; fi
   exit 0
 fi
 mkdir -p "${repository_root}/dist/ios"
@@ -73,9 +75,14 @@ else: options['signingStyle']='automatic'
 with open(path,'wb') as output: plistlib.dump(options,output)
 PY
 if [[ "${action}" == upload ]]; then
-  # Check deployment availability before submitting a build containing this URL.
-  broker_health="${demo_endpoint%/session}/health"
-  curl --fail --silent --show-error --max-time 15 "${broker_health}" >/dev/null
+  # Verify the endpoint embedded in the archive, even when export uses a
+  # different environment from archive.
+  demo_endpoint="$(/usr/libexec/PlistBuddy -c 'Print :RedlineDemoSessionURL' "$archive_path/Products/Applications/Redline.app/Info.plist")"
+  curl --fail --silent --show-error --location --max-time 15 https://croutoncreations.com/privacy/redline >/dev/null
+  if [[ -n "$demo_endpoint" ]]; then
+    broker_health="${demo_endpoint%/session}/health"
+    curl --fail --silent --show-error --max-time 15 "${broker_health}" >/dev/null
+  fi
 fi
 xcodebuild -exportArchive -archivePath "${archive_path}" -exportPath "${export_path}" \
   -exportOptionsPlist "${export_options}" -allowProvisioningUpdates ${authentication_args[@]+"${authentication_args[@]}"}
