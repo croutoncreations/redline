@@ -12,11 +12,32 @@ import (
 
 // RegisterPush associates this paired device with a push provider token.
 func (c *Client) RegisterPush(platform, provider, token string) error {
+	return c.registerPush(platform, provider, token, "", nil)
+}
+
+// RegisterPushWithStatus also reports the desktop's local delivery configuration.
+// Older desktops accept the registration but omit status.
+func (c *Client) RegisterPushWithStatus(platform, provider, token string) (string, error) {
+	var status struct {
+		Delivery string `json:"delivery"`
+	}
+	if err := c.registerPush(platform, provider, token, "?status=1", &status); err != nil {
+		return "", err
+	}
+	switch status.Delivery {
+	case "configured", "push_unavailable", "notifications_disabled":
+		return status.Delivery, nil
+	default:
+		return "unknown", nil
+	}
+}
+
+func (c *Client) registerPush(platform, provider, token, query string, output any) error {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultTimeout)
 	defer cancel()
-	return c.do(ctx, http.MethodPut, "/v1/push/registration", map[string]string{
+	return c.do(ctx, http.MethodPut, "/v1/push/registration"+query, map[string]string{
 		"platform": platform, "provider": provider, "token": token,
-	}, nil)
+	}, output)
 }
 
 // IsExchangeRefused reports that the desktop answered a device-session

@@ -95,6 +95,14 @@ func NewDispatcher(s Store, issuer string, t Transport, logger *log.Logger) *Dis
 	d := &Dispatcher{store: s, issuer: issuer, transport: t, logger: logger, ctx: ctx, cancel: cancel, queue: make(chan job, 256), pending: map[string]bool{}, inFlight: map[string]bool{}, followUp: map[string]job{}}
 	return d
 }
+
+// Configured reports whether this desktop loaded a push transport at startup.
+// A configured transport does not guarantee an upstream provider can deliver.
+func (d *Dispatcher) Configured() bool {
+	_, disabled := d.transport.(Disabled)
+	return !disabled
+}
+
 func (d *Dispatcher) Stats() Stats { d.mu.Lock(); defer d.mu.Unlock(); return d.stats }
 func (d *Dispatcher) Close() {
 	d.mu.Lock()
@@ -120,7 +128,7 @@ func kind(event string) string {
 }
 func (d *Dispatcher) Dispatch(ctx context.Context, id int64, event string, wait bool) domain.PushResult {
 	result := domain.PushResult{Configured: true}
-	if _, disabled := d.transport.(Disabled); disabled {
+	if !d.Configured() {
 		d.noteUnavailable()
 		result.Configured = false
 		return result

@@ -40,6 +40,19 @@ func (s *Server) putPushRegistration(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	// Preserve the bodyless response for existing clients. Never expose
+	// credentials or other devices' registrations to a paired device.
+	if r.URL.Query().Get("status") == "1" {
+		delivery := "configured"
+		switch {
+		case !s.config.Notifications.Enabled:
+			delivery = "notifications_disabled"
+		case s.push == nil || !s.push.Configured():
+			delivery = "push_unavailable"
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"delivery": delivery})
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 func (s *Server) deletePushRegistration(w http.ResponseWriter, r *http.Request) {

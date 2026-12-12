@@ -142,3 +142,30 @@ func TestPushHTTPRefusalDoesNotFallBack(t *testing.T) {
 		t.Fatalf("want direct auth failure, got %v", err)
 	}
 }
+
+func TestRegisterPushWithStatus(t *testing.T) {
+	for _, tt := range []struct {
+		response string
+		expected string
+	}{
+		{"", "unknown"}, // Old desktops return a successful 204.
+		{`{"delivery":"configured"}`, "configured"},
+		{`{"delivery":"notifications_disabled"}`, "notifications_disabled"},
+		{`{"delivery":"push_unavailable"}`, "push_unavailable"},
+		{`{"delivery":"unrecognized"}`, "unknown"},
+	} {
+		client := NewClient("", "phone")
+		client.SetRelayFallback(RelayFallbackWithStatus(func(method, path, body string) (int, string, error) {
+			if method != "PUT" || path != "/v1/push/registration?status=1" {
+				t.Errorf("registration: %s %s", method, path)
+			}
+			if tt.response == "" {
+				return 204, "", nil
+			}
+			return 200, tt.response, nil
+		}))
+		if got, err := client.RegisterPushWithStatus("ios", "apns", "test"); err != nil || got != tt.expected {
+			t.Fatalf("status = %q %v, want %q", got, err, tt.expected)
+		}
+	}
+}
