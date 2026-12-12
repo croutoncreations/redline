@@ -51,7 +51,6 @@ final class AppModel {
     private let store = KeychainPairingStore()
     private var hostedSession = false
     private var hostedLease: HostedDemoLease?
-    private var registeredPushIdentity = ""
 
     init() {
         #if DEBUG
@@ -136,7 +135,9 @@ final class AppModel {
     func unpair() {
         do { if pairing != nil && !isDemo && !hostedSession { try store.clear() } }
         catch { actionMessage = error.localizedDescription; return }
-        if !isDemo {
+        let unregister = !isDemo && pairing != nil
+        if unregister {
+            PushState.shared.forgetPairing()
             UNUserNotificationCenter.current().removeAllDeliveredNotifications()
             UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
         }
@@ -153,33 +154,22 @@ final class AppModel {
         usageError = nil; queueError = nil; runsError = nil; actionMessage = nil
         usageLoading = false; queueLoading = false; runsLoading = false; actionBusy = false
         fresh = false; streamState = "connecting"; tab = .usage
-        registeredPushIdentity = ""
+        let identity = generation
         Task {
-            if let core = previous as? CoreService { try? await core.unregisterPush() }
+            if unregister, let core = previous as? CoreService {
+                do { try await core.unregisterPush() }
+                catch {
+                    if identity == generation {
+                        pairingError = "Unpaired locally. We could not confirm alert removal. Revoke this device on your previous Mac."
+                    }
+                }
+            }
             await previous?.close(); await lease?.release()
         }
     }
     func synchronizePush() async {
-        guard !isDemo, let core = service as? CoreService, let pairing else { return }
-        let identity = generation
-        guard PushState.shared.enabled else {
-            try? await core.unregisterPush()
-            registeredPushIdentity = ""
-            return
-        }
-        guard let token = PushState.shared.token else { return }
-        let key = pairing.token + ":" + token
-        guard registeredPushIdentity != key else { return }
-        let sandbox = (Bundle.main.object(forInfoDictionaryKey: "RedlinePushEnvironment") as? String) != "production"
-        do {
-            try await core.registerPush(token: token, sandbox: sandbox)
-            guard identity == generation, PushState.shared.enabled else { return }
-            registeredPushIdentity = key
-            PushState.shared.status = "Alerts are registered with your Mac"
-        } catch {
-            guard identity == generation else { return }
-            PushState.shared.status = "Alert registration failed. Open your Mac and try again."
-        }
+        guard !isDemo, let core = service as? CoreService, pairing != nil else { return }
+        await PushState.shared.synchronize(with: core)
     }
     /// A tapped notification opens Runs for job events and Usage otherwise.
     func openNotification(kind: String?) { tab = kind == "job" ? .runs : .usage }
@@ -203,7 +193,7 @@ final class AppModel {
         guard !Task.isCancelled, identity == generation, token == foregroundToken else { return }
         // A registration that failed while the Mac was unreachable is retried
         // once it answers again; an already-registered token is a no-op.
-        if usageError == nil, PushState.shared.enabled, PushState.shared.token != nil { await synchronizePush() }
+        if usageError == nil { await synchronizePush() }
         if visibleTab == .usage { await refreshFiresales() }
         guard !Task.isCancelled, identity == generation, token == foregroundToken else { return }
         await withTaskGroup(of: Void.self) { group in
@@ -247,6 +237,7 @@ final class AppModel {
         guard !Task.isCancelled, !foregroundSuspended, identity == generation, foreground == foregroundToken else { return }
         // A connected stream is not proof that a fresh snapshot has arrived.
         if snapshotStale || streamState != "live" { await refreshUsage() }
+        if usageError == nil { await synchronizePush() }
         if tab == .usage { await refreshFiresales() }
         if tab == .queue { await refreshQueue() }
         if tab == .runs { await refreshRuns() }

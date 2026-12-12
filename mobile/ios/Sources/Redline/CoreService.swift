@@ -125,9 +125,11 @@ actor CoreService: MobileService, AccountService, EfficiencyService {
         try Task.checkCancellation()
         do { try client.controlProvider(account, control: action) } catch { throw CoreFailure(error as NSError) }
     }
-    func registerPush(token: String, sandbox: Bool) throws {
+    func registerPush(token: String, sandbox: Bool) throws -> String {
         try Task.checkCancellation()
-        do { try client.registerPush("ios", provider: sandbox ? "apns_sandbox" : "apns", token: token) }
+        do {
+            return try goResult { client.registerPush(withStatus: "ios", provider: sandbox ? "apns_sandbox" : "apns", token: token, error: $0) }
+        }
         catch { throw CoreFailure(error as NSError) }
     }
     func unregisterPush() throws {

@@ -42,7 +42,7 @@ struct SessionView: View {
             if scenePhase == .active { await model.runForeground() }
         }
         .task { if !model.isDemo { await PushState.shared.prepare() } }
-        .task(id: PushState.shared.token) { await model.synchronizePush() }
+        .task(id: PushState.shared.request) { await model.synchronizePush() }
         .onChange(of: PushState.shared.opened?.id) { _, id in
             guard id != nil, let opened = PushState.shared.opened else { return }
             model.openNotification(kind: opened.kind)
@@ -84,18 +84,23 @@ struct SettingsScreen: View {
                     Section { Text("All accounts, jobs and logs are synthetic. Actions stay in this demo and never run an agent.").foregroundStyle(.secondary) }
                 }
                 Section("Notifications") {
-                    if let result = PushState.shared.lastActionResult { Text(result).font(.subheadline).foregroundStyle(.secondary) }
                     if model.isDemo { Text("Demo sessions do not register this device for push alerts.").foregroundStyle(.secondary) }
                     else {
+                        if let result = PushState.shared.lastActionResult { Text(result).font(.subheadline).foregroundStyle(.secondary) }
                         Text(PushState.shared.status).font(.subheadline).foregroundStyle(.secondary)
                         Button(PushState.shared.enabled ? "Refresh alert registration" : "Enable notifications") {
-                            Task { await PushState.shared.enable(); await model.synchronizePush() }
+                            Task { await PushState.shared.enable() }
                         }
                         if PushState.shared.enabled {
-                            Button("Turn off notifications", role: .destructive) { PushState.shared.disable(); Task { await model.synchronizePush() } }
+                            DisclosureGroup("Test alert delivery") {
+                                Text("Run this command in Terminal on your Mac. It sends a test alert to all registered devices.")
+                                Text("redline notification test --push").font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
+                            }
+                            Button("Turn off notifications", role: .destructive) { PushState.shared.disable() }
                         }
                     }
                 }
+                Section { PrivacyPolicyLink() }
                 Section {
                     Button(model.isDemo ? "Leave demo" : "Unpair this device", role: .destructive) { confirmUnpair = true }
                         .accessibilityIdentifier("unpair")
@@ -108,6 +113,8 @@ struct SettingsScreen: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .confirmationDialog(model.isDemo ? "Leave this demo?" : "Unpair this device?", isPresented: $confirmUnpair, titleVisibility: .visible) {
                 Button(model.isDemo ? "Leave demo" : "Unpair", role: .destructive) { model.unpair(); dismiss() }
+            } message: {
+                if !model.isDemo { Text("This clears local credentials and turns off alerts. If your Mac is offline, it may keep the push token. Revoke this device on your Mac to end its session.") }
             }
         }
     }

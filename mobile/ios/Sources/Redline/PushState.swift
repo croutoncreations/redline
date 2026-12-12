@@ -2,40 +2,141 @@ import SwiftUI
 import RedlineMobileKit
 @preconcurrency import UserNotifications
 
+protocol PushRegistrationService: Sendable {
+    func registerPush(token: String, sandbox: Bool) async throws -> String
+    func unregisterPush() async throws
+}
+
+extension CoreService: PushRegistrationService {}
+
 @MainActor @Observable
 final class PushState {
     static let shared = PushState()
-    var enabled = UserDefaults.standard.bool(forKey: "notificationsEnabled")
-    var token: String?
-    var status = "Notifications are off"
+    private let defaults: UserDefaults
+    private let unregister: () -> Void
+    private(set) var enabled: Bool
+    private(set) var status: String
+    private(set) var lastActionResult: String?
+    private(set) var request = UUID()
+    private var token: String?
+    private var attempted: UUID?
     /// Each opened notification is a new event, so repeating the same kind still navigates.
     var opened: (kind: String?, id: UUID)?
-    var lastActionResult = UserDefaults.standard.string(forKey: "lastNotificationActionResult")
+
+    init(defaults: UserDefaults = .standard,
+         unregister: @escaping @MainActor () -> Void = { UIApplication.shared.unregisterForRemoteNotifications() }) {
+        self.defaults = defaults
+        self.unregister = unregister
+        enabled = defaults.bool(forKey: "notificationsEnabled")
+        lastActionResult = defaults.string(forKey: "lastNotificationActionResult")
+        status = defaults.bool(forKey: "notificationsEnabled") ? "Checking alert registration…" : "Notifications are off"
+    }
+
     func actionResult(_ message: String) {
         lastActionResult = message
-        UserDefaults.standard.set(message, forKey: "lastNotificationActionResult")
+        defaults.set(message, forKey: "lastNotificationActionResult")
     }
+
     func enable() async {
+        let identity = request
         do {
             let allowed = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])
-            guard allowed else { status = "Allow notifications for Redline in Settings to receive alerts."; return }
-            enabled = true; UserDefaults.standard.set(true, forKey: "notificationsEnabled")
+            guard identity == request, !Task.isCancelled else { return }
+            guard allowed else { permissionDenied(); return }
+            enabled = true
+            defaults.set(true, forKey: "notificationsEnabled")
             status = "Registering for alerts…"
             UIApplication.shared.registerForRemoteNotifications()
-        } catch { status = "Notification permission could not be requested." }
+        } catch {
+            if identity == request { status = "Notification permission could not be requested." }
+        }
     }
+
     func prepare() async {
         guard enabled else { return }
+        let identity = request
         let settings = await UNUserNotificationCenter.current().notificationSettings()
+        guard identity == request, enabled, !Task.isCancelled else { return }
         if settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional {
             UIApplication.shared.registerForRemoteNotifications()
-        } else { status = "Notifications for Redline are turned off in Settings." }
+        } else { permissionDenied() }
     }
+
+    private func permissionDenied() {
+        token = nil
+        request = UUID()
+        status = "Allow notifications for Redline in Settings to receive alerts."
+    }
+
+    func receivedToken(_ value: String) {
+        guard enabled else { return }
+        token = value
+        // Explicit refresh can return the very same token after the Mac's configuration changed.
+        request = UUID()
+    }
+
+    func registrationFailed() {
+        guard enabled else { return }
+        token = nil
+        request = UUID()
+        status = "Push registration is unavailable. Try refreshing alert registration."
+    }
+
     func disable() {
-        enabled = false; token = nil
-        UserDefaults.standard.set(false, forKey: "notificationsEnabled")
-        UIApplication.shared.unregisterForRemoteNotifications()
+        request = UUID()
+        enabled = false
+        token = nil
+        defaults.set(false, forKey: "notificationsEnabled")
+        defaults.set(true, forKey: "pushRemovalPending")
+        unregister()
         status = "Notifications are off"
+    }
+
+    func forgetPairing() {
+        disable()
+        defaults.removeObject(forKey: "pushRemovalPending")
+        defaults.removeObject(forKey: "lastNotificationActionResult")
+        defaults.removeObject(forKey: "notificationActionClaims")
+        lastActionResult = nil
+        opened = nil
+    }
+
+    func synchronize(with desktop: any PushRegistrationService) async {
+        let identity = request
+        guard attempted != identity, !Task.isCancelled else { return }
+        if !enabled {
+            guard defaults.bool(forKey: "pushRemovalPending") else { return }
+            attempted = identity
+            do {
+                try await desktop.unregisterPush()
+                guard identity == request else { return }
+                defaults.removeObject(forKey: "pushRemovalPending")
+                status = "Notifications are off"
+            } catch {
+                guard identity == request else { return }
+                attempted = nil
+                status = "Notifications are off locally. We could not confirm removal on your Mac. Reconnect to retry."
+            }
+            return
+        }
+        guard let token else { return }
+        attempted = identity
+        let sandbox = (Bundle.main.object(forInfoDictionaryKey: "RedlinePushEnvironment") as? String) != "production"
+        do {
+            let delivery = try await desktop.registerPush(token: token, sandbox: sandbox)
+            guard identity == request else { return }
+            defaults.removeObject(forKey: "pushRemovalPending")
+            switch delivery {
+            case "configured": status = "Alerts are configured on your Mac. Delivery is unverified."
+            case "notifications_disabled": status = "Enable notifications on your Mac, then refresh registration."
+            case "push_unavailable": status = "Set up push delivery on your Mac, then refresh registration."
+            default: status = "Device registered. Update Redline on your Mac to check delivery settings."
+            }
+        } catch {
+            guard identity == request else { return }
+            attempted = nil
+            status = "Alert registration failed. Reconnect to your Mac and try again."
+        }
     }
 }
 
@@ -53,10 +154,10 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
         return true
     }
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
-        PushState.shared.token = deviceToken.map { String(format: "%02x", $0) }.joined()
+        PushState.shared.receivedToken(deviceToken.map { String(format: "%02x", $0) }.joined())
     }
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
-        PushState.shared.status = "Push registration is unavailable. Check this build’s signing and Push Notifications capability."
+        PushState.shared.registrationFailed()
     }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
         [.banner, .list, .sound]

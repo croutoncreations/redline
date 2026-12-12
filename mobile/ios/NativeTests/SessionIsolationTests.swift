@@ -230,3 +230,68 @@ private actor ControlledService: MobileService {
     }
     func close() {}
 }
+
+private actor RegistrationSpy: PushRegistrationService {
+    private(set) var tokens: [String] = []
+    var delivery = "push_unavailable"
+    private(set) var removals = 0
+    func registerPush(token: String, sandbox: Bool) throws -> String {
+        tokens.append(token)
+        defer { delivery = "configured" }
+        return delivery
+    }
+    func unregisterPush() throws {
+        removals += 1
+        if removals == 1 { throw URLError(.notConnectedToInternet) }
+    }
+}
+
+extension SessionIsolationTests {
+    func testRefreshWithSameTokenRechecksSettingsAndUnpairForgetsResults() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "notificationsEnabled")
+        let push = PushState(defaults: defaults, unregister: {})
+        let desktop = RegistrationSpy()
+        push.receivedToken("a")
+        await push.synchronize(with: desktop)
+        XCTAssertTrue(push.status.contains("Set up push"))
+        await push.synchronize(with: desktop)
+        push.receivedToken("a")
+        await push.synchronize(with: desktop)
+        let registrations = await desktop.tokens
+        XCTAssertEqual(registrations, ["a", "a"])
+        XCTAssertTrue(push.status.contains("configured"))
+        push.opened = ("job", UUID())
+        push.actionResult("Firesale started")
+        push.forgetPairing()
+        push.receivedToken("late")
+        await push.synchronize(with: desktop)
+        XCTAssertFalse(push.enabled)
+        XCTAssertNil(push.opened)
+        XCTAssertNil(push.lastActionResult)
+        XCTAssertFalse(defaults.bool(forKey: "notificationsEnabled"))
+        XCTAssertNil(defaults.string(forKey: "lastNotificationActionResult"))
+        let finalTokens = await desktop.tokens
+        XCTAssertEqual(finalTokens, registrations)
+    }
+
+    func testOfflineDisableWarnsAndRetriesWhenMacReturns() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "notificationsEnabled")
+        let push = PushState(defaults: defaults, unregister: {})
+        let desktop = RegistrationSpy()
+        push.disable()
+        await push.synchronize(with: desktop)
+        XCTAssertTrue(push.status.contains("could not confirm"))
+        let reopened = PushState(defaults: defaults, unregister: {})
+        await reopened.synchronize(with: desktop)
+        await reopened.synchronize(with: desktop)
+        let attempts = await desktop.removals
+        XCTAssertEqual(attempts, 2)
+        XCTAssertEqual(reopened.status, "Notifications are off")
+    }
+}

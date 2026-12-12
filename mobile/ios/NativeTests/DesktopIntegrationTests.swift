@@ -33,6 +33,11 @@ final class DesktopIntegrationTests: XCTestCase {
         let configuration = try CoreService.pair(raw)
         XCTAssertFalse(configuration.token.isEmpty)
         let core = CoreService(configuration: configuration)
+        // This disposable desktop has no push transport. Registering a token
+        // must not be reported to the phone as proof of alert delivery.
+        let delivery = try await core.registerPush(token: "synthetic-device-token", sandbox: true)
+        XCTAssertTrue(["notifications_disabled", "push_unavailable"].contains(delivery))
+        try await core.unregisterPush()
         let usage = try await core.usage()
         XCTAssertFalse(usage.providers.isEmpty)
         let account = try XCTUnwrap(usage.providers.first)
