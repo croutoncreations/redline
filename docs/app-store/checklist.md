@@ -6,14 +6,13 @@ In order. Items in **bold** need the account owner.
 
 - [x] Privacy manifest declares the Go runtime's required-reason APIs (file timestamp, system
       boot time) alongside UserDefaults, in both the app and the notification extension.
-- [x] `ITSAppUsesNonExemptEncryption = YES` in `Info.plist`, so builds don't stall at
-      "Missing Compliance" (see Encryption below).
+- [x] `ITSAppUsesNonExemptEncryption = YES` in `Info.plist`. The export review is still required.
 - [x] Full-bleed 1024×1024 opaque app icon (iOS applies the mask), dark launch screen.
 - [x] Device-neutral wording for iPad; no purchase or subscription wording in the app.
 - [x] `release-ios.sh` works on stock macOS bash with automatic signing.
 - [x] CI `ios` job: model tests, gomobile binding, native/integration tests against a synthetic
       desktop, UI tests, Release device compile.
-- [x] Listing copy, review notes, privacy answers, privacy policy draft, screenshots.
+- [x] Listing copy, review notes, disclosure checklist and screenshot instructions.
 
 ## Account and infrastructure
 
@@ -25,18 +24,14 @@ In order. Items in **bold** need the account owner.
    uses them is in this PR.
 3. **Create the App Store Connect app record** (name, bundle ID, SKU `redline-ios`, primary
    language English (U.S.)).
-4. **Publish the privacy policy** at `https://croutoncreations.com/privacy/redline` from
-   [privacy.md](privacy.md#privacy-policy-draft), and choose a support URL.
-5. **Confirm the hosted demo broker** at `redline-relay.croutonhq.com` is up and can handle
-   review traffic, or decide to rely on the offline demo only.
-6. **Encryption:** the app uses Noise (ChaCha20-Poly1305, Curve25519) beyond Apple's HTTPS, so
-   it isn't exempt. It is a mass-market product whose encryption only protects the user's
-   own data in transit, which in the US typically falls under EAR 740.17(b)(1) with no
-   annual self-classification report for apps distributed through the App Store. **Confirm
-   this classification.** Answer the App Store Connect export compliance questions to match.
-   If Apple issues an `ITSEncryptionExportComplianceCode`, add it to `Info.plist`. Distributing
-   in France needs the French encryption declaration, or exclude France.
-
+4. **Publish the separately reviewed policy** and verify the link from onboarding and
+   Settings. Check that the support URL accepts reports. Review [data flows](privacy.md).
+5. Keep the offline demo default unless the hosted service has passed a load and privacy
+   review. If enabled, confirm the endpoint in the archive and test it on a fresh install.
+6. **Encryption review.** Document the use of Noise and its algorithms in the app and
+   extension. Complete the [export questionnaire](https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance/)
+   for the intended territories, including any additional documentation for France.
+   Record the determination and include a compliance code only if issued.
 7. **Protect the `ios-beta` GitHub environment**: deployment branches limited to `main` and a
    required reviewer. It holds the distribution certificate and App Store Connect key, and
    `ios-beta.yml` can be dispatched from any branch. Signing secrets should only be released
@@ -72,8 +67,7 @@ In order. Items in **bold** need the account owner.
 
 14. Paste [listing.md](listing.md) into the version page. Upload screenshots from
     [screenshots.md](screenshots.md) (6.9" iPhone required; 13" iPad if iPad is supported).
-15. Answer App Privacy from [privacy.md](privacy.md). Fill in the age rating questionnaire
-    (all None → 4+).
-16. Paste [review-notes.md](review-notes.md) into App Review Information. Sign-in isn't
+15. Verify [App Privacy](privacy.md), content rights and age rating against the release build.
+16. Remove the optional hosted demo step for offline-only builds. Paste [review-notes.md](review-notes.md) into App Review Information. Sign-in isn't
     required.
 17. Choose manual release. **Submit for review.**

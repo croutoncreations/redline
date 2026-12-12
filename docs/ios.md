@@ -19,8 +19,7 @@ Implemented in this pass:
   `CapacityRingsModelsTests.swift`. Grid: one column at accessibility text
   sizes or for one account, two up to six, three beyond; a lone last tile in
   two columns goes wide. Filter chips appear only for 7+ accounts across more
-  than one provider. Provider marks are the owners' official files as SVG
-  assets (`Provider*.imageset`, source noted in each file). Launch with
+  than one provider. Tiles use provider initials or a credit symbol. Launch with
   `--demo --demo-fleet` for an 11-account demo fleet.
 - Queue by account, dispatch confirmation and started/held/refused results,
   run history and stdout/stderr logs, provider pause/resume, settings and unpair.
@@ -279,7 +278,9 @@ token through the existing authenticated desktop API (`apns_sandbox` in Debug,
 `apns` in Release), refreshes registration on launch/token changes, and attempts
 to remove it on disable/unpair. Hosted/offline demos do not register for push.
 A desktop that is offline when unpairing may retain its registration until the
-device is revoked there; APNs can no longer fetch the removed phone credential.
+device is revoked there. Disable retries pending removal on reconnect. Settings reports
+desktop configuration separately from actual delivery. Run `redline notification test --push`
+on the computer to send a test to all registered devices.
 
 The relay sends a visible generic alert containing only a delivery ID and coarse
 kind. `RedlineNotificationService` reads the same device-only Keychain item in a
@@ -332,7 +333,10 @@ REDLINE_IOS_BUILD_NUMBER=1 ./scripts/release-ios.sh export
 REDLINE_IOS_BUILD_NUMBER=1 ./scripts/release-ios.sh upload
 ```
 
-Archive/export are local. Upload first checks the broker health route. Archives
+Archive and export are local. Version 1.0.0 includes the offline demo by default.
+To include the hosted option, select `hosted_demo` in CI or set
+`REDLINE_IOS_DEMO_SESSION_URL=https://redline-relay.croutonhq.com/v1/mobile/demo/session`
+during archive. Upload checks the privacy URL and any archived broker health endpoint. Archives
 are not overwritten. Use an increasing build number and set
 `REDLINE_IOS_VERSION` as needed. Automatic signing uses Xcode's signed-in account;
 App Store Connect API auth can instead use `REDLINE_ASC_KEY_PATH`,
@@ -375,8 +379,8 @@ archive or TestFlight upload has been created by this workflow.
 - Blocking Go calls run off the main actor, but Swift cancellation does not
   abort an already-running native operation. Generation/request checks discard
   late reads. Mutations show an uncertain-result warning rather than being
-  automatically retried by the UI. The existing Go transport's direct-to-relay
-  fallback behavior remains unchanged.
+  automatically retried by the UI. After acquiring a direct connection, a write cannot replay over the relay.
+  Missing valid usage snapshots trigger reconnect after 20 seconds.
 - Test Tailscale DNS, VPN changes, sleep/wake, TLS trust, and local-network
   permission on physical hardware. Do not assume simulator loopback proves
   these routes work on a real phone.
@@ -385,6 +389,6 @@ archive or TestFlight upload has been created by this workflow.
   Missing windows, unknown limits, stale values, and zero allowance are distinct.
 - Finish VoiceOver/device checks, large text and iPad/landscape QA, privacy
   disclosures and dependency review, signing, and App Store review preparation.
-  The initial privacy manifest declares app-only UserDefaults access; audit the
+  The privacy manifest covers preferences, file timestamps and boot time. Audit the
   linked Go runtime and dependencies before upload. Noise uses cryptography: do
   not mark the app exempt from export compliance without the appropriate review.

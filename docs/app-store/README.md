@@ -8,8 +8,7 @@ account action that an agent cannot take.
   What's New, categories, URLs.
 - [App Review notes](review-notes.md): demo instructions and guideline context to paste
   into App Review Information.
-- [App Privacy answers](privacy.md): the App Privacy questionnaire and a draft privacy
-  policy to publish before submission.
+- [App Privacy review](privacy.md): verify data handling and the separately maintained public policy.
 - [Screenshots](screenshots.md): required sizes, the capture script, alt captions.
 - [Checklist](checklist.md): remaining account, device and submission steps in order.
 

@@ -97,6 +97,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Mobile clients no longer resend a command over the relay after connecting directly.
+  After 20 seconds without a valid usage snapshot they reconnect. The iOS app resumes
+  streaming when direct polling recovers.
+- The iOS app links to the privacy policy, uses provider initials and distinguishes desktop
+  alert setup from verified delivery. Unpair clears local alert state. Revoking a device
+  on the computer removes its push registration.
+- The optional hosted demo now limits sessions using temporary network fingerprints.
+  Release builds default to the built-in demo.
+
 - The phone apps fall back to the relay within a few seconds when the tailnet drops, instead of
   sitting on "reconnecting" for up to a minute: a silent direct route now gives up after 5 seconds
   when a relay is configured.
