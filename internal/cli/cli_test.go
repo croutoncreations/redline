@@ -429,6 +429,11 @@ policies:
 	if exit != 1 || !strings.Contains(stderr.String(), "address already in use") {
 		t.Fatalf("exit=%d stdout=%s stderr=%s", exit, stdout.String(), stderr.String())
 	}
+	for _, want := range []string{"redline serve: cannot listen on " + occupied.Addr().String(), "pass --listen with a different address"} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("stderr missing %q: %s", want, stderr.String())
+		}
+	}
 	if _, err := os.Stat(database); !os.IsNotExist(err) {
 		t.Fatalf("database was touched before listener ownership was established: %v", err)
 	}
@@ -1267,5 +1272,92 @@ policies:
 	}
 	if stdout.Len() != 0 {
 		t.Fatalf("no output expected on failure; got: %s", stdout.String())
+	}
+}
+
+func TestServeNamesConfigAndDatabaseWhenStartupFails(t *testing.T) {
+	root := t.TempDir()
+	missing := filepath.Join(root, "absent.yaml")
+	var stdout, stderr bytes.Buffer
+	exit := cli.Run([]string{"--config", missing, "serve", "--listen", "127.0.0.1:0"}, &stdout, &stderr, time.Now)
+	if exit != 1 || !strings.Contains(stderr.String(), "redline serve: read config: open "+missing) {
+		t.Fatalf("exit=%d stderr=%s", exit, stderr.String())
+	}
+
+	// A directory where the database file belongs makes store.Open fail.
+	database := filepath.Join(root, "db-is-a-dir")
+	if err := os.Mkdir(database, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(root, "redline.yaml")
+	config := fmt.Sprintf(`
+database: %s
+active_policy: standard
+scheduler:
+  enabled: false
+usage_monitor:
+  enabled: false
+providers:
+  codex-main:
+    provider: codex
+    usage_source: native
+    window_weekly_cost: 0.10
+policies:
+  standard:
+    trigger_margin: 0.02
+    rolling_reserve: 0.25
+`, database)
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stderr.Reset()
+	exit = cli.Run([]string{"--config", configPath, "serve", "--listen", "127.0.0.1:0"}, &stdout, &stderr, time.Now)
+	want := "redline serve: open database " + database + " (from config " + configPath + ")"
+	if exit != 1 || !strings.Contains(stderr.String(), want) {
+		t.Fatalf("exit=%d stderr=%s want %q", exit, stderr.String(), want)
+	}
+}
+
+func TestStatusExplainsConfiguredAccountWithoutSnapshot(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/providers/codex-main/status", "/v1/providers/ghost/status", "/v1/providers/codex-off/status":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = fmt.Fprint(w, `{"error":"record not found for provider account \"x\""}`)
+		case "/v1/providers/claude-new/status":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = fmt.Fprint(w, `{"error":"provider is not configured"}`)
+		case "/v1/accounts":
+			_, _ = fmt.Fprint(w, `{"accounts":[{"id":"codex-main","provider":"codex","running":true,"status":"error","last_error":"not signed in","sign_in":"Sign in with `+"`codex login`"+`"},`+
+				`{"id":"claude-new","provider":"claude","origin":"managed","pending":"add"},`+
+				`{"id":"codex-off","provider":"codex","origin":"managed","running":true,"disabled":true,"pending":"disable","status":"ok"}]}`)
+		}
+	}))
+	defer server.Close()
+	var stdout, stderr bytes.Buffer
+	exit := cli.Run([]string{"--api", server.URL, "status", "--provider", "codex-main"}, &stdout, &stderr, time.Now)
+	for _, want := range []string{"codex-main: no usage snapshot yet (account state: error - not signed in)", "codex login"} {
+		if exit != 2 || !strings.Contains(stderr.String(), want) || strings.Contains(stderr.String(), "404") {
+			t.Fatalf("exit=%d stderr=%s want %q", exit, stderr.String(), want)
+		}
+	}
+	stderr.Reset()
+	exit = cli.Run([]string{"--api", server.URL, "status", "--provider", "ghost"}, &stdout, &stderr, time.Now)
+	if exit != 1 || !strings.Contains(stderr.String(), "404") {
+		t.Fatalf("unknown account: exit=%d stderr=%s", exit, stderr.String())
+	}
+	// A running account disabled before its first snapshot keeps running
+	// until a restart, so its state reads as a pending disable.
+	stderr.Reset()
+	exit = cli.Run([]string{"--api", server.URL, "status", "--provider", "codex-off"}, &stdout, &stderr, time.Now)
+	if exit != 2 || !strings.Contains(stderr.String(), "codex-off: no usage snapshot yet (account state: pending disable (restart))") {
+		t.Fatalf("pending disable: exit=%d stderr=%s", exit, stderr.String())
+	}
+	// A saved account the service is not running yet (pending add, or
+	// disabled at startup) keeps the API's configuration error.
+	stderr.Reset()
+	exit = cli.Run([]string{"--api", server.URL, "status", "--provider", "claude-new"}, &stdout, &stderr, time.Now)
+	if exit != 1 || !strings.Contains(stderr.String(), "404 provider is not configured") || strings.Contains(stderr.String(), "no usage snapshot") {
+		t.Fatalf("not-running account: exit=%d stderr=%s", exit, stderr.String())
 	}
 }
