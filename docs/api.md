@@ -40,6 +40,7 @@ active device sessions survive restarts, and `last_used_at` updates at most once
 | View data; create/edit/manage jobs and profiles; start runs | Allowed | Allowed |
 | Pause/resume providers; start/stop firesales | Allowed | Allowed |
 | Redeem banked resets (including dry runs) | Allowed | Only with `api.paired_devices.allow_reset_redemption: true` (default false) |
+| Point a runtime connection at a new URL or credential (create, or change `transport`/`url`/`credential_*`/`desktop_config_path`) | Allowed | Forbidden (Hermes Desktop import excepted) |
 | Create pairing tokens (`POST /v1/pairing`) | Allowed | Forbidden |
 | List/revoke devices | Allowed | Forbidden |
 | List push registrations | Allowed | Forbidden |
