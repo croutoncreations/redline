@@ -252,6 +252,10 @@ data class CreditsView(
     @SerialName("expires_at") val expiresAt: String = "",
     /** Promotional credit left of what was granted, 0-100. */
     @SerialName("remaining_percent") val remainingPercent: Int = 0,
+    /** Seconds until [expiresAt], measured by the core; 0 when there is none. */
+    @SerialName("expires_in_seconds") val expiresInSeconds: Long = 0,
+    /** How far through the soonest grant's life now is, 0-100; 0 when unknown or from an older desktop. */
+    @SerialName("elapsed_percent") val elapsedPercent: Int = 0,
     /** "\$62.40 of \$100.00 left". */
     @SerialName("promo_label") val promoLabel: String = "",
     /** When jobs start: the dollar floor and the pacing. */

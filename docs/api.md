@@ -309,7 +309,9 @@ Owner and paired-device principals may use all three routes; unauthenticated cal
   seats can start duration-based firesales, never spend the session reserve, and still
   have a null `weekly_resets_at`. `weekly_resets_at` and
   `reason_unavailable` are nullable. Reasons include `weekly usage not reported`,
-  `weekly allowance used up`, and `provider paused`; these warnings do not prevent a start.
+  `weekly allowance used up`, and `provider paused`; these warnings do not prevent a start,
+  except that a seat whose snapshot marks the weekly cap unavailable (`weekly_unavailable`)
+  and has not opted into `session_only` answers **409** `weekly usage not reported`.
 - `POST /v1/firesales` accepts `{"account":"claude-main","until":"15m"}` or
   `{"account":"claude-main","until":"weekly_reset"}`. Durations must be **5m–168h** (seven days).
   Returns **201** with the sale object shown in `manual`; restarting an active sale replaces its

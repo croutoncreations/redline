@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -574,6 +575,19 @@ func runNotifications(client apiclient.Client, args []string, stdout, stderr io.
 	return 0
 }
 
+// wsaeaddrinuse is Winsock's WSAEADDRINUSE. Windows reports it for a bind to
+// a held address, and syscall.EADDRINUSE does not match it there.
+const wsaeaddrinuse = syscall.Errno(10048)
+
+// addressInUse reports whether a listen error means another process holds the
+// address on the given GOOS.
+func addressInUse(err error, goos string) bool {
+	if errors.Is(err, syscall.EADDRINUSE) {
+		return true
+	}
+	return goos == "windows" && errors.Is(err, wsaeaddrinuse)
+}
+
 func runServe(args []string, configPath string, stdout, stderr io.Writer, now func() time.Time) int {
 	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -585,7 +599,7 @@ func runServe(args []string, configPath string, stdout, stderr io.Writer, now fu
 	apicredits.CaptureSessionKeyEnv()
 	cfg, err := config.LoadForService(configPath)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline serve: %v\n", err)
 		return 1
 	}
 	for _, warning := range cfg.Warnings {
@@ -595,7 +609,10 @@ func runServe(args []string, configPath string, stdout, stderr io.Writer, now fu
 	// managed state. A losing second service therefore cannot mutate state.
 	listener, err := net.Listen("tcp", *listen)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline serve: cannot listen on %s: %v\n", *listen, err)
+		if addressInUse(err, runtime.GOOS) {
+			fmt.Fprintf(stderr, "another process (often a running redline service) holds %s; stop it or pass --listen with a different address\n", *listen)
+		}
 		return 1
 	}
 	defer listener.Close()
@@ -634,29 +651,29 @@ func runServe(args []string, configPath string, stdout, stderr io.Writer, now fu
 	}
 	cfg.APIToken, err = apiauth.EnsureToken(configPath)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline serve: prepare API token beside config %s: %v\n", configPath, err)
 		return 1
 	}
 	database, err := store.Open(cfg.Database)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline serve: open database %s (from config %s): %v\n", cfg.Database, configPath, err)
 		return 1
 	}
 	defer database.Close()
 	// Usage recorded before accounts were tracked belongs to the provider's
 	// only account, when there is exactly one; otherwise it stays unowned.
 	if _, err := database.AdoptLegacyUsage(context.Background(), cfg.LegacyUsageOwners()); err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline serve: adopt legacy usage in %s: %v\n", cfg.Database, err)
 		return 1
 	}
 	if err := database.RecoverInterruptedRuns(context.Background(), now()); err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline serve: recover interrupted runs in %s: %v\n", cfg.Database, err)
 		return 1
 	}
 	// Runs interrupted by a crash also left their scratch directories.
 	harness.SweepRunScratch(now())
 	if err := database.RecoverPendingNotificationDeliveries(context.Background(), now()); err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline serve: recover pending notification deliveries in %s: %v\n", cfg.Database, err)
 		return 1
 	}
 	cfg.ListenAddress = listener.Addr().String()
@@ -701,7 +718,7 @@ func runServe(args []string, configPath string, stdout, stderr io.Writer, now fu
 		serverFinished = true
 		stop()
 		if err != nil && err != http.ErrServerClosed {
-			fmt.Fprintln(stderr, err)
+			fmt.Fprintf(stderr, "redline serve: HTTP server on %s stopped: %v\n", listener.Addr(), err)
 			exitCode = 1
 		}
 	case err := <-relayDone:
@@ -724,7 +741,7 @@ func runServe(args []string, configPath string, stdout, stderr io.Writer, now fu
 	}
 	if !serverFinished {
 		if err := server.Shutdown(shutdown); err != nil {
-			fmt.Fprintln(stderr, err)
+			fmt.Fprintf(stderr, "redline serve: HTTP shutdown on %s did not finish within 20s: %v\n", listener.Addr(), err)
 			exitCode = 1
 		}
 		<-serverDone
@@ -829,13 +846,21 @@ func runDecision(client apiclient.Client, args []string, stdout, stderr io.Write
 }
 
 func runStatus(client apiclient.Client, args []string, stdout, stderr io.Writer) int {
-	provider, jsonOutput, ok := providerFlags("status", args, stderr)
+	provider, jsonOutput, ok := providerFlagsMissing("status", args, stderr, func() string {
+		return missingProviderMessage(client)
+	})
 	if !ok {
 		return 1
 	}
 	var snapshot decision.UsageSnapshot
 	path := "/v1/providers/" + url.PathEscape(provider) + "/status"
 	if err := client.Do(context.Background(), http.MethodGet, path, nil, &snapshot); err != nil {
+		var statusErr *apiclient.StatusError
+		if errors.As(err, &statusErr) && statusErr.Code == http.StatusNotFound {
+			if explainNoSnapshot(client, provider, stderr) {
+				return 2
+			}
+		}
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
@@ -866,6 +891,49 @@ func runStatus(client apiclient.Client, args []string, stdout, stderr io.Writer)
 		}
 	}
 	return 0
+}
+
+// explainNoSnapshot handles a status 404 for an account that is configured but
+// has no usage record yet (for example before its provider login). It reports
+// the account state and recovery hint `account list` shows, and returns false
+// when the account is unknown or not running (disabled at startup or pending a
+// restart: the API's 404 is then about configuration, not a missing snapshot)
+// so the caller prints the original error. The caller exits 2, as for an
+// UNKNOWN decision: no snapshot never reads as usable.
+func explainNoSnapshot(client apiclient.Client, provider string, stderr io.Writer) bool {
+	var response cliAccounts
+	if err := client.Do(context.Background(), http.MethodGet, "/v1/accounts", nil, &response); err != nil {
+		return false
+	}
+	for _, account := range response.Accounts {
+		if account.ID != provider {
+			continue
+		}
+		if !account.Running {
+			return false
+		}
+		// Same precedence as `account list`: a running account's saved
+		// change (such as a disable) only applies after a restart.
+		state := account.Status
+		switch {
+		case account.Pending != "":
+			state = "pending " + account.Pending + " (restart)"
+		case account.Disabled:
+			state = "disabled"
+		case state == "":
+			state = "unknown"
+		}
+		fmt.Fprintf(stderr, "%s: no usage snapshot yet (account state: %s", provider, state)
+		if account.LastError != "" {
+			fmt.Fprintf(stderr, " - %s", account.LastError)
+		}
+		fmt.Fprintln(stderr, ")")
+		if account.SignIn != "" {
+			fmt.Fprintf(stderr, "  %s\n", account.SignIn)
+		}
+		return true
+	}
+	return false
 }
 
 func runUsage(client apiclient.Client, args []string, stdout, stderr io.Writer) int {
@@ -1438,6 +1506,33 @@ func validRunLogStream(stream string) bool {
 }
 
 func providerFlags(name string, args []string, stderr io.Writer) (string, bool, bool) {
+	return providerFlagsMissing(name, args, stderr, nil)
+}
+
+// missingProviderMessage explains a missing --provider with the configured
+// account IDs, read through the local API. If the API is unreachable it falls
+// back to a short hint.
+func missingProviderMessage(client apiclient.Client) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var response cliAccounts
+	if err := client.Do(ctx, http.MethodGet, "/v1/accounts", nil, &response); err == nil {
+		ids := make([]string, 0, len(response.Accounts))
+		for _, account := range response.Accounts {
+			if account.ID != "" {
+				ids = append(ids, account.ID)
+			}
+		}
+		if len(ids) > 0 {
+			return "--provider is required (one of: " + strings.Join(ids, ", ") + "; see `redline account list`)"
+		}
+	}
+	return "--provider is required; run `redline account list` to see account IDs"
+}
+
+// providerFlagsMissing is providerFlags with a custom message for a missing
+// --provider; a nil missing keeps the plain message.
+func providerFlagsMissing(name string, args []string, stderr io.Writer, missing func() string) (string, bool, bool) {
 	flags := flag.NewFlagSet(name, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	provider := flags.String("provider", "", "configured provider name")
@@ -1446,7 +1541,11 @@ func providerFlags(name string, args []string, stderr io.Writer) (string, bool, 
 		return "", false, false
 	}
 	if *provider == "" {
-		fmt.Fprintln(stderr, "--provider is required")
+		message := "--provider is required"
+		if missing != nil {
+			message = missing()
+		}
+		fmt.Fprintln(stderr, message)
 		return "", false, false
 	}
 	return *provider, *jsonOutput, true

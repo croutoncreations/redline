@@ -635,7 +635,7 @@ func resetKindGroups(details []decision.BankedReset, available int, now time.Tim
 			if total > 1 {
 				group.Notes = append(group.Notes, fmt.Sprintf("%d %s", reasons[kind][text], text))
 			} else {
-				group.Notes = append(group.Notes, strings.ToUpper(text[:1])+text[1:])
+				group.Notes = append(group.Notes, capitalised(text))
 			}
 		}
 		out = append(out, *group)

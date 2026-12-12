@@ -328,6 +328,9 @@ type BankedResets struct {
 	// Expiries is every reported deadline, soonest first. Optional.
 	Expiries []time.Time
 	Details  []BankedReset
+	// ObservedAt is when Available was counted. Optional: when zero, the
+	// snapshot's ObservedAt stands in.
+	ObservedAt time.Time
 }
 
 // ApplyBankedResets copies a reset report onto the snapshot. A nil report
@@ -354,8 +357,16 @@ func (s *UsageSnapshot) ApplyBankedResets(resets *BankedResets) {
 	if count > 0 {
 		expiries := resets.Expiries
 		if len(expiries) == 0 {
+			// Judge spendability when the report counted, which can differ
+			// from when the snapshot was observed for a cached report.
+			countedAt := resets.ObservedAt
+			if countedAt.IsZero() {
+				countedAt = s.ObservedAt
+			}
 			for _, detail := range s.BankedResetDetails {
-				if detail.ExpiresAt != nil && detail.ResetsLeft > 0 {
+				// Held resets are not counted, so their deadlines would
+				// displace those of the resets that are.
+				if detail.ExpiresAt != nil && detail.Spendable(countedAt) {
 					expiries = append(expiries, *detail.ExpiresAt)
 				}
 			}

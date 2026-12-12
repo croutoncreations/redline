@@ -205,6 +205,18 @@ Optional prepare/finalize hooks run before and after the harness. Cleanup defaul
 commands, are retained with each run for reproducibility, so pass secrets via the environment
 rather than embedding them in profile command strings.
 
+Hook commands run through the shell and receive these environment variables (in addition to the
+service environment):
+
+| Command | Variables |
+| --- | --- |
+| Generic-command workspace `prepare_command` (runs in the repository) | `REDLINE_RUN_ID`, `REDLINE_TASK_NAME`, `REDLINE_REPO`, `REDLINE_BASE_BRANCH` |
+| Prepare hook (runs in the prepared workspace) | the four above, plus `REDLINE_WORKSPACE_DIR`, `REDLINE_SESSION_ID` |
+| Finalize hook (runs in the workspace) | `REDLINE_RUN_ID`, `REDLINE_TASK_ID`, `REDLINE_RUN_STATUS`, `REDLINE_EXIT_CODE`, `REDLINE_WORKSPACE_DIR`, `REDLINE_SESSION_ID`, `REDLINE_OUTPUT_FILE`, `REDLINE_RESULT_FILE` |
+
+The harness itself also gets `REDLINE_RUN_ID`, `REDLINE_TASK_ID`, `REDLINE_TASK_NAME`,
+`REDLINE_WORKSPACE_DIR`, `REDLINE_SESSION_ID` and `REDLINE_RESULT_FILE`.
+
 For report-only tasks such as release readiness, choose a profile whose prepare/finalize hooks
 and custom harness commands do not change repository files, commit, push, open pull requests,
 publish, deploy, or release. A task prompt does not disable these commands; prepare hooks run
