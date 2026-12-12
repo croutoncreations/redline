@@ -199,6 +199,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- On Unix, relay startup now refuses an existing desktop identity file that is not an owner-only
+  regular file, instead of using a Noise private key readable by another local account.
 - MCP runtime-connection and agent-context list tools now honor the documented 20-item default
   and 100-item maximum, report truncation, and accept the same optional `limit` as other list
   tools instead of returning an unbounded inventory.
