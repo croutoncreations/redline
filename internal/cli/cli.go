@@ -575,6 +575,19 @@ func runNotifications(client apiclient.Client, args []string, stdout, stderr io.
 	return 0
 }
 
+// wsaeaddrinuse is Winsock's WSAEADDRINUSE. Windows reports it for a bind to
+// a held address, and syscall.EADDRINUSE does not match it there.
+const wsaeaddrinuse = syscall.Errno(10048)
+
+// addressInUse reports whether a listen error means another process holds the
+// address on the given GOOS.
+func addressInUse(err error, goos string) bool {
+	if errors.Is(err, syscall.EADDRINUSE) {
+		return true
+	}
+	return goos == "windows" && errors.Is(err, wsaeaddrinuse)
+}
+
 func runServe(args []string, configPath string, stdout, stderr io.Writer, now func() time.Time) int {
 	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -586,7 +599,7 @@ func runServe(args []string, configPath string, stdout, stderr io.Writer, now fu
 	apicredits.CaptureSessionKeyEnv()
 	cfg, err := config.LoadForService(configPath)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline serve: %v\n", err)
 		return 1
 	}
 	for _, warning := range cfg.Warnings {
@@ -596,7 +609,10 @@ func runServe(args []string, configPath string, stdout, stderr io.Writer, now fu
 	// managed state. A losing second service therefore cannot mutate state.
 	listener, err := net.Listen("tcp", *listen)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline serve: cannot listen on %s: %v\n", *listen, err)
+		if addressInUse(err, runtime.GOOS) {
+			fmt.Fprintf(stderr, "another process (often a running redline service) holds %s; stop it or pass --listen with a different address\n", *listen)
+		}
 		return 1
 	}
 	defer listener.Close()
@@ -635,29 +651,29 @@ func runServe(args []string, configPath string, stdout, stderr io.Writer, now fu
 	}
 	cfg.APIToken, err = apiauth.EnsureToken(configPath)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline serve: prepare API token beside config %s: %v\n", configPath, err)
 		return 1
 	}
 	database, err := store.Open(cfg.Database)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline serve: open database %s (from config %s): %v\n", cfg.Database, configPath, err)
 		return 1
 	}
 	defer database.Close()
 	// Usage recorded before accounts were tracked belongs to the provider's
 	// only account, when there is exactly one; otherwise it stays unowned.
 	if _, err := database.AdoptLegacyUsage(context.Background(), cfg.LegacyUsageOwners()); err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline serve: adopt legacy usage in %s: %v\n", cfg.Database, err)
 		return 1
 	}
 	if err := database.RecoverInterruptedRuns(context.Background(), now()); err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline serve: recover interrupted runs in %s: %v\n", cfg.Database, err)
 		return 1
 	}
 	// Runs interrupted by a crash also left their scratch directories.
 	harness.SweepRunScratch(now())
 	if err := database.RecoverPendingNotificationDeliveries(context.Background(), now()); err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline serve: recover pending notification deliveries in %s: %v\n", cfg.Database, err)
 		return 1
 	}
 	cfg.ListenAddress = listener.Addr().String()
@@ -702,7 +718,7 @@ func runServe(args []string, configPath string, stdout, stderr io.Writer, now fu
 		serverFinished = true
 		stop()
 		if err != nil && err != http.ErrServerClosed {
-			fmt.Fprintln(stderr, err)
+			fmt.Fprintf(stderr, "redline serve: HTTP server on %s stopped: %v\n", listener.Addr(), err)
 			exitCode = 1
 		}
 	case err := <-relayDone:
@@ -725,7 +741,7 @@ func runServe(args []string, configPath string, stdout, stderr io.Writer, now fu
 	}
 	if !serverFinished {
 		if err := server.Shutdown(shutdown); err != nil {
-			fmt.Fprintln(stderr, err)
+			fmt.Fprintf(stderr, "redline serve: HTTP shutdown on %s did not finish within 20s: %v\n", listener.Addr(), err)
 			exitCode = 1
 		}
 		<-serverDone

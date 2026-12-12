@@ -423,3 +423,65 @@ func TestMarkRunActivityReadRequiresTerminalRun(t *testing.T) {
 		t.Fatalf("after single-run mark: unread count = %d, want 0", count)
 	}
 }
+
+// A run completing between ListCompletedRuns' cursor query and its detail query
+// must not make the page longer than the cursors it already read.
+func TestListCompletedRunsToleratesConcurrentCompletions(t *testing.T) {
+	db := openTaskDB(t)
+	ctx := t.Context()
+	base := time.Date(2026, 9, 24, 12, 0, 0, 0, time.UTC)
+	profile := domain.ExecutionProfile{ID: "race-profile", ProviderAccountID: "race-provider",
+		HarnessType: "claude-code", WorkspaceProvider: "existing-directory"}
+	if err := db.CreateProfile(ctx, profile, base); err != nil {
+		t.Fatal(err)
+	}
+	const total = 300
+	for i := range total {
+		id := fmt.Sprintf("task-%03d", i)
+		if err := db.CreateTask(ctx, domain.Task{ID: id, Name: id, ExecutionProfileID: profile.ID, Type: domain.OneOff}, base); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.AdmitTaskWithLimits(ctx, "run-"+id, id, profile.ProviderAccountID, "", nil,
+			store.AdmissionLimits{Provider: total}, base.Add(time.Duration(i)*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := make(chan error, 1)
+	go func() {
+		for i := range total {
+			if err := db.CompleteRun(ctx, fmt.Sprintf("run-task-%03d", i), domain.RunCompletion{State: domain.RunCompleted}, base.Add(time.Minute)); err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+	cursor, seen := int64(0), 0
+	writerDone := false
+	for seen < total {
+		if !writerDone {
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatalf("complete run: %v", err)
+				}
+				writerDone = true
+			default:
+			}
+		}
+		page, next, err := db.ListCompletedRuns(ctx, cursor, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen += len(page)
+		cursor = next
+	}
+	if !writerDone {
+		if err := <-done; err != nil {
+			t.Fatalf("complete run: %v", err)
+		}
+	}
+	if seen != total {
+		t.Fatalf("saw %d runs, want %d", seen, total)
+	}
+}
