@@ -55,6 +55,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `redline status` without `--provider` now lists the configured account IDs (read through the
   local API) and points at `redline account list`; if the service is unreachable it prints a short
   hint to run `redline account list` instead.
+- `redline serve` startup failures now say what was being attempted and with which values: the
+  listen address (with a hint when the port is already in use), the config and database paths, and
+  the recovery step that failed.
 - Accounts are listed in the order to look at them, not by account ID:
   - first, accounts whose usage cannot be read (signed out, failing, out of date);
   - then, soonest first, accounts about to lose allowance: their window resets with at least 10%
@@ -76,14 +79,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   key. `set-api-key` names a Console session key, a subscription (OAuth) token or an Admin key
   when given one, and `set-session-key` refuses all three kinds of API key.
 
+- On the web and mobile dashboards, "Run now" and the other triggered states are green instead of
+  the red used for failures, and allowance bars are green while healthy (amber, then red, as they
+  run low), matching the phone.
+
 ### Fixed
 
-- `POST /v1/tasks/{id}/{control}` with an unsupported control (anything but `enable`, `disable`,
-  or `retry`) now answers **404** like the provider controls, not **500**.
+- The web dashboard shows a recurring job interval that is not a whole number of hours in minutes
+  (for example "90m") instead of rounding it to "2h". Intervals are shown rounded to the nearest
+  minute, so "90m30s" reads as "91m".
+- `redline status --provider <id>` for an account that is configured but has no usage snapshot yet (for example before the provider login) now says so, with the account state and sign-in hint from `redline account list`, and exits 2, instead of failing with a 404 `record not found`.
+- Banked reset expiry dates no longer come from resets you cannot use. A paused or not-yet-active
+  Claude reset could replace the spendable reset's deadline in the menu bar, the mobile web
+  dashboard and the Android app (for example "1 available" with the paused reset's date).
+- `POST /v1/tasks/{id}/{control}` with an unsupported control now answers **404** like the
+  provider controls, not **500**. The supported controls are `enable`, `disable` and `retry`;
+  `POST /v1/tasks/{id}/dispatch` is a separate endpoint and is unchanged.
 - Token-usage sync from Gatepost no longer fails outright when one indexed Pi session file has
   since been deleted; the missing file is skipped and the other sessions are still counted.
 - The Android app no longer garbles a decision reason or reset note that starts with a non-ASCII letter when it capitalises the first letter.
-
 - Cursor plan names that begin with a non-ASCII character are no longer corrupted when Redline
   title-cases them for display.
 - **Run now** and healthy allowance bars read green instead of the red used for failures, errors and
@@ -123,6 +137,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   now names only the Gateway host and the cause. Upgrading does not rewrite run history or
   notifications already sent: if one shows `token=` followed by anything but `[REDACTED]`, rotate
   that Hermes session token.
+- `redline pair --host name:8443` now puts the port in the QR endpoint instead of silently using
+  443. A port set on the matching `api.trusted_hosts` entry still wins, and a zero, non-numeric
+  or out-of-range port is refused.
+- An oversized `Retry-After` from a provider (larger than a duration can hold) no longer wraps
+  to a negative delay that made usage polling resume early; it is capped at the longest delay.
+- The relay no longer reports an ordinary upstream 404 from Firebase as an unregistered phone, so
+  a still-valid device registration isn't deleted. Only an `UNREGISTERED` or invalid-token reply
+  removes it.
+- A run artifact with a negative token counter no longer stops usage recovery for the run's
+  other artifacts; the malformed record is skipped.
+- Links in run summaries that end in a balanced closing parenthesis, such as a Wikipedia-style
+  URL, keep it instead of being cut short.
+- When `cursor-agent models` fails, the shortened error in the model catalog no longer ends in a
+  half-cut multi-byte character.
+- Dashboard accessibility: the mobile dashboard's tabs work with the arrow, Home and End keys, the
+  priority help marker and the "Run when" select have proper accessible names, and the firesale
+  warning is read with the select.
 
 ## [0.1.14] - 2026-11-26
 
