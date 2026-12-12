@@ -267,7 +267,8 @@ func sanitizeText(text string, limit int) string {
 	if len(chars) > limit {
 		chars = chars[:limit]
 	}
-	return string(chars)
+	// Truncating can leave the space that separated the cut word.
+	return strings.TrimRight(string(chars), " ")
 }
 
 func (a Announcement) Notification(now time.Time, retracted bool) domain.NotificationEvent {
