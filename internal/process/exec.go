@@ -6,13 +6,20 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 )
+
+// waitDelay bounds how long Run keeps waiting for output copying after the
+// command's process has exited or its context is done. A background child that
+// inherited stdout/stderr would otherwise hold Run open until it exits.
+const waitDelay = 5 * time.Second
 
 type ExecRunner struct{}
 
 func (ExecRunner) Run(ctx context.Context, command Command) (int, error) {
 	cmd := exec.CommandContext(ctx, command.Name, command.Args...)
 	cmd.Dir = command.Dir
+	cmd.WaitDelay = waitDelay
 	var environment []string
 	if command.Env != nil {
 		environment = append(make([]string, 0, len(command.Env)), command.Env...)
@@ -35,6 +42,12 @@ func (ExecRunner) Run(ctx context.Context, command Command) (int, error) {
 	cmd.Stderr = command.Stderr
 	err := cmd.Run()
 	if err == nil {
+		return 0, nil
+	}
+	// The command exited successfully but a background child still held its
+	// output pipe when waitDelay expired. The command itself succeeded, so
+	// report success; only the orphan's remaining output is dropped.
+	if errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.Success() {
 		return 0, nil
 	}
 	var exitError *exec.ExitError
