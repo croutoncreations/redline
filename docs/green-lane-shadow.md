@@ -71,8 +71,11 @@ an eligibility prerequisite.
 
 `green-lane-shadow.yml` refreshes reports on PR changes, review submissions or
 dismissals, and CI completion. Close events post a neutral invalidation without
-checking out any code. A manual rerun accepts a `pr_number` input from trusted
-`main`:
+checking out any code. It and `green-lane-reconcile.yml` evaluate with the live
+worker's policy (`REQUIRE_AUTOMATED_REVIEW=true`, plus merge-queue rules such
+as Main Drift when `GREEN_LANE_MERGE_QUEUE=true`), so a `would_merge` report
+matches what the live worker will decide. A manual rerun accepts a `pr_number`
+input from trusted `main`:
 
 ```bash
 gh workflow run green-lane-shadow.yml --repo croutoncreations/redline --ref main -f pr_number=186
