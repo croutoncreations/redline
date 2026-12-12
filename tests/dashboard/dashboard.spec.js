@@ -1524,3 +1524,15 @@ test('allowance bars are green when healthy, amber when low and red when nearly 
   }
   expect(fill['.meter-progress.danger::-webkit-progress-value']).toBe('rgb(255, 123, 114)');
 });
+
+test('focusable help icons expose their help text to assistive technology', async ({ page }) => {
+  await loadDashboard(page);
+  await page.getByRole('button', { name: '+ New job' }).click();
+  const icons = page.locator('#task-dialog .help[data-help]');
+  expect(await icons.count()).toBeGreaterThan(0);
+  for (const icon of await icons.all()) {
+    const help = await icon.getAttribute('data-help');
+    await expect(icon).toHaveAttribute('role', 'note');
+    expect(await icon.getAttribute('aria-label')).toContain(help);
+  }
+});
