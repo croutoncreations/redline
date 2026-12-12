@@ -7,6 +7,7 @@
   <title>Redline control room</title>
   <link rel="stylesheet" href="/assets/dashboard.css">
   <link rel="stylesheet" href="/assets/efficiency.css">
+  <link id="layout-style" rel="stylesheet" href="/assets/blend.css" media="not all">
 </head>
 <body>
   <header class="topbar">
@@ -17,6 +18,7 @@
     <nav class="page-nav" aria-label="Dashboard pages">
       <a id="nav-control" href="/" aria-current="page">Control room</a>
       <a id="nav-efficiency" href="/efficiency">Efficiency</a>
+      <button id="layout-switch" type="button">Switch to new dashboard</button>
     </nav>
     <div class="top-actions">
       <span id="demo-pill" class="demo-pill" hidden title="All data and runs in this window are synthetic">DEMO · <b></b></span>
@@ -279,6 +281,8 @@
     <pre id="log-content">Select a stream.</pre>
   </dialog>
   <script src="/assets/efficiency.js" defer></script>
+  <script src="/assets/capacity.js" defer></script>
+  <script src="/assets/blend.js" defer></script>
   <script src="/assets/dashboard.js" defer></script>
 </body>
 </html>

@@ -883,7 +883,7 @@ function renderCursorCard(report, keepOpen = false) {
 // Re-render once the report crosses its expiry, even if no new data arrives.
 setInterval(() => {
   const report = latestDashboard?.cursor_usage;
-  if (report && cursorStale(report) !== cursorRenderedStale) renderCursorCard(report);
+  if (report && cursorStale(report) !== cursorRenderedStale) { renderCursorCard(report); layout?.cursorExpired(); }
 }, 1000);
 // The details panel opens below its tile, left-aligned; a tile in the
 // right-hand columns would push it past the window, so it opens leftwards.
@@ -910,7 +910,7 @@ function wireProviderDetails() {
       if (card.classList.contains('open')) loadCapacityEvidence(card);
     });
   });
-  document.querySelectorAll('[data-provider-policy]').forEach(select => {
+  document.querySelectorAll('#usage-strip [data-provider-policy]').forEach(select => {
     select.addEventListener('click', event => event.stopPropagation());
     select.addEventListener('change', async event => {
       event.stopPropagation();
@@ -928,7 +928,7 @@ function wireProviderDetails() {
       }
     });
   });
-  document.querySelectorAll('[data-provider-concurrency]').forEach(input => {
+  document.querySelectorAll('#usage-strip [data-provider-concurrency]').forEach(input => {
     input.addEventListener('click', event => event.stopPropagation());
     input.addEventListener('change', async event => {
       event.stopPropagation();
@@ -952,7 +952,7 @@ function wireProviderDetails() {
       }
     });
   });
-  document.querySelectorAll('[data-provider-concurrency-reset]').forEach(button => {
+  document.querySelectorAll('#usage-strip [data-provider-concurrency-reset]').forEach(button => {
     button.addEventListener('click', async event => {
       event.stopPropagation();
       const control = event.currentTarget, providerID = control.dataset.providerConcurrencyReset;
@@ -1010,6 +1010,7 @@ async function loadCapacityEvidence(card) {
   } finally { target.dataset.loading = 'false'; }
 }
 function renderTasks(tasks) {
+  if (layout) return layout.queue(tasks);
   const byState = (state) => tasks.filter(task => task.state === state).length;
   const running = byState('running'), failed = byState('failed'), disabled = byState('disabled');
   const summary = [`${tasks.length} job${tasks.length === 1 ? '' : 's'}`];
@@ -1146,6 +1147,7 @@ function renderHealth(health, attempts) {
   $('#health-explainer').innerHTML = `<strong>${healthy ? 'Operational health' : 'Recent failures'}</strong><p>${escapeHTML(detail)}</p>`;
 }
 function render(data) {
+  const editing = layout?.beforeRender(data);
 	 document.body.dataset.updatedAt = data.generated_at;
   latestDashboard = data;
   document.body.classList.toggle('demo-mode', Boolean(data.demo?.synthetic));
@@ -1173,6 +1175,7 @@ function render(data) {
   $('#updated-at').textContent = `Updated ${shortTime(data.generated_at)}`;
   renderHealth(data.health,data.attempts); renderFailure(data.tasks,data.runs,data.providers); renderTasks(data.tasks); renderRuns(data.runs,data.unread_runs || 0); renderAttempts(data.attempts);
   $('#error-banner').hidden = true;
+  layout?.afterRender(data, editing);
   // The first-run guide belongs to the control room, not the Efficiency page.
   if (!document.body.classList.contains('efficiency-page')) considerFirstRun(data).catch(() => {});
 }
@@ -1505,6 +1508,7 @@ async function openTask(id='') {
     $('#toggle-task').textContent = task?.enabled ? 'Disable' : 'Enable';
     $('#toggle-task').dataset.action = task?.enabled ? 'disable' : 'enable';
     $('#task-dialog').showModal();
+    layout?.taskOpened(id);
   } catch (error) { $('#error-banner').hidden = false; $('#error-banner').textContent = `Could not open job: ${error.message}`; }
 }
 function applyTaskTemplate() {
@@ -1584,6 +1588,7 @@ async function saveTask(event) {
   const save = $('#save-task'); save.disabled = true;
   try {
     await apiRequest(id ? `/v1/tasks/${encodeURIComponent(id)}` : '/v1/tasks',{method:id ? 'PATCH' : 'POST',body:JSON.stringify(payload)});
+    if (!id) layout?.taskCreated();
     $('#task-dialog').close(); await refresh();
   } catch (error) { showTaskError(error.message); } finally { save.disabled = false; }
 }
@@ -1905,4 +1910,22 @@ $('#scheduler-setup').addEventListener('click', () => {
 });
 $('#close-scheduler-setup').addEventListener('click', () => $('#scheduler-setup-dialog').close());
 
+// Only the layout preference is stored locally. Both views use the same API.
+const layoutKey = 'redline.dashboard.layout';
+let classic = false;
+try { classic = localStorage.getItem(layoutKey) === 'classic'; } catch {}
+const layoutSwitch = $('#layout-switch');
+layoutSwitch.textContent = classic ? 'Use new dashboard' : 'Switch to Classic';
+layoutSwitch.addEventListener('click', () => {
+  if ($('#draftPrompt')?.value && !confirm('Switch layouts and discard your unsaved job prompt?')) return;
+  try {
+    localStorage.setItem(layoutKey, classic ? 'new' : 'classic');
+    location.reload();
+  } catch {
+    $('#error-banner').hidden = false;
+    $('#error-banner').textContent = 'Allow site storage to save your dashboard preference.';
+  }
+});
+$('#layout-style').media = classic ? 'not all' : 'all';
+const layout = classic ? null : createDashboardLayout();
 refresh(); connectLive();

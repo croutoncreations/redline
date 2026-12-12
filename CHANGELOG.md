@@ -52,6 +52,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- The desktop dashboard now opens on a searchable job queue with editable templates,
+  profile search and grouped usage rings. Switch to Classic to keep the previous
+  layout in this browser.
+
 - `redline status` without `--provider` now lists the configured account IDs (read through the
   local API) and points at `redline account list`; if the service is unreachable it prints a short
   hint to run `redline account list` instead.

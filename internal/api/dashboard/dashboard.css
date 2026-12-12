@@ -239,3 +239,6 @@ button:focus-visible,select:focus-visible,summary:focus-visible{outline:2px soli
    and the fix wraps. */
 .credits-compact.signed-out .provider-copy-line{flex-wrap:wrap;row-gap:2px}
 .credits-compact.signed-out .provider-window-line span{white-space:normal;overflow-wrap:anywhere}
+
+.page-nav #layout-switch{background:transparent;border:1px solid var(--line);border-radius:7px;color:var(--muted);padding:6px 9px;font:inherit;font-size:12px;cursor:pointer}
+.page-nav #layout-switch:hover{color:var(--text)}

@@ -204,6 +204,10 @@ func (s *Server) dashboardPage(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) dashboardAsset(w http.ResponseWriter, r *http.Request) {
 	switch r.PathValue("asset") {
+	case "blend.css":
+		s.serveDashboardFile(w, "dashboard/blend.css", "text/css; charset=utf-8")
+	case "blend.js", "capacity.js":
+		s.serveDashboardFile(w, "dashboard/"+r.PathValue("asset"), "text/javascript; charset=utf-8")
 	case "dashboard.css":
 		s.serveDashboardFile(w, "dashboard/dashboard.css", "text/css; charset=utf-8")
 	case "dashboard.js":
