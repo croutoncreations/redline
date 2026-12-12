@@ -55,6 +55,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `redline status` without `--provider` now lists the configured account IDs (read through the
   local API) and points at `redline account list`; if the service is unreachable it prints a short
   hint to run `redline account list` instead.
+- `redline serve` startup failures now say what was being attempted and with which values: the
+  listen address (with a hint when the port is already in use), the config and database paths, and
+  the recovery step that failed.
 - Accounts are listed in the order to look at them, not by account ID:
   - first, accounts whose usage cannot be read (signed out, failing, out of date);
   - then, soonest first, accounts about to lose allowance: their window resets with at least 10%
@@ -84,6 +87,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - A Cursor account is no longer held as "cannot confirm which account the CLI is signed in to"
   when `cursor-agent status` prints text containing braces before or after its JSON.
+- The web dashboard shows a recurring job interval that is not a whole number of hours in minutes
+  (for example "90m") instead of rounding it to "2h". Intervals are shown rounded to the nearest
+  minute, so "90m30s" reads as "91m".
+- `redline status --provider <id>` for an account that is configured but has no usage snapshot yet (for example before the provider login) now says so, with the account state and sign-in hint from `redline account list`, and exits 2, instead of failing with a 404 `record not found`.
 - Banked reset expiry dates no longer come from resets you cannot use. A paused or not-yet-active
   Claude reset could replace the spendable reset's deadline in the menu bar, the mobile web
   dashboard and the Android app (for example "1 available" with the paused reset's date).
