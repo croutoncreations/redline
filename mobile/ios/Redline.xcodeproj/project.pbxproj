@@ -40,6 +40,7 @@
 		A204AE42EEE6877BB6FE4147 /* DesktopIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33BBA90C54B841BDE890DCA0 /* DesktopIntegrationTests.swift */; };
 		AB943BF5BE04FADBE5136E3C /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C53D8E28C3D463FFE79737D1 /* NotificationService.swift */; };
 		AD1EBA44FF42500D25F3480D /* RelayFallbackBridge.m in Sources */ = {isa = PBXBuildFile; fileRef = 74652CBF92E3732E4B38EB4D /* RelayFallbackBridge.m */; };
+		AF3E895EBB0D8D6D5C0976EA /* PrivacyPolicyLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5537F6AD2D30E5C1EDDD1B6 /* PrivacyPolicyLink.swift */; };
 		B80E0C0ECFD41E0F8A9ABE1D /* ClassicUsage.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC468BB05CBF6704FB0FBCCC /* ClassicUsage.swift */; };
 		C85D6CF13D2CDD87F2707857 /* KeychainTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACC97C0602AD68974356FBC8 /* KeychainTests.swift */; };
 		D27A27EDB440BAF8D58FBAB6 /* RedlineApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F3756505CB86BD3A3F526BF /* RedlineApp.swift */; };
@@ -127,6 +128,7 @@
 		DB39FCCAC368DE356A660277 /* EfficiencyScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EfficiencyScreen.swift; sourceTree = "<group>"; };
 		DF8390E9A4DEAF6986EDE074 /* RedlineUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RedlineUITests.swift; sourceTree = "<group>"; };
 		E24FF93B5528D0BEFC252326 /* Redline-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Redline-Bridging-Header.h"; sourceTree = "<group>"; };
+		E5537F6AD2D30E5C1EDDD1B6 /* PrivacyPolicyLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivacyPolicyLink.swift; sourceTree = "<group>"; };
 		E97DF152F0FDB5FCE45AF461 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		E9E5AD107E2BCBB2094E7C72 /* PaceCharts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaceCharts.swift; sourceTree = "<group>"; };
 		EB6B3EC7EE6F6C868D737E49 /* RedlineScreenshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RedlineScreenshotTests.swift; sourceTree = "<group>"; };
@@ -221,6 +223,7 @@
 				E9E5AD107E2BCBB2094E7C72 /* PaceCharts.swift */,
 				1121AD24AEC6ED5C0E1A8173 /* PairingView.swift */,
 				78EEB8E8365299A29B432916 /* PrivacyInfo.xcprivacy */,
+				E5537F6AD2D30E5C1EDDD1B6 /* PrivacyPolicyLink.swift */,
 				97EF85FEC519B758A595D568 /* PushState.swift */,
 				9A1F0DDF8A47B1E0E2E498B3 /* QueueScreen.swift */,
 				E24FF93B5528D0BEFC252326 /* Redline-Bridging-Header.h */,
@@ -451,6 +454,7 @@
 				25212345D6EF7863B16F8B3E /* NotificationActions.swift in Sources */,
 				0624C8920878ED1FB1B22059 /* PaceCharts.swift in Sources */,
 				F2A622474C5F1C0B26555D70 /* PairingView.swift in Sources */,
+				AF3E895EBB0D8D6D5C0976EA /* PrivacyPolicyLink.swift in Sources */,
 				7B20CF9939F7E80BE10C3463 /* PushState.swift in Sources */,
 				D86F0D306F96C3FF0777C40B /* QueueScreen.swift in Sources */,
 				D27A27EDB440BAF8D58FBAB6 /* RedlineApp.swift in Sources */,

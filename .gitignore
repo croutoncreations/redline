@@ -45,6 +45,7 @@ mobile/build/
 mobile/android/app/libs/*.aar
 mobile/ios/.build/
 mobile/ios/.build-xcode/
+mobile/ios/.build-device/
 mobile/ios/.swiftpm/
 mobile/ios/*.xcresult/
 mobile/ios/**/xcuserdata/

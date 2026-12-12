@@ -51,6 +51,7 @@ struct PairingView: View {
                     }
                     Label("Direct over Tailscale, or end-to-end encrypted through the relay.", systemImage: "lock.shield")
                         .font(.caption).foregroundStyle(.secondary)
+                    PrivacyPolicyLink()
                 }.padding(24).frame(maxWidth: 560)
             }
             .frame(maxWidth: .infinity).background(Palette.background)

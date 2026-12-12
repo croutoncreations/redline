@@ -2,6 +2,19 @@ import XCTest
 
 final class RedlineUITests: XCTestCase {
     @MainActor
+    func testPrivacyPolicyAccessibleBeforeAndAfterPairing() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--unpaired"]
+        app.launch()
+        let policy = app.descendants(matching: .any)["privacy-policy"].firstMatch
+        XCTAssertTrue(policy.waitForExistence(timeout: 5))
+        app.buttons["explore-demo"].tap()
+        app.buttons["settings"].tap()
+        for _ in 0..<3 where !policy.isHittable { app.swipeUp() }
+        XCTAssertTrue(policy.isHittable)
+    }
+
+    @MainActor
     func testForegroundRefreshRestoresUsageAndOpenGrokDetails() throws {
         let app = XCUIApplication(); app.launchArguments = ["--demo", "-usageLayout", "rings"]; app.launch()
         XCTAssertTrue(app.buttons["account-studio"].waitForExistence(timeout: 5))

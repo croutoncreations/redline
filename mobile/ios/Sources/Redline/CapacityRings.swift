@@ -254,29 +254,15 @@ struct RingLegend: View {
 
 // MARK: Tile pieces
 
-/// The provider's mark, each from its owner's published file (see the note in each SVG),
-/// unaltered: Claude (also Claude API credits), OpenAI's Blossom (Codex and OpenAI API
-/// credits) and Grok (also Cursor, shown as Grok). A monogram covers any other provider.
+/// Use the same compact provider initials as the text fallback on small tiles.
 struct ProviderMark: View {
     let provider: String
-    private var art: String? {
-        switch provider.lowercased() {
-        case "claude", "anthropic-api-credits": "ProviderClaude"
-        // OpenAI publishes no separate Codex mark; Codex wears OpenAI's Blossom.
-        case "codex", "openai-api-credits": "ProviderOpenAI"
-        case "cursor", "grok": "ProviderGrok"
-        default: nil
-        }
-    }
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 7).fill(Palette.line)
-            if let art {
-                // OpenAI's file carries its clear space inside the artboard, so it is drawn larger.
-                Image(art).resizable().scaledToFit().frame(width: art == "ProviderOpenAI" ? 24 : 15, height: art == "ProviderOpenAI" ? 24 : 15)
-            } else {
-                Text(providerGlyph(provider)).font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(Palette.textPrimary)
-            }
+            Text(providerGlyph(provider))
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .foregroundStyle(Palette.textPrimary)
         }.frame(width: 24, height: 24).accessibilityHidden(true)
     }
 }
