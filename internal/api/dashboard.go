@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -92,6 +93,39 @@ type dashboardProvider struct {
 	// and the weekly floors it waits for as the reset nears. The decision
 	// alone said "waiting" and not where the line was.
 	Scheduling *dashboardScheduling `json:"scheduling,omitempty"`
+	// PendingReset is a publicly announced Codex reset with a deadline that
+	// has not landed yet. It is tracker evidence about a global reset, not
+	// proof this account will refill; usage telemetry stays the authority.
+	PendingReset *dashboardPendingReset `json:"pending_reset,omitempty"`
+}
+
+// dashboardPendingReset is the anticipated reset an account card notes.
+type dashboardPendingReset struct {
+	// Kind is PROMISED or SCHEDULED; predictions and odds never appear here.
+	Kind            string    `json:"kind"`
+	ExpectedBy      time.Time `json:"expected_by"`
+	WindowCertainty string    `json:"window_certainty,omitempty"`
+	// Source is the announcing account's handle ("thsottiaux"), when known.
+	Source          string `json:"source,omitempty"`
+	URL             string `json:"url,omitempty"`
+	AnnouncementKey string `json:"announcement_key"`
+	// Firesale is true while this account runs a firesale for this reset.
+	Firesale bool `json:"firesale"`
+}
+
+// pendingResetFor returns the timed, not-yet-landed announcement that applies
+// to a provider account, or nil. Only Codex resets are announced this way.
+func pendingResetFor(state *resetsignal.State, id, provider string, now time.Time) *dashboardPendingReset {
+	if state == nil || !strings.EqualFold(strings.TrimSpace(provider), "codex") || !usableFiresaleAnnouncement(state.Announcement, now) {
+		return nil
+	}
+	a := state.Announcement
+	pending := &dashboardPendingReset{
+		Kind: string(a.Kind), ExpectedBy: a.WindowEnd.UTC(), WindowCertainty: string(a.WindowCertainty),
+		Source: a.Account, URL: a.URL, AnnouncementKey: a.Key,
+	}
+	pending.Firesale = state.Firesale.Active && state.Firesale.AnnouncementKey == a.Key && slices.Contains(state.Firesale.Providers, id)
+	return pending
 }
 
 // accountStatus condenses one account's collection state into a word every
@@ -174,6 +208,10 @@ func (s *Server) dashboardAsset(w http.ResponseWriter, r *http.Request) {
 		s.serveDashboardFile(w, "dashboard/dashboard.css", "text/css; charset=utf-8")
 	case "dashboard.js":
 		s.serveDashboardFile(w, "dashboard/dashboard.js", "text/javascript; charset=utf-8")
+	case "efficiency.css":
+		s.serveDashboardFile(w, "dashboard/efficiency.css", "text/css; charset=utf-8")
+	case "efficiency.js":
+		s.serveDashboardFile(w, "dashboard/efficiency.js", "text/javascript; charset=utf-8")
 	case "claude.svg":
 		s.serveDashboardFile(w, "dashboard/claude.svg", "image/svg+xml")
 	case "codex.svg":
@@ -540,9 +578,11 @@ func (s *Server) dashboardData(ctx context.Context) (dashboardResponse, error) {
 				item.LatestDecisionAt = &createdAt
 			}
 		}
+		item.PendingReset = pendingResetFor(result.ResetSignal, id, configured.Provider, s.now())
 		item.AccountStatus = accountStatus(item)
 		result.Providers = append(result.Providers, item)
 	}
+	orderDashboardProviders(result.Providers, s.now())
 	sort.Slice(result.Attempts, func(i, j int) bool { return result.Attempts[i].CompletedAt.After(result.Attempts[j].CompletedAt) })
 
 	tasks, err := s.store.ListTasks(ctx)

@@ -127,6 +127,25 @@ func TestNativeClientMapsPoolsGrokBotAndCreditGrants(t *testing.T) {
 	}
 }
 
+func TestNativeClientPreservesUnicodePlanName(t *testing.T) {
+	_, server := newFakeCursorAPI(t, map[string]string{
+		usagePath: proUsage,
+		planPath:  `{"planInfo":{"planName":"équipe pro"}}`,
+	})
+	report, err := (NativeClient{
+		Credentials: &fakeCursorCredentials{token: fakeCursorToken},
+		HTTPClient:  server.Client(),
+		BaseURL:     server.URL,
+		Now:         func() time.Time { return fixedNow },
+	}).Fetch(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Plan != "Équipe Pro" {
+		t.Fatalf("plan = %q, want %q", report.Plan, "Équipe Pro")
+	}
+}
+
 func TestNativeClientOnDemandBoundedAndSpendOnly(t *testing.T) {
 	for name, tc := range map[string]struct {
 		spend     string

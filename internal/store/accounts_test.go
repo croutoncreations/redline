@@ -97,9 +97,9 @@ func TestTokenObservationMigrationScopesIdentityToAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Restore the exact v0.1.13 token-observation identity while leaving the
-	// rest of its schema-43 database intact.
+	// rest of its newer database intact.
 	if _, err := raw.Exec(`
-DELETE FROM schema_migrations WHERE version = 44;
+DELETE FROM schema_migrations WHERE version = 47;
 DROP TABLE token_observations;
 CREATE TABLE token_observations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -246,6 +246,8 @@ func TestAccountMigrationFromPreviousSchema(t *testing.T) {
 	}
 	if _, err := raw.Exec(`DROP INDEX idx_usage_snapshots_identity;
 DROP INDEX IF EXISTS idx_usage_snapshots_account_observed;
+DROP INDEX IF EXISTS idx_usage_snapshots_weekly_readings;
+DROP INDEX IF EXISTS idx_token_observations_account_observed;
 ALTER TABLE usage_snapshots DROP COLUMN provider_account_id;
 ALTER TABLE usage_snapshots DROP COLUMN banked_resets_expiries;
 ALTER TABLE usage_snapshots DROP COLUMN plan;

@@ -121,10 +121,50 @@ type ProviderUsage struct {
 	// monthly. Named here so the screen never calls a month a week.
 	WeeklyLabel string `json:"weekly_label,omitempty"`
 	Pools       []Pool `json:"pools,omitempty"`
+	// Credits is set only for an API credits account (OpenAI or Claude), which has a
+	// dollar balance instead of windows: Session, Weekly, WeeklyLabel and
+	// Pools stay empty for it, so nothing calls the balance a week or a month.
+	Credits *CreditsView `json:"credits,omitempty"`
 	// Scheduling is where Redline will act, drawn on the meters. Nil from a
 	// desktop that does not send its policy, in which case no zones are drawn
 	// rather than guessed.
 	Scheduling *SchedulingView `json:"scheduling,omitempty"`
+	// PendingReset is a publicly announced Codex reset that has not landed.
+	// It is a tracker report of a global reset, not proof this account will
+	// refill, and is never shown as the allowance's own reset time.
+	PendingReset *PendingReset `json:"pending_reset,omitempty"`
+}
+
+// PendingReset is an anticipated reset with a deadline still ahead.
+type PendingReset struct {
+	// Kind is "PROMISED" or "SCHEDULED".
+	Kind       string    `json:"kind"`
+	ExpectedBy time.Time `json:"expected_by"`
+	// ExpectedInSeconds counts down to ExpectedBy; always positive.
+	ExpectedInSeconds int64  `json:"expected_in_seconds"`
+	Source            string `json:"source,omitempty"`
+	URL               string `json:"url,omitempty"`
+	Firesale          bool   `json:"firesale,omitempty"`
+}
+
+type pendingResetPayload struct {
+	Kind       string    `json:"kind"`
+	ExpectedBy time.Time `json:"expected_by"`
+	Source     string    `json:"source"`
+	URL        string    `json:"url"`
+	Firesale   bool      `json:"firesale"`
+}
+
+// pendingReset drops a reset whose deadline has passed, so a cached payload
+// cannot keep promising one.
+func pendingReset(p *pendingResetPayload, now time.Time) *PendingReset {
+	if p == nil || !p.ExpectedBy.After(now) {
+		return nil
+	}
+	return &PendingReset{
+		Kind: p.Kind, ExpectedBy: p.ExpectedBy, ExpectedInSeconds: int64(p.ExpectedBy.Sub(now).Seconds()),
+		Source: p.Source, URL: p.URL, Firesale: p.Firesale,
+	}
 }
 
 // ResetCredits is an account's balance of one-off limit resets.
@@ -312,8 +352,10 @@ type dashboardPayload struct {
 		LatestDecision *struct {
 			Decision           string    `json:"decision"`
 			Reason             string    `json:"reason"`
+			UnlockedTier       string    `json:"unlocked_tier"`
 			ProjectedTriggerAt time.Time `json:"projected_trigger_at"`
 		} `json:"latest_decision,omitempty"`
+		PendingReset *pendingResetPayload `json:"pending_reset,omitempty"`
 	} `json:"providers"`
 }
 
@@ -347,6 +389,7 @@ func renderUsage(payload dashboardPayload, now time.Time) UsageView {
 			Paused:        item.Paused,
 			Stale:         item.SnapshotStale,
 			Error:         item.Error,
+			PendingReset:  pendingReset(item.PendingReset, now),
 		}
 		if provider.Label == "" {
 			provider.Label = item.ID
@@ -364,7 +407,29 @@ func renderUsage(payload dashboardPayload, now time.Time) UsageView {
 				provider.StaleReason = "OpenUsage says these numbers are out of date"
 			}
 		}
-		if item.Snapshot != nil {
+		if isCreditsProvider(item.Provider) {
+			signedOut := item.AccountStatus == "signed_out" || item.UsageSource.Reason == "signed_out"
+			provider.Credits = creditsView(item.Provider, item.Snapshot, item.SnapshotStale && !signedOut, signedOut, now)
+			if c := provider.Credits; c != nil && !c.SignedOut && !c.Stale && item.LatestDecision != nil {
+				c.DecisionLabel = creditsDecisionLabel(item.LatestDecision.Decision, item.LatestDecision.UnlockedTier, item.LatestDecision.Reason)
+				c.DecisionReason = capitalised(item.LatestDecision.Reason)
+			}
+			if signedOut {
+				provider.StaleReason = creditsSignedOutText(item.Provider)
+			}
+		}
+		if item.Snapshot != nil && provider.Credits != nil {
+			if observed := item.Snapshot.ObservedAt; !observed.IsZero() {
+				if age := int(now.Sub(observed).Seconds()); age > view.SampledAgeSeconds {
+					view.SampledAgeSeconds = age
+				}
+			}
+			provider.SourceLabel = sourceLabel(
+				item.UsageSource.Active, item.Snapshot.Source,
+				item.ActiveRuns, item.MaxConcurrentRuns,
+				item.Snapshot.ObservedAt, now,
+			)
+		} else if item.Snapshot != nil {
 			// The oldest sample across providers, so the header can say how
 			// stale the numbers are rather than only that the stream is up.
 			if observed := item.Snapshot.ObservedAt; !observed.IsZero() {
@@ -428,7 +493,11 @@ func renderUsage(payload dashboardPayload, now time.Time) UsageView {
 			if item.LatestDecision != nil {
 				scheduling.Decision = item.LatestDecision.Decision
 				scheduling.Reason = item.LatestDecision.Reason
-				scheduling.ProjectedTriggerAt = item.LatestDecision.ProjectedTriggerAt
+				// A credits balance is not spent down by flat usage, so the
+				// projection says nothing; the reason says why it waits.
+				if provider.Credits == nil {
+					scheduling.ProjectedTriggerAt = item.LatestDecision.ProjectedTriggerAt
+				}
 			}
 			provider.Scheduling = scheduling
 		}
@@ -439,8 +508,10 @@ func renderUsage(payload dashboardPayload, now time.Time) UsageView {
 }
 
 // numberAccounts sets each account's position among its provider's accounts.
-// The desktop sends accounts sorted by ID; that order is kept, so the
-// carousel pages do not reshuffle between refreshes.
+// The desktop sends accounts in display order (needing attention, then the
+// soonest to lose unused allowance); that order is kept so every client agrees. The
+// carousel remembers the selected account by ID, so a reorder between
+// refreshes does not move the reader to another account.
 func numberAccounts(providers []ProviderUsage) {
 	counts := map[string]int{}
 	for _, provider := range providers {
@@ -564,7 +635,7 @@ func resetKindGroups(details []decision.BankedReset, available int, now time.Tim
 			if total > 1 {
 				group.Notes = append(group.Notes, fmt.Sprintf("%d %s", reasons[kind][text], text))
 			} else {
-				group.Notes = append(group.Notes, strings.ToUpper(text[:1])+text[1:])
+				group.Notes = append(group.Notes, capitalised(text))
 			}
 		}
 		out = append(out, *group)

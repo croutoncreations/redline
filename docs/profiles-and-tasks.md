@@ -170,6 +170,21 @@ claude: 5-hour 100.0% remaining, 73.0% weekly remaining (...)
   Fable: 48.0% remaining (...)
 ```
 
+### API credits accounts
+
+An `openai-api-credits` or `anthropic-api-credits` account runs only the harnesses that bill its
+API key:
+
+| Account | Harnesses | Model |
+|---|---|---|
+| OpenAI API credits | `pi`, `command` | pi needs an `openai/…` model |
+| Claude API credits | `claude-code`, `pi`, `command` | pi needs an `anthropic/…` model |
+
+Other harnesses are refused when the profile is saved, and so are `harness_args` that would
+move a run off the key (such as pi's `--api-key`, `--model` or `--provider`). See
+[OpenAI API credits](scheduling.md#openai-api-credits) and
+[Claude API credits](scheduling.md#claude-anthropic-api-credits).
+
 ## Workspaces
 
 Redline supports these workspace providers:
@@ -189,6 +204,18 @@ Optional prepare/finalize hooks run before and after the harness. Cleanup defaul
 `on_success` and `always` are also supported. Execution-profile fields, including lifecycle
 commands, are retained with each run for reproducibility, so pass secrets via the environment
 rather than embedding them in profile command strings.
+
+Hook commands run through the shell and receive these environment variables (in addition to the
+service environment):
+
+| Command | Variables |
+| --- | --- |
+| Generic-command workspace `prepare_command` (runs in the repository) | `REDLINE_RUN_ID`, `REDLINE_TASK_NAME`, `REDLINE_REPO`, `REDLINE_BASE_BRANCH` |
+| Prepare hook (runs in the prepared workspace) | the four above, plus `REDLINE_WORKSPACE_DIR`, `REDLINE_SESSION_ID` |
+| Finalize hook (runs in the workspace) | `REDLINE_RUN_ID`, `REDLINE_TASK_ID`, `REDLINE_RUN_STATUS`, `REDLINE_EXIT_CODE`, `REDLINE_WORKSPACE_DIR`, `REDLINE_SESSION_ID`, `REDLINE_OUTPUT_FILE`, `REDLINE_RESULT_FILE` |
+
+The harness itself also gets `REDLINE_RUN_ID`, `REDLINE_TASK_ID`, `REDLINE_TASK_NAME`,
+`REDLINE_WORKSPACE_DIR`, `REDLINE_SESSION_ID` and `REDLINE_RESULT_FILE`.
 
 For report-only tasks such as release readiness, choose a profile whose prepare/finalize hooks
 and custom harness commands do not change repository files, commit, push, open pull requests,

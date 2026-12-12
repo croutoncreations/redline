@@ -37,6 +37,45 @@ func TestPlanPortErrorDocumentsZeroAsTheDefault(t *testing.T) {
 	}
 }
 
+func TestPlanUsesPortFromExplicitHost(t *testing.T) {
+	plan, err := PlanRoutes([]string{"mac.example.ts.net"}, config.ResolvedRelay{
+		RelayManagedState: config.RelayManagedState{Mode: config.RelayModeOff},
+		Readiness:         config.RelayReadinessOff,
+	}, Options{Host: "mac.example.ts.net:8443"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Endpoint != "mac.example.ts.net:8443" {
+		t.Fatalf("endpoint = %q, want mac.example.ts.net:8443", plan.Endpoint)
+	}
+}
+
+func TestPlanRejectsInvalidExplicitHostPort(t *testing.T) {
+	for _, host := range []string{"mac.example.ts.net:0", "mac.example.ts.net:abc", "mac.example.ts.net:65536", "mac.example.ts.net:-1"} {
+		_, err := PlanRoutes([]string{"mac.example.ts.net"}, config.ResolvedRelay{
+			RelayManagedState: config.RelayManagedState{Mode: config.RelayModeOff},
+			Readiness:         config.RelayReadinessOff,
+		}, Options{Host: host})
+		var callerErr *CallerError
+		if !errors.As(err, &callerErr) || !strings.Contains(err.Error(), "pairing host port must be between 1 and 65535") {
+			t.Fatalf("host %q: error = %v, want pairing host port CallerError", host, err)
+		}
+	}
+}
+
+func TestPlanExplicitHostWithoutPortUsesDefault(t *testing.T) {
+	plan, err := PlanRoutes([]string{"mac.example.ts.net"}, config.ResolvedRelay{
+		RelayManagedState: config.RelayManagedState{Mode: config.RelayModeOff},
+		Readiness:         config.RelayReadinessOff,
+	}, Options{Host: "mac.example.ts.net"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Endpoint != "mac.example.ts.net" {
+		t.Fatalf("endpoint = %q, want mac.example.ts.net", plan.Endpoint)
+	}
+}
+
 func TestPlanRefusesRelayOnlyWhenRuntimeIsUnavailable(t *testing.T) {
 	runtime := config.ResolvedRelay{
 		RelayManagedState: config.RelayManagedState{Mode: config.RelayModeHosted, URL: config.DefaultHostedRelayURL, SessionID: "managed-session-abcdefghij"},

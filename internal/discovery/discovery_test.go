@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/croutoncreations/redline/internal/discovery"
 )
@@ -346,5 +347,34 @@ func TestCursorMultiLineStatusIsRead(t *testing.T) {
 	// Only the boolean is kept: the account email never reaches the catalog.
 	if strings.Contains(fmt.Sprintf("%#v", cursor), "person@example.com") {
 		t.Fatal("account details leaked into discovery")
+	}
+}
+
+// The model-listing failure message is cut to 160 bytes; the cut must not
+// split a multi-byte character into invalid UTF-8.
+func TestCursorModelListFailureKeepsValidUTF8WhenTruncated(t *testing.T) {
+	service := discovery.Service{
+		LookPath: func(name string) (string, error) {
+			if name == "cursor-agent" {
+				return "/bin/cursor-agent", nil
+			}
+			return "", errors.New("missing")
+		},
+		Run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			switch strings.Join(args, " ") {
+			case "--version":
+				return []byte("2026.10.01"), nil
+			case "status --format json":
+				return []byte(`{"status":"authenticated","isAuthenticated":true}`), nil
+			case "models":
+				return []byte(strings.Repeat("a", 159) + "€€"), errors.New("exit 1")
+			}
+			return nil, errors.New("unexpected")
+		},
+		ReadFile: func(string) ([]byte, error) { return nil, errors.New("missing") },
+	}
+	cursor := findHarness(t, service.Discover(t.Context()), "cursor-agent")
+	if !utf8.ValidString(cursor.Error) {
+		t.Fatalf("error is not valid UTF-8: %q", cursor.Error)
 	}
 }
