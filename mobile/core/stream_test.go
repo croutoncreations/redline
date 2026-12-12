@@ -1,14 +1,17 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -471,3 +474,52 @@ type stateRecorder struct{ states chan string }
 
 func (s stateRecorder) OnUsage(payload string) {}
 func (s stateRecorder) OnState(state string)   { s.states <- state }
+
+type streamTransport func(*http.Request) (*http.Response, error)
+
+func (f streamTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// A VPN drop can leave a response body open indefinitely. Headers, keepalives
+// and unusable events must never establish or extend a live connection.
+func TestStreamLivenessRequiresDashboardFrames(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reader, writer := io.Pipe()
+		defer writer.Close()
+		client := NewClient("https://desktop.test", "token")
+		attempts := 0
+		client.httpClient.Transport = streamTransport(func(r *http.Request) (*http.Response, error) {
+			attempts++
+			if attempts > 1 {
+				return nil, io.EOF
+			}
+			context.AfterFunc(r.Context(), func() { reader.CloseWithError(r.Context().Err()) })
+			return &http.Response{StatusCode: http.StatusOK, Body: reader}, nil
+		})
+		client.SetRelayFallback(RelayFallbackWithStatus(func(string, string, string) (int, string, error) {
+			return 200, `{"providers":[]}`, nil
+		}))
+		sink := &recorder{}
+		stream := client.StreamUsage(sink)
+		defer stream.Stop()
+		check := func(state string, count int) {
+			t.Helper()
+			synctest.Wait()
+			payloads, states := sink.snapshot()
+			if len(states) == 0 || states[len(states)-1] != state || len(payloads) != count {
+				t.Fatalf("states %v, %d payloads, want last state %q with %d payloads", states, len(payloads), state, count)
+			}
+		}
+		check(StreamStateConnecting, 0)
+		time.Sleep(10 * time.Second)
+		fmt.Fprintf(writer, "data: %s\n\n", usageFrame(time.Now(), 0.5))
+		check(StreamStateLive, 1)
+		time.Sleep(12 * time.Second)
+		fmt.Fprint(writer, ": ping\n\ndata: {bad\n\ndata: null\n\n")
+		fmt.Fprintf(writer, "data: {\"generated_at\":%q}\n\n", time.Now().Format(time.RFC3339))
+		check(StreamStateLive, 1)
+		time.Sleep(9 * time.Second)
+		check(StreamStateReconnecting, 1)
+		time.Sleep(2 * time.Second)
+		check(StreamStateRelayed, 1)
+	})
+}
