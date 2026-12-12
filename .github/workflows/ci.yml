@@ -85,7 +85,23 @@ jobs:
           case "$REF" in refs/heads/gh-readonly-queue/*) echo "::error::green-lane-queue only passes on merge_group events"; exit 1;; esac
           echo "green-lane-queue only checks merge_group runs"
 
+  # The required "go" check (branch protection and Green Lane). The Go work is
+  # split across go-core and go-api, so this only passes when both succeeded.
+  # It runs even if they fail (a skipped required check would count as passing).
   go:
+    needs: [go-core, go-api]
+    if: ${{ always() }}
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    steps:
+      - name: Require every Go job to succeed
+        env:
+          GO_CORE_RESULT: ${{ needs.go-core.result }}
+          GO_API_RESULT: ${{ needs.go-api.result }}
+        run: |
+          echo "go-core: $GO_CORE_RESULT, go-api: $GO_API_RESULT"
+          [[ "$GO_CORE_RESULT" == success && "$GO_API_RESULT" == success ]]
+
+  go-core:
     runs-on: blacksmith-2vcpu-ubuntu-2404
     steps:
       - uses: actions/checkout@v4
@@ -99,8 +115,16 @@ jobs:
         run: node --test .github/green-lane/*.test.cjs
       - name: Vet
         run: go vet ./...
-      - name: Test with race detector
-        run: go test -race ./...
+      # internal/api is the race suite's long pole (about five minutes on the
+      # 2-vCPU CI runner). Run every other package here while the dedicated
+      # go-api job exercises that package unchanged on another runner.
+      - name: Test non-API packages with race detector
+        run: |
+          set -euo pipefail
+          api_package="$(go list ./internal/api)"
+          mapfile -t packages < <(go list ./... | grep -Fvx "${api_package}")
+          ((${#packages[@]} > 0))
+          go test -race "${packages[@]}"
       - name: Cross-compile matrix
         run: |
           set -euo pipefail
@@ -110,6 +134,19 @@ jobs:
               GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 go build -o /dev/null ./cmd/redline
             done
           done
+
+  go-api:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      # Keep the package intact so t.Parallel scheduling and race detection
+      # have exactly the same failure surface as `go test -race ./...`.
+      - name: Test API package with race detector
+        run: go test -race ./internal/api
 
   relay:
     runs-on: ubuntu-latest
