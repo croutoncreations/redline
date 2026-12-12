@@ -55,6 +55,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `redline status` without `--provider` now lists the configured account IDs (read through the
   local API) and points at `redline account list`; if the service is unreachable it prints a short
   hint to run `redline account list` instead.
+- `redline serve` startup failures now say what was being attempted and with which values: the
+  listen address (with a hint when the port is already in use), the config and database paths, and
+  the recovery step that failed.
 - Accounts are listed in the order to look at them, not by account ID:
   - first, accounts whose usage cannot be read (signed out, failing, out of date);
   - then, soonest first, accounts about to lose allowance: their window resets with at least 10%
@@ -85,10 +88,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - A notification command, hook or job command that leaves a background process holding its output
   no longer keeps Redline waiting on it past the timeout; Redline stops waiting five seconds after
   the command exits or is cancelled.
+- The web dashboard shows a recurring job interval that is not a whole number of hours in minutes
+  (for example "90m") instead of rounding it to "2h". Intervals are shown rounded to the nearest
+  minute, so "90m30s" reads as "91m".
+- `redline status --provider <id>` for an account that is configured but has no usage snapshot yet (for example before the provider login) now says so, with the account state and sign-in hint from `redline account list`, and exits 2, instead of failing with a 404 `record not found`.
+- Banked reset expiry dates no longer come from resets you cannot use. A paused or not-yet-active
+  Claude reset could replace the spendable reset's deadline in the menu bar, the mobile web
+  dashboard and the Android app (for example "1 available" with the paused reset's date).
 - Token-usage sync from Gatepost no longer fails outright when one indexed Pi session file has
   since been deleted; the missing file is skipped and the other sessions are still counted.
 - The Android app no longer garbles a decision reason or reset note that starts with a non-ASCII letter when it capitalises the first letter.
-
 - Cursor plan names that begin with a non-ASCII character are no longer corrupted when Redline
   title-cases them for display.
 - **Run now** and healthy allowance bars read green instead of the red used for failures, errors and
