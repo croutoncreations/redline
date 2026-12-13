@@ -186,6 +186,78 @@ func TestFailedAndBlockedStatuses(t *testing.T) {
 	}
 }
 
+func TestDispatchErrorBodyRedactsSecrets(t *testing.T) {
+	registry := grokbot.NewRegistry()
+	webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req grokbot.DispatchRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = io.WriteString(w, "rejected Authorization=Bearer webhook-secret token="+req.CallbackToken)
+	}))
+	defer webhook.Close()
+
+	client := grokbot.Client{
+		HTTP: webhook.Client(), Waiters: registry,
+		LoadToken: func(domain.RuntimeConnection) (string, error) { return "webhook-secret", nil },
+	}
+	_, err := client.Run(context.Background(), grokbot.RunRequest{
+		RunID: "run-redact", Prompt: "x",
+		Connection: domain.RuntimeConnection{
+			URL: webhook.URL, CallbackBaseURL: "https://cb.example",
+			TimeoutSeconds: 5, CredentialSource: "environment", CredentialRef: "T",
+		},
+	})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if strings.Contains(err.Error(), "webhook-secret") {
+		t.Fatalf("webhook bearer leaked in error: %v", err)
+	}
+	if !strings.Contains(err.Error(), "[REDACTED]") {
+		t.Fatalf("expected redaction marker in %v", err)
+	}
+}
+
+func TestStatusPollIsBoundedByDeadline(t *testing.T) {
+	registry := grokbot.NewRegistry()
+	status := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(10 * time.Second):
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer status.Close()
+	webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(grokbot.DispatchResponse{Success: true, RunUUID: "poll-bound"})
+	}))
+	defer webhook.Close()
+
+	storeJSON, _ := json.Marshal(map[string]any{
+		"kind": "http", "status_url": status.URL, "poll_interval_seconds": 1,
+	})
+	client := grokbot.Client{
+		HTTP: http.DefaultClient, Waiters: registry,
+		LoadToken: func(domain.RuntimeConnection) (string, error) { return "s", nil },
+	}
+	started := time.Now()
+	_, err := client.Run(context.Background(), grokbot.RunRequest{
+		RunID: "run-poll-bound", Prompt: "poll",
+		Connection: domain.RuntimeConnection{
+			URL: webhook.URL, TimeoutSeconds: 2, CallbackStore: string(storeJSON),
+			CredentialSource: "environment", CredentialRef: "T",
+		},
+	})
+	elapsed := time.Since(started)
+	if err == nil || !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("err = %v", err)
+	}
+	if elapsed > 4*time.Second {
+		t.Fatalf("poll hung past deadline: elapsed=%s", elapsed)
+	}
+}
+
 func TestLoadBearerTokenFromEnvAndFile(t *testing.T) {
 	t.Setenv("GROK_BOT_TEST_TOKEN", `{"bearer_token":"from-env"}`)
 	token, err := grokbot.LoadBearerToken(domain.RuntimeConnection{

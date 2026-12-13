@@ -121,8 +121,17 @@ func (c Client) Run(ctx context.Context, request RunRequest) (RunResult, error) 
 		dispatch.CallbackToken = callbackToken
 	}
 
-	runUUID, err := c.dispatch(ctx, webhookURL, token, dispatch)
+	timeout := timeoutFor(request.Connection)
+	deadline := c.now().Add(timeout)
+	waitCtx, cancelWait := context.WithDeadline(ctx, deadline)
+	defer cancelWait()
+
+	runUUID, err := c.dispatch(waitCtx, webhookURL, token, dispatch)
 	if err != nil {
+		if waitCtx.Err() != nil && ctx.Err() == nil {
+			return RunResult{TimedOut: true, Status: StatusFailed,
+				Summary: fmt.Sprintf("no grok-bot callback within %s", timeout)}, fmt.Errorf("grok-bot callback timed out after %s", timeout)
+		}
 		return RunResult{}, err
 	}
 	if request.OnExternalStarted != nil {
@@ -135,8 +144,6 @@ func (c Client) Run(ctx context.Context, request RunRequest) (RunResult, error) 
 		}
 	}
 
-	timeout := timeoutFor(request.Connection)
-	deadline := c.now().Add(timeout)
 	pollEvery := time.Duration(storeConfig.PollIntervalSeconds) * time.Second
 	if pollEvery <= 0 {
 		pollEvery = 5 * time.Second
@@ -149,14 +156,14 @@ func (c Client) Run(ctx context.Context, request RunRequest) (RunResult, error) 
 		pollC = pollTicker.C
 	}
 
-	timer := time.NewTimer(time.Until(deadline))
-	defer timer.Stop()
-
 	for {
 		select {
 		case <-ctx.Done():
 			return RunResult{RunUUID: runUUID}, fmt.Errorf("grok-bot wait cancelled: %w", ctx.Err())
-		case <-timer.C:
+		case <-waitCtx.Done():
+			if ctx.Err() != nil {
+				return RunResult{RunUUID: runUUID}, fmt.Errorf("grok-bot wait cancelled: %w", ctx.Err())
+			}
 			return RunResult{RunUUID: runUUID, TimedOut: true, Status: StatusFailed,
 				Summary: fmt.Sprintf("no grok-bot callback within %s", timeout)}, fmt.Errorf("grok-bot callback timed out after %s", timeout)
 		case payload, ok := <-results:
@@ -166,7 +173,18 @@ func (c Client) Run(ctx context.Context, request RunRequest) (RunResult, error) 
 			}
 			return resultFromPayload(runUUID, payload)
 		case <-pollC:
-			payload, ready, pollErr := c.pollStatus(ctx, storeConfig.StatusURL, request.RunID)
+			// Bound each poll so a stalled status URL cannot block the wait
+			// loop past the overall deadline or behind an arriving callback.
+			pollBudget := pollEvery
+			if remaining := time.Until(deadline); remaining > 0 && remaining < pollBudget {
+				pollBudget = remaining
+			}
+			if pollBudget > 30*time.Second {
+				pollBudget = 30 * time.Second
+			}
+			pollCtx, pollCancel := context.WithTimeout(waitCtx, pollBudget)
+			payload, ready, pollErr := c.pollStatus(pollCtx, storeConfig.StatusURL, request.RunID)
+			pollCancel()
 			if pollErr != nil {
 				// Transient poll errors are ignored until timeout.
 				continue
@@ -229,7 +247,8 @@ func (c Client) dispatch(ctx context.Context, webhookURL, bearer string, body Di
 		return "", fmt.Errorf("read grok-bot dispatch response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("grok-bot webhook returned HTTP %d: %s", resp.StatusCode, truncate(string(data), 512))
+		safeBody := redactSecrets(truncate(string(data), 512), bearer, body.CallbackToken)
+		return "", fmt.Errorf("grok-bot webhook returned HTTP %d: %s", resp.StatusCode, safeBody)
 	}
 	var ack DispatchResponse
 	if err := json.Unmarshal(data, &ack); err != nil {
@@ -282,10 +301,19 @@ func truncate(value string, limit int) string {
 	return value[:limit] + "…"
 }
 
-func redactErr(err error, secret string) error {
-	if err == nil || secret == "" {
+func redactErr(err error, secrets ...string) error {
+	if err == nil {
 		return err
 	}
-	msg := strings.ReplaceAll(err.Error(), secret, "[REDACTED]")
-	return fmt.Errorf("%s", msg)
+	return fmt.Errorf("%s", redactSecrets(err.Error(), secrets...))
+}
+
+func redactSecrets(value string, secrets ...string) string {
+	for _, secret := range secrets {
+		if secret == "" {
+			continue
+		}
+		value = strings.ReplaceAll(value, secret, "[REDACTED]")
+	}
+	return value
 }
