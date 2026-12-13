@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Pricing
+
+- Allowance accounting now prices OpenAI's GPT-6 Codex models, including GPT-6.3 Astra, at their
+  published credit rates: GPT-6.3 and 6.2 Astra, GPT-6 Astra, GPT-6.2, 6.1 and 6 Sol, GPT-6.1
+  Terra, and GPT-6 Luna. It also prices Claude Fable 5.2, Mythos 5.2, Opus 5.5, Sonnet 5.5,
+  Haiku 5.5 and Opus 5 at Anthropic API rates. Usage of these models was previously unpriced.
+  Haiku 5.5 charges more for prompts over 100,000 tokens, so its usage shows as a range from the
+  standard to the long-prompt price.
+
 ### Documentation
 
 - Profiles and tasks now lists the `REDLINE_*` environment variables that prepare and finalize
