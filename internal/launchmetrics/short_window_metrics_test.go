@@ -104,3 +104,49 @@ func TestBuildAttachesShortWindowsPerAccount(t *testing.T) {
 		}
 	}
 }
+
+// Allowance only counts as coming back mid-window when it rises more than 5
+// points and holds for two readings, above a low that also held for two.
+func TestSummarizeShortWindowsMidWindowRecovery(t *testing.T) {
+	base := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
+	reset := base.Add(5 * time.Hour)
+	series := func(values ...float64) []store.ShortWindowReading {
+		readings := make([]store.ShortWindowReading, len(values))
+		for i, value := range values {
+			readings[i] = store.ShortWindowReading{ObservedAt: base.Add(time.Duration(i) * 10 * time.Minute), Remaining: value, ResetsAt: reset}
+		}
+		return readings
+	}
+	for _, tc := range []struct {
+		name       string
+		values     []float64
+		recoveries int
+		recovered  float64
+	}{
+		// Live Antigravity readings: one-reading blips and settled charges.
+		{"one-reading rise", []float64{.887, .887, .895, .887, .887}, 0, 0},
+		{"refund under 5 points", []float64{.979, .97, .97, .979, .979}, 0, 0},
+		{"lasting rise under 5 points", []float64{.977, .977, .996, .996, .996}, 0, 0},
+		{"one-reading dip", []float64{.9, .9, .3, .9, .9}, 0, 0},
+		{"one-reading spike", []float64{.3, .3, .9, .3, .3}, 0, 0},
+		{"rise seen once at the end", []float64{.3, .3, .9}, 0, 0},
+		{"lasting recovery", []float64{.9, .3, .3, .5, .5}, 1, .2},
+		{"two recoveries", []float64{.2, .2, .4, .4, .1, .1, .3, .3}, 2, .4},
+	} {
+		got := SummarizeShortWindows(series(tc.values...), reset)
+		if got.Windows != 1 || got.MidWindowRecoveries != tc.recoveries || math.Abs(got.RecoveredWithoutReset-tc.recovered) > 1e-9 {
+			t.Errorf("%s: %#v", tc.name, got)
+		}
+	}
+	// A recovery ends the blocked time: at the limit from 00:10 until the
+	// window came back at 00:30, then again from 01:00 to the reset.
+	blocked := SummarizeShortWindows(series(.5, 0, 0, .4, .4, .4, 0, 0), reset)
+	if blocked.Exhausted != 1 || blocked.MidWindowRecoveries != 1 || math.Abs(blocked.MinutesExhausted-(20+240)) > 1e-9 {
+		t.Fatalf("blocked = %#v", blocked)
+	}
+	// A one-reading spike out of the limit does not end the blocked time.
+	spike := SummarizeShortWindows(series(0, 0, .5, 0, 0), reset)
+	if spike.MidWindowRecoveries != 0 || math.Abs(spike.MinutesExhausted-300) > 1e-9 {
+		t.Fatalf("spike = %#v", spike)
+	}
+}

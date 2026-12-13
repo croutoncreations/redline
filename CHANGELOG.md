@@ -10,7 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Launch metrics report how often each account's 5-hour window held work back:
   `short_window_blocks` and `short_window_block_rate` (automatic checks that waited on the 5-hour
-  reserve), `short_windows` (windows read, how many ran out, and minutes spent at the limit), and
+  reserve), `short_windows` (windows read, how many ran out, minutes spent at the limit, and allowance
+  that came back mid-window by more than 5 points), and
   `jobs.short_limit_failures` (Antigravity runs cut off by the 5-hour limit). Antigravity's Gemini
   and partner pools are reported separately.
 
