@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"unicode/utf8"
 
@@ -17,11 +18,15 @@ import (
 
 // An account's agy_path is checked instead of agy on PATH.
 func TestCatalogUsesTheConfiguredAgy(t *testing.T) {
+	// Discovery inspects the CLIs concurrently.
+	var mu sync.Mutex
 	var looked []string
 	service := discovery.Service{
 		AgyPath: "/opt/google/bin/agy",
 		LookPath: func(name string) (string, error) {
+			mu.Lock()
 			looked = append(looked, name)
+			mu.Unlock()
 			if name == "/opt/google/bin/agy" {
 				return name, nil
 			}
@@ -40,6 +45,8 @@ func TestCatalogUsesTheConfiguredAgy(t *testing.T) {
 		},
 	}
 	agy := findHarness(t, service.Discover(t.Context()), "antigravity")
+	mu.Lock()
+	defer mu.Unlock()
 	if !agy.Installed || agy.Version != "1.5.30" || len(agy.Models["antigravity"]) != 1 || slices.Contains(looked, "agy") {
 		t.Fatalf("antigravity = %#v looked = %v", agy, looked)
 	}
