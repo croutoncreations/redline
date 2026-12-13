@@ -2580,7 +2580,7 @@ func profileHarnessFitsAccount(profile domain.ExecutionProfile, account config.P
 		case pool:
 			return nil
 		case "":
-			return fmt.Errorf("account %q is the Antigravity %s pool: the profile must name an agy model from it, and its model must be one `agy models` lists, for example %s; %q is not one Redline knows",
+			return fmt.Errorf("account %q is the Antigravity %s pool: the profile must name an agy model from it (see `agy models`), and its model must be a gemini-… model on the Gemini pool or a claude-… or gpt-… model on the Claude and GPT pool, for example %s; %q is neither",
 				profile.ProviderAccountID, pool, antigravityExampleModel(pool), profile.Model)
 		default:
 			return fmt.Errorf("account %q is the Antigravity %s pool, but model %q draws on the other pool: the model must be from this pool, such as %s, or the profile must use the account for that pool",

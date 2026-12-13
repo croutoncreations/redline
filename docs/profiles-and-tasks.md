@@ -220,18 +220,27 @@ snapshot records the `agy --version` that produced it.
 A profile on an Antigravity account uses the `antigravity` harness, and only that harness may use
 the account. The profile must name an `agy` model from the account's group (`agy models` lists
 them), for example `gemini-4-neon-medium` on the Gemini account or `claude-sonnet-5-5-medium` on the
-Claude and GPT account. The model is always passed, so a run never falls back to the CLI's own
-default, which may be in the other group.
+Claude and GPT account. The model is always passed, so a run never uses the CLI's own default,
+which may be in the other group.
 
 A run starts `agy` headless in the job's workspace with the account's `agy_path`. The prompt goes
 in on standard input, not on the command line. The run uses your own
 `~/.gemini/antigravity-cli/settings.json`, plus one rule for that run only: the agent may create
 and edit files in the workspace. Your settings file is never changed. Commands, network access and
-everything else follow your settings, as when you run `agy` yourself. To give a profile more,
-add flags under **Harness args**, for example `--dangerously-skip-permissions` (no prompts and no
-restrictions; only for repositories you trust), `--sandbox`, `--effort high` or
-`--print-timeout 30m`. Redline refuses harness args that would change the prompt, model, output,
-settings or workspace, or move the run to a remote agent.
+everything else follow your settings, as when you run `agy` yourself. In testing (agy 1.5.30), a
+symlink in the repository pointing outside the workspace, and agy settings files committed in the
+repository, did not extend that rule beyond the workspace.
+
+To give a profile more, add flags under **Harness args**. A profile may use only these:
+`--dangerously-skip-permissions` (no prompts and no restrictions; only for repositories you trust),
+`--sandbox`, `--mode`, `--effort`, `--print-timeout` (there is no limit otherwise),
+`--json-schema`, `--log-file` and `--disable-slash-commands`. Anything else, including a bare word,
+`--agent` (an agent can choose its own model), or a flag Redline sets, is refused when the profile
+is saved. Redline's own flags come after the profile's.
+
+The model must be a `gemini-…` model on the Gemini account or a `claude-…` or `gpt-…` model on the
+Claude and GPT account. `agy` refuses a model id it does not know rather than using its default,
+and Redline fails a run if `agy` reports starting with a different model than the profile's.
 
 `agy` reports success even when headless mode refused an action the job needed. Redline reads the
 run's result and marks such a run **failed**, naming what was refused and how to allow it. A

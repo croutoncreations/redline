@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/croutoncreations/redline/internal/artifacts"
 	redprocess "github.com/croutoncreations/redline/internal/process"
@@ -28,19 +30,6 @@ var agyUserSettingsPath = func() string {
 		return ""
 	}
 	return filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")
-}
-
-// agyReservedArgs are flags Redline sets for an Antigravity run. A profile
-// that set them could feed the run a different prompt or output format,
-// replace the settings that let it edit its workspace, add folders outside
-// the workspace, resume another conversation, or move the run off this
-// machine onto quota Redline does not schedule. The model is the profile's
-// model field, which is checked against the account's pool.
-var agyReservedArgs = []string{
-	"-p", "--print", "--prompt", "-i", "--prompt-interactive",
-	"--input-format", "--output-format", "--settings", "--model", "--add-dir",
-	"-c", "--continue", "-r", "--conversation", "--resume",
-	"--project", "--new-project", "--remote-agent", "--remote-control",
 }
 
 // buildAntigravityCommand runs `agy` headless the way it runs for its owner:
@@ -80,9 +69,11 @@ func buildAntigravityCommand(base redprocess.Command, request Request, prompt st
 		base.Name = request.Profile.AgyPath
 	}
 	base.Env = redprocess.WithoutGoogleCredentials(base.Env)
-	base.Args = []string{"--input-format", "stream-json", "--output-format", "stream-json",
-		"--model", model, "--settings", path}
-	base.Args = append(base.Args, request.Profile.HarnessArgs...)
+	// The profile's flags come first, so Redline's own follow and win if a
+	// flag is ever given twice.
+	base.Args = append([]string{}, request.Profile.HarnessArgs...)
+	base.Args = append(base.Args, "--input-format", "stream-json", "--output-format", "stream-json",
+		"--model", model, "--settings", path)
 	// --print takes the next argument as its prompt; an empty value placed
 	// last makes it read the stream-json message from stdin instead.
 	base.Args = append(base.Args, "--print=")
@@ -138,6 +129,7 @@ func agyRunSettings(userSettings, workspace string) ([]byte, error) {
 // agyOutcome is what a finished agy run's stream says about it.
 type agyOutcome struct {
 	sawResult     bool
+	model         string // the model agy's init event says it started with
 	status        string
 	err           string
 	denied        []string
@@ -157,7 +149,10 @@ func readAgyOutcome(outputFile, errorFile string) agyOutcome {
 		scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
 		for scanner.Scan() {
 			var event struct {
-				Event  string `json:"event"`
+				Event string `json:"event"`
+				Init  *struct {
+					Model string `json:"model"`
+				} `json:"init"`
 				Result *struct {
 					ConversationID string `json:"conversation_id"`
 					Status         string `json:"status"`
@@ -167,7 +162,13 @@ func readAgyOutcome(outputFile, errorFile string) agyOutcome {
 					} `json:"denied_actions"`
 				} `json:"result"`
 			}
-			if json.Unmarshal(scanner.Bytes(), &event) != nil || event.Event != "result" || event.Result == nil {
+			if json.Unmarshal(scanner.Bytes(), &event) != nil {
+				continue
+			}
+			if event.Event == "init" && event.Init != nil && outcome.model == "" {
+				outcome.model = event.Init.Model
+			}
+			if event.Event != "result" || event.Result == nil {
 				continue
 			}
 			outcome.sawResult = true
@@ -185,13 +186,20 @@ func readAgyOutcome(outputFile, errorFile string) agyOutcome {
 	return outcome
 }
 
+// agyStderrEvidenceLines is how much of the end of stderr names the error
+// that ended a failed run.
+const agyStderrEvidenceLines = 5
+
 // classifyAgyError reads a failed run's result error and stderr for a
 // sign-out or a used-up quota. It is only called for runs that did not
 // succeed: agy logs and retries transient errors in runs that then finish.
 func classifyAgyError(outcome *agyOutcome, errorFile string) {
+	// The result error, then only the last lines of stderr: where agy puts
+	// the error that ended the run, not ones it logged and retried earlier.
 	evidence := strings.ToLower(outcome.err)
 	if data, err := artifacts.ReadFileTail(errorFile, 64*1024); err == nil {
-		evidence += "\n" + strings.ToLower(string(data))
+		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+		evidence += "\n" + strings.ToLower(strings.Join(lines[max(0, len(lines)-agyStderrEvidenceLines):], "\n"))
 	}
 	outcome.signedOut = strings.Contains(evidence, "authentication required. run 'agy'") ||
 		strings.Contains(evidence, "not signed in; run 'agy login'") ||
@@ -204,8 +212,12 @@ func classifyAgyError(outcome *agyOutcome, errorFile string) {
 // antigravityFailure explains why a finished agy run failed, or returns "".
 // agy exits 0 with status SUCCESS even when headless mode refused an action
 // the job needed, so a refusal fails the run here.
-func antigravityFailure(exitCode int, outcome agyOutcome) string {
+func antigravityFailure(exitCode int, outcome agyOutcome, model string) string {
 	switch {
+	case outcome.model != "" && !strings.EqualFold(outcome.model, model):
+		// The quota spent was not the one the run was scheduled against.
+		return "Antigravity ran model " + firstLine(outcome.model) + " instead of the profile's " + model +
+			"; check the agy settings and the profile's harness args, then retry this job."
 	case outcome.signedOut:
 		return "Antigravity CLI is signed out. Run `agy login`, then retry this job."
 	case outcome.quotaExceeded:
@@ -228,34 +240,67 @@ func antigravityFailure(exitCode int, outcome agyOutcome) string {
 	return ""
 }
 
+// firstLine is the first line of agy's error, at most 200 bytes, with
+// anything that looks like an email address removed: it is stored on the
+// run and can reach notifications.
 func firstLine(text string) string {
 	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	line = emailLike.ReplaceAllString(line, "<account>")
+	if len(line) > 200 {
+		cut := 200
+		for cut > 0 && !utf8.RuneStart(line[cut]) {
+			cut--
+		}
+		line = line[:cut] + "…"
+	}
 	return line
 }
 
-// ValidateAntigravityHarnessArgs rejects arguments Redline sets itself.
+var emailLike = regexp.MustCompile(`[^\s@<>"'()]+@[^\s@<>"'()]+\.[A-Za-z]{2,}`)
+
+// agyProfileFlags are the agy flags a profile may add (from `agy --help`,
+// 1.5.30), and whether each takes a value. Anything else is refused: a bare
+// word would be read as a subcommand (`logout`) or a prompt, and the flags
+// Redline sets (prompt, input and output, model, settings, folders,
+// conversations, remote agents and projects) must not be overridden. --agent
+// is left out because an agent definition can choose its own model.
+var agyProfileFlags = map[string]bool{
+	"--dangerously-skip-permissions": false,
+	"--disable-slash-commands":       false,
+	"--sandbox":                      false,
+	"--effort":                       true,
+	"--json-schema":                  true,
+	"--log-file":                     true,
+	"--mode":                         true,
+	"--print-timeout":                true,
+}
+
+// validateAntigravityHarnessArgs accepts only the flags in agyProfileFlags,
+// each with its value as the next argument or after "=".
 func validateAntigravityHarnessArgs(args []string) error {
-	unsupported := func(name string) error {
-		return fmt.Errorf("harness_args %s is unsupported for antigravity: Redline sends the prompt, chooses the model from the profile, and gives the run its settings and workspace", name)
-	}
-	for index, arg := range args {
-		name, _, _ := strings.Cut(arg, "=")
-		// "--" would turn Redline's trailing --print= into a positional.
-		if name == "--" || slices.Contains(agyReservedArgs, name) {
-			return unsupported(name)
+	for index := 0; index < len(args); index++ {
+		arg := args[index]
+		name, _, joined := strings.Cut(arg, "=")
+		takesValue, known := agyProfileFlags[name]
+		if !known {
+			return fmt.Errorf("harness_args %q is unsupported for antigravity: a profile may add only %s; Redline sends the prompt, chooses the model from the profile, and gives the run its settings and workspace",
+				arg, strings.Join(sortedAgyProfileFlags(), ", "))
 		}
-		// Joined short forms such as -pPROMPT or -rID.
-		if len(arg) > 2 && arg[0] == '-' && arg[1] != '-' && slices.Contains(agyReservedArgs, arg[:2]) {
-			return unsupported(arg[:2])
-		}
-		// A value flag with nothing after it would take Redline's --print=
-		// as its value.
-		if index == len(args)-1 && slices.Contains(agyValueFlags, arg) {
-			return fmt.Errorf("harness_args %s needs a value", arg)
+		if takesValue && !joined {
+			if index+1 >= len(args) {
+				return fmt.Errorf("harness_args %s is unsupported without a value", arg)
+			}
+			index++
 		}
 	}
 	return nil
 }
 
-// agyValueFlags take the next argument as their value (from `agy --help`).
-var agyValueFlags = []string{"--agent", "--effort", "--json-schema", "--log-file", "--mode", "--print-timeout"}
+func sortedAgyProfileFlags() []string {
+	names := make([]string, 0, len(agyProfileFlags))
+	for name := range agyProfileFlags {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}

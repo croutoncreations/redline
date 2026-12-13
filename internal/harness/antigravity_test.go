@@ -51,8 +51,8 @@ func TestAntigravityCommandRunsAgyHeadlessWithWorkspaceEdits(t *testing.T) {
 		t.Fatalf("name=%q dir=%q", command.Name, command.Dir)
 	}
 	args := strings.Join(command.Args, " ")
-	settingsPath := command.Args[7]
-	want := "--input-format stream-json --output-format stream-json --model gemini-4-hydrogen-low --settings " + settingsPath + " --effort high --print="
+	settingsPath := command.Args[9]
+	want := "--effort high --input-format stream-json --output-format stream-json --model gemini-4-hydrogen-low --settings " + settingsPath + " --print="
 	if args != want {
 		t.Fatalf("args = %s\nwant  %s", args, want)
 	}
@@ -158,17 +158,22 @@ func TestAntigravityUsesTheAccountsAgy(t *testing.T) {
 	}
 }
 
-func TestAntigravityReservedHarnessArgs(t *testing.T) {
+func TestAntigravityHarnessArgsAreAnAllowlist(t *testing.T) {
 	for _, args := range [][]string{
-		{"--settings", "{}"}, {"--settings={}"}, {"--model", "x"}, {"--print", "hi"}, {"-p", "hi"},
-		{"--add-dir", "/"}, {"--"}, {"-pPROMPT"}, {"-rabc"}, {"--effort"}, {"--sandbox", "--mode"}, {"--output-format", "text"}, {"--input-format=text"}, {"--conversation", "abc"},
-		{"-c"}, {"--remote-agent"}, {"--project", "p"},
+		{"--settings", "{}"}, {"--settings={}"}, {"--model", "x"}, {"-m", "x"}, {"--print", "hi"}, {"-p", "hi"},
+		{"--add-dir", "/"}, {"--output-format", "text"}, {"--input-format=text"}, {"--conversation", "abc"},
+		{"-c"}, {"--remote-agent"}, {"--project", "p"}, {"--"}, {"-pPROMPT"}, {"--agent", "fast"},
+		// Bare words would be read as a subcommand or a prompt.
+		{"logout"}, {"--effort", "high", "extra"}, {"some prompt"},
+		// A value flag with no value would take Redline's --print=.
+		{"--effort"}, {"--sandbox", "--mode"},
 	} {
 		if err := ValidateHarnessArgs(HarnessAntigravity, args); err == nil {
 			t.Fatalf("%v accepted", args)
 		}
 	}
-	if err := ValidateHarnessArgs(HarnessAntigravity, []string{"--dangerously-skip-permissions", "--sandbox", "--effort", "high", "--print-timeout", "30m", "--mode", "plan"}); err != nil {
+	if err := ValidateHarnessArgs(HarnessAntigravity, []string{"--dangerously-skip-permissions", "--sandbox", "--effort", "high",
+		"--print-timeout=30m", "--mode", "plan", "--disable-slash-commands"}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -205,6 +210,13 @@ func TestAntigravityOutcome(t *testing.T) {
 		// printed a sign-in message must not read as agy being signed out.
 		// A rate limit agy logged and retried does not fail a finished run.
 		{"retried rate limit", fixture("agy-stream.jsonl"), "RESOURCE_EXHAUSTED: retrying; 5-hour usage limit reached?\n", 0, ""},
+		{"model other than the profile's", `{"event":"init","init":{"model":"gemini-4-neon-high"}}` + "\n" +
+			`{"event":"result","result":{"status":"SUCCESS","response":"done"}}` + "\n", "", 0, "Antigravity ran model gemini-4-neon-high"},
+		// Only the end of stderr names the error that ended a failed run.
+		{"old logged sign-in line", `{"event":"result","result":{"status":"ERROR","error":"tool crashed"}}` + "\n",
+			"run 'agy login' to sign in (retrying)\n1\n2\n3\n4\n5\n6\n", 1, "Antigravity run failed: tool crashed"},
+		{"error with an address", `{"event":"result","result":{"status":"ERROR","error":"account owner@example.com is not entitled"}}` + "\n",
+			"", 1, "Antigravity run failed: account <account> is not entitled"},
 		{"tool output mentioning sign-in", `{"event":"step_update","step_update":{"tool_info":{"output":"not signed in; run 'agy login' to sign in"}}}` + "\n" +
 			`{"event":"result","result":{"status":"SUCCESS","response":"done"}}` + "\n", "", 0, ""},
 	} {
@@ -213,7 +225,7 @@ func TestAntigravityOutcome(t *testing.T) {
 		if tc.exit != 0 || !outcome.sawResult || !strings.EqualFold(outcome.status, "SUCCESS") {
 			classifyAgyError(&outcome, errFile)
 		}
-		got := antigravityFailure(tc.exit, outcome)
+		got := antigravityFailure(tc.exit, outcome, "gemini-4-hydrogen-low")
 		if (tc.want == "") != (got == "") || !strings.HasPrefix(got, tc.want) {
 			t.Fatalf("%s: failure = %q, want prefix %q", tc.name, got, tc.want)
 		}

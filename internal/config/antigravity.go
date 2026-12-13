@@ -34,11 +34,13 @@ func (p Provider) EffectiveAntigravityPool() string {
 	return strings.ToLower(strings.TrimSpace(p.AntigravityPool))
 }
 
-// AntigravityModelPool is the pool an `agy` model id draws on, or "" when
-// the id is not one Redline knows. Ids are as `agy models` lists them:
-// gemini-4-neon-high, gemini-pro-orchestrator, claude-opus-5-5-medium.
-// Unknown ids are refused rather than guessed, so a run never spends a pool
-// it was not scheduled against.
+// AntigravityModelPool is the pool an `agy` model id draws on, by its family
+// prefix, or "" for any other id. Ids are as `agy models` lists them:
+// gemini-4-neon-high, gemini-pro-orchestrator, claude-opus-5-5-medium. A
+// misspelled id in the right family passes here, but agy itself refuses an
+// id it does not know (the run fails with "invalid model selection") rather
+// than falling back to its default, and the harness checks the model agy
+// reports it started with.
 func AntigravityModelPool(model string) string {
 	id := strings.ToLower(strings.TrimSpace(model))
 	switch {

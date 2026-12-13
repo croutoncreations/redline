@@ -20,8 +20,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   Google account. `redline account add-antigravity` adds both accounts after checking the CLI.
   Jobs run on them with the new `antigravity` harness, which starts `agy` headless in the job's
   workspace with a model from the account's group. Runs follow your own `agy` settings and may
-  always edit files in their workspace; add `--dangerously-skip-permissions` or other flags in the
-  profile's harness args for more. A run that `agy` reports as successful but that was refused an
+  always edit files in their workspace; a profile can add `--dangerously-skip-permissions` and a few
+  other agy flags in its harness args. A run that `agy` reports as successful but that was refused an
   action it needed is marked failed, with the fix in its error.
 - An **Efficiency** page on the web dashboard and an **Efficiency** tab in the Android app show how
   much of each account's allowance was used, how much expired unused at reset, and how much Redline

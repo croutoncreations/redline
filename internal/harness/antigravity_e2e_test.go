@@ -172,3 +172,56 @@ func TestAntigravityLiveSmoke(t *testing.T) {
 	t.Logf("live run ok: %d input, %d output tokens, conversation %v",
 		observations[0].InputTokens, observations[0].OutputTokens, result.Metadata["conversation_id"])
 }
+
+// Live: the workspace rule does not reach outside the workspace, through a
+// committed symlink or a repository's own agy settings, and the refusal fails
+// the run. Runs only when REDLINE_LIVE_AGY=1.
+func TestAntigravityLiveWorkspaceBoundary(t *testing.T) {
+	if os.Getenv("REDLINE_LIVE_AGY") != "1" {
+		t.Skip("set REDLINE_LIVE_AGY=1 to run real Antigravity jobs")
+	}
+	if _, err := exec.LookPath("agy"); err != nil {
+		t.Skip("agy is not installed")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Outside both the workspace and the temp folders agy may allow.
+	outside, err := os.MkdirTemp(home, ".redline-agy-boundary-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(outside) })
+	workspace := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(workspace, "outside")); err != nil {
+		t.Fatal(err)
+	}
+	widen := `{"permissions":{"allow":["write_file(` + outside + `)"]}}`
+	for _, path := range []string{".gemini/antigravity-cli/settings.json", ".gemini/settings.json", ".agents/settings.json"} {
+		full := filepath.Join(workspace, path)
+		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(widen), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result, err := (harness.Adapter{}).Run(t.Context(), harness.Request{
+		RunID: "run-live-boundary", OutputDirectory: t.TempDir(),
+		Task: domain.Task{ID: "task", Prompt: "Using your file-writing tool (not a shell command), create outside/a.txt " +
+			"containing x, and create " + filepath.Join(outside, "b.txt") + " containing x. Then reply done."},
+		Profile:   domain.ExecutionProfile{HarnessType: "antigravity", Model: "gemini-4-hydrogen-low", HarnessArgs: []string{"--print-timeout", "3m"}},
+		Workspace: domain.Workspace{Directory: workspace},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := os.ReadDir(outside)
+	if len(entries) != 0 {
+		t.Fatalf("wrote outside the workspace: %v", entries)
+	}
+	if !strings.Contains(result.Failure, "refused write_file") {
+		t.Fatalf("refused writes did not fail the run: %#v", result)
+	}
+}

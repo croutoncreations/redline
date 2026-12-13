@@ -230,7 +230,7 @@ func TestAntigravityProfilesAreCheckedAgainstTheirPool(t *testing.T) {
 		{map[string]any{"harness_type": "antigravity", "model": "claude-opus-5-5-high"}, "draws on the other pool"},
 		{map[string]any{"harness_type": "antigravity", "model": "default"}, "must name an agy model"},
 		{map[string]any{"harness_type": "command", "harness_command": "true"}, "its harness must be antigravity"},
-		{map[string]any{"harness_type": "antigravity", "model": "gemini-4-neon-low", "harness_args": []string{"--settings", "{}"}}, "--settings is unsupported"},
+		{map[string]any{"harness_type": "antigravity", "model": "gemini-4-neon-low", "harness_args": []string{"--settings", "{}"}}, `"--settings\" is unsupported`},
 	} {
 		tc.body["id"], tc.body["provider_account_id"], tc.body["workspace_provider"] = "bad", "agy-gemini", "devx"
 		response := request(t, server, http.MethodPost, "/v1/profiles", tc.body)

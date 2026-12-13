@@ -123,7 +123,7 @@ func (a Adapter) Run(ctx context.Context, request Request) (Result, error) {
 		if exitCode != 0 || !outcome.sawResult || !strings.EqualFold(outcome.status, "SUCCESS") {
 			classifyAgyError(&outcome, result.ErrorFile)
 		}
-		result.Failure = antigravityFailure(exitCode, outcome)
+		result.Failure = antigravityFailure(exitCode, outcome, strings.TrimSpace(request.Profile.Model))
 		if outcome.conversation != "" {
 			result.Metadata = map[string]any{
 				"conversation_id": outcome.conversation,
