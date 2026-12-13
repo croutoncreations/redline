@@ -1022,3 +1022,52 @@ func openTaskDB(t *testing.T) *store.DB {
 	t.Cleanup(func() { _ = db.Close() })
 	return db
 }
+
+func TestFinishedRunsReleaseProviderAndPoolAdmissionSlots(t *testing.T) {
+	t.Parallel()
+	db := openTaskDB(t)
+	ctx := t.Context()
+	now := time.Date(2026, 7, 16, 18, 0, 0, 0, time.UTC)
+	createAdmissionTasks(t, db, now, "fable-one", "fable-two")
+	pools := []string{"weekly", "model:fable:weekly"}
+	limits := store.AdmissionLimits{Provider: 1, Pools: map[string]int{"model:fable:weekly": 1}}
+	if _, err := db.AdmitTaskWithLimits(ctx, "run-one", "fable-one", "claude-main", "rev", pools, limits, now); err != nil {
+		t.Fatal(err)
+	}
+	assertCounts := func(wantRuns, wantPool int) {
+		t.Helper()
+		runs, err := db.ActiveRunCount(ctx, "claude-main")
+		if err != nil || runs != wantRuns {
+			t.Fatalf("active runs = %d, %v; want %d", runs, err, wantRuns)
+		}
+		claims, err := db.ActivePoolClaimCount(ctx, "claude-main", "model:fable:weekly")
+		if err != nil || claims != wantPool {
+			t.Fatalf("active pool claims = %d, %v; want %d", claims, err, wantPool)
+		}
+	}
+	assertCounts(1, 1)
+	// Counts are scoped to the account and pool they were asked about.
+	if n, err := db.ActiveRunCount(ctx, "codex-main"); err != nil || n != 0 {
+		t.Fatalf("other account runs = %d, %v", n, err)
+	}
+	if n, err := db.ActivePoolClaimCount(ctx, "codex-main", "model:fable:weekly"); err != nil || n != 0 {
+		t.Fatalf("other account pool claims = %d, %v", n, err)
+	}
+	if n, err := db.ActivePoolClaimCount(ctx, "claude-main", "model:opus:weekly"); err != nil || n != 0 {
+		t.Fatalf("other pool claims = %d, %v", n, err)
+	}
+	// A running run still holds its slot.
+	if err := db.MarkRunRunning(ctx, "run-one", domain.Workspace{Directory: "/tmp/work"}); err != nil {
+		t.Fatal(err)
+	}
+	assertCounts(1, 1)
+	if err := db.CompleteRun(ctx, "run-one", domain.RunCompletion{State: domain.RunFailed}, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	assertCounts(0, 0)
+	if _, err := db.AdmitTaskWithLimits(ctx, "run-two", "fable-two", "claude-main", "rev", pools, limits,
+		now.Add(2*time.Minute)); err != nil {
+		t.Fatalf("finished run must free its provider and pool slots: %v", err)
+	}
+	assertCounts(1, 1)
+}
