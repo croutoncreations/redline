@@ -33,9 +33,9 @@ func TestIOSDemoPreflight(t *testing.T) {
 		valid bool
 	}{
 		{"", true},
-		{"https://redline-relay.croutonhq.com/v1/mobile/demo/session", true},
-		{"http://redline-relay.croutonhq.com/v1/mobile/demo/session", false},
-		{"https://redline-relay.croutonhq.com/wrong", false},
+		{"https://redline-demo.croutonhq.com/v1/mobile/demo/session", true},
+		{"http://redline-demo.croutonhq.com/v1/mobile/demo/session", false},
+		{"https://redline-demo.croutonhq.com/wrong", false},
 		{"https://demo.example.org/v1/mobile/demo/session", false},
 		{"https://demo.invalid/v1/mobile/demo/session", false},
 		{"https://demo.local/v1/mobile/demo/session", false},

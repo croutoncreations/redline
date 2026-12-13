@@ -1,7 +1,7 @@
 # Crouton HQ iOS beta deployment
 
-Live beta origin: **https://redline-relay.croutonhq.com**. This deployment is
-separate from `redline-relay.croutoncreations.com` and its paid host issuer.
+Live beta origin: **https://redline-demo.croutonhq.com**. This deployment is
+separate from the paid relay at `redline-relay.croutonhq.com` and its issuer.
 The configuration contains only the dedicated demo issuer's public verifier;
 the private seed is a runtime secret. `npm run deploy` refuses an empty verifier,
 an open relay, or the retired production issuer.
@@ -40,7 +40,7 @@ the Worker runtime secret, never as an image/build variable:
 ```sh
 npx wrangler secret put REDLINE_DEMO_SIGNING_SEED < "$HOME/.config/redline/hq-demo-issuer.seed"
 npm run deploy
-curl --fail https://redline-relay.croutonhq.com/v1/mobile/demo/health
+curl --fail https://redline-demo.croutonhq.com/v1/mobile/demo/health
 ```
 
 `create-issuer.js` refuses to overwrite an issuer or place it in this checkout.

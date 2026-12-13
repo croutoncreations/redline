@@ -216,7 +216,7 @@ real camera hardware, cellular/VPN changes, or delivery while the phone is locke
 ## Crouton HQ hosted demo
 
 The live beta endpoint is
-`https://redline-relay.croutonhq.com/v1/mobile/demo/session`. Deployment files
+`https://redline-demo.croutonhq.com/v1/mobile/demo/session`. Deployment files
 live in [deploy/ios-beta](../deploy/ios-beta/README.md). Live smoke checks cover
 HTTPS bootstrap, Noise pairing, usage/queue/runs, session isolation, and release.
 This is a bounded testing service; load/availability checks are still needed
@@ -228,7 +228,7 @@ The release script selects the HQ endpoint. To override a simulator build:
 cd mobile/ios
 xcodebuild -project Redline.xcodeproj -scheme Redline \
   -destination 'generic/platform=iOS Simulator' -derivedDataPath .build-xcode \
-  REDLINE_DEMO_SESSION_URL=https://redline-relay.croutonhq.com/v1/mobile/demo/session \
+  REDLINE_DEMO_SESSION_URL=https://redline-demo.croutonhq.com/v1/mobile/demo/session \
   CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- build
 ```
 
@@ -335,7 +335,7 @@ REDLINE_IOS_BUILD_NUMBER=1 ./scripts/release-ios.sh upload
 
 Archive and export are local. Version 1.0.0 includes the offline demo by default.
 To include the hosted option, select `hosted_demo` in CI or set
-`REDLINE_IOS_DEMO_SESSION_URL=https://redline-relay.croutonhq.com/v1/mobile/demo/session`
+`REDLINE_IOS_DEMO_SESSION_URL=https://redline-demo.croutonhq.com/v1/mobile/demo/session`
 during archive. Upload checks the privacy URL and any archived broker health endpoint. Archives
 are not overwritten. Use an increasing build number and set
 `REDLINE_IOS_VERSION` as needed. Automatic signing uses Xcode's signed-in account;

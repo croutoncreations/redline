@@ -8,12 +8,12 @@
   "preview_urls": false,
   "routes": [
     {
-      "pattern": "redline-relay.croutonhq.com",
+      "pattern": "redline-demo.croutonhq.com",
       "custom_domain": true
     }
   ],
   "vars": {
-    "PUBLIC_ORIGIN": "https://redline-relay.croutonhq.com",
+    "PUBLIC_ORIGIN": "https://redline-demo.croutonhq.com",
     "ALLOW_UNENTITLED": "false",
     "ENTITLEMENT_PUBLIC_KEY": "6AdNUToaGmituGtey+XjOjb7Y26rcyFG59Omp7A4F9c=",
     "MAX_CLIENTS_DEFAULT": "1"

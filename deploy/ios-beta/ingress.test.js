@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { handle } from "./ingress.js";
 
-const origin = "https://redline-relay.croutonhq.com";
+const origin = "https://redline-demo.croutonhq.com";
 const endpoint = `${origin}/v1/mobile/demo/session`;
 function environment() {
   const requests = [], names = [];

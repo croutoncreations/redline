@@ -13,4 +13,4 @@ USER 65532:65532
 EXPOSE 7447
 # The Worker supplies the issuer seed as a runtime secret, never an image layer.
 # Only its private container binding can reach this listener.
-ENTRYPOINT ["/broker", "--container-listen", "--listen=0.0.0.0:7447", "--public-url=https://container", "--relay-url=https://redline-relay.croutonhq.com", "--trusted-proxies=0.0.0.0/0,::/0", "--max-sessions=8", "--lifetime=30m"]
+ENTRYPOINT ["/broker", "--container-listen", "--listen=0.0.0.0:7447", "--public-url=https://container", "--relay-url=https://redline-demo.croutonhq.com", "--trusted-proxies=0.0.0.0/0,::/0", "--max-sessions=8", "--lifetime=30m"]

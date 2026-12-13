@@ -27,7 +27,7 @@ func (f fallback) DoFull(method, path, body string) (string, error) {
 }
 
 func main() {
-	endpoint := flag.String("endpoint", "https://redline-relay.croutonhq.com/v1/mobile/demo/session", "deployed HTTPS synthetic broker")
+	endpoint := flag.String("endpoint", "https://redline-demo.croutonhq.com/v1/mobile/demo/session", "deployed HTTPS synthetic broker")
 	flag.Parse()
 	if err := check(*endpoint); err != nil {
 		fmt.Fprintln(os.Stderr, err)

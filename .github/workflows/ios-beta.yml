@@ -32,7 +32,7 @@ jobs:
       REDLINE_IOS_TEAM_ID: VALSDN267N
       REDLINE_IOS_VERSION: ${{ inputs.version }}
       REDLINE_IOS_BUILD_NUMBER: ${{ github.run_number }}
-      REDLINE_IOS_DEMO_SESSION_URL: ${{ inputs.hosted_demo && 'https://redline-relay.croutonhq.com/v1/mobile/demo/session' || '' }}
+      REDLINE_IOS_DEMO_SESSION_URL: ${{ inputs.hosted_demo && 'https://redline-demo.croutonhq.com/v1/mobile/demo/session' || '' }}
       REDLINE_ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
       REDLINE_ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
     steps:
