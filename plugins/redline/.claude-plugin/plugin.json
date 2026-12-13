@@ -11,6 +11,7 @@
   "homepage": "https://croutonhq.com/redline",
   "repository": "https://github.com/croutoncreations/redline",
   "license": "Apache-2.0",
+  "icon": "./.claude-plugin/icon.png",
   "keywords": [
     "redline",
     "mcp",

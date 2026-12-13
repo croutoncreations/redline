@@ -11,6 +11,7 @@ repository; use it locally, then submit later if you choose.
 |---|---|
 | [`plugins/redline/`](../plugins/redline/) | Plugin root for `claude --plugin-dir` |
 | [`plugins/redline/.claude-plugin/plugin.json`](../plugins/redline/.claude-plugin/plugin.json) | Manifest |
+| [`plugins/redline/.claude-plugin/icon.png`](../plugins/redline/.claude-plugin/icon.png) | Square app icon (1024×1024 PNG from macOS `AppIcon.icns`) |
 | [`plugins/redline/.mcp.json`](../plugins/redline/.mcp.json) | `redline mcp` stdio config |
 | [`plugins/redline/skills/`](../plugins/redline/skills/) | `/redline:check-capacity`, `/redline:queue-job`, `/redline:setup` |
 | [`.claude-plugin/marketplace.json`](../.claude-plugin/marketplace.json) | Optional local marketplace catalog (repo root) |

@@ -13,6 +13,7 @@ meant for local testing and a future, deliberate marketplace submission.
 ```text
 plugins/redline/                 ← plugin root (--plugin-dir points here)
   .claude-plugin/plugin.json     ← manifest (name, description, keywords, …)
+  .claude-plugin/icon.png        ← 1024² app icon (from macOS AppIcon.icns)
   .mcp.json                      ← stdio MCP: `redline mcp`
   skills/
     check-capacity/SKILL.md      ← /redline:check-capacity

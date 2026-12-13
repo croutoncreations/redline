@@ -3,6 +3,7 @@
 package claudeplugin
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -61,16 +62,44 @@ func TestPluginManifest(t *testing.T) {
 	if !ok || len(keywords) == 0 {
 		t.Fatal("keywords must be a non-empty array")
 	}
+	if manifest["icon"] != "./.claude-plugin/icon.png" {
+		t.Fatalf("icon = %v, want ./.claude-plugin/icon.png", manifest["icon"])
+	}
 
-	// Only plugin.json belongs under .claude-plugin/.
+	// .claude-plugin/ holds the manifest plus the directory listing icon only.
 	entries, err := os.ReadDir(filepath.Join(pluginRoot, ".claude-plugin"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	allowed := map[string]bool{"plugin.json": true, "icon.png": true}
 	for _, entry := range entries {
-		if entry.Name() != "plugin.json" {
+		if !allowed[entry.Name()] {
 			t.Fatalf("unexpected file under .claude-plugin/: %s", entry.Name())
 		}
+	}
+}
+
+func TestPluginIconPNG(t *testing.T) {
+	root := repoRoot(t)
+	path := filepath.Join(root, "plugins", "redline", ".claude-plugin", "icon.png")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const maxBytes = 2 * 1024 * 1024
+	if len(raw) == 0 || len(raw) >= maxBytes {
+		t.Fatalf("icon.png size = %d, want (0, %d)", len(raw), maxBytes)
+	}
+	if len(raw) < 24 || string(raw[:8]) != "\x89PNG\r\n\x1a\n" {
+		t.Fatal("icon.png must be a PNG")
+	}
+	width := binary.BigEndian.Uint32(raw[16:20])
+	height := binary.BigEndian.Uint32(raw[20:24])
+	if width != height {
+		t.Fatalf("icon must be square, got %dx%d", width, height)
+	}
+	if width < 512 || width > 2048 {
+		t.Fatalf("icon side = %d, want 512–2048", width)
 	}
 }
 
