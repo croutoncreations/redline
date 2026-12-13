@@ -49,7 +49,11 @@ type Service struct {
 	ReadFile        func(string) ([]byte, error)
 	CodexModelsPath string
 	PiModelsPath    string
-	Now             func() time.Time
+	// AgyPath is the agy an Antigravity account is configured with
+	// (agy_path), checked instead of agy on PATH so discovery sees the same
+	// CLI the account's usage and runs use. Empty means PATH.
+	AgyPath string
+	Now     func() time.Time
 }
 
 func (s Service) Discover(ctx context.Context) Catalog {
@@ -60,6 +64,7 @@ func (s Service) Discover(ctx context.Context) Catalog {
 		// "agent" is common enough that the first one on PATH may be another
 		// tool entirely.
 		{"cursor-agent", "Cursor CLI", "cursor-agent"},
+		{"antigravity", "Antigravity CLI", "agy"},
 		{"pi", "Pi", "pi"},
 		{"hermes", "Hermes", "hermes"},
 	}
@@ -69,7 +74,11 @@ func (s Service) Discover(ctx context.Context) Catalog {
 		versions.Add(1)
 		go func() {
 			defer versions.Done()
-			catalog.Harnesses[index] = s.inspect(ctx, spec.id, spec.label, spec.binary, []string{"--version"})
+			binary := spec.binary
+			if spec.id == "antigravity" && s.AgyPath != "" {
+				binary = s.AgyPath
+			}
+			catalog.Harnesses[index] = s.inspect(ctx, spec.id, spec.label, binary, []string{"--version"})
 		}()
 	}
 	versions.Wait()
@@ -101,6 +110,16 @@ func (s Service) Discover(ctx context.Context) Catalog {
 			if harness.Installed && harness.Authentication == "authenticated" {
 				if output, err := s.run()(ctx, harness.Path, "models"); err == nil {
 					harness.Models = map[string][]Model{"cursor": ParseCursorModels(string(output))}
+				} else {
+					harness.Error = "list models: " + firstLine(string(output))
+				}
+			}
+		case "antigravity":
+			// Listed only when signed in. Models are keyed by the provider,
+			// "antigravity"; the dashboard narrows them to the account's pool.
+			if harness.Installed && harness.Authentication == "authenticated" {
+				if output, err := s.run()(ctx, harness.Path, "models"); err == nil {
+					harness.Models = map[string][]Model{"antigravity": ParseAgyModels(string(output))}
 				} else {
 					harness.Error = "list models: " + firstLine(string(output))
 				}
@@ -146,6 +165,10 @@ func (s Service) inspect(ctx context.Context, id, label, binary string, args []s
 		authArgs = []string{"login", "status"}
 	case "claude-code":
 		authArgs = []string{"auth", "status"}
+	case "antigravity":
+		// Exits 0 when signed in and 1 when not; the output names the
+		// account, so it is never kept.
+		authArgs = []string{"login", "--status"}
 	}
 	if id == "cursor-agent" {
 		// `agent status` exits 0 either way; its JSON says which. The output
@@ -208,6 +231,23 @@ func ParseCursorModels(output string) []Model {
 		label = strings.Join(strings.Fields(label), " ")
 		seen[id] = true
 		models = append(models, Model{ID: id, Label: label, Source: "cursor_cli"})
+	}
+	return models
+}
+
+// ParseAgyModels reads `agy models`: "id<TAB>Label" lines after a
+// "Fetching available models..." line.
+func ParseAgyModels(output string) []Model {
+	models := []Model{}
+	seen := map[string]bool{}
+	for _, line := range strings.Split(stripANSI(output), "\n") {
+		id, label, found := strings.Cut(strings.TrimSpace(line), "\t")
+		id, label = strings.TrimSpace(id), strings.Join(strings.Fields(label), " ")
+		if !found || id == "" || strings.ContainsAny(id, " ") || seen[id] {
+			continue
+		}
+		seen[id] = true
+		models = append(models, Model{ID: id, Label: label, Source: "agy_cli"})
 	}
 	return models
 }
@@ -428,7 +468,7 @@ func (s Service) run() func(context.Context, string, ...string) ([]byte, error) 
 		command := exec.CommandContext(commandCtx, name, args...)
 		// Without Cursor credential variables, so the Cursor CLI reports its
 		// own login rather than a key Redline's runs would not use either.
-		command.Env = append(redprocess.WithoutCursorCredentials(os.Environ()), "GATEPOST_HOST_DISABLE=1")
+		command.Env = append(redprocess.WithoutGoogleCredentials(redprocess.WithoutCursorCredentials(os.Environ())), "GATEPOST_HOST_DISABLE=1")
 		return command.CombinedOutput()
 	}
 }
