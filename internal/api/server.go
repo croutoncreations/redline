@@ -1531,8 +1531,6 @@ func (s *Server) providerDecision(w http.ResponseWriter, r *http.Request) {
 	// The budget read stays visible, but the decision is what dispatch does.
 	if reason := config.RunLoginUnknown(s.config.Providers[providerID]); reason != "" {
 		result.Decision, result.Mode, result.Reason = decision.Wait, decision.ModeLoginUnknown, reason
-	} else if reason := config.MonitorOnlyReason(s.config.Providers[providerID]); reason != "" {
-		result.Decision, result.Mode, result.Reason = decision.Wait, decision.ModeMonitorOnly, reason
 	}
 	writeJSON(w, http.StatusOK, decisionResponse{Snapshot: snapshot, Result: result})
 }
@@ -2229,9 +2227,6 @@ func (s *Server) providerCandidates(w http.ResponseWriter, r *http.Request) {
 	} else if reason := config.RunLoginUnknown(s.config.Providers[providerID]); reason != "" {
 		response.DispatchAvailable = false
 		response.ProviderReason = reason
-	} else if reason := config.MonitorOnlyReason(s.config.Providers[providerID]); reason != "" {
-		response.DispatchAvailable = false
-		response.ProviderReason = reason
 	} else if active, countErr := s.store.ActiveRunCount(r.Context(), providerID); countErr != nil {
 		writeError(w, countErr)
 		return
@@ -2442,11 +2437,6 @@ func (s *Server) dispatchCore(
 		response.Result = decision.Result{Decision: decision.Wait, Mode: decision.ModeLoginUnknown, Reason: reason}
 		return response, false, s.recordSchedulerResponse(ctx, request.ProviderAccountID, response)
 	}
-	// Watched but not spendable: never a RUN, never a firesale.
-	if reason := config.MonitorOnlyReason(configuredProvider); reason != "" {
-		response.Result = decision.Result{Decision: decision.Wait, Mode: decision.ModeMonitorOnly, Reason: reason}
-		return response, false, s.recordSchedulerResponse(ctx, request.ProviderAccountID, response)
-	}
 	// An API credits run is given its account's own API key; without one
 	// it would inherit whatever key the service has and bill an unknown
 	// organization. Checked before usage is read, like the login above.
@@ -2573,11 +2563,29 @@ func (s *Server) dispatchCore(
 // default login (or whichever one the service inherited) while being
 // scheduled against this account.
 func profileHarnessFitsAccount(profile domain.ExecutionProfile, account config.Provider) error {
-	// Antigravity is monitored only: no harness runs the agy CLI yet, and
-	// any other harness would bill a different provider than the quota the
-	// account is scheduled against.
+	// An Antigravity account's quota is spent only by the agy CLI, and each
+	// account is one model group: the profile's model must draw on it.
+	// Every other harness bills a different provider, and the agy harness
+	// on any other account would spend quota that account cannot see.
+	if account.IsAntigravity() != (profile.HarnessType == harness.HarnessAntigravity) {
+		if account.IsAntigravity() {
+			return fmt.Errorf("account %q is Google Antigravity: its harness must be antigravity, because only agy spends its quota; %q bills elsewhere",
+				profile.ProviderAccountID, profile.HarnessType)
+		}
+		return fmt.Errorf("the antigravity harness spends Google Antigravity quota, so its account must be an antigravity account; %q runs only on an antigravity account, and it is not one", profile.ProviderAccountID)
+	}
 	if account.IsAntigravity() {
-		return fmt.Errorf("account %q is Google Antigravity, which Redline monitors but cannot run jobs on yet", profile.ProviderAccountID)
+		pool := account.EffectiveAntigravityPool()
+		switch config.AntigravityModelPool(profile.Model) {
+		case pool:
+			return nil
+		case "":
+			return fmt.Errorf("account %q is the Antigravity %s pool: the profile must name an agy model from it, and its model must be one `agy models` lists, for example %s; %q is not one Redline knows",
+				profile.ProviderAccountID, pool, antigravityExampleModel(pool), profile.Model)
+		default:
+			return fmt.Errorf("account %q is the Antigravity %s pool, but model %q draws on the other pool: the model must be from this pool, such as %s, or the profile must use the account for that pool",
+				profile.ProviderAccountID, pool, profile.Model, antigravityExampleModel(pool))
+		}
 	}
 	// API credits pay only for direct API calls made with the account's
 	// key, which Redline injects into pi and command runs (and, on a Claude
@@ -2620,6 +2628,13 @@ func profileHarnessFitsAccount(profile domain.ExecutionProfile, account config.P
 		profile.ProviderAccountID, config.DisplayClaudeConfigDir(account.ClaudeConfigDir), profile.HarnessType)
 }
 
+func antigravityExampleModel(pool string) string {
+	if pool == config.AntigravityPoolPartner {
+		return "claude-sonnet-5-5-medium"
+	}
+	return "gemini-4-neon-medium"
+}
+
 // piModelUnder reports whether model is provider-prefixed with a non-empty
 // model id after the prefix.
 func piModelUnder(model, prefix string) bool {
@@ -2633,8 +2648,12 @@ func piModelUnder(model, prefix string) bool {
 func profileForAccount(profile domain.ExecutionProfile, account config.Provider) domain.ExecutionProfile {
 	profile.ClaudeConfigDir = ""
 	profile.APICreditsVendor, profile.APICreditsKey, profile.APICreditsOrganization = "", "", ""
+	profile.AgyPath = ""
 	if strings.EqualFold(strings.TrimSpace(account.Provider), "claude") {
 		profile.ClaudeConfigDir = config.NormalizeClaudeConfigDir(account.ClaudeConfigDir)
+	}
+	if account.IsAntigravity() {
+		profile.AgyPath = account.AgyBinary()
 	}
 	return profile
 }
@@ -3323,9 +3342,6 @@ func (s *Server) evaluateScheduler(w http.ResponseWriter, r *http.Request) {
 	if !paused {
 		if reason := config.RunLoginUnknown(s.config.Providers[request.ProviderAccountID]); reason != "" {
 			held = decision.Result{Decision: decision.Wait, Mode: decision.ModeLoginUnknown, Reason: reason}
-			paused = true
-		} else if reason := config.MonitorOnlyReason(s.config.Providers[request.ProviderAccountID]); reason != "" {
-			held = decision.Result{Decision: decision.Wait, Mode: decision.ModeMonitorOnly, Reason: reason}
 			paused = true
 		}
 	}

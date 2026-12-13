@@ -144,16 +144,19 @@ func TestAntigravityPoolsAreMonitoredSeparately(t *testing.T) {
 // A signed-out CLI is named as such, and nothing is scheduled.
 func TestAntigravitySignedOutIsNamed(t *testing.T) {
 	agy := &fakeAgyCLI{login: "Not signed in.\n", loginCode: 1, usage: agyUsage(0.96, 0.84, 0.5, 0.25)}
-	server, _ := newAntigravityServer(t, agy)
+	server, db := newAntigravityServer(t, agy)
+	createAntigravityCandidate(t, db, "agy-gemini", "agy-neon", "gemini-4-neon-medium", "gemini-task")
 	refreshAntigravity(t, server)
 	for _, provider := range dashboardFor(t, server).Providers {
 		if provider.ID == "agy-gemini" && provider.UsageSource.Reason != "signed_out" {
 			t.Fatalf("usage source = %+v", provider.UsageSource)
 		}
 	}
-	result := postJSON[cursorEvaluation](t, server.URL+"/v1/scheduler/evaluate", map[string]any{"provider_account_id": "agy-gemini"})
-	if result.Result.Decision == decision.Admit || result.SelectedTask != nil {
-		t.Fatalf("admitted: %#v", result)
+	// Nothing is scheduled: the evaluation fails on unreadable usage.
+	response := request(t, server, http.MethodPost, "/v1/scheduler/evaluate", map[string]any{"provider_account_id": "agy-gemini"})
+	body := readBody(t, response)
+	if (response.StatusCode == http.StatusOK && strings.Contains(body, `"selected_task":{`)) || !strings.Contains(body, "agy login") {
+		t.Fatalf("status = %d body = %s", response.StatusCode, body)
 	}
 }
 
@@ -183,47 +186,64 @@ func TestAntigravityMissingFractionIsUnknown(t *testing.T) {
 	}
 }
 
-// Monitoring only: a queued task never starts, however much quota is left,
-// the decision is WAIT (never RUN or a firesale), and the dashboard says why.
-func TestAntigravityAccountsRunNothingYet(t *testing.T) {
-	agy := &fakeAgyCLI{login: "Signed in as owner@example.com (Google OAuth).\n", usage: agyUsage(1, 1, 1, 1)}
-	server, db := newAntigravityServer(t, agy)
+func createAntigravityCandidate(t *testing.T, db *store.DB, account, profileID, model, taskID string) {
+	t.Helper()
 	if err := db.CreateProfile(t.Context(), domain.ExecutionProfile{
-		ID: "agy-command", ProviderAccountID: "agy-gemini", HarnessType: "command", WorkspaceProvider: "devx",
+		ID: profileID, ProviderAccountID: account, HarnessType: "antigravity", Model: model, WorkspaceProvider: "devx",
 	}, apiNow); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.CreateTask(t.Context(), domain.Task{
-		ID: "agy-task", Name: "agy-task", Priority: 50, ExecutionProfileID: "agy-command", Type: domain.OneOff,
+		ID: taskID, Name: taskID, Priority: 50, ExecutionProfileID: profileID, Type: domain.OneOff,
 	}, apiNow); err != nil {
 		t.Fatal(err)
 	}
-	result := postJSON[cursorEvaluation](t, server.URL+"/v1/scheduler/evaluate", map[string]any{"provider_account_id": "agy-gemini"})
-	if result.SelectedTask != nil || result.Result.Decision != decision.Wait || result.Result.Mode != decision.ModeMonitorOnly {
-		t.Fatalf("evaluate = %#v", result)
+}
+
+// Each pool schedules on its own quota: with Gemini nearly used up and the
+// Claude and GPT pool fresh, only the partner pool's job is selected.
+func TestAntigravitySchedulesEachPoolOnItsOwnQuota(t *testing.T) {
+	agy := &fakeAgyCLI{login: "Signed in as owner@example.com (Google OAuth).\n", usage: agyUsage(0.02, 0.01, 1, 1)}
+	server, db := newAntigravityServer(t, agy)
+	createAntigravityCandidate(t, db, "agy-gemini", "agy-neon", "gemini-4-neon-medium", "gemini-task")
+	createAntigravityCandidate(t, db, "agy-partner", "agy-sonnet", "claude-sonnet-5-5-medium", "partner-task")
+
+	partner := postJSON[cursorEvaluation](t, server.URL+"/v1/scheduler/evaluate", map[string]any{"provider_account_id": "agy-partner"})
+	if partner.SelectedTask == nil || partner.SelectedTask.ID != "partner-task" || partner.Result.Decision == decision.Wait {
+		t.Fatalf("partner evaluate = %#v", partner)
 	}
-	decided := postJSON[decisionResponseForTest](t, server.URL+"/v1/providers/agy-partner/decision", map[string]any{})
-	if decided.Result.Decision != decision.Wait || decided.Result.Mode != decision.ModeMonitorOnly || decided.Snapshot.Short == nil {
-		t.Fatalf("decision = %#v", decided)
+	gemini := postJSON[cursorEvaluation](t, server.URL+"/v1/scheduler/evaluate", map[string]any{"provider_account_id": "agy-gemini"})
+	if gemini.SelectedTask != nil {
+		t.Fatalf("gemini pool nearly empty but selected %#v (%#v)", gemini.SelectedTask, gemini.Result)
 	}
-	resp, err := http.Get(server.URL + "/v1/dashboard")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	var dashboard struct {
-		Providers []struct {
-			ID          string `json:"id"`
-			MonitorOnly string `json:"monitor_only"`
-		} `json:"providers"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&dashboard); err != nil {
-		t.Fatal(err)
-	}
-	for _, provider := range dashboard.Providers {
-		monitorOnly := strings.HasPrefix(provider.ID, "agy-")
-		if (provider.MonitorOnly != "") != monitorOnly {
-			t.Fatalf("%s monitor_only = %q", provider.ID, provider.MonitorOnly)
+}
+
+// Profiles on an Antigravity account must use agy with a model from the
+// account's pool; the API says what to choose instead.
+func TestAntigravityProfilesAreCheckedAgainstTheirPool(t *testing.T) {
+	agy := &fakeAgyCLI{login: "Signed in as owner@example.com (Google OAuth).\n", usage: agyUsage(1, 1, 1, 1)}
+	server, _ := newAntigravityServer(t, agy)
+	for _, tc := range []struct {
+		body map[string]any
+		want string
+	}{
+		{map[string]any{"harness_type": "antigravity", "model": "claude-opus-5-5-high"}, "draws on the other pool"},
+		{map[string]any{"harness_type": "antigravity", "model": "default"}, "must name an agy model"},
+		{map[string]any{"harness_type": "command", "harness_command": "true"}, "its harness must be antigravity"},
+		{map[string]any{"harness_type": "antigravity", "model": "gemini-4-neon-low", "harness_args": []string{"--settings", "{}"}}, "--settings is unsupported"},
+	} {
+		tc.body["id"], tc.body["provider_account_id"], tc.body["workspace_provider"] = "bad", "agy-gemini", "devx"
+		response := request(t, server, http.MethodPost, "/v1/profiles", tc.body)
+		body := readBody(t, response)
+		if response.StatusCode != http.StatusBadRequest || !strings.Contains(body, tc.want) {
+			t.Fatalf("%v: status = %d body = %s", tc.body, response.StatusCode, body)
 		}
+	}
+	response := request(t, server, http.MethodPost, "/v1/profiles", map[string]any{
+		"id": "ok", "provider_account_id": "agy-gemini", "harness_type": "antigravity", "model": "gemini-4-hydrogen-low",
+		"harness_args": []string{"--dangerously-skip-permissions"}, "workspace_provider": "devx",
+	})
+	if response.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d body = %s", response.StatusCode, readBody(t, response))
 	}
 }

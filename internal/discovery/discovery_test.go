@@ -35,6 +35,12 @@ func TestCatalogDiscoversInstalledHarnessVersionsAndModels(t *testing.T) {
 				return []byte(`{"status":"authenticated","isAuthenticated":true,"hasAccessToken":true}` + "\n"), nil
 			case "/bin/cursor-agent models":
 				return cursorModels(t), nil
+			case "/bin/agy --version":
+				return []byte("1.5.30\n"), nil
+			case "/bin/agy login --status":
+				return []byte("Signed in as owner@example.com (Google OAuth).\n"), nil
+			case "/bin/agy models":
+				return []byte("Fetching available models...\ngemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\nclaude-opus-5-5-high\tClaude Opus 5.5 (High)\n"), nil
 			case "/bin/pi --offline --list-models openai-codex":
 				return []byte(piCodexModels), nil
 			case "/bin/pi --offline --list-models anthropic-cli":
@@ -53,8 +59,13 @@ func TestCatalogDiscoversInstalledHarnessVersionsAndModels(t *testing.T) {
 	}
 
 	catalog := service.Discover(t.Context())
-	if len(catalog.Harnesses) != 6 {
+	if len(catalog.Harnesses) != 7 {
 		t.Fatalf("harnesses = %#v", catalog.Harnesses)
+	}
+	assertHarness(t, catalog, "antigravity", true, "1.5.30", "antigravity", "gemini-4-hydrogen-low")
+	assertHarness(t, catalog, "antigravity", true, "1.5.30", "antigravity", "claude-opus-5-5-high")
+	if agy := findHarness(t, catalog, "antigravity"); agy.Authentication != "authenticated" || strings.Contains(fmt.Sprint(agy), "example.com") {
+		t.Fatalf("antigravity = %#v", agy)
 	}
 	assertHarness(t, catalog, "codex-cli", true, "0.144.6", "codex", "gpt-5.5")
 	assertHarness(t, catalog, "claude-code", true, "2.1.211", "claude", "claude-opus-4-8")

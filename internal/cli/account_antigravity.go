@@ -153,7 +153,7 @@ func runAccountAddAntigravity(args []string, configPath string, stdout, stderr i
 	for _, account := range adds {
 		fmt.Fprintf(stdout, "%s account %s watching the Antigravity %s pool (%s)\n", verb, account.ID, account.Pool, account.Label)
 	}
-	fmt.Fprintln(stdout, "\nAntigravity accounts are monitored only; jobs cannot run on them yet.")
+	fmt.Fprintln(stdout, "\nTo run jobs on an account, give it a profile with the antigravity harness and a model from its group (see `agy models`).")
 	if !*dryRun {
 		fmt.Fprintln(stdout, "Restart the Redline service to apply account changes.")
 	}

@@ -51,6 +51,20 @@ function providerName(provider) {
 // group is named next to the account so two Antigravity tiles are told apart.
 const ANTIGRAVITY_POOLS = {gemini:'Gemini', partner:'Claude & GPT'};
 const antigravityPool = (item) => ANTIGRAVITY_POOLS[String(item?.antigravity_pool || '').toLowerCase()] || '';
+// The agy models that draw on an Antigravity account's pool; the server
+// refuses a profile whose model is from the other pool.
+function antigravityModelsFor(pool, models) {
+  if (pool === 'partner') return models.filter(model => /^(claude|gpt)-/i.test(model.id));
+  if (pool === 'gemini') return models.filter(model => /^gemini-/i.test(model.id));
+  return models;
+}
+const catalogProvider = (provider) => ({id:provider.id,provider:provider.provider,antigravity_pool:provider.antigravity_pool || ''});
+// The models a harness offers an account: its provider's list, narrowed to
+// the account's pool on Antigravity.
+function harnessModelsFor(harness, account) {
+  const models = harness?.models?.[account?.provider || ''] || [];
+  return account?.provider === 'antigravity' ? antigravityModelsFor(account.antigravity_pool, models) : models;
+}
 // An API credits account (OpenAI, or Claude via the Claude Console): a dollar
 // balance of promotional credit, not a subscription window. Only some runs
 // are given its API key, so they are the only harnesses a profile on it may
@@ -70,7 +84,7 @@ function usageSourceName(source) {
 }
 
 function directHarnessFor(provider) {
-  const id = provider === 'claude' ? 'claude-code' : provider === 'codex' ? 'codex-cli' : provider === 'cursor' ? 'cursor-agent' : isClaudeCredits(provider) ? 'claude-code' : isAPICredits(provider) ? 'pi' : '';
+  const id = provider === 'claude' ? 'claude-code' : provider === 'codex' ? 'codex-cli' : provider === 'cursor' ? 'cursor-agent' : provider === 'antigravity' ? 'antigravity' : isClaudeCredits(provider) ? 'claude-code' : isAPICredits(provider) ? 'pi' : '';
   return harnessCatalog.find(item => item.id === id);
 }
 
@@ -86,7 +100,7 @@ function providerSetupGuidance(provider, accountID = '<id>') {
 }
 
 function installedHarnessesFor(provider) {
-  const preferred = provider === 'claude' ? ['claude-code','pi'] : provider === 'codex' ? ['codex-cli','pi'] : provider === 'cursor' ? ['cursor-agent'] : [];
+  const preferred = provider === 'claude' ? ['claude-code','pi'] : provider === 'codex' ? ['codex-cli','pi'] : provider === 'cursor' ? ['cursor-agent'] : provider === 'antigravity' ? ['antigravity'] : [];
   const authenticationRank = harness => harness.authentication === 'authenticated' ? 0 : harness.authentication === 'signed_out' ? 2 : 1;
   return preferred.map(id => harnessCatalog.find(item => item.id === id))
     .filter(item => item?.installed && (item.id !== 'pi' || (item.models?.[provider] || []).length > 0))
@@ -146,12 +160,15 @@ function setOnboardingDefaults(preserveProvider=false) {
 }
 
 function setOnboardingModels() {
-  const provider = providerCatalog.find(item => item.id === $('#onboarding-provider').value)?.provider || '';
+  const account = providerCatalog.find(item => item.id === $('#onboarding-provider').value);
   const harness = harnessCatalog.find(item => item.id === $('#onboarding-harness').value);
-  const models = harness?.models?.[provider] || [];
+  const models = harnessModelsFor(harness, account);
+  // An antigravity run always names its model, so the pool it spends is the
+  // one it was scheduled against; there is no "harness decides".
+  const fallback = harness?.id === 'antigravity' ? '' : '<option value="default">Default model (harness decides)</option>';
   $('#onboarding-model').innerHTML = models.length
-    ? models.map(model => `<option value="${escapeHTML(model.id)}">${escapeHTML(modelLabel(model))}</option>`).join('') + '<option value="default">Default model (harness decides)</option>'
-    : '<option value="default">Default model (harness decides)</option>';
+    ? models.map(model => `<option value="${escapeHTML(model.id)}">${escapeHTML(modelLabel(model))}</option>`).join('') + fallback
+    : fallback || '<option value="">No models found: sign in with agy login</option>';
 }
 
 function syncOnboardingHarness() {
@@ -208,7 +225,7 @@ function renderOnboardingReview() {
   const provider = providerCatalog.find(item => item.id === $('#onboarding-provider').value);
   const harness = harnessCatalog.find(item => item.id === $('#onboarding-harness').value);
   const selectedModel = $('#onboarding-model').value || 'default';
-  const model = harness?.models?.[provider?.provider || '']?.find(item => item.id === selectedModel);
+  const model = harnessModelsFor(harness, provider).find(item => item.id === selectedModel);
   $('#onboarding-review').innerHTML = `
     <div><span>Route</span><strong>${escapeHTML(providerName(provider?.provider || ''))} · ${escapeHTML(harness?.label || $('#onboarding-harness').value)} · ${escapeHTML(model ? modelLabel(model) : selectedModel)}</strong></div>
     <div><span>Workspace</span><strong>${escapeHTML(title($('#onboarding-workspace').value))} · ${escapeHTML($('#onboarding-repository').value)}</strong></div>
@@ -287,7 +304,7 @@ async function openOnboarding(step=1) {
     ]);
     if (currentDashboard) {
       latestDashboard = currentDashboard;
-      providerCatalog = currentDashboard.providers.map(provider => ({id:provider.id,provider:provider.provider}));
+      providerCatalog = currentDashboard.providers.map(catalogProvider);
       providerAccounts = providerCatalog.map(provider => provider.id);
     }
     const providerReady = currentDashboard?.providers?.some(item => item.snapshot && !item.snapshot_stale);
@@ -504,7 +521,6 @@ function providerPressure(item) {
 function basePressure(item) {
   if (item.paused) return {label:'Paused',detail:'Scheduling is paused for this provider.',tone:'paused'};
   if (item.run_login_unknown) return {label:'Dispatch held · login unknown',detail:item.run_login_unknown,tone:'near'};
-  if (item.monitor_only && !item.snapshot_stale && !signedOut(item) && !accountMismatch(item)) return {label:'Monitoring only',detail:item.monitor_only,tone:'neutral'};
   if (item.snapshot?.weekly_unavailable && !item.snapshot_stale && item.weekly_policy === 'session_only') return {label:'Weekly not reported · session-only scheduling',detail:item.latest_decision?.reason || 'Scheduling uses the 5-hour window above its protected reserve; the hidden weekly cap is not reported.',tone:'neutral'};
   if (item.snapshot?.weekly_unavailable && !item.snapshot_stale && !['RUN','ADMIT'].includes(item.latest_decision?.decision)) return {label:'Dispatch held · weekly not reported',detail:'This account does not report a weekly limit, so Redline holds dispatch until a policy exists for it.',tone:'neutral'};
   if (accountMismatch(item)) return {
@@ -1160,7 +1176,7 @@ function render(data) {
   if (data.demo?.synthetic) demoPill.querySelector('b').textContent = data.demo.scenario || 'synthetic';
   policyCatalog = data.policies || {};
   taskNames = new Map(data.tasks.map(task => [task.id, task.name]));
-  providerCatalog = data.providers.map(provider => ({id:provider.id,provider:provider.provider}));
+  providerCatalog = data.providers.map(catalogProvider);
   providerAccounts = providerCatalog.map(provider => provider.id);
   const openProviderID = document.querySelector('.provider-compact.open')?.dataset.providerId;
   const cursorWasOpen = document.querySelector('.cursor-compact.open') != null;
@@ -1602,8 +1618,11 @@ function renderProfiles() {
   $('#profiles-list').innerHTML = profiles.length ? profiles.map(profile => `<button type="button" class="profile-card ${profile.id === editingProfile ? 'active' : ''}" data-profile="${escapeHTML(profile.id)}"><strong>${escapeHTML(profile.id)}</strong><span>${escapeHTML(profile.provider_account_id)} · ${escapeHTML(profile.model || profile.harness_type)}</span><small>${escapeHTML(title(profile.workspace_provider))}</small></button>`).join('') : '<p class="empty">No profiles yet.</p>';
   document.querySelectorAll('[data-profile]').forEach(button => button.addEventListener('click',() => editProfile(button.dataset.profile)));
 }
+function selectedAccount() {
+  return providerCatalog.find(item => item.id === $('#profile-provider').value);
+}
 function providerKind() {
-  return providerCatalog.find(item => item.id === $('#profile-provider').value)?.provider || '';
+  return selectedAccount()?.provider || '';
 }
 function modelLabel(model) {
   const detail = [model.context_window ? `${model.context_window} context` : '', model.max_output ? `${model.max_output} output` : ''].filter(Boolean).join(' · ');
@@ -1635,10 +1654,12 @@ function suggestedModels(harness) {
     });
     return known;
   }
-  const discovered = harnessCatalog.find(item => item.id === harness)?.models?.[providerKind()] || [];
-  const known = [{value:'default',label:'Default model (harness decides)'}, ...discovered.map(model => ({value:model.id,label:modelLabel(model)}))];
+  const discovered = harnessModelsFor(harnessCatalog.find(item => item.id === harness), selectedAccount());
+  const known = [...(harness === 'antigravity' ? [] : [{value:'default',label:'Default model (harness decides)'}]), ...discovered.map(model => ({value:model.id,label:modelLabel(model)}))];
   const values = new Set(known.map(option => option.value));
-  profiles.filter(profile => profile.harness_type === harness && profile.model && !values.has(profile.model)).forEach(profile => {
+  // An Antigravity profile's model must be from the account's pool.
+  const fitsAccount = model => harness !== 'antigravity' || antigravityModelsFor(selectedAccount()?.antigravity_pool, [{id:model}]).length > 0;
+  profiles.filter(profile => profile.harness_type === harness && profile.model && !values.has(profile.model) && fitsAccount(profile.model)).forEach(profile => {
     values.add(profile.model); known.push({value:profile.model,label:`${profile.model} · previously used`});
   });
   return known;
@@ -1682,11 +1703,11 @@ function populateRepositoryChoices(selected='') {
 }
 function preferredHarness() {
   const provider = providerCatalog.find(item => item.id === $('#profile-provider').value)?.provider;
-  return provider === 'claude' ? 'claude-code' : provider === 'codex' ? 'codex-cli' : provider === 'cursor' ? 'cursor-agent' : isClaudeCredits(provider) ? 'claude-code' : isAPICredits(provider) ? 'pi' : 'command';
+  return provider === 'claude' ? 'claude-code' : provider === 'codex' ? 'codex-cli' : provider === 'cursor' ? 'cursor-agent' : provider === 'antigravity' ? 'antigravity' : isClaudeCredits(provider) ? 'claude-code' : isAPICredits(provider) ? 'pi' : 'command';
 }
 function preferredModel(harness) {
   if (creditsPi(harness)) return creditsPiModels()[0]?.id || '';
-  return harnessCatalog.find(item => item.id === harness)?.models?.[providerKind()]?.[0]?.id || 'default';
+  return harnessModelsFor(harnessCatalog.find(item => item.id === harness), selectedAccount())[0]?.id || (harness === 'antigravity' ? '' : 'default');
 }
 function updateProfileExample() {
   if (!editingProfile) $('#profile-id').placeholder = `${providerKind() || 'agent'}-worktree`;

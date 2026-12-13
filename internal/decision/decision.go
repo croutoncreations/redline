@@ -28,9 +28,6 @@ const (
 	// ModeLoginUnknown holds an account whose runs could not be started as
 	// its own login (an OpenUsage card with no matching local login).
 	ModeLoginUnknown Mode = "login_unknown"
-	// ModeMonitorOnly holds an account whose usage is watched but that no
-	// harness can spend yet (Google Antigravity).
-	ModeMonitorOnly Mode = "monitor_only"
 )
 
 type UsageWindow struct {

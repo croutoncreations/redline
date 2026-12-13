@@ -34,13 +34,18 @@ func (p Provider) EffectiveAntigravityPool() string {
 	return strings.ToLower(strings.TrimSpace(p.AntigravityPool))
 }
 
-// MonitorOnlyReason explains why no work is dispatched to an account whose
-// usage Redline watches but cannot spend, or returns "". Antigravity has no
-// runner yet: a decision of RUN for it would be untrue, and a firesale on it
-// would announce work that can never start.
-func MonitorOnlyReason(provider Provider) string {
-	if provider.IsAntigravity() {
-		return "Google Antigravity is monitored only; Redline cannot run jobs on it yet"
+// AntigravityModelPool is the pool an `agy` model id draws on, or "" when
+// the id is not one Redline knows. Ids are as `agy models` lists them:
+// gemini-4-neon-high, gemini-pro-orchestrator, claude-opus-5-5-medium.
+// Unknown ids are refused rather than guessed, so a run never spends a pool
+// it was not scheduled against.
+func AntigravityModelPool(model string) string {
+	id := strings.ToLower(strings.TrimSpace(model))
+	switch {
+	case strings.HasPrefix(id, "gemini-"):
+		return AntigravityPoolGemini
+	case strings.HasPrefix(id, "claude-"), strings.HasPrefix(id, "gpt-"):
+		return AntigravityPoolPartner
 	}
 	return ""
 }

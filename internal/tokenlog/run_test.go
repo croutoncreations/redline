@@ -228,6 +228,21 @@ func TestLoadRunArtifactReadsExistingHermesJobUsage(t *testing.T) {
 	}
 }
 
+// Recorded agy stream-json run. Only the terminal result counts; the
+// per-step usage on the agent_response step is the same turn.
+func TestLoadRunArtifactReadsAgyResultUsage(t *testing.T) {
+	observations, err := tokenlog.LoadRunArtifact(filepath.Join("testdata", "agy-stream.jsonl"),
+		"antigravity", "run-agy", "gemini-4-hydrogen-low", time.Now())
+	if err != nil || len(observations) != 1 {
+		t.Fatalf("observations = %#v err = %v", observations, err)
+	}
+	got := observations[0]
+	if got.Provider != "antigravity" || got.Model != "gemini-4-hydrogen-low" || got.InputTokens != 12442 ||
+		got.OutputTokens != 32 || got.CacheReadTokens != 0 || got.SourceID != "run-agy" {
+		t.Fatalf("observation = %#v", got)
+	}
+}
+
 // Recorded cursor-agent stream-json run (ids and paths replaced). Only the
 // terminal result carries usage; thinking and assistant events do not count.
 func TestLoadRunArtifactReadsCursorAgentResultUsage(t *testing.T) {

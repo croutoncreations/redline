@@ -166,10 +166,6 @@ Antigravity. Redline reads it with Google's own CLI on the Mac where it is signe
 `agy login --status` and `agy usage --json`, never handles a Google token, and never calls
 Antigravity's endpoints itself.
 
-Antigravity accounts are **monitored only** for now. Their usage is shown and recorded, but no
-profile can run on them. Their decisions are always WAIT with mode `monitor_only`, so they never
-report RUN or start a firesale, and the dashboards label them **Monitoring only**.
-
 Antigravity meters each model group separately, with its own weekly and 5-hour windows, so each
 Redline account tracks one group:
 
@@ -218,6 +214,30 @@ or Redline is restarted. A signed-out CLI shows **Signed out · run agy login**.
 sign-ins count. `GEMINI_API_KEY`, `GOOGLE_API_KEY` and the Vertex variables are removed from the
 CLI's environment, so a key elsewhere on the machine cannot change which bill is read. Each stored
 snapshot records the `agy --version` that produced it.
+
+#### Running jobs on Antigravity
+
+A profile on an Antigravity account uses the `antigravity` harness, and only that harness may use
+the account. The profile must name an `agy` model from the account's group (`agy models` lists
+them), for example `gemini-4-neon-medium` on the Gemini account or `claude-sonnet-5-5-medium` on the
+Claude and GPT account. The model is always passed, so a run never falls back to the CLI's own
+default, which may be in the other group.
+
+A run starts `agy` headless in the job's workspace with the account's `agy_path`. The prompt goes
+in on standard input, not on the command line. The run uses your own
+`~/.gemini/antigravity-cli/settings.json`, plus one rule for that run only: the agent may create
+and edit files in the workspace. Your settings file is never changed. Commands, network access and
+everything else follow your settings, as when you run `agy` yourself. To give a profile more,
+add flags under **Harness args**, for example `--dangerously-skip-permissions` (no prompts and no
+restrictions; only for repositories you trust), `--sandbox`, `--effort high` or
+`--print-timeout 30m`. Redline refuses harness args that would change the prompt, model, output,
+settings or workspace, or move the run to a remote agent.
+
+`agy` reports success even when headless mode refused an action the job needed. Redline reads the
+run's result and marks such a run **failed**, naming what was refused and how to allow it. A
+signed-out CLI fails the run with "Antigravity CLI is signed out" and pauses the account until you
+run `agy login` and resume it. The run's token usage is recorded, and its conversation can be
+resumed with `agy --conversation <id>` (the id is in the run's events).
 
 The advanced **Allowance routing override** in the dashboard corresponds to `budget_model_group`;
 leave it automatic unless a provider exposes a separate model-specific pool that model-name

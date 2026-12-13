@@ -72,9 +72,6 @@ type dashboardProvider struct {
 	// RunLoginUnknown explains why work never dispatches to this account:
 	// its runs would start as another login. Usage is still shown.
 	RunLoginUnknown string `json:"run_login_unknown,omitempty"`
-	// MonitorOnly explains why an account whose usage is shown never
-	// dispatches work: no harness can spend it yet (Google Antigravity).
-	MonitorOnly string `json:"monitor_only,omitempty"`
 	// AccountStatus is one of ok, stale, no_data, signed_out, error. It
 	// is derived from the fields below so every client words it the same.
 	AccountStatus            string                  `json:"account_status"`
@@ -479,7 +476,7 @@ func (s *Server) dashboardData(ctx context.Context) (dashboardResponse, error) {
 		item := dashboardProvider{ID: id, Provider: configured.Provider, UsageSource: s.usageSources.Status(id),
 			Label: configured.Label, OpenUsageCard: configured.OpenUsageCard, RunLoginUnknown: config.RunLoginUnknown(configured),
 			WeeklyPolicy: configured.WeeklyPolicy, SessionReserve: configured.EffectiveSessionReserve(),
-			AntigravityPool: configured.EffectiveAntigravityPool(), MonitorOnly: config.MonitorOnlyReason(configured)}
+			AntigravityPool: configured.EffectiveAntigravityPool()}
 		selection, selectionErr := s.effectiveProviderPolicy(ctx, id)
 		if selectionErr != nil {
 			return dashboardResponse{}, selectionErr

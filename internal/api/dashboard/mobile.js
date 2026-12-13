@@ -309,7 +309,6 @@ const creditsReasonText = (reason) => reason ? `${reason.charAt(0).toUpperCase()
 function providerPressure(item) {
   if (item.paused) return {label: 'Paused', tone: 'paused'};
   if (item.run_login_unknown) return {label: 'Held · login unknown', tone: 'near'};
-  if (item.monitor_only && !item.snapshot_stale) return {label: 'Monitoring only', tone: 'neutral'};
   if (accountMismatch(item)) return {label: 'Accounts differ', tone: 'near'};
   if (isAPICredits(item.provider) && creditsSignedOut(item)) return {label: 'Session key needed', tone: 'near'};
   if (signedOut(item)) return {label: 'Signed out', tone: 'near'};
@@ -526,12 +525,11 @@ function renderUsageDetail(item, opts = {}) {
   // Decision block
   const d = item.latest_decision;
   let decisionHTML = '';
-  if (item.run_login_unknown || (item.monitor_only && !item.snapshot_stale)) {
-    // Held whatever the last decision said: runs would start as another
-    // login, or no harness can spend this account yet.
+  if (item.run_login_unknown) {
+    // Held whatever the last decision said: runs would start as another login.
     decisionHTML = `<details class="m-provider-decision ${esc(pressure.tone)}" data-testid="decision-detail" open>
       <summary><b>${esc(pressure.label)}</b></summary>
-      <span>${esc(item.run_login_unknown || item.monitor_only)}</span>
+      <span>${esc(item.run_login_unknown)}</span>
     </details>`;
   } else if (d && outOfDate) {
     decisionHTML = '';
@@ -788,7 +786,6 @@ function accountStateLine(item) {
     case 'no_data': return {text: 'No usage yet · dispatch held', tone: 'near'};
   }
   if (item.run_login_unknown) return {text: 'Dispatch held · login unknown', tone: 'near'};
-  if (item.monitor_only) return {text: 'Monitoring only', tone: 'neutral'};
   const d = item.latest_decision?.decision;
   if (isAPICredits(item.provider) && d !== 'RUN' && d !== 'ADMIT') return {text: creditsPressure(item.latest_decision).label, tone: 'neutral'};
   if (item.snapshot?.weekly_unavailable && item.weekly_policy === 'session_only') return {text: 'Weekly not reported · session-only scheduling', tone: 'neutral'};

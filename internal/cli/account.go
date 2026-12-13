@@ -23,7 +23,7 @@ const accountUsage = `usage: redline account <list|add|edit|disable|enable|remov
                                          account start Claude Code with that profile
   add-antigravity [--prefix antigravity] [--pools gemini,partner] [--label L] [--agy-path PATH] [--dry-run]
                                          watch Google Antigravity quota through the signed-in agy CLI, one
-                                         account per model group (monitoring only; no jobs run on it yet)
+                                         account per model group; jobs run on it with the antigravity harness
   add <id> --provider claude [--label L] [--card claude@abcd1234] [--openusage-url URL] [--source openusage|auto|native]
   edit <id> [--label L] [--card C] [--openusage-url URL] [--source S]
   disable <id> | enable <id>             keep an account on file but stop or restart watching it
