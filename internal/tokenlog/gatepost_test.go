@@ -178,3 +178,27 @@ INSERT INTO messages VALUES ('s1', 1, 'assistant', 1784300001000, '', 10, 1), ('
 		t.Fatalf("observations=%#v err=%v", got, err)
 	}
 }
+
+func TestLoadGatepostPiSkipsSessionFilesThatNoLongerExist(t *testing.T) {
+	directory := t.TempDir()
+	databasePath := filepath.Join(directory, "viewer.db")
+	sessionPath := filepath.Join(directory, "pi.jsonl")
+	if err := os.WriteFile(sessionPath, []byte(`{"type":"message","id":"kept","timestamp":"2026-07-18T00:00:03Z","message":{"role":"assistant","provider":"anthropic-cli","usage":{"output":2}}}
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db, _ := sql.Open("sqlite", databasePath)
+	_, err := db.Exec(`CREATE TABLE sessions (id TEXT PRIMARY KEY, agent TEXT NOT NULL, source_path TEXT, started_at INTEGER, ended_at INTEGER);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`INSERT INTO sessions VALUES ('pi:gone', 'pi', ?, 1784332700000, 1784332710000), ('pi:s1', 'pi', ?, 1784332800000, 1784332810000);`, filepath.Join(directory, "deleted.jsonl"), sessionPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	got, err := tokenlog.LoadGatepostPi(context.Background(), databasePath, "claude", time.Time{})
+	if err != nil || len(got) != 1 || got[0].SourceID != "pi:s1:kept" {
+		t.Fatalf("observations=%#v err=%v", got, err)
+	}
+}
