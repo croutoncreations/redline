@@ -3,6 +3,7 @@ package apiauth_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -104,5 +105,117 @@ func TestRotateTokenRejectsInsecurePermissions(t *testing.T) {
 	}
 	if strings.TrimSpace(string(data)) != "abcdefghijklmnopqrstuvwxyz1234567890" {
 		t.Fatalf("refused rotation modified the token file: %q", string(data))
+	}
+}
+
+func TestReadTokenEnforcesLengthBounds(t *testing.T) {
+	cases := map[string]struct {
+		body string
+		ok   bool
+	}{
+		"empty":         {"\n", false},
+		"too short":     {strings.Repeat("a", 31) + "\n", false},
+		"too long":      {strings.Repeat("a", 257) + "\n", false},
+		"only spaces":   {strings.Repeat(" ", 64) + "\n", false},
+		"minimum valid": {strings.Repeat("a", 32) + "\n", true},
+		"maximum valid": {strings.Repeat("a", 256) + "\n", true},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			configPath := filepath.Join(t.TempDir(), "redline.yaml")
+			if err := os.WriteFile(apiauth.TokenPath(configPath), []byte(tc.body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := apiauth.ReadToken(configPath)
+			if (err == nil) != tc.ok {
+				t.Fatalf("ReadToken err = %v, want ok=%v", err, tc.ok)
+			}
+		})
+	}
+}
+
+// A corrupt or truncated token file must surface as an error. Silently
+// minting a replacement would invalidate every paired device without the
+// operator asking for it.
+func TestEnsureTokenDoesNotOverwriteInvalidExistingToken(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "redline.yaml")
+	path := apiauth.TokenPath(configPath)
+	if err := os.WriteFile(path, []byte("short\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := apiauth.EnsureToken(configPath); err == nil {
+		t.Fatal("expected error for invalid existing token")
+	}
+	if data, _ := os.ReadFile(path); string(data) != "short\n" {
+		t.Fatalf("invalid token file was modified: %q", data)
+	}
+}
+
+func TestEnsureTokenRejectsBroadPermissionsWithoutRewriting(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX permission bits")
+	}
+	configPath := filepath.Join(t.TempDir(), "redline.yaml")
+	path := apiauth.TokenPath(configPath)
+	body := strings.Repeat("a", 40) + "\n"
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := apiauth.EnsureToken(configPath); err == nil {
+		t.Fatal("expected insecure permission error")
+	}
+	if data, _ := os.ReadFile(path); string(data) != body {
+		t.Fatalf("token file was modified: %q", data)
+	}
+}
+
+func TestRotateTokenFailureLeavesPreviousTokenIntact(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX directory permissions")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "redline.yaml")
+	original, err := apiauth.EnsureToken(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A read-only directory makes creating the replacement file fail.
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0o700)
+	if _, err := apiauth.RotateToken(configPath); err == nil {
+		t.Fatal("expected rotation to fail")
+	}
+	stored, err := apiauth.ReadToken(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored != original {
+		t.Fatalf("failed rotation changed the token: %q != %q", stored, original)
+	}
+}
+
+func TestCreatePrivateFileIsExclusiveAndOwnerOnly(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "secret")
+	file, err := apiauth.CreatePrivateFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != 0o600 {
+			t.Fatalf("permissions = %o, want 600", got)
+		}
+	}
+	if _, err := apiauth.CreatePrivateFile(path); !os.IsExist(err) {
+		t.Fatalf("second create err = %v, want already-exists", err)
 	}
 }
