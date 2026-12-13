@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Antigravity usage errors and log lines longer than 160 bytes no longer cut a multi-byte character
+  in half, which left invalid UTF-8 in the message.
+
 ### Pricing
 
 - Allowance accounting now prices OpenAI's GPT-6 Codex models, including GPT-6.3 Astra, at their
