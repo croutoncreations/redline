@@ -1280,7 +1280,7 @@ func TestServeNamesConfigAndDatabaseWhenStartupFails(t *testing.T) {
 	missing := filepath.Join(root, "absent.yaml")
 	var stdout, stderr bytes.Buffer
 	exit := cli.Run([]string{"--config", missing, "serve", "--listen", "127.0.0.1:0"}, &stdout, &stderr, time.Now)
-	if exit != 1 || !strings.Contains(stderr.String(), "redline serve: read config: open "+missing) {
+	if exit != 1 || !strings.Contains(stderr.String(), "redline serve: read config "+missing+": open "+missing) {
 		t.Fatalf("exit=%d stderr=%s", exit, stderr.String())
 	}
 
