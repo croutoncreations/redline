@@ -10,9 +10,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Profiles and tasks now lists the `REDLINE_*` environment variables that prepare and finalize
   hooks and the harness receive.
+- Documented the local Claude Code plugin under [docs/claude-code-plugin.md](docs/claude-code-plugin.md)
+  and linked it from the README MCP section and `llms.txt`.
 
 ### Added
 
+- A **Claude Code plugin** at [`plugins/redline/`](plugins/redline/) packages the existing
+  `redline mcp` stdio server (`.mcp.json`) with skills for capacity checks, safe job queueing, and
+  setup, plus a repo-root [`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json) for
+  optional local marketplace installs. It is not submitted to Anthropic’s plugin directory. The
+  plugin ships the macOS app icon as `.claude-plugin/icon.png` (1024×1024 PNG). Go tests in
+  `internal/claudeplugin` validate the manifests, icon, and skill grounding against registered MCP
+  tools.
 - An **Efficiency** page on the web dashboard and an **Efficiency** tab in the Android app show how
   much of each account's allowance was used, how much expired unused at reset, and how much Redline
   jobs put to work, for the last window, the last 4 or 12 weeks (months for monthly quotas), or all time. Accounts are ranked from most
