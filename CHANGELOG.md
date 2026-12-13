@@ -6,9 +6,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Launch metrics report how often each account's 5-hour window held work back:
+  `short_window_blocks` and `short_window_block_rate` (automatic checks that waited on the 5-hour
+  reserve), `short_windows` (windows read, how many ran out, minutes spent at the limit, and allowance
+  that came back mid-window by more than 5 points), and
+  `jobs.short_limit_failures` (Antigravity runs cut off by the 5-hour limit). Antigravity's Gemini
+  and partner pools are reported separately.
+
 ### Fixed
 
+- Cursor model discovery drops the `(current)` and `(default)` markers from model labels, not
+  just `(current, default)`.
 - A reset announcement quote cut at its length limit no longer ends in a stray space.
+
+### Pricing
+
+- Allowance accounting now prices Antigravity runs in API-dollar equivalents. Gemini 4 Carbon, Neon
+  and Hydrogen use Gemini Developer API standard rates; partner Claude models use Anthropic API rates.
+  Google publishes no per-token rate for plan quota, so this is a proxy. Orchestrator runs show as a
+  range between Hydrogen and the planner model, because agy does not split their tokens. Efficiency
+  now shows a Redline share for Antigravity accounts. Its calibration sees only Redline runs (there
+  is no log of interactive agy use), so interactive use in the same window inflates that share.
+- Allowance accounting now prices OpenAI's GPT-6 Codex models, including GPT-6.3 Astra, at their
+  published credit rates: GPT-6.3 and 6.2 Astra, GPT-6 Astra, GPT-6.2, 6.1 and 6 Sol, GPT-6.1
+  Terra, and GPT-6 Luna. It also prices Claude Fable 5.2, Mythos 5.2, Opus 5.5, Sonnet 5.5,
+  Haiku 5.5 and Opus 5 at Anthropic API rates. Usage of these models was previously unpriced.
+  Haiku 5.5 charges more for prompts over 100,000 tokens, so its usage shows as a range from the
+  standard to the long-prompt price.
 
 ### Documentation
 
@@ -17,6 +43,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- Google Antigravity accounts (`provider: antigravity`) are monitored through Google's `agy` CLI:
+  one account per model group (`antigravity_pool: gemini` or `partner`), each with its own weekly
+  and 5-hour windows on the web dashboard and `/m`. Usage is read with `agy usage --json` and held
+  as unknown whenever the output is incomplete or the CLI is signed out or switched to another
+  Google account. `redline account add-antigravity` adds both accounts after checking the CLI.
+  Jobs run on them with the new `antigravity` harness, which starts `agy` headless in the job's
+  workspace with a model from the account's group. Runs follow your own `agy` settings and may
+  always edit files in their workspace; a profile can add `--dangerously-skip-permissions` and a few
+  other agy flags in its harness args. A run that `agy` reports as successful but that was refused an
+  action it needed is marked failed, with the fix in its error.
 - An **Efficiency** page on the web dashboard and an **Efficiency** tab in the Android app show how
   much of each account's allowance was used, how much expired unused at reset, and how much Redline
   jobs put to work, for the last window, the last 4 or 12 weeks (months for monthly quotas), or all time. Accounts are ranked from most
