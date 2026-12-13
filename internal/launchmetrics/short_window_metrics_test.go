@@ -76,6 +76,16 @@ func TestSummarizeShortWindows(t *testing.T) {
 	if math.Abs(got.MinutesExhausted-(120+60)) > 1e-9 || got.LowestRemaining == nil || *got.LowestRemaining != 0 {
 		t.Fatalf("minutes = %v lowest = %v", got.MinutesExhausted, got.LowestRemaining)
 	}
+	// An early (banked) reset ends the blocked time when the new window is
+	// first read, not at the old window's scheduled reset.
+	early := SummarizeShortWindows([]store.ShortWindowReading{
+		reading(0, 0, first),                        // blocked from 00:00
+		reading(time.Hour, 1, first.Add(time.Hour)), // refilled at 01:00
+		reading(2*time.Hour, 0, first.Add(time.Hour)),
+	}, base.Add(6*time.Hour))
+	if early.Windows != 2 || early.Exhausted != 2 || math.Abs(early.MinutesExhausted-(60+240)) > 1e-9 {
+		t.Fatalf("early reset = %#v", early)
+	}
 	if empty := SummarizeShortWindows(nil, base); empty.Windows != 0 || empty.ExhaustedRate != 0 || empty.LowestRemaining != nil {
 		t.Fatalf("empty = %#v", empty)
 	}

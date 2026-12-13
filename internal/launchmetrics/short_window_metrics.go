@@ -40,6 +40,9 @@ func SummarizeShortWindows(readings []store.ShortWindowReading, until time.Time)
 	type window struct {
 		exhaustedAt time.Time
 		resetsAt    time.Time
+		// endsAt is the reset, or the first reading of the next window when
+		// an early (banked) reset replaced this one sooner.
+		endsAt time.Time
 	}
 	var windows []*window
 	for _, reading := range readings {
@@ -48,10 +51,12 @@ func SummarizeShortWindows(readings []store.ShortWindowReading, until time.Time)
 			last := windows[len(windows)-1]
 			if shift := reading.ResetsAt.Sub(last.resetsAt); shift < shortWindowShift && shift > -shortWindowShift {
 				item = last
+			} else if reading.ObservedAt.Before(last.endsAt) {
+				last.endsAt = reading.ObservedAt
 			}
 		}
 		if item == nil {
-			item = &window{resetsAt: reading.ResetsAt}
+			item = &window{resetsAt: reading.ResetsAt, endsAt: reading.ResetsAt}
 			windows = append(windows, item)
 		}
 		if metrics.LowestRemaining == nil || reading.Remaining < *metrics.LowestRemaining {
@@ -68,7 +73,7 @@ func SummarizeShortWindows(readings []store.ShortWindowReading, until time.Time)
 			continue
 		}
 		metrics.Exhausted++
-		end := item.resetsAt
+		end := item.endsAt
 		if end.After(until) {
 			end = until
 		}

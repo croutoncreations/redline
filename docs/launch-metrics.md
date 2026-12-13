@@ -33,8 +33,8 @@ is reported separately. Each Antigravity pool (Gemini, partner models) is its ow
   readings. `windows` counts the distinct windows read in the report range. A reading starts a new window when its
   reset time moves by an hour or more; smaller drift is the same window. `exhausted` counts those
   read at or under 1% left, and `exhausted_rate` is `exhausted / windows`. `minutes_exhausted` adds up, for each
-  exhausted window, the time from the first such reading to its reset, or to the end of the range if that comes
-  first. `lowest_remaining` is the least left in any reading. Stale readings are skipped.
+  exhausted window, the time from the first such reading to its reset. It stops sooner at the first reading of the
+  next window when an early (banked) reset replaced it, or at the end of the range. `lowest_remaining` is the least left in any reading. Stale readings are skipped.
 - **`jobs.short_limit_failures`** counts failed runs, from automatic admissions like the other job counters, that
   Antigravity stopped with its 5-hour limit error. A weekly quota error is still a plain failure.
 
