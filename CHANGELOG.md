@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- CLI errors for a non-JSON error response no longer repeat the status code (`404 404 Not Found`).
+
 ### Pricing
 
 - Allowance accounting now prices OpenAI's GPT-6 Codex models, including GPT-6.3 Astra, at their
