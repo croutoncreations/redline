@@ -659,6 +659,7 @@ fun providerDisplayName(provider: String): String = when (provider.lowercase()) 
     "claude" -> "Claude"
     "codex" -> "Codex"
     "cursor" -> "Cursor"
+    "antigravity" -> "Antigravity"
     "openai-api-credits" -> "OpenAI API credits"
     "anthropic-api-credits" -> "Claude API credits"
     else -> provider.replaceFirstChar { it.uppercase() }
