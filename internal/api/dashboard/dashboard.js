@@ -1280,7 +1280,13 @@ function durationInput(nanos) {
   // Only whole hours read as hours: the server parses "1.0166666666666666h" as
   // 1h0m59.999999999s, so a saved 61m would drift by a nanosecond on re-save.
   if (hours >= 1 && Number.isInteger(hours)) return `${hours}h`;
-  return `${nanos/6e10}m`;
+  if (Number.isInteger(nanos / 6e10)) return `${nanos/6e10}m`;
+  // Fractional minutes drift too ("60.016666666666666m" parses 1ns short of
+  // 1h1s), so name the interval in the largest unit that divides it exactly.
+  for (const [unit, size] of [['s', 1e9], ['ms', 1e6], ['us', 1e3]]) {
+    if (nanos % size === 0) return `${nanos/size}${unit}`;
+  }
+  return `${nanos}ns`;
 }
 async function apiRequest(path,options={}) {
   const response = await fetch(path,{...options,headers:{Accept:'application/json','Content-Type':'application/json',...(options.headers || {})}});
