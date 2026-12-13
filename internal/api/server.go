@@ -3526,9 +3526,21 @@ func (s *Server) launchMetrics(w http.ResponseWriter, r *http.Request) {
 		}
 		capacities[providerID] = providerCapacity
 	}
+	shortWindows := make(map[string][]store.ShortWindowReading)
+	for _, providerID := range providerIDs {
+		readings, err := s.store.ListShortWindowReadings(r.Context(), providerID, s.config.Providers[providerID].Provider, since, until)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		if len(readings) > 0 {
+			shortWindows[providerID] = readings
+		}
+	}
 	report := launchmetrics.Build(launchmetrics.Input{
 		Since: since, Until: until, Providers: providerIDs, Attempts: filtered,
 		Runs: runs, RunObservations: observationsByRun, Capacity: capacities,
+		ShortWindows: shortWindows,
 	})
 	runUsage, err := s.store.ListRunUsage(r.Context(), since, until)
 	if err != nil {

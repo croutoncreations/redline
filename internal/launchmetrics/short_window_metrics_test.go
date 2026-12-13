@@ -1,0 +1,96 @@
+package launchmetrics
+
+import (
+	"math"
+	"testing"
+	"time"
+
+	"github.com/croutoncreations/redline/internal/decision"
+	"github.com/croutoncreations/redline/internal/domain"
+	"github.com/croutoncreations/redline/internal/store"
+)
+
+// Each Antigravity pool is its own account, so per-provider metrics are per
+// pool: how often its 5-hour reserve held dispatch, and how many runs its
+// 5-hour limit cut off.
+func TestBuildCountsShortWindowBlocksAndCutOffRuns(t *testing.T) {
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	failed := now.Add(-time.Hour)
+	wait := func(account, reason string) domain.DispatchAttempt {
+		return domain.DispatchAttempt{Trigger: "automatic", ProviderAccountID: account, Outcome: domain.DispatchWait, Decision: "WAIT", Reason: reason}
+	}
+	report := Build(Input{
+		Since: now.Add(-7 * 24 * time.Hour), Until: now,
+		Attempts: []domain.DispatchAttempt{
+			wait("agy-gemini", decision.ReasonShortReserveProtected),
+			wait("agy-gemini", decision.ReasonShortReserveProtected),
+			wait("agy-gemini", "no actionable weekly overflow"),
+			{Trigger: "automatic", ProviderAccountID: "agy-gemini", Outcome: domain.DispatchAdmitted, Decision: "RUN", RunID: "cut"},
+			wait("agy-partner", decision.ReasonSessionReserveProtected),
+			wait("agy-partner", "no pace threshold matched"),
+			// Manual checks are not counted.
+			{Trigger: "manual", ProviderAccountID: "agy-partner", Outcome: domain.DispatchWait, Decision: "WAIT", Reason: decision.ReasonShortReserveProtected},
+		},
+		Runs: map[string]domain.Run{"cut": {ID: "cut", State: domain.RunFailed, CompletedAt: &failed,
+			Error: "Antigravity 5-hour limit reached for this model group; retry this job after the window resets."}},
+	})
+	byAccount := map[string]ProviderMetrics{}
+	for _, provider := range report.Providers {
+		byAccount[provider.Provider] = provider
+	}
+	gemini, partner := byAccount["agy-gemini"], byAccount["agy-partner"]
+	if gemini.Decisions.ShortWindowBlocks != 2 || gemini.Decisions.ShortWindowBlockRate != .5 {
+		t.Fatalf("gemini decisions = %#v", gemini.Decisions)
+	}
+	if partner.Decisions.ShortWindowBlocks != 1 || partner.Decisions.ShortWindowBlockRate != .5 {
+		t.Fatalf("partner decisions = %#v", partner.Decisions)
+	}
+	if gemini.Jobs.ShortLimitFailures != 1 || partner.Jobs.ShortLimitFailures != 0 || report.Jobs.ShortLimitFailures != 1 {
+		t.Fatalf("short-limit failures: gemini=%#v partner=%#v total=%#v", gemini.Jobs, partner.Jobs, report.Jobs)
+	}
+	if report.Decisions.ShortWindowBlocks != 3 {
+		t.Fatalf("total = %#v", report.Decisions)
+	}
+}
+
+// A window is identified by its reset; it counts as exhausted when read at
+// or under 1% left, and stays blocked until it resets.
+func TestSummarizeShortWindows(t *testing.T) {
+	base := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
+	first, second, third := base.Add(5*time.Hour), base.Add(10*time.Hour), base.Add(15*time.Hour)
+	reading := func(at time.Duration, remaining float64, reset time.Time) store.ShortWindowReading {
+		return store.ShortWindowReading{ObservedAt: base.Add(at), Remaining: remaining, ResetsAt: reset}
+	}
+	got := SummarizeShortWindows([]store.ShortWindowReading{
+		reading(time.Hour, .6, first),
+		reading(3*time.Hour, .005, first), // exhausted 2h before reset
+		reading(4*time.Hour, 0, first),
+		// Same window: the reset drifts by seconds across a minute boundary.
+		reading(6*time.Hour, .9, second.Add(-2*time.Second)),
+		reading(7*time.Hour, .4, second.Add(2*time.Second)),
+		reading(11*time.Hour, 0, third), // exhausted; report ends at 12h
+	}, base.Add(12*time.Hour))
+	if got.Windows != 3 || got.Exhausted != 2 || math.Abs(got.ExhaustedRate-2.0/3) > 1e-9 {
+		t.Fatalf("summary = %#v", got)
+	}
+	if math.Abs(got.MinutesExhausted-(120+60)) > 1e-9 || got.LowestRemaining == nil || *got.LowestRemaining != 0 {
+		t.Fatalf("minutes = %v lowest = %v", got.MinutesExhausted, got.LowestRemaining)
+	}
+	if empty := SummarizeShortWindows(nil, base); empty.Windows != 0 || empty.ExhaustedRate != 0 || empty.LowestRemaining != nil {
+		t.Fatalf("empty = %#v", empty)
+	}
+}
+
+// Only accounts with readings get short_windows.
+func TestBuildAttachesShortWindowsPerAccount(t *testing.T) {
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	report := Build(Input{
+		Since: now.Add(-24 * time.Hour), Until: now, Providers: []string{"agy-gemini", "cursor-main"},
+		ShortWindows: map[string][]store.ShortWindowReading{"agy-gemini": {{ObservedAt: now.Add(-time.Hour), Remaining: 0, ResetsAt: now.Add(time.Hour)}}},
+	})
+	for _, provider := range report.Providers {
+		if (provider.ShortWindows != nil) != (provider.Provider == "agy-gemini") {
+			t.Fatalf("%s short windows = %#v", provider.Provider, provider.ShortWindows)
+		}
+	}
+}
