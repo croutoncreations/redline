@@ -853,6 +853,20 @@ CREATE UNIQUE INDEX IF NOT EXISTS manual_firesales_active ON manual_firesales(pr
 			return err
 		}
 	}
+	// Migration 47: grok-bot webhook runtime connections carry a public
+	// callback origin, wait timeout, and opaque callback_store JSON.
+	if err := addColumnIfMissing(ctx, tx, "runtime_connections", "callback_base_url", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := addColumnIfMissing(ctx, tx, "runtime_connections", "timeout_seconds", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	if err := addColumnIfMissing(ctx, tx, "runtime_connections", "callback_store", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := recordMigration(ctx, tx, 47, "grok-bot runtime callback fields"); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit migration: %w", err)
 	}

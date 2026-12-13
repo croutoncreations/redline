@@ -98,7 +98,7 @@ State-changing tools:
 | `redline_profile_create` | Create a harness/model/workspace execution profile |
 | `redline_profile_update` | Change profile routing, commands, or lifecycle hooks |
 | `redline_profile_delete` | Delete an unreferenced execution profile |
-| `redline_runtime_connection_create` / `redline_runtime_connection_update` | Configure a Hermes endpoint using a credential reference |
+| `redline_runtime_connection_create` / `redline_runtime_connection_update` | Configure a Hermes or Grok Bot endpoint using a credential reference |
 | `redline_runtime_connection_delete` | Delete a runtime connection with no agent contexts |
 | `redline_runtime_connection_discover` | Discover remote profiles, projects, and providers; optionally filter and page models |
 | `redline_agent_context_create` / `redline_agent_context_update` | Configure a selected remote execution context |

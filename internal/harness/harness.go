@@ -16,6 +16,7 @@ import (
 
 	"github.com/croutoncreations/redline/internal/artifacts"
 	"github.com/croutoncreations/redline/internal/domain"
+	"github.com/croutoncreations/redline/internal/grokbot"
 	"github.com/croutoncreations/redline/internal/hermes"
 	redprocess "github.com/croutoncreations/redline/internal/process"
 )
@@ -30,10 +31,15 @@ type HermesRunner interface {
 	RunJob(context.Context, hermes.JobRunRequest) (hermes.JobRunResult, error)
 }
 
+type GrokBotRunner interface {
+	Run(context.Context, grokbot.RunRequest) (grokbot.RunResult, error)
+}
+
 type Adapter struct {
 	Runner   redprocess.Runner
 	Contexts ContextStore
 	Hermes   HermesRunner
+	GrokBot  GrokBotRunner
 }
 
 type Request struct {
@@ -98,6 +104,13 @@ func (a Adapter) Run(ctx context.Context, request Request) (Result, error) {
 			return Result{}, err
 		}
 		return a.runHermes(ctx, request, prompt, stdout, result)
+	}
+	if request.Profile.HarnessType == "grok-bot" {
+		prompt, err := loadPrompt(request.Task, request.Workspace.Directory)
+		if err != nil {
+			return Result{}, err
+		}
+		return a.runGrokBot(ctx, request, prompt, stdout, result)
 	}
 	prompt, err := loadPrompt(request.Task, request.Workspace.Directory)
 	if err != nil {
@@ -286,6 +299,58 @@ func (a Adapter) runHermes(
 		"external_session_id": runResult.SessionID, "usage": runResult.Usage,
 		"actual_model": runResult.Model, "actual_provider": runResult.Provider,
 	}
+	return result, nil
+}
+
+func (a Adapter) runGrokBot(
+	ctx context.Context,
+	request Request,
+	prompt string,
+	stdout io.Writer,
+	result Result,
+) (Result, error) {
+	if a.Contexts == nil {
+		return result, fmt.Errorf("grok-bot harness requires an agent context store")
+	}
+	if a.GrokBot == nil {
+		return result, fmt.Errorf("grok-bot harness requires a webhook runner")
+	}
+	agentContext, err := a.Contexts.GetAgentContext(ctx, request.Profile.AgentContextID)
+	if err != nil {
+		return result, fmt.Errorf("load grok-bot agent context: %w", err)
+	}
+	connection, err := a.Contexts.GetRuntimeConnection(ctx, agentContext.RuntimeConnectionID)
+	if err != nil {
+		return result, fmt.Errorf("load grok-bot runtime connection: %w", err)
+	}
+	if connection.Runtime != "grok-bot" {
+		return result, fmt.Errorf("agent context %q is not bound to a grok-bot runtime connection", agentContext.ID)
+	}
+	runResult, err := a.GrokBot.Run(ctx, grokbot.RunRequest{
+		RunID: request.RunID, Prompt: prompt, Connection: connection, Context: agentContext,
+		OnExternalStarted: request.OnExternalStarted,
+	})
+	record := map[string]any{
+		"type": "grok-bot.result", "run_uuid": runResult.RunUUID, "status": runResult.Status,
+		"summary": runResult.Summary, "timed_out": runResult.TimedOut,
+	}
+	if encodeErr := json.NewEncoder(stdout).Encode(record); encodeErr != nil && err == nil {
+		return result, fmt.Errorf("write grok-bot result: %w", encodeErr)
+	}
+	result.Metadata = map[string]any{
+		"external_session_id": runResult.RunUUID, "grok_bot_status": runResult.Status,
+		"actual_provider": "grok-bot",
+	}
+	if err != nil {
+		result.ExitCode = 1
+		if runResult.Status == grokbot.StatusBlocked {
+			result.Failure = "Grok Bot reported blocked: " + runResult.Summary
+		} else if runResult.TimedOut {
+			result.Failure = runResult.Summary
+		}
+		return result, fmt.Errorf("run grok-bot: %w", err)
+	}
+	result.ExitCode = 0
 	return result, nil
 }
 

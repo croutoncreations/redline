@@ -10,9 +10,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Profiles and tasks now lists the `REDLINE_*` environment variables that prepare and finalize
   hooks and the harness receive.
+- [Grok Bot webhook harness](docs/grok-bot.md): local MacBook smoke-test steps with cloudflared,
+  dispatch/callback JSON schemas, and credential setup (`GROK_BOT_WEBHOOK_TOKEN`).
 
 ### Added
 
+- **Grok Bot** is a first-class harness (`harness_type: grok-bot`) that dispatches async jobs to
+  Growth Bot’s automation webhook, waits for an authenticated
+  `POST /v1/external/grok-bot/callback` (or optional `callback_store` HTTP poll), and times out
+  if nothing returns. Runtime connections use `runtime: grok-bot` / `transport: webhook` with
+  env or `0600` file Bearer credentials (never YAML). See [docs/grok-bot.md](docs/grok-bot.md)
+  and `examples/grok-bot-profile.yaml`.
 - An **Efficiency** page on the web dashboard and an **Efficiency** tab in the Android app show how
   much of each account's allowance was used, how much expired unused at reset, and how much Redline
   jobs put to work, for the last window, the last 4 or 12 weeks (months for monthly quotas), or all time. Accounts are ranked from most

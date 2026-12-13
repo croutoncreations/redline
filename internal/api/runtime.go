@@ -27,13 +27,38 @@ func (s *Server) listRuntimeConnections(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, items)
 }
 
+type runtimeConnectionCreate struct {
+	ID                string `json:"id"`
+	Runtime           string `json:"runtime"`
+	Transport         string `json:"transport"`
+	URL               string `json:"url"`
+	CredentialSource  string `json:"credential_source"`
+	CredentialRef     string `json:"credential_ref"`
+	DesktopConfigPath string `json:"desktop_config_path"`
+	CallbackBaseURL   string `json:"callback_base_url"`
+	TimeoutSeconds    int    `json:"timeout_seconds"`
+	CallbackStore     any    `json:"callback_store"`
+	MaxConcurrentRuns int    `json:"max_concurrent_runs"`
+}
+
 func (s *Server) createRuntimeConnection(w http.ResponseWriter, r *http.Request) {
-	var item domain.RuntimeConnection
-	if err := decodeJSON(r, &item); err != nil {
+	var request runtimeConnectionCreate
+	if err := decodeJSON(r, &request); err != nil {
 		writeJSON(w, http.StatusBadRequest, problem{Error: err.Error()})
 		return
 	}
-	item.CreatedAt = s.now().UTC()
+	storeJSON, err := encodeCallbackStore(request.CallbackStore)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, problem{Error: "callback_store must be JSON"})
+		return
+	}
+	item := domain.RuntimeConnection{
+		ID: request.ID, Runtime: request.Runtime, Transport: request.Transport, URL: request.URL,
+		CredentialSource: request.CredentialSource, CredentialRef: request.CredentialRef,
+		DesktopConfigPath: request.DesktopConfigPath, CallbackBaseURL: request.CallbackBaseURL,
+		TimeoutSeconds: request.TimeoutSeconds, CallbackStore: storeJSON,
+		MaxConcurrentRuns: request.MaxConcurrentRuns, CreatedAt: s.now().UTC(),
+	}
 	if item.MaxConcurrentRuns == 0 {
 		item.MaxConcurrentRuns = 1
 	}
@@ -60,6 +85,9 @@ type runtimeConnectionUpdate struct {
 	CredentialSource  *string `json:"credential_source"`
 	CredentialRef     *string `json:"credential_ref"`
 	DesktopConfigPath *string `json:"desktop_config_path"`
+	CallbackBaseURL   *string `json:"callback_base_url"`
+	TimeoutSeconds    *int    `json:"timeout_seconds"`
+	CallbackStore     any     `json:"callback_store"`
 	MaxConcurrentRuns *int    `json:"max_concurrent_runs"`
 }
 
@@ -91,6 +119,20 @@ func (s *Server) updateRuntimeConnection(w http.ResponseWriter, r *http.Request)
 	}
 	if request.DesktopConfigPath != nil {
 		item.DesktopConfigPath = *request.DesktopConfigPath
+	}
+	if request.CallbackBaseURL != nil {
+		item.CallbackBaseURL = *request.CallbackBaseURL
+	}
+	if request.TimeoutSeconds != nil {
+		item.TimeoutSeconds = *request.TimeoutSeconds
+	}
+	if request.CallbackStore != nil {
+		encoded, err := encodeCallbackStore(request.CallbackStore)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, problem{Error: "callback_store must be JSON"})
+			return
+		}
+		item.CallbackStore = encoded
 	}
 	if request.MaxConcurrentRuns != nil {
 		item.MaxConcurrentRuns = *request.MaxConcurrentRuns
