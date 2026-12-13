@@ -74,6 +74,9 @@ type relayManagement interface {
 	DeactivateDevice(context.Context, string) error
 	Portal(context.Context) (*url.URL, error)
 	Deactivate(context.Context) (config.RelayStatus, error)
+	StartSignIn(context.Context, string) (config.RelaySignInStatus, error)
+	SignInStatus() config.RelaySignInStatus
+	CancelSignIn() config.RelaySignInStatus
 }
 
 type HermesDiscoverer interface {
@@ -470,6 +473,9 @@ func newServer(
 	mux.HandleFunc("DELETE /v1/relay/devices/{id}", ownerOnly(server.deactivateRelayDevice))
 	mux.HandleFunc("POST /v1/relay/portal", ownerOnly(server.relayPortal))
 	mux.HandleFunc("POST /v1/relay/deactivate", ownerOnly(server.deactivateRelay))
+	mux.HandleFunc("POST /v1/relay/signin", ownerOnly(server.startRelaySignIn))
+	mux.HandleFunc("GET /v1/relay/signin", ownerOnly(server.relaySignInStatus))
+	mux.HandleFunc("DELETE /v1/relay/signin", ownerOnly(server.cancelRelaySignIn))
 	mux.HandleFunc("GET /v1/devices", server.listDevices)
 	mux.HandleFunc("POST /v1/devices/session", server.exchangeDeviceSession)
 	mux.HandleFunc("DELETE /v1/devices/{id}", server.revokeDevice)
@@ -756,6 +762,44 @@ func (s *Server) deactivateRelay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, status)
+}
+
+func (s *Server) startRelaySignIn(w http.ResponseWriter, r *http.Request) {
+	if s.relayManager == nil {
+		writeJSON(w, http.StatusServiceUnavailable, problem{Code: "management_unavailable", Error: "relay management is unavailable"})
+		return
+	}
+	var request struct {
+		Label string `json:"label"`
+	}
+	if err := decodeJSON(r, &request); err != nil {
+		writeJSON(w, http.StatusBadRequest, problem{Code: "invalid_request", Error: err.Error()})
+		return
+	}
+	status, err := s.relayManager.StartSignIn(r.Context(), request.Label)
+	if err != nil {
+		writeRelayManagementError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, status)
+}
+
+func (s *Server) relaySignInStatus(w http.ResponseWriter, _ *http.Request) {
+	if s.relayManager == nil {
+		writeJSON(w, http.StatusServiceUnavailable, problem{Code: "management_unavailable", Error: "relay management is unavailable"})
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, s.relayManager.SignInStatus())
+}
+
+func (s *Server) cancelRelaySignIn(w http.ResponseWriter, _ *http.Request) {
+	if s.relayManager == nil {
+		writeJSON(w, http.StatusServiceUnavailable, problem{Code: "management_unavailable", Error: "relay management is unavailable"})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.relayManager.CancelSignIn())
 }
 
 func writeRelayManagementError(w http.ResponseWriter, err error) {

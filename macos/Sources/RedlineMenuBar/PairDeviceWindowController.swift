@@ -99,10 +99,12 @@ final class PairDeviceModel: ObservableObject {
     /// itself failed).
     @Published private(set) var trustedHostAvailable: Bool?
 
-    @Published var licenseKey: String = ""
     @Published var deviceLabel: String = ""
     @Published private(set) var isConfiguringHosted = false
     @Published private(set) var hostedResultMessage: String?
+    /// The code to match in the browser while "Sign in with Crouton HQ" waits.
+    @Published private(set) var signInCode: String?
+    private var signInWatch: Task<Void, Never>?
 
     @Published var selfHostedURL: String = ""
     @Published private(set) var isConfiguringSelfHosted = false
@@ -122,6 +124,7 @@ final class PairDeviceModel: ObservableObject {
 
     deinit {
         watch?.cancel()
+        signInWatch?.cancel()
     }
 
     /// Entry point for opening the window: decides which step to show, then
@@ -197,7 +200,7 @@ final class PairDeviceModel: ObservableObject {
         case .noSeat:
             let activations = status.activations ?? []
             if activations.isEmpty {
-                return "No seat is available on this license."
+                return "Every Mac seat on your subscription is in use."
             }
             let lines = activations.map { activation -> String in
                 guard let seen = RelayStatusLine.relativeFirstSeen(activation.firstSeen) else {
@@ -205,13 +208,13 @@ final class PairDeviceModel: ObservableObject {
                 }
                 return "\(activation.label) (\(seen))"
             }
-            return "No seat is available. Devices on this license: " + lines.joined(separator: ", ")
+            return "Every Mac seat is in use: " + lines.joined(separator: ", ") + ". Free one at account.croutonhq.com or add a seat."
         case .invalidKey:
-            return "That license key was not recognized."
+            return "This Mac was signed out of Crouton HQ. Sign in again."
         case .lapsed:
-            return "This license's subscription has lapsed."
+            return "No active Redline relay subscription on this account. Subscribe at account.croutonhq.com, then try again."
         case .needsLicense:
-            return "Enter a license key to activate the relay."
+            return "Sign in with Crouton HQ to use the relay."
         case .off, .renewPending, .unavailable:
             return "Relay status: \(status.state.rawValue)"
         }
@@ -283,26 +286,71 @@ final class PairDeviceModel: ObservableObject {
         }
     }
 
-    /// Choice (b): Redline's hosted relay.
-    func continueWithHostedRelay() async {
+    /// Choice (b): the Crouton HQ relay. "Sign in with Crouton HQ" asks the
+    /// service to start a sign-in, opens the approval page in the browser, and
+    /// waits while the service finishes in the background. No key is typed
+    /// and none ever reaches this process.
+    func signInWithCroutonHQ(open: (URL) -> Void = { NSWorkspace.shared.open($0) }) async {
         guard !isConfiguringHosted else { return }
         isConfiguringHosted = true
         hostedResultMessage = nil
-        defer { isConfiguringHosted = false }
+        signInCode = nil
         do {
-            let status = try await client.configureRelay(
-                RelayConfigureRequest(mode: .hosted, licenseKey: licenseKey, label: deviceLabel)
-            )
-            hostedResultMessage = PairDeviceModel.relayConfigureResultDescription(status)
-            if PairDeviceModel.shouldProceedToCode(after: status) {
+            let started = try await client.startRelaySignIn(label: deviceLabel)
+            guard let url = started.safeVerificationURL, let code = started.userCode else {
+                isConfiguringHosted = false
+                hostedResultMessage = "Couldn't start signing in. Try again."
+                return
+            }
+            signInCode = code
+            open(url)
+            signInWatch?.cancel()
+            signInWatch = Task { [weak self] in await self?.watchSignIn() }
+        } catch {
+            isConfiguringHosted = false
+            hostedResultMessage = error.localizedDescription
+        }
+    }
+
+    func cancelSignIn() {
+        signInWatch?.cancel()
+        signInWatch = nil
+        signInCode = nil
+        isConfiguringHosted = false
+        Task { _ = try? await client.cancelRelaySignIn() }
+    }
+
+    private func watchSignIn() async {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(2))
+            if Task.isCancelled { return }
+            guard let status = try? await client.relaySignInStatus() else { continue }
+            if Task.isCancelled { return }
+            if status.phase == .waiting { continue }
+            await finishSignIn(status)
+            return
+        }
+    }
+
+    /// What the window does when a sign-in ends. Separate so it is testable.
+    func finishSignIn(_ status: RelaySignInStatus) async {
+        signInCode = nil
+        isConfiguringHosted = false
+        switch status.phase {
+        case .complete:
+            let relay = try? await client.relayStatus()
+            if let relay {
+                hostedResultMessage = PairDeviceModel.relayConfigureResultDescription(relay)
+            }
+            if let relay, PairDeviceModel.shouldProceedToCode(after: relay) {
                 defaults.set(true, forKey: PairDeviceModel.connectionChoiceMadeKey)
                 step = .code
                 await load()
             }
-        } catch {
-            // `RedlineAPIClient.Error` carries only an HTTP status, never a
-            // response body, so this cannot echo the key even on failure.
-            hostedResultMessage = error.localizedDescription
+        case .denied, .expired, .failed:
+            hostedResultMessage = status.error ?? "Signing in didn't finish. Try again."
+        case .idle, .waiting:
+            break
         }
     }
 
@@ -484,14 +532,15 @@ func pairedDescription(routes: [PairingRoute]) -> String {
 }
 
 /// External links step one opens. Kept together so they are easy to audit:
-/// "Buy a license" is a link only, never in-app purchase or Stripe code.
-private enum PairingConnectionLinks {
+/// subscribing is a link to the Crouton HQ account page only, never in-app
+/// purchase or Stripe code.
+enum PairingConnectionLinks {
     /// The hosted relay is not offered yet: step one shows only tailnet and
-    /// self-hosted choices. Flip this when the hosted relay and its license
-    /// issuer are live. Existing hosted state is left to the service, which
-    /// still reports it.
+    /// self-hosted choices. Flip this at the production cutover, once the
+    /// Crouton HQ relay and accounts service run with the production key.
+    /// Existing hosted state is left to the service, which still reports it.
     static let offersHostedRelay = false
-    static let buyLicense = URL(string: "https://redline.croutoncreations.com/relay")!
+    static let account = URL(string: "https://account.croutonhq.com/")!
     static let selfHostedGuide = URL(string: "https://github.com/croutoncreations/redline/blob/main/docs/self-hosted-relay.md")!
 }
 
@@ -677,31 +726,45 @@ private struct ChooseConnectionView: View {
 
     private var hostedRelaySection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Redline's relay").font(.system(size: 13, weight: .semibold))
-            Text("Works from anywhere, no Tailscale needed.")
+            Text("Crouton HQ relay").font(.system(size: 13, weight: .semibold))
+            Text("Works from anywhere, no Tailscale needed. End-to-end encrypted; a Crouton HQ subscription, billed yearly per Mac.")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
-            Button("Buy a license") {
-                NSWorkspace.shared.open(PairingConnectionLinks.buyLicense)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Subscribe or manage your account") {
+                NSWorkspace.shared.open(PairingConnectionLinks.account)
             }
             .buttonStyle(.link)
             .font(.system(size: 11))
-            SecureField("License key", text: $model.licenseKey)
+            TextField("Name for this Mac (optional)", text: $model.deviceLabel)
                 .textFieldStyle(.roundedBorder)
-            TextField("Device label (optional)", text: $model.deviceLabel)
-                .textFieldStyle(.roundedBorder)
-            HStack {
-                Button {
-                    Task { await model.continueWithHostedRelay() }
-                } label: {
-                    if model.isConfiguringHosted {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Text("Continue")
-                    }
+            if let code = model.signInCode {
+                Text("Confirm this code in your browser:")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                Text(code)
+                    .font(.system(size: 20, weight: .semibold, design: .monospaced))
+                    .textSelection(.enabled)
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text("Waiting for you to sign in…").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Cancel") { model.cancelSignIn() }.buttonStyle(.link).font(.system(size: 11))
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(model.licenseKey.isEmpty || model.isConfiguringHosted)
+            } else {
+                HStack {
+                    Button {
+                        Task { await model.signInWithCroutonHQ() }
+                    } label: {
+                        if model.isConfiguringHosted {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text("Sign in with Crouton HQ")
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.isConfiguringHosted)
+                }
             }
             if let message = model.hostedResultMessage {
                 Text(message)

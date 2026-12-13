@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -19,10 +20,26 @@ import (
 	core "github.com/croutoncreations/redline/mobile/core"
 )
 
+// Crouton HQ hosts the paid relay; the accounts service is its issuer.
 const (
-	DefaultHostedRelayURL = "https://redline-relay.croutoncreations.com"
-	DefaultIssuerURL      = "https://redline.croutoncreations.com/api"
+	productionHostedRelayURL = "https://redline-relay.croutonhq.com"
+	productionIssuerURL      = "https://account.croutonhq.com/api/redline"
+	stagingHostedRelayURL    = "https://redline-relay-staging.croutonhq.com"
+	stagingIssuerURL         = "https://account-staging.croutonhq.com/api/redline"
 )
+
+// DefaultHostedRelayURL and DefaultIssuerURL are the hosted relay and its
+// issuer. REDLINE_RELAY_HOSTED=staging selects Crouton HQ's staging pair for
+// pre-release testing; it can only choose between these fixed hosts, never an
+// arbitrary URL, and must be set before `redline serve` starts.
+var DefaultHostedRelayURL, DefaultIssuerURL = hostedRelayEndpoints(os.Getenv("REDLINE_RELAY_HOSTED"))
+
+func hostedRelayEndpoints(selector string) (relayURL, issuerURL string) {
+	if selector == "staging" {
+		return stagingHostedRelayURL, stagingIssuerURL
+	}
+	return productionHostedRelayURL, productionIssuerURL
+}
 
 type RelayMode string
 

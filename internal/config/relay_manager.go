@@ -128,6 +128,10 @@ type RelayManagerOptions struct {
 	Coordinator    *RelayCoordinator
 	AttemptTimeout time.Duration
 	Now            func() time.Time
+	// SignInIssuerFactory and SignInInterval are test seams for "Sign in on
+	// this Mac"; the service uses the hosted issuer and its advertised interval.
+	SignInIssuerFactory func(string) (RelaySignInIssuer, error)
+	SignInInterval      time.Duration
 }
 
 type relayManagerLifecycle uint8
@@ -156,6 +160,9 @@ type RelayManager struct {
 	operations           sync.WaitGroup
 	connectionMu         sync.Mutex
 	connectionGeneration uint64
+	signIn               relaySignIn
+	signInFactory        func(string) (RelaySignInIssuer, error)
+	signInInterval       time.Duration
 }
 
 // NewServiceRelayManager constructs the complete production relay vertical
@@ -209,6 +216,7 @@ func NewRelayManager(opts RelayManagerOptions) *RelayManager {
 		state: opts.State, licenses: opts.Licenses, issuer: opts.Issuer, issuerFactory: opts.IssuerFactory,
 		controller: opts.Controller, coordinator: opts.Coordinator,
 		timeout: opts.AttemptTimeout, now: opts.Now,
+		signInFactory: opts.SignInIssuerFactory, signInInterval: opts.SignInInterval,
 	}
 }
 
@@ -268,6 +276,8 @@ func (m *RelayManager) CloseAdmission(ctx context.Context) error {
 	}
 	m.lifecycle = relayManagerClosing
 	m.lifecycleMu.Unlock()
+	// A sign-in waiting for browser approval must not hold shutdown open.
+	m.CancelSignIn()
 	done := make(chan struct{})
 	go func() { m.operations.Wait(); close(done) }()
 	select {

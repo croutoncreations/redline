@@ -7,6 +7,7 @@ import { parse } from "smol-toml";
 import { describe, expect, it } from "vitest";
 import {
   RETIRED_PRODUCTION_PUBLIC_KEY,
+  assertClosedDeployable,
   assertProductionDeployable,
 } from "../scripts/production-deploy-preflight.mjs";
 
@@ -49,6 +50,40 @@ describe("deployment configuration", () => {
     const replacement = structuredClone(config);
     replacement.env.production.vars.ENTITLEMENT_PUBLIC_KEY = Buffer.alloc(32, 7).toString("base64");
     expect(() => assertProductionDeployable(replacement)).not.toThrow();
+  });
+
+  it("keeps the Crouton HQ relays closed, on their own routes and keys", async () => {
+    const config = parse(await readFile(new URL("../wrangler.toml", import.meta.url), "utf8"));
+    const staging = config.env.hq_staging;
+    const hq = config.env.hq;
+    expect(staging.account_id).toBe("98a4c025049f138b40b32a83d52a088c");
+    expect(hq.account_id).toBe("98a4c025049f138b40b32a83d52a088c");
+    expect(staging.routes).toEqual([{ pattern: "redline-relay-staging.croutonhq.com", custom_domain: true }]);
+    expect(hq.routes).toEqual([{ pattern: "redline-relay.croutonhq.com", custom_domain: true }]);
+    for (const env of [staging, hq]) {
+      expect(env.vars.ALLOW_UNENTITLED).toBe("false");
+      expect(env.durable_objects.bindings).toEqual([{ name: "SESSIONS", class_name: "RelaySession" }]);
+      expect(env.migrations).toHaveLength(1);
+      expect(env.workers_dev).toBe(false);
+    }
+    expect(() => assertClosedDeployable(config, "hq_staging")).not.toThrow();
+    // Production HQ stays undeployable until its own issuer key is installed at cutover.
+    expect(() => assertClosedDeployable(config, "hq")).toThrow(/requires an entitlement public key/);
+
+    const shared = structuredClone(config);
+    shared.env.hq.vars.ENTITLEMENT_PUBLIC_KEY = staging.vars.ENTITLEMENT_PUBLIC_KEY;
+    expect(() => assertClosedDeployable(shared, "hq")).toThrow(/must not share its entitlement key/);
+
+    const open = structuredClone(config);
+    open.env.hq_staging.vars.ALLOW_UNENTITLED = "true";
+    expect(() => assertClosedDeployable(open, "hq_staging")).toThrow(/must require entitlements/);
+    expect(() => assertClosedDeployable(config, "self-hosted")).toThrow(/unknown hosted relay environment/);
+  });
+
+  it("runs the preflight before every hosted deploy script invokes Wrangler", async () => {
+    const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+    expect(pkg.scripts["deploy:hq-staging"]).toBe("node scripts/production-deploy-preflight.mjs hq_staging && wrangler deploy --env hq_staging");
+    expect(pkg.scripts["deploy:hq"]).toBe("node scripts/production-deploy-preflight.mjs hq && wrangler deploy --env hq");
   });
 
   it("runs the production preflight before npm deploy invokes Wrangler", async () => {

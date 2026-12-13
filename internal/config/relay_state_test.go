@@ -134,12 +134,12 @@ func TestRelayStateStoreUpdateIsReadModifyWrite(t *testing.T) {
 }
 
 func TestRelayStateLoadFailsClosed(t *testing.T) {
-	valid := `{"mode":"hosted","url":"https://redline-relay.croutoncreations.com","issuer_url":"https://redline.croutoncreations.com/api","label":"","session_id":"session-abcdefghij0123"}`
+	valid := `{"mode":"hosted","url":"https://redline-relay.croutonhq.com","issuer_url":"https://account.croutonhq.com/api/redline","label":"","session_id":"session-abcdefghij0123"}`
 	for name, contents := range map[string]string{
 		"corrupt":       `{`,
 		"unknown field": strings.TrimSuffix(valid, "}") + `,"license_key":"never"}`,
 		"bad mode":      strings.Replace(valid, `"hosted"`, `"sometimes"`, 1),
-		"unsafe relay":  strings.Replace(valid, `https://redline-relay.croutoncreations.com`, `http://relay.example.com`, 1),
+		"unsafe relay":  strings.Replace(valid, `https://redline-relay.croutonhq.com`, `http://relay.example.com`, 1),
 		"bad session":   strings.Replace(valid, `session-abcdefghij0123`, `short`, 1),
 		"trailing json": valid + `{}`,
 	} {
@@ -645,5 +645,21 @@ func TestLicenseStoreReplacementAndClearAreExplicit(t *testing.T) {
 	}
 	if _, err := store.Load(ctx); !errors.Is(err, config.ErrLicenseNotFound) {
 		t.Fatalf("load after clear error = %v", err)
+	}
+}
+
+func TestHostedRelayEndpointsOnlySwitchBetweenCroutonHQHosts(t *testing.T) {
+	relayURL, issuerURL := config.HostedRelayEndpointsForTest("")
+	if relayURL != "https://redline-relay.croutonhq.com" || issuerURL != "https://account.croutonhq.com/api/redline" {
+		t.Fatalf("production = %s %s", relayURL, issuerURL)
+	}
+	relayURL, issuerURL = config.HostedRelayEndpointsForTest("staging")
+	if relayURL != "https://redline-relay-staging.croutonhq.com" || issuerURL != "https://account-staging.croutonhq.com/api/redline" {
+		t.Fatalf("staging = %s %s", relayURL, issuerURL)
+	}
+	for _, other := range []string{"https://evil.example", "STAGING", "dev"} {
+		if relayURL, _ := config.HostedRelayEndpointsForTest(other); relayURL != "https://redline-relay.croutonhq.com" {
+			t.Fatalf("%q selected %s", other, relayURL)
+		}
 	}
 }
