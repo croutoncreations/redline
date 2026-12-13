@@ -120,6 +120,11 @@ func summarizeWindow(readings []store.ShortWindowReading, end time.Time) windowS
 	settled, haveSettled := 0.0, false
 	from := 0 // first reading since the last recovery
 	for i, reading := range readings {
+		if !reading.ObservedAt.Before(end) {
+			// Read after the window ended (its reset, or the range end):
+			// it says nothing about this window.
+			break
+		}
 		summary.lowest = min(summary.lowest, reading.Remaining)
 		if i > from {
 			prev := readings[i-1]
@@ -132,7 +137,7 @@ func summarizeWindow(readings []store.ShortWindowReading, end time.Time) windowS
 				settled, haveSettled = level, true
 			}
 		}
-		if reading.Remaining <= ShortWindowExhaustedBelow && exhaustedAt.IsZero() && reading.ObservedAt.Before(end) {
+		if reading.Remaining <= ShortWindowExhaustedBelow && exhaustedAt.IsZero() {
 			exhaustedAt = reading.ObservedAt
 			summary.exhausted = true
 		}

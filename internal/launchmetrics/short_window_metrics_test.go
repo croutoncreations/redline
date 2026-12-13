@@ -144,6 +144,17 @@ func TestSummarizeShortWindowsMidWindowRecovery(t *testing.T) {
 	if blocked.Exhausted != 1 || blocked.MidWindowRecoveries != 1 || math.Abs(blocked.MinutesExhausted-(20+240)) > 1e-9 {
 		t.Fatalf("blocked = %#v", blocked)
 	}
+	// Readings taken after the window's reset do not belong to it: blocked
+	// from 04:30 to the 05:00 reset, and no recovery.
+	late := SummarizeShortWindows([]store.ShortWindowReading{
+		{ObservedAt: base.Add(270 * time.Minute), Remaining: 0, ResetsAt: reset},
+		{ObservedAt: base.Add(280 * time.Minute), Remaining: 0, ResetsAt: reset},
+		{ObservedAt: base.Add(310 * time.Minute), Remaining: .4, ResetsAt: reset},
+		{ObservedAt: base.Add(320 * time.Minute), Remaining: .4, ResetsAt: reset},
+	}, base.Add(6*time.Hour))
+	if late.MidWindowRecoveries != 0 || math.Abs(late.MinutesExhausted-30) > 1e-9 {
+		t.Fatalf("late = %#v", late)
+	}
 	// A one-reading spike out of the limit does not end the blocked time.
 	spike := SummarizeShortWindows(series(0, 0, .5, 0, 0), reset)
 	if spike.MidWindowRecoveries != 0 || math.Abs(spike.MinutesExhausted-300) > 1e-9 {
