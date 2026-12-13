@@ -243,6 +243,20 @@ func TestLoadRunArtifactReadsAgyResultUsage(t *testing.T) {
 	}
 }
 
+// Cache reads are reported apart from input (a live run: 17293 input and
+// 21441 cache reads, total 17711 = input + output), so input is kept whole.
+func TestLoadRunArtifactKeepsAgyInputApartFromCacheReads(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agy.jsonl")
+	if err := os.WriteFile(path, []byte(`{"event":"result","result":{"status":"SUCCESS","usage":{"input_tokens":17293,"output_tokens":418,"thinking_tokens":193,"cache_read_tokens":21441,"total_tokens":17711}}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	observations, err := tokenlog.LoadRunArtifact(path, "antigravity", "run", "gemini-4-hydrogen-low", time.Now())
+	if err != nil || len(observations) != 1 || observations[0].InputTokens != 17293 ||
+		observations[0].OutputTokens != 418 || observations[0].CacheReadTokens != 21441 {
+		t.Fatalf("observations = %#v err = %v", observations, err)
+	}
+}
+
 // Recorded cursor-agent stream-json run (ids and paths replaced). Only the
 // terminal result carries usage; thinking and assistant events do not count.
 func TestLoadRunArtifactReadsCursorAgentResultUsage(t *testing.T) {

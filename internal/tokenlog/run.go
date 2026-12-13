@@ -175,8 +175,9 @@ func LoadRunArtifact(path, harnessType, runID, configuredModel string, observedA
 
 // agyRunObservation reads agy's terminal result event. Its usage is the run
 // total: total_tokens = input_tokens + output_tokens, with thinking counted
-// inside output. input_tokens includes cache reads (Gemini's convention), so
-// they are taken out of input, as for Codex.
+// inside output. cache_read_tokens is reported apart from input_tokens, as
+// Cursor does (a live run reported 17293 input and 21441 cache reads), so
+// both are recorded as they are.
 func agyRunObservation(line []byte, runID, model string, observedAt time.Time) (capacity.TokenObservation, bool) {
 	var event struct {
 		Event  string `json:"event"`
@@ -195,13 +196,9 @@ func agyRunObservation(line []byte, runID, model string, observedAt time.Time) (
 	if usage.InputTokens < 0 || usage.OutputTokens < 0 || usage.CacheReadTokens < 0 {
 		return capacity.TokenObservation{}, false
 	}
-	input := usage.InputTokens - usage.CacheReadTokens
-	if input < 0 {
-		input = 0
-	}
 	return capacity.TokenObservation{
 		Provider: "antigravity", Source: "redline-run", SourceID: runID,
-		ObservedAt: observedAt.UTC(), Model: model, InputTokens: input,
+		ObservedAt: observedAt.UTC(), Model: model, InputTokens: usage.InputTokens,
 		OutputTokens: usage.OutputTokens, CacheReadTokens: usage.CacheReadTokens,
 		Confidence: "high",
 	}, true
