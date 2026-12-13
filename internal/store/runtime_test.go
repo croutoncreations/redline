@@ -130,6 +130,37 @@ func TestRuntimeConnectionValidationRejectsInvalidInputs(t *testing.T) {
 	}
 }
 
+func TestGrokBotRuntimeConnectionRoundTrip(t *testing.T) {
+	t.Parallel()
+	db, err := store.Open(t.TempDir() + "/redline.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	now := time.Date(2026, 7, 24, 12, 0, 0, 0, time.UTC)
+	connection := domain.RuntimeConnection{
+		ID: "grok-main", Runtime: "grok-bot", Transport: "webhook",
+		URL:              "https://api2.cursor.sh/automations/webhook/example",
+		CredentialSource: "environment", CredentialRef: "GROK_BOT_WEBHOOK_TOKEN",
+		CallbackBaseURL: "https://tunnel.example", TimeoutSeconds: 1800,
+		CallbackStore: `{"kind":"none"}`, MaxConcurrentRuns: 1,
+	}
+	if err := db.CreateRuntimeConnection(t.Context(), connection, now); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.GetRuntimeConnection(t.Context(), connection.ID)
+	if err != nil || got.CallbackBaseURL != connection.CallbackBaseURL ||
+		got.TimeoutSeconds != 1800 || got.CallbackStore != `{"kind":"none"}` {
+		t.Fatalf("got=%#v err=%v", got, err)
+	}
+	if err := db.CreateRuntimeConnection(t.Context(), domain.RuntimeConnection{
+		ID: "bad-transport", Runtime: "grok-bot", Transport: "gateway",
+		URL: "https://example", CredentialSource: "environment", CredentialRef: "T",
+	}, now); err == nil {
+		t.Fatal("expected webhook transport validation error")
+	}
+}
+
 func TestRuntimeConnectionAndAgentContextUpdateAndDelete(t *testing.T) {
 	t.Parallel()
 	db, err := store.Open(t.TempDir() + "/redline.db")

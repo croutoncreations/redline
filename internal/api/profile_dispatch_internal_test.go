@@ -30,7 +30,7 @@ func TestProfileAccountsAcceptOnlyClaudeCodeRuns(t *testing.T) {
 	if err := profileHarnessFitsAccount(domain.ExecutionProfile{HarnessType: "claude-code"}, account); err != nil {
 		t.Fatal(err)
 	}
-	for _, harness := range []string{"command", "pi", "codex-cli", "hermes"} {
+	for _, harness := range []string{"command", "pi", "codex-cli", "hermes", "grok-bot"} {
 		err := profileHarnessFitsAccount(domain.ExecutionProfile{ProviderAccountID: "claude-alpha", HarnessType: harness}, account)
 		if err == nil || !strings.Contains(err.Error(), "must use the claude-code harness") {
 			t.Fatalf("%s: err = %v", harness, err)

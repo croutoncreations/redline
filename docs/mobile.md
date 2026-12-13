@@ -273,8 +273,9 @@ card has no controls. To queue jobs on Cursor, add a `provider: cursor` account 
 [Cursor](profiles-and-tasks.md#cursor)); that account gets its own card with a **Monthly
 allowance** and is scheduled from the two monthly pools only. Without such an account the Cursor
 card says it is not used for scheduling; with one, it says the monthly pools schedule Cursor jobs
-and that Grok Bot, on-demand spend and credits never do. Grok Bot has no CLI or API for jobs and
-stays usage-only.
+and that Grok Bot, on-demand spend and credits never do. Grok Bot jobs can still be dispatched
+manually through the [Grok Bot webhook harness](grok-bot.md); automatic scheduling does not spend
+the weekly Grok Bot meter.
 
 The Android app needs a build from this version to show the card. It asks the Mac for the card
 alongside the provider accounts, and falls back to the accounts alone when paired with an older

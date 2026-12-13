@@ -53,8 +53,12 @@ func TestCatalogDiscoversInstalledHarnessVersionsAndModels(t *testing.T) {
 	}
 
 	catalog := service.Discover(t.Context())
-	if len(catalog.Harnesses) != 6 {
+	if len(catalog.Harnesses) != 7 {
 		t.Fatalf("harnesses = %#v", catalog.Harnesses)
+	}
+	grokBot := findHarness(t, catalog, "grok-bot")
+	if !grokBot.Installed || grokBot.Label != "Grok Bot" {
+		t.Fatalf("grok-bot = %#v", grokBot)
 	}
 	assertHarness(t, catalog, "codex-cli", true, "0.144.6", "codex", "gpt-5.5")
 	assertHarness(t, catalog, "claude-code", true, "2.1.211", "claude", "claude-opus-4-8")
