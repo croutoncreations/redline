@@ -225,3 +225,50 @@ func TestCodexLookalikeModelIsUnpriced(t *testing.T) {
 		t.Fatalf("quote = %#v, want unknown model to remain unpriced", got)
 	}
 }
+
+// Antigravity runs are priced at Gemini Developer API standard rates (and the
+// Anthropic card for Claude models), as an API-dollar proxy for plan quota.
+// agy reports cache reads apart from input.
+func TestAntigravityRateCard(t *testing.T) {
+	at := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
+	quote := func(model string, input, output, cacheRead int64) accounting.QuoteResult {
+		return accounting.Quote(accounting.Usage{Provider: "antigravity", Model: model, Source: "redline-run",
+			InputTokens: input, OutputTokens: output, CacheReadTokens: cacheRead}, at)
+	}
+	const m = 1_000_000
+	for _, tc := range []struct {
+		model     string
+		low, high float64
+	}{
+		// input + output + cache read (5% of input) per million.
+		{"gemini-4-hydrogen-low", 1.5 + 7.5 + .075, 1.5 + 7.5 + .075},
+		{"gemini-4-hydrogen-xhigh", 9.075, 9.075},
+		{"gemini-4-neon-medium", 3 + 15 + .15, 18.15},
+		{"gemini-4-carbon-high", 4 + 20 + .2, 24.2},
+		// Orchestrator: between its Hydrogen executor and its planner.
+		{"gemini-pro-orchestrator", 9.075, 24.2},
+		{"gemini-pro-orchestrator-argon", 9.075, 24.2},
+		{"gemini-pro-orchestrator-neon", 9.075, 18.15},
+		// Partner pool: the Anthropic card.
+		{"claude-opus-5-5-high", 4 + 20 + .2, 24.2},
+		{"claude-sonnet-5-5-medium", 2 + 10 + .1, 12.1},
+	} {
+		got := quote(tc.model, m, m, m)
+		if !got.Priced || got.Unit != accounting.UnitUSDAPIEquivalent ||
+			math.Abs(got.Low-tc.low) > 1e-9 || math.Abs(got.High-tc.high) > 1e-9 {
+			t.Fatalf("%s: quote = %#v, want %v..%v", tc.model, got, tc.low, tc.high)
+		}
+	}
+	if got := quote("gemini-4-neon-high", m, 0, 0); got.RateCardVersion != "antigravity-gemini-api-2026-12-13" || got.Quality != accounting.QualityExact {
+		t.Fatalf("version/quality = %#v", got)
+	}
+	// The live Hydrogen Low smoke run: 17,435 input, 555 output, 21,457 cached.
+	if got := quote("gemini-4-hydrogen-low", 17435, 555, 21457); math.Abs(got.Low-0.031924275) > 1e-9 {
+		t.Fatalf("smoke run = %#v", got)
+	}
+	for _, model := range []string{"gemini-3.8-flash", "gpt-6-sol", "mystery", ""} {
+		if got := quote(model, m, m, 0); got.Priced {
+			t.Fatalf("%q priced: %#v", model, got)
+		}
+	}
+}

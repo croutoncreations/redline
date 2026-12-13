@@ -137,6 +137,8 @@ type agyOutcome struct {
 	conversation  string
 	signedOut     bool
 	quotaExceeded bool
+	// shortLimit: the quota error named the 5-hour window, not the week.
+	shortLimit bool
 }
 
 // readAgyOutcome reads the run's result event and stderr. Only the CLI's own
@@ -222,6 +224,21 @@ func classifyAgyError(outcome *agyOutcome, errorFile string) {
 		strings.Contains(evidence, "run 'agy login' to sign in")
 	outcome.quotaExceeded = strings.Contains(evidence, "non_retryable_quota_exceeded") ||
 		strings.Contains(evidence, "usage limit reached")
+	outcome.shortLimit = outcome.quotaExceeded && strings.Contains(evidence, "5-hour usage limit")
+}
+
+// The run errors for a used-up Antigravity quota. The 5-hour one is told
+// apart so the launch metrics can count runs the shared 5-hour window cut
+// off (AntigravityShortLimitFailure).
+const (
+	agyQuotaFailure      = "Antigravity quota is used up for this model group; retry this job after the group's limit resets."
+	agyShortLimitFailure = "Antigravity 5-hour limit reached for this model group; retry this job after the window resets."
+)
+
+// IsAntigravityShortLimitFailure reports a run error saying Antigravity's
+// 5-hour window cut the run off.
+func IsAntigravityShortLimitFailure(failure string) bool {
+	return failure == agyShortLimitFailure
 }
 
 // antigravityFailure explains why a finished agy run failed, or returns "".
@@ -235,8 +252,10 @@ func antigravityFailure(exitCode int, outcome agyOutcome, model string) string {
 			"; check the agy settings and the profile's harness args, then retry this job."
 	case outcome.signedOut:
 		return "Antigravity CLI is signed out. Run `agy login`, then retry this job."
+	case outcome.shortLimit:
+		return agyShortLimitFailure
 	case outcome.quotaExceeded:
-		return "Antigravity quota is used up for this model group; retry this job after the group's limit resets."
+		return agyQuotaFailure
 	case len(outcome.denied) > 0:
 		return "Antigravity refused " + strings.Join(outcome.denied, ", ") + " in headless mode, so the job did not finish. " +
 			"Allow it in ~/.gemini/antigravity-cli/settings.json (permissions.allow), or add " +
