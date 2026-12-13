@@ -19,6 +19,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Cursor model discovery drops the `(current)` and `(default)` markers from model labels, not
   just `(current, default)`.
+- An Antigravity run error built from agy's CRLF-terminated output no longer ends in a stray
+  carriage return.
 
 ### Pricing
 
