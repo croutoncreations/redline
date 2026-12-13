@@ -50,6 +50,32 @@ func TestAntigravityProviderNameIsExact(t *testing.T) {
 	}
 }
 
+// Two config-file accounts on one pool would each schedule work against the
+// same quota; unlike older doubled Claude cards, that is refused, not a
+// warning.
+func TestConfigFileAntigravityPoolReadTwiceIsRefused(t *testing.T) {
+	_, err := config.Load(writeConfig(t, `
+database: redline.db
+active_policy: standard
+providers:
+  agy-a:
+    provider: antigravity
+    antigravity_pool: gemini
+    window_weekly_cost: 0.10
+  agy-b:
+    provider: antigravity
+    antigravity_pool: gemini
+    window_weekly_cost: 0.10
+policies:
+  standard:
+    trigger_margin: 0.02
+    rolling_reserve: 0.25
+`))
+	if !errors.Is(err, config.ErrAccountConflict) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestOneAntigravityPoolReadTwiceIsAConflict(t *testing.T) {
 	err := config.ValidateAccountIdentities(map[string]config.Provider{
 		"a": {Provider: "antigravity", AntigravityPool: "gemini"},

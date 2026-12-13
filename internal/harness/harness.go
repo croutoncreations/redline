@@ -124,11 +124,18 @@ func (a Adapter) Run(ctx context.Context, request Request) (Result, error) {
 			classifyAgyError(&outcome, result.ErrorFile)
 		}
 		result.Failure = antigravityFailure(exitCode, outcome, strings.TrimSpace(request.Profile.Model))
+		metadata := map[string]any{}
 		if outcome.conversation != "" {
-			result.Metadata = map[string]any{
-				"conversation_id": outcome.conversation,
-				"resume_command":  "agy --conversation " + outcome.conversation,
-			}
+			metadata["conversation_id"] = outcome.conversation
+			metadata["resume_command"] = "agy --conversation " + outcome.conversation
+		}
+		// The model agy says it ran, so a mismatch is recorded as what
+		// actually ran rather than the profile's model.
+		if outcome.model != "" {
+			metadata["actual_model"] = outcome.model
+		}
+		if len(metadata) > 0 {
+			result.Metadata = metadata
 		}
 		return result, nil
 	}

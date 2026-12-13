@@ -366,7 +366,7 @@ func newServer(
 		}),
 		mintPairingToken: randomPairingToken,
 		artifacts:        artifacts.Reader{Root: cfg.ArtifactsDirectory()},
-		discovery:        discovery.Service{Now: now},
+		discovery:        discovery.Service{Now: now, AgyPath: configuredAgyPath(cfg)},
 		hermes:           hermes.Client{},
 	}
 	if service, ok := notifier.(notification.Service); ok {
@@ -2626,6 +2626,24 @@ func profileHarnessFitsAccount(profile domain.ExecutionProfile, account config.P
 	}
 	return fmt.Errorf("account %q reads Claude Code profile %s, so its execution profiles must use the claude-code harness, not %q",
 		profile.ProviderAccountID, config.DisplayClaudeConfigDir(account.ClaudeConfigDir), profile.HarnessType)
+}
+
+// configuredAgyPath is the agy_path the Antigravity accounts use, for
+// discovery, or "" when none sets one. Accounts are added together by
+// `redline account add-antigravity`, so they share a path; the first by id
+// is used if they differ.
+func configuredAgyPath(cfg config.Config) string {
+	ids := make([]string, 0, len(cfg.Providers))
+	for id, provider := range cfg.Providers {
+		if provider.IsAntigravity() && provider.AgyBinary() != "" {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return ""
+	}
+	sort.Strings(ids)
+	return cfg.Providers[ids[0]].AgyBinary()
 }
 
 func antigravityExampleModel(pool string) string {

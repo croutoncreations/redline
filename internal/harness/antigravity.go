@@ -2,6 +2,7 @@ package harness
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -142,12 +143,26 @@ type agyOutcome struct {
 // result event and stderr are consulted, never tool output in the
 // transcript: a task whose own command printed "not signed in" must not
 // read as Antigravity being signed out.
+// agyMaxEventBytes bounds one stream-json line when reading a run's outcome.
+const agyMaxEventBytes = 64 * 1024 * 1024
+
 func readAgyOutcome(outputFile, errorFile string) agyOutcome {
 	var outcome agyOutcome
-	if data, err := artifacts.ReadFileTail(outputFile, 1024*1024); err == nil {
-		scanner := bufio.NewScanner(strings.NewReader(string(data)))
-		scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	// The whole stream is scanned line by line, so the first init event and
+	// the last result are both seen however long the transcript is. A line
+	// longer than the buffer (a huge response) ends the scan; if that line
+	// was the result, the run reads as ending without one, failing closed.
+	if file, err := os.Open(outputFile); err == nil {
+		defer file.Close()
+		scanner := bufio.NewScanner(file)
+		scanner.Buffer(make([]byte, 64*1024), agyMaxEventBytes)
 		for scanner.Scan() {
+			// Only the init and result events matter; skip the rest
+			// without decoding them.
+			line := scanner.Bytes()
+			if !bytes.Contains(line, []byte(`"event":"init"`)) && !bytes.Contains(line, []byte(`"event":"result"`)) {
+				continue
+			}
 			var event struct {
 				Event string `json:"event"`
 				Init  *struct {
@@ -162,7 +177,7 @@ func readAgyOutcome(outputFile, errorFile string) agyOutcome {
 					} `json:"denied_actions"`
 				} `json:"result"`
 			}
-			if json.Unmarshal(scanner.Bytes(), &event) != nil {
+			if json.Unmarshal(line, &event) != nil {
 				continue
 			}
 			if event.Event == "init" && event.Init != nil && outcome.model == "" {

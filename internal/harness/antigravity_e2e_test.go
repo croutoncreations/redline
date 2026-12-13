@@ -81,7 +81,7 @@ cat "`+fixturePath(t, "agy-stream.jsonl")+`"
 	if !strings.HasSuffix(strings.SplitN(string(invocation), "\n", 3)[1], " --print=") {
 		t.Fatalf("--print= must come last:\n%s", invocation)
 	}
-	if result.Metadata["conversation_id"] != "467dfc6a-50d6-458d-a7d6-21bd2efeceee" {
+	if result.Metadata["conversation_id"] != "467dfc6a-50d6-458d-a7d6-21bd2efeceee" || result.Metadata["actual_model"] != "gemini-4-hydrogen-low" {
 		t.Fatalf("metadata = %#v", result.Metadata)
 	}
 	summary := activity.Build(activity.Input{

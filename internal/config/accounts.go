@@ -243,9 +243,10 @@ func accountIdentityConflicts(providers map[string]Provider, managed map[string]
 				err = fmt.Errorf("%w: accounts %q and %q both read OpenUsage card %q", ErrAccountConflict, other, id, provider.OpenUsageCard)
 			}
 			// The leniency is for configs accepted before accounts were
-			// isolated; credits accounts are newer than that and are
-			// always refused, since a doubled balance would be spent twice.
-			if managed != nil && !managed[id] && !managed[other] && !provider.IsAPICredits() {
+			// isolated; credits and Antigravity accounts are newer than that
+			// and are always refused, since a doubled balance or pool would
+			// be spent twice.
+			if managed != nil && !managed[id] && !managed[other] && !provider.IsAPICredits() && !provider.IsAntigravity() {
 				warnings = append(warnings, err.Error()+" (both show the same numbers)")
 				continue
 			}

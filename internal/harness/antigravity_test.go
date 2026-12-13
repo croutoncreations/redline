@@ -178,6 +178,29 @@ func TestAntigravityHarnessArgsAreAnAllowlist(t *testing.T) {
 	}
 }
 
+// A long transcript keeps both the first init event (for the model check)
+// and the last result.
+func TestAntigravityOutcomeReadsLongTranscripts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "out.jsonl")
+	var stream strings.Builder
+	stream.WriteString(`{"event":"init","init":{"model":"gemini-4-neon-high"}}` + "\n")
+	step := `{"event":"step_update","step_update":{"text_delta":"` + strings.Repeat("x", 4096) + `"}}` + "\n"
+	for stream.Len() < 3*1024*1024 {
+		stream.WriteString(step)
+	}
+	stream.WriteString(`{"event":"result","result":{"status":"SUCCESS","response":"` + strings.Repeat("y", 2*1024*1024) + `"}}` + "\n")
+	if err := os.WriteFile(path, []byte(stream.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outcome := readAgyOutcome(path, filepath.Join(t.TempDir(), "missing"))
+	if !outcome.sawResult || outcome.model != "gemini-4-neon-high" {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	if got := antigravityFailure(0, outcome, "gemini-4-hydrogen-low"); !strings.HasPrefix(got, "Antigravity ran model gemini-4-neon-high") {
+		t.Fatalf("failure = %q", got)
+	}
+}
+
 func TestAntigravityOutcome(t *testing.T) {
 	write := func(stdout, stderr string) (string, string) {
 		dir := t.TempDir()

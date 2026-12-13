@@ -7,12 +7,43 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
 	"github.com/croutoncreations/redline/internal/discovery"
 )
+
+// An account's agy_path is checked instead of agy on PATH.
+func TestCatalogUsesTheConfiguredAgy(t *testing.T) {
+	var looked []string
+	service := discovery.Service{
+		AgyPath: "/opt/google/bin/agy",
+		LookPath: func(name string) (string, error) {
+			looked = append(looked, name)
+			if name == "/opt/google/bin/agy" {
+				return name, nil
+			}
+			return "", errors.New("not found")
+		},
+		Run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			switch name + " " + strings.Join(args, " ") {
+			case "/opt/google/bin/agy --version":
+				return []byte("1.5.30\n"), nil
+			case "/opt/google/bin/agy login --status":
+				return []byte("Signed in.\n"), nil
+			case "/opt/google/bin/agy models":
+				return []byte("gemini-4-neon-low\tGemini 4 Neon (Low)\n"), nil
+			}
+			return nil, errors.New("unexpected command")
+		},
+	}
+	agy := findHarness(t, service.Discover(t.Context()), "antigravity")
+	if !agy.Installed || agy.Version != "1.5.30" || len(agy.Models["antigravity"]) != 1 || slices.Contains(looked, "agy") {
+		t.Fatalf("antigravity = %#v looked = %v", agy, looked)
+	}
+}
 
 func TestCatalogDiscoversInstalledHarnessVersionsAndModels(t *testing.T) {
 	service := discovery.Service{

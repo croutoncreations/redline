@@ -49,7 +49,11 @@ type Service struct {
 	ReadFile        func(string) ([]byte, error)
 	CodexModelsPath string
 	PiModelsPath    string
-	Now             func() time.Time
+	// AgyPath is the agy an Antigravity account is configured with
+	// (agy_path), checked instead of agy on PATH so discovery sees the same
+	// CLI the account's usage and runs use. Empty means PATH.
+	AgyPath string
+	Now     func() time.Time
 }
 
 func (s Service) Discover(ctx context.Context) Catalog {
@@ -70,7 +74,11 @@ func (s Service) Discover(ctx context.Context) Catalog {
 		versions.Add(1)
 		go func() {
 			defer versions.Done()
-			catalog.Harnesses[index] = s.inspect(ctx, spec.id, spec.label, spec.binary, []string{"--version"})
+			binary := spec.binary
+			if spec.id == "antigravity" && s.AgyPath != "" {
+				binary = s.AgyPath
+			}
+			catalog.Harnesses[index] = s.inspect(ctx, spec.id, spec.label, binary, []string{"--version"})
 		}()
 	}
 	versions.Wait()
