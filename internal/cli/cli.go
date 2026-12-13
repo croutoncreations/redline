@@ -182,6 +182,9 @@ func RunWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer, now 
 		if len(remaining) > 1 && remaining[1] == "add-profile" {
 			return runAccountAddProfile(remaining[2:], *configPath, stdout, stderr)
 		}
+		if len(remaining) > 1 && remaining[1] == "add-antigravity" {
+			return runAccountAddAntigravity(remaining[2:], *configPath, stdout, stderr)
+		}
 		// API credits accounts and their keys are set up locally: keys never
 		// pass through the HTTP API.
 		if len(remaining) > 1 {
