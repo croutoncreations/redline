@@ -1327,10 +1327,16 @@ test('loads both run log streams and controls an existing task', async ({ page }
   await expect(page.locator('#log-content')).toContainText('RESULT');
   await expect(page.locator('#log-content')).toContainText('ok');
   await expect(page.locator('#log-content')).toContainText('9,346 input · 7,040 cached · 28 output');
+  await expect(page.getByRole('button', { name: 'stdout' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Formatted' })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'Raw' }).click();
+  await expect(page.getByRole('button', { name: 'Raw' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Formatted' })).toHaveAttribute('aria-pressed', 'false');
   await expect(page.locator('#log-content')).toContainText('"result":"ok"');
   await page.getByRole('button', { name: 'Formatted' }).click();
   await page.getByRole('button', { name: 'stderr' }).click();
+  await expect(page.getByRole('button', { name: 'stderr' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'stdout' })).toHaveAttribute('aria-pressed', 'false');
   await expect(page.locator('#log-content')).toContainText('warning from stderr');
   await page.getByRole('button', { name: 'Close' }).click();
 
