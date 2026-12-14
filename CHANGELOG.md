@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Cursor model discovery drops the `(current)` and `(default)` markers from model labels, not
   just `(current, default)`.
+- A reset announcement quote cut at its length limit no longer ends in a stray space.
 - A promotional credit about to lapse is described as expiring in "1 minute", not "1 minutes".
 
 ### Pricing
