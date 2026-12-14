@@ -56,7 +56,7 @@
     </section>
 
     <div id="control-view">
-    <div id="error-banner" class="error-banner" hidden></div>
+    <div id="error-banner" class="error-banner" hidden role="alert"></div>
     <section id="failure-alert" class="failure-alert" aria-live="polite" hidden></section>
 
     <section id="getting-started" class="getting-started" aria-label="Getting started" hidden>
@@ -139,7 +139,7 @@
         <div><p class="eyebrow">FIRST-RUN GUIDE</p><h2 id="onboarding-title">Set up Redline</h2></div>
         <span id="onboarding-progress" class="count">1 of 4</span>
       </header>
-      <div id="onboarding-error" class="form-error onboarding-error" hidden></div>
+      <div id="onboarding-error" class="form-error onboarding-error" hidden role="alert"></div>
       <div class="onboarding-body">
         <section class="onboarding-step" data-onboarding-step="1">
           <span class="onboarding-kicker">Welcome</span>
@@ -198,7 +198,7 @@
     <form id="task-form" novalidate>
       <div class="dialog-head"><div><p class="eyebrow">JOB DEFINITION</p><h2 id="task-dialog-title">New scheduled job</h2></div><button id="close-task" type="button" aria-label="Close">×</button></div>
       <div class="form-body">
-        <div id="task-form-error" class="form-error" hidden></div>
+        <div id="task-form-error" class="form-error" hidden role="alert"></div>
         <input id="task-id" type="hidden">
         <label id="task-template-field" class="field field-wide"><span>Start from</span><select id="task-template"><option value="">Blank job</option></select><small id="task-template-description" class="field-note">Choose an editable starter prompt or begin from scratch.</small></label>
         <label class="field field-wide"><span>Name <small>required</small></span><input id="task-name" required autocomplete="off" placeholder="e.g. Review stale authentication code"></label>
@@ -223,7 +223,7 @@
     <div class="profile-layout">
       <aside id="profiles-list" class="profiles-list"></aside>
       <form id="profile-form" class="profile-form">
-        <div id="profile-form-error" class="form-error" hidden></div>
+        <div id="profile-form-error" class="form-error" hidden role="alert"></div>
         <div class="form-body">
           <label class="field"><span>Profile ID <small>required</small></span><input id="profile-id" required autocomplete="off" placeholder="claude-worktree"></label>
           <label class="field"><span>Provider account <i class="help" tabindex="0" data-help="The subscription allowance Redline should monitor for jobs using this profile.">?</i></span><select id="profile-provider" required></select></label>
@@ -260,7 +260,7 @@
     <form id="runtime-form">
       <div class="dialog-head"><div><p class="eyebrow">REMOTE RUNTIME</p><h2 id="runtime-dialog-title">Hermes connection</h2></div><button id="close-runtime" type="button" aria-label="Close">×</button></div>
       <div class="form-body">
-        <div id="runtime-form-error" class="form-error" hidden></div>
+        <div id="runtime-form-error" class="form-error" hidden role="alert"></div>
         <label class="field"><span>Connection ID</span><input id="runtime-id" required autocomplete="off" placeholder="hermes-remote"></label>
         <label class="field"><span>Gateway URL</span><input id="runtime-url" required type="url" autocomplete="off" placeholder="https://hermes.example"></label>
         <label class="field"><span>Credential source <i class="help" tabindex="0" data-help="Environment and file credentials are JSON containing either session_token, or provider/username/password. Redline stores only the variable name or file path.">?</i></span><select id="runtime-credential-source"><option value="">No authentication</option><option value="environment">Environment variable</option><option value="file">Protected JSON file</option><option value="hermes_desktop">Hermes Desktop session</option></select></label>
