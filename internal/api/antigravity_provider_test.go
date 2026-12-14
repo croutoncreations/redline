@@ -218,6 +218,64 @@ func TestAntigravitySchedulesEachPoolOnItsOwnQuota(t *testing.T) {
 	}
 }
 
+// The launch metrics report each pool's 5-hour windows and how often its
+// reserve held dispatch, from the readings and checks the service stored.
+func TestAntigravityLaunchMetricsShowFiveHourBlocksPerPool(t *testing.T) {
+	agy := &fakeAgyCLI{login: "Signed in as owner@example.com (Google OAuth).\n", usage: agyUsage(0.9, 0.0, 0.9, 0.9)}
+	server, db := newAntigravityServer(t, agy)
+	createAntigravityCandidate(t, db, "agy-gemini", "agy-neon", "gemini-4-neon-medium", "gemini-task")
+	refreshAntigravity(t, server)
+	// An automatic check on the empty Gemini 5-hour window waits on its
+	// reserve and is stored as a dispatch attempt.
+	if _, err := db.RecordDispatchAttempt(t.Context(), domain.DispatchAttempt{
+		ProviderAccountID: "agy-gemini", Trigger: "automatic", Outcome: domain.DispatchWait,
+		Decision: "WAIT", Mode: "window_slots", Reason: decision.ReasonShortReserveProtected,
+		StartedAt: apiNow.Add(-time.Minute), CompletedAt: apiNow.Add(-time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var report struct {
+		Providers []struct {
+			Provider  string `json:"provider"`
+			Decisions struct {
+				ShortWindowBlocks    int     `json:"short_window_blocks"`
+				ShortWindowBlockRate float64 `json:"short_window_block_rate"`
+			} `json:"decisions"`
+			ShortWindows *struct {
+				Windows   int `json:"windows"`
+				Exhausted int `json:"exhausted"`
+			} `json:"short_windows"`
+		} `json:"providers"`
+	}
+	resp, err := http.Get(server.URL + "/v1/metrics/launch?days=1&until=" + apiNow.Add(time.Minute).Format(time.RFC3339))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if err := json.NewDecoder(resp.Body).Decode(&report); err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, provider := range report.Providers {
+		switch provider.Provider {
+		case "agy-gemini":
+			found++
+			if provider.Decisions.ShortWindowBlocks != 1 || provider.Decisions.ShortWindowBlockRate != 1 ||
+				provider.ShortWindows == nil || provider.ShortWindows.Windows != 1 || provider.ShortWindows.Exhausted != 1 {
+				t.Fatalf("gemini = %+v windows = %+v", provider.Decisions, provider.ShortWindows)
+			}
+		case "agy-partner":
+			found++
+			if provider.ShortWindows == nil || provider.ShortWindows.Exhausted != 0 || provider.Decisions.ShortWindowBlocks != 0 {
+				t.Fatalf("partner = %+v windows = %+v", provider.Decisions, provider.ShortWindows)
+			}
+		}
+	}
+	if found != 2 {
+		t.Fatalf("report = %+v", report)
+	}
+}
+
 // Profiles on an Antigravity account must use agy with a model from the
 // account's pool; the API says what to choose instead.
 func TestAntigravityProfilesAreCheckedAgainstTheirPool(t *testing.T) {
