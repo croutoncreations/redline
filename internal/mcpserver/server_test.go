@@ -763,3 +763,19 @@ func queryInt(t *testing.T, values url.Values, key string) int {
 	}
 	return value
 }
+
+func TestProviderCapacitySummaryUsesSingularCounts(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/providers/codex/capacity", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"confidence":"low","snapshot_count":1,"token_observation_count":1}`)
+	})
+	session := connect(t, mux)
+	result := callTool(t, session, "redline_provider_capacity", map[string]any{"provider_account_id": "codex"})
+	if result.IsError {
+		t.Fatalf("capacity error: %s", contentText(result))
+	}
+	text := contentText(result)
+	if !strings.Contains(text, "from 1 snapshot and 1 token observation.") {
+		t.Fatalf("summary = %s, want singular counts", text)
+	}
+}

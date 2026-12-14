@@ -17,6 +17,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- The MCP `redline_provider_capacity` summary says "1 snapshot" and "1 token observation", not
+  "1 snapshots" and "1 token observations".
 - Cursor model discovery drops the `(current)` and `(default)` markers from model labels, not
   just `(current, default)`.
 - A reset announcement quote cut at its length limit no longer ends in a stray space.
