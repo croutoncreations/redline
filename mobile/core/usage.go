@@ -549,8 +549,8 @@ func resetCredits(snapshot *decision.UsageSnapshot, now time.Time) *ResetCredits
 		}
 	}
 	sort.Slice(credits.Expiries, func(i, j int) bool { return credits.Expiries[i].Before(credits.Expiries[j]) })
-	if len(credits.Expiries) > credits.Available {
-		credits.Expiries = credits.Expiries[:credits.Available]
+	if keep := max(credits.Available, 0); len(credits.Expiries) > keep {
+		credits.Expiries = credits.Expiries[:keep]
 	}
 	if len(credits.Expiries) > 0 {
 		credits.NextExpiresInSeconds = secondsUntil(credits.Expiries[0], now)
