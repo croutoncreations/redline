@@ -17,6 +17,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- On Windows, a mixed-case `Cursor_Api_Key` or `Gemini_Api_Key` in the environment is no longer
+  passed to the Cursor and Antigravity CLIs; their credential scrubbing now ignores case there, as
+  it already did for the other variables Redline strips.
 - Cursor model discovery drops the `(current)` and `(default)` markers from model labels, not
   just `(current, default)`.
 - A reset announcement quote cut at its length limit no longer ends in a stray space.
