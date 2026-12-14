@@ -650,9 +650,15 @@ function creditsTone(fraction) {
 function creditsExpiryLine(credits) {
   return credits?.promo_remaining > 0 && credits.expires_at ? `Expires ${relative(credits.expires_at)} · ${creditsDate(credits.expires_at)}` : 'No promotional credit';
 }
+function creditsWindowText(seconds) {
+  const secs = seconds || 259200;
+  if (secs % 86400 === 0) { const d = secs / 86400; return `${d} day${d === 1 ? '' : 's'}`; }
+  if (secs < 3600) { const m = Math.max(1, Math.round(secs / 60)); return `${m} minute${m === 1 ? '' : 's'}`; }
+  const h = Math.round(secs / 3600);
+  return `${h} hour${h === 1 ? '' : 's'}`;
+}
 function creditsRuleLine(credits) {
-  const days = Math.round((credits.firesale_window_seconds || 259200) / 86400);
-  const pacing = credits.pacing === 'even' ? 'Even pacing across the grant' : `Firesale: runs within ${days} day${days === 1 ? '' : 's'} of expiry`;
+  const pacing = credits.pacing === 'even' ? 'Even pacing across the grant' : `Firesale: runs within ${creditsWindowText(credits.firesale_window_seconds)} of expiry`;
   return `Jobs start above ${cursorMoney(credits.min_promo_balance || 0)} · ${pacing}`;
 }
 // Signed out means the platform session key is missing or expired.
