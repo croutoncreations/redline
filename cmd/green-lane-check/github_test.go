@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -359,5 +360,31 @@ func TestAutomatedReviewEditorJoin(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestGitHubAPIErrorEscapesControlCharacters(t *testing.T) {
+	got := githubAPIErrorValue("bad\x1b[31mred\x7f", 100)
+	if got != `bad\x1b[31mred\x7f` {
+		t.Fatalf("escaped error value = %q", got)
+	}
+}
+
+func TestGitHubAPIResponseErrorRedactsToken(t *testing.T) {
+	const token = "secret-token-that-must-not-appear"
+	req, err := http.NewRequest("GET", "https://api.github.test/repos/o/r", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp := &http.Response{
+		Status:     "401 Unauthorized",
+		StatusCode: http.StatusUnauthorized,
+		Header:     http.Header{"X-Github-Request-Id": []string{"id-" + token}},
+		Body:       io.NopCloser(strings.NewReader(`{"message":"bad ` + token + `","documentation_url":"https://docs.test/` + token + `"}`)),
+	}
+	got := githubAPIResponseError(req, resp).Error()
+	if strings.Contains(got, token) || !strings.Contains(got, "[redacted]") {
+		t.Fatalf("error = %q, want token redacted", got)
 	}
 }

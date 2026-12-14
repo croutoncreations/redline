@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/croutoncreations/redline/internal/greenlane"
 )
@@ -524,12 +525,14 @@ func githubAPIResponseError(req *http.Request, resp *http.Response) error {
 		DocumentationURL string `json:"documentation_url"`
 	}
 	_ = json.Unmarshal(body, &payload)
+	token := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
+	value := func(v string, limit int) string { return githubAPIErrorValue(redactToken(v, token), limit) }
 
 	parts := make([]string, 0, 4)
-	if message := githubAPIErrorValue(payload.Message, 500); message != "" {
+	if message := value(payload.Message, 500); message != "" {
 		parts = append(parts, message)
 	}
-	if requestID := githubAPIErrorValue(resp.Header.Get("X-GitHub-Request-Id"), 100); requestID != "" {
+	if requestID := value(resp.Header.Get("X-GitHub-Request-Id"), 100); requestID != "" {
 		parts = append(parts, "request ID "+requestID)
 	}
 	if readErr != nil {
@@ -538,7 +541,7 @@ func githubAPIResponseError(req *http.Request, resp *http.Response) error {
 	if action := githubAPIRecovery(resp.StatusCode); action != "" {
 		parts = append(parts, action)
 	}
-	if documentationURL := githubAPIErrorValue(payload.DocumentationURL, 500); documentationURL != "" {
+	if documentationURL := value(payload.DocumentationURL, 500); documentationURL != "" {
 		parts = append(parts, "see "+documentationURL)
 	}
 
@@ -549,8 +552,31 @@ func githubAPIResponseError(req *http.Request, resp *http.Response) error {
 	return fmt.Errorf("GitHub API %s %s returned %s%s", req.Method, req.URL.Redacted(), resp.Status, detail)
 }
 
+// redactToken removes the configured bearer token from upstream text so it
+// cannot reach an error message. An empty token is left alone.
+func redactToken(value, token string) string {
+	if token == "" {
+		return value
+	}
+	return strings.ReplaceAll(value, token, "[redacted]")
+}
+
+// githubAPIErrorValue collapses whitespace, escapes control characters so
+// upstream text cannot rewrite a terminal, and truncates to limit runes.
 func githubAPIErrorValue(value string, limit int) string {
-	runes := []rune(strings.Join(strings.Fields(value), " "))
+	collapsed := strings.Join(strings.Fields(value), " ")
+	var b strings.Builder
+	for _, r := range collapsed {
+		switch {
+		case unicode.IsPrint(r):
+			b.WriteRune(r)
+		case r < 0x100:
+			fmt.Fprintf(&b, `\x%02x`, r)
+		default:
+			fmt.Fprintf(&b, `\u%04x`, r)
+		}
+	}
+	runes := []rune(b.String())
 	if len(runes) > limit {
 		return string(runes[:limit]) + "..."
 	}
