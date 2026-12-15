@@ -753,6 +753,29 @@ test('run confirm dialog has aria-modal and labelledby', async ({ page }) => {
   await expect(dialog).toHaveAttribute('aria-labelledby', 'm-run-confirm-title');
 });
 
+test('run confirm dialog moves focus in, traps Tab, closes on Escape and restores focus', async ({ page }) => {
+  await loadMobileDashboard(page, {
+    candidates: {
+      'codex-main': candidatesFixture('codex-main', { eligible: true, dispatch_available: true }),
+      'claude-main': candidatesFixture('claude-main', { eligible: true }),
+    },
+  });
+  await page.locator('#m-tab-queue').click();
+  const opener = page.locator('[data-testid="next-up"] button[data-action="run-now"]');
+  await opener.focus();
+  await page.keyboard.press('Enter');
+  const dialog = page.locator('#m-run-confirm');
+  await expect(dialog).toBeVisible();
+  await expect(page.locator('#m-run-confirm-cancel')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#m-run-confirm-ok')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#m-run-confirm-cancel')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(opener).toBeFocused();
+});
+
 test('health pill is accessible and reflects health state', async ({ page }) => {
   const dashboard = dashboardFixture();
   dashboard.health.status = 'ok';
