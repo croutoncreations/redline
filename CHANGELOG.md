@@ -17,6 +17,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Capacity and window-cost estimates no longer lose a window's evidence when a source's jittery
+  reset time (now + seconds left) straddles a whole-minute rounding boundary; readings whose resets
+  are within an hour of each other now count as one window.
 - Cursor model discovery drops the `(current)` and `(default)` markers from model labels, not
   just `(current, default)`.
 - A reset announcement quote cut at its length limit no longer ends in a stray space.
