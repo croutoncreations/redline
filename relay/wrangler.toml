@@ -44,7 +44,7 @@ ENTITLEMENT_PUBLIC_KEY = "GvAg4IZvAvBKgx3STrizOwtSLT62TYmMnny+xOq1FlI="
 MAX_CLIENTS_DEFAULT = "5"
 
 # Crouton HQ hosted relay (CroutonHQ Cloudflare account). Tokens come from the Crouton HQ accounts service
-# (account*.croutonhq.com/api/redline), whose REDLINE_SIGNING_SEED secret is the private half of each key below.
+# (account.croutonhq.com/api/redline and account.croutonhq.online/api/redline), whose REDLINE_SIGNING_SEED secret is the private half of each key below.
 # Deploy only through `npm run deploy:hq-staging` / `npm run deploy:hq`, which run the preflight.
 [env.hq_staging]
 name = "redline-relay-staging"

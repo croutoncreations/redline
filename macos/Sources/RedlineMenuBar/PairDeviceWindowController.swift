@@ -208,11 +208,11 @@ final class PairDeviceModel: ObservableObject {
                 }
                 return "\(activation.label) (\(seen))"
             }
-            return "Every Mac seat is in use: " + lines.joined(separator: ", ") + ". Free one at account.croutonhq.com or add a seat."
+            return "Every Mac seat is in use: " + lines.joined(separator: ", ") + ". Free one at account.croutonhq.com/redline or add a seat."
         case .invalidKey:
             return "This Mac was signed out of Crouton HQ. Sign in again."
         case .lapsed:
-            return "No active Redline relay subscription on this account. Subscribe at account.croutonhq.com, then try again."
+            return "No active Redline relay subscription on this account. Subscribe at account.croutonhq.com/redline, then try again."
         case .needsLicense:
             return "Sign in with Crouton HQ to use the relay."
         case .off, .renewPending, .unavailable:
@@ -535,12 +535,9 @@ func pairedDescription(routes: [PairingRoute]) -> String {
 /// subscribing is a link to the Crouton HQ account page only, never in-app
 /// purchase or Stripe code.
 enum PairingConnectionLinks {
-    /// The hosted relay is not offered yet: step one shows only tailnet and
-    /// self-hosted choices. Flip this at the production cutover, once the
-    /// Crouton HQ relay and accounts service run with the production key.
-    /// Existing hosted state is left to the service, which still reports it.
-    static let offersHostedRelay = false
-    static let account = URL(string: "https://account.croutonhq.com/")!
+    /// Crouton HQ hosted relay choice in the Pair a Device wizard.
+    static let offersHostedRelay = true
+    static let account = URL(string: "https://account.croutonhq.com/redline")!
     static let selfHostedGuide = URL(string: "https://github.com/croutoncreations/redline/blob/main/docs/self-hosted-relay.md")!
 }
 
