@@ -65,8 +65,9 @@ func (o ConsoleOrganization) DisplayName() string {
 	}, o.Name)
 	name = strings.TrimSpace(openusage.RedactEmails(name))
 	if runes := []rune(name); len(runes) > maxConsoleOrganizationName {
-		// Cutting after a word would leave a space before the ellipsis.
-		name = strings.TrimRight(string(runes[:maxConsoleOrganizationName-1]), " ") + "…"
+		// Cutting after a word would leave a space (ASCII or Unicode, such as
+		// U+00A0) before the ellipsis.
+		name = strings.TrimRightFunc(string(runes[:maxConsoleOrganizationName-1]), unicode.IsSpace) + "…"
 	}
 	return name
 }
