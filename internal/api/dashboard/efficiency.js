@@ -346,7 +346,7 @@
     const months = [];
     for (let d = new Date(new Date(t0).getFullYear(), new Date(t0).getMonth() + 1, 1); d.getTime() < t1; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) months.push(d);
     const labels = months.map(month => `<text x="${x(month)}" y="${height - 3}" class="axis" text-anchor="middle">${month.toLocaleDateString('en-US', { month: 'short' })}</text>`).join('');
-    const summary = `${account.label}: ${account.windows} windows, ${pct(account.used)}% used on average, ${amount(account.lost, account.unit)} lost${known(account.redline) ? `, ${amount(account.redline, account.unit)} used by Redline jobs` : ''}`;
+    const summary = `${account.label}: ${account.windows} window${account.windows === 1 ? '' : 's'}, ${pct(account.used)}% used on average, ${amount(account.lost, account.unit)} lost${known(account.redline) ? `, ${amount(account.redline, account.unit)} used by Redline jobs` : ''}`;
     return `<svg class="eff-timeline" width="${width}" height="${height + 3}" viewBox="0 -3 ${width} ${height + 3}" role="img" aria-label="${esc(summary)}">${bars}${labels}</svg>`;
   }
 
@@ -415,7 +415,7 @@
     const last = state.range === 'last', unit = group.unit, totals = group.totals, digits = last ? 2 : 1;
     const used = `<div class="panel eff-stat big"><span class="label">Allowance used · ${rangeLabel(state.range, unit)}</span><b>${pct(totals.used)}%</b>
       <small>${last ? (list.length > 1 ? `across ${list.length} accounts’ latest windows` : `window ended ${date(list[0].last_window.ended_at)}`)
-        : `across ${totals.windows} windows${totals.early_windows ? ` (${totals.early_windows} ended by an early reset)` : ''}`}</small></div>`;
+        : `across ${totals.windows} window${totals.windows === 1 ? '' : 's'}${totals.early_windows ? ` (${totals.early_windows} ended by an early reset)` : ''}`}</small></div>`;
     const lost = `<div class="panel eff-stat lost"><span class="label">Lost at reset</span><b>${fixed(totals.lost, digits)}<small>${unit}</small></b><small>${longUnit(unit)} of paid allowance that expired unused</small></div>`;
     const redline = known(totals.redline)
       ? `<div class="panel eff-stat rec"><span class="label">Used by Redline jobs</span><b>${fixed(totals.redline, digits)}<small>${unit}</small></b><small>allowance Redline put to work that would otherwise have expired${coverage(list) ? ` · ${coverage(list)}` : ''}</small></div>`
@@ -483,7 +483,7 @@
         ${narrow ? leaderboard(list, group.unit, true) + legend(false, unmeasured(list), noneMeasured(list)) : rankedTable(list, group.unit, true, true)}</section>`;
     }
     if (n <= 2) {
-      return list.map(account => `<article class="panel eff-card" data-account="${esc(account.provider_account_id)}"><div class="eff-card-head">${accountHead(account, group.unit, ` · ${account.windows} windows${account.early_windows ? ` · ${account.early_windows} ended early` : ''}`, 'cards')}
+      return list.map(account => `<article class="panel eff-card" data-account="${esc(account.provider_account_id)}"><div class="eff-card-head">${accountHead(account, group.unit, ` · ${account.windows} window${account.windows === 1 ? '' : 's'}${account.early_windows ? ` · ${account.early_windows} ended early` : ''}`, 'cards')}
         <div class="eff-figures"><div class="eff-figure"><b class="${tone(account.used)}">${pct(account.used)}%</b><small>used</small></div><div class="eff-figure"><b class="bad">${fixed(account.lost, 1)}</b><small>${longUnit(group.unit)} lost</small></div><div class="eff-figure"><b class="${known(account.redline) ? 'good' : 'eff-unknown'}">${known(account.redline) ? fixed(account.redline, 1) : '—'}</b><small>${longUnit(group.unit)} by Redline</small></div></div></div>
         ${timeline(account, inner, narrow ? (n === 1 ? 150 : 110) : (n === 1 ? 230 : 150), state.early)}</article>`).join('') + timelineLegend(earlyOn, list);
     }
