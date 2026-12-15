@@ -32,6 +32,18 @@ instructions; API requests continue to require authentication.
 
 ## Managed accounts
 
+```bash
+redline account list [--json]                  # accounts, where each comes from, and their status
+redline account profiles [--prefix .claude-cc-] # Claude Code profile directories in your home folder
+redline account add-antigravity [--prefix antigravity] [--pools gemini,partner] [--label L] [--agy-path PATH] [--dry-run]
+redline account disable <id>                    # keep on file, stop watching; `enable <id>` restarts
+redline account remove <id>                     # forget a Redline-managed account (refused while profiles use it)
+```
+
+`add-antigravity` runs on the Mac itself, checks that the `agy` CLI is signed in, and adds one
+account per model group (see [Google Antigravity](profiles-and-tasks.md#google-antigravity)).
+Run `redline account` with no arguments for the full usage text.
+
 `redline account add <id> --provider claude`, `redline account add-profile <id> --dir <path>`,
 and `redline account edit <id>` accept
 `--weekly-policy session_only` and `--session-reserve 0.50` for Claude seats without
