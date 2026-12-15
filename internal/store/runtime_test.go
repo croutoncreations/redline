@@ -178,3 +178,109 @@ func TestRuntimeConnectionAndAgentContextUpdateAndDelete(t *testing.T) {
 		t.Fatalf("deleted connection error = %v", err)
 	}
 }
+
+func TestUpdateAgentContextValidatesAndReportsMissing(t *testing.T) {
+	t.Parallel()
+	db, err := store.Open(t.TempDir() + "/redline.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	now := time.Date(2026, 7, 24, 12, 0, 0, 0, time.UTC)
+	for _, id := range []string{"hermes-a", "hermes-b"} {
+		if err := db.CreateRuntimeConnection(t.Context(), domain.RuntimeConnection{
+			ID: id, Runtime: "hermes", Transport: "local",
+		}, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"ctx-2", "ctx-1"} {
+		if err := db.CreateAgentContext(t.Context(), domain.AgentContext{
+			ID: id, RuntimeConnectionID: "hermes-a", WorkingDirectory: "/srv/old", SessionMode: "persistent", MaxConcurrentRuns: 4,
+		}, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	update := domain.AgentContext{
+		ID: "ctx-1", RuntimeConnectionID: "hermes-b", Profile: "p", Project: "redline",
+		WorkingDirectory: "/srv/new", SessionMode: "isolated", // zero concurrency defaults to 1
+	}
+	if err := db.UpdateAgentContext(t.Context(), update); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.GetAgentContext(t.Context(), "ctx-1")
+	if err != nil || got.RuntimeConnectionID != "hermes-b" || got.WorkingDirectory != "/srv/new" ||
+		got.SessionMode != "isolated" || got.MaxConcurrentRuns != 1 || !got.CreatedAt.Equal(now) {
+		t.Fatalf("updated context = %#v err=%v", got, err)
+	}
+
+	for name, bad := range map[string]domain.AgentContext{
+		"missing connection": {ID: "ctx-1", SessionMode: "isolated"},
+		"blank id":           {ID: " ", RuntimeConnectionID: "hermes-a", SessionMode: "isolated"},
+		"bad session mode":   {ID: "ctx-1", RuntimeConnectionID: "hermes-a", SessionMode: "shared"},
+		"negative limit":     {ID: "ctx-1", RuntimeConnectionID: "hermes-a", SessionMode: "isolated", MaxConcurrentRuns: -1},
+	} {
+		if err := db.UpdateAgentContext(t.Context(), bad); err == nil || errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("%s: expected validation error, got %v", name, err)
+		}
+	}
+	again, _ := db.GetAgentContext(t.Context(), "ctx-1")
+	if again != got {
+		t.Fatalf("rejected updates changed the stored context: %#v != %#v", again, got)
+	}
+
+	update.ID = "missing"
+	if err := db.UpdateAgentContext(t.Context(), update); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("update missing context error = %v", err)
+	}
+
+	list, err := db.ListAgentContexts(t.Context())
+	if err != nil || len(list) != 2 || list[0].ID != "ctx-1" || list[1].ID != "ctx-2" || list[1].MaxConcurrentRuns != 4 {
+		t.Fatalf("list = %#v err=%v", list, err)
+	}
+}
+
+func TestUpdateRunExternalOnlyTouchesActiveRuns(t *testing.T) {
+	t.Parallel()
+	db := openTaskDB(t)
+	now := time.Date(2026, 7, 25, 12, 0, 0, 0, time.UTC)
+	if err := db.CreateProfile(t.Context(), domain.ExecutionProfile{
+		ID: "profile", ProviderAccountID: "codex-main", HarnessType: "command", WorkspaceProvider: "existing-directory",
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateTask(t.Context(), domain.Task{
+		ID: "job", Name: "job", ExecutionProfileID: "profile", Type: domain.OneOff,
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.AdmitTask(t.Context(), "run-1", "job", "codex-main", "", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpdateRunExternal(t.Context(), "missing", domain.ExternalRun{RunID: "x"}); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("unknown run error = %v", err)
+	}
+	external := domain.ExternalRun{RunID: "ext-run", SessionID: "ext-session"}
+	if err := db.UpdateRunExternal(t.Context(), "run-1", external); err != nil {
+		t.Fatal(err)
+	}
+	run, err := db.GetRun(t.Context(), "run-1")
+	if err != nil || run.External != external {
+		t.Fatalf("run external = %#v err=%v", run.External, err)
+	}
+
+	if err := db.CompleteRun(t.Context(), "run-1", domain.RunCompletion{
+		State: domain.RunCompleted, FinalizeState: "completed",
+	}, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	late := domain.ExternalRun{RunID: "late", SessionID: "late"}
+	if err := db.UpdateRunExternal(t.Context(), "run-1", late); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("finished run error = %v", err)
+	}
+	run, _ = db.GetRun(t.Context(), "run-1")
+	if run.External != external {
+		t.Fatalf("finished run external rewritten: %#v", run.External)
+	}
+}
