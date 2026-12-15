@@ -106,3 +106,74 @@ func TestRotateTokenRejectsInsecurePermissions(t *testing.T) {
 		t.Fatalf("refused rotation modified the token file: %q", string(data))
 	}
 }
+
+func TestReadTokenEnforcesLengthBounds(t *testing.T) {
+	cases := []struct {
+		name    string
+		content string
+		wantErr bool
+	}{
+		{"empty", "\n", true},
+		{"one short of minimum", strings.Repeat("a", 31) + "\n", true},
+		{"minimum", strings.Repeat("a", 32) + "\n", false},
+		{"maximum", strings.Repeat("a", 256) + "\n", false},
+		{"one over maximum", strings.Repeat("a", 257) + "\n", true},
+		{"surrounding whitespace trimmed", "  " + strings.Repeat("a", 32) + " \r\n", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			configPath := filepath.Join(t.TempDir(), "redline.yaml")
+			if err := os.WriteFile(apiauth.TokenPath(configPath), []byte(tc.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			token, err := apiauth.ReadToken(configPath)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected invalid length error, got token %q", token)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if token != strings.TrimSpace(tc.content) {
+				t.Fatalf("token = %q", token)
+			}
+		})
+	}
+}
+
+// A damaged or insecure token must stop startup instead of being silently
+// replaced; replacing it would revoke every paired device without the
+// operator asking for a rotation.
+func TestEnsureTokenFailsClosedOnUnusableExistingToken(t *testing.T) {
+	cases := map[string]struct {
+		content string
+		mode    os.FileMode
+	}{
+		"too short":    {"short\n", 0o600},
+		"broad access": {strings.Repeat("a", 40) + "\n", 0o644},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			configPath := filepath.Join(t.TempDir(), "redline.yaml")
+			path := apiauth.TokenPath(configPath)
+			if err := os.WriteFile(path, []byte(tc.content), tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(path, tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			if token, err := apiauth.EnsureToken(configPath); err == nil {
+				t.Fatalf("expected error, got token %q", token)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(data) != tc.content {
+				t.Fatalf("EnsureToken rewrote the existing token file: %q", data)
+			}
+		})
+	}
+}
