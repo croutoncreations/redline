@@ -125,6 +125,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   warning is read with it when shown.
 - When `cursor-agent models` fails, the error shown in the runtime catalog is no longer cut in the
   middle of a multi-byte character.
+- Cursor model discovery drops the `(current)` and `(default)` markers from model labels, not
+  just `(current, default)`.
+- A reset announcement quote cut at its length limit no longer ends in a stray space.
+- A promotional credit about to lapse is described as expiring in "1 minute", not "1 minutes".
 - The mobile web account carousel keeps a stable height at large text sizes. Its overview cue no
   longer wraps onto an extra line while individual account pages remain on one line.
 - API credits cards on every surface (desktop and mobile web dashboards, menu bar, Android): the
