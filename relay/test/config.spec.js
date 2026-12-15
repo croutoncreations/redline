@@ -58,7 +58,7 @@ describe("deployment configuration", () => {
     const hq = config.env.hq;
     expect(staging.account_id).toBe("98a4c025049f138b40b32a83d52a088c");
     expect(hq.account_id).toBe("98a4c025049f138b40b32a83d52a088c");
-    expect(staging.routes).toEqual([{ pattern: "redline-relay-staging.croutonhq.com", custom_domain: true }]);
+    expect(staging.routes).toEqual([{ pattern: "redline-relay.croutonhq.online", custom_domain: true }]);
     expect(hq.routes).toEqual([{ pattern: "redline-relay.croutonhq.com", custom_domain: true }]);
     for (const env of [staging, hq]) {
       expect(env.vars.ALLOW_UNENTITLED).toBe("false");

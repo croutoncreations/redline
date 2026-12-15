@@ -52,7 +52,7 @@ account_id = "98a4c025049f138b40b32a83d52a088c"
 workers_dev = false
 preview_urls = false
 routes = [
-  { pattern = "redline-relay-staging.croutonhq.com", custom_domain = true }
+  { pattern = "redline-relay.croutonhq.online", custom_domain = true }
 ]
 
 [[env.hq_staging.durable_objects.bindings]]

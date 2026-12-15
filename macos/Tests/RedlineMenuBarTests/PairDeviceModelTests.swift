@@ -423,7 +423,7 @@ struct RelaySignInURLTests {
     func onlyAccountsHostsAreOpened() {
         let allowed = RelaySignInStatus(phase: .waiting, userCode: "BCDF-GHJK", verificationURL: "https://account.croutonhq.com/device?code=BCDF-GHJK")
         #expect(allowed.safeVerificationURL?.host == "account.croutonhq.com")
-        let staging = RelaySignInStatus(phase: .waiting, verificationURL: "https://account-staging.croutonhq.com/device")
+        let staging = RelaySignInStatus(phase: .waiting, verificationURL: "https://account.croutonhq.online/device")
         #expect(staging.safeVerificationURL != nil)
         for bad in ["http://account.croutonhq.com/device", "https://evil.example/device", "file:///etc/passwd", "redline://x", "https://account.croutonhq.com.evil.example/device"] {
             #expect(RelaySignInStatus(phase: .waiting, verificationURL: bad).safeVerificationURL == nil, "\(bad)")

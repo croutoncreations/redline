@@ -541,7 +541,7 @@ public struct RelaySignInStatus: Codable, Sendable, Equatable {
         guard let raw = verificationURL, let url = URL(string: raw),
               url.scheme?.lowercased() == "https",
               let host = url.host?.lowercased(),
-              host == "account.croutonhq.com" || host == "account-staging.croutonhq.com"
+              host == "account.croutonhq.com" || host == "account.croutonhq.online"
         else { return nil }
         return url
     }

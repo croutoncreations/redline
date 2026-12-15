@@ -24,8 +24,8 @@ import (
 const (
 	productionHostedRelayURL = "https://redline-relay.croutonhq.com"
 	productionIssuerURL      = "https://account.croutonhq.com/api/redline"
-	stagingHostedRelayURL    = "https://redline-relay-staging.croutonhq.com"
-	stagingIssuerURL         = "https://account-staging.croutonhq.com/api/redline"
+	stagingHostedRelayURL    = "https://redline-relay.croutonhq.online"
+	stagingIssuerURL         = "https://account.croutonhq.online/api/redline"
 )
 
 // DefaultHostedRelayURL and DefaultIssuerURL are the hosted relay and its

@@ -654,7 +654,7 @@ func TestHostedRelayEndpointsOnlySwitchBetweenCroutonHQHosts(t *testing.T) {
 		t.Fatalf("production = %s %s", relayURL, issuerURL)
 	}
 	relayURL, issuerURL = config.HostedRelayEndpointsForTest("staging")
-	if relayURL != "https://redline-relay-staging.croutonhq.com" || issuerURL != "https://account-staging.croutonhq.com/api/redline" {
+	if relayURL != "https://redline-relay.croutonhq.online" || issuerURL != "https://account.croutonhq.online/api/redline" {
 		t.Fatalf("staging = %s %s", relayURL, issuerURL)
 	}
 	for _, other := range []string{"https://evil.example", "STAGING", "dev"} {
