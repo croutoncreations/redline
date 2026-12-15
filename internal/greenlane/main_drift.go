@@ -32,7 +32,7 @@ func (e *Evaluator) checkMainDrift(pr PRInfo) RuleResult {
 	if len(pr.MainDrift) == 0 {
 		r.Message = "OK: PR is current with main"
 	} else {
-		r.Message = fmt.Sprintf("OK: main changed %d files since this PR's base, none sensitive; the merge queue tests the combination", len(pr.MainDrift))
+		r.Message = fmt.Sprintf("OK: main changed %s since this PR's base, none sensitive; the merge queue tests the combination", countNoun(len(pr.MainDrift), "file"))
 	}
 	return r
 }

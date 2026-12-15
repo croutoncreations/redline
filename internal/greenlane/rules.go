@@ -169,7 +169,7 @@ func (e *Evaluator) checkSize(pr PRInfo, limits SizeLimits) RuleResult {
 	return RuleResult{
 		Name:    "Size",
 		Pass:    true,
-		Message: fmt.Sprintf("OK: %d changed lines in %d files (%d lockfile/generated)", regularLines, fileCount, lockfileLines),
+		Message: fmt.Sprintf("OK: %s in %s (%d lockfile/generated)", countNoun(regularLines, "changed line"), countNoun(fileCount, "file"), lockfileLines),
 	}
 }
 
@@ -547,4 +547,12 @@ func isTestFile(path string) bool {
 		strings.Contains(path, "/__tests__/") ||
 		strings.Contains(path, ".test.") ||
 		strings.Contains(path, ".spec.")
+}
+
+// countNoun is "1 file" or "2 files".
+func countNoun(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
 }
