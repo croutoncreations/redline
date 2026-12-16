@@ -87,6 +87,5 @@ new_sqlite_classes = ["RelaySession"]
 
 [env.hq.vars]
 ALLOW_UNENTITLED = "false"
-# Set to the production issuer's public key at cutover; the preflight refuses an empty key.
-ENTITLEMENT_PUBLIC_KEY = ""
+ENTITLEMENT_PUBLIC_KEY = "DUTNEaJcEc8eb9UD9gLwEFAP0ql3/mR130ERz68+L6Y="
 MAX_CLIENTS_DEFAULT = "5"

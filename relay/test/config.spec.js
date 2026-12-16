@@ -67,8 +67,11 @@ describe("deployment configuration", () => {
       expect(env.workers_dev).toBe(false);
     }
     expect(() => assertClosedDeployable(config, "hq_staging")).not.toThrow();
-    // Production HQ stays undeployable until its own issuer key is installed at cutover.
-    expect(() => assertClosedDeployable(config, "hq")).toThrow(/requires an entitlement public key/);
+    expect(() => assertClosedDeployable(config, "hq")).not.toThrow();
+
+    const empty = structuredClone(config);
+    empty.env.hq.vars.ENTITLEMENT_PUBLIC_KEY = "";
+    expect(() => assertClosedDeployable(empty, "hq")).toThrow(/requires an entitlement public key/);
 
     const shared = structuredClone(config);
     shared.env.hq.vars.ENTITLEMENT_PUBLIC_KEY = staging.vars.ENTITLEMENT_PUBLIC_KEY;
