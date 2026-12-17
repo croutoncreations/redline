@@ -6,6 +6,7 @@
   <meta name="color-scheme" content="dark">
   <title>Redline control room</title>
   <link rel="stylesheet" href="/assets/dashboard.css">
+  <link rel="stylesheet" href="/assets/efficiency.css">
 </head>
 <body>
   <header class="topbar">
@@ -13,6 +14,10 @@
       <span class="mark gas-gauge" aria-hidden="true"><i></i></span>
       <span><strong>REDLINE</strong><small>control room</small></span>
     </a>
+    <nav class="page-nav" aria-label="Dashboard pages">
+      <a id="nav-control" href="/" aria-current="page">Control room</a>
+      <a id="nav-efficiency" href="/efficiency">Efficiency</a>
+    </nav>
     <div class="top-actions">
       <span id="demo-pill" class="demo-pill" hidden title="All data and runs in this window are synthetic">DEMO · <b></b></span>
       <span id="live-pill" class="live-pill connecting"><i></i><span>connecting</span></span>
@@ -28,6 +33,29 @@
   </header>
 
   <main>
+    <section id="efficiency-view" class="eff" aria-labelledby="eff-title" hidden>
+      <div class="eff-head">
+        <div>
+          <a id="eff-back" class="eff-back" href="/efficiency" data-eff-back hidden><span aria-hidden="true">←</span> All accounts</a>
+          <p id="eff-eyebrow" class="eyebrow">EFFICIENCY</p>
+          <h1 id="eff-title">How much of the last window did you use?</h1>
+          <p id="eff-sub" class="eff-sub">Each account’s most recently completed window, read just before it reset.</p>
+        </div>
+        <div class="eff-controls">
+          <button id="eff-early" class="eff-toggle" type="button" role="switch" aria-checked="true"><span class="eff-switch" aria-hidden="true"></span>Include early resets</button>
+          <div id="eff-range" class="eff-seg" role="radiogroup" aria-label="Range">
+            <button type="button" role="radio" data-range="last" aria-checked="true">Last window</button>
+            <button type="button" role="radio" data-range="4" aria-checked="false" tabindex="-1" title="Last 4 weeks (4 months for monthly quotas)">4 wk</button>
+            <button type="button" role="radio" data-range="12" aria-checked="false" tabindex="-1" title="Last 12 weeks (12 months for monthly quotas)">12 wk</button>
+            <button type="button" role="radio" data-range="all" aria-checked="false" tabindex="-1">All</button>
+          </div>
+        </div>
+      </div>
+      <p id="eff-status" class="sr-only" aria-live="polite"></p>
+      <div id="eff-body" class="eff-body"></div>
+    </section>
+
+    <div id="control-view">
     <div id="error-banner" class="error-banner" hidden></div>
     <section id="failure-alert" class="failure-alert" aria-live="polite" hidden></section>
 
@@ -72,6 +100,7 @@
         <div class="section-head"><div><p class="eyebrow">SCHEDULER TRACE</p><h2>Decisions</h2></div><span id="attempt-count" class="count">0 events</span></div>
         <div id="attempts-list" class="activity-list"><p class="empty">Loading decisions…</p></div>
       </section>
+    </div>
     </div>
 
     <footer class="product-footer">
@@ -249,6 +278,7 @@
     <div class="log-toolbar"><div class="log-tabs"><button class="active" data-stream="stdout">stdout</button><button data-stream="stderr">stderr</button></div><div class="log-view-tabs" aria-label="Log display"><button class="active" data-log-view="formatted">Formatted</button><button data-log-view="raw">Raw</button></div></div>
     <pre id="log-content">Select a stream.</pre>
   </dialog>
+  <script src="/assets/efficiency.js" defer></script>
   <script src="/assets/dashboard.js" defer></script>
 </body>
 </html>
