@@ -133,13 +133,21 @@ func (m *RelayManager) pollSignIn(ctx context.Context, id uint64, issuer RelaySi
 			m.finishSignIn(id, RelaySignInStatus{Phase: RelaySignInFailed, Error: "Couldn't reach Crouton HQ to finish signing in. Try again."})
 			return
 		}
-		if !m.signInCurrent(id) || ctx.Err() != nil {
+		if !m.signInCurrent(id) {
+			return
+		}
+		if ctx.Err() != nil {
+			m.finishSignIn(id, RelaySignInStatus{Phase: RelaySignInExpired, Error: "The sign-in code expired. Start again."})
 			return
 		}
 		configureCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		relayStatus, cancelled, err := m.configureForSignIn(configureCtx, id, RelayConfigureRequest{Mode: RelayModeHosted, LicenseKey: result.LicenseKey.Value(), Label: label})
 		cancel()
-		if cancelled || !m.signInCurrent(id) {
+		if !m.signInCurrent(id) {
+			return
+		}
+		if cancelled {
+			m.finishSignIn(id, RelaySignInStatus{Phase: RelaySignInExpired, Error: "The sign-in code expired. Start again."})
 			return
 		}
 		if err != nil {

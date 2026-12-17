@@ -441,8 +441,14 @@ func ResolveRelayBootstrap(bootstrap RelayBootstrap) (RelayManagedState, error) 
 		// Earlier builds wrote the hosted relay's own address as `url:`. A URL
 		// normally selects self-hosted mode, which then rejects the hosted
 		// address; read it as what the user meant instead.
-		if trimmed := strings.TrimRight(relayURL, "/"); trimmed == DefaultHostedRelayURL || trimmed == legacyHostedRelayURL {
+		hostedURL := DefaultHostedRelayURL
+		if trimmed := strings.TrimRight(relayURL, "/"); trimmed == DefaultHostedRelayURL {
 			relayURL = ""
+		} else if trimmed == legacyHostedRelayURL {
+			relayURL = ""
+			if issuerURL != "" {
+				hostedURL = legacyHostedRelayURL
+			}
 		}
 		if relayURL != "" {
 			if issuerURL != "" {
@@ -453,7 +459,7 @@ func ResolveRelayBootstrap(bootstrap RelayBootstrap) (RelayManagedState, error) 
 			if issuerURL == "" {
 				issuerURL = DefaultIssuerURL
 			}
-			state = RelayManagedState{Mode: RelayModeHosted, URL: DefaultHostedRelayURL, IssuerURL: issuerURL}
+			state = RelayManagedState{Mode: RelayModeHosted, URL: hostedURL, IssuerURL: issuerURL}
 		}
 	}
 	if err := validateRelayManagedState(state); err != nil {

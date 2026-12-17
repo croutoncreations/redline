@@ -433,6 +433,9 @@ func (m *RelayManager) Configure(ctx context.Context, raw RelayConfigureRequest)
 		return RelayStatus{}, err
 	}
 	defer m.endOperation()
+	// Any explicit relay configuration supersedes a pending browser sign-in so
+	// a late approval cannot overwrite the user's newer choice.
+	m.CancelSignIn()
 	m.mutations.Lock()
 	defer m.mutations.Unlock()
 	return m.configureTransactionLocked(ctx, request, false)
