@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   ci-gate:
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
       contents: read
@@ -87,7 +87,6 @@ jobs:
 
   homebrew-check:
     needs: ci-gate
-    # Stays GitHub-hosted: setup-homebrew hangs on Blacksmith (Linuxbrew .git/config not writable).
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -118,7 +117,7 @@ jobs:
 
   goreleaser:
     needs: [ci-gate, homebrew-check]
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:

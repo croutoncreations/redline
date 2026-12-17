@@ -38,6 +38,8 @@ type accountView struct {
 	// ClaudeConfigDir is the account's Claude Code profile directory, with
 	// the home folder shown as "~".
 	ClaudeConfigDir string `json:"claude_config_dir,omitempty"`
+	// AntigravityPool is the Antigravity model group the account tracks.
+	AntigravityPool string `json:"antigravity_pool,omitempty"`
 	// Origin is "config" for accounts in the main config file (edit that
 	// file to change them) and "managed" for accounts added from Redline.
 	Origin string `json:"origin"`
@@ -105,6 +107,10 @@ func signInGuidance(provider, card string, profileDir ...string) string {
 			"Redline never asks for a password or token."
 	case "codex":
 		return "Uses the Codex login on the Mac running Redline. Sign in there yourself with `codex login`."
+	case config.ProviderAntigravity:
+		return "Reads Google Antigravity quota through the agy CLI signed in on the Mac running Redline (`agy usage --json`). " +
+			"Sign in there yourself with `agy login`; Redline never asks for a password or token and never calls Antigravity itself. " +
+			"Add accounts with `redline account add-antigravity` on that Mac."
 	case config.ProviderAPICredits:
 		return "Reads the OpenAI API credit grants of the linked organization with a platform session key, and runs pi and command jobs with " +
 			"that organization's API key. On the machine running Redline, paste the Authorization value of the credit_grants request from " +
@@ -159,8 +165,8 @@ func (s *Server) accountsSnapshot() (accountsResponse, error) {
 		seen[id] = true
 		view := accountView{ID: id, Provider: provider.Provider, Label: provider.Label, UsageSource: provider.EffectiveUsageSource(),
 			OpenUsageURL: provider.OpenUsageURL, OpenUsageCard: provider.OpenUsageCard, Origin: "config", Running: true,
-			ClaudeConfigDir: displayProfileDir(provider.ClaudeConfigDir),
-			WeeklyPolicy:    provider.WeeklyPolicy, SessionReserve: provider.SessionReserve,
+			ClaudeConfigDir: displayProfileDir(provider.ClaudeConfigDir), AntigravityPool: provider.EffectiveAntigravityPool(),
+			WeeklyPolicy: provider.WeeklyPolicy, SessionReserve: provider.SessionReserve,
 			SignIn: signInGuidance(provider.Provider, provider.OpenUsageCard, provider.ClaudeConfigDir)}
 		if s.config.ManagedAccounts[id] {
 			view.Origin = "managed"
@@ -190,8 +196,8 @@ func (s *Server) accountsSnapshot() (accountsResponse, error) {
 		provider := account.ProviderConfig()
 		view := accountView{ID: account.ID, Provider: provider.Provider, Label: account.Label, UsageSource: provider.EffectiveUsageSource(),
 			OpenUsageURL: account.OpenUsageURL, OpenUsageCard: account.OpenUsageCard, Origin: "managed", Disabled: account.Disabled,
-			ClaudeConfigDir: displayProfileDir(account.ClaudeConfigDir),
-			WeeklyPolicy:    account.WeeklyPolicy, SessionReserve: account.SessionReserve,
+			ClaudeConfigDir: displayProfileDir(account.ClaudeConfigDir), AntigravityPool: provider.EffectiveAntigravityPool(),
+			WeeklyPolicy: account.WeeklyPolicy, SessionReserve: account.SessionReserve,
 			SignIn: signInGuidance(provider.Provider, account.OpenUsageCard, account.ClaudeConfigDir)}
 		_, wasDisabledAtStart := s.config.DisabledAccounts[account.ID]
 		switch {

@@ -39,6 +39,13 @@ a reported weekly cap. The reserve protects that fraction of every 5-hour window
 (`[0,1)`, default 0.50); it requires `session_only`. Other policy values are rejected;
 `--weekly-policy ''` restores the default hold and clears a saved session reserve.
 Changes require a service restart. Main-config accounts must be edited in YAML.
+
+To read a specific OpenUsage card, run `redline account discover <claude|codex>` to list the
+cards on this Mac and which account reads each, then
+`redline account add <id> --provider claude --card claude@ab12cd34`. `add` and `edit` also take
+`--openusage-url URL` and `--source openusage|auto|native`; `add --card` defaults the source to
+`openusage` unless `--source` is given. See
+[OpenUsage cards and run logins](scheduling.md#openusage-cards-and-run-logins).
 See [session-only scheduling](scheduling.md#claude-team-seats-without-a-reported-weekly-cap)
 for the hidden-weekly-cap risk and model-budget gates.
 
