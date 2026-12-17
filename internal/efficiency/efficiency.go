@@ -44,9 +44,17 @@ func (r Range) Since(now time.Time, monthly bool) time.Time {
 	case count == 0:
 		return time.Time{}
 	case monthly:
-		return now.AddDate(0, -count, 0)
+		return monthsAgo(now, count)
 	}
 	return now.AddDate(0, 0, -7*count)
+}
+
+// monthsAgo steps back whole calendar months, clamping to the target month's
+// last day; time.AddDate would overflow (Aug 31 - 4 months = May 1).
+func monthsAgo(now time.Time, count int) time.Time {
+	first := time.Date(now.Year(), now.Month(), 1, now.Hour(), now.Minute(), now.Second(), now.Nanosecond(), now.Location()).AddDate(0, -count, 0)
+	last := first.AddDate(0, 1, -1).Day()
+	return time.Date(first.Year(), first.Month(), min(now.Day(), last), now.Hour(), now.Minute(), now.Second(), now.Nanosecond(), now.Location())
 }
 
 // Earliest is the earliest window end the range includes for any account:
