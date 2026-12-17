@@ -94,6 +94,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- DevX sessions for this repo (contributors) start the agent picked at session creation
+  (`devx session create --agent`; Pi by default) in a first window named after it. The old agent
+  window is now a `shell` window with the session's ports, and the separate Codex window is
+  skipped when Codex is the session agent. Needs a DevX build with jfox85/devx#137.
 - `redline status` without `--provider` now lists the configured account IDs (read through the
   local API) and points at `redline account list`; if the service is unreachable it prints a short
   hint to run `redline account list` instead.
