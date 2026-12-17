@@ -276,15 +276,23 @@ func (c *GitHubClient) checks(ctx context.Context, head string, evidence *[]gree
 					if err == nil && jobErr == nil && runID > 0 && jobID > 0 {
 						jobs, loaded := byRun[runID]
 						if !loaded {
-							jobs, err = c.workflowJobs(ctx, runID)
-							if err != nil {
-								return nil, nil, "", err
-							}
+							// A failed list must never supply partial evidence. Cache
+							// the miss and use the original exact lookup for this run.
+							jobs, _ = c.workflowJobs(ctx, runID)
 							byRun[runID] = jobs
 						}
 						job, found := jobs[jobID]
 						if !found {
-							return nil, nil, "", fmt.Errorf("job %d missing from run %d", jobID, runID)
+							raw, err := c.doRequest(ctx, "GET", fmt.Sprintf("%s/repos/%s/%s/actions/jobs/%d", c.apiBase, c.owner, c.repo, jobID))
+							if err != nil {
+								return nil, nil, "", err
+							}
+							if err := json.Unmarshal(raw, &job); err != nil {
+								return nil, nil, "", err
+							}
+							if job.ID != jobID {
+								return nil, nil, "", fmt.Errorf("unexpected job ID for %d", jobID)
+							}
 						}
 						expectedURL := fmt.Sprintf("%s/repos/%s/%s/check-runs/%d", c.apiBase, c.owner, c.repo, row.ID)
 						if row.ID <= 0 || job.RunID != runID || job.CheckURL != expectedURL || job.Head != head || job.Name != row.Name || job.Status != row.Status || job.Conclusion != row.Conclusion {

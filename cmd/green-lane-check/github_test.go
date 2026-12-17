@@ -117,6 +117,16 @@ func apiClient(t *testing.T, mode string) (*GitHubClient, *apiFixture) {
 				runs = append(runs, map[string]any{"id": 8, "name": "dashboard", "status": "completed", "conclusion": "success", "head_sha": head, "details_url": "https://github.com/owner/repo/actions/runs/99/job/8", "app": map[string]any{"id": app}})
 			}
 			send(map[string]any{"total_count": total, "check_runs": runs})
+		case r.URL.Path == "/repos/owner/repo/actions/jobs/7":
+			if mode != "recover" && mode != "bad fallback" {
+				w.WriteHeader(404)
+				return
+			}
+			id := 7
+			if mode == "bad fallback" {
+				id = 8
+			}
+			send(map[string]any{"id": id, "run_id": 99, "check_run_url": "http://" + r.Host + "/repos/owner/repo/check-runs/7", "head_sha": "head", "name": "go", "status": "completed", "conclusion": "success"})
 		case r.URL.Path == "/repos/owner/repo/actions/runs/99/jobs":
 			f.jobLists++
 			if r.URL.Query().Get("filter") != "all" || r.URL.Query().Get("per_page") != "100" {
@@ -134,7 +144,7 @@ func apiClient(t *testing.T, mode string) (*GitHubClient, *apiFixture) {
 				job["id"] = 8
 			case "wrong job run":
 				job["run_id"] = 101
-			case "partial jobs":
+			case "partial jobs", "recover", "bad fallback":
 				total = 2
 			case "duplicate job":
 				jobs = append(jobs, job)
@@ -186,7 +196,7 @@ func TestGitHubSnapshotPaginationAndCIIdentity(t *testing.T) {
 	}
 }
 func TestGitHubCollectionFailsClosed(t *testing.T) {
-	for _, mode := range []string{"graphql partial error", "graphql null", "graphql stale", "missing cursor", "repeated cursor", "thread count mismatch", "missing file page", "review page error", "check count mismatch", "missing job", "partial jobs", "wrong job run", "duplicate job"} {
+	for _, mode := range []string{"graphql partial error", "graphql null", "graphql stale", "missing cursor", "repeated cursor", "thread count mismatch", "missing file page", "review page error", "check count mismatch", "missing job", "partial jobs", "wrong job run", "duplicate job", "bad fallback"} {
 		t.Run(mode, func(t *testing.T) {
 			c, _ := apiClient(t, mode)
 			if _, err := c.GetPR(context.Background(), 1); err == nil {
@@ -368,5 +378,16 @@ func TestWorkflowJobsAcrossPages(t *testing.T) {
 				t.Fatal("inconsistent pagination was accepted")
 			}
 		})
+	}
+}
+
+func TestJobListFallback(t *testing.T) {
+	c, f := apiClient(t, "recover")
+	pr, err := c.GetPR(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.jobLists != 1 || len(pr.CheckRuns) != 1 || pr.CheckRuns[0].WorkflowID != 321038296 {
+		t.Fatal("missing verified job")
 	}
 }
