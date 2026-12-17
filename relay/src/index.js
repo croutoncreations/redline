@@ -3,16 +3,34 @@
  * to end. Push is a separate authenticated, content-free wake-hint endpoint.
  */
 
+import { WorkerEntrypoint } from "cloudflare:workers";
 import { handlePush } from "./push.js";
 
 export { RelaySession } from "./session.js";
 
 const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
+const SID_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const VALID_ROLES = new Set(["host", "client"]);
 const ENTITLEMENT_HEADER = "X-Redline-Entitlement";
 const INTERNAL_EXP_HEADER = "X-Redline-Internal-Exp";
 const INTERNAL_MAX_CLIENTS_HEADER = "X-Redline-Internal-Max-Clients";
+const INTERNAL_TOKEN_HASH_HEADER = "X-Redline-Internal-Token-Hash";
 const NOT_ENTITLED = Object.freeze({ ok: false, status: 402, code: "not_entitled" });
+
+/**
+ * Internal Cloudflare Service Binding entrypoint for the Crouton HQ accounts
+ * issuer. Revokes a session by its derived `sid` (`base64url(sha256(session_id))`)
+ * without ever exposing the raw `session_id` to the issuer.
+ */
+export class RelayControl extends WorkerEntrypoint {
+  async revokeSession(sid, revokedTokens = []) {
+    if (typeof sid !== "string" || !SID_PATTERN.test(sid)) {
+      return { ok: false, error: "invalid_sid" };
+    }
+    const id = this.env.SESSIONS.idFromName(sid);
+    return this.env.SESSIONS.get(id).revoke(revokedTokens);
+  }
+}
 
 export default {
   async fetch(request, env) {
@@ -37,11 +55,13 @@ export default {
       return new Response("invalid session id", { status: 400 });
     }
 
+    const sid = await sidForSession(sessionId);
+
     if (refreshMatch) {
       if (request.method !== "POST") return new Response("method not allowed", { status: 405 });
       const result = await checkSignedEntitlement(env, request, sessionId);
       if (!result.ok) return jsonError(result.status, result.code);
-      const id = env.SESSIONS.idFromName(sessionId);
+      const id = env.SESSIONS.idFromName(sid);
       let forwarded = requestWithoutEntitlement(request);
       if (result.claims) forwarded = withInternalHostClaims(forwarded, result.claims);
       return env.SESSIONS.get(id).fetch(forwarded);
@@ -60,7 +80,7 @@ export default {
       claims = result.claims;
     }
 
-    const id = env.SESSIONS.idFromName(sessionId);
+    const id = env.SESSIONS.idFromName(sid);
     let forwarded = requestWithoutEntitlement(request);
     if (claims) forwarded = withInternalHostClaims(forwarded, claims);
     return env.SESSIONS.get(id).fetch(forwarded);
@@ -74,6 +94,7 @@ export function requestWithoutEntitlement(request) {
   cleanHeaders.delete(ENTITLEMENT_HEADER);
   cleanHeaders.delete(INTERNAL_EXP_HEADER);
   cleanHeaders.delete(INTERNAL_MAX_CLIENTS_HEADER);
+  cleanHeaders.delete(INTERNAL_TOKEN_HASH_HEADER);
   const moved = new Request(cleanURL.toString(), request);
   return new Request(moved, { headers: cleanHeaders });
 }
@@ -82,6 +103,7 @@ export function withInternalHostClaims(request, claims) {
   const headers = new Headers(request.headers);
   headers.set(INTERNAL_EXP_HEADER, String(claims.exp));
   headers.set(INTERNAL_MAX_CLIENTS_HEADER, String(claims.maxClients));
+  if (claims.tokenHash) headers.set(INTERNAL_TOKEN_HASH_HEADER, claims.tokenHash);
   return new Request(request, { headers });
 }
 
@@ -95,7 +117,9 @@ async function checkSignedEntitlement(env, request, sessionId) {
   const publicKeyB64 = env.ENTITLEMENT_PUBLIC_KEY || "";
   const token = request.headers.get(ENTITLEMENT_HEADER);
   if (!publicKeyB64 || !token) return NOT_ENTITLED;
-  return verifyEntitlementToken(token, publicKeyB64, sessionId);
+  const result = await verifyEntitlementToken(token, publicKeyB64, sessionId);
+  if (!result.ok) return result;
+  return { ok: true, claims: { ...result.claims, tokenHash: await sha256Hex(token) } };
 }
 
 /** Verify the signature before parsing or inspecting any signed claim byte. */
@@ -155,6 +179,11 @@ export async function verifyEntitlementToken(token, publicKeyB64, sessionId) {
 export async function sidForSession(sessionId) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(sessionId));
   return base64UrlFromBytes(new Uint8Array(digest));
+}
+
+export async function sha256Hex(value) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 function base64UrlFromBytes(bytes) {

@@ -2,7 +2,9 @@ import { env, SELF, runInDurableObject } from "cloudflare:test";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import entitlementContract from "../../docs/relay-entitlement.md?raw";
 import worker, {
+  RelayControl,
   requestWithoutEntitlement,
+  sha256Hex,
   sidForSession,
   verifyEntitlementToken,
 } from "../src/index.js";
@@ -332,6 +334,7 @@ describe("entitlements: credential and internal-claim boundary", () => {
           "X-Redline-Entitlement": "header-secret",
           "X-Redline-Internal-Exp": "9999999999",
           "X-Redline-Internal-Max-Clients": "999",
+          "X-Redline-Internal-Token-Hash": "0".repeat(64),
           Upgrade: "websocket",
         },
       },
@@ -340,6 +343,7 @@ describe("entitlements: credential and internal-claim boundary", () => {
     expect(clean.headers.get("X-Redline-Entitlement")).toBeNull();
     expect(clean.headers.get("X-Redline-Internal-Exp")).toBeNull();
     expect(clean.headers.get("X-Redline-Internal-Max-Clients")).toBeNull();
+    expect(clean.headers.get("X-Redline-Internal-Token-Hash")).toBeNull();
     expect(new URL(clean.url).searchParams.get("entitlement")).toBeNull();
     expect(new URL(clean.url).searchParams.get("role")).toBe("host");
   });
@@ -394,6 +398,7 @@ describe("entitlements: credential and internal-claim boundary", () => {
     expect(captured.headers.get("X-Redline-Entitlement")).toBeNull();
     expect(captured.headers.get("X-Redline-Internal-Exp")).toBe(String(claims.exp));
     expect(captured.headers.get("X-Redline-Internal-Max-Clients")).toBe("7");
+    expect(captured.headers.get("X-Redline-Internal-Token-Hash")).toBe(await sha256Hex(token));
   });
 
   it("strips credentials and replaces forged claims on entitlement refresh", async () => {
@@ -519,7 +524,7 @@ describe("entitlements: durable session lifecycle and refresh", () => {
   it("persists exactly verified exp and maxClients and schedules the expiry alarm", async () => {
     const sessionId = "ent-storage-alarm-relaytest";
     const { exp } = await entitledSocket(sessionId, 3);
-    const stub = env.SESSIONS.get(env.SESSIONS.idFromName(sessionId));
+    const stub = env.SESSIONS.get(env.SESSIONS.idFromName(await sidForSession(sessionId)));
     expect(await stub.debugStorageDump()).toMatchObject({
       exp,
       maxClients: 3,
@@ -533,7 +538,7 @@ describe("entitlements: durable session lifecycle and refresh", () => {
   it("an unentitled host cannot displace an attached entitled host", async () => {
     const sessionId = "ent-no-evict-relaytestpadding";
     const { socket: host } = await entitledSocket(sessionId, 2);
-    const stub = env.SESSIONS.get(env.SESSIONS.idFromName(sessionId));
+    const stub = env.SESSIONS.get(env.SESSIONS.idFromName(await sidForSession(sessionId)));
     const before = await stub.debugStorageDump();
     let closed = false;
     host.addEventListener("close", () => { closed = true; });
@@ -551,7 +556,7 @@ describe("entitlements: durable session lifecycle and refresh", () => {
     const staleClose = closeEvent(stale);
     const { exp } = await entitledSocket(sessionId, 4, Math.floor(Date.now() / 1000) + 7200);
     expect((await staleClose).code).toBe(4409);
-    const stub = env.SESSIONS.get(env.SESSIONS.idFromName(sessionId));
+    const stub = env.SESSIONS.get(env.SESSIONS.idFromName(await sidForSession(sessionId)));
     expect(await stub.debugStorageDump()).toMatchObject({ exp, maxClients: 4 });
   });
 
@@ -580,7 +585,7 @@ describe("entitlements: durable session lifecycle and refresh", () => {
     const client = clientRes.webSocket;
     client.accept();
     const closes = [closeEvent(host), closeEvent(client)];
-    const stub = env.SESSIONS.get(env.SESSIONS.idFromName(sessionId));
+    const stub = env.SESSIONS.get(env.SESSIONS.idFromName(await sidForSession(sessionId)));
     await runInDurableObject(stub, async (_instance, state) => {
       await state.storage.put("exp", Math.floor(Date.now() / 1000) - 1);
       await state.storage.setAlarm(Date.now() - 1);
@@ -611,7 +616,7 @@ describe("entitlements: durable session lifecycle and refresh", () => {
     expect(refresh.status).toBe(204);
     const close = closeEvent(client);
 
-    const stub = env.SESSIONS.get(env.SESSIONS.idFromName(sessionId));
+    const stub = env.SESSIONS.get(env.SESSIONS.idFromName(await sidForSession(sessionId)));
     await runInDurableObject(stub, async (instance, state) => {
       await instance.alarm();
       expect(await state.storage.getAlarm()).toBe(newExp * 1000);
@@ -645,7 +650,7 @@ describe("entitlements: durable session lifecycle and refresh", () => {
       },
     });
     expect(refresh.status).toBe(204);
-    const stub = env.SESSIONS.get(env.SESSIONS.idFromName(sessionId));
+    const stub = env.SESSIONS.get(env.SESSIONS.idFromName(await sidForSession(sessionId)));
     expect(await stub.debugStorageDump()).toMatchObject({
       exp: newExp,
       maxClients: 4,
@@ -668,7 +673,7 @@ describe("entitlements: durable session lifecycle and refresh", () => {
       { method: "POST", headers: { "X-Redline-Entitlement": token } },
     );
     expect(refresh.status).toBe(204);
-    const stub = env.SESSIONS.get(env.SESSIONS.idFromName(sessionId));
+    const stub = env.SESSIONS.get(env.SESSIONS.idFromName(await sidForSession(sessionId)));
     expect(await stub.debugStorageDump()).toMatchObject({
       exp: replacementExp,
       maxClients: 3,
@@ -681,7 +686,7 @@ describe("entitlements: durable session lifecycle and refresh", () => {
   it("a delayed old-host callback cannot clear a replacement alarm", async () => {
     const sessionId = "ent-generation-alarm-relaytest";
     const { socket: oldHost } = await entitledSocket(sessionId, 2);
-    const stub = env.SESSIONS.get(env.SESSIONS.idFromName(sessionId));
+    const stub = env.SESSIONS.get(env.SESSIONS.idFromName(await sidForSession(sessionId)));
     let oldServer;
     await runInDurableObject(stub, async (_instance, state) => {
       [oldServer] = state.getWebSockets("host");
@@ -717,5 +722,106 @@ describe("entitlements: durable session lifecycle and refresh", () => {
     });
     expect(res.status).toBe(423);
     expect(await res.json()).toEqual({ code: "no_host" });
+  });
+
+  it("revoke immediately disconnects the host and clients with 1008 and rejects token replay", async () => {
+    const sessionId = "ent-revoke-live-relaytest";
+    const { socket: host, token, exp } = await entitledSocket(sessionId, 3);
+    const clientRes = await SELF.fetch(`https://relay.example.com/v1/session/${sessionId}?role=client`, {
+      headers: { Upgrade: "websocket" },
+    });
+    expect(clientRes.status).toBe(101);
+    const client = clientRes.webSocket;
+    client.accept();
+    const closes = [closeEvent(host), closeEvent(client)];
+
+    const sid = await sidForSession(sessionId);
+    const stub = env.SESSIONS.get(env.SESSIONS.idFromName(sid));
+    const result = await stub.revoke([{ hash: await sha256Hex(token), exp }]);
+    expect(result).toEqual({ ok: true, disconnectedHosts: 1 });
+
+    const events = await Promise.all(closes);
+    expect(events.map((event) => [event.code, event.reason])).toEqual([
+      [1008, "entitlement revoked"],
+      [1008, "entitlement revoked"],
+    ]);
+
+    // A phone connecting after revocation sees no attached host.
+    const nextClient = await SELF.fetch(`https://relay.example.com/v1/session/${sessionId}?role=client`, {
+      headers: { Upgrade: "websocket" },
+    });
+    expect(nextClient.status).toBe(423);
+    expect(await bodyCode(nextClient)).toBe("no_host");
+
+    // Replaying the revoked token is refused before host admission.
+    const replay = await connectAsHost(sessionId, token);
+    expect(replay.status).toBe(402);
+    expect(await bodyCode(replay)).toBe("not_entitled");
+
+    // Re-signing in with a distinct fresh token succeeds, and the old revoked token cannot displace it.
+    const freshExp = exp + 60;
+    const freshToken = await mintToken(await validClaimsFor(sessionId, { exp: freshExp, max_clients: 5 }));
+    const reconnected = await connectAsHost(sessionId, freshToken);
+    expect(reconnected.status).toBe(101);
+    reconnected.webSocket.accept();
+
+    const oldReplay = await connectAsHost(sessionId, token);
+    expect(oldReplay.status).toBe(402);
+    expect(await bodyCode(oldReplay)).toBe("not_entitled");
+    const oldRefresh = await SELF.fetch(`https://relay.example.com/v1/session/${sessionId}/entitlement`, {
+      method: "POST",
+      headers: { "X-Redline-Entitlement": token },
+    });
+    expect(oldRefresh.status).toBe(402);
+    expect(await bodyCode(oldRefresh)).toBe("not_entitled");
+  });
+
+  it("revoke blocks an offline host's previously issued token on reconnect", async () => {
+    const sessionId = "ent-revoke-offline-relaytest";
+    const exp = Math.floor(Date.now() / 1000) + 3600;
+    const token = await mintToken(await validClaimsFor(sessionId, { exp }));
+    const sid = await sidForSession(sessionId);
+    const stub = env.SESSIONS.get(env.SESSIONS.idFromName(sid));
+    const result = await stub.revoke([{ hash: await sha256Hex(token), exp }]);
+    expect(result).toEqual({ ok: true, disconnectedHosts: 0 });
+
+    const res = await connectAsHost(sessionId, token);
+    expect(res.status).toBe(402);
+    expect(await bodyCode(res)).toBe("not_entitled");
+  });
+
+  it("revoke blocks the currently-attached host token even when no token hash list is supplied", async () => {
+    const sessionId = "ent-revoke-attached-relaytest";
+    const { socket: host, token } = await entitledSocket(sessionId, 2);
+    const hostClose = closeEvent(host);
+    const sid = await sidForSession(sessionId);
+    const stub = env.SESSIONS.get(env.SESSIONS.idFromName(sid));
+    const result = await stub.revoke([]);
+    expect(result).toEqual({ ok: true, disconnectedHosts: 1 });
+    expect((await hostClose).code).toBe(1008);
+
+    const replay = await connectAsHost(sessionId, token);
+    expect(replay.status).toBe(402);
+    expect(await bodyCode(replay)).toBe("not_entitled");
+  });
+
+  it("RelayControl.revokeSession validates sid and revokes the matching Durable Object", async () => {
+    const control = new RelayControl({}, env);
+    expect(await control.revokeSession("not-a-valid-sid", [])).toEqual({
+      ok: false,
+      error: "invalid_sid",
+    });
+
+    const sessionId = "ent-control-revoke-relaytest";
+    const { socket: host, token, exp } = await entitledSocket(sessionId, 2);
+    const hostClose = closeEvent(host);
+    const sid = await sidForSession(sessionId);
+    const result = await control.revokeSession(sid, [{ hash: await sha256Hex(token), exp }]);
+    expect(result).toEqual({ ok: true, disconnectedHosts: 1 });
+    expect((await hostClose).code).toBe(1008);
+
+    const replay = await connectAsHost(sessionId, token);
+    expect(replay.status).toBe(402);
+    expect(await bodyCode(replay)).toBe("not_entitled");
   });
 });

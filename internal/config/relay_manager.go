@@ -797,6 +797,7 @@ func (m *RelayManager) Deactivate(ctx context.Context) (RelayStatus, error) {
 		return RelayStatus{}, err
 	}
 	defer m.endOperation()
+	m.CancelSignIn()
 	m.mutations.Lock()
 	defer m.mutations.Unlock()
 	state, exists, stateErr := m.state.Load()
@@ -827,6 +828,19 @@ func (m *RelayManager) Deactivate(ctx context.Context) (RelayStatus, error) {
 	}
 	activations, err := generation.issuer.Activations(ctx, generation.license)
 	if err != nil {
+		if issuerReportsRevokedKey(err) {
+			// The issuer already rejected this credential (for example, the
+			// Mac was signed out remotely from the account page), so the
+			// remote activation is already gone. Complete the durable off
+			// transition directly instead of leaving a permanently stuck
+			// deactivation intent that blocks subsequent reconfiguration.
+			generation.state.Generation++
+			generation.state.Deactivation = &RelayDeactivationIntent{StateGeneration: generation.state.Generation, RemoteDeleted: true}
+			if durable, _ := m.saveObservedState(generation.state); !durable {
+				return RelayStatus{}, &RelayManagementError{Code: "state_unavailable", Err: errors.New("could not persist relay deactivation absence")}
+			}
+			return m.finishDeactivationLocked(ctx, generation, "", prepared)
+		}
 		return RelayStatus{}, managementIssuerError(err)
 	}
 	currentID := ""
@@ -887,7 +901,7 @@ func (m *RelayManager) finishDeactivationLocked(ctx context.Context, generation 
 	failClosed := ResolvedRelay{RelayManagedState: state, Readiness: RelayReadinessUnavailable, UnavailableSince: m.now().UTC(), ControllerAttemptID: prepared.attemptID}
 	m.coordinator.Update(failClosed)
 	if !state.Deactivation.RemoteDeleted {
-		if err := generation.issuer.DeleteActivation(ctx, generation.license, state.Deactivation.ActivationID); err != nil && !issuerReportsMissingActivation(err) {
+		if err := generation.issuer.DeleteActivation(ctx, generation.license, state.Deactivation.ActivationID); err != nil && !issuerReportsMissingActivation(err) && !issuerReportsRevokedKey(err) {
 			return RelayStatus{}, managementIssuerError(err)
 		}
 		state.Deactivation.RemoteDeleted = true
@@ -951,6 +965,11 @@ func relayManagedStatesEqual(left, right RelayManagedState) bool {
 func issuerReportsMissingActivation(err error) bool {
 	var issuerError *relay.IssuerError
 	return errors.As(err, &issuerError) && issuerError.Status == http.StatusNotFound
+}
+
+func issuerReportsRevokedKey(err error) bool {
+	var issuerError *relay.IssuerError
+	return errors.As(err, &issuerError) && issuerError.Kind == relay.IssuerInvalidKey
 }
 
 func managementIssuerError(err error) error {
