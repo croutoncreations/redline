@@ -823,5 +823,16 @@ describe("entitlements: durable session lifecycle and refresh", () => {
     const replay = await connectAsHost(sessionId, token);
     expect(replay.status).toBe(402);
     expect(await bodyCode(replay)).toBe("not_entitled");
+
+    // Non-canonical base64 variants (stripped padding or embedded whitespace)
+    // must be rejected so they cannot bypass exact-hash revocation.
+    const [claimsPart, sigPart] = token.split(".");
+    const unpadded = `${claimsPart.replace(/=+$/, "")}.${sigPart.replace(/=+$/, "")}`;
+    const paddedWhitespace = `${claimsPart.slice(0, 4)} ${claimsPart.slice(4)}.${sigPart}`;
+    for (const variant of [unpadded, paddedWhitespace]) {
+      const res = await connectAsHost(sessionId, variant);
+      expect(res.status).toBe(402);
+      expect(await bodyCode(res)).toBe("not_entitled");
+    }
   });
 });

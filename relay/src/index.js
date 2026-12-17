@@ -137,6 +137,12 @@ export async function verifyEntitlementToken(token, publicKeyB64, sessionId) {
   } catch {
     return NOT_ENTITLED;
   }
+  // Reject non-canonical base64 (missing padding, embedded whitespace, non-zero
+  // trailing bits) so every verified token has one unique string representation
+  // and cannot evade exact-hash revocation.
+  if (bytesToBase64(claimsBytes) !== parts[0] || bytesToBase64(signature) !== parts[1]) {
+    return NOT_ENTITLED;
+  }
 
   try {
     const key = await crypto.subtle.importKey(
@@ -186,10 +192,14 @@ export async function sha256Hex(value) {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function base64UrlFromBytes(bytes) {
+function bytesToBase64(bytes) {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return btoa(binary);
+}
+
+function base64UrlFromBytes(bytes) {
+  return bytesToBase64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
 function base64ToBytes(value) {
