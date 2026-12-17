@@ -21,6 +21,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   just `(current, default)`.
 - A reset announcement quote cut at its length limit no longer ends in a stray space.
 - A promotional credit about to lapse is described as expiring in "1 minute", not "1 minutes".
+- Efficiency reports for monthly accounts no longer start the 4- and 12-month ranges a day late on the
+  29th-31st (Aug 31 looked back to May 1, not Apr 30).
 
 ### Pricing
 
