@@ -503,5 +503,5 @@ func truncateRunes(value string, limit int) string {
 		return value
 	}
 	runes := []rune(value)
-	return string(runes[:limit-3]) + "..."
+	return strings.TrimSpace(string(runes[:limit-3])) + "..."
 }
