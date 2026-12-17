@@ -38,7 +38,7 @@ func (f *fakeSignInIssuer) PollSignIn(context.Context, relay.Secret) (relay.Sign
 	return f.result, nil
 }
 
-func signInManager(t *testing.T, licenses *managerLicenseStore, issuer *fakeSignInIssuer) (*RelayManager, context.CancelFunc) {
+func signInManager(t *testing.T, licenses *managerLicenseStore, issuer RelaySignInIssuer) (*RelayManager, context.CancelFunc) {
 	t.Helper()
 	initial := ResolvedRelay{RelayManagedState: RelayManagedState{Mode: RelayModeOff}, Readiness: RelayReadinessOff}
 	state := NewRelayStateStore(t.TempDir() + "/relay-state.json")
@@ -156,4 +156,55 @@ func TestRelaySignInRejectsAMalformedLabelBeforeCallingTheIssuer(t *testing.T) {
 	if len(issuer.labels) != 0 {
 		t.Fatal("issuer called for an invalid label")
 	}
+}
+
+func TestRelaySignInCancellationPreventsPendingConfigureMutation(t *testing.T) {
+	licenses := &managerLicenseStore{}
+	polled := make(chan struct{}, 1)
+	issuer := &blockingSignInIssuer{
+		result: relay.SignInResult{LicenseKey: relay.NewSecret("chq_rl_cancelled"), Email: "a@example.com"},
+		polled: polled,
+	}
+	manager, cancel := signInManager(t, licenses, issuer)
+	defer cancel()
+
+	// Hold the serialized mutation lock so the background poll reaches
+	// configureForSignIn and blocks on m.mutations before cancelling.
+	manager.mutations.Lock()
+	if _, err := manager.StartSignIn(context.Background(), "Cancelled Mac"); err != nil {
+		manager.mutations.Unlock()
+		t.Fatal(err)
+	}
+	<-polled
+	manager.CancelSignIn()
+	manager.mutations.Unlock()
+
+	ctx, stop := context.WithTimeout(context.Background(), time.Second)
+	defer stop()
+	if err := manager.CloseAdmission(ctx); err != nil {
+		t.Fatalf("CloseAdmission = %v", err)
+	}
+	if licenses.value != "" {
+		t.Fatalf("cancelled sign-in persisted credential %q", licenses.value)
+	}
+	if state, _, _ := manager.state.Load(); state.Mode != RelayModeOff {
+		t.Fatalf("cancelled sign-in changed relay mode to %q", state.Mode)
+	}
+}
+
+type blockingSignInIssuer struct {
+	result relay.SignInResult
+	polled chan struct{}
+}
+
+func (f *blockingSignInIssuer) StartSignIn(context.Context, string) (relay.SignInStart, error) {
+	return relay.SignInStart{DeviceCode: relay.NewSecret("device-secret"), UserCode: "BCDF-GHJK", VerificationURL: "https://account.croutonhq.com/device?code=BCDF-GHJK", ExpiresIn: 600, Interval: 5}, nil
+}
+
+func (f *blockingSignInIssuer) PollSignIn(context.Context, relay.Secret) (relay.SignInResult, error) {
+	select {
+	case f.polled <- struct{}{}:
+	default:
+	}
+	return f.result, nil
 }

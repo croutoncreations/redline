@@ -26,6 +26,9 @@ const (
 	productionIssuerURL      = "https://account.croutonhq.com/api/redline"
 	stagingHostedRelayURL    = "https://redline-relay.croutonhq.online"
 	stagingIssuerURL         = "https://account.croutonhq.online/api/redline"
+	// Previous pre-cutover hosted relay URL accepted when reading existing
+	// state files so upgraded installations can start and re-sign in cleanly.
+	legacyHostedRelayURL = "https://redline-relay.croutoncreations.com"
 )
 
 // DefaultHostedRelayURL and DefaultIssuerURL are the hosted relay and its
@@ -219,7 +222,7 @@ func validateRelayManagedState(state RelayManagedState) error {
 			return fmt.Errorf("off relay state must not retain connection settings")
 		}
 	case RelayModeHosted:
-		if state.URL != "" && state.URL != DefaultHostedRelayURL {
+		if state.URL != "" && state.URL != DefaultHostedRelayURL && state.URL != legacyHostedRelayURL {
 			return fmt.Errorf("hosted relay mode must use %s", DefaultHostedRelayURL)
 		}
 		if state.IssuerURL != "" {
@@ -438,7 +441,7 @@ func ResolveRelayBootstrap(bootstrap RelayBootstrap) (RelayManagedState, error) 
 		// Earlier builds wrote the hosted relay's own address as `url:`. A URL
 		// normally selects self-hosted mode, which then rejects the hosted
 		// address; read it as what the user meant instead.
-		if strings.TrimRight(relayURL, "/") == DefaultHostedRelayURL {
+		if trimmed := strings.TrimRight(relayURL, "/"); trimmed == DefaultHostedRelayURL || trimmed == legacyHostedRelayURL {
 			relayURL = ""
 		}
 		if relayURL != "" {

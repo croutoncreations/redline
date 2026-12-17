@@ -438,6 +438,26 @@ func (m *RelayManager) Configure(ctx context.Context, raw RelayConfigureRequest)
 	return m.configureTransactionLocked(ctx, request, false)
 }
 
+// configureForSignIn runs Configure inside the serialized mutation lock only if
+// the sign-in attempt is still current and uncancelled when the lock is acquired.
+func (m *RelayManager) configureForSignIn(ctx context.Context, id uint64, raw RelayConfigureRequest) (RelayStatus, bool, error) {
+	request, err := ValidateRelayConfiguration(raw)
+	if err != nil {
+		return RelayStatus{}, false, err
+	}
+	if err := m.beginOperation(); err != nil {
+		return RelayStatus{}, false, err
+	}
+	defer m.endOperation()
+	m.mutations.Lock()
+	defer m.mutations.Unlock()
+	if !m.signInCurrent(id) || ctx.Err() != nil {
+		return RelayStatus{}, true, nil
+	}
+	status, err := m.configureTransactionLocked(ctx, request, false)
+	return status, false, err
+}
+
 func (m *RelayManager) configureTransactionLocked(ctx context.Context, request RelayConfigureRequest, clearLicense bool) (RelayStatus, error) {
 	previousState, exists, err := m.state.Load()
 	if err != nil {
@@ -476,9 +496,12 @@ func (m *RelayManager) configureTransactionLocked(ctx context.Context, request R
 		nextState.IssuerURL = DefaultIssuerURL
 		if request.LicenseKey == "" && previousState.Mode == RelayModeHosted && previousState.IssuerURL != "" {
 			// Reusing an existing credential must never silently move it to a
-			// different issuer. Preserve the issuer the credential is already
-			// bound to; only an explicit new key may change it.
+			// different issuer or relay. Preserve the endpoint pair the
+			// credential is already bound to; only an explicit new key moves it.
 			nextState.IssuerURL = previousState.IssuerURL
+			if previousState.URL == legacyHostedRelayURL {
+				nextState.URL = previousState.URL
+			}
 		}
 	} else if request.Mode == RelayModeSelfHosted {
 		nextState.URL = request.URL

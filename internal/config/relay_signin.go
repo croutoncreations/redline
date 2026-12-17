@@ -133,12 +133,15 @@ func (m *RelayManager) pollSignIn(ctx context.Context, id uint64, issuer RelaySi
 			m.finishSignIn(id, RelaySignInStatus{Phase: RelaySignInFailed, Error: "Couldn't reach Crouton HQ to finish signing in. Try again."})
 			return
 		}
-		if !m.signInCurrent(id) {
+		if !m.signInCurrent(id) || ctx.Err() != nil {
 			return
 		}
-		configureCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		relayStatus, err := m.Configure(configureCtx, RelayConfigureRequest{Mode: RelayModeHosted, LicenseKey: result.LicenseKey.Value(), Label: label})
+		configureCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		relayStatus, cancelled, err := m.configureForSignIn(configureCtx, id, RelayConfigureRequest{Mode: RelayModeHosted, LicenseKey: result.LicenseKey.Value(), Label: label})
 		cancel()
+		if cancelled || !m.signInCurrent(id) {
+			return
+		}
 		if err != nil {
 			code := "configure_failed"
 			var management *RelayManagementError

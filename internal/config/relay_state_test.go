@@ -663,3 +663,25 @@ func TestHostedRelayEndpointsOnlySwitchBetweenCroutonHQHosts(t *testing.T) {
 		}
 	}
 }
+
+func TestRelayStateAcceptsLegacyHostedRelayURLForUpgradeCompatibility(t *testing.T) {
+	store := config.NewRelayStateStore(filepath.Join(t.TempDir(), "relay-state.json"))
+	legacy := `{"mode":"hosted","url":"https://redline-relay.croutoncreations.com","issuer_url":"https://issuer.example/v1","label":"Old Mac","session_id":"session-abcdefghij0123"}`
+	if err := os.WriteFile(store.Path(), []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state, exists, err := store.Load()
+	if err != nil || !exists {
+		t.Fatalf("Load legacy state = (%#v, %v, %v)", state, exists, err)
+	}
+	if state.URL != "https://redline-relay.croutoncreations.com" || state.IssuerURL != "https://issuer.example/v1" {
+		t.Fatalf("unexpected legacy state = %#v", state)
+	}
+	resolved, err := config.NewRelayResolver(store, &fakeLicenseStore{value: "legacy-key"}).Resolve(context.Background(), config.RelayBootstrap{})
+	if err != nil {
+		t.Fatalf("Resolve legacy state = %v", err)
+	}
+	if resolved.Readiness != config.RelayReadinessHostedConfigured || resolved.URL != "https://redline-relay.croutoncreations.com" || resolved.IssuerURL != "https://issuer.example/v1" {
+		t.Fatalf("resolved = %#v", resolved)
+	}
+}
