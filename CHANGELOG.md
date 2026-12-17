@@ -15,36 +15,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   that came back mid-window by more than 5 points), and
   `jobs.short_limit_failures` (Antigravity runs cut off by the 5-hour limit). Antigravity's Gemini
   and partner pools are reported separately.
-
-### Fixed
-
-- Cursor model discovery drops the `(current)` and `(default)` markers from model labels, not
-  just `(current, default)`.
-- A reset announcement quote cut at its length limit no longer ends in a stray space.
-- A promotional credit about to lapse is described as expiring in "1 minute", not "1 minutes".
-
-### Pricing
-
-- Allowance accounting now prices Antigravity runs in API-dollar equivalents. Gemini 4 Carbon, Neon
-  and Hydrogen use Gemini Developer API standard rates; partner Claude models use Anthropic API rates.
-  Google publishes no per-token rate for plan quota, so this is a proxy. Orchestrator runs show as a
-  range between Hydrogen and the planner model, because agy does not split their tokens. Efficiency
-  now shows a Redline share for Antigravity accounts. Its calibration sees only Redline runs (there
-  is no log of interactive agy use), so interactive use in the same window inflates that share.
-- Allowance accounting now prices OpenAI's GPT-6 Codex models, including GPT-6.3 Astra, at their
-  published credit rates: GPT-6.3 and 6.2 Astra, GPT-6 Astra, GPT-6.2, 6.1 and 6 Sol, GPT-6.1
-  Terra, and GPT-6 Luna. It also prices Claude Fable 5.2, Mythos 5.2, Opus 5.5, Sonnet 5.5,
-  Haiku 5.5 and Opus 5 at Anthropic API rates. Usage of these models was previously unpriced.
-  Haiku 5.5 charges more for prompts over 100,000 tokens, so its usage shows as a range from the
-  standard to the long-prompt price.
-
-### Documentation
-
-- Profiles and tasks now lists the `REDLINE_*` environment variables that prepare and finalize
-  hooks and the harness receive.
-
-### Added
-
 - Google Antigravity accounts (`provider: antigravity`) are monitored through Google's `agy` CLI:
   one account per model group (`antigravity_pool: gemini` or `partner`), each with its own weekly
   and 5-hour windows on the web dashboard and `/m`. Usage is read with `agy usage --json` and held
@@ -124,7 +94,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   scoped to one workspace, because Redline can't send `anthropic-workspace-id` for an unscoped
   key. `set-api-key` names a Console session key, a subscription (OAuth) token or an Admin key
   when given one, and `set-session-key` refuses all three kinds of API key.
-
 - On the web and mobile dashboards, "Run now" and the other triggered states are green instead of
   the red used for failures, and allowance bars are green while healthy (amber, then red, as they
   run low), matching the phone.
@@ -145,9 +114,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The Android app no longer garbles a decision reason or reset note that starts with a non-ASCII letter when it capitalises the first letter.
 - Cursor plan names that begin with a non-ASCII character are no longer corrupted when Redline
   title-cases them for display.
-- **Run now** and healthy allowance bars read green instead of the red used for failures, errors and
-  the offline pill. On the desktop dashboard the meter and chip bars fill green while healthy
-  (amber, then red, as they run low), matching the `/m` dashboard, the phone and the credits bars.
 - Pairing a phone with `--host name:port` keeps the port in the QR endpoint instead of silently
   using 443. A port of 0, above 65535 or not a number is refused. A port set on a trusted host
   entry still wins.
@@ -164,6 +130,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   warning is read with it when shown.
 - When `cursor-agent models` fails, the error shown in the runtime catalog is no longer cut in the
   middle of a multi-byte character.
+- Cursor model discovery drops the `(current)` and `(default)` markers from model labels, not
+  just `(current, default)`.
+- A reset announcement quote cut at its length limit no longer ends in a stray space.
+- A promotional credit about to lapse is described as expiring in "1 minute", not "1 minutes".
 - The mobile web account carousel keeps a stable height at large text sizes. Its overview cue no
   longer wraps onto an extra line while individual account pages remain on one line.
 - API credits cards on every surface (desktop and mobile web dashboards, menu bar, Android): the
@@ -182,23 +152,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   now names only the Gateway host and the cause. Upgrading does not rewrite run history or
   notifications already sent: if one shows `token=` followed by anything but `[REDACTED]`, rotate
   that Hermes session token.
-- `redline pair --host name:8443` now puts the port in the QR endpoint instead of silently using
-  443. A port set on the matching `api.trusted_hosts` entry still wins, and a zero, non-numeric
-  or out-of-range port is refused.
-- An oversized `Retry-After` from a provider (larger than a duration can hold) no longer wraps
-  to a negative delay that made usage polling resume early; it is capped at the longest delay.
-- The relay no longer reports an ordinary upstream 404 from Firebase as an unregistered phone, so
-  a still-valid device registration isn't deleted. Only an `UNREGISTERED` or invalid-token reply
-  removes it.
-- A run artifact with a negative token counter no longer stops usage recovery for the run's
-  other artifacts; the malformed record is skipped.
-- Links in run summaries that end in a balanced closing parenthesis, such as a Wikipedia-style
-  URL, keep it instead of being cut short.
-- When `cursor-agent models` fails, the shortened error in the model catalog no longer ends in a
-  half-cut multi-byte character.
-- Dashboard accessibility: the mobile dashboard's tabs work with the arrow, Home and End keys, the
-  priority help marker and the "Run when" select have proper accessible names, and the firesale
-  warning is read with the select.
+
+### Pricing
+
+- Allowance accounting now prices Antigravity runs in API-dollar equivalents. Gemini 4 Carbon, Neon
+  and Hydrogen use Gemini Developer API standard rates; partner Claude models use Anthropic API rates.
+  Google publishes no per-token rate for plan quota, so this is a proxy. Orchestrator runs show as a
+  range between Hydrogen and the planner model, because agy does not split their tokens. Efficiency
+  now shows a Redline share for Antigravity accounts. Its calibration sees only Redline runs (there
+  is no log of interactive agy use), so interactive use in the same window inflates that share.
+- Allowance accounting now prices OpenAI's GPT-6 Codex models, including GPT-6.3 Astra, at their
+  published credit rates: GPT-6.3 and 6.2 Astra, GPT-6 Astra, GPT-6.2, 6.1 and 6 Sol, GPT-6.1
+  Terra, and GPT-6 Luna. It also prices Claude Fable 5.2, Mythos 5.2, Opus 5.5, Sonnet 5.5,
+  Haiku 5.5 and Opus 5 at Anthropic API rates. Usage of these models was previously unpriced.
+  Haiku 5.5 charges more for prompts over 100,000 tokens, so its usage shows as a range from the
+  standard to the long-prompt price.
+
+### Documentation
+
+- Profiles and tasks now lists the `REDLINE_*` environment variables that prepare and finalize
+  hooks and the harness receive.
+- The CLI reference covers `redline account discover` and the OpenUsage flags on `account add` and
+  `account edit`, and lists `reset.announced` among the `notification test` event types. The API
+  reference says a manual firesale start is refused for a seat without a weekly cap and clarifies
+  completion page limits.
 
 ## [0.1.14] - 2026-11-26
 
