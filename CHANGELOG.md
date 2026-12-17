@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- A profile whose base branch is an annotated tag now shows the tagged commit as its source revision, and a base branch shaped like a git option is rejected instead of being passed to `git rev-parse`.
 - Cursor model discovery drops the `(current)` and `(default)` markers from model labels, not
   just `(current, default)`.
 - A reset announcement quote cut at its length limit no longer ends in a stray space.
