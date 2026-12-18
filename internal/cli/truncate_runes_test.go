@@ -13,3 +13,11 @@ func TestTruncateRunesDropsSpaceBeforeEllipsis(t *testing.T) {
 		t.Fatalf("truncateRunes = %q, want %q", got, want)
 	}
 }
+
+func TestTruncateRunesKeepsLeadingSpace(t *testing.T) {
+	value := "  " + strings.Repeat("a", 210)
+	got := truncateRunes(value, 200)
+	if want := "  " + strings.Repeat("a", 195) + "..."; got != want {
+		t.Fatalf("truncateRunes = %q, want %q", got, want)
+	}
+}

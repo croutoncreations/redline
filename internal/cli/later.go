@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/croutoncreations/redline/internal/apiclient"
@@ -503,5 +504,5 @@ func truncateRunes(value string, limit int) string {
 		return value
 	}
 	runes := []rune(value)
-	return strings.TrimSpace(string(runes[:limit-3])) + "..."
+	return strings.TrimRightFunc(string(runes[:limit-3]), unicode.IsSpace) + "..."
 }

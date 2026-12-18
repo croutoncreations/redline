@@ -22,7 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Dashboard: each row's **Manage** button in the Scheduled jobs table is named for its job ("Manage Audit authentication"), so screen-reader users can tell the buttons apart.
 - Cursor model discovery drops the `(current)` and `(default)` markers from model labels, not
   just `(current, default)`.
-- `redline watch` no longer leaves a space before the "..." when it shortens a long run summary.
+- `redline run watch` no longer leaves a space before the "..." when it shortens a long run summary.
 - A reset announcement quote cut at its length limit no longer ends in a stray space.
 - A promotional credit about to lapse is described as expiring in "1 minute", not "1 minutes".
 
