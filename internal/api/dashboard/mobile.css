@@ -244,6 +244,7 @@ button { color: inherit; font: inherit; }
 .m-cursor-card .m-provider-detail { padding-top: 10px; }
 .m-cursor-plan { margin-left: 6px; padding: 1px 6px; border: 1px solid var(--line); border-radius: 99px; color: var(--muted); font: 600 9px ui-monospace, monospace; vertical-align: 1px; }
 .m-provider-logo.cursor .m-provider-fallback { color: var(--text); }
+.m-provider-logo.antigravity .m-provider-fallback { color: #8ab4f8; }
 .m-cursor-group { margin-top: 12px; }
 .m-cursor-group .m-pools-label { margin-bottom: 8px; text-transform: uppercase; letter-spacing: .08em; }
 .m-cursor-group .m-meters { margin-bottom: 0; }
