@@ -43,6 +43,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,9 +73,13 @@ fun UsageScreen(
     accountSelection: AccountSelection? = null,
     onOpenSettings: (() -> Unit)? = null,
     firesale: FiresaleControls? = null,
+    /** The ring-tile layout; false keeps the classic cards and carousels. */
+    rings: Boolean = false,
+    /** Bumped when the Usage tab is tapped again; the ring layout closes any open detail. */
+    closeDetails: Int = 0,
 ) {
     CompositionLocalProvider(LocalFiresale provides firesale) {
-        UsageScreenContent(state, onRetry, onUnpair, onControlProvider, onViewQueue, onOpenAccounts, accountSelection, onOpenSettings)
+        UsageScreenContent(state, onRetry, onUnpair, onControlProvider, onViewQueue, onOpenAccounts, accountSelection, onOpenSettings, rings, closeDetails)
     }
 }
 
@@ -87,6 +93,8 @@ private fun UsageScreenContent(
     onOpenAccounts: (() -> Unit)?,
     accountSelection: AccountSelection?,
     onOpenSettings: (() -> Unit)?,
+    rings: Boolean,
+    closeDetails: Int,
 ) {
     Surface(color = Background, modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -96,6 +104,7 @@ private fun UsageScreenContent(
                 // a refresh over existing data should not blank the screen.
                 state.loading && !state.hasData -> CenteredProgress()
                 !state.hasData && state.failure != null -> FailureMessage(state.failure, onRetry)
+                state.view != null && rings -> CapacityRings(state, onRetry, onControlProvider, onViewQueue, closeDetails)
                 state.view != null -> RefreshableProviderList(
                     state,
                     onRetry,
@@ -641,7 +650,7 @@ internal fun ProviderDetails(
             provider.pendingReset?.let { reset ->
                 // Measured at draw time, ticking each minute, so an offline
                 // screen neither freezes the countdown nor outlives the deadline.
-                MinuteTick()
+                MinuteTick().value
                 val secondsLeft = pendingResetSecondsLeft(reset) ?: return@let
                 val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
                 val link = reset.url.takeIf { it.startsWith("https://", ignoreCase = true) }
@@ -666,7 +675,7 @@ internal fun ProviderDetails(
             // Stale wording is fixed times judged against the clock ("was due",
             // "today"); without fresh data nothing else recomposes the page,
             // so a minute tick keeps those judgements true while it sits open.
-            if (staleNumbers) MinuteTick()
+            if (staleNumbers) MinuteTick().value
 
             provider.credits?.let { CreditsHeadline(it) }
 
@@ -1142,19 +1151,24 @@ private fun UsageScreenPreview() {
 }
 
 /**
- * Recomposes its caller once a minute while composed. Used where the words
+ * A state that changes once a minute while composed. Used where the words
  * depend on the clock but no new data will arrive to refresh them.
+ *
+ * The caller must read `.value` in its own body, before the clock-dependent
+ * words are worked out: a state read inside this function would only
+ * recompose this function, not the caller (`val m = MinuteTick().value` or
+ * `MinuteTick().value`).
  */
 @Composable
-private fun MinuteTick() {
-    var minute by remember { mutableStateOf(0L) }
+internal fun MinuteTick(): androidx.compose.runtime.State<Long> {
+    val minute = remember { mutableStateOf(System.currentTimeMillis() / 60_000L) }
     androidx.compose.runtime.LaunchedEffect(Unit) {
         while (true) {
             kotlinx.coroutines.delay(60_000L - System.currentTimeMillis() % 60_000L)
-            minute = System.currentTimeMillis() / 60_000L
+            minute.value = System.currentTimeMillis() / 60_000L
         }
     }
-    @Suppress("UNUSED_EXPRESSION") minute
+    return minute
 }
 
 
@@ -1163,9 +1177,23 @@ private fun MinuteTick() {
  * deadlines and why any cannot be spent now. Starts open on an account page,
  * where there is room, and collapsed elsewhere.
  */
+/**
+ * Which accounts' banked-reset lists are open, keyed by account id, when
+ * something above the card holds it. The accounts carousel measures a hidden
+ * copy of each page to size itself; with the state held here both copies
+ * open and close together, so the card's height follows a tap. Null keeps
+ * the state in the card.
+ */
+internal val LocalResetKindsOpen = staticCompositionLocalOf<MutableState<Map<String, Boolean>>?> { null }
+
 @Composable
 private fun BankedResetKinds(provider: ProviderUsage, kinds: List<ResetKindGroup>, expanded: Boolean) {
-    var open by remember(provider.id) { mutableStateOf(expanded) }
+    val shared = LocalResetKindsOpen.current
+    var local by remember(provider.id) { mutableStateOf(expanded) }
+    val open = if (shared != null) shared.value[provider.id] ?: expanded else local
+    val toggle = {
+        if (shared != null) shared.value = shared.value + (provider.id to !open) else local = !open
+    }
     val count = provider.resetCredits?.available ?: 0
     val summary = resetKindsSummary(provider)
     Column(Modifier.fillMaxWidth()) {
@@ -1175,7 +1203,7 @@ private fun BankedResetKinds(provider: ProviderUsage, kinds: List<ResetKindGroup
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { open = !open }
+                .clickable { toggle() }
                 .testTag(BANKED_RESET_KINDS_TAG)
                 .semantics(mergeDescendants = true) {
                     contentDescription = "Banked quota resets: $count available. $summary. " +
