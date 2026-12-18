@@ -117,7 +117,8 @@ struct UsageTile: View {
                 }
             }.frame(width: 126, height: 126)
             let gap = meter.gap ?? 0
-            Text(meter.pace).foregroundStyle(gap >= 15 ? Color.teal : gap < -5 ? .red : .primary)
+            let pace = meter.pace == "On pace" ? "On pace · " + meter.signedGap + " pts" : meter.pace
+            Text(pace).foregroundStyle(gap >= 15 ? Color.teal : gap < -5 ? .red : .primary)
             let reset = meter.window.reset
             Text(meter.window.outOfDate ? "Last reading" :
                     meter.percent == nil || reset == "first use" || reset.isEmpty ? reset : "Resets in " + reset)
@@ -130,9 +131,39 @@ struct UsageTile: View {
             Text(meter.label).frame(width: 52, alignment: .leading)
             number(meter, size: 13).frame(width: 40)
             UsageTrack(meter: meter, bar: true).frame(height: 12)
-            Text(meter.window.outOfDate ? "—" : meter.window.reset)
-                .frame(width: 76, alignment: .trailing)
+            Text(meter.resetText).frame(width: 72, alignment: .trailing)
+            paceNumber(meter).frame(width: 32, alignment: .trailing)
         }.foregroundStyle(.secondary)
+    }
+
+    private func paceNumber(_ meter: TrayMeter) -> some View {
+        let gap = meter.gap ?? 0
+        return Text(meter.signedGap)
+            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+            .foregroundStyle(gap >= 15 ? Color.teal : gap < -5 ? .red : .secondary)
+            .help("Percentage points relative to even pace")
+    }
+
+    private func resetRow(_ label: String, _ meter: TrayMeter) -> some View {
+        HStack(spacing: 3) {
+            Text(label).fontWeight(.semibold).foregroundStyle(.secondary).frame(width: 18, alignment: .leading)
+            Text(meter.resetText).monospacedDigit().minimumScaleFactor(0.88)
+            Spacer(minLength: 0)
+            if meter.gap != nil { paceNumber(meter) }
+        }
+    }
+
+    private var resetFooter: some View {
+        VStack(spacing: 2) {
+            Divider().padding(.bottom, 2)
+            HStack {
+                Text("Resets in")
+                Spacer()
+                Text("Pace")
+            }.font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+            resetRow(long.label == "Monthly" ? "Mo" : "Wk", long)
+            resetRow("5h", short)
+        }
     }
 
     @ViewBuilder private var balance: some View {
@@ -158,7 +189,7 @@ struct UsageTile: View {
     }
 
     var body: some View {
-        VStack(spacing: compact ? 5 : 10) {
+        VStack(spacing: compact ? 4 : 10) {
             HStack(spacing: 5) {
                 Image(nsImage: ProviderArtwork.image(for: account.provider, template: account.provider != "claude", size: 16))
                     .resizable().frame(width: 16, height: 16)
@@ -192,6 +223,7 @@ struct UsageTile: View {
                     Color.clear
                     balance
                 }.frame(height: 19)
+                resetFooter
             } else {
                 balance
             }
@@ -204,9 +236,9 @@ struct UsageTile: View {
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.1)))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .help(row.spoken)
+        .help(row.spoken + " Pace is the difference from even spend in percentage points.")
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([account.displayName, row.spoken, long.pace.isEmpty ? "" : long.label + " " + long.pace, short.pace.isEmpty ? "" : "5-hour " + short.pace].filter { !$0.isEmpty }.joined(separator: ". "))
+        .accessibilityLabel([account.displayName, row.spoken, long.gap == nil ? "" : long.label + " pace " + long.signedGap + " points", short.gap == nil ? "" : "5-hour pace " + short.signedGap + " points"].filter { !$0.isEmpty }.joined(separator: ". "))
     }
 }
 

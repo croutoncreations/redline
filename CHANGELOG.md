@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
-- The Mac menu now adapts usage gauges to the account count, with pace markers, banked reset expiries and per-account details.
+- The Mac menu now adapts usage gauges to the account count, with reset countdowns and numeric pace for each window, banked reset expiries and per-account details.
 - **Crouton HQ hosted relay** (`redline-relay.croutonhq.com`): the hosted end-to-end encrypted relay is now available in macOS **Pair a Device** and via `redline relay signin`, signing your Mac into your Crouton HQ account (`account.croutonhq.com/redline`) with a browser confirmation code instead of pasting a separate license key.
 - Launch metrics report how often each account's 5-hour window held work back:
   `short_window_blocks` and `short_window_block_rate` (automatic checks that waited on the 5-hour
