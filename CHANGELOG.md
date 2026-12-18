@@ -6,14 +6,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Crouton HQ hosted relay** (`redline-relay.croutonhq.com`): the hosted end-to-end encrypted relay is now available in macOS **Pair a Device** and via `redline relay signin`, signing your Mac into your Crouton HQ account (`account.croutonhq.com/redline`) with a browser confirmation code instead of pasting a separate license key.
+- Launch metrics report how often each account's 5-hour window held work back:
+  `short_window_blocks` and `short_window_block_rate` (automatic checks that waited on the 5-hour
+  reserve), `short_windows` (windows read, how many ran out, minutes spent at the limit, and allowance
+  that came back mid-window by more than 5 points), and
+  `jobs.short_limit_failures` (Antigravity runs cut off by the 5-hour limit). Antigravity's Gemini
+  and partner pools are reported separately.
+
 ### Fixed
 
+- The run-log dialog no longer fails to render when a Claude Code log has a message whose content is a plain string rather than a list of blocks.
+- Dashboard: each row's **Manage** button in the Scheduled jobs table is named for its job ("Manage Audit authentication"), so screen-reader users can tell the buttons apart.
 - Antigravity: a long `agy --version` string is no longer cut mid-character in the stored snapshot payload.
 - Cursor model discovery drops the `(current)` and `(default)` markers from model labels, not
   just `(current, default)`.
+- A reset announcement quote cut at its length limit no longer ends in a stray space.
+- A promotional credit about to lapse is described as expiring in "1 minute", not "1 minutes".
 
 ### Pricing
 
+- Allowance accounting now prices Antigravity runs in API-dollar equivalents. Gemini 4 Carbon, Neon
+  and Hydrogen use Gemini Developer API standard rates; partner Claude models use Anthropic API rates.
+  Google publishes no per-token rate for plan quota, so this is a proxy. Orchestrator runs show as a
+  range between Hydrogen and the planner model, because agy does not split their tokens. Efficiency
+  now shows a Redline share for Antigravity accounts. Its calibration sees only Redline runs (there
+  is no log of interactive agy use), so interactive use in the same window inflates that share.
 - Allowance accounting now prices OpenAI's GPT-6 Codex models, including GPT-6.3 Astra, at their
   published credit rates: GPT-6.3 and 6.2 Astra, GPT-6 Astra, GPT-6.2, 6.1 and 6 Sol, GPT-6.1
   Terra, and GPT-6 Luna. It also prices Claude Fable 5.2, Mythos 5.2, Opus 5.5, Sonnet 5.5,
@@ -77,6 +97,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- DevX sessions for this repo (contributors) start the agent picked at session creation
+  (`devx session create --agent`; Pi by default) in a first window named after it. The old agent
+  window is now a `shell` window with the session's ports, and the separate Codex window is
+  skipped when Codex is the session agent. Needs a DevX build with jfox85/devx#137.
 - `redline status` without `--provider` now lists the configured account IDs (read through the
   local API) and points at `redline account list`; if the service is unreachable it prints a short
   hint to run `redline account list` instead.

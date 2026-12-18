@@ -1,6 +1,7 @@
 // Package accounting converts immutable token observations into versioned,
 // provider-native allowance proxies. Codex uses official subscription credits;
-// Claude uses current API-dollar-equivalent pricing as an explicit proxy.
+// Claude and Antigravity use current API-dollar-equivalent pricing as an
+// explicit proxy.
 package accounting
 
 import (
@@ -89,9 +90,59 @@ func lookupRate(provider, model string, at time.Time) (rate, bool) {
 		return codexRate(name)
 	case "claude":
 		return claudeRate(name, at)
+	case "antigravity":
+		return antigravityRate(name, at)
 	default:
 		return rate{}, false
 	}
+}
+
+// antigravityRate prices an agy model id (as `agy models` lists it) in API
+// dollars, as an explicit proxy for Antigravity plan quota: Google says plan
+// quota is consumed "in proportion to the amount of work", without
+// publishing a per-token rate.
+//
+// Gemini models use Gemini Developer API standard rates (ai.google.dev
+// pricing, read 2026-12-13). Implicit caching only, so cache reads are 5% of
+// input and there is no cache-write charge. The thinking level (-low, -high,
+// …) changes how many tokens a turn spends, not the per-token rate.
+// Orchestrator pairs a planner (Carbon, or Neon for -neon) with a Hydrogen
+// executor, and agy does not split their tokens, so it is quoted as a range
+// between the two. Claude models (the partner pool) use the Anthropic card.
+func antigravityRate(model string, at time.Time) (rate, bool) {
+	const version = "antigravity-gemini-api-2026-12-13"
+	gemini := func(input, output float64) rate {
+		return rate{unit: UnitUSDAPIEquivalent, version: version, input: input, cacheRead: input * .05,
+			output: output, cacheWriteLow: input, cacheWriteHigh: input}
+	}
+	hydrogen := gemini(1.5, 7.5)
+	family := func(name string) bool { return model == name || strings.HasPrefix(model, name+"-") }
+	switch {
+	case family("gemini-4-carbon"), family("gemini-4-argon"):
+		return gemini(4, 20), true
+	case family("gemini-4-neon"):
+		return gemini(3, 15), true
+	case family("gemini-4-hydrogen"):
+		return hydrogen, true
+	case family("gemini-pro-orchestrator-neon"):
+		planner := gemini(3, 15)
+		return orchestratorRange(hydrogen, planner), true
+	case family("gemini-pro-orchestrator"):
+		// gemini-pro-orchestrator is Carbon; -argon routes to Carbon too.
+		planner := gemini(4, 20)
+		return orchestratorRange(hydrogen, planner), true
+	case strings.HasPrefix(model, "claude-"):
+		return claudeRate(model, at)
+	}
+	return rate{}, false
+}
+
+// orchestratorRange quotes usage split between a cheaper executor and a
+// dearer planner: low is all at the executor's rates, high all at the
+// planner's.
+func orchestratorRange(executor, planner rate) rate {
+	executor.longContext = &planner
+	return executor
 }
 
 func codexRate(model string) (rate, bool) {
