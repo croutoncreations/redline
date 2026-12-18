@@ -19,6 +19,9 @@ struct StatusPopoverView: View {
     @ObservedObject var model: PopoverViewModel
     let actions: StatusPopoverActions
 
+    @FocusState private var usageFocused: Bool
+    @State private var highlightedID: String?
+
     private var snapshot: DashboardSnapshot? { model.snapshot }
     private var trayState: TrayState? { snapshot.map { TrayState(snapshot: $0) } }
     private var relayStatus: RelayStatus? { model.relayStatus }
@@ -27,24 +30,28 @@ struct StatusPopoverView: View {
         VStack(spacing: 0) {
             header
             Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    builderUpdatesPrompt
-                    installationSafetySection
-                    failureSection
-                    providerGrid
-                    if let cursor = snapshot?.cursorUsage {
-                        CursorUsageSection(
-                            report: cursor,
-                            scheduled: snapshot?.providers.contains { $0.provider == "cursor" } ?? false
-                        )
+            if let selected = snapshot?.providers.first(where: { $0.id == model.expandedAccountID && !$0.isAPICredits }) {
+                accountDetails(selected)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        installationSafetySection
+                        failureSection
+                        providerGrid
+                        if let cursor = snapshot?.cursorUsage {
+                            CursorUsageSection(
+                                report: cursor,
+                                scheduled: snapshot?.providers.contains { $0.provider == "cursor" } ?? false
+                            )
+                        }
+                        activitySection
+                        builderUpdatesPrompt
+                        queueSection
+                        recentRunsSection
+                        latestDecision
                     }
-                    activitySection
-                    queueSection
-                    recentRunsSection
-                    latestDecision
+                    .padding(14)
                 }
-                .padding(18)
             }
             Divider()
             footer
@@ -162,7 +169,10 @@ struct StatusPopoverView: View {
                 .frame(width: 26, height: 26)
             VStack(alignment: .leading, spacing: 2) {
 				HStack(spacing: 7) {
-					Text(activityTitle).font(.system(size: 15, weight: .semibold))
+					Text("Redline").font(.system(size: 16, weight: .semibold))
+                    if snapshot?.demo == nil {
+                        Text(activityTitle).font(.system(size: 11)).lineLimit(1).foregroundStyle(.secondary)
+                    }
 					if let demo = snapshot?.demo, demo.synthetic {
 						Text("DEMO · \(demo.scenario.uppercased())")
 							.font(.system(size: 8, weight: .bold, design: .monospaced))
@@ -189,144 +199,133 @@ struct StatusPopoverView: View {
             }
         }
         .padding(.horizontal, 18)
-        .padding(.vertical, 15)
+        .padding(.vertical, 10)
     }
 
-    /// Claude accounts, when there are two or more, as compact rows; every
-    /// other provider (and a lone Claude account) keeps today's card.
-    /// Provider cards share a row only up to this many; each needs about
-    /// 180pt to keep "Pause scheduling" and its labels on one line.
-    static let sideBySideLimit = 2
-
-    private var claudeTray: AccountTray? { snapshot.flatMap { AccountTray(snapshot: $0, provider: "claude") } }
-
-    /// Cards in the service's order, so the account most in need of a look
-    /// is at the top, as on the phone and the web.
     @ViewBuilder private var providerGrid: some View {
-        let cards = snapshot.map(PopoverCard.ordered) ?? []
-        let byID = Dictionary((snapshot?.providers ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        ForEach(cards) { card in
-            switch card {
-            case .claudeTray:
-                if let tray = claudeTray, let snapshot {
-                    AccountTraySection(
-                        snapshot: snapshot,
-                        provider: tray.provider,
-                        expandedID: $model.expandedAccountID,
-                        pausing: model.providersBeingControlled,
-                        setPaused: { id, paused in Task { await model.setPaused(paused, providerID: id) } }
-                    )
-                }
-            case .providers(let ids):
-                let providers = ids.compactMap { byID[$0] }
-                // Side by side only while each card keeps a readable width:
-                // two providers fit the popover; three or more stack
-                // full-width instead of squeezing until labels wrap a
-                // letter per line.
-                if providers.count <= Self.sideBySideLimit {
-                    HStack(alignment: .top, spacing: 10) {
-                        ForEach(providers) { provider in
-                            providerCard(provider)
+        let accounts = snapshot?.providers.filter { !$0.isAPICredits } ?? []
+        let credits = snapshot?.providers.filter(\.isAPICredits) ?? []
+        if !accounts.isEmpty {
+            TimelineView(.everyMinute) { _ in
+                overview(accounts, now: Date())
+            }
+            ForEach(accounts) { account in
+                if let pending = pendingResetSummary(account) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label(account.id + " · " + pending.text, systemImage: "clock.arrow.circlepath").foregroundStyle(.blue)
+                        HStack {
+                            Text(pending.source).foregroundStyle(.secondary)
+                            if let link = pending.link {
+                                Button("View post") { NSWorkspace.shared.open(link) }.buttonStyle(.link)
+                            }
                         }
-                    }
-                } else {
-                    VStack(spacing: 8) {
-                        ForEach(providers) { provider in
-                            providerCard(provider)
-                        }
-                    }
-                }
-            case .credits(let id):
-                if let account = byID[id] {
-                    APICreditsCardView(
-                        account: account,
-                        expanded: Binding(
-                            get: { model.expandedCreditsAccountID == account.id },
-                            set: { model.expandedCreditsAccountID = $0 ? account.id : nil }
-                        ),
-                        pausing: model.providersBeingControlled.contains(account.id),
-                        setPaused: { paused in Task { await model.setPaused(paused, providerID: account.id) } }
-                    )
+                    }.font(.system(size: 10)).help(pending.help)
                 }
             }
         }
-        if cards.isEmpty {
+        ForEach(credits) { account in
+            APICreditsCardView(
+                account: account,
+                expanded: Binding(
+                    get: { model.expandedCreditsAccountID == account.id },
+                    set: { model.expandedCreditsAccountID = $0 ? account.id : nil }
+                ),
+                pausing: model.providersBeingControlled.contains(account.id),
+                setPaused: { paused in Task { await model.setPaused(paused, providerID: account.id) } }
+            )
+        }
+        if accounts.isEmpty && credits.isEmpty {
             emptyRow("Usage data is not available yet.", symbol: "chart.bar.xaxis")
         }
     }
 
-    private func providerCard(_ provider: ProviderSummary) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 7) {
-                Image(nsImage: ProviderArtwork.image(
-                    for: provider.provider,
-                    template: provider.provider.lowercased() != "claude",
-                    size: 17
-                ))
-                    .resizable().frame(width: 17, height: 17)
-                Text(provider.displayName).font(.system(size: 12, weight: .semibold))
-                Spacer()
-                Text(provider.snapshotStale ? "Unavailable" : provider.weeklyPercent.map { "\($0)%" } ?? "—")
-                    .font(.system(size: 15, weight: .bold, design: .rounded))
-                    .foregroundStyle(provider.snapshotStale ? .orange : .primary)
-            }
-            if !provider.snapshotStale, provider.snapshot?.weeklyUnavailable == true {
-                // A lone account without a weekly limit: say so, never a 0% bar.
-                Text("Weekly limit not reported").font(.system(size: 10)).foregroundStyle(.secondary)
-            } else if provider.snapshotStale {
-                Label(provider.staleSummary, systemImage: provider.signedOut ? "person.crop.circle.badge.exclamationmark" : "exclamationmark.triangle.fill")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.orange)
-                    .help(provider.error ?? "Scheduling waits for fresh usage data.")
-            } else {
-                ProgressView(value: Double(provider.weeklyPercent ?? 0), total: 100)
-                    .tint(progressColor(provider.weeklyPercent))
-            }
+    private func overview(_ accounts: [ProviderSummary], now: Date) -> some View {
+        let layout = UsageLayout(count: accounts.count)
+        let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 8), count: layout == .grid ? 3 : 1)
+        let outer = accounts.contains { $0.accountWindowLabel == "Monthly" } ? "Weekly/monthly" : "Weekly"
+        return VStack(spacing: 10) {
             HStack {
-                Text(provider.snapshotStale ? "Scheduling paused" : provider.accountWindowLabel).foregroundStyle(.secondary)
+                sectionLabel("USAGE REMAINING")
                 Spacer()
-                if !provider.snapshotStale, let reset = resetSummary(provider) { Text(reset).foregroundStyle(.secondary) }
+                Text(layout == .grid ? "\(outer) outer · 5-hour inner" : layout == .bars ? "Resets in" : "1 account")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
             }
-            .font(.system(size: 10))
-            if let banked = bankedResetSummary(provider) {
-                Label(banked.text, systemImage: "arrow.counterclockwise.circle")
-                    .font(.system(size: 10))
-                    .foregroundStyle(banked.expiringSoon ? .orange : .secondary)
-                    .help("One-time resets granted by the provider. Spending one refills an exhausted usage limit; redeem it from the provider's app or CLI.")
-            }
-            if let pending = pendingResetSummary(provider) {
-                // Informational, not a warning: blue, with no exclamation mark.
-                VStack(alignment: .leading, spacing: 1) {
-                    Label(pending.text, systemImage: "clock.arrow.circlepath")
-                        .foregroundStyle(.blue)
-                    HStack(spacing: 4) {
-                        Text(pending.source).foregroundStyle(.secondary)
-                        if let link = pending.link {
-                            Button("View post") { NSWorkspace.shared.open(link) }
-                                .buttonStyle(.link)
-                                .help("Open the announcement in your browser")
+            if accounts.count > 6 { UsageKey() }
+            ScrollViewReader { proxy in
+                let index = accounts.firstIndex { $0.id == highlightedID } ?? 0
+                LazyVGrid(columns: columns, spacing: 8) {
+                    ForEach(accounts) { account in
+                        Button {
+                            highlightedID = account.id
+                            model.expandedAccountID = account.id
+                        } label: {
+                            UsageTile(account, layout: layout, now: now)
                         }
+                        .buttonStyle(.plain)
+                        .focusable(false)
+                        .overlay {
+                            if usageFocused && accounts[index].id == account.id {
+                                RoundedRectangle(cornerRadius: 12).stroke(Color.accentColor, lineWidth: 2)
+                            }
+                        }
+                        .id(account.id)
                     }
                 }
-                .font(.system(size: 10))
-                .help(pending.help)
-            }
-            Button {
-                Task { await model.setPaused(!provider.paused, providerID: provider.id) }
-            } label: {
-                if model.providersBeingControlled.contains(provider.id) {
-                    ProgressView().controlSize(.mini)
-                } else {
-                    Label(provider.paused ? "Resume scheduling" : "Pause scheduling", systemImage: provider.paused ? "play.fill" : "pause.fill")
+                .focusable()
+                .focused($usageFocused)
+                .focusEffectDisabledIfAvailable()
+                .onMoveCommand { direction in
+                    let offset: Int
+                    switch direction {
+                    case .up: offset = -columns.count
+                    case .down: offset = columns.count
+                    case .left: offset = -1
+                    case .right: offset = 1
+                    default: return
+                    }
+                    let target = accounts[min(accounts.count - 1, max(0, index + offset))].id
+                    highlightedID = target
+                    proxy.scrollTo(target)
+                }
+                .onKeyPressIfAvailable { model.expandedAccountID = accounts[index].id }
+                .background {
+                    if #unavailable(macOS 14.0), usageFocused {
+                        Button("") { model.expandedAccountID = accounts[index].id }
+                            .keyboardShortcut(.return, modifiers: []).focusable(false)
+                            .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
+                    }
+                }
+                .onAppear {
+                    if let highlightedID { proxy.scrollTo(highlightedID) }
                 }
             }
-            .font(.system(size: 10, weight: .medium))
-            .buttonStyle(HoverActionButtonStyle(tint: provider.paused ? .green : .red))
-            .disabled(model.providersBeingControlled.contains(provider.id))
+            if accounts.count <= 6 { UsageKey() }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity)
-        .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 11))
+    }
+
+    private func accountDetails(_ account: ProviderSummary) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button { model.expandedAccountID = nil } label: {
+                Label("All accounts", systemImage: "chevron.left")
+            }.keyboardShortcut(.cancelAction)
+            if let error = model.actionError {
+                Text(error).font(.caption).foregroundStyle(.red)
+            }
+            ScrollView {
+                TimelineView(.everyMinute) { _ in
+                    let now = Date()
+                    VStack(spacing: 10) {
+                        UsageTile(account, layout: .gauges, now: now)
+                        UsageKey()
+                        AccountTrayDetailView(
+                            row: AccountTrayRow(account: account, now: now),
+                            pausing: model.providersBeingControlled.contains(account.id),
+                            setPaused: { paused in Task { await model.setPaused(paused, providerID: account.id) } }
+                        )
+                    }
+                }
+            }
+        }.padding(14)
     }
 
     private var activitySection: some View {
@@ -631,13 +630,6 @@ struct StatusPopoverView: View {
         }
     }
 
-    private func progressColor(_ percent: Int?) -> Color {
-        guard let percent else { return .secondary }
-        if percent <= 20 { return .red }
-        if percent <= 40 { return .orange }
-        return .green
-    }
-
     private var latestProviderDecisions: [(provider: ProviderSummary, attempt: AttemptSummary)] {
         let attempts = snapshot?.latestAttemptsByProvider ?? []
         return (snapshot?.providers ?? [])
@@ -645,36 +637,6 @@ struct StatusPopoverView: View {
             .compactMap { provider in
                 attempts.first { $0.providerAccountID == provider.id }.map { (provider, $0) }
             }
-    }
-
-    private func resetSummary(_ provider: ProviderSummary) -> String? {
-        if let unstarted = provider.shortWindowSummary { return unstarted }
-        if let short = provider.shortPercent {
-            let reset = relativeReset(provider.snapshot?.short?.resetsAt).map { " · \($0)" } ?? ""
-            return "5h \(short)%\(reset)"
-        }
-        return relativeReset(provider.snapshot?.weekly?.resetsAt).map { "Resets \($0)" }
-    }
-
-    /// Only shown when at least one reset is banked; zero is not worth the
-    /// space in a popover, and "not reported" must never look like zero.
-    private func bankedResetSummary(_ provider: ProviderSummary) -> (text: String, expiringSoon: Bool)? {
-        guard let snapshot = provider.snapshot, let count = snapshot.bankedResets, count > 0 else { return nil }
-        var noun = count == 1 ? "banked reset" : "banked resets"
-        let kinds = snapshot.bankedResetKinds()
-        if kinds.count > 1 || kinds.first.map({ !$0.kind.isEmpty }) == true {
-            let labels = ["full": "full", "session": "5-hour", "weekly": "weekly", "fable": "Fable", "opus": "Opus", "sonnet": "Sonnet"]
-            noun += " (" + kinds.map { "\($0.count) \(labels[$0.kind] ?? "other")" }.joined(separator: ", ") + ")"
-        }
-        // A stored expiry can lapse while the snapshot sits unrefreshed.
-        guard let expires = parseTimestamp(provider.snapshot?.bankedResetsExpireAt),
-              expires.timeIntervalSinceNow > 0 else {
-            return ("\(count) \(noun)", false)
-        }
-        let formatter = DateFormatter()
-        formatter.setLocalizedDateFormatFromTemplate("MMMd")
-        let soon = expires.timeIntervalSinceNow < 3 * 86400
-        return ("\(count) \(noun) · expires \(formatter.string(from: expires))", soon)
     }
 
     /// A publicly announced Codex reset still ahead. Worded as "expected":
