@@ -204,6 +204,29 @@ struct AccountTraySnapshotTests {
         """.utf8))
     }
 
+    @Test func supplementalTilesShareTheGrid() throws {
+        let second = Self.freshCredits.replacingOccurrences(of: "openai-api-credits", with: "anthropic-api-credits")
+            .replacingOccurrences(of: "\"api-credits\"", with: "\"second\"")
+            .replacingOccurrences(of: "Linked org", with: "Studio")
+            .replacingOccurrences(of: "62.4", with: "28.5")
+        let base = try Self.creditsSnapshot(Self.freshCredits + "," + second)
+        let cursor = CursorUsageReport(plan: "Pro", fetchedAt: Self.expiry(-0.001), expiresAt: Self.expiry(0.1), meters: [
+            CursorMeter(key: "auto", label: "Cursor Models", group: "monthly", unit: "percent", used: 32, limit: 100, resetsAt: Self.expiry(14)),
+            CursorMeter(key: "other", label: "Other Models", group: "monthly", unit: "percent", used: 67, limit: 100, resetsAt: Self.expiry(14)),
+            CursorMeter(key: "total", label: "Total usage", group: "monthly", unit: "percent", used: 50, limit: 100, resetsAt: Self.expiry(14)),
+            CursorMeter(key: "bot", label: "Grok Bot", group: "weekly", unit: "percent", used: 57, limit: 100, resetsAt: Self.expiry(3)),
+            CursorMeter(key: "spend", label: "On demand", group: "on_demand", unit: "usd", used: 4)
+        ])
+        let snapshot = DashboardSnapshot(demo: base.demo, health: base.health, scheduler: base.scheduler,
+                                         providers: base.providers, cursorUsage: cursor)
+        let items = TrayItem.items(snapshot)
+        #expect(items.count == 6)
+        #expect(items.suffix(2).map(\.id) == ["grok:monthly", "grok:weekly"])
+        #expect(Set(items.map(\.id)).count == items.count)
+        try render(StatusPopoverView(model: model(snapshot), actions: Self.actions)
+            .frame(width: 420, height: 640), name: "supplemental-grid")
+    }
+
     static var freshCredits: String {
         #"""
         {"id":"api-credits","provider":"openai-api-credits","label":"Linked org","account_status":"ok",

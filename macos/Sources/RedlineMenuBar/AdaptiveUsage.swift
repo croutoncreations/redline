@@ -21,7 +21,7 @@ private enum Ink {
 }
 
 /// The same percentage paths drive the linear and circular variants.
-private struct UsageTrack: View {
+struct UsageTrack: View {
     let meter: TrayMeter
     var bar = false
     var width: CGFloat = 7
