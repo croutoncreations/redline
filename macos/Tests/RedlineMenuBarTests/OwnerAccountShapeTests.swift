@@ -162,10 +162,57 @@ struct OwnerAccountShapeTests {
         try render(expanded, name: "09-owner-after-fix-echo-expanded")
     }
 
-    /// With several non-Claude providers the remaining cards stack rather
-    /// than share one row.
-    @Test func otherProvidersStackOnceThereAreMoreThanTwo() {
-        #expect(StatusPopoverView.sideBySideLimit == 2)
+    @Test func failedReadClearsLiveUsageUntilRecovery() throws {
+        let snapshot = try Self.afterFix()
+        let viewModel = model(snapshot)
+        viewModel.apply(error: "Offline")
+        #expect(viewModel.snapshot == nil && viewModel.errorMessage != nil)
+        viewModel.apply(snapshot)
+        #expect(viewModel.snapshot?.providers.count == snapshot.providers.count && viewModel.errorMessage == nil)
+    }
+
+    @Test func latePollFailureKeepsNewerDashboard() async throws {
+        let snapshot = try Self.afterFix()
+        let viewModel = model(snapshot)
+        await viewModel.readDashboard {
+            await viewModel.readDashboard { snapshot }
+            throw URLError(.timedOut)
+        }
+        #expect(viewModel.snapshot?.providers.count == snapshot.providers.count)
+        #expect(viewModel.errorMessage == nil)
+    }
+
+    @Test func latePollSuccessCannotRestoreOfflineControls() async throws {
+        let snapshot = try Self.afterFix()
+        let viewModel = model(snapshot)
+        await viewModel.readDashboard {
+            await viewModel.readDashboard { throw URLError(.notConnectedToInternet) }
+            return snapshot
+        }
+        #expect(viewModel.snapshot == nil)
+        #expect(viewModel.errorMessage != nil)
+    }
+
+    @Test func adaptiveLayouts() throws {
+        #expect(UsageLayout(count: 1) == .gauges)
+        #expect(UsageLayout(count: 2) == .bars)
+        #expect(UsageLayout(count: 3) == .grid)
+        let sample = #"{"id":"work","label":"Work","provider":"claude","account_status":"ok","latest_decision":{"decision":"RUN"},"snapshot":{"plan":"Max","observed_at":"\#(Self.at(-0.02))","short":{"remaining":0.53,"resets_at":"\#(Self.at(2.5))"},"weekly":{"remaining":0.76,"resets_at":"\#(Self.at(90))"},"banked_resets":2,"banked_resets_expiries":["\#(Self.at(18))","\#(Self.at(288))"],"banked_reset_details":[{"id":"a","kind":"session","resets_left":1,"expires_at":"\#(Self.at(18))"},{"id":"b","kind":"full","resets_left":1,"expires_at":"\#(Self.at(288))"}]}}"#
+        let samples = [sample, Self.others[0], Self.others[1], Self.others[2],
+                       sample.replacingOccurrences(of: "work", with: "labs").replacingOccurrences(of: "Work", with: "Labs"),
+                       #"{"id":"personal","provider":"claude","account_status":"stale","snapshot":{"banked_resets":1}}"#]
+        for count in [1, 2, 6] {
+            let snapshot = try Self.decode(Array(samples.prefix(count)))
+            let view = host(snapshot)
+            expectReadable(view)
+            try render(view, name: "capacity-\(count)")
+            if count == 1 {
+                let row = AccountTrayRow(account: snapshot.providers[0], now: Date())
+                #expect(row.details.contains { $0.label == "5-hour reset" && $0.value.contains("expires") })
+                #expect(row.details.contains { $0.label == "Full reset" && $0.value.contains("expires") })
+                try render(host(snapshot, expanded: "work"), name: "capacity-detail")
+            }
+        }
     }
 
     private func render(_ host: NSHostingView<some View>, name: String) throws {

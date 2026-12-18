@@ -122,13 +122,7 @@ final class MenuBarController: NSObject {
 
     private func refresh() async {
         popoverModel.apply(installationIssue: installationIssue())
-        do {
-            let snapshot = try await client.dashboard()
-            popoverModel.apply(snapshot)
-        } catch {
-            let message = error.localizedDescription
-            popoverModel.apply(error: message)
-        }
+        await popoverModel.reloadDashboard()
         // A second, independent call piggybacked on the same 20-second timer
         // rather than a Timer of its own. Its failure is swallowed here: relay
         // status is an addition to the dashboard render, and a broken or
