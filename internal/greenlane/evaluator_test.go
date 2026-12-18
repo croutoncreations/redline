@@ -296,6 +296,12 @@ func TestMatchPattern(t *testing.T) {
 		{"internal/nativeusage/credentials_darwin.go", "internal/nativeusage/credentials*", true},
 		{"docs/release-notes-draft.md", ".github/release-notes-*", false},
 		{"web/playwright.config.ts", "playwright.config.*", true},
+		// A literal ** suffix names a whole path component, not a substring.
+		{"go.sum", "**/go.sum", true},
+		{"relay/go.sum", "**/go.sum", true},
+		{"vendor/go.sum/x", "**/go.sum", true},
+		{"docs/go.summary.md", "**/go.sum", false},
+		{"pkg/ago.sum", "**/go.sum", false},
 	}
 
 	for _, tt := range tests {
