@@ -25,6 +25,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   just `(current, default)`.
 - A reset announcement quote cut at its length limit no longer ends in a stray space.
 - A promotional credit about to lapse is described as expiring in "1 minute", not "1 minutes".
+- The API rejects a day duration too small to represent, such as `"1e-15d"`, with HTTP 400
+  instead of silently treating it as unset, matching how `"0d"` is already rejected.
 
 ### Pricing
 
