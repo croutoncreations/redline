@@ -331,6 +331,7 @@ fun providerGlyph(provider: String): String = when {
     provider.equals("claude", ignoreCase = true) -> "Cl"
     provider.equals("codex", ignoreCase = true) -> "Cx"
     provider.equals("cursor", ignoreCase = true) -> "G"
+    provider.equals("antigravity", ignoreCase = true) -> "Ag"
     else -> provider.take(2).replaceFirstChar { it.uppercase() }
 }
 
