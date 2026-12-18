@@ -15,8 +15,9 @@ import Foundation
 /// - The 5-hour and weekly windows are separate columns.
 /// - Out-of-date numbers say "was N%" and give the last reported reset as a
 ///   fixed time, never a live countdown. Missing numbers are "—", not zero.
-/// - Order is the service's (sorted by account id), never by usage, so rows
-///   do not jump around between refreshes.
+/// - Order is the service's (accounts needing attention, then the soonest to
+///   lose unused allowance; see `providers[]` in docs/api.md), never
+///   re-sorted here, so every client lists accounts the same way.
 public struct AccountTray: Sendable, Equatable {
     public let provider: String
     public let displayName: String

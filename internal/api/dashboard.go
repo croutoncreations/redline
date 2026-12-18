@@ -66,6 +66,9 @@ type dashboardProvider struct {
 	// OpenUsageCard is the OpenUsage card this account reads, when bound
 	// to one. It is an opaque ID ("claude@ab12cd34"), not an identity.
 	OpenUsageCard string `json:"openusage_card,omitempty"`
+	// AntigravityPool is the Antigravity model group the account tracks:
+	// gemini, or partner (Claude and GPT models). Empty for other providers.
+	AntigravityPool string `json:"antigravity_pool,omitempty"`
 	// RunLoginUnknown explains why work never dispatches to this account:
 	// its runs would start as another login. Usage is still shown.
 	RunLoginUnknown string `json:"run_login_unknown,omitempty"`
@@ -472,7 +475,8 @@ func (s *Server) dashboardData(ctx context.Context) (dashboardResponse, error) {
 		configured := s.config.Providers[id]
 		item := dashboardProvider{ID: id, Provider: configured.Provider, UsageSource: s.usageSources.Status(id),
 			Label: configured.Label, OpenUsageCard: configured.OpenUsageCard, RunLoginUnknown: config.RunLoginUnknown(configured),
-			WeeklyPolicy: configured.WeeklyPolicy, SessionReserve: configured.EffectiveSessionReserve()}
+			WeeklyPolicy: configured.WeeklyPolicy, SessionReserve: configured.EffectiveSessionReserve(),
+			AntigravityPool: configured.EffectiveAntigravityPool()}
 		selection, selectionErr := s.effectiveProviderPolicy(ctx, id)
 		if selectionErr != nil {
 			return dashboardResponse{}, selectionErr
@@ -582,6 +586,7 @@ func (s *Server) dashboardData(ctx context.Context) (dashboardResponse, error) {
 		item.AccountStatus = accountStatus(item)
 		result.Providers = append(result.Providers, item)
 	}
+	orderDashboardProviders(result.Providers, s.now())
 	sort.Slice(result.Attempts, func(i, j int) bool { return result.Attempts[i].CompletedAt.After(result.Attempts[j].CompletedAt) })
 
 	tasks, err := s.store.ListTasks(ctx)

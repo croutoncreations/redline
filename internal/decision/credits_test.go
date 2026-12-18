@@ -191,3 +191,20 @@ func TestEvaluateRoutesCreditsSnapshots(t *testing.T) {
 		t.Fatalf("evaluate = %+v", got)
 	}
 }
+
+// The reason names how long until the credit lapses; one unit is singular.
+func TestCreditsExpiryReasonUsesSingularUnits(t *testing.T) {
+	for _, tc := range []struct {
+		expiresIn time.Duration
+		want      string
+	}{
+		{time.Minute, "expires in 1 minute;"},
+		{5 * time.Minute, "expires in 5 minutes;"},
+		{3 * time.Hour, "expires in 3 hours;"},
+	} {
+		got := decision.EvaluateCredits(creditsInput(creditsSnapshot(80, tc.expiresIn, "firesale")))
+		if !strings.Contains(got.Reason, tc.want) {
+			t.Errorf("expiring in %s: reason = %q, want it to contain %q", tc.expiresIn, got.Reason, tc.want)
+		}
+	}
+}
