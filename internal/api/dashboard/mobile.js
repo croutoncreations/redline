@@ -1425,7 +1425,7 @@ function renderRuns(runs, unread) {
   const badge = $('#m-runs-badge');
   badge.hidden = unreadRuns === 0;
   badge.textContent = unreadRuns > 99 ? '99+' : String(unreadRuns);
-  badge.setAttribute('aria-label', `${unreadRuns} unread runs`);
+  badge.setAttribute('aria-label', `${unreadRuns} unread ${unreadRuns === 1 ? 'run' : 'runs'}`);
 
   const list = $('#m-runs-list');
   const empty = $('#m-runs-empty');
