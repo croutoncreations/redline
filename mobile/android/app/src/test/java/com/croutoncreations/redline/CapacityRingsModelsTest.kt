@@ -129,6 +129,9 @@ class CapacityRingsModelsTest {
         assertEquals("Claude", ringProviderName("claude"))
         // The classic layout and other screens keep the provider's own name.
         assertEquals("Cursor", providerDisplayName("cursor"))
+        assertEquals("Antigravity", providerDisplayName("antigravity"))
+        assertEquals("Antigravity", ringProviderName("antigravity"))
+        assertEquals("Ag", providerGlyph("antigravity"))
     }
 
     @Test
