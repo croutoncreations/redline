@@ -162,6 +162,15 @@ struct OwnerAccountShapeTests {
         try render(expanded, name: "09-owner-after-fix-echo-expanded")
     }
 
+    @Test func failedReadClearsLiveUsageUntilRecovery() throws {
+        let snapshot = try Self.afterFix()
+        let viewModel = model(snapshot)
+        viewModel.apply(error: "Offline")
+        #expect(viewModel.snapshot == nil && viewModel.errorMessage != nil)
+        viewModel.apply(snapshot)
+        #expect(viewModel.snapshot?.providers.count == snapshot.providers.count && viewModel.errorMessage == nil)
+    }
+
     @Test func adaptiveLayouts() throws {
         #expect(UsageLayout(count: 1) == .gauges)
         #expect(UsageLayout(count: 2) == .bars)

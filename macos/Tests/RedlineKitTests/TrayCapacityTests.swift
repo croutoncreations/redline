@@ -9,6 +9,18 @@ struct TrayCapacityTests {
         ISO8601DateFormatter().string(from: now.addingTimeInterval(Double(seconds)))
     }
 
+    @Test func elapsedBankedDeadlineInvalidatesTheWholeReading() throws {
+        let json = #"{"id":"demo","provider":"claude","account_status":"ok","snapshot":{"banked_resets":2,"banked_resets_expire_at":"\#(stamp(-1))","banked_resets_expiries":["\#(stamp(-1))","\#(stamp(500))"]}}"#
+        let account = try JSONDecoder().decode(ProviderSummary.self, from: Data(json.utf8))
+        let row = AccountTrayRow(account: account, now: now)
+        #expect(row.credits?.hasPrefix("was 2") == true)
+        #expect(row.spoken.contains("1 since expired"))
+        let badge = try #require(TrayResetBadge(account.snapshot, status: .ok, now: now))
+        #expect(badge.stale && !badge.soon && badge.expiry == nil)
+        let single = UsageSnapshot(short: nil, weekly: nil, allowances: [], source: nil, bankedResets: 1, bankedResetsExpireAt: stamp(0))
+        #expect(TrayResetBadge(single, status: .ok, now: now)?.stale == true)
+    }
+
     @Test func nearestFutureDeadlineAndStaleBalance() throws {
         let snapshot = UsageSnapshot(short: nil, weekly: nil, allowances: [], source: nil, bankedResets: 2,
                                      bankedResetsExpireAt: stamp(-10), bankedResetsExpiries: [stamp(120000), stamp(64800)])
@@ -18,6 +30,15 @@ struct TrayCapacityTests {
         #expect(stale.stale && stale.count == 2 && !stale.soon && stale.expiry == nil)
         #expect(TrayResetBadge(snapshot, status: .signedOut, now: now) == nil)
         #expect(TrayResetBadge(nil, status: .ok, now: now) == nil)
+    }
+
+    @Test func partialBreakdownCannotOverrideSummary() throws {
+        let partial = [BankedResetDetail(id: "a", expiresAt: stamp(60), resetsLeft: 1)]
+        let balance = UsageSnapshot(short: nil, weekly: nil, allowances: [], source: nil, bankedResets: 2,
+                                    bankedResetsExpireAt: stamp(172800), bankedResetDetails: partial)
+        #expect(TrayResetBadge(balance, status: .ok, now: now)?.soon == false)
+        let missing = UsageSnapshot(short: nil, weekly: nil, allowances: [], source: nil, bankedResets: 2, bankedResetDetails: partial)
+        #expect(TrayResetBadge(missing, status: .ok, now: now)?.expiry == nil)
     }
 
     @Test func grantDeadlinesExcludePausedAndFutureGrants() throws {
@@ -47,6 +68,9 @@ struct TrayCapacityTests {
         #expect(meter(44, seconds: 9000).pace == "6 pts behind")
         #expect(meter(nil, seconds: 9000).mark == nil)
         #expect(meter(50, seconds: 0).mark == nil)
+        #expect(meter(100, seconds: 17999).mark == nil)
+        #expect(meter(75, seconds: 1).pace == "On pace")
+        #expect(meter(75, seconds: 1).signedGap == "0")
     }
 }
 
@@ -76,6 +100,8 @@ extension TrayCapacityTests {
         let raw = try JSONDecoder().decode(CursorMeter.self, from: Data(json.utf8))
         let meter = TrayMeter.grok(raw, stale: false, now: now)
         #expect(meter.percent == 70 && meter.gap == 20 && meter.resetText == "1h")
+        let staleLine = CursorUsageFormat.resetLine(for: raw, now: now, stale: true)
+        #expect(staleLine.hasPrefix("Last reported reset") && !staleLine.contains("in 1h"))
         let stale = TrayMeter.grok(raw, stale: true, now: now)
         #expect(stale.percent == nil && stale.mark == nil && stale.resetText == "last known")
     }
