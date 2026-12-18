@@ -427,6 +427,9 @@ public struct ProviderSummary: Codable, Sendable, Identifiable {
     /// so and names the fix, rather than leaving it in a hover tooltip.
     public var staleSummary: String {
         if accountMismatch {
+            if provider.lowercased() == "antigravity" {
+                return "agy switched Google accounts · sign it back in to the original account"
+            }
             return "Cursor CLI and app accounts differ · sign both in to the same account"
         }
         if signedOut && isAPICredits {
@@ -439,6 +442,7 @@ public struct ProviderSummary: Codable, Sendable, Identifiable {
             let tool = switch provider.lowercased() {
             case "claude": "Claude Code"
             case "cursor": "Cursor CLI"
+            case "antigravity": "Antigravity CLI"
             default: displayName
             }
             return "\(tool) is signed out · run \(login)"
@@ -451,6 +455,7 @@ public struct ProviderSummary: Codable, Sendable, Identifiable {
         case "claude": "Claude"
         case "codex": "Codex"
         case "cursor": "Cursor"
+        case "antigravity": "Antigravity"
         case "openai-api-credits": "OpenAI API credits"
         case "anthropic-api-credits": "Claude API credits"
         default: provider.capitalized
