@@ -4,7 +4,17 @@ const publish = require('./publish.cjs');
 
 // This job never checks out PR code, consumes repro artifacts, or holds merge
 // credentials. Required CI supplies the test gate for all code changes.
-module.exports = async ({github, context, core, run=execFileSync, publishReport=publish}) => {
+// A GitHub blip in this script's own calls (Octokit runs with retries off)
+// otherwise fails the PR until the next hourly run. Evaluator exits are not
+// retried here: green-lane-check already retries its own reads.
+function transient(err) {
+  if (err?.stderr !== undefined) return false;
+  if (err?.name === 'HttpError' && [500, 502, 503, 504].includes(err.status)) return true;
+  return /fetch failed|Service Unavailable|Bad Gateway|ECONNRESET|ETIMEDOUT|socket hang up|other side closed/i.test(String(err?.message ?? ''));
+}
+const RETRY_DELAYS_MS = [5000, 15000];
+
+module.exports = async ({github, context, core, run=execFileSync, publishReport=publish, sleep=ms=>new Promise(r=>setTimeout(r,ms))}) => {
   const prs = await github.paginate(github.rest.pulls.list, {...context.repo, state:'open', per_page:100});
   let selected = prs;
   if (process.env.RECONCILE_PR_NUMBERS) {
@@ -17,11 +27,22 @@ module.exports = async ({github, context, core, run=execFileSync, publishReport=
   for (const pr of selected) {
     try {
       if (!Number.isSafeInteger(pr.number) || pr.number <= 0) throw new Error('Invalid PR number');
-      const raw = run(`${process.env.RUNNER_TEMP}/green-lane-check`, [], {
-        encoding:'utf8', timeout:180000, maxBuffer:2*1024*1024,
-        env:{...process.env, PR_NUMBER:String(pr.number), EXPECTED_HEAD_SHA:pr.head.sha, EXPECTED_BASE_SHA:pr.base.sha, REPRO_PASS:'',REPRO_INCONCLUSIVE:'',REPRO_HEAD_SHA:'',REPRO_BASE_SHA:''}
-      });
-      await publishReport({github,context,result:JSON.parse(raw),expectedHead:pr.head.sha,writeResult:r=>fs.writeFileSync(`evaluation-${pr.number}.json`,JSON.stringify(r,null,2))});
+      // Each attempt re-runs the evaluator and the publisher's own snapshot
+      // checks, so a retry publishes a fresh result, never a stale one.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const raw = run(`${process.env.RUNNER_TEMP}/green-lane-check`, [], {
+            encoding:'utf8', timeout:180000, maxBuffer:2*1024*1024,
+            env:{...process.env, PR_NUMBER:String(pr.number), EXPECTED_HEAD_SHA:pr.head.sha, EXPECTED_BASE_SHA:pr.base.sha, REPRO_PASS:'',REPRO_INCONCLUSIVE:'',REPRO_HEAD_SHA:'',REPRO_BASE_SHA:''}
+          });
+          await publishReport({github,context,result:JSON.parse(raw),expectedHead:pr.head.sha,writeResult:r=>fs.writeFileSync(`evaluation-${pr.number}.json`,JSON.stringify(r,null,2))});
+          break;
+        } catch (err) {
+          if (attempt >= RETRY_DELAYS_MS.length || !transient(err)) throw err;
+          core.info(`PR #${pr.number}: transient GitHub error (${String(err?.message ?? err).split('\n')[0].slice(0,200)}); retrying`);
+          await sleep(RETRY_DELAYS_MS[attempt]);
+        }
+      }
     } catch (err) {
       failures++;
       // Clear a stale positive report even when collection fails. Do not

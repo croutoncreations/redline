@@ -20,7 +20,8 @@ const duration = (nanos) => {
   if (!nanos) return "Always eligible";
   const hours = nanos / 3.6e12;
   if (hours >= 24 && hours % 24 === 0) return `${hours/24}d minimum`;
-  return hours >= 1 ? `${Math.round(hours)}h minimum` : `${Math.round(nanos/6e10)}m minimum`;
+  // Only whole hours read as hours; 90 minutes is "90m", not a rounded "2h".
+  return Number.isInteger(hours) ? `${hours}h minimum` : `${Math.round(nanos/6e10)}m minimum`;
 };
 const title = (value) => String(value || "").replace(/[_-]/g," ").replace(/\b\w/g,c=>c.toUpperCase());
 const dispatchTierLabel = (value) => ({behind:'Standard surplus',well_behind:'High surplus',expiring:'Near expiry',firesale:'Firesale (lots expiring)'}[value] || title(value));
@@ -44,7 +45,25 @@ const onboardingStorage = {
 };
 
 function providerName(provider) {
-  return provider === 'claude' ? 'Claude' : provider === 'codex' ? 'Codex' : provider === 'cursor' ? 'Cursor' : API_CREDITS_NAMES[provider] || title(provider);
+  return provider === 'claude' ? 'Claude' : provider === 'codex' ? 'Codex' : provider === 'cursor' ? 'Cursor' : provider === 'antigravity' ? 'Antigravity' : API_CREDITS_NAMES[provider] || title(provider);
+}
+// An Antigravity account tracks one model group of the Google plan; the
+// group is named next to the account so two Antigravity tiles are told apart.
+const ANTIGRAVITY_POOLS = {gemini:'Gemini', partner:'Claude & GPT'};
+const antigravityPool = (item) => ANTIGRAVITY_POOLS[String(item?.antigravity_pool || '').toLowerCase()] || '';
+// The agy models that draw on an Antigravity account's pool; the server
+// refuses a profile whose model is from the other pool.
+function antigravityModelsFor(pool, models) {
+  if (pool === 'partner') return models.filter(model => /^(claude|gpt)-/i.test(model.id));
+  if (pool === 'gemini') return models.filter(model => /^gemini-/i.test(model.id));
+  return models;
+}
+const catalogProvider = (provider) => ({id:provider.id,provider:provider.provider,antigravity_pool:provider.antigravity_pool || ''});
+// The models a harness offers an account: its provider's list, narrowed to
+// the account's pool on Antigravity.
+function harnessModelsFor(harness, account) {
+  const models = harness?.models?.[account?.provider || ''] || [];
+  return account?.provider === 'antigravity' ? antigravityModelsFor(account.antigravity_pool, models) : models;
 }
 // An API credits account (OpenAI, or Claude via the Claude Console): a dollar
 // balance of promotional credit, not a subscription window. Only some runs
@@ -65,7 +84,7 @@ function usageSourceName(source) {
 }
 
 function directHarnessFor(provider) {
-  const id = provider === 'claude' ? 'claude-code' : provider === 'codex' ? 'codex-cli' : provider === 'cursor' ? 'cursor-agent' : isClaudeCredits(provider) ? 'claude-code' : isAPICredits(provider) ? 'pi' : '';
+  const id = provider === 'claude' ? 'claude-code' : provider === 'codex' ? 'codex-cli' : provider === 'cursor' ? 'cursor-agent' : provider === 'antigravity' ? 'antigravity' : isClaudeCredits(provider) ? 'claude-code' : isAPICredits(provider) ? 'pi' : '';
   return harnessCatalog.find(item => item.id === id);
 }
 
@@ -76,11 +95,12 @@ function providerSetupGuidance(provider, accountID = '<id>') {
   if (provider === 'claude') return {label:'Claude Code',login:'claude auth login',url:'https://docs.anthropic.com/en/docs/claude-code/getting-started'};
   if (provider === 'codex') return {label:'Codex CLI',login:'codex login',url:'https://developers.openai.com/codex/cli/'};
   if (provider === 'cursor') return {label:'Cursor CLI',login:'agent login',url:'https://cursor.com/docs/cli/installation'};
+  if (provider === 'antigravity') return {label:'Antigravity CLI',login:'agy login',url:'https://antigravity.google/'};
   return {label:providerName(provider),login:'',url:''};
 }
 
 function installedHarnessesFor(provider) {
-  const preferred = provider === 'claude' ? ['claude-code','pi'] : provider === 'codex' ? ['codex-cli','pi'] : provider === 'cursor' ? ['cursor-agent'] : [];
+  const preferred = provider === 'claude' ? ['claude-code','pi'] : provider === 'codex' ? ['codex-cli','pi'] : provider === 'cursor' ? ['cursor-agent'] : provider === 'antigravity' ? ['antigravity'] : [];
   const authenticationRank = harness => harness.authentication === 'authenticated' ? 0 : harness.authentication === 'signed_out' ? 2 : 1;
   return preferred.map(id => harnessCatalog.find(item => item.id === id))
     .filter(item => item?.installed && (item.id !== 'pi' || (item.models?.[provider] || []).length > 0))
@@ -140,12 +160,15 @@ function setOnboardingDefaults(preserveProvider=false) {
 }
 
 function setOnboardingModels() {
-  const provider = providerCatalog.find(item => item.id === $('#onboarding-provider').value)?.provider || '';
+  const account = providerCatalog.find(item => item.id === $('#onboarding-provider').value);
   const harness = harnessCatalog.find(item => item.id === $('#onboarding-harness').value);
-  const models = harness?.models?.[provider] || [];
+  const models = harnessModelsFor(harness, account);
+  // An antigravity run always names its model, so the pool it spends is the
+  // one it was scheduled against; there is no "harness decides".
+  const fallback = harness?.id === 'antigravity' ? '' : '<option value="default">Default model (harness decides)</option>';
   $('#onboarding-model').innerHTML = models.length
-    ? models.map(model => `<option value="${escapeHTML(model.id)}">${escapeHTML(modelLabel(model))}</option>`).join('') + '<option value="default">Default model (harness decides)</option>'
-    : '<option value="default">Default model (harness decides)</option>';
+    ? models.map(model => `<option value="${escapeHTML(model.id)}">${escapeHTML(modelLabel(model))}</option>`).join('') + fallback
+    : fallback || '<option value="">No models found: sign in with agy login</option>';
 }
 
 function syncOnboardingHarness() {
@@ -202,7 +225,7 @@ function renderOnboardingReview() {
   const provider = providerCatalog.find(item => item.id === $('#onboarding-provider').value);
   const harness = harnessCatalog.find(item => item.id === $('#onboarding-harness').value);
   const selectedModel = $('#onboarding-model').value || 'default';
-  const model = harness?.models?.[provider?.provider || '']?.find(item => item.id === selectedModel);
+  const model = harnessModelsFor(harness, provider).find(item => item.id === selectedModel);
   $('#onboarding-review').innerHTML = `
     <div><span>Route</span><strong>${escapeHTML(providerName(provider?.provider || ''))} · ${escapeHTML(harness?.label || $('#onboarding-harness').value)} · ${escapeHTML(model ? modelLabel(model) : selectedModel)}</strong></div>
     <div><span>Workspace</span><strong>${escapeHTML(title($('#onboarding-workspace').value))} · ${escapeHTML($('#onboarding-repository').value)}</strong></div>
@@ -281,7 +304,7 @@ async function openOnboarding(step=1) {
     ]);
     if (currentDashboard) {
       latestDashboard = currentDashboard;
-      providerCatalog = currentDashboard.providers.map(provider => ({id:provider.id,provider:provider.provider}));
+      providerCatalog = currentDashboard.providers.map(catalogProvider);
       providerAccounts = providerCatalog.map(provider => provider.id);
     }
     const providerReady = currentDashboard?.providers?.some(item => item.snapshot && !item.snapshot_stale);
@@ -403,6 +426,30 @@ function resetExpiryLines(group, expiries) {
   const last = hidden.length ? `, last ${resetExpiryText(hidden[hidden.length - 1][0])}` : '';
   return [...lines.slice(0, MAX_EXPIRY_LINES), { soon: false, text: `+${hiddenResets} more${last}` }];
 }
+// A publicly announced Codex reset whose deadline has not passed. It is a
+// tracker report of a global reset, not proof this account refills, so it is
+// worded as "expected" and never replaces the account's own reset times.
+function pendingReset(item) {
+  const p = item?.pending_reset;
+  return p && p.expected_by && new Date(p.expected_by) > Date.now() ? p : null;
+}
+// expected_by is the announced deadline, so the reset is due *by* then, not
+// at it: "Announced reset by 4:00 PM (in 3 hrs)".
+function pendingResetText(p) {
+  return `Announced reset by ${shortTime(p.expected_by)} (${relative(p.expected_by)})${p.firesale ? ' · firesale running' : ''}`;
+}
+function pendingResetNote(item) {
+  const p = pendingReset(item);
+  return p ? `<span class="pending-reset" data-testid="pending-reset">${escapeHTML(pendingResetText(p))}</span>` : '';
+}
+function pendingResetDetail(item) {
+  const p = pendingReset(item);
+  if (!p) return '';
+  const who = p.source ? `@${p.source}` : 'a public post';
+  // Tracker data is untrusted: only an https link is ever made clickable.
+  const link = /^https:\/\//i.test(p.url || '') ? ` · <a href="${escapeHTML(p.url)}" target="_blank" rel="noopener noreferrer" aria-label="View the announcement by ${escapeHTML(who)} (opens in a new tab)">view post</a>` : '';
+  return `<div class="pending-reset-detail" data-testid="pending-reset-detail"><div class="meter-head"><span>Announced reset</span><b>unconfirmed</b></div><div class="reset">${p.kind === 'SCHEDULED' ? 'Scheduled' : 'Promised'} to land by ${escapeHTML(shortTime(p.expected_by))} (${escapeHTML(relative(p.expected_by))})${p.firesale ? ' · firesale running' : ''}</div><div class="reset">Announced by ${escapeHTML(who)}${link} · not confirmed for this account</div></div>`;
+}
 function bankedResets(snap) {
   const count = snap?.banked_resets;
   if (count == null) return '';
@@ -449,7 +496,7 @@ function concurrencyStatus(item) {
 // The command that signs a provider's CLI back in, or '' if unknown. Matches
 // ProviderRecovery.loginCommand on macOS.
 function loginCommand(provider) {
-  return {claude:'claude auth login', codex:'codex login', cursor:'agent login'}[String(provider || '').toLowerCase()] || '';
+  return {claude:'claude auth login', codex:'codex login', cursor:'agent login', antigravity:'agy login'}[String(provider || '').toLowerCase()] || '';
 }
 // Stale because the provider's CLI signed out: the one stale cause a person
 // fixes, so it is named rather than left as "usage unavailable".
@@ -478,7 +525,7 @@ function basePressure(item) {
   if (item.snapshot?.weekly_unavailable && !item.snapshot_stale && !['RUN','ADMIT'].includes(item.latest_decision?.decision)) return {label:'Dispatch held · weekly not reported',detail:'This account does not report a weekly limit, so Redline holds dispatch until a policy exists for it.',tone:'neutral'};
   if (accountMismatch(item)) return {
     label:'Accounts differ',
-    detail:`${item.usage_source?.last_error || 'The Cursor CLI and the Cursor app are signed in to different accounts.'} Scheduling is paused until they match.`,
+    detail:`${item.usage_source?.last_error || (item.provider === 'antigravity' ? 'The agy CLI is signed in to a different Google account than before.' : 'The Cursor CLI and the Cursor app are signed in to different accounts.')} Scheduling is paused until they match.`,
     tone:'near',
   };
   if (signedOut(item)) {
@@ -669,7 +716,7 @@ function providerCompact(item) {
   const snap = item.snapshot, provider = String(item.provider || item.id).toLowerCase();
   const stale = Boolean(item.snapshot_stale);
   const source = item.usage_source?.active || snap?.source || 'unknown';
-  const icon = provider === 'claude' ? 'claude.svg' : provider === 'cursor' ? '' : 'codex.svg';
+  const icon = provider === 'claude' ? 'claude.svg' : provider === 'cursor' || provider === 'antigravity' ? '' : 'codex.svg';
   // A Team seat reports no weekly window: no weekly number and no weekly
   // bar. Its 5-hour window is the number it does have, so the headline and
   // the bar show that instead, labelled 5h -- never as a weekly figure.
@@ -680,7 +727,7 @@ function providerCompact(item) {
     : null;
   const tone = weekly ? (value < 35 ? 'warn' : '') : shortHeadline !== null && shortHeadline < 35 ? 'warn' : '';
   // Several accounts of one provider: the owner's label names the tile.
-  const label = String(item.label || '').trim();
+  const label = String(item.label || '').trim() || antigravityPool(item);
   const plan = String(snap?.plan || '').trim();
   // Cursor's subscription resets monthly; its account window is not a week.
   const monthly = (weekly?.period_seconds || 0) > 8 * 86400;
@@ -690,7 +737,7 @@ function providerCompact(item) {
   // An untouched window has no reset yet: the provider starts its clock on
   // first use. It is full, not absent, and no reset time is invented for it.
   const login = loginCommand(item.provider);
-  const shortWindow = accountMismatch(item) ? 'CLI and app accounts differ' : signedOut(item) ? (login ? `Signed out · run ${login}` : 'Signed out') : stale ? 'Fresh usage required' : snap?.short
+  const shortWindow = accountMismatch(item) ? (provider === 'antigravity' ? 'Google account changed' : 'CLI and app accounts differ') : signedOut(item) ? (login ? `Signed out · run ${login}` : 'Signed out') : stale ? 'Fresh usage required' : snap?.short
     ? `5h ${percent(snap.short.remaining)}% · resets ${relative(snap.short.resets_at)}`
     : snap?.short_window_not_started ? '5h 100% · starts on first use'
     : snap?.short_window_unavailable ? '5h unavailable · dispatch held'
@@ -710,6 +757,8 @@ function providerCompact(item) {
     });
     const resets = bankedResets(snap);
     if (resets) windows.push(resets);
+    const pending = pendingResetDetail(item);
+    if (pending) windows.push(pending);
     const decisionDetail = `<span class="decision-detail ${escapeHTML(pressure.tone)}"><b>${escapeHTML(pressure.label)}</b><span>${escapeHTML(pressure.detail)}${item.latest_decision_at ? ` · checked ${escapeHTML(relative(item.latest_decision_at))}` : ''}</span></span>`;
     details = `${decisionDetail}${policyControl(item, provider)}${concurrencyStatus(item)}<div class="meters">${windows.join('')}</div>`;
   }
@@ -718,7 +767,7 @@ function providerCompact(item) {
   // a monthly subscription, so a monthly provider does not show or load it.
   const evidence = monthly ? '' : cached ? renderCapacityEvidence(cached) : '<span class="capacity-loading">Open to load empirical capacity evidence.</span>';
   const sourceError = item.usage_source?.last_error && !signedOut(item) ? `<span class="source-error">${escapeHTML(item.usage_source.last_error)}</span>` : '';
-  return `<div class="provider-compact${stale ? ' stale' : ''}" data-provider-id="${escapeHTML(item.id)}"><button class="provider-trigger" type="button" aria-label="Show ${escapeHTML([title(provider), label].filter(Boolean).join(' '))} usage details"><span class="provider-logo ${escapeHTML(provider)}">${icon ? `<img src="/assets/${icon}" alt="">` : `<span aria-hidden="true">${escapeHTML(providerName(provider).charAt(0))}</span>`}</span><span class="provider-summary"><span class="provider-copy-line"><strong class="provider-name" title="${escapeHTML([providerName(provider), label, plan].filter(Boolean).join(' · '))}"><span class="provider-name-text">${escapeHTML(providerName(provider))}${label ? ` <span class="provider-account">${escapeHTML(label)}</span>` : ''}</span>${plan ? `<small class="cursor-plan provider-plan">${escapeHTML(plan)}</small>` : ''}</strong><b>${stale ? 'Usage unavailable' : weekly ? `${value}% ${periodWord}` : shortHeadline !== null ? `${shortHeadline}% 5h` : '—'}</b></span><span class="provider-window-line"><span>${escapeHTML(shortWindow)}</span><span>${escapeHTML(weeklyReset)}</span></span><span class="provider-pressure ${escapeHTML(pressure.tone)}">${escapeHTML(pressure.label)}</span>${shortHeadline !== null ? `<progress class="compact-progress ${tone}" max="100" value="${shortHeadline}" aria-label="${shortHeadline}% 5-hour remaining"></progress>` : notReported ? '' : `<progress class="compact-progress ${tone}" max="100" value="${stale ? 0 : value}" aria-label="${stale ? 'Usage unavailable' : `${value}% ${periodWord} remaining`}"></progress>`}</span></button><span class="provider-detail"><span class="detail-head"><strong>${stale ? `Last known usage${label ? ` · ${escapeHTML(label)}` : ''}` : `${escapeHTML(title(provider))}${label ? ` ${escapeHTML(label)}` : ''} capacity`}</strong><span>${escapeHTML(title(source))} · ${snap ? `sampled ${escapeHTML(relative(snap.observed_at))}` : 'offline'}</span></span>${item.error ? `<span class="source-error">${escapeHTML(item.error)}</span>` : ''}${sourceError}${details}${monthly ? '' : `<span class="capacity-evidence" data-capacity-evidence${cached ? ' data-loaded="true"' : ''}>${evidence}</span>`}</span></div>`;
+  return `<div class="provider-compact${stale ? ' stale' : ''}" data-provider-id="${escapeHTML(item.id)}"><button class="provider-trigger" type="button" aria-label="Show ${escapeHTML([title(provider), label].filter(Boolean).join(' '))} usage details${pendingReset(item) ? `. ${escapeHTML(pendingResetText(pendingReset(item)))}` : ''}"><span class="provider-logo ${escapeHTML(provider)}">${icon ? `<img src="/assets/${icon}" alt="">` : `<span aria-hidden="true">${escapeHTML(providerName(provider).charAt(0))}</span>`}</span><span class="provider-summary"><span class="provider-copy-line"><strong class="provider-name" title="${escapeHTML([providerName(provider), label, plan].filter(Boolean).join(' · '))}"><span class="provider-name-text">${escapeHTML(providerName(provider))}${label ? ` <span class="provider-account">${escapeHTML(label)}</span>` : ''}</span>${plan ? `<small class="cursor-plan provider-plan">${escapeHTML(plan)}</small>` : ''}</strong><b>${stale ? 'Usage unavailable' : weekly ? `${value}% ${periodWord}` : shortHeadline !== null ? `${shortHeadline}% 5h` : '—'}</b></span><span class="provider-window-line"><span>${escapeHTML(shortWindow)}</span><span>${escapeHTML(weeklyReset)}</span></span><span class="provider-pressure ${escapeHTML(pressure.tone)}">${escapeHTML(pressure.label)}</span>${shortHeadline !== null ? `<progress class="compact-progress ${tone}" max="100" value="${shortHeadline}" aria-label="${shortHeadline}% 5-hour remaining"></progress>` : notReported ? '' : `<progress class="compact-progress ${tone}" max="100" value="${stale ? 0 : value}" aria-label="${stale ? 'Usage unavailable' : `${value}% ${periodWord} remaining`}"></progress>`}${pendingResetNote(item)}</span></button><span class="provider-detail"><span class="detail-head"><strong>${stale ? `Last known usage${label ? ` · ${escapeHTML(label)}` : ''}` : `${escapeHTML(title(provider))}${label ? ` ${escapeHTML(label)}` : ''} capacity`}</strong><span>${escapeHTML(title(source))} · ${snap ? `sampled ${escapeHTML(relative(snap.observed_at))}` : 'offline'}</span></span>${item.error ? `<span class="source-error">${escapeHTML(item.error)}</span>` : ''}${sourceError}${details}${monthly ? '' : `<span class="capacity-evidence" data-capacity-evidence${cached ? ' data-loaded="true"' : ''}>${evidence}</span>`}</span></div>`;
 }
 // ── Cursor usage (display only) ─────────────────────────────────────────────
 // Cursor's monthly model pools, Grok Bot's weekly allowance, on-demand spend and
@@ -999,7 +1048,7 @@ function renderTasks(tasks) {
     const interval = task.type === 'recurring' ? duration(task.min_interval) : 'Runs once';
     const recurrence = (schedulerOff ? 'Waiting for global scheduling' : interval) + firesaleInterval;
     const status = schedulerOff ? 'Ready · scheduler off' : task.state;
-    return `<tr class="task-row" data-task-row="${escapeHTML(task.id)}" tabindex="0"><td><span class="priority">P${task.priority}</span></td><td><span class="job-name">${escapeHTML(task.name)}</span><span class="subtle">${escapeHTML(task.id)}</span></td><td><span class="tier tier-${escapeHTML(task.dispatch_tier || 'behind')}">${escapeHTML(dispatchTierLabel(task.dispatch_tier || 'behind'))}</span></td><td><span class="tag">${escapeHTML(task.provider_account_id)}</span><span class="tag">${escapeHTML(task.model || task.harness_type)}</span></td><td><span class="job-name">${escapeHTML(task.type === 'one_off' ? 'One-off' : title(task.type))}</span><span class="subtle">${escapeHTML(recurrence)}${task.require_repo_change ? ' · repo change required' : ''}</span></td><td><span class="status ${schedulerOff ? 'wait' : escapeHTML(task.state)}">${escapeHTML(status)}</span></td><td><button class="manage-button" type="button" data-task="${escapeHTML(task.id)}">Manage</button></td></tr>`;
+    return `<tr class="task-row" data-task-row="${escapeHTML(task.id)}" tabindex="0"><td><span class="priority">P${task.priority}</span></td><td><span class="job-name">${escapeHTML(task.name)}</span><span class="subtle">${escapeHTML(task.id)}</span></td><td><span class="tier tier-${escapeHTML(task.dispatch_tier || 'behind')}">${escapeHTML(dispatchTierLabel(task.dispatch_tier || 'behind'))}</span></td><td><span class="tag">${escapeHTML(task.provider_account_id)}</span><span class="tag">${escapeHTML(task.model || task.harness_type)}</span></td><td><span class="job-name">${escapeHTML(task.type === 'one_off' ? 'One-off' : title(task.type))}</span><span class="subtle">${escapeHTML(recurrence)}${task.require_repo_change ? ' · repo change required' : ''}</span></td><td><span class="status ${schedulerOff ? 'wait' : escapeHTML(task.state)}">${escapeHTML(status)}</span></td><td><button class="manage-button" type="button" data-task="${escapeHTML(task.id)}" aria-label="Manage ${escapeHTML(task.name)}">Manage</button></td></tr>`;
   }).join('') : '<tr><td colspan="7" class="empty">No jobs are queued yet. Create one to start using spare capacity.</td></tr>';
   document.querySelectorAll('.manage-button').forEach(button => button.addEventListener('click',event => { event.stopPropagation(); openTask(button.dataset.task); }));
   document.querySelectorAll('[data-task-row]').forEach(row => {
@@ -1127,7 +1176,7 @@ function render(data) {
   if (data.demo?.synthetic) demoPill.querySelector('b').textContent = data.demo.scenario || 'synthetic';
   policyCatalog = data.policies || {};
   taskNames = new Map(data.tasks.map(task => [task.id, task.name]));
-  providerCatalog = data.providers.map(provider => ({id:provider.id,provider:provider.provider}));
+  providerCatalog = data.providers.map(catalogProvider);
   providerAccounts = providerCatalog.map(provider => provider.id);
   const openProviderID = document.querySelector('.provider-compact.open')?.dataset.providerId;
   const cursorWasOpen = document.querySelector('.cursor-compact.open') != null;
@@ -1146,7 +1195,8 @@ function render(data) {
   $('#updated-at').textContent = `Updated ${shortTime(data.generated_at)}`;
   renderHealth(data.health,data.attempts); renderFailure(data.tasks,data.runs,data.providers); renderTasks(data.tasks); renderRuns(data.runs,data.unread_runs || 0); renderAttempts(data.attempts);
   $('#error-banner').hidden = true;
-  considerFirstRun(data).catch(() => {});
+  // The first-run guide belongs to the control room, not the Efficiency page.
+  if (!document.body.classList.contains('efficiency-page')) considerFirstRun(data).catch(() => {});
 }
 async function openLogs(runID) {
   const run = latestRuns.find(item => item.id === runID);
@@ -1187,6 +1237,8 @@ function contentText(content) {
   if (!Array.isArray(content)) return '';
   return content.filter(item => item?.type === 'text' && item.text).map(item => item.text).join('\n');
 }
+// A message's content is a plain string or an array of blocks.
+function contentBlocks(content) { return Array.isArray(content) ? content : []; }
 function formattedLogLine(line) {
   let event;
   try { event = JSON.parse(line); } catch (_) { return line; }
@@ -1204,12 +1256,12 @@ function formattedLogLine(line) {
   }
   if (type === 'assistant') {
     const text = contentText(event.message?.content);
-    const tools = (event.message?.content || []).filter(item => item?.type === 'tool_use').map(item => item.name).filter(Boolean);
+    const tools = contentBlocks(event.message?.content).filter(item => item?.type === 'tool_use').map(item => item.name).filter(Boolean);
     return text ? `ASSISTANT\n${text}` : tools.length ? `TOOLS\n${tools.join(' · ')}` : 'ASSISTANT · response metadata';
   }
   if (type === 'user') {
     const text = contentText(event.message?.content);
-    const toolResults = (event.message?.content || []).filter(item => item?.type === 'tool_result').length;
+    const toolResults = contentBlocks(event.message?.content).filter(item => item?.type === 'tool_result').length;
     return text ? `USER\n${text}` : toolResults ? `TOOL RESULTS · ${toolResults}` : 'USER · message metadata';
   }
   if (type === 'result') {
@@ -1256,7 +1308,7 @@ async function apiRequest(path,options={}) {
   const response = await fetch(path,{...options,headers:{Accept:'application/json','Content-Type':'application/json',...(options.headers || {})}});
   if (response.status === 204) return null;
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+  if (!response.ok) throw Object.assign(new Error(data.error || `HTTP ${response.status}`),{status:response.status});
   return data;
 }
 async function loadTaskTemplates() {
@@ -1407,7 +1459,10 @@ function syncFiresaleWarning() {
   const profile = profiles.find(item => item.id === $('#task-profile').value);
   const provider = latestDashboard?.providers.find(item => item.id === profile?.provider_account_id);
   const policy = policyCatalog[provider?.policy];
-  $('#task-firesale-warning').hidden = $('#task-tier').value !== 'firesale' || policy?.firesale_trigger != null;
+  const hidden = $('#task-tier').value !== 'firesale' || policy?.firesale_trigger != null;
+  $('#task-firesale-warning').hidden = hidden;
+  if (hidden) $('#task-tier').removeAttribute('aria-describedby');
+  else $('#task-tier').setAttribute('aria-describedby', 'task-firesale-warning');
 }
 function syncNewTaskActivation() {
   const creating = !$('#task-id').value;
@@ -1565,8 +1620,11 @@ function renderProfiles() {
   $('#profiles-list').innerHTML = profiles.length ? profiles.map(profile => `<button type="button" class="profile-card ${profile.id === editingProfile ? 'active' : ''}" data-profile="${escapeHTML(profile.id)}"><strong>${escapeHTML(profile.id)}</strong><span>${escapeHTML(profile.provider_account_id)} · ${escapeHTML(profile.model || profile.harness_type)}</span><small>${escapeHTML(title(profile.workspace_provider))}</small></button>`).join('') : '<p class="empty">No profiles yet.</p>';
   document.querySelectorAll('[data-profile]').forEach(button => button.addEventListener('click',() => editProfile(button.dataset.profile)));
 }
+function selectedAccount() {
+  return providerCatalog.find(item => item.id === $('#profile-provider').value);
+}
 function providerKind() {
-  return providerCatalog.find(item => item.id === $('#profile-provider').value)?.provider || '';
+  return selectedAccount()?.provider || '';
 }
 function modelLabel(model) {
   const detail = [model.context_window ? `${model.context_window} context` : '', model.max_output ? `${model.max_output} output` : ''].filter(Boolean).join(' · ');
@@ -1598,10 +1656,12 @@ function suggestedModels(harness) {
     });
     return known;
   }
-  const discovered = harnessCatalog.find(item => item.id === harness)?.models?.[providerKind()] || [];
-  const known = [{value:'default',label:'Default model (harness decides)'}, ...discovered.map(model => ({value:model.id,label:modelLabel(model)}))];
+  const discovered = harnessModelsFor(harnessCatalog.find(item => item.id === harness), selectedAccount());
+  const known = [...(harness === 'antigravity' ? [] : [{value:'default',label:'Default model (harness decides)'}]), ...discovered.map(model => ({value:model.id,label:modelLabel(model)}))];
   const values = new Set(known.map(option => option.value));
-  profiles.filter(profile => profile.harness_type === harness && profile.model && !values.has(profile.model)).forEach(profile => {
+  // An Antigravity profile's model must be from the account's pool.
+  const fitsAccount = model => harness !== 'antigravity' || antigravityModelsFor(selectedAccount()?.antigravity_pool, [{id:model}]).length > 0;
+  profiles.filter(profile => profile.harness_type === harness && profile.model && !values.has(profile.model) && fitsAccount(profile.model)).forEach(profile => {
     values.add(profile.model); known.push({value:profile.model,label:`${profile.model} · previously used`});
   });
   return known;
@@ -1645,11 +1705,11 @@ function populateRepositoryChoices(selected='') {
 }
 function preferredHarness() {
   const provider = providerCatalog.find(item => item.id === $('#profile-provider').value)?.provider;
-  return provider === 'claude' ? 'claude-code' : provider === 'codex' ? 'codex-cli' : provider === 'cursor' ? 'cursor-agent' : isClaudeCredits(provider) ? 'claude-code' : isAPICredits(provider) ? 'pi' : 'command';
+  return provider === 'claude' ? 'claude-code' : provider === 'codex' ? 'codex-cli' : provider === 'cursor' ? 'cursor-agent' : provider === 'antigravity' ? 'antigravity' : isClaudeCredits(provider) ? 'claude-code' : isAPICredits(provider) ? 'pi' : 'command';
 }
 function preferredModel(harness) {
   if (creditsPi(harness)) return creditsPiModels()[0]?.id || '';
-  return harnessCatalog.find(item => item.id === harness)?.models?.[providerKind()]?.[0]?.id || 'default';
+  return harnessModelsFor(harnessCatalog.find(item => item.id === harness), selectedAccount())[0]?.id || (harness === 'antigravity' ? '' : 'default');
 }
 function updateProfileExample() {
   if (!editingProfile) $('#profile-id').placeholder = `${providerKind() || 'agent'}-worktree`;

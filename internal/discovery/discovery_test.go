@@ -7,11 +7,50 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/croutoncreations/redline/internal/discovery"
 )
+
+// An account's agy_path is checked instead of agy on PATH.
+func TestCatalogUsesTheConfiguredAgy(t *testing.T) {
+	// Discovery inspects the CLIs concurrently.
+	var mu sync.Mutex
+	var looked []string
+	service := discovery.Service{
+		AgyPath: "/opt/google/bin/agy",
+		LookPath: func(name string) (string, error) {
+			mu.Lock()
+			looked = append(looked, name)
+			mu.Unlock()
+			if name == "/opt/google/bin/agy" {
+				return name, nil
+			}
+			return "", errors.New("not found")
+		},
+		Run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			switch name + " " + strings.Join(args, " ") {
+			case "/opt/google/bin/agy --version":
+				return []byte("1.5.30\n"), nil
+			case "/opt/google/bin/agy login --status":
+				return []byte("Signed in.\n"), nil
+			case "/opt/google/bin/agy models":
+				return []byte("gemini-4-neon-low\tGemini 4 Neon (Low)\n"), nil
+			}
+			return nil, errors.New("unexpected command")
+		},
+	}
+	agy := findHarness(t, service.Discover(t.Context()), "antigravity")
+	mu.Lock()
+	defer mu.Unlock()
+	if !agy.Installed || agy.Version != "1.5.30" || len(agy.Models["antigravity"]) != 1 || slices.Contains(looked, "agy") {
+		t.Fatalf("antigravity = %#v looked = %v", agy, looked)
+	}
+}
 
 func TestCatalogDiscoversInstalledHarnessVersionsAndModels(t *testing.T) {
 	service := discovery.Service{
@@ -34,6 +73,12 @@ func TestCatalogDiscoversInstalledHarnessVersionsAndModels(t *testing.T) {
 				return []byte(`{"status":"authenticated","isAuthenticated":true,"hasAccessToken":true}` + "\n"), nil
 			case "/bin/cursor-agent models":
 				return cursorModels(t), nil
+			case "/bin/agy --version":
+				return []byte("1.5.30\n"), nil
+			case "/bin/agy login --status":
+				return []byte("Signed in as owner@example.com (Google OAuth).\n"), nil
+			case "/bin/agy models":
+				return []byte("Fetching available models...\ngemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\nclaude-opus-5-5-high\tClaude Opus 5.5 (High)\n"), nil
 			case "/bin/pi --offline --list-models openai-codex":
 				return []byte(piCodexModels), nil
 			case "/bin/pi --offline --list-models anthropic-cli":
@@ -52,8 +97,13 @@ func TestCatalogDiscoversInstalledHarnessVersionsAndModels(t *testing.T) {
 	}
 
 	catalog := service.Discover(t.Context())
-	if len(catalog.Harnesses) != 6 {
+	if len(catalog.Harnesses) != 7 {
 		t.Fatalf("harnesses = %#v", catalog.Harnesses)
+	}
+	assertHarness(t, catalog, "antigravity", true, "1.5.30", "antigravity", "gemini-4-hydrogen-low")
+	assertHarness(t, catalog, "antigravity", true, "1.5.30", "antigravity", "claude-opus-5-5-high")
+	if agy := findHarness(t, catalog, "antigravity"); agy.Authentication != "authenticated" || strings.Contains(fmt.Sprint(agy), "example.com") {
+		t.Fatalf("antigravity = %#v", agy)
 	}
 	assertHarness(t, catalog, "codex-cli", true, "0.144.6", "codex", "gpt-5.5")
 	assertHarness(t, catalog, "claude-code", true, "2.1.211", "claude", "claude-opus-4-8")
@@ -346,5 +396,50 @@ func TestCursorMultiLineStatusIsRead(t *testing.T) {
 	// Only the boolean is kept: the account email never reaches the catalog.
 	if strings.Contains(fmt.Sprintf("%#v", cursor), "person@example.com") {
 		t.Fatal("account details leaked into discovery")
+	}
+}
+
+// The model-listing failure message is cut to 160 bytes; the cut must not
+// split a multi-byte character into invalid UTF-8.
+func TestCursorModelListFailureKeepsValidUTF8WhenTruncated(t *testing.T) {
+	service := discovery.Service{
+		LookPath: func(name string) (string, error) {
+			if name == "cursor-agent" {
+				return "/bin/cursor-agent", nil
+			}
+			return "", errors.New("missing")
+		},
+		Run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			switch strings.Join(args, " ") {
+			case "--version":
+				return []byte("2026.10.01"), nil
+			case "status --format json":
+				return []byte(`{"status":"authenticated","isAuthenticated":true}`), nil
+			case "models":
+				return []byte(strings.Repeat("a", 159) + "€€"), errors.New("exit 1")
+			}
+			return nil, errors.New("unexpected")
+		},
+		ReadFile: func(string) ([]byte, error) { return nil, errors.New("missing") },
+	}
+	cursor := findHarness(t, service.Discover(t.Context()), "cursor-agent")
+	if !utf8.ValidString(cursor.Error) {
+		t.Fatalf("error is not valid UTF-8: %q", cursor.Error)
+	}
+}
+
+// The CLI marks the active model "(current)" and the default "(default)", or
+// both together; none of those markers is part of the model's name.
+func TestParseCursorModelsDropsEverySessionMarker(t *testing.T) {
+	models := discovery.ParseCursorModels("Available models\n\nauto - Auto (default)\ngpt-5 - GPT-5 (current)\nsonnet - Sonnet 4 (current, default)\nplain - Plain (beta)\n")
+	got := map[string]string{}
+	for _, model := range models {
+		got[model.ID] = model.Label
+	}
+	want := map[string]string{"auto": "Auto", "gpt-5": "GPT-5", "sonnet": "Sonnet 4", "plain": "Plain (beta)"}
+	for id, label := range want {
+		if got[id] != label {
+			t.Errorf("%s label = %q, want %q", id, got[id], label)
+		}
 	}
 }
