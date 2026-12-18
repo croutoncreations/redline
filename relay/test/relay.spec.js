@@ -6,6 +6,11 @@ import {
   allocateChannelId,
   selfHostedMaxClients,
 } from "../src/session.js";
+import { sidForSession } from "../src/index.js";
+
+async function sessionStub(sessionId) {
+  return env.SESSIONS.get(env.SESSIONS.idFromName(await sidForSession(sessionId)));
+}
 
 async function connect(sessionId, role) {
   return SELF.fetch(`https://relay.example.com/v1/session/${sessionId}?role=${role}`, {
@@ -89,7 +94,7 @@ describe("host-gated relay session", () => {
 
   it("disconnects the stale host's phones and routes new phones to the replacement", async () => {
     const session = "session-replace-routing-relaytest";
-    const stub = env.SESSIONS.get(env.SESSIONS.idFromName(session));
+    const stub = await sessionStub(session);
     await connectSocket(session, "host");
     const strandedPhone = await connectSocket(session, "client");
     const { hostGeneration: staleGeneration } = await stub.debugStorageDump();
@@ -108,7 +113,7 @@ describe("host-gated relay session", () => {
 
   it("keeps replacement claims when the stale host's close callback lands late", async () => {
     const session = "session-replace-late-close-relaytest";
-    const stub = env.SESSIONS.get(env.SESSIONS.idFromName(session));
+    const stub = await sessionStub(session);
     await connectSocket(session, "host");
     let staleServer;
     await runInDurableObject(stub, async (_instance, state) => {
@@ -154,8 +159,7 @@ describe("host-gated relay session", () => {
 
   it("stores only maxClients and does not schedule an alarm in open mode", async () => {
     const session = "session-open-storage-relaytest";
-    const id = env.SESSIONS.idFromName(session);
-    const stub = env.SESSIONS.get(id);
+    const stub = await sessionStub(session);
     await connectSocket(session, "host");
     expect(await stub.debugStorageDump()).toMatchObject({
       maxClients: 5,
@@ -168,7 +172,7 @@ describe("host-gated relay session", () => {
 
   it("closes every client and clears storage and alarm when the host disconnects", async () => {
     const session = "session-host-bye-relaytestpadding";
-    const stub = env.SESSIONS.get(env.SESSIONS.idFromName(session));
+    const stub = await sessionStub(session);
     const host = await connectSocket(session, "host");
     const first = await connectSocket(session, "client");
     const second = await connectSocket(session, "client");
@@ -189,7 +193,7 @@ describe("host-gated relay session", () => {
   it("fails closed with a structured error when stored maxClients is missing or invalid", async () => {
     for (const [suffix, value] of [["missing", undefined], ["invalid", 0]]) {
       const session = `session-bad-cap-${suffix}-relaytest`;
-      const stub = env.SESSIONS.get(env.SESSIONS.idFromName(session));
+      const stub = await sessionStub(session);
       await connectSocket(session, "host");
       await runInDurableObject(stub, async (_instance, state) => {
         if (value === undefined) await state.storage.delete("maxClients");
@@ -203,7 +207,7 @@ describe("host-gated relay session", () => {
 
   it("a delayed old-host callback closes only old-generation clients", async () => {
     const session = "session-host-generation-relaytest";
-    const stub = env.SESSIONS.get(env.SESSIONS.idFromName(session));
+    const stub = await sessionStub(session);
     const oldHost = await connectSocket(session, "host");
     const oldClient = await connectSocket(session, "client");
     let oldCallbackQueued = false;
@@ -258,7 +262,7 @@ describe("host-gated relay session", () => {
 
   it("does not notify a replacement host from a delayed old-client callback", async () => {
     const session = "session-client-generation-relaytest";
-    const stub = env.SESSIONS.get(env.SESSIONS.idFromName(session));
+    const stub = await sessionStub(session);
     const oldHost = await connectSocket(session, "host");
     await connectSocket(session, "client");
     let oldClientServer;
@@ -323,7 +327,7 @@ describe("client channel multiplexing", () => {
 
   it("notifies the host when a client WebSocket errors", async () => {
     const session = "session-channel-error-relaytest";
-    const stub = env.SESSIONS.get(env.SESSIONS.idFromName(session));
+    const stub = await sessionStub(session);
     const host = await connectSocket(session, "host");
     const client = await connectSocket(session, "client");
     client.send(bytes("identify-error"));
@@ -386,7 +390,7 @@ describe("client channel multiplexing", () => {
 
   it("tags each host and client with the same persisted generation", async () => {
     const session = "session-generation-tags-relaytest";
-    const stub = env.SESSIONS.get(env.SESSIONS.idFromName(session));
+    const stub = await sessionStub(session);
     await connectSocket(session, "host");
     await connectSocket(session, "client");
     const { hostGeneration } = await stub.debugStorageDump();
@@ -403,7 +407,7 @@ describe("client channel multiplexing", () => {
 
   it("routes correctly after Durable Object hibernation", async () => {
     const session = "session-hibernation-relaytestpadding";
-    const stub = env.SESSIONS.get(env.SESSIONS.idFromName(session));
+    const stub = await sessionStub(session);
     const host = await connectSocket(session, "host");
     const client = await connectSocket(session, "client");
     await evictDurableObject(stub);
@@ -423,7 +427,7 @@ describe("request validation and opacity", () => {
 
   it("never persists frame contents", async () => {
     const session = "session-storage-relaytestpadding";
-    const stub = env.SESSIONS.get(env.SESSIONS.idFromName(session));
+    const stub = await sessionStub(session);
     const host = await connectSocket(session, "host");
     const client = await connectSocket(session, "client");
     client.send(bytes("secret-ciphertext-frame"));

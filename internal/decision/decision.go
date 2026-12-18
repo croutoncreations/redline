@@ -786,7 +786,7 @@ func evaluateSessionOnly(in Input) Result {
 	result.RollingDispatchable = remaining - in.SessionReserve
 	if result.RollingDispatchable <= 0 {
 		result.Decision = Wait
-		result.Reason = "5-hour reserve protected (weekly limit not reported; session-only policy)"
+		result.Reason = ReasonSessionReserveProtected
 		return applyForcedFiresale(in, result, false)
 	}
 	result.Decision = Admit
@@ -816,6 +816,20 @@ func applyForcedFiresale(in Input, result Result, room bool) Result {
 		result.Reason = "manual firesale; running queued work before the deadline"
 	}
 	return result
+}
+
+// The reasons a WAIT gives when the 5-hour window, not the weekly one, is
+// what held dispatch: the window is down to its protected reserve.
+const (
+	ReasonShortReserveProtected   = "current 5-hour reserve protected"
+	ReasonSessionReserveProtected = "5-hour reserve protected (weekly limit not reported; session-only policy)"
+)
+
+// IsShortWindowBlock reports whether a decision reason means the 5-hour
+// window held dispatch. Stored dispatch attempts keep the reason, so this
+// also classifies history.
+func IsShortWindowBlock(reason string) bool {
+	return reason == ReasonShortReserveProtected || reason == ReasonSessionReserveProtected
 }
 
 func evaluateSlots(in Input) Result {
@@ -851,7 +865,7 @@ func evaluateSlots(in Input) Result {
 	}
 	if dispatchable <= 0 {
 		result.Decision = Wait
-		result.Reason = "current 5-hour reserve protected"
+		result.Reason = ReasonShortReserveProtected
 		return result
 	}
 	if overflow > in.TriggerMargin {
