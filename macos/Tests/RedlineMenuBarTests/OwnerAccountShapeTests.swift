@@ -171,6 +171,28 @@ struct OwnerAccountShapeTests {
         #expect(viewModel.snapshot?.providers.count == snapshot.providers.count && viewModel.errorMessage == nil)
     }
 
+    @Test func latePollFailureKeepsNewerDashboard() async throws {
+        let snapshot = try Self.afterFix()
+        let viewModel = model(snapshot)
+        await viewModel.readDashboard {
+            await viewModel.readDashboard { snapshot }
+            throw URLError(.timedOut)
+        }
+        #expect(viewModel.snapshot?.providers.count == snapshot.providers.count)
+        #expect(viewModel.errorMessage == nil)
+    }
+
+    @Test func latePollSuccessCannotRestoreOfflineControls() async throws {
+        let snapshot = try Self.afterFix()
+        let viewModel = model(snapshot)
+        await viewModel.readDashboard {
+            await viewModel.readDashboard { throw URLError(.notConnectedToInternet) }
+            return snapshot
+        }
+        #expect(viewModel.snapshot == nil)
+        #expect(viewModel.errorMessage != nil)
+    }
+
     @Test func adaptiveLayouts() throws {
         #expect(UsageLayout(count: 1) == .gauges)
         #expect(UsageLayout(count: 2) == .bars)
