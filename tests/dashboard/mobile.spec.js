@@ -191,6 +191,28 @@ test('banked resets row shows count and expiry, and is absent when unreported', 
   await expect(page.locator('[data-testid="provider-detail-codex-main"] [data-testid="banked-resets"]')).toHaveCount(0);
 });
 
+test('an announced Codex reset is noted on the collapsed card and in its details', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  const [, codex] = dashboard.providers;
+  codex.pending_reset = { kind: 'SCHEDULED', expected_by: '2026-07-20T21:00:00Z', source: 'thsottiaux', announcement_key: 'announcement:1', firesale: false };
+  await loadMobileDashboard(page, { dashboard });
+
+  const card = page.locator('[data-provider-id="codex-main"]');
+  const note = card.locator('[data-testid="pending-reset"]');
+  await expect(note).toBeVisible();
+  await expect(note).toContainText(/^Announced reset by .* \(in 2 hrs\)$/);
+  await expect(note).not.toContainText('firesale');
+  await expect(page.locator('[data-provider-id="claude-main"] [data-testid="pending-reset"]')).toHaveCount(0);
+
+  // Details open by default; the note also shows when they are collapsed.
+  const detail = page.locator('[data-testid="provider-detail-codex-main"] [data-testid="pending-reset-detail"]');
+  await expect(detail).toContainText('Scheduled to land by');
+  await expect(detail).toContainText('Announced by @thsottiaux');
+  await card.locator('[data-provider-toggle="codex-main"]').click();
+  await expect(detail).toBeHidden();
+  await expect(note).toBeVisible();
+});
+
 test('an untouched five hour window reads as full and starting on first use', async ({ page }) => {
   const dashboard = dashboardFixture();
   const [claude] = dashboard.providers;

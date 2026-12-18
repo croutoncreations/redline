@@ -200,54 +200,57 @@ struct StatusPopoverView: View {
 
     private var claudeTray: AccountTray? { snapshot.flatMap { AccountTray(snapshot: $0, provider: "claude") } }
 
+    /// Cards in the service's order, so the account most in need of a look
+    /// is at the top, as on the phone and the web.
     @ViewBuilder private var providerGrid: some View {
-        let tray = claudeTray
-        let all = (snapshot?.providers ?? [])
-            .filter { tray == nil || $0.provider.lowercased() != tray!.provider }
-            .sorted { providerRank($0.provider) < providerRank($1.provider) }
-        // Credits accounts are dollars, not windows: their own full-width card.
-        let providers = all.filter { !$0.isAPICredits }
-        let creditsAccounts = all.filter(\.isAPICredits)
-        if let tray, let snapshot {
-            AccountTraySection(
-                snapshot: snapshot,
-                provider: tray.provider,
-                expandedID: $model.expandedAccountID,
-                pausing: model.providersBeingControlled,
-                setPaused: { id, paused in Task { await model.setPaused(paused, providerID: id) } }
-            )
-        }
-        if !providers.isEmpty {
-            // Side by side only while each card keeps a readable width: two
-            // providers fit the popover; three or more (or several accounts
-            // of one provider) stack full-width instead of squeezing until
-            // labels wrap a letter per line.
-            if providers.count <= Self.sideBySideLimit {
-                HStack(alignment: .top, spacing: 10) {
-                    ForEach(providers) { provider in
-                        providerCard(provider)
+        let cards = snapshot.map(PopoverCard.ordered) ?? []
+        let byID = Dictionary((snapshot?.providers ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        ForEach(cards) { card in
+            switch card {
+            case .claudeTray:
+                if let tray = claudeTray, let snapshot {
+                    AccountTraySection(
+                        snapshot: snapshot,
+                        provider: tray.provider,
+                        expandedID: $model.expandedAccountID,
+                        pausing: model.providersBeingControlled,
+                        setPaused: { id, paused in Task { await model.setPaused(paused, providerID: id) } }
+                    )
+                }
+            case .providers(let ids):
+                let providers = ids.compactMap { byID[$0] }
+                // Side by side only while each card keeps a readable width:
+                // two providers fit the popover; three or more stack
+                // full-width instead of squeezing until labels wrap a
+                // letter per line.
+                if providers.count <= Self.sideBySideLimit {
+                    HStack(alignment: .top, spacing: 10) {
+                        ForEach(providers) { provider in
+                            providerCard(provider)
+                        }
+                    }
+                } else {
+                    VStack(spacing: 8) {
+                        ForEach(providers) { provider in
+                            providerCard(provider)
+                        }
                     }
                 }
-            } else {
-                VStack(spacing: 8) {
-                    ForEach(providers) { provider in
-                        providerCard(provider)
-                    }
+            case .credits(let id):
+                if let account = byID[id] {
+                    APICreditsCardView(
+                        account: account,
+                        expanded: Binding(
+                            get: { model.expandedCreditsAccountID == account.id },
+                            set: { model.expandedCreditsAccountID = $0 ? account.id : nil }
+                        ),
+                        pausing: model.providersBeingControlled.contains(account.id),
+                        setPaused: { paused in Task { await model.setPaused(paused, providerID: account.id) } }
+                    )
                 }
             }
         }
-        ForEach(creditsAccounts) { account in
-            APICreditsCardView(
-                account: account,
-                expanded: Binding(
-                    get: { model.expandedCreditsAccountID == account.id },
-                    set: { model.expandedCreditsAccountID = $0 ? account.id : nil }
-                ),
-                pausing: model.providersBeingControlled.contains(account.id),
-                setPaused: { paused in Task { await model.setPaused(paused, providerID: account.id) } }
-            )
-        }
-        if providers.isEmpty && creditsAccounts.isEmpty && tray == nil {
+        if cards.isEmpty {
             emptyRow("Usage data is not available yet.", symbol: "chart.bar.xaxis")
         }
     }
@@ -290,6 +293,23 @@ struct StatusPopoverView: View {
                     .font(.system(size: 10))
                     .foregroundStyle(banked.expiringSoon ? .orange : .secondary)
                     .help("One-time resets granted by the provider. Spending one refills an exhausted usage limit; redeem it from the provider's app or CLI.")
+            }
+            if let pending = pendingResetSummary(provider) {
+                // Informational, not a warning: blue, with no exclamation mark.
+                VStack(alignment: .leading, spacing: 1) {
+                    Label(pending.text, systemImage: "clock.arrow.circlepath")
+                        .foregroundStyle(.blue)
+                    HStack(spacing: 4) {
+                        Text(pending.source).foregroundStyle(.secondary)
+                        if let link = pending.link {
+                            Button("View post") { NSWorkspace.shared.open(link) }
+                                .buttonStyle(.link)
+                                .help("Open the announcement in your browser")
+                        }
+                    }
+                }
+                .font(.system(size: 10))
+                .help(pending.help)
             }
             Button {
                 Task { await model.setPaused(!provider.paused, providerID: provider.id) }
@@ -655,6 +675,23 @@ struct StatusPopoverView: View {
         formatter.setLocalizedDateFormatFromTemplate("MMMd")
         let soon = expires.timeIntervalSinceNow < 3 * 86400
         return ("\(count) \(noun) · expires \(formatter.string(from: expires))", soon)
+    }
+
+    /// A publicly announced Codex reset still ahead. Worded as "expected":
+    /// trackers report a global reset, not that this account will refill.
+    /// "Announced reset by 4:00 PM (in 3h)": the deadline is when the reset is
+    /// due *by*. Trackers report a global reset, not that this account refills.
+    private func pendingResetSummary(_ provider: ProviderSummary) -> (text: String, source: String, link: URL?, help: String)? {
+        guard let reset = provider.pendingReset, let at = provider.pendingResetDeadline() else { return nil }
+        let formatter = DateFormatter()
+        formatter.setLocalizedDateFormatFromTemplate("jmm")
+        var text = "Announced reset by \(formatter.string(from: at)) (\(relativeReset(reset.expectedBy) ?? "soon"))"
+        if reset.firesale { text += " · firesale running" }
+        let who = reset.source.map { "@\($0)" } ?? "a public post"
+        // Tracker data is untrusted: only an https link is offered.
+        let link = reset.url.flatMap(URL.init(string:)).flatMap { $0.scheme?.lowercased() == "https" ? $0 : nil }
+        return (text, "Announced by \(who) · not confirmed for this account", link,
+                "\(reset.kind == "SCHEDULED" ? "Scheduled" : "Promised") to land by this time. Usage numbers stay the authority.")
     }
 
     private func relativeReset(_ timestamp: String?) -> String? {

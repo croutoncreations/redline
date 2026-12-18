@@ -129,6 +129,42 @@ type ProviderUsage struct {
 	// desktop that does not send its policy, in which case no zones are drawn
 	// rather than guessed.
 	Scheduling *SchedulingView `json:"scheduling,omitempty"`
+	// PendingReset is a publicly announced Codex reset that has not landed.
+	// It is a tracker report of a global reset, not proof this account will
+	// refill, and is never shown as the allowance's own reset time.
+	PendingReset *PendingReset `json:"pending_reset,omitempty"`
+}
+
+// PendingReset is an anticipated reset with a deadline still ahead.
+type PendingReset struct {
+	// Kind is "PROMISED" or "SCHEDULED".
+	Kind       string    `json:"kind"`
+	ExpectedBy time.Time `json:"expected_by"`
+	// ExpectedInSeconds counts down to ExpectedBy; always positive.
+	ExpectedInSeconds int64  `json:"expected_in_seconds"`
+	Source            string `json:"source,omitempty"`
+	URL               string `json:"url,omitempty"`
+	Firesale          bool   `json:"firesale,omitempty"`
+}
+
+type pendingResetPayload struct {
+	Kind       string    `json:"kind"`
+	ExpectedBy time.Time `json:"expected_by"`
+	Source     string    `json:"source"`
+	URL        string    `json:"url"`
+	Firesale   bool      `json:"firesale"`
+}
+
+// pendingReset drops a reset whose deadline has passed, so a cached payload
+// cannot keep promising one.
+func pendingReset(p *pendingResetPayload, now time.Time) *PendingReset {
+	if p == nil || !p.ExpectedBy.After(now) {
+		return nil
+	}
+	return &PendingReset{
+		Kind: p.Kind, ExpectedBy: p.ExpectedBy, ExpectedInSeconds: int64(p.ExpectedBy.Sub(now).Seconds()),
+		Source: p.Source, URL: p.URL, Firesale: p.Firesale,
+	}
 }
 
 // ResetCredits is an account's balance of one-off limit resets.
@@ -290,10 +326,13 @@ type dashboardPayload struct {
 		Provider       string  `json:"provider"`
 		Label          string  `json:"label"`
 		OpenUsageCard  string  `json:"openusage_card"`
-		AccountStatus  string  `json:"account_status"`
-		Paused         bool    `json:"paused"`
-		SnapshotStale  bool    `json:"snapshot_stale"`
-		Error          string  `json:"error,omitempty"`
+		// AntigravityPool names the Antigravity model group an antigravity
+		// account tracks (gemini or partner); empty for other providers.
+		AntigravityPool string `json:"antigravity_pool"`
+		AccountStatus   string `json:"account_status"`
+		Paused          bool   `json:"paused"`
+		SnapshotStale   bool   `json:"snapshot_stale"`
+		Error           string `json:"error,omitempty"`
 		// usage_source is an object describing the collector in use, not a
 		// bare name: it also records when the collector last changed and how
 		// many times it has failed in a row.
@@ -319,6 +358,7 @@ type dashboardPayload struct {
 			UnlockedTier       string    `json:"unlocked_tier"`
 			ProjectedTriggerAt time.Time `json:"projected_trigger_at"`
 		} `json:"latest_decision,omitempty"`
+		PendingReset *pendingResetPayload `json:"pending_reset,omitempty"`
 	} `json:"providers"`
 }
 
@@ -352,6 +392,10 @@ func renderUsage(payload dashboardPayload, now time.Time) UsageView {
 			Paused:        item.Paused,
 			Stale:         item.SnapshotStale,
 			Error:         item.Error,
+			PendingReset:  pendingReset(item.PendingReset, now),
+		}
+		if provider.Label == "" {
+			provider.Label = antigravityPoolLabel(item.AntigravityPool)
 		}
 		if provider.Label == "" {
 			provider.Label = item.ID
@@ -470,8 +514,10 @@ func renderUsage(payload dashboardPayload, now time.Time) UsageView {
 }
 
 // numberAccounts sets each account's position among its provider's accounts.
-// The desktop sends accounts sorted by ID; that order is kept, so the
-// carousel pages do not reshuffle between refreshes.
+// The desktop sends accounts in display order (needing attention, then the
+// soonest to lose unused allowance); that order is kept so every client agrees. The
+// carousel remembers the selected account by ID, so a reorder between
+// refreshes does not move the reader to another account.
 func numberAccounts(providers []ProviderUsage) {
 	counts := map[string]int{}
 	for _, provider := range providers {
@@ -595,7 +641,7 @@ func resetKindGroups(details []decision.BankedReset, available int, now time.Tim
 			if total > 1 {
 				group.Notes = append(group.Notes, fmt.Sprintf("%d %s", reasons[kind][text], text))
 			} else {
-				group.Notes = append(group.Notes, strings.ToUpper(text[:1])+text[1:])
+				group.Notes = append(group.Notes, capitalised(text))
 			}
 		}
 		out = append(out, *group)
@@ -870,6 +916,9 @@ func providesShortWindow(snapshot *decision.UsageSnapshot) bool {
 // Mac, so the line says so: the phone itself has nothing to sign in to.
 func staleReason(provider, reason string) string {
 	if reason == "account_mismatch" {
+		if strings.EqualFold(provider, "antigravity") {
+			return "agy is signed in to a different Google account than before · sign it back in on your Mac"
+		}
 		return "Cursor CLI and app are on different accounts · sign both in to the same one on your Mac"
 	}
 	if reason != "signed_out" {
@@ -882,7 +931,22 @@ func staleReason(provider, reason string) string {
 		return "Codex is signed out · run codex login on your Mac"
 	case "cursor":
 		return "Cursor is signed out · run agent login on your Mac"
+	case "antigravity":
+		return "Antigravity is signed out · run agy login on your Mac"
 	default:
 		return "Signed out on your Mac · sign in again to resume"
+	}
+}
+
+// antigravityPoolLabel names an Antigravity model group for an account that
+// has no label of its own, so two Antigravity accounts are told apart.
+func antigravityPoolLabel(pool string) string {
+	switch strings.ToLower(strings.TrimSpace(pool)) {
+	case "gemini":
+		return "Gemini"
+	case "partner":
+		return "Claude & GPT"
+	default:
+		return ""
 	}
 }

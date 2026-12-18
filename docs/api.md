@@ -105,6 +105,20 @@ scheduler decisions, and bounded run-log tails. Jobs and execution profiles can 
 managed there. A server-sent event stream (`/v1/dashboard/events`) keeps the page current while it
 is open; the aggregate API does not expose task prompts or lifecycle commands.
 
+`providers[]` is in display order, and clients keep it rather than sorting:
+
+1. Accounts whose `account_status` is not `ok`, in ID order.
+2. Accounts with something to lose, soonest deadline first. The deadline is the earlier of:
+   - the reset of the window the account is paced against, if at least 10% of that window is left.
+     That is the weekly, monthly or credit-grant window; or the 5-hour window when no weekly limit
+     is reported, or when the weekly reset has passed since the last reading. A current weekly
+     window with less than 10% left gives no deadline; the 5-hour window is not used instead.
+   - the expiry of a spendable banked reset (not paused, already started). This counts however
+     little of the window is left.
+3. Accounts with neither.
+
+Ties keep ID order. Paused accounts are not treated differently.
+
 When `cursor_usage` is enabled, `/v1/dashboard` also carries a `cursor_usage` report.
 `GET /v1/cursor-usage` returns the same report under the `cursor` key in a stable envelope:
 
@@ -192,6 +206,8 @@ GET  /v1/scheduler/status
 GET  /v1/usage-monitor/status
 GET  /v1/scheduler/attempts?provider={account}
 GET  /v1/metrics/launch?days={n}&provider={account}
+GET  /v1/metrics/rollovers?days={n}&provider={account}&exclude_early={bool}
+GET  /v1/metrics/efficiency?range={last|4|12|all}&provider={account}&exclude_early={bool}
 GET  /v1/runs
 GET  /v1/runs/completions?baseline=true
 GET  /v1/runs/completions?after={cursor}&limit={n}
@@ -207,9 +223,10 @@ DELETE /v1/firesales/{account}
 
 `/v1/runs/completions?baseline=true` returns `{"cursor": n, "runs": []}` to start watching
 only future completions. Then request `?after=n&limit=100`, process the returned `runs` in
-completion order, and use the returned `cursor` for the next page. `limit` defaults to 100 and is
-capped at 100. The cursor is a durable, transactionally allocated completion sequence, not a wall
-clock; it covers tied timestamps, delayed commits, and service-recovered failed runs. A client
+completion order, and use the returned `cursor` for the next page. `limit` defaults to 100 and
+must be an integer from 1 through 100; out-of-range values return **400**. The cursor is a durable,
+transactionally allocated completion sequence, not a wall clock; it covers tied timestamps,
+delayed commits, and service-recovered failed runs. A client
 that restarts without saving its cursor should request a new baseline; it won't replay old runs.
 
 Run log responses are tail-bounded to 64 KiB and may only resolve regular files beneath the
@@ -298,7 +315,9 @@ Owner and paired-device principals may use all three routes; unauthenticated cal
   seats can start duration-based firesales, never spend the session reserve, and still
   have a null `weekly_resets_at`. `weekly_resets_at` and
   `reason_unavailable` are nullable. Reasons include `weekly usage not reported`,
-  `weekly allowance used up`, and `provider paused`; these warnings do not prevent a start.
+  `weekly allowance used up`, and `provider paused`; these warnings do not prevent a start,
+  except that a seat whose snapshot marks the weekly cap unavailable (`weekly_unavailable`)
+  and has not opted into `session_only` answers **409** `weekly usage not reported`.
 - `POST /v1/firesales` accepts `{"account":"claude-main","until":"15m"}` or
   `{"account":"claude-main","until":"weekly_reset"}`. Durations must be **5m–168h** (seven days).
   Returns **201** with the sale object shown in `manual`; restarting an active sale replaces its
@@ -331,6 +350,12 @@ real manual sale.
   time without fetching trackers. It adds `firesale: {active, mode, announcement_key, deadline,
   started_at, providers}`; times are RFC3339 UTC or null when inactive. Dashboard JSON includes
   this same state under `reset_signal` when monitoring is enabled.
+- Each Codex account in dashboard `providers[]` carries `pending_reset: {kind, expected_by,
+  window_certainty, source, url, announcement_key, firesale}` while the viable announcement is
+  PROMISED or SCHEDULED with a future deadline; it is absent otherwise. `expected_by` is the
+  deadline (the reset is due by then), and `firesale` is true when this account is in that
+  announcement's firesale. It is tracker evidence, not an account reset time. See
+  [reset signals](reset-signal-preview.md#expected-reset-note-on-account-cards).
 - `POST /v1/reset-signals/firesale` accepts `{"announcement_key":"announcement:123","action":"start"}`
   or `"action":"stop"`, returning the firesale object. Both owner and device principals may
   start/stop firesales (bearer or cookie); demo mode refuses with **409**. Both actions are idempotent.
