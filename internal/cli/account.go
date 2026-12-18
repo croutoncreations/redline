@@ -13,7 +13,7 @@ import (
 	"github.com/croutoncreations/redline/internal/apiclient"
 )
 
-const accountUsage = `usage: redline account <list|add|edit|disable|enable|remove|discover|profiles|add-profile|add-openai-credits|add-claude-credits|set-session-key|set-api-key|clear-keys>
+const accountUsage = `usage: redline account <list|add|edit|disable|enable|remove|discover|profiles|add-profile|add-antigravity|add-openai-credits|add-claude-credits|set-session-key|set-api-key|clear-keys>
 
   list                                   accounts, where each comes from, and their status
   discover <claude|codex>                OpenUsage cards on this Mac and which account reads each
@@ -21,6 +21,9 @@ const accountUsage = `usage: redline account <list|add|edit|disable|enable|remov
   add-profile <id> --dir ~/.claude-cc-NAME [--label L] [--dry-run]
                                          watch a Claude Code profile's own login (read-only); runs on this
                                          account start Claude Code with that profile
+  add-antigravity [--prefix antigravity] [--pools gemini,partner] [--label L] [--agy-path PATH] [--dry-run]
+                                         watch Google Antigravity quota through the signed-in agy CLI, one
+                                         account per model group; jobs run on it with the antigravity harness
   add <id> --provider claude [--label L] [--card claude@abcd1234] [--openusage-url URL] [--source openusage|auto|native]
   edit <id> [--label L] [--card C] [--openusage-url URL] [--source S]
   disable <id> | enable <id>             keep an account on file but stop or restart watching it
@@ -51,21 +54,22 @@ Redline never signs in for you and stores no passwords or tokens. Changes apply
 when the Redline service restarts.`
 
 type cliAccount struct {
-	WeeklyPolicy   string   `json:"weekly_policy,omitempty"`
-	SessionReserve *float64 `json:"session_reserve,omitempty"`
-	ID             string   `json:"id"`
-	Provider       string   `json:"provider"`
-	Label          string   `json:"label"`
-	UsageSource    string   `json:"usage_source"`
-	OpenUsageCard  string   `json:"openusage_card"`
-	ClaudeDir      string   `json:"claude_config_dir"`
-	Origin         string   `json:"origin"`
-	Disabled       bool     `json:"disabled"`
-	Running        bool     `json:"running"`
-	Pending        string   `json:"pending"`
-	Status         string   `json:"status"`
-	LastError      string   `json:"last_error"`
-	SignIn         string   `json:"sign_in"`
+	WeeklyPolicy    string   `json:"weekly_policy,omitempty"`
+	SessionReserve  *float64 `json:"session_reserve,omitempty"`
+	ID              string   `json:"id"`
+	Provider        string   `json:"provider"`
+	Label           string   `json:"label"`
+	UsageSource     string   `json:"usage_source"`
+	OpenUsageCard   string   `json:"openusage_card"`
+	ClaudeDir       string   `json:"claude_config_dir"`
+	AntigravityPool string   `json:"antigravity_pool"`
+	Origin          string   `json:"origin"`
+	Disabled        bool     `json:"disabled"`
+	Running         bool     `json:"running"`
+	Pending         string   `json:"pending"`
+	Status          string   `json:"status"`
+	LastError       string   `json:"last_error"`
+	SignIn          string   `json:"sign_in"`
 }
 
 type cliAccounts struct {
@@ -261,6 +265,9 @@ func writeAccounts(output io.Writer, response cliAccounts) {
 		reads := account.OpenUsageCard
 		if account.ClaudeDir != "" {
 			reads = "profile " + account.ClaudeDir
+		}
+		if account.AntigravityPool != "" {
+			reads = "agy " + account.AntigravityPool + " pool"
 		}
 		if reads == "" {
 			reads = "default login (" + account.UsageSource + ")"
