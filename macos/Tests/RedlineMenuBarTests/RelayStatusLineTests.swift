@@ -80,13 +80,13 @@ struct RelayStatusLineTests {
     /// other seven. Flagged in the final report for the integrating session.
     @Test("needs_license (string chosen to match the tone of the specified strings; not verbatim from spec)")
     func needsLicense() {
-        #expect(RelayStatusLine.line(for: status(state: .needsLicense, connection: .disconnected)) == "Relay: license required")
+        #expect(RelayStatusLine.line(for: status(state: .needsLicense, connection: .disconnected)) == "Relay: sign in required")
     }
 
     /// Same note as `needsLicense`: chosen, not quoted from the spec text.
     @Test("invalid_key (string chosen to match the tone of the specified strings; not verbatim from spec)")
     func invalidKey() {
-        #expect(RelayStatusLine.line(for: status(state: .invalidKey, connection: .disconnected)) == "Relay: invalid key")
+        #expect(RelayStatusLine.line(for: status(state: .invalidKey, connection: .disconnected)) == "Relay: signed out")
     }
 
     @Test("shortDate formats an ISO 8601 timestamp as a short calendar date")
