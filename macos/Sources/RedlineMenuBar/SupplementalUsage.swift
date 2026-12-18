@@ -50,6 +50,7 @@ struct SupplementalUsage: View {
 
     init(report: CursorUsageReport, group: CursorMeter.Group, compact: Bool, now: Date) {
         self.compact = compact
+        // Match Android's CapacityRingsModels display names for Cursor pools and Grok Bot.
         provider = "grok"
         let stale = report.isStale(now: now)
         let sources = report.meters(in: group).filter { $0.boundedLimit != nil }
@@ -121,13 +122,24 @@ struct SupplementalUsage: View {
         }.frame(minHeight: 49, alignment: .top)
     }
 
+    private var accessibilityText: String {
+        let readings = meters.map { meter in
+            "\(meter.label) \(meter.resetText) pace \(meter.signedGap)"
+        }
+        return ([spoken] + readings).joined(separator: ". ")
+    }
+
+    private var header: some View {
+        HStack(spacing: 5) {
+            Image(nsImage: ProviderArtwork.image(for: provider, template: provider != "anthropic-api-credits", size: 16))
+                .resizable().frame(width: 16, height: 16)
+            Text(title).font(.system(size: compact ? 12 : 14, weight: .semibold)).truncationMode(.middle)
+        }
+    }
+
     var body: some View {
         VStack(spacing: 4) {
-            HStack(spacing: 5) {
-                Image(nsImage: ProviderArtwork.image(for: provider, template: provider != "anthropic-api-credits", size: 16))
-                    .resizable().frame(width: 16, height: 16)
-                Text(title).font(.system(size: compact ? 12 : 14, weight: .semibold)).truncationMode(.middle)
-            }
+            header
             dial
             Text(state).fontWeight(.medium)
             Text(subtitle).minimumScaleFactor(0.85).foregroundStyle(.secondary).frame(height: 19)
@@ -141,6 +153,6 @@ struct SupplementalUsage: View {
         .onHover { hovering = $0 }
         .help(spoken)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(spoken + ". " + meters.map { $0.label + " " + $0.resetText + " pace " + $0.signedGap }.joined(separator: ". "))
+        .accessibilityLabel(accessibilityText)
     }
 }
