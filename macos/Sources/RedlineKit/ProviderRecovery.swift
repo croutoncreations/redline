@@ -23,6 +23,8 @@ public enum ProviderRecovery {
             "codex login"
         case "cursor":
             "agent login"
+        case "antigravity":
+            "agy login"
         default:
             nil
         }
