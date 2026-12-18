@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -19,10 +20,29 @@ import (
 	core "github.com/croutoncreations/redline/mobile/core"
 )
 
+// Crouton HQ hosts the paid relay; the accounts service is its issuer.
 const (
-	DefaultHostedRelayURL = "https://redline-relay.croutoncreations.com"
-	DefaultIssuerURL      = "https://redline.croutoncreations.com/api"
+	productionHostedRelayURL = "https://redline-relay.croutonhq.com"
+	productionIssuerURL      = "https://account.croutonhq.com/api/redline"
+	stagingHostedRelayURL    = "https://redline-relay.croutonhq.online"
+	stagingIssuerURL         = "https://account.croutonhq.online/api/redline"
+	// Previous pre-cutover hosted relay URL accepted when reading existing
+	// state files so upgraded installations can start and re-sign in cleanly.
+	legacyHostedRelayURL = "https://redline-relay.croutoncreations.com"
 )
+
+// DefaultHostedRelayURL and DefaultIssuerURL are the hosted relay and its
+// issuer. REDLINE_RELAY_HOSTED=staging selects Crouton HQ's staging pair for
+// pre-release testing; it can only choose between these fixed hosts, never an
+// arbitrary URL, and must be set before `redline serve` starts.
+var DefaultHostedRelayURL, DefaultIssuerURL = hostedRelayEndpoints(os.Getenv("REDLINE_RELAY_HOSTED"))
+
+func hostedRelayEndpoints(selector string) (relayURL, issuerURL string) {
+	if selector == "staging" {
+		return stagingHostedRelayURL, stagingIssuerURL
+	}
+	return productionHostedRelayURL, productionIssuerURL
+}
 
 type RelayMode string
 
@@ -202,7 +222,7 @@ func validateRelayManagedState(state RelayManagedState) error {
 			return fmt.Errorf("off relay state must not retain connection settings")
 		}
 	case RelayModeHosted:
-		if state.URL != "" && state.URL != DefaultHostedRelayURL {
+		if state.URL != "" && state.URL != DefaultHostedRelayURL && state.URL != legacyHostedRelayURL {
 			return fmt.Errorf("hosted relay mode must use %s", DefaultHostedRelayURL)
 		}
 		if state.IssuerURL != "" {
@@ -421,8 +441,14 @@ func ResolveRelayBootstrap(bootstrap RelayBootstrap) (RelayManagedState, error) 
 		// Earlier builds wrote the hosted relay's own address as `url:`. A URL
 		// normally selects self-hosted mode, which then rejects the hosted
 		// address; read it as what the user meant instead.
-		if strings.TrimRight(relayURL, "/") == DefaultHostedRelayURL {
+		hostedURL := DefaultHostedRelayURL
+		if trimmed := strings.TrimRight(relayURL, "/"); trimmed == DefaultHostedRelayURL {
 			relayURL = ""
+		} else if trimmed == legacyHostedRelayURL {
+			relayURL = ""
+			if issuerURL != "" {
+				hostedURL = legacyHostedRelayURL
+			}
 		}
 		if relayURL != "" {
 			if issuerURL != "" {
@@ -433,7 +459,7 @@ func ResolveRelayBootstrap(bootstrap RelayBootstrap) (RelayManagedState, error) 
 			if issuerURL == "" {
 				issuerURL = DefaultIssuerURL
 			}
-			state = RelayManagedState{Mode: RelayModeHosted, URL: DefaultHostedRelayURL, IssuerURL: issuerURL}
+			state = RelayManagedState{Mode: RelayModeHosted, URL: hostedURL, IssuerURL: issuerURL}
 		}
 	}
 	if err := validateRelayManagedState(state); err != nil {
