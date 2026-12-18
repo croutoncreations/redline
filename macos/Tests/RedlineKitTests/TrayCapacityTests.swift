@@ -37,6 +37,11 @@ struct TrayCapacityTests {
             let window = AccountTrayWindow(value: "", reset: "", detail: "", spoken: "", percent: left, outOfDate: left == nil)
             return TrayMeter(window, raw, label: "5-hour", period: 604800, now: now)
         }
+        #expect(meter(65, seconds: 9000).signedGap == "+15")
+        #expect(meter(50, seconds: 9000).signedGap == "0")
+        #expect(meter(45, seconds: 9000).signedGap == "−5")
+        #expect(meter(nil, seconds: 9000).signedGap == "—")
+        #expect(meter(nil, seconds: 9000).resetText == "last known")
         #expect(meter(65, seconds: 9000).pace == "15 pts spare")
         #expect(meter(45, seconds: 9000).pace == "On pace")
         #expect(meter(44, seconds: 9000).pace == "6 pts behind")

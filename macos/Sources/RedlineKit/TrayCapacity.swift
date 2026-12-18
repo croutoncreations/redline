@@ -10,6 +10,20 @@ public struct TrayMeter: Sendable {
         guard let percent, let mark else { return nil }
         return percent - mark
     }
+    /// Percentage points relative to even spend, including small on-pace differences.
+    public var signedGap: String {
+        guard let gap else { return "—" }
+        if gap == 0 { return "0" }
+        return gap > 0 ? "+\(gap)" : "−\(-gap)"
+    }
+
+    public var resetText: String {
+        if window.outOfDate { return "last known" }
+        if window.reset == "first use" { return "not started" }
+        if window.reset.isEmpty { return "—" }
+        return window.reset
+    }
+
     public var pace: String {
         guard let gap else { return "" }
         if gap >= 15 { return "\(gap) pts spare" }

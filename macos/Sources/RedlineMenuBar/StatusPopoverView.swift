@@ -247,8 +247,16 @@ struct StatusPopoverView: View {
             HStack {
                 sectionLabel("USAGE REMAINING")
                 Spacer()
-                Text(layout == .grid ? "\(outer) outer · 5-hour inner" : layout == .bars ? "Resets in" : "1 account")
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                Group {
+                    if layout == .bars {
+                        HStack(spacing: 5) {
+                            Text("Resets in")
+                            Text("Pace").frame(width: 32, alignment: .trailing)
+                        }.padding(.trailing, 12)
+                    } else {
+                        Text(layout == .grid ? "\(outer) outer · 5-hour inner" : "1 account")
+                    }
+                }.font(.system(size: 11)).foregroundStyle(.secondary)
             }
             if accounts.count > 6 { UsageKey() }
             ScrollViewReader { proxy in
