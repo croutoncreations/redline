@@ -21,6 +21,8 @@ struct StatusPopoverView: View {
 
     @FocusState private var usageFocused: Bool
     @State private var highlightedID: String?
+    @State private var grokGroup: CursorMeter.Group?
+    private var items: [TrayItem] { snapshot.map(TrayItem.items) ?? [] }
 
     private var snapshot: DashboardSnapshot? { model.snapshot }
     private var trayState: TrayState? { snapshot.map { TrayState(snapshot: $0) } }
@@ -32,13 +34,18 @@ struct StatusPopoverView: View {
             Divider()
             if let selected = snapshot?.providers.first(where: { $0.id == model.expandedAccountID && !$0.isAPICredits }) {
                 accountDetails(selected)
+            } else if let credit = snapshot?.providers.first(where: { $0.isAPICredits && $0.id == model.expandedCreditsAccountID }) {
+                supplementalDetails(.account(credit))
+            } else if let group = grokGroup, let report = snapshot?.cursorUsage,
+                      report.meters(in: group).contains(where: { $0.boundedLimit != nil }) {
+                supplementalDetails(.grok(report, group))
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         installationSafetySection
                         failureSection
                         providerGrid
-                        if let cursor = snapshot?.cursorUsage {
+                        if let cursor = snapshot?.cursorUsage, !cursor.meters.contains(where: { $0.boundedLimit != nil }) {
                             CursorUsageSection(
                                 report: cursor,
                                 scheduled: snapshot?.providers.contains { $0.provider == "cursor" } ?? false
@@ -204,10 +211,10 @@ struct StatusPopoverView: View {
 
     @ViewBuilder private var providerGrid: some View {
         let accounts = snapshot?.providers.filter { !$0.isAPICredits } ?? []
-        let credits = snapshot?.providers.filter(\.isAPICredits) ?? []
-        if !accounts.isEmpty {
+        let entries = items
+        if !entries.isEmpty {
             TimelineView(.everyMinute) { _ in
-                overview(accounts, now: Date())
+                overview(entries, now: Date())
             }
             ForEach(accounts) { account in
                 if let pending = pendingResetSummary(account) {
@@ -223,32 +230,24 @@ struct StatusPopoverView: View {
                 }
             }
         }
-        ForEach(credits) { account in
-            APICreditsCardView(
-                account: account,
-                expanded: Binding(
-                    get: { model.expandedCreditsAccountID == account.id },
-                    set: { model.expandedCreditsAccountID = $0 ? account.id : nil }
-                ),
-                pausing: model.providersBeingControlled.contains(account.id),
-                setPaused: { paused in Task { await model.setPaused(paused, providerID: account.id) } }
-            )
-        }
-        if accounts.isEmpty && credits.isEmpty {
+        if entries.isEmpty {
             emptyRow("Usage data is not available yet.", symbol: "chart.bar.xaxis")
         }
     }
 
-    private func overview(_ accounts: [ProviderSummary], now: Date) -> some View {
+    private func overview(_ accounts: [TrayItem], now: Date) -> some View {
+        let subscriptions = snapshot?.providers.filter { !$0.isAPICredits } ?? []
         let layout = UsageLayout(count: accounts.count)
         let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 8), count: layout == .grid ? 3 : 1)
-        let outer = accounts.contains { $0.accountWindowLabel == "Monthly" } ? "Weekly/monthly" : "Weekly"
+        let outer = subscriptions.contains { $0.accountWindowLabel == "Monthly" } ? "Weekly/monthly" : "Weekly"
         return VStack(spacing: 10) {
             HStack {
                 sectionLabel("USAGE REMAINING")
                 Spacer()
                 Group {
-                    if layout == .bars {
+                    if subscriptions.isEmpty {
+                        Text("Pace in percentage points")
+                    } else if layout == .bars {
                         HStack(spacing: 5) {
                             Text("Resets in")
                             Text("Pace").frame(width: 32, alignment: .trailing)
@@ -264,10 +263,9 @@ struct StatusPopoverView: View {
                 LazyVGrid(columns: columns, spacing: 8) {
                     ForEach(accounts) { account in
                         Button {
-                            highlightedID = account.id
-                            model.expandedAccountID = account.id
+                            select(account)
                         } label: {
-                            UsageTile(account, layout: layout, now: now)
+                            tile(account, layout: layout, now: now)
                         }
                         .buttonStyle(.plain)
                         .focusable(false)
@@ -295,10 +293,10 @@ struct StatusPopoverView: View {
                     highlightedID = target
                     proxy.scrollTo(target)
                 }
-                .onKeyPressIfAvailable { model.expandedAccountID = accounts[index].id }
+                .onKeyPressIfAvailable { select(accounts[index]) }
                 .background {
                     if #unavailable(macOS 14.0), usageFocused {
-                        Button("") { model.expandedAccountID = accounts[index].id }
+                        Button("") { select(accounts[index]) }
                             .keyboardShortcut(.return, modifiers: []).focusable(false)
                             .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
                     }
@@ -309,6 +307,58 @@ struct StatusPopoverView: View {
             }
             if accounts.count <= 6 { UsageKey() }
         }
+    }
+
+    private func select(_ item: TrayItem) {
+        highlightedID = item.id
+        model.expandedAccountID = nil
+        model.expandedCreditsAccountID = nil
+        grokGroup = nil
+        switch item {
+        case .account(let account):
+            if account.isAPICredits { model.expandedCreditsAccountID = account.id }
+            else { model.expandedAccountID = account.id }
+        case .grok(_, let group): grokGroup = group
+        }
+    }
+
+    @ViewBuilder private func tile(_ item: TrayItem, layout: UsageLayout, now: Date) -> some View {
+        switch item {
+        case .account(let account):
+            if let card = APICreditsCard(account: account, now: now) {
+                SupplementalUsage(account: account, card: card, compact: layout == .grid, now: now)
+            } else {
+                UsageTile(account, layout: layout, now: now)
+            }
+        case .grok(let report, let group):
+            SupplementalUsage(report: report, group: group, compact: layout == .grid, now: now)
+        }
+    }
+
+    private func supplementalDetails(_ item: TrayItem) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                model.expandedCreditsAccountID = nil
+                grokGroup = nil
+            } label: {
+                Label("All accounts", systemImage: "chevron.left")
+            }.keyboardShortcut(.cancelAction)
+            if let error = model.actionError { Text(error).font(.caption).foregroundStyle(.red) }
+            ScrollView {
+                TimelineView(.everyMinute) { _ in
+                    tile(item, layout: .gauges, now: Date())
+                }
+                switch item {
+                case .account(let account):
+                    APICreditsCardView(account: account, expanded: .constant(true),
+                                       pausing: model.providersBeingControlled.contains(account.id),
+                                       setPaused: { paused in Task { await model.setPaused(paused, providerID: account.id) } },
+                                       showToggle: false)
+                case .grok(let report, _):
+                    CursorUsageSection(report: report, scheduled: snapshot?.providers.contains { $0.provider == "cursor" } ?? false)
+                }
+            }
+        }.padding(14)
     }
 
     private func accountDetails(_ account: ProviderSummary) -> some View {

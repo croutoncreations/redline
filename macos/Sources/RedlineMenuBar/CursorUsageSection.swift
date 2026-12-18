@@ -22,11 +22,11 @@ struct CursorUsageSection: View {
         let freshness = report.freshness(now: now)
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 7) {
-                Text("C")
+                Text("G")
                     .font(.system(size: 11, weight: .bold, design: .monospaced))
                     .frame(width: 17, height: 17)
                     .background(Color.primary.opacity(0.1), in: RoundedRectangle(cornerRadius: 4))
-                Text("Cursor").font(.system(size: 12, weight: .semibold))
+                Text("Grok").font(.system(size: 12, weight: .semibold))
                 if let plan = report.plan {
                     Text(plan)
                         .font(.system(size: 8, weight: .semibold, design: .monospaced))
@@ -114,11 +114,11 @@ struct CursorUsageSection: View {
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
                     .foregroundStyle(meter.isExhausted ? .red : .primary)
             }
-            if let percent = meter.remainingPercent {
-                // Same direction and thresholds as the provider gauges.
-                ProgressView(value: percent, total: 100)
-                    .tint(meter.isExhausted || percent < 15 ? .red : percent < 35 ? .orange : .green)
-                    .accessibilityLabel("\(meter.label) \(Int(percent.rounded()))% remaining")
+            if meter.boundedLimit != nil && !stale {
+                let window = TrayMeter.grok(meter, stale: false, now: now)
+                if window.gap != nil {
+                    Text("Pace " + window.signedGap + " pts").font(.caption).foregroundStyle(.secondary)
+                }
             }
             Text(CursorUsageFormat.resetLine(for: meter, now: now))
                 .font(.system(size: 9))

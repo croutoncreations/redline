@@ -49,3 +49,34 @@ struct TrayCapacityTests {
         #expect(meter(50, seconds: 0).mark == nil)
     }
 }
+
+extension TrayCapacityTests {
+    @Test func promotionalPaceWeightsGrantsByAmount() throws {
+        let json = #"""
+        {"id":"credit","provider":"anthropic-api-credits","account_status":"ok",
+         "snapshot":{"credits":{"promo_remaining":60,"promo_granted":100,"expires_at":"\#(stamp(100))",
+           "grants":[{"kind":"promo","amount":75,"remaining":40,"effective_at":"\#(stamp(-300))","expires_at":"\#(stamp(100))"},
+                     {"kind":"promo","amount":25,"remaining":20,"effective_at":"\#(stamp(-100))","expires_at":"\#(stamp(300))"},
+                     {"kind":"purchase","amount":500,"remaining":500,"expires_at":"\#(stamp(600))"}]}}}
+        """#
+        let account = try JSONDecoder().decode(ProviderSummary.self, from: Data(json.utf8))
+        let card = try #require(APICreditsCard(account: account, now: now))
+        let meter = TrayMeter.promotional(account, card: card, now: now)
+        #expect(meter.percent == 60)
+        #expect(meter.mark == 37 && meter.gap == 23)
+        #expect(meter.resetText == "2m")
+        let later = now.addingTimeInterval(101)
+        let stale = try #require(APICreditsCard(account: account, now: later))
+        let expired = TrayMeter.promotional(account, card: stale, now: later)
+        #expect(expired.percent == nil && expired.mark == nil && expired.resetText == "last known")
+    }
+
+    @Test func grokUsesReportedWindowAndSuppressesStalePace() throws {
+        let json = #"{"key":"bot","label":"Grok Bot","group":"weekly","unit":"percent","used":30,"limit":100,"window_seconds":7200,"resets_at":"\#(stamp(3600))"}"#
+        let raw = try JSONDecoder().decode(CursorMeter.self, from: Data(json.utf8))
+        let meter = TrayMeter.grok(raw, stale: false, now: now)
+        #expect(meter.percent == 70 && meter.gap == 20 && meter.resetText == "1h")
+        let stale = TrayMeter.grok(raw, stale: true, now: now)
+        #expect(stale.percent == nil && stale.mark == nil && stale.resetText == "last known")
+    }
+}

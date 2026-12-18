@@ -124,8 +124,9 @@ public struct CursorMeter: Codable, Sendable, Equatable, Identifiable {
     /// Nil when Cursor gave no denominator; never invented.
     public let limit: Double?
     public let resetsAt: String?
+    public let windowSeconds: Int?
 
-    public init(key: String, label: String, group: String, unit: String, used: Double, limit: Double? = nil, resetsAt: String? = nil) {
+    public init(key: String, label: String, group: String, unit: String, used: Double, limit: Double? = nil, resetsAt: String? = nil, windowSeconds: Int? = nil) {
         self.key = key
         self.label = label
         self.group = group
@@ -133,11 +134,13 @@ public struct CursorMeter: Codable, Sendable, Equatable, Identifiable {
         self.used = used
         self.limit = limit
         self.resetsAt = resetsAt
+        self.windowSeconds = windowSeconds
     }
 
     enum CodingKeys: String, CodingKey {
         case key, label, group, unit, used, limit
         case resetsAt = "resets_at"
+        case windowSeconds = "window_seconds"
     }
 
     /// A positive limit, or nil. Zero is treated as "no denominator".
