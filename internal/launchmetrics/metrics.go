@@ -10,7 +10,10 @@ import (
 
 	"github.com/croutoncreations/redline/internal/accounting"
 	"github.com/croutoncreations/redline/internal/capacity"
+	"github.com/croutoncreations/redline/internal/decision"
 	"github.com/croutoncreations/redline/internal/domain"
+	"github.com/croutoncreations/redline/internal/harness"
+	"github.com/croutoncreations/redline/internal/store"
 )
 
 type Status string
@@ -36,6 +39,9 @@ type Input struct {
 	Runs            map[string]domain.Run
 	RunObservations map[string][]capacity.TokenObservation
 	Capacity        map[string]ProviderCapacity
+	// ShortWindows holds each account's 5-hour window readings in the
+	// report range, oldest first. Accounts without one are left out.
+	ShortWindows map[string][]store.ShortWindowReading
 }
 
 type DecisionMetrics struct {
@@ -46,6 +52,13 @@ type DecisionMetrics struct {
 	Errors          int     `json:"errors"`
 	NoEligibleTask  int     `json:"no_eligible_task"`
 	WaitRate        float64 `json:"wait_rate"`
+	// ShortWindowBlocks counts checks that waited because the 5-hour
+	// window was down to its protected reserve, whatever the weekly window
+	// said. ShortWindowBlockRate is their share of decided checks (RUN,
+	// WAIT, UNKNOWN): how often the 5-hour window, rather than the week,
+	// was what stopped work.
+	ShortWindowBlocks    int     `json:"short_window_blocks"`
+	ShortWindowBlockRate float64 `json:"short_window_block_rate"`
 }
 
 type JobMetrics struct {
@@ -54,6 +67,9 @@ type JobMetrics struct {
 	Failed         int     `json:"failed"`
 	Active         int     `json:"active"`
 	CompletionRate float64 `json:"completion_rate"`
+	// ShortLimitFailures counts failed runs that the provider's 5-hour
+	// limit cut off mid-run (Antigravity reports it as its own error).
+	ShortLimitFailures int `json:"short_limit_failures"`
 }
 
 type AllowanceMetrics struct {
@@ -90,6 +106,8 @@ type ProviderMetrics struct {
 	Jobs      JobMetrics       `json:"jobs"`
 	Allowance AllowanceMetrics `json:"allowance_conversion"`
 	Reclaimed ReclaimedMetrics `json:"capacity_reclaimed"`
+	// ShortWindows is set for accounts with a 5-hour window.
+	ShortWindows *ShortWindowMetrics `json:"short_windows,omitempty"`
 }
 
 type Report struct {
@@ -113,6 +131,8 @@ type providerAccumulator struct {
 func Build(in Input) Report {
 	report := Report{Since: in.Since.UTC(), Until: in.Until.UTC(), Methodology: []string{
 		"Decision rates include automatic scheduler checks only; manual evaluations and executions are excluded.",
+		"Short-window block rate is the share of decided automatic checks that waited because the 5-hour window was at its protected reserve.",
+		"short_windows counts each distinct 5-hour window read in the range (identified by its reset time) and how many were read at or under 1% left; minutes_exhausted runs from the first such reading to the reset. Short-limit failures are runs Antigravity stopped with its 5-hour limit error.",
 		"Allowance conversion uses run-scoped token evidence and the empirical weekly bucket calibration; unavailable evidence is never imputed.",
 		"Capacity reclaimed includes completed jobs admitted by the discrete window-slots overflow rule. It is measured managed usage, not a counterfactual claim that all usage would otherwise have expired.",
 		ProfileUsageMethodology,
@@ -159,6 +179,10 @@ func Build(in Input) Report {
 			if run.CompletedAt != nil && !run.CompletedAt.Before(in.Since) && run.CompletedAt.Before(in.Until) {
 				report.Jobs.Failed++
 				item.metrics.Jobs.Failed++
+				if harness.IsAntigravityShortLimitFailure(run.Error) {
+					report.Jobs.ShortLimitFailures++
+					item.metrics.Jobs.ShortLimitFailures++
+				}
 			} else {
 				report.Jobs.Active++
 				item.metrics.Jobs.Active++
@@ -180,6 +204,10 @@ func Build(in Input) Report {
 		item.metrics.Allowance, item.metrics.Reclaimed = estimateAllowance(
 			in, name, item.completedRuns,
 		)
+		if readings, ok := in.ShortWindows[name]; ok {
+			summary := SummarizeShortWindows(readings, in.Until)
+			item.metrics.ShortWindows = &summary
+		}
 		report.Providers = append(report.Providers, item.metrics)
 	}
 	return report
@@ -201,9 +229,13 @@ func countDecision(metrics *DecisionMetrics, attempt domain.DispatchAttempt) {
 	if attempt.Outcome == domain.DispatchNoTask {
 		metrics.NoEligibleTask++
 	}
+	if attempt.Decision == "WAIT" && decision.IsShortWindowBlock(attempt.Reason) {
+		metrics.ShortWindowBlocks++
+	}
 	denominator := metrics.Run + metrics.Wait + metrics.Unknown
 	if denominator > 0 {
 		metrics.WaitRate = float64(metrics.Wait) / float64(denominator)
+		metrics.ShortWindowBlockRate = float64(metrics.ShortWindowBlocks) / float64(denominator)
 	}
 }
 
