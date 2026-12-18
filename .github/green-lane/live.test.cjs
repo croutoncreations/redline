@@ -54,6 +54,8 @@ for(const [name,edit] of Object.entries({
  evaluator504:f=>f.run=()=>{throw Object.assign(new Error('Command failed: /tmp/green-lane-check\nError: failed to fetch PR: GitHub API error 504\n'),{status:1,stderr:'Error: failed to fetch PR: GitHub API error 504\n'})},
  evaluatorTransport:f=>f.run=()=>{throw Object.assign(new Error('Command failed'),{status:1,stderr:'Error: Get "https://api.github.com/x": read tcp: connection reset by peer\n'})},
  evaluatorHTTP500:f=>f.run=()=>{throw Object.assign(new Error('Command failed'),{status:1,stderr:'GitHub API GET https://api.github.com/x returned 500 Internal Server Error: retry the request\n'})},
+ evaluatorHTTP501:f=>f.run=()=>{throw Object.assign(new Error('Command failed'),{status:1,stderr:'GitHub API GET https://api.github.com/x returned 501 Not Implemented: retry the request\n'})},
+ evaluatorHTTP507:f=>f.run=()=>{throw Object.assign(new Error('Command failed'),{status:1,stderr:'GitHub API GET https://api.github.com/x returned 507 Insufficient Storage\n'})},
  evaluatorTimeout:f=>f.run=()=>{throw Object.assign(new Error('spawnSync ETIMEDOUT'),{code:'ETIMEDOUT',signal:'SIGTERM'})},
  octokit502:f=>f.github.rest.git.getRef=async()=>{throw httpError(502,'Bad Gateway')},
  octokitFetchFailed:f=>f.github.rest.pulls.get=async()=>{throw new Error('fetch failed')},
@@ -68,6 +70,7 @@ for(const [name,edit] of Object.entries({
 });
 for(const [name,edit] of Object.entries({
  evaluator401:f=>f.run=()=>{throw Object.assign(new Error('Command failed'),{status:1,stderr:'Error: failed to fetch PR: GitHub API error 401\n'})},
+ evaluatorHTTP404:f=>f.run=()=>{throw Object.assign(new Error('Command failed'),{status:1,stderr:'GitHub API GET https://api.github.com/x returned 404 Not Found: check the repository\n'})},
  octokit403:f=>f.github.rest.git.getRef=async()=>{throw httpError(403,'Resource not accessible')},
  badJSON:f=>f.run=()=>'not json',
 }))test(`non-transient error still fails closed: ${name}`,async()=>{const f=fixture();edit(f);await assert.rejects(run(f));assert.equal(f.merges.length,0)});
