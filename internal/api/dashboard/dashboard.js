@@ -1048,7 +1048,7 @@ function renderTasks(tasks) {
     const interval = task.type === 'recurring' ? duration(task.min_interval) : 'Runs once';
     const recurrence = (schedulerOff ? 'Waiting for global scheduling' : interval) + firesaleInterval;
     const status = schedulerOff ? 'Ready · scheduler off' : task.state;
-    return `<tr class="task-row" data-task-row="${escapeHTML(task.id)}" tabindex="0"><td><span class="priority">P${task.priority}</span></td><td><span class="job-name">${escapeHTML(task.name)}</span><span class="subtle">${escapeHTML(task.id)}</span></td><td><span class="tier tier-${escapeHTML(task.dispatch_tier || 'behind')}">${escapeHTML(dispatchTierLabel(task.dispatch_tier || 'behind'))}</span></td><td><span class="tag">${escapeHTML(task.provider_account_id)}</span><span class="tag">${escapeHTML(task.model || task.harness_type)}</span></td><td><span class="job-name">${escapeHTML(task.type === 'one_off' ? 'One-off' : title(task.type))}</span><span class="subtle">${escapeHTML(recurrence)}${task.require_repo_change ? ' · repo change required' : ''}</span></td><td><span class="status ${schedulerOff ? 'wait' : escapeHTML(task.state)}">${escapeHTML(status)}</span></td><td><button class="manage-button" type="button" data-task="${escapeHTML(task.id)}">Manage</button></td></tr>`;
+    return `<tr class="task-row" data-task-row="${escapeHTML(task.id)}" tabindex="0"><td><span class="priority">P${task.priority}</span></td><td><span class="job-name">${escapeHTML(task.name)}</span><span class="subtle">${escapeHTML(task.id)}</span></td><td><span class="tier tier-${escapeHTML(task.dispatch_tier || 'behind')}">${escapeHTML(dispatchTierLabel(task.dispatch_tier || 'behind'))}</span></td><td><span class="tag">${escapeHTML(task.provider_account_id)}</span><span class="tag">${escapeHTML(task.model || task.harness_type)}</span></td><td><span class="job-name">${escapeHTML(task.type === 'one_off' ? 'One-off' : title(task.type))}</span><span class="subtle">${escapeHTML(recurrence)}${task.require_repo_change ? ' · repo change required' : ''}</span></td><td><span class="status ${schedulerOff ? 'wait' : escapeHTML(task.state)}">${escapeHTML(status)}</span></td><td><button class="manage-button" type="button" data-task="${escapeHTML(task.id)}" aria-label="Manage ${escapeHTML(task.name)}">Manage</button></td></tr>`;
   }).join('') : '<tr><td colspan="7" class="empty">No jobs are queued yet. Create one to start using spare capacity.</td></tr>';
   document.querySelectorAll('.manage-button').forEach(button => button.addEventListener('click',event => { event.stopPropagation(); openTask(button.dataset.task); }));
   document.querySelectorAll('[data-task-row]').forEach(row => {
@@ -1241,6 +1241,8 @@ function contentText(content) {
   if (!Array.isArray(content)) return '';
   return content.filter(item => item?.type === 'text' && item.text).map(item => item.text).join('\n');
 }
+// A message's content is a plain string or an array of blocks.
+function contentBlocks(content) { return Array.isArray(content) ? content : []; }
 function formattedLogLine(line) {
   let event;
   try { event = JSON.parse(line); } catch (_) { return line; }
@@ -1258,12 +1260,12 @@ function formattedLogLine(line) {
   }
   if (type === 'assistant') {
     const text = contentText(event.message?.content);
-    const tools = (event.message?.content || []).filter(item => item?.type === 'tool_use').map(item => item.name).filter(Boolean);
+    const tools = contentBlocks(event.message?.content).filter(item => item?.type === 'tool_use').map(item => item.name).filter(Boolean);
     return text ? `ASSISTANT\n${text}` : tools.length ? `TOOLS\n${tools.join(' · ')}` : 'ASSISTANT · response metadata';
   }
   if (type === 'user') {
     const text = contentText(event.message?.content);
-    const toolResults = (event.message?.content || []).filter(item => item?.type === 'tool_result').length;
+    const toolResults = contentBlocks(event.message?.content).filter(item => item?.type === 'tool_result').length;
     return text ? `USER\n${text}` : toolResults ? `TOOL RESULTS · ${toolResults}` : 'USER · message metadata';
   }
   if (type === 'result') {

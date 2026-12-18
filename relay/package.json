@@ -7,7 +7,9 @@
     "dev": "wrangler dev",
     "test": "vitest run",
     "deploy": "node scripts/production-deploy-preflight.mjs && wrangler deploy --env production",
-    "deploy:self-hosted": "wrangler deploy"
+    "deploy:self-hosted": "wrangler deploy",
+    "deploy:hq-staging": "node scripts/production-deploy-preflight.mjs hq_staging && wrangler deploy --env hq_staging",
+    "deploy:hq": "node scripts/production-deploy-preflight.mjs hq && wrangler deploy --env hq"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.1.3",
