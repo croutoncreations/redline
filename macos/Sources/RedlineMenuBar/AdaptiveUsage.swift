@@ -82,8 +82,11 @@ struct UsageTile: View {
         badge = TrayResetBadge(account.snapshot, status: row.status, now: now)
     }
 
+    private var ringProvider: String { account.provider.lowercased() == "cursor" ? "grok" : account.provider }
+    private var ringName: String { ringProvider == "grok" ? "Grok" : account.displayName }
     private var compact: Bool { layout == .grid }
     private var state: (String, Color) {
+        if row.paused && row.status == .stale { return ("Paused · stale", .orange) }
         if row.status.needsAttention { return (row.status == .error ? "Unavailable" : row.status.word, .orange) }
         if row.paused { return ("Paused", .secondary) }
         if let lowest = [long.percent, short.percent].compactMap({ $0 }).min(), lowest < 15 {
@@ -191,12 +194,12 @@ struct UsageTile: View {
     var body: some View {
         VStack(spacing: compact ? 4 : 10) {
             HStack(spacing: 5) {
-                Image(nsImage: ProviderArtwork.image(for: account.provider, template: account.provider != "claude", size: 16))
+                Image(nsImage: ProviderArtwork.image(for: ringProvider, template: ringProvider != "claude", size: 16))
                     .resizable().frame(width: 16, height: 16)
                 Text(row.title).font(.system(size: compact ? 12 : 14, weight: .semibold))
                     .truncationMode(.middle).layoutPriority(1)
                 if !compact {
-                    Text([account.displayName, row.plan].compactMap { $0 }.joined(separator: " · ")).foregroundStyle(.secondary)
+                    Text([ringName, row.plan].compactMap { $0 }.joined(separator: " · ")).foregroundStyle(.secondary)
                     Spacer(minLength: 0)
                     status
                 }
@@ -238,7 +241,7 @@ struct UsageTile: View {
         .onHover { hovering = $0 }
         .help(row.spoken + " Pace is the difference from even spend in percentage points.")
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([account.displayName, row.spoken, long.gap == nil ? "" : long.label + " pace " + long.signedGap + " points", short.gap == nil ? "" : "5-hour pace " + short.signedGap + " points"].filter { !$0.isEmpty }.joined(separator: ". "))
+        .accessibilityLabel([ringName, row.spoken, long.gap == nil ? "" : long.label + " pace " + long.signedGap + " points", short.gap == nil ? "" : "5-hour pace " + short.signedGap + " points"].filter { !$0.isEmpty }.joined(separator: ". "))
     }
 }
 

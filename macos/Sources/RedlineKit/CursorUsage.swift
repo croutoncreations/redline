@@ -257,10 +257,11 @@ public enum CursorUsageFormat {
     }
 
     /// "Resets in 2d · Sat, Oct 11, 9:22 PM PDT", or the exhausted wording.
-    public static func resetLine(for meter: CursorMeter, now: Date = Date(), timeZone: TimeZone = .current, locale: Locale = .current) -> String {
+    public static func resetLine(for meter: CursorMeter, now: Date = Date(), stale: Bool = false, timeZone: TimeZone = .current, locale: Locale = .current) -> String {
         guard let reset = date(meter.resetsAt) else {
             return meter.boundedLimit == nil ? "No limit reported" : "Reset date not reported"
         }
+        if stale { return "Last reported reset · " + absolute(reset, timeZone: timeZone, locale: locale) }
         let prefix = meter.isExhausted ? "Available again" : "Resets"
         return "\(prefix) \(relative(reset, now: now)) · \(absolute(reset, timeZone: timeZone, locale: locale))"
     }

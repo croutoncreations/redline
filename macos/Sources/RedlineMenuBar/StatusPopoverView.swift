@@ -18,6 +18,8 @@ struct StatusPopoverActions {
 struct StatusPopoverView: View {
     @ObservedObject var model: PopoverViewModel
     let actions: StatusPopoverActions
+    var fixedNow: Date? = nil
+    private var clock: Date { fixedNow ?? Date() }
 
     @FocusState private var usageFocused: Bool
     @State private var highlightedID: String?
@@ -40,24 +42,26 @@ struct StatusPopoverView: View {
                       report.meters(in: group).contains(where: { $0.boundedLimit != nil }) {
                 supplementalDetails(.grok(report, group))
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        installationSafetySection
-                        failureSection
-                        providerGrid
-                        if let cursor = snapshot?.cursorUsage, !cursor.meters.contains(where: { $0.boundedLimit != nil }) {
-                            CursorUsageSection(
-                                report: cursor,
-                                scheduled: snapshot?.providers.contains { $0.provider == "cursor" } ?? false
-                            )
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 18) {
+                            installationSafetySection
+                            failureSection
+                            providerGrid(proxy)
+                            if let cursor = snapshot?.cursorUsage, !cursor.meters.contains(where: { $0.boundedLimit != nil }) {
+                                CursorUsageSection(
+                                    report: cursor,
+                                    scheduled: snapshot?.providers.contains { $0.provider == "cursor" } ?? false, fixedNow: fixedNow
+                                )
+                            }
+                            activitySection
+                            builderUpdatesPrompt
+                            if snapshot != nil { queueSection }
+                            recentRunsSection
+                            latestDecision
                         }
-                        activitySection
-                        builderUpdatesPrompt
-                        queueSection
-                        recentRunsSection
-                        latestDecision
+                        .padding(14)
                     }
-                    .padding(14)
                 }
             }
             Divider()
@@ -65,6 +69,11 @@ struct StatusPopoverView: View {
         }
         .frame(width: 420, height: 640)
         .background(.ultraThinMaterial)
+        .onDisappear {
+            model.closeDetails()
+            grokGroup = nil
+            highlightedID = nil
+        }
     }
 
     @ViewBuilder private var installationSafetySection: some View {
@@ -209,17 +218,17 @@ struct StatusPopoverView: View {
         .padding(.vertical, 10)
     }
 
-    @ViewBuilder private var providerGrid: some View {
+    @ViewBuilder private func providerGrid(_ proxy: ScrollViewProxy) -> some View {
         let accounts = snapshot?.providers.filter { !$0.isAPICredits } ?? []
         let entries = items
         if !entries.isEmpty {
             TimelineView(.everyMinute) { _ in
-                overview(entries, now: Date())
+                overview(entries, now: clock, proxy: proxy)
             }
             ForEach(accounts) { account in
                 if let pending = pendingResetSummary(account) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Label(account.id + " · " + pending.text, systemImage: "clock.arrow.circlepath").foregroundStyle(.blue)
+                        Label(AccountTrayRow(account: account, now: clock).title + " · " + pending.text, systemImage: "clock.arrow.circlepath").foregroundStyle(.blue)
                         HStack {
                             Text(pending.source).foregroundStyle(.secondary)
                             if let link = pending.link {
@@ -235,7 +244,7 @@ struct StatusPopoverView: View {
         }
     }
 
-    private func overview(_ accounts: [TrayItem], now: Date) -> some View {
+    private func overview(_ accounts: [TrayItem], now: Date, proxy: ScrollViewProxy) -> some View {
         let subscriptions = snapshot?.providers.filter { !$0.isAPICredits } ?? []
         let layout = UsageLayout(count: accounts.count)
         let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 8), count: layout == .grid ? 3 : 1)
@@ -258,51 +267,52 @@ struct StatusPopoverView: View {
                 }.font(.system(size: 11)).foregroundStyle(.secondary)
             }
             if accounts.count > 6 { UsageKey() }
-            ScrollViewReader { proxy in
-                let index = accounts.firstIndex { $0.id == highlightedID } ?? 0
-                LazyVGrid(columns: columns, spacing: 8) {
-                    ForEach(accounts) { account in
-                        Button {
-                            select(account)
-                        } label: {
-                            tile(account, layout: layout, now: now)
+            let index = accounts.firstIndex { $0.id == highlightedID } ?? 0
+            LazyVGrid(columns: columns, spacing: 8) {
+                ForEach(accounts) { account in
+                    Button {
+                        select(account)
+                    } label: {
+                        tile(account, layout: layout, now: now)
+                    }
+                    .buttonStyle(.plain)
+                    .focusable(false)
+                    .overlay {
+                        if usageFocused && accounts[index].id == account.id {
+                            RoundedRectangle(cornerRadius: 12).stroke(Color.accentColor, lineWidth: 2)
                         }
-                        .buttonStyle(.plain)
-                        .focusable(false)
-                        .overlay {
-                            if usageFocused && accounts[index].id == account.id {
-                                RoundedRectangle(cornerRadius: 12).stroke(Color.accentColor, lineWidth: 2)
-                            }
-                        }
-                        .id(account.id)
                     }
+                    .id(account.id)
                 }
-                .focusable()
-                .focused($usageFocused)
-                .focusEffectDisabledIfAvailable()
-                .onMoveCommand { direction in
-                    let offset: Int
-                    switch direction {
-                    case .up: offset = -columns.count
-                    case .down: offset = columns.count
-                    case .left: offset = -1
-                    case .right: offset = 1
-                    default: return
-                    }
-                    let target = accounts[min(accounts.count - 1, max(0, index + offset))].id
-                    highlightedID = target
-                    proxy.scrollTo(target)
+            }
+            .focusable()
+            .focused($usageFocused)
+            .focusEffectDisabledIfAvailable()
+            .onMoveCommand { direction in
+                let offset: Int
+                switch direction {
+                case .up: offset = -columns.count
+                case .down: offset = columns.count
+                case .left: offset = -1
+                case .right: offset = 1
+                default: return
                 }
-                .onKeyPressIfAvailable { select(accounts[index]) }
-                .background {
-                    if #unavailable(macOS 14.0), usageFocused {
-                        Button("") { select(accounts[index]) }
-                            .keyboardShortcut(.return, modifiers: []).focusable(false)
-                            .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
-                    }
+                let target = accounts[min(accounts.count - 1, max(0, index + offset))].id
+                highlightedID = target
+                proxy.scrollTo(target)
+            }
+            .onKeyPressIfAvailable { select(accounts[index]) }
+            .background {
+                if #unavailable(macOS 14.0), usageFocused {
+                    Button("") { select(accounts[index]) }
+                        .keyboardShortcut(.return, modifiers: []).focusable(false)
+                        .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
                 }
-                .onAppear {
-                    if let highlightedID { proxy.scrollTo(highlightedID) }
+            }
+            .onAppear {
+                if let highlightedID, accounts.contains(where: { $0.id == highlightedID }) {
+                    proxy.scrollTo(highlightedID)
+                    usageFocused = true
                 }
             }
             if accounts.count <= 6 { UsageKey() }
@@ -311,8 +321,7 @@ struct StatusPopoverView: View {
 
     private func select(_ item: TrayItem) {
         highlightedID = item.id
-        model.expandedAccountID = nil
-        model.expandedCreditsAccountID = nil
+        model.closeDetails()
         grokGroup = nil
         switch item {
         case .account(let account):
@@ -345,17 +354,19 @@ struct StatusPopoverView: View {
             }.keyboardShortcut(.cancelAction)
             if let error = model.actionError { Text(error).font(.caption).foregroundStyle(.red) }
             ScrollView {
+                installationSafetySection
+                failureSection
                 TimelineView(.everyMinute) { _ in
-                    tile(item, layout: .gauges, now: Date())
+                    tile(item, layout: .gauges, now: clock)
                 }
                 switch item {
                 case .account(let account):
                     APICreditsCardView(account: account, expanded: .constant(true),
                                        pausing: model.providersBeingControlled.contains(account.id),
                                        setPaused: { paused in Task { await model.setPaused(paused, providerID: account.id) } },
-                                       showToggle: false)
+                                       now: fixedNow, showToggle: false)
                 case .grok(let report, _):
-                    CursorUsageSection(report: report, scheduled: snapshot?.providers.contains { $0.provider == "cursor" } ?? false)
+                    CursorUsageSection(report: report, scheduled: snapshot?.providers.contains { $0.provider == "cursor" } ?? false, fixedNow: fixedNow)
                 }
             }
         }.padding(14)
@@ -370,8 +381,10 @@ struct StatusPopoverView: View {
                 Text(error).font(.caption).foregroundStyle(.red)
             }
             ScrollView {
+                installationSafetySection
+                failureSection
                 TimelineView(.everyMinute) { _ in
-                    let now = Date()
+                    let now = clock
                     VStack(spacing: 10) {
                         UsageTile(account, layout: .gauges, now: now)
                         UsageKey()
@@ -389,12 +402,14 @@ struct StatusPopoverView: View {
     private var activitySection: some View {
         VStack(alignment: .leading, spacing: 9) {
             sectionLabel("SYSTEM")
-            HStack(spacing: 12) {
-                Label(snapshot?.scheduler.enabled == true ? "Scheduler on" : "Scheduler off", systemImage: "clock.arrow.circlepath")
-                Spacer()
-                Label("\(snapshot?.health.activeRuns ?? 0) running", systemImage: "bolt.fill")
+            if let snapshot {
+                HStack(spacing: 12) {
+                    Label(snapshot.scheduler.enabled ? "Scheduler on" : "Scheduler off", systemImage: "clock.arrow.circlepath")
+                    Spacer()
+                    Label("\(snapshot.health.activeRuns) running", systemImage: "bolt.fill")
+                }
+                .font(.system(size: 12, weight: .medium))
             }
-            .font(.system(size: 12, weight: .medium))
             if let failure = model.startupFailure {
                 VStack(alignment: .leading, spacing: 6) {
                     Label(failure.summary, systemImage: "exclamationmark.octagon.fill")
@@ -702,7 +717,7 @@ struct StatusPopoverView: View {
     /// "Announced reset by 4:00 PM (in 3h)": the deadline is when the reset is
     /// due *by*. Trackers report a global reset, not that this account refills.
     private func pendingResetSummary(_ provider: ProviderSummary) -> (text: String, source: String, link: URL?, help: String)? {
-        guard let reset = provider.pendingReset, let at = provider.pendingResetDeadline() else { return nil }
+        guard let reset = provider.pendingReset, let at = provider.pendingResetDeadline(now: clock) else { return nil }
         let formatter = DateFormatter()
         formatter.setLocalizedDateFormatFromTemplate("jmm")
         var text = "Announced reset by \(formatter.string(from: at)) (\(relativeReset(reset.expectedBy) ?? "soon"))"
@@ -716,7 +731,7 @@ struct StatusPopoverView: View {
 
     private func relativeReset(_ timestamp: String?) -> String? {
         guard let date = parseTimestamp(timestamp) else { return nil }
-        let seconds = max(0, date.timeIntervalSinceNow)
+        let seconds = max(0, date.timeIntervalSince(clock))
         if seconds < 3600 { return "in \(max(1, Int(ceil(seconds / 60))))m" }
         if seconds < 86400 { return "in \(Int(ceil(seconds / 3600)))h" }
         return "in \(Int(ceil(seconds / 86400)))d"
@@ -724,7 +739,7 @@ struct StatusPopoverView: View {
 
     private func relativeAge(_ timestamp: String?) -> String? {
         guard let date = parseTimestamp(timestamp) else { return nil }
-        let seconds = max(0, -date.timeIntervalSinceNow)
+        let seconds = max(0, -date.timeIntervalSince(clock))
         if seconds < 60 { return "just now" }
         if seconds < 3600 { return "\(Int(seconds / 60))m ago" }
         if seconds < 86400 { return "\(Int(seconds / 3600))h ago" }

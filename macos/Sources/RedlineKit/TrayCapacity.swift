@@ -8,7 +8,8 @@ public struct TrayMeter: Sendable {
     public var percent: Int? { window.percent }
     public var gap: Int? {
         guard let percent, let mark else { return nil }
-        return percent - mark
+        // At rounded 100% elapsed Android treats the window as on pace.
+        return mark == 0 ? 0 : percent - mark
     }
     /// Percentage points relative to even spend, including small on-pace differences.
     public var signedGap: String {
@@ -31,16 +32,43 @@ public struct TrayMeter: Sendable {
         return "On pace"
     }
 
+    private static func elapsed(_ deadline: Date, duration: Double, now: Date) -> Double {
+        guard duration > 0 else { return 0 }
+        return (min(1, max(0, 1 - deadline.timeIntervalSince(now) / duration)) * 100).rounded()
+    }
+
+    private static func paceMark(_ elapsed: Double) -> Int? {
+        guard elapsed > 0, elapsed <= 100 else { return nil }
+        return 100 - Int(elapsed)
+    }
+
     public init(_ window: AccountTrayWindow, _ raw: UsageWindow?, label: String, period: Int, now: Date) {
         self.window = window
         self.label = label
-        let duration = Double(raw?.periodSeconds ?? period)
+        let duration = Double(raw?.periodSeconds.flatMap { $0 > 0 ? $0 : nil } ?? period)
         guard window.percent != nil, duration > 0, let reset = TrayTime.parse(raw?.resetsAt),
               reset > now, reset.timeIntervalSince(now) < duration else {
             mark = nil
             return
         }
-        mark = Int((reset.timeIntervalSince(now) / duration * 100).rounded())
+        mark = Self.paceMark(Self.elapsed(reset, duration: duration, now: now))
+    }
+}
+
+extension UsageSnapshot {
+    /// Prefer individual dates. The aggregate date repeats the first one.
+    /// When only a single deadline is known we cannot infer how many
+    /// grants lapsed with it, so keep the balance explicitly last known.
+    func resetDeadlines(now: Date) -> [Date] {
+        guard let count = bankedResets, count > 0 else { return [] }
+        let dates = bankedResetsExpiries.compactMap(TrayTime.parse).sorted()
+        if !dates.isEmpty { return Array(dates.prefix(count)) }
+        if let first = TrayTime.parse(bankedResetsExpireAt) { return [first] }
+        // Older reports may have only a breakdown. Trust it only if the
+        // eligible grants accounted for the reported balance at read time.
+        guard !bankedResetKinds(now: TrayTime.parse(observedAt) ?? now).isEmpty else { return [] }
+        return activeResetGrants(now: TrayTime.parse(observedAt) ?? now)
+            .compactMap { TrayTime.parse($0.expiresAt) }.sorted()
     }
 }
 
@@ -53,10 +81,9 @@ public struct TrayResetBadge: Sendable {
     public init?(_ snapshot: UsageSnapshot?, status: AccountTrayStatus, now: Date) {
         guard status != .signedOut, let snapshot, let count = snapshot.bankedResets, count > 0 else { return nil }
         self.count = count
-        stale = status != .ok
-        let dates = snapshot.bankedResetsExpiries + [snapshot.bankedResetsExpireAt].compactMap { $0 }
-            + snapshot.activeResetGrants(now: now).compactMap(\.expiresAt)
-        guard !stale, let next = dates.compactMap(TrayTime.parse).filter({ $0 > now }).min() else {
+        let next = snapshot.resetDeadlines(now: now).first
+        stale = status != .ok || (next.map { $0 <= now } ?? false)
+        guard !stale, let next else {
             soon = false
             expiry = nil
             return
@@ -89,8 +116,7 @@ extension TrayMeter {
         let active = !card.attention && account.snapshot?.weeklyUnavailable != true && (balance?.promoRemaining ?? 0) > 0
         func elapsed(_ start: String?, _ end: Date) -> Double {
             let duration = TrayTime.parse(start).map { end.timeIntervalSince($0) } ?? 0
-            let fraction = 1 - end.timeIntervalSince(now) / (duration > 0 ? duration : fallback)
-            return (min(1, max(0, fraction)) * 100).rounded()
+            return Self.elapsed(end, duration: duration > 0 ? duration : fallback, now: now)
         }
         var mark: Int?
         if active, let balance, let expiry {
@@ -102,7 +128,7 @@ extension TrayMeter {
                 total += grant.amount
             }
             let used = total > 0 ? (weighted / total).rounded() : elapsed(balance.effectiveAt, expiry)
-            if used > 0 && used <= 100 { mark = 100 - Int(used) }
+            mark = Self.paceMark(used)
         }
         return TrayMeter(label: "Promo", percent: active ? card.progress.map { Int(($0 * 100).rounded()) } : nil,
                          deadline: active ? expiry : nil, mark: mark, stale: card.attention, now: now)
@@ -114,8 +140,7 @@ extension TrayMeter {
         let period = Double(meter.windowSeconds.flatMap { $0 > 0 ? $0 : nil } ?? fallback)
         var mark: Int?
         if let deadline, deadline > now, period > 0 {
-            let elapsed = (100 * (1 - deadline.timeIntervalSince(now) / period)).rounded()
-            if elapsed > 0 { mark = 100 - Int(elapsed) }
+            mark = paceMark(elapsed(deadline, duration: period, now: now))
         }
         return TrayMeter(label: meter.label, percent: meter.remainingPercent.map { Int($0.rounded()) },
                          deadline: deadline, mark: mark, stale: stale, now: now)

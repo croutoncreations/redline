@@ -67,7 +67,7 @@ struct SupplementalUsage: View {
         } else {
             subtitle = group == .monthly ? "Monthly" : group == .weekly ? "Weekly" : "Spend"
         }
-        spoken = title + ". " + state + ". " + sources.map { $0.label + " " + $0.valueText }.joined(separator: ". ")
+        spoken = title + ". " + state + (stale ? ". Last known: " : ". ") + sources.map { $0.label + " " + $0.valueText }.joined(separator: ". ")
     }
 
     private var dial: some View {

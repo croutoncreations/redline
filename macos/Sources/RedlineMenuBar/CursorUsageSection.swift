@@ -9,11 +9,12 @@ import SwiftUI
 struct CursorUsageSection: View {
     let report: CursorUsageReport
     var scheduled: Bool = false
+    var fixedNow: Date? = nil
 
     var body: some View {
         // Re-evaluate freshness on this clock even when no new data arrives.
         TimelineView(.periodic(from: .now, by: 30)) { context in
-            content(now: context.date)
+            content(now: fixedNow ?? context.date)
         }
     }
 
@@ -120,7 +121,7 @@ struct CursorUsageSection: View {
                     Text("Pace " + window.signedGap + " pts").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            Text(CursorUsageFormat.resetLine(for: meter, now: now))
+            Text(CursorUsageFormat.resetLine(for: meter, now: now, stale: stale))
                 .font(.system(size: 9))
                 .foregroundStyle(.secondary)
         }
@@ -133,7 +134,10 @@ struct CursorUsageSection: View {
                 Spacer()
                 Text(balance.valueText).font(.system(size: 11, weight: .semibold, design: .monospaced))
             }
-            if let expiry = balance.nextExpiry(now: now) {
+            if stale, let expiry = balance.expiresAt.compactMap(CursorUsageFormat.date).min() {
+                Text("Last reported expiry · " + CursorUsageFormat.absolute(expiry))
+                    .font(.system(size: 9)).foregroundStyle(.secondary)
+            } else if !stale, let expiry = balance.nextExpiry(now: now) {
                 Text("Next expires \(CursorUsageFormat.relative(expiry, now: now)) · \(CursorUsageFormat.absolute(expiry))")
                     .font(.system(size: 9))
                     .foregroundStyle(.secondary)
