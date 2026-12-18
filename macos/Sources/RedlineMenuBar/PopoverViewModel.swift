@@ -27,6 +27,7 @@ final class PopoverViewModel: ObservableObject {
     var onSnapshot: ((DashboardSnapshot) -> Void)?
     var onError: ((String) -> Void)?
 
+    private var dashboardReadID = 0
     private let client: RedlineAPIClient
     private let defaults: UserDefaults
 
@@ -90,9 +91,24 @@ final class PopoverViewModel: ObservableObject {
         guard !isRefreshing else { return }
         isRefreshing = true
         defer { isRefreshing = false }
+        await reloadDashboard()
+    }
+
+    func reloadDashboard() async {
+        await readDashboard { try await client.dashboard() }
+    }
+
+    // A post-action read can overtake a background poll. Only the latest
+    // request may update the snapshot or mark the service offline.
+    func readDashboard(_ fetch: @MainActor () async throws -> DashboardSnapshot) async {
+        dashboardReadID += 1
+        let request = dashboardReadID
         do {
-            apply(try await client.dashboard())
+            let dashboard = try await fetch()
+            guard request == dashboardReadID else { return }
+            apply(dashboard)
         } catch {
+            guard request == dashboardReadID else { return }
             apply(error: error.localizedDescription)
         }
     }
@@ -104,7 +120,7 @@ final class PopoverViewModel: ObservableObject {
         do {
             if paused { _ = try await client.pauseProvider(providerID) }
             else { _ = try await client.resumeProvider(providerID) }
-            apply(try await client.dashboard())
+            await reloadDashboard()
         } catch {
             actionError = error.localizedDescription
         }
@@ -116,7 +132,7 @@ final class PopoverViewModel: ObservableObject {
         defer { providersBeingControlled.remove(providerID) }
         do {
             _ = try await client.refreshProvider(providerID)
-            apply(try await client.dashboard())
+            await reloadDashboard()
         } catch {
             actionError = error.localizedDescription
         }
@@ -132,7 +148,7 @@ final class PopoverViewModel: ObservableObject {
                 providerID: providerID,
                 providerPaused: providerPaused
             )
-            apply(try await client.dashboard())
+            await reloadDashboard()
         } catch {
             actionError = error.localizedDescription
         }
