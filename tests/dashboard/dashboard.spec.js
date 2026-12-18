@@ -436,6 +436,14 @@ test('shows the firesale badge and faster recurring interval in the queue', asyn
   await expect(page.locator('[data-provider-id="codex-main"] .provider-detail')).toContainText("All job tiers are eligible; firesale intervals and the provider's firesale concurrency limit are in effect.");
 });
 
+test('shows a recurring interval that is not a whole number of hours exactly', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  dashboard.tasks[0].min_interval = 90 * 60 * 1e9;
+  dashboard.tasks[0].firesale_min_interval = 330 * 60 * 1e9;
+  await loadDashboard(page, { dashboard });
+  await expect(page.locator('[data-task-row="audit-auth"]')).toContainText('90m minimum · 330m in firesale');
+});
+
 test('warns when a firesale job uses a provider policy without a firesale trigger', async ({ page }) => {
   const dashboard = dashboardFixture();
   dashboard.policies.standard.firesale_trigger = .45;
@@ -1326,6 +1334,7 @@ test('loads both run log streams and controls an existing task', async ({ page }
   await expect(page.locator('#log-content')).toContainText('warning from stderr');
   await page.getByRole('button', { name: 'Close' }).click();
 
+  await expect(page.getByRole('button', { name: 'Manage Audit authentication' })).toBeVisible();
   await page.getByRole('row').filter({ hasText: 'Audit authentication' }).click();
   await expect(page.getByRole('dialog', { name: 'Manage scheduled job' })).toBeVisible();
 	await page.locator('#task-priority').fill('75');

@@ -326,10 +326,13 @@ type dashboardPayload struct {
 		Provider       string  `json:"provider"`
 		Label          string  `json:"label"`
 		OpenUsageCard  string  `json:"openusage_card"`
-		AccountStatus  string  `json:"account_status"`
-		Paused         bool    `json:"paused"`
-		SnapshotStale  bool    `json:"snapshot_stale"`
-		Error          string  `json:"error,omitempty"`
+		// AntigravityPool names the Antigravity model group an antigravity
+		// account tracks (gemini or partner); empty for other providers.
+		AntigravityPool string `json:"antigravity_pool"`
+		AccountStatus   string `json:"account_status"`
+		Paused          bool   `json:"paused"`
+		SnapshotStale   bool   `json:"snapshot_stale"`
+		Error           string `json:"error,omitempty"`
 		// usage_source is an object describing the collector in use, not a
 		// bare name: it also records when the collector last changed and how
 		// many times it has failed in a row.
@@ -390,6 +393,9 @@ func renderUsage(payload dashboardPayload, now time.Time) UsageView {
 			Stale:         item.SnapshotStale,
 			Error:         item.Error,
 			PendingReset:  pendingReset(item.PendingReset, now),
+		}
+		if provider.Label == "" {
+			provider.Label = antigravityPoolLabel(item.AntigravityPool)
 		}
 		if provider.Label == "" {
 			provider.Label = item.ID
@@ -635,7 +641,7 @@ func resetKindGroups(details []decision.BankedReset, available int, now time.Tim
 			if total > 1 {
 				group.Notes = append(group.Notes, fmt.Sprintf("%d %s", reasons[kind][text], text))
 			} else {
-				group.Notes = append(group.Notes, strings.ToUpper(text[:1])+text[1:])
+				group.Notes = append(group.Notes, capitalised(text))
 			}
 		}
 		out = append(out, *group)
@@ -910,6 +916,9 @@ func providesShortWindow(snapshot *decision.UsageSnapshot) bool {
 // Mac, so the line says so: the phone itself has nothing to sign in to.
 func staleReason(provider, reason string) string {
 	if reason == "account_mismatch" {
+		if strings.EqualFold(provider, "antigravity") {
+			return "agy is signed in to a different Google account than before · sign it back in on your Mac"
+		}
 		return "Cursor CLI and app are on different accounts · sign both in to the same one on your Mac"
 	}
 	if reason != "signed_out" {
@@ -922,7 +931,22 @@ func staleReason(provider, reason string) string {
 		return "Codex is signed out · run codex login on your Mac"
 	case "cursor":
 		return "Cursor is signed out · run agent login on your Mac"
+	case "antigravity":
+		return "Antigravity is signed out · run agy login on your Mac"
 	default:
 		return "Signed out on your Mac · sign in again to resume"
+	}
+}
+
+// antigravityPoolLabel names an Antigravity model group for an account that
+// has no label of its own, so two Antigravity accounts are told apart.
+func antigravityPoolLabel(pool string) string {
+	switch strings.ToLower(strings.TrimSpace(pool)) {
+	case "gemini":
+		return "Gemini"
+	case "partner":
+		return "Claude & GPT"
+	default:
+		return ""
 	}
 }
