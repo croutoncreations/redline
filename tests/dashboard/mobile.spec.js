@@ -577,6 +577,7 @@ test('Runs tab shows runs list with unread badge and marks activity read', async
   const badge = page.locator('#m-runs-badge');
   await expect(badge).toBeVisible();
   await expect(badge).toContainText('1');
+  await expect(badge).toHaveAttribute('aria-label', '1 unread run');
   await page.locator('#m-tab-runs').click();
   await expect.poll(() => state.requests.some(r => r.path === '/v1/runs/read-all')).toBe(true);
 });
