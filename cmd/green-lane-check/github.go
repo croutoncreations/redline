@@ -146,11 +146,60 @@ func (c *GitHubClient) files(ctx context.Context, n, expected int) ([]greenlane.
 	return nil, fmt.Errorf("PR file pagination reached API cap")
 }
 
+type workflowJob struct {
+	ID         int64  `json:"id"`
+	RunID      int64  `json:"run_id"`
+	CheckURL   string `json:"check_run_url"`
+	Head       string `json:"head_sha"`
+	Name       string `json:"name"`
+	Status     string `json:"status"`
+	Conclusion string `json:"conclusion"`
+}
+
+// List all attempts: a partial rerun can leave valid checks from an older attempt.
+// Reject incomplete or changing pages instead of trusting a partial job index.
+func (c *GitHubClient) workflowJobs(ctx context.Context, runID int64) (map[int64]workflowJob, error) {
+	jobs := make(map[int64]workflowJob)
+	total := -1
+	for page := 1; page <= 100; page++ {
+		raw, err := c.doRequest(ctx, "GET", fmt.Sprintf("%s/repos/%s/%s/actions/runs/%d/jobs?filter=all&per_page=100&page=%d", c.apiBase, c.owner, c.repo, runID, page))
+		if err != nil {
+			return nil, err
+		}
+		var response struct {
+			Total *int          `json:"total_count"`
+			Jobs  []workflowJob `json:"jobs"`
+		}
+		if err := json.Unmarshal(raw, &response); err != nil {
+			return nil, err
+		}
+		if response.Total == nil || *response.Total < 0 || response.Jobs == nil || (total >= 0 && *response.Total != total) {
+			return nil, fmt.Errorf("invalid or changed job count for run %d", runID)
+		}
+		total = *response.Total
+		for _, job := range response.Jobs {
+			if _, seen := jobs[job.ID]; seen || job.ID <= 0 || job.RunID != runID {
+				return nil, fmt.Errorf("invalid or duplicate job for run %d", runID)
+			}
+			jobs[job.ID] = job
+		}
+		if len(jobs) == total {
+			return jobs, nil
+		}
+		if len(jobs) > total || len(response.Jobs) < 100 {
+			break
+		}
+	}
+	return nil, fmt.Errorf("incomplete job pagination for run %d", runID)
+}
+
 func (c *GitHubClient) checks(ctx context.Context, head string, evidence *[]greenlane.CheckEvidence) ([]greenlane.CheckRun, []greenlane.SignedReceipt, string, error) {
 	var all []greenlane.CheckRun
 	var receipts []greenlane.SignedReceipt
 	var evidenceError string
 	workflows := map[int64]int64{}
+	// Reuse only within this snapshot. A later evaluation must read fresh evidence.
+	byRun := make(map[int64]map[int64]workflowJob)
 	fetched := 0
 	for page := 1; page <= 100; page++ {
 		data, err := c.doRequest(ctx, "GET", fmt.Sprintf("%s/repos/%s/%s/commits/%s/check-runs?per_page=100&page=%d", c.apiBase, c.owner, c.repo, head, page))
@@ -225,20 +274,25 @@ func (c *GitHubClient) checks(ctx context.Context, head string, evidence *[]gree
 					runID, err := strconv.ParseInt(parts[0], 10, 64)
 					jobID, jobErr := strconv.ParseInt(parts[2], 10, 64)
 					if err == nil && jobErr == nil && runID > 0 && jobID > 0 {
-						rawJob, err := c.doRequest(ctx, "GET", fmt.Sprintf("%s/repos/%s/%s/actions/jobs/%d", c.apiBase, c.owner, c.repo, jobID))
-						if err != nil {
-							return nil, nil, "", err
+						jobs, loaded := byRun[runID]
+						if !loaded {
+							// A failed list must never supply partial evidence. Cache
+							// the miss and use the original exact lookup for this run.
+							jobs, _ = c.workflowJobs(ctx, runID)
+							byRun[runID] = jobs
 						}
-						var job struct {
-							RunID      int64  `json:"run_id"`
-							CheckURL   string `json:"check_run_url"`
-							Head       string `json:"head_sha"`
-							Name       string `json:"name"`
-							Status     string `json:"status"`
-							Conclusion string `json:"conclusion"`
-						}
-						if err := json.Unmarshal(rawJob, &job); err != nil {
-							return nil, nil, "", err
+						job, found := jobs[jobID]
+						if !found {
+							raw, err := c.doRequest(ctx, "GET", fmt.Sprintf("%s/repos/%s/%s/actions/jobs/%d", c.apiBase, c.owner, c.repo, jobID))
+							if err != nil {
+								return nil, nil, "", err
+							}
+							if err := json.Unmarshal(raw, &job); err != nil {
+								return nil, nil, "", err
+							}
+							if job.ID != jobID {
+								return nil, nil, "", fmt.Errorf("unexpected job ID for %d", jobID)
+							}
 						}
 						expectedURL := fmt.Sprintf("%s/repos/%s/%s/check-runs/%d", c.apiBase, c.owner, c.repo, row.ID)
 						if row.ID <= 0 || job.RunID != runID || job.CheckURL != expectedURL || job.Head != head || job.Name != row.Name || job.Status != row.Status || job.Conclusion != row.Conclusion {
