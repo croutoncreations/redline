@@ -134,12 +134,12 @@ func TestRelayStateStoreUpdateIsReadModifyWrite(t *testing.T) {
 }
 
 func TestRelayStateLoadFailsClosed(t *testing.T) {
-	valid := `{"mode":"hosted","url":"https://redline-relay.croutoncreations.com","issuer_url":"https://redline.croutoncreations.com/api","label":"","session_id":"session-abcdefghij0123"}`
+	valid := `{"mode":"hosted","url":"https://redline-relay.croutonhq.com","issuer_url":"https://account.croutonhq.com/api/redline","label":"","session_id":"session-abcdefghij0123"}`
 	for name, contents := range map[string]string{
 		"corrupt":       `{`,
 		"unknown field": strings.TrimSuffix(valid, "}") + `,"license_key":"never"}`,
 		"bad mode":      strings.Replace(valid, `"hosted"`, `"sometimes"`, 1),
-		"unsafe relay":  strings.Replace(valid, `https://redline-relay.croutoncreations.com`, `http://relay.example.com`, 1),
+		"unsafe relay":  strings.Replace(valid, `https://redline-relay.croutonhq.com`, `http://relay.example.com`, 1),
 		"bad session":   strings.Replace(valid, `session-abcdefghij0123`, `short`, 1),
 		"trailing json": valid + `{}`,
 	} {
@@ -645,5 +645,43 @@ func TestLicenseStoreReplacementAndClearAreExplicit(t *testing.T) {
 	}
 	if _, err := store.Load(ctx); !errors.Is(err, config.ErrLicenseNotFound) {
 		t.Fatalf("load after clear error = %v", err)
+	}
+}
+
+func TestHostedRelayEndpointsOnlySwitchBetweenCroutonHQHosts(t *testing.T) {
+	relayURL, issuerURL := config.HostedRelayEndpointsForTest("")
+	if relayURL != "https://redline-relay.croutonhq.com" || issuerURL != "https://account.croutonhq.com/api/redline" {
+		t.Fatalf("production = %s %s", relayURL, issuerURL)
+	}
+	relayURL, issuerURL = config.HostedRelayEndpointsForTest("staging")
+	if relayURL != "https://redline-relay.croutonhq.online" || issuerURL != "https://account.croutonhq.online/api/redline" {
+		t.Fatalf("staging = %s %s", relayURL, issuerURL)
+	}
+	for _, other := range []string{"https://evil.example", "STAGING", "dev"} {
+		if relayURL, _ := config.HostedRelayEndpointsForTest(other); relayURL != "https://redline-relay.croutonhq.com" {
+			t.Fatalf("%q selected %s", other, relayURL)
+		}
+	}
+}
+
+func TestRelayStateAcceptsLegacyHostedRelayURLForUpgradeCompatibility(t *testing.T) {
+	store := config.NewRelayStateStore(filepath.Join(t.TempDir(), "relay-state.json"))
+	legacy := `{"mode":"hosted","url":"https://redline-relay.croutoncreations.com","issuer_url":"https://issuer.example/v1","label":"Old Mac","session_id":"session-abcdefghij0123"}`
+	if err := os.WriteFile(store.Path(), []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state, exists, err := store.Load()
+	if err != nil || !exists {
+		t.Fatalf("Load legacy state = (%#v, %v, %v)", state, exists, err)
+	}
+	if state.URL != "https://redline-relay.croutoncreations.com" || state.IssuerURL != "https://issuer.example/v1" {
+		t.Fatalf("unexpected legacy state = %#v", state)
+	}
+	resolved, err := config.NewRelayResolver(store, &fakeLicenseStore{value: "legacy-key"}).Resolve(context.Background(), config.RelayBootstrap{})
+	if err != nil {
+		t.Fatalf("Resolve legacy state = %v", err)
+	}
+	if resolved.Readiness != config.RelayReadinessHostedConfigured || resolved.URL != "https://redline-relay.croutoncreations.com" || resolved.IssuerURL != "https://issuer.example/v1" {
+		t.Fatalf("resolved = %#v", resolved)
 	}
 }
