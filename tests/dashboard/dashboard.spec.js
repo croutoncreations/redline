@@ -1334,6 +1334,7 @@ test('loads both run log streams and controls an existing task', async ({ page }
   await expect(page.locator('#log-content')).toContainText('warning from stderr');
   await page.getByRole('button', { name: 'Close' }).click();
 
+  await expect(page.getByRole('button', { name: 'Manage Audit authentication' })).toBeVisible();
   await page.getByRole('row').filter({ hasText: 'Audit authentication' }).click();
   await expect(page.getByRole('dialog', { name: 'Manage scheduled job' })).toBeVisible();
 	await page.locator('#task-priority').fill('75');

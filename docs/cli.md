@@ -333,8 +333,13 @@ fails if the relay route is not currently usable; `--host` and `--port` then do 
 code and are not checked against `api.trusted_hosts`, though `--port` must still be 1–65535. The code includes a relay route whenever the relay
 is connected, and the command prints the relay status before the QR code.
 
-The relay is managed with `redline relay status|activate <key> [--label LABEL]|devices|device
-deactivate <id>|setup --url URL|off|deactivate`.
+The relay is managed with `redline relay status|signin [--label LABEL] [--no-browser]|activate <key>
+[--label LABEL]|devices|device deactivate <id>|setup --url URL|off|deactivate`.
+
+`relay signin` signs this Mac into your Crouton HQ account for the hosted relay. It prints a
+confirmation code and link, opens the link in your browser unless `--no-browser` is given, waits
+for you to approve it, then prints `Signed in as <email>.` and the relay status. `--label` names
+this Mac on your account. Use `activate <key>` instead if you have a license key.
 
 See [Mobile dashboard setup](mobile.md) for the full pairing and relay flow.
 
