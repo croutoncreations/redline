@@ -1237,6 +1237,8 @@ function contentText(content) {
   if (!Array.isArray(content)) return '';
   return content.filter(item => item?.type === 'text' && item.text).map(item => item.text).join('\n');
 }
+// A message's content is a plain string or an array of blocks.
+function contentBlocks(content) { return Array.isArray(content) ? content : []; }
 function formattedLogLine(line) {
   let event;
   try { event = JSON.parse(line); } catch (_) { return line; }
@@ -1254,12 +1256,12 @@ function formattedLogLine(line) {
   }
   if (type === 'assistant') {
     const text = contentText(event.message?.content);
-    const tools = (event.message?.content || []).filter(item => item?.type === 'tool_use').map(item => item.name).filter(Boolean);
+    const tools = contentBlocks(event.message?.content).filter(item => item?.type === 'tool_use').map(item => item.name).filter(Boolean);
     return text ? `ASSISTANT\n${text}` : tools.length ? `TOOLS\n${tools.join(' · ')}` : 'ASSISTANT · response metadata';
   }
   if (type === 'user') {
     const text = contentText(event.message?.content);
-    const toolResults = (event.message?.content || []).filter(item => item?.type === 'tool_result').length;
+    const toolResults = contentBlocks(event.message?.content).filter(item => item?.type === 'tool_result').length;
     return text ? `USER\n${text}` : toolResults ? `TOOL RESULTS · ${toolResults}` : 'USER · message metadata';
   }
   if (type === 'result') {
