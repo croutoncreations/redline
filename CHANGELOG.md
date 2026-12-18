@@ -6,6 +6,40 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Crouton HQ hosted relay** (`redline-relay.croutonhq.com`): the hosted end-to-end encrypted relay is now available in macOS **Pair a Device** and via `redline relay signin`, signing your Mac into your Crouton HQ account (`account.croutonhq.com/redline`) with a browser confirmation code instead of pasting a separate license key.
+- Launch metrics report how often each account's 5-hour window held work back:
+  `short_window_blocks` and `short_window_block_rate` (automatic checks that waited on the 5-hour
+  reserve), `short_windows` (windows read, how many ran out, minutes spent at the limit, and allowance
+  that came back mid-window by more than 5 points), and
+  `jobs.short_limit_failures` (Antigravity runs cut off by the 5-hour limit). Antigravity's Gemini
+  and partner pools are reported separately.
+
+### Fixed
+
+- The run-log dialog no longer fails to render when a Claude Code log has a message whose content is a plain string rather than a list of blocks.
+- Dashboard: each row's **Manage** button in the Scheduled jobs table is named for its job ("Manage Audit authentication"), so screen-reader users can tell the buttons apart.
+- Cursor model discovery drops the `(current)` and `(default)` markers from model labels, not
+  just `(current, default)`.
+- A reset announcement quote cut at its length limit no longer ends in a stray space.
+- A promotional credit about to lapse is described as expiring in "1 minute", not "1 minutes".
+
+### Pricing
+
+- Allowance accounting now prices Antigravity runs in API-dollar equivalents. Gemini 4 Carbon, Neon
+  and Hydrogen use Gemini Developer API standard rates; partner Claude models use Anthropic API rates.
+  Google publishes no per-token rate for plan quota, so this is a proxy. Orchestrator runs show as a
+  range between Hydrogen and the planner model, because agy does not split their tokens. Efficiency
+  now shows a Redline share for Antigravity accounts. Its calibration sees only Redline runs (there
+  is no log of interactive agy use), so interactive use in the same window inflates that share.
+- Allowance accounting now prices OpenAI's GPT-6 Codex models, including GPT-6.3 Astra, at their
+  published credit rates: GPT-6.3 and 6.2 Astra, GPT-6 Astra, GPT-6.2, 6.1 and 6 Sol, GPT-6.1
+  Terra, and GPT-6 Luna. It also prices Claude Fable 5.2, Mythos 5.2, Opus 5.5, Sonnet 5.5,
+  Haiku 5.5 and Opus 5 at Anthropic API rates. Usage of these models was previously unpriced.
+  Haiku 5.5 charges more for prompts over 100,000 tokens, so its usage shows as a range from the
+  standard to the long-prompt price.
+
 ### Documentation
 
 - Profiles and tasks now lists the `REDLINE_*` environment variables that prepare and finalize
@@ -13,6 +47,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- Google Antigravity accounts (`provider: antigravity`) are monitored through Google's `agy` CLI:
+  one account per model group (`antigravity_pool: gemini` or `partner`), each with its own weekly
+  and 5-hour windows on the web dashboard and `/m`. Usage is read with `agy usage --json` and held
+  as unknown whenever the output is incomplete or the CLI is signed out or switched to another
+  Google account. `redline account add-antigravity` adds both accounts after checking the CLI.
+  Jobs run on them with the new `antigravity` harness, which starts `agy` headless in the job's
+  workspace with a model from the account's group. Runs follow your own `agy` settings and may
+  always edit files in their workspace; a profile can add `--dangerously-skip-permissions` and a few
+  other agy flags in its harness args. A run that `agy` reports as successful but that was refused an
+  action it needed is marked failed, with the fix in its error.
 - An **Efficiency** page on the web dashboard and an **Efficiency** tab in the Android app show how
   much of each account's allowance was used, how much expired unused at reset, and how much Redline
   jobs put to work, for the last window, the last 4 or 12 weeks (months for monthly quotas), or all time. Accounts are ranked from most
@@ -52,6 +96,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- DevX sessions for this repo (contributors) start the agent picked at session creation
+  (`devx session create --agent`; Pi by default) in a first window named after it. The old agent
+  window is now a `shell` window with the session's ports, and the separate Codex window is
+  skipped when Codex is the session agent. Needs a DevX build with jfox85/devx#137.
+- `redline status` without `--provider` now lists the configured account IDs (read through the
+  local API) and points at `redline account list`; if the service is unreachable it prints a short
+  hint to run `redline account list` instead.
+- `redline serve` startup failures now say what was being attempted and with which values: the
+  listen address (with a hint when the port is already in use), the config and database paths, and
+  the recovery step that failed.
 - Accounts are listed in the order to look at them, not by account ID:
   - first, accounts whose usage cannot be read (signed out, failing, out of date);
   - then, soonest first, accounts about to lose allowance: their window resets with at least 10%
@@ -73,14 +127,45 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   key. `set-api-key` names a Console session key, a subscription (OAuth) token or an Admin key
   when given one, and `set-session-key` refuses all three kinds of API key.
 
+- On the web and mobile dashboards, "Run now" and the other triggered states are green instead of
+  the red used for failures, and allowance bars are green while healthy (amber, then red, as they
+  run low), matching the phone.
+
 ### Fixed
 
+- The Android credits card no longer words a sample just under an hour or a day old as "60 mins ago" or "24 hrs ago"; it rolls over to "1 hr ago" or "1 day ago".
+- Paging completed runs no longer crashes the service when a run finishes while a page is being read.
+- The web dashboard shows a recurring job interval that is not a whole number of hours in minutes
+  (for example "90m") instead of rounding it to "2h". Intervals are shown rounded to the nearest
+  minute, so "90m30s" reads as "91m".
+- `redline status --provider <id>` for an account that is configured but has no usage snapshot yet (for example before the provider login) now says so, with the account state and sign-in hint from `redline account list`, and exits 2, instead of failing with a 404 `record not found`.
+- Banked reset expiry dates no longer come from resets you cannot use. A paused or not-yet-active
+  Claude reset could replace the spendable reset's deadline in the menu bar, the mobile web
+  dashboard and the Android app (for example "1 available" with the paused reset's date).
 - Token-usage sync from Gatepost no longer fails outright when one indexed Pi session file has
   since been deleted; the missing file is skipped and the other sessions are still counted.
 - The Android app no longer garbles a decision reason or reset note that starts with a non-ASCII letter when it capitalises the first letter.
-
 - Cursor plan names that begin with a non-ASCII character are no longer corrupted when Redline
   title-cases them for display.
+- **Run now** and healthy allowance bars read green instead of the red used for failures, errors and
+  the offline pill. On the desktop dashboard the meter and chip bars fill green while healthy
+  (amber, then red, as they run low), matching the `/m` dashboard, the phone and the credits bars.
+- Pairing a phone with `--host name:port` keeps the port in the QR endpoint instead of silently
+  using 443. A port of 0, above 65535 or not a number is refused. A port set on a trusted host
+  entry still wins.
+- A usage provider that answers 429 with an enormous `Retry-After` is now waited out. The value
+  used to overflow and Redline polled again after its one-minute minimum.
+- A harness artifact reporting a negative token count no longer stops Redline recovering usage from
+  a run's later artifacts; the malformed record is ignored.
+- The relay no longer reports a push device as unregistered after an unrelated 404 from Firebase, so
+  the desktop stops deleting still-valid device registrations. Only an explicit unregistered or
+  invalid-token answer removes one.
+- Keyboard navigation on the `/m` mobile dashboard tabs: Arrow, Home and End move between tabs, and
+  only the selected tab is a tab stop.
+- On the desktop job form, **Run when** is named for assistive technology, and the firesale
+  warning is read with it when shown.
+- When `cursor-agent models` fails, the error shown in the runtime catalog is no longer cut in the
+  middle of a multi-byte character.
 - The mobile web account carousel keeps a stable height at large text sizes. Its overview cue no
   longer wraps onto an extra line while individual account pages remain on one line.
 - API credits cards on every surface (desktop and mobile web dashboards, menu bar, Android): the
@@ -99,6 +184,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   now names only the Gateway host and the cause. Upgrading does not rewrite run history or
   notifications already sent: if one shows `token=` followed by anything but `[REDACTED]`, rotate
   that Hermes session token.
+- `redline pair --host name:8443` now puts the port in the QR endpoint instead of silently using
+  443. A port set on the matching `api.trusted_hosts` entry still wins, and a zero, non-numeric
+  or out-of-range port is refused.
+- An oversized `Retry-After` from a provider (larger than a duration can hold) no longer wraps
+  to a negative delay that made usage polling resume early; it is capped at the longest delay.
+- The relay no longer reports an ordinary upstream 404 from Firebase as an unregistered phone, so
+  a still-valid device registration isn't deleted. Only an `UNREGISTERED` or invalid-token reply
+  removes it.
+- A run artifact with a negative token counter no longer stops usage recovery for the run's
+  other artifacts; the malformed record is skipped.
+- Links in run summaries that end in a balanced closing parenthesis, such as a Wikipedia-style
+  URL, keep it instead of being cut short.
+- When `cursor-agent models` fails, the shortened error in the model catalog no longer ends in a
+  half-cut multi-byte character.
+- Dashboard accessibility: the mobile dashboard's tabs work with the arrow, Home and End keys, the
+  priority help marker and the "Run when" select have proper accessible names, and the firesale
+  warning is read with the select.
 
 ## [0.1.14] - 2026-11-26
 
