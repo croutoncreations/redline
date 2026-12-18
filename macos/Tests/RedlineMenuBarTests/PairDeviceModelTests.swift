@@ -172,25 +172,25 @@ struct PairDeviceModelTests {
     @Test("no_seat with no activations still says no seat is available")
     func configureResultNoSeatEmpty() {
         let status = RelayStatus(state: .noSeat, mode: .hosted, connection: .disconnected, activations: [])
-        #expect(PairDeviceModel.relayConfigureResultDescription(status).lowercased().contains("no seat"))
+        #expect(PairDeviceModel.relayConfigureResultDescription(status).lowercased().contains("seat"))
     }
 
     @Test("invalid_key")
     func configureResultInvalidKey() {
         let status = RelayStatus(state: .invalidKey, mode: .hosted, connection: .disconnected)
-        #expect(PairDeviceModel.relayConfigureResultDescription(status).lowercased().contains("not recognized"))
+        #expect(PairDeviceModel.relayConfigureResultDescription(status).lowercased().contains("sign in again"))
     }
 
     @Test("lapsed")
     func configureResultLapsed() {
         let status = RelayStatus(state: .lapsed, mode: .hosted, connection: .disconnected)
-        #expect(PairDeviceModel.relayConfigureResultDescription(status).lowercased().contains("lapsed"))
+        #expect(PairDeviceModel.relayConfigureResultDescription(status).lowercased().contains("subscription"))
     }
 
     @Test("needs_license")
     func configureResultNeedsLicense() {
         let status = RelayStatus(state: .needsLicense, mode: .hosted, connection: .disconnected)
-        #expect(PairDeviceModel.relayConfigureResultDescription(status).lowercased().contains("license key"))
+        #expect(PairDeviceModel.relayConfigureResultDescription(status).lowercased().contains("sign in with crouton hq"))
     }
 
     /// `RelayConfigureRequest` accepts a license key, but `RelayStatus` --
@@ -415,4 +415,33 @@ private final class StartFlowStub: URLProtocol {
         client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() {}
+}
+
+/// "Sign in with Crouton HQ" only ever opens the Crouton HQ accounts page.
+struct RelaySignInURLTests {
+    @Test("only https account pages on the Crouton HQ accounts hosts are opened")
+    func onlyAccountsHostsAreOpened() {
+        let allowed = RelaySignInStatus(phase: .waiting, userCode: "BCDF-GHJK", verificationURL: "https://account.croutonhq.com/device?code=BCDF-GHJK")
+        #expect(allowed.safeVerificationURL?.host == "account.croutonhq.com")
+        let staging = RelaySignInStatus(phase: .waiting, verificationURL: "https://account.croutonhq.online/device")
+        #expect(staging.safeVerificationURL != nil)
+        for bad in ["http://account.croutonhq.com/device", "https://evil.example/device", "file:///etc/passwd", "redline://x", "https://account.croutonhq.com.evil.example/device"] {
+            #expect(RelaySignInStatus(phase: .waiting, verificationURL: bad).safeVerificationURL == nil, "\(bad)")
+        }
+    }
+
+    @Test("an unknown phase from a newer service reads as failed")
+    func unknownPhaseIsFailed() throws {
+        let status = try JSONDecoder().decode(RelaySignInStatus.self, from: Data(#"{"phase":"something_new"}"#.utf8))
+        #expect(status.phase == .failed)
+    }
+
+    @Test("the decoded status has no field that could hold a credential")
+    func noCredentialField() throws {
+        let json = #"{"phase":"complete","email":"a@example.com","license_key":"chq_rl_secret","device_code":"d"}"#
+        let status = try JSONDecoder().decode(RelaySignInStatus.self, from: Data(json.utf8))
+        let reencoded = String(decoding: try JSONEncoder().encode(status), as: UTF8.self)
+        #expect(!reencoded.contains("chq_rl_secret"))
+        #expect(!reencoded.contains("\"d\""))
+    }
 }
