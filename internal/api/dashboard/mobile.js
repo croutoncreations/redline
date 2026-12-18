@@ -186,7 +186,7 @@ function accountMismatch(item) {
   return Boolean(item.snapshot_stale && item.usage_source?.reason === 'account_mismatch');
 }
 function loginCommand(provider) {
-  return {claude: 'claude auth login', codex: 'codex login', cursor: 'agent login'}[String(provider || '').toLowerCase()] || '';
+  return {claude: 'claude auth login', codex: 'codex login', cursor: 'agent login', antigravity: 'agy login'}[String(provider || '').toLowerCase()] || '';
 }
 function isMonthly(snap) {
   return (snap?.weekly?.period_seconds || 0) > 8 * 86400;
@@ -200,7 +200,12 @@ function cursorPoolRing(snap, stale) {
   return `<span class="m-ring-cell">${ring(tightest?.remaining ?? null, 58, stale)}<small>${esc(label)}</small><em>${tightest ? 'lowest pool' : 'not available'}</em></span>`;
 }
 function providerLabel(provider) {
-  return {claude: 'Claude', codex: 'Codex', cursor: 'Cursor', [API_CREDITS]: 'OpenAI API credits', [CLAUDE_API_CREDITS]: 'Claude API credits'}[provider] || title(provider);
+  return {claude: 'Claude', codex: 'Codex', cursor: 'Cursor', antigravity: 'Antigravity', [API_CREDITS]: 'OpenAI API credits', [CLAUDE_API_CREDITS]: 'Claude API credits'}[provider] || title(provider);
+}
+// The Antigravity model group an account tracks, named where no label is set.
+const ANTIGRAVITY_POOLS = {gemini: 'Gemini', partner: 'Claude & GPT'};
+function antigravityPool(item) {
+  return ANTIGRAVITY_POOLS[String(item?.antigravity_pool || '').toLowerCase()] || '';
 }
 
 // ── API credits (OpenAI and Claude) ─────────────────────────────────────────────────────────────
@@ -331,7 +336,7 @@ function renderUsageProvider(item) {
   const provider = String(item.provider || item.id).toLowerCase();
   const icon = provider === 'claude' || isClaudeCredits(provider) ? '/assets/claude.svg' : provider === 'codex' ? '/assets/codex.svg' : '';
   const credits = isAPICredits(provider);
-  const accountLabel = credits ? String(item.label || '').trim() : '';
+  const accountLabel = credits ? String(item.label || '').trim() : provider === 'antigravity' ? (String(item.label || '').trim() || antigravityPool(item)) : '';
   const accountAllowances = (snap?.allowances || []).filter(a => a.scope === 'account');
   const session = accountAllowances.find(a => a.role === 'session' || a.role === 'short') || snap?.short || null;
   // A source that reports no weekly limit (Team seats) has none to draw:
@@ -567,7 +572,7 @@ function renderUsageDetail(item, opts = {}) {
       ${credits && creditsSignedOut(item)
         ? '' // the header already says to re-paste the key
         : accountMismatch(item)
-        ? '<span class="m-source-error" data-testid="account-mismatch">Cursor CLI and app are on different accounts · sign both in to the same one on your Mac</span>'
+        ? `<span class="m-source-error" data-testid="account-mismatch">${item.provider === 'antigravity' ? 'agy is signed in to a different Google account than before · sign it back in on your Mac' : 'Cursor CLI and app are on different accounts · sign both in to the same one on your Mac'}</span>`
         : signedOut(item)
         ? `<span class="m-source-error" data-testid="signed-out">${esc(loginCommand(item.provider) ? `Signed out on your Mac · run ${loginCommand(item.provider)}` : 'Signed out on your Mac · sign in again')}</span>`
         : item.usage_source?.last_error ? `<span class="m-source-error">${esc(item.usage_source.last_error)}</span>` : ''}
@@ -753,7 +758,7 @@ function usageGroups(providers) {
 }
 
 function accountName(item) {
-  const label = String(item.label || '').trim();
+  const label = String(item.label || '').trim() || antigravityPool(item);
   return label || item.id;
 }
 
@@ -959,7 +964,7 @@ function renderFamily(group) {
   return `<section class="m-provider-card m-acct-carousel" data-family="${esc(provider)}" data-testid="account-carousel"
       aria-roledescription="carousel" aria-label="${esc(name)} accounts">
     <div class="m-acct-head">
-      <span class="m-provider-logo ${esc(provider)}">${icon ? `<img src="${esc(icon)}" alt="" width="18" height="18">` : isAPICredits(provider) ? '<span class="m-provider-fallback" aria-hidden="true">$</span>' : ''}</span>
+      <span class="m-provider-logo ${esc(provider)}">${icon ? `<img src="${esc(icon)}" alt="" width="18" height="18">` : `<span class="m-provider-fallback" aria-hidden="true">${esc(isAPICredits(provider) ? '$' : providerLabel(provider).charAt(0))}</span>`}</span>
       <span class="m-provider-summary">
         <span class="m-provider-name">${esc(name)} · ${esc(familyOverview(accounts))}</span>
       </span>
