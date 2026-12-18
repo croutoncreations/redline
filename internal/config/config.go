@@ -282,6 +282,11 @@ type Provider struct {
 	ModelGroups       map[string]ModelGroup `yaml:"model_groups"`
 	// APICredits configures an API credits account; nil elsewhere.
 	APICredits *APICredits `yaml:"api_credits,omitempty"`
+	// AntigravityPool selects which Antigravity model group an antigravity
+	// account tracks: gemini or partner (Claude and GPT models).
+	AntigravityPool string `yaml:"antigravity_pool,omitempty"`
+	// AgyPath is the Antigravity CLI to run; empty finds `agy` on PATH.
+	AgyPath string `yaml:"agy_path,omitempty"`
 }
 
 type BankedResets struct {
@@ -370,7 +375,8 @@ func (p Provider) EffectiveUsageSource() string {
 		return "native"
 	}
 	// API credits come only from the vendor's console; OpenUsage has none.
-	if p.IsAPICredits() {
+	// Antigravity comes only from the agy CLI; OpenUsage has no card for it.
+	if p.IsAPICredits() || p.IsAntigravity() {
 		return "native"
 	}
 	return "auto"
@@ -708,6 +714,9 @@ func validateAccountFields(name string, provider Provider) error {
 		return fmt.Errorf("provider %q: %w", name, err)
 	}
 	if err := validateAPICredits(provider); err != nil {
+		return fmt.Errorf("provider %q: %w", name, err)
+	}
+	if err := validateAntigravity(provider); err != nil {
 		return fmt.Errorf("provider %q: %w", name, err)
 	}
 	source := provider.EffectiveUsageSource()
