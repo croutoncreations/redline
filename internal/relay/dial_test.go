@@ -202,6 +202,7 @@ func TestDialerSurfacesTypedEntitlementHandshakeAndExpirySignals(t *testing.T) {
 // A relay that is down must not spin the desktop into a tight retry loop, and
 // must not give up either.
 func TestDialerRetriesAnUnavailableRelay(t *testing.T) {
+	t.Parallel()
 	var attempts int
 	var mu sync.Mutex
 	unavailable := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -247,6 +248,7 @@ func TestDialerRetriesAnUnavailableRelay(t *testing.T) {
 // dials in three seconds, which would bill the relay's owner for the privilege
 // of being attacked.
 func TestDialerBacksOffWhenTheRelayDropsAnAcceptedConnection(t *testing.T) {
+	t.Parallel()
 	var attempts int
 	var mu sync.Mutex
 	flapping := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -780,6 +782,7 @@ func mustTestKeypair(t *testing.T) noise.DHKey {
 // the host with outage backoff rather than letting an untrusted relay create a
 // hot loop. The next healthy connection must still recover.
 func TestDialerBacksOffAndRecoversAfterMalformedHostEnvelopes(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		frame []byte
@@ -1406,6 +1409,7 @@ func dialTestPhone(t *testing.T, relayURL, sessionID string, keypair noise.DHKey
 }
 
 func TestTwoMobileClientsMultiplexThroughOneDesktop(t *testing.T) {
+	t.Parallel()
 	slowStarted := make(chan struct{})
 	releaseSlow := make(chan struct{})
 	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
