@@ -168,7 +168,9 @@ func (e Executor) Execute(
 			e.recordEvent(ctx, run.ID, domain.RunEventUsageRecorded, map[string]any{"inserted": inserted})
 		}
 	}
-	agentSucceeded := harnessErr == nil && harnessResult.ExitCode == 0
+	// A harness can report a failure with exit code 0: agy does when
+	// headless mode refused an action the job needed.
+	agentSucceeded := harnessErr == nil && harnessResult.ExitCode == 0 && harnessResult.Failure == ""
 	state := domain.RunCompleted
 	agentError := ""
 	if !agentSucceeded {
@@ -183,6 +185,8 @@ func (e Executor) Execute(
 		e.recordEvent(ctx, run.ID, domain.RunEventHarnessFailed, map[string]any{
 			"exit_code": harnessResult.ExitCode, "error": agentError,
 			"stdout": harnessResult.OutputFile, "stderr": harnessResult.ErrorFile,
+			// A failed agy run's conversation can still be resumed.
+			"metadata": harnessResult.Metadata,
 		})
 	} else {
 		e.recordEvent(ctx, run.ID, domain.RunEventHarnessCompleted, map[string]any{
