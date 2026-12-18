@@ -40,3 +40,49 @@ func TestProfileAccountsAcceptOnlyClaudeCodeRuns(t *testing.T) {
 		t.Fatalf("a default-login account may use any harness: %v", err)
 	}
 }
+
+// An Antigravity account runs only agy, and only models from its own pool;
+// agy runs on nothing else.
+func TestAntigravityAccountsRunAgyOnModelsFromTheirPool(t *testing.T) {
+	gemini := config.Provider{Provider: "antigravity", AntigravityPool: "gemini"}
+	partner := config.Provider{Provider: "antigravity", AntigravityPool: "partner"}
+	for _, tc := range []struct {
+		account config.Provider
+		harness string
+		model   string
+		want    string // "" means accepted
+	}{
+		{gemini, "antigravity", "gemini-4-hydrogen-low", ""},
+		{gemini, "antigravity", "gemini-pro-orchestrator", ""},
+		{partner, "antigravity", "claude-opus-5-5-high", ""},
+		{gemini, "antigravity", "claude-sonnet-5-5-low", "draws on the other pool"},
+		{partner, "antigravity", "gemini-4-neon-high", "draws on the other pool"},
+		{gemini, "antigravity", "default", "must name an agy model"},
+		{gemini, "antigravity", "", "must name an agy model"},
+		{gemini, "antigravity", "mystery-model", "must name an agy model"},
+		{gemini, "command", "", "its harness must be antigravity"},
+		{partner, "claude-code", "claude-opus-5-5-high", "its harness must be antigravity"},
+		{config.Provider{Provider: "claude"}, "antigravity", "claude-opus-5-5-high", "runs only on an antigravity account"},
+	} {
+		err := profileHarnessFitsAccount(domain.ExecutionProfile{ProviderAccountID: "x", HarnessType: tc.harness, Model: tc.model}, tc.account)
+		if (tc.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), tc.want)) {
+			t.Fatalf("%s %s on %s: err = %v, want %q", tc.harness, tc.model, tc.account.AntigravityPool, err, tc.want)
+		}
+	}
+}
+
+// A run on an Antigravity account uses the agy the account reads usage
+// with; no other run carries an agy path.
+func TestRunsCarryTheirAccountsAgyPath(t *testing.T) {
+	stored := domain.ExecutionProfile{ID: "p", HarnessType: "antigravity", AgyPath: "/stale"}
+	got := profileForAccount(stored, config.Provider{Provider: "antigravity", AntigravityPool: "gemini", AgyPath: "/opt/agy/bin/agy"})
+	if got.AgyPath != "/opt/agy/bin/agy" {
+		t.Fatalf("agy path = %q", got.AgyPath)
+	}
+	if got := profileForAccount(stored, config.Provider{Provider: "antigravity", AntigravityPool: "gemini"}); got.AgyPath != "" {
+		t.Fatalf("agy path without agy_path = %q, want PATH lookup", got.AgyPath)
+	}
+	if got := profileForAccount(stored, config.Provider{Provider: "codex"}); got.AgyPath != "" {
+		t.Fatalf("codex run agy path = %q", got.AgyPath)
+	}
+}
