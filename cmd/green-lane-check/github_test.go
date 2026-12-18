@@ -17,6 +17,7 @@ type apiFixture struct {
 	metadataReads int
 	threadPages   int
 	runReads      int
+	jobLists      int
 }
 
 func apiClient(t *testing.T, mode string) (*GitHubClient, *apiFixture) {
@@ -110,13 +111,49 @@ func apiClient(t *testing.T, mode string) (*GitHubClient, *apiFixture) {
 			if mode == "check count mismatch" {
 				total = 2
 			}
-			send(map[string]any{"total_count": total, "check_runs": []any{map[string]any{"id": 7, "name": "go", "status": "completed", "conclusion": "success", "head_sha": head, "details_url": "https://github.com/owner/repo/actions/runs/99/job/7", "app": map[string]any{"id": app}}}})
+			runs := []any{map[string]any{"id": 7, "name": "go", "status": "completed", "conclusion": "success", "head_sha": head, "details_url": "https://github.com/owner/repo/actions/runs/99/job/7", "app": map[string]any{"id": app}}}
+			if mode == "two checks" {
+				total = 2
+				runs = append(runs, map[string]any{"id": 8, "name": "dashboard", "status": "completed", "conclusion": "success", "head_sha": head, "details_url": "https://github.com/owner/repo/actions/runs/99/job/8", "app": map[string]any{"id": app}})
+			}
+			send(map[string]any{"total_count": total, "check_runs": runs})
 		case r.URL.Path == "/repos/owner/repo/actions/jobs/7":
+			if mode != "recover" && mode != "bad fallback" {
+				w.WriteHeader(404)
+				return
+			}
+			id := 7
+			if mode == "bad fallback" {
+				id = 8
+			}
+			send(map[string]any{"id": id, "run_id": 99, "check_run_url": "http://" + r.Host + "/repos/owner/repo/check-runs/7", "head_sha": "head", "name": "go", "status": "completed", "conclusion": "success"})
+		case r.URL.Path == "/repos/owner/repo/actions/runs/99/jobs":
+			f.jobLists++
+			if r.URL.Query().Get("filter") != "all" || r.URL.Query().Get("per_page") != "100" {
+				t.Error("expected all attempts")
+			}
 			checkURL := "http://" + r.Host + "/repos/owner/repo/check-runs/7"
 			if mode == "forged details URL" {
 				checkURL = "http://" + r.Host + "/repos/owner/repo/check-runs/999"
 			}
-			send(map[string]any{"run_id": 99, "check_run_url": checkURL, "head_sha": "head", "name": "go", "status": "completed", "conclusion": "success"})
+			job := map[string]any{"id": 7, "run_id": 99, "check_run_url": checkURL, "head_sha": "head", "name": "go", "status": "completed", "conclusion": "success"}
+			jobs := []any{job}
+			total := 1
+			switch mode {
+			case "missing job":
+				job["id"] = 8
+			case "wrong job run":
+				job["run_id"] = 101
+			case "partial jobs", "recover", "bad fallback":
+				total = 2
+			case "duplicate job":
+				jobs = append(jobs, job)
+				total = 2
+			case "two checks":
+				jobs = append(jobs, map[string]any{"id": 8, "run_id": 99, "check_run_url": "http://" + r.Host + "/repos/owner/repo/check-runs/8", "head_sha": "head", "name": "dashboard", "status": "completed", "conclusion": "success"})
+				total = 2
+			}
+			send(map[string]any{"total_count": total, "jobs": jobs})
 		case r.URL.Path == "/repos/owner/repo/actions/runs/99":
 			f.runReads++
 			workflow := 321038296
@@ -159,7 +196,7 @@ func TestGitHubSnapshotPaginationAndCIIdentity(t *testing.T) {
 	}
 }
 func TestGitHubCollectionFailsClosed(t *testing.T) {
-	for _, mode := range []string{"graphql partial error", "graphql null", "graphql stale", "missing cursor", "repeated cursor", "thread count mismatch", "missing file page", "review page error", "check count mismatch"} {
+	for _, mode := range []string{"graphql partial error", "graphql null", "graphql stale", "missing cursor", "repeated cursor", "thread count mismatch", "missing file page", "review page error", "check count mismatch", "missing job", "partial jobs", "wrong job run", "duplicate job", "bad fallback"} {
 		t.Run(mode, func(t *testing.T) {
 			c, _ := apiClient(t, mode)
 			if _, err := c.GetPR(context.Background(), 1); err == nil {
@@ -282,5 +319,75 @@ func TestAutomatedReviewEditorJoin(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestJobListSharedOnlyWithinOneSnapshot(t *testing.T) {
+	c, f := apiClient(t, "two checks")
+	for n := 1; n <= 2; n++ {
+		pr, err := c.GetPR(context.Background(), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(pr.CheckRuns) != 2 || f.jobLists != n || f.runReads != n {
+			t.Fatalf("snapshot %d: %+v %+v", n, pr.CheckRuns, f)
+		}
+		for _, run := range pr.CheckRuns {
+			if run.WorkflowID != 321038296 {
+				t.Fatalf("unverified job: %+v", run)
+			}
+		}
+	}
+}
+
+func TestWorkflowJobsAcrossPages(t *testing.T) {
+	for _, mode := range []string{"complete", "count changes", "overlap"} {
+		t.Run(mode, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				total := 101
+				var jobs []workflowJob
+				switch r.URL.Query().Get("page") {
+				case "1":
+					for id := int64(1); id <= 100; id++ {
+						jobs = append(jobs, workflowJob{ID: id, RunID: 99})
+					}
+				case "2":
+					var id int64 = 101
+					if mode == "count changes" {
+						total = 102
+					}
+					if mode == "overlap" {
+						id = 100
+					}
+					jobs = []workflowJob{{ID: id, RunID: 99}}
+				default:
+					t.Errorf("unexpected page %s", r.URL)
+				}
+				if err := json.NewEncoder(w).Encode(map[string]any{"total_count": total, "jobs": jobs}); err != nil {
+					t.Error(err)
+				}
+			}))
+			defer server.Close()
+			c := GitHubClient{token: "test", apiBase: server.URL, client: server.Client(), owner: "owner", repo: "repo"}
+			jobs, err := c.workflowJobs(context.Background(), 99)
+			if mode == "complete" {
+				if err != nil || len(jobs) != 101 || jobs[101].ID != 101 {
+					t.Fatalf("unexpected job list: %d jobs, %v", len(jobs), err)
+				}
+			} else if err == nil {
+				t.Fatal("inconsistent pagination was accepted")
+			}
+		})
+	}
+}
+
+func TestJobListFallback(t *testing.T) {
+	c, f := apiClient(t, "recover")
+	pr, err := c.GetPR(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.jobLists != 1 || len(pr.CheckRuns) != 1 || pr.CheckRuns[0].WorkflowID != 321038296 {
+		t.Fatal("missing verified job")
 	}
 }
