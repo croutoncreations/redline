@@ -208,7 +208,7 @@ struct AccountTrayList: View {
     }
 }
 
-private extension View {
+extension View {
     /// The list's own highlight replaces the system focus ring.
     @ViewBuilder func focusEffectDisabledIfAvailable() -> some View {
         if #available(macOS 14.0, *) { self.focusEffectDisabled() } else { self }
@@ -361,11 +361,29 @@ struct AccountTrayDetailView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Divider().padding(.bottom, 3)
-            // The full name, which the compact row may shorten.
-            Text(row.title)
-                .font(.system(size: 11, weight: .semibold))
-                .fixedSize(horizontal: false, vertical: true)
-            ForEach(row.details, id: \.self) { detail in
+            HStack {
+                // The full name, which the compact row may shorten.
+                Text(row.title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button {
+                    setPaused(!row.paused)
+                } label: {
+                    if pausing {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Label(row.paused ? "Resume scheduling" : "Pause scheduling",
+                              systemImage: row.paused ? "play.fill" : "pause.fill")
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(pausing)
+                .padding(.top, 3)
+                .accessibilityLabel("\(row.paused ? "Resume" : "Pause") scheduling for \(row.title)")
+            }
+            ForEach(Array(row.details.enumerated()), id: \.offset) { _, detail in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(detail.label)
                         .font(.system(size: 10))
@@ -380,21 +398,6 @@ struct AccountTrayDetailView: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(detail.label): \(AccountTrayRow.spoken(detail.value))")
             }
-            Button {
-                setPaused(!row.paused)
-            } label: {
-                if pausing {
-                    ProgressView().controlSize(.mini)
-                } else {
-                    Label(row.paused ? "Resume scheduling" : "Pause scheduling",
-                          systemImage: row.paused ? "play.fill" : "pause.fill")
-                }
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .disabled(pausing)
-            .padding(.top, 3)
-            .accessibilityLabel("\(row.paused ? "Resume" : "Pause") scheduling for \(row.title)")
         }
         .padding(.horizontal, 10)
         .padding(.bottom, 9)

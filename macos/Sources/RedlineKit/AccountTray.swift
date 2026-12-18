@@ -146,7 +146,7 @@ public struct AccountTrayRow: Sendable, Equatable, Identifiable {
     /// Lines for the expanded detail, in reading order.
     public let details: [AccountTrayDetail]
 
-    init(account: ProviderSummary, now: Date, calendar: Calendar, locale: Locale) {
+    public init(account: ProviderSummary, now: Date, calendar: Calendar = .current, locale: Locale = .current) {
         id = account.id
         let label = account.label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         title = label.isEmpty ? account.id : label
@@ -249,6 +249,14 @@ public struct AccountTrayRow: Sendable, Equatable, Identifiable {
             details.append(AccountTrayDetail(label: allowance.displayName, value: value))
         }
         details.append(AccountTrayDetail(label: "Banked resets", value: creditInfo?.full ?? "Not reported"))
+        if !outOfDate, let snapshot, !snapshot.bankedResetKinds(now: now).isEmpty {
+            let labels = ["full": "Full", "weekly": "Weekly", "session": "5-hour", "fable": "Fable", "opus": "Opus", "sonnet": "Sonnet"]
+            for grant in snapshot.activeResetGrants(now: now) {
+                let kind = labels[grant.kind ?? ""] ?? "Quota"
+                let expiry = TrayTime.parse(grant.expiresAt).map { " · expires " + time.fixed($0) } ?? ""
+                details.append(AccountTrayDetail(label: kind + " reset", value: String(grant.resetsLeft) + expiry))
+            }
+        }
         details.append(AccountTrayDetail(label: "Scheduler", value: fullState))
         self.details = details
     }

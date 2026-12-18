@@ -2,6 +2,9 @@ import AppKit
 
 enum ProviderArtwork {
     static func image(for provider: String, template: Bool, size: CGFloat) -> NSImage {
+        if provider.lowercased() == "duet" {
+            return monogram("D", provider: provider, size: size)
+        }
         if provider.lowercased() == "cursor" {
             return monogram("C", provider: provider, size: size)
         }
