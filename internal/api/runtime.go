@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/croutoncreations/redline/internal/domain"
 	"github.com/croutoncreations/redline/internal/hermes"
@@ -31,6 +32,10 @@ func (s *Server) createRuntimeConnection(w http.ResponseWriter, r *http.Request)
 	var item domain.RuntimeConnection
 	if err := decodeJSON(r, &item); err != nil {
 		writeJSON(w, http.StatusBadRequest, problem{Error: err.Error()})
+		return
+	}
+	if isPairedDevice(r) && !deviceMayCreateRuntimeConnection(item) {
+		writeJSON(w, http.StatusForbidden, problem{Error: runtimeCredentialOwnerOnly})
 		return
 	}
 	item.CreatedAt = s.now().UTC()
@@ -63,6 +68,38 @@ type runtimeConnectionUpdate struct {
 	MaxConcurrentRuns *int    `json:"max_concurrent_runs"`
 }
 
+// isPairedDevice reports a device-scoped principal. Requests that carry no
+// principal (no API token configured) are not restricted here.
+func isPairedDevice(r *http.Request) bool {
+	p := requestPrincipal(r)
+	return p.valid() && !p.owner
+}
+
+// runtimeCredentialOwnerOnly explains why a paired device cannot aim a
+// connection's stored credential somewhere new. A connection's URL together
+// with its credential source decides where a Gateway secret read from disk or
+// the environment is sent, so a lost or compromised paired device must not be
+// able to redirect it to a host it controls.
+const runtimeCredentialOwnerOnly = "pointing a runtime connection at a URL or credential requires the owner API bearer token"
+
+// deviceMayCreateRuntimeConnection allows a paired device to add only the
+// Hermes Desktop import, which carries no credential reference and is
+// resolved from the local Desktop configuration.
+func deviceMayCreateRuntimeConnection(item domain.RuntimeConnection) bool {
+	if item.CredentialSource != "hermes_desktop" || item.CredentialRef != "" || item.DesktopConfigPath != "" {
+		return false
+	}
+	discovered, err := hermes.DiscoverDesktopConnection()
+	return err == nil && strings.TrimSpace(item.URL) == discovered.URL
+}
+
+func (u runtimeConnectionUpdate) changesCredentialRouting(current domain.RuntimeConnection) bool {
+	changed := func(next *string, now string) bool { return next != nil && *next != now }
+	return changed(u.Transport, current.Transport) || changed(u.URL, current.URL) ||
+		changed(u.CredentialSource, current.CredentialSource) || changed(u.CredentialRef, current.CredentialRef) ||
+		changed(u.DesktopConfigPath, current.DesktopConfigPath)
+}
+
 func (s *Server) updateRuntimeConnection(w http.ResponseWriter, r *http.Request) {
 	var request runtimeConnectionUpdate
 	if err := decodeJSON(r, &request); err != nil {
@@ -72,6 +109,10 @@ func (s *Server) updateRuntimeConnection(w http.ResponseWriter, r *http.Request)
 	item, err := s.store.GetRuntimeConnection(r.Context(), r.PathValue("connection"))
 	if err != nil {
 		writeError(w, err)
+		return
+	}
+	if isPairedDevice(r) && request.changesCredentialRouting(item) {
+		writeJSON(w, http.StatusForbidden, problem{Error: runtimeCredentialOwnerOnly})
 		return
 	}
 	if request.Runtime != nil {
