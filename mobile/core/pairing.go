@@ -120,6 +120,9 @@ func ValidateRelayURL(raw string) error {
 	if parsed.User != nil {
 		return fmt.Errorf("%q must not contain credentials", raw)
 	}
+	if parsed.Fragment != "" {
+		return fmt.Errorf("%q must not contain a fragment", raw)
+	}
 	return nil
 }
 
