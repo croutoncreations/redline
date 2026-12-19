@@ -364,12 +364,32 @@ type transcriptEntry struct {
 	Subtype string `json:"subtype"`
 	Result  string `json:"result"`
 	Message struct {
-		Content []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-			Name string `json:"name"`
-		} `json:"content"`
+		Content messageContent `json:"content"`
 	} `json:"message"`
+}
+
+type contentBlock struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+	Name string `json:"name"`
+}
+
+// messageContent is a message's content, which Claude writes either as a list
+// of blocks or, for a plain prompt, as a bare string.
+type messageContent []contentBlock
+
+func (c *messageContent) UnmarshalJSON(data []byte) error {
+	var text string
+	if json.Unmarshal(data, &text) == nil {
+		*c = messageContent{{Type: "text", Text: text}}
+		return nil
+	}
+	var blocks []contentBlock
+	if err := json.Unmarshal(data, &blocks); err != nil {
+		return err
+	}
+	*c = blocks
+	return nil
 }
 
 // render reduces one transcript entry to the line worth showing.
