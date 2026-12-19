@@ -160,3 +160,46 @@ func TestBuildIgnoresUnreadableOutputFileInsteadOfReturningGarbage(t *testing.T)
 		t.Fatalf("summary = %q, want default fallback", got.Summary)
 	}
 }
+
+// A log larger than the tail window is read from the middle of a line. That
+// cut-off fragment is not a message and must not become the run summary when
+// no later line carries one.
+func TestBuildIgnoresPartialLineAtStartOfTruncatedLog(t *testing.T) {
+	output := filepath.Join(t.TempDir(), "run.stdout.jsonl")
+	filler := `{"type":"system","subtype":"progress","note":"` + strings.Repeat("x", 1000) + `"}` + "\n"
+	log := `{"type":"assistant","message":{"content":[{"type":"text","text":"early summary"}]}}` + "\n" +
+		strings.Repeat(filler, 600)
+	if err := os.WriteFile(output, []byte(log), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := activity.Build(activity.Input{State: domain.RunCompleted, OutputFile: output})
+	if strings.Contains(got.Summary, "xxxx") {
+		t.Fatalf("summary = %.80q..., want the fragment cut by the tail window ignored", got.Summary)
+	}
+}
+
+// When the tail window starts exactly on a line boundary its first line is
+// complete and must still be read as a message.
+func TestBuildKeepsCompleteFirstLineWhenTailWindowStartsAtLineBoundary(t *testing.T) {
+	output := filepath.Join(t.TempDir(), "run.stdout.jsonl")
+	progress := func(size int) string {
+		const prefix, suffix = `{"type":"system","subtype":"progress","note":"`, `"}` + "\n"
+		return prefix + strings.Repeat("x", size-len(prefix)-len(suffix)) + suffix
+	}
+	summary := `{"type":"assistant","message":{"content":[{"type":"text","text":"window summary"}]}}` + "\n"
+	window := summary
+	for len(window)+2000 <= 512*1024 {
+		window += progress(1000)
+	}
+	window += progress(512*1024 - len(window))
+	if len(window) != 512*1024 {
+		t.Fatalf("window is %d bytes, want exactly 512 KiB", len(window))
+	}
+	if err := os.WriteFile(output, []byte("{}\n"+window), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := activity.Build(activity.Input{State: domain.RunCompleted, OutputFile: output})
+	if got.Summary != "window summary" {
+		t.Fatalf("summary = %.80q, want the complete first line of the tail window", got.Summary)
+	}
+}
