@@ -42,6 +42,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   Haiku 5.5 and Opus 5 at Anthropic API rates. Usage of these models was previously unpriced.
   Haiku 5.5 charges more for prompts over 100,000 tokens, so its usage shows as a range from the
   standard to the long-prompt price.
+### Changed
+
+- Config validation errors now include the offending value and a fix hint: a missing or unknown
+  `active_policy`, `database`, or `providers` entry, `weekly_policy`, `session_reserve`,
+  `banked_resets` `on_expiry`, and `reset_signals` `poll_interval`/`firesale` settings.
 
 ### Documentation
 

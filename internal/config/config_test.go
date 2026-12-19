@@ -816,3 +816,28 @@ func TestLoadRecordsActualConfigurationPathForSetupInstructions(t *testing.T) {
 		t.Fatalf("source=%q listen=%q", cfg.SourcePath, cfg.ListenAddress)
 	}
 }
+
+func TestLoadErrorsNameTheOffendingValue(t *testing.T) {
+	cases := []struct {
+		name, old, new string
+		want           []string
+	}{
+		{"unknown active policy", "active_policy: standard", "active_policy: nope", []string{`active_policy "nope"`, "defined: standard"}},
+		{"reset signals interval", "active_policy: standard", "active_policy: standard\nreset_signals:\n  poll_interval: 1m", []string{`poll_interval "1m"`, "at least 5m"}},
+		{"reset signals bad duration", "active_policy: standard", "active_policy: standard\nreset_signals:\n  poll_interval: soon", []string{`poll_interval "soon"`, "not a valid duration"}},
+		{"firesale mode", "active_policy: standard", "active_policy: standard\nreset_signals:\n  enabled: true\n  firesale: bogus", []string{`firesale "bogus"`}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := config.Load(writeConfig(t, strings.Replace(validConfig, tc.old, tc.new, 1)))
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("error %q missing %q", err, want)
+				}
+			}
+		})
+	}
+}
