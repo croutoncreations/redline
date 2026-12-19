@@ -1022,3 +1022,53 @@ func openTaskDB(t *testing.T) *store.DB {
 	t.Cleanup(func() { _ = db.Close() })
 	return db
 }
+
+func TestListTasksReturnsEmptySliceThenAllProfilesInQueueOrder(t *testing.T) {
+	t.Parallel()
+	db := openTaskDB(t)
+	ctx := context.Background()
+	now := time.Date(2026, 7, 16, 18, 0, 0, 0, time.UTC)
+
+	empty, err := db.ListTasks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if empty == nil || len(empty) != 0 {
+		t.Fatalf("empty ListTasks = %#v, want non-nil empty slice (serializes as [] not null)", empty)
+	}
+
+	for _, profile := range []domain.ExecutionProfile{
+		{ID: "codex-devx", ProviderAccountID: "codex-main", HarnessType: "codex-cli", WorkspaceProvider: "devx"},
+		{ID: "claude-devx", ProviderAccountID: "claude-main", HarnessType: "claude-code", WorkspaceProvider: "devx"},
+	} {
+		if err := db.CreateProfile(ctx, profile, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, task := range []domain.Task{
+		{ID: "low-codex", Name: "Low", Priority: 10, ExecutionProfileID: "codex-devx", Type: domain.OneOff},
+		{ID: "first-high-claude", Name: "First", Priority: 90, ExecutionProfileID: "claude-devx", Type: domain.OneOff},
+		{ID: "second-high-codex", Name: "Second", Priority: 90, ExecutionProfileID: "codex-devx", Type: domain.OneOff},
+	} {
+		if err := db.CreateTask(ctx, task, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Disabled and non-queued tasks are still listed, unlike dispatch candidates.
+	if err := db.CreateTask(ctx, domain.Task{ID: "mid-claude", Name: "Mid", Priority: 50, ExecutionProfileID: "claude-devx", Type: domain.OneOff}, now); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := db.ListTasks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, task := range got {
+		ids = append(ids, task.ID)
+	}
+	want := []string{"first-high-claude", "second-high-codex", "mid-claude", "low-codex"}
+	if !slices.Equal(ids, want) {
+		t.Fatalf("ListTasks IDs = %v, want %v", ids, want)
+	}
+}
