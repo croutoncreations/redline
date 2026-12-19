@@ -37,7 +37,7 @@ jobs:
       actions: write # Explicit post-merge CI dispatch; token merges do not trigger push workflows.
       checks: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
