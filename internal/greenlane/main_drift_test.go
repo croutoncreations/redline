@@ -55,3 +55,20 @@ func TestMainDriftOnlyInQueueMode(t *testing.T) {
 		t.Fatal("harmless drift must pass")
 	}
 }
+
+func TestMainDriftMessageSingularFile(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.MergeQueue = true
+	r := NewEvaluator(cfg).checkMainDrift(PRInfo{MainDrift: []string{"docs/a.md"}, MainDriftKnown: true})
+	if !r.Pass || !strings.Contains(r.Message, "main changed 1 file since") {
+		t.Fatalf("want singular %q, got %q", "1 file", r.Message)
+	}
+}
+
+func TestSizeMessageSingular(t *testing.T) {
+	p := passingPR(PRFile{Filename: "README.md", Status: "modified", Additions: 1, Changes: 1})
+	r := ruleByName(t, NewEvaluator(DefaultConfig()).Evaluate(p, nil, nil), "Size")
+	if !strings.Contains(r.Message, "OK: 1 changed line in 1 file (") {
+		t.Fatalf("want singular line and file, got %q", r.Message)
+	}
+}
