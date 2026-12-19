@@ -1054,7 +1054,7 @@ func TestListTasksReturnsEmptySliceThenAllProfilesInQueueOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Disabled and non-queued tasks are still listed, unlike dispatch candidates.
+	// A mid-priority task on another profile must interleave by priority.
 	if err := db.CreateTask(ctx, domain.Task{ID: "mid-claude", Name: "Mid", Priority: 50, ExecutionProfileID: "claude-devx", Type: domain.OneOff}, now); err != nil {
 		t.Fatal(err)
 	}
