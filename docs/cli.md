@@ -1,7 +1,11 @@
 # CLI reference
 
-Every `redline` command except `version`, `serve`, `demo`, `token rotate`, and the
-standalone read-only `reset preview` is a client of the local HTTP API.
+Every `redline` command except `version`, `serve`, `demo`, `token rotate`, the
+standalone read-only `reset preview`, and the local-only account setup commands
+(`account profiles|add-profile|add-antigravity|add-openai-credits|add-claude-credits|set-session-key|set-api-key|clear-keys`)
+is a client of the local HTTP API. The account setup commands run on the machine that
+runs Redline and edit its accounts file or secret store directly, so a paired phone cannot
+use them.
 The default API is `http://127.0.0.1:7436`; override it with `--api` before the subcommand:
 
 ```bash
