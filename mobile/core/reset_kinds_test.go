@@ -112,3 +112,20 @@ func TestUndatedDetailsDoNotHideAggregateDeadlines(t *testing.T) {
 		t.Fatalf("credits = %+v", credits)
 	}
 }
+
+// A count the desktop would never validate-in must not crash the phone: a
+// negative banked_resets with a dated expiry used to slice Expiries[:-1].
+func TestNegativeBankedResetsDoNotPanic(t *testing.T) {
+	server := usagePayload(t, `{"generated_at":"2026-07-20T19:00:00Z","providers":[
+		{"id":"claude-main","provider":"claude","account_status":"ok","snapshot":{"provider":"claude","observed_at":"2026-07-20T18:59:00Z","source":"native",
+		 "weekly":{"remaining":0.5,"resets_at":"2026-07-24T00:00:00Z"},"banked_resets":-1,
+		 "banked_resets_expire_at":"2026-08-16T04:59:00Z"}}]}`)
+	client := core.NewClientWithClock(server.URL, "test-token", func() time.Time { return fixedNow })
+	raw, err := client.FetchUsage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if credits := decodeUsage(t, raw).Providers[0].ResetCredits; credits != nil && len(credits.Expiries) != 0 {
+		t.Fatalf("credits = %+v", credits)
+	}
+}
