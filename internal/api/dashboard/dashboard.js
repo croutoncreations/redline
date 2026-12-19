@@ -1934,4 +1934,20 @@ $('#scheduler-setup').addEventListener('click', () => {
 });
 $('#close-scheduler-setup').addEventListener('click', () => $('#scheduler-setup-dialog').close());
 
+// Help icons ("?") are focusable but their text lives in a CSS tooltip that screen
+// readers cannot reach. Expose each one as a named note carrying its help text, and
+// keep a wrapped control's name to its field text.
+function labelHelpIcons(root = document) {
+  root.querySelectorAll('.help[data-help]:not([aria-label])').forEach(icon => {
+    const owner = [...(icon.parentElement?.childNodes || [])].filter(n => n.nodeType === 3).map(n => n.textContent).join(' ').replace(/\s+/g, ' ').trim();
+    icon.setAttribute('role', 'note');
+    icon.setAttribute('aria-label', `${owner ? `${owner} help` : 'Help'}: ${icon.dataset.help}`);
+    // A wrapping label would otherwise fold the icon's help text into its control's name.
+    const control = icon.closest('label')?.control;
+    if (owner && control && !control.hasAttribute('aria-label') && !control.hasAttribute('aria-labelledby')) control.setAttribute('aria-label', owner);
+  });
+}
+labelHelpIcons();
+new MutationObserver(() => labelHelpIcons()).observe(document.body, { childList: true, subtree: true });
+
 refresh(); connectLive();

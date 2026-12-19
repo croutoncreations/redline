@@ -1525,3 +1525,30 @@ test('allowance bars are green when healthy, amber when low and red when nearly 
   }
   expect(fill['.meter-progress.danger::-webkit-progress-value']).toBe('rgb(255, 123, 114)');
 });
+
+test('focusable help icons expose their help text to assistive technology', async ({ page }) => {
+  await loadDashboard(page);
+  await page.getByRole('button', { name: '+ New job' }).click();
+  const icons = page.locator('#task-dialog .help[data-help]');
+  expect(await icons.count()).toBeGreaterThan(0);
+  for (const icon of await icons.all()) {
+    const help = await icon.getAttribute('data-help');
+    await expect(icon).toHaveAttribute('role', 'note');
+    expect(await icon.getAttribute('aria-label')).toContain(help);
+  }
+});
+
+test('help icon text stays out of the names of the controls they label', async ({ page }) => {
+  await loadDashboard(page);
+  await page.getByRole('button', { name: 'Profiles' }).click();
+  await expect(page.getByRole('dialog', { name: 'Harness & workspace setup' })).toBeVisible();
+  await expect(page.locator('#profile-provider')).toHaveAccessibleName('Provider account');
+  await expect(page.locator('#profile-harness')).toHaveAccessibleName('Harness');
+  await expect(page.locator('#profile-model-choice')).toHaveAccessibleName('Model');
+  await expect(page.getByRole('note', { name: /^Provider account help: The subscription allowance/ })).toHaveCount(1);
+  await page.locator('#close-profiles').click();
+  await page.getByRole('button', { name: '+ New job' }).click();
+  await expect(page.locator('#task-firesale-interval')).toHaveAttribute('aria-label', 'Firesale interval');
+  await expect(page.locator('#task-runtime-job')).toHaveAttribute('aria-label', 'Existing Hermes job');
+  await expect(page.locator('#task-priority')).toHaveAccessibleName('Priority');
+});
