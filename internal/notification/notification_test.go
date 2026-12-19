@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,7 +28,7 @@ func TestCommandSinkSendsJSONOnStdinAndMetadataInEnvironment(t *testing.T) {
 	wantName, wantArgs := redprocess.ShellCommand("./notify")
 	if runner.command.Name != wantName || strings.Join(runner.command.Args, " ") != strings.Join(wantArgs, " ") ||
 		!strings.Contains(runner.stdin, `"type":"run.completed"`) ||
-		!containsNotificationEnv(runner.command.Env, "REDLINE_EVENT_TYPE=run.completed") {
+		!slices.Contains(runner.command.Env, "REDLINE_EVENT_TYPE=run.completed") {
 		t.Fatalf("command=%#v stdin=%s", runner.command, runner.stdin)
 	}
 }
@@ -135,13 +136,4 @@ type blockingSink struct{}
 func (blockingSink) Deliver(ctx context.Context, _ domain.NotificationEvent) error {
 	<-ctx.Done()
 	return ctx.Err()
-}
-
-func containsNotificationEnv(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
 }

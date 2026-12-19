@@ -1,6 +1,7 @@
 package greenlane
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -126,7 +127,7 @@ func TestCheckSize(t *testing.T) {
 				t.Errorf("checkSize() pass = %v, want %v", result.Pass, tt.wantPass)
 			}
 
-			if tt.wantMsg != "" && !contains(result.Message, tt.wantMsg) {
+			if tt.wantMsg != "" && !strings.Contains(result.Message, tt.wantMsg) {
 				t.Errorf("checkSize() message = %q, want to contain %q", result.Message, tt.wantMsg)
 			}
 		})
@@ -268,7 +269,7 @@ func TestCheckDuplicates(t *testing.T) {
 					result.Pass, tt.wantPass, result.Message)
 			}
 
-			if tt.wantMsg != "" && !contains(result.Message, tt.wantMsg) {
+			if tt.wantMsg != "" && !strings.Contains(result.Message, tt.wantMsg) {
 				t.Errorf("checkDuplicates() message = %q, want to contain %q",
 					result.Message, tt.wantMsg)
 			}
@@ -418,7 +419,7 @@ func TestCheckRepro(t *testing.T) {
 					result.Pass, tt.wantPass, result.Message)
 			}
 
-			if tt.wantMsg != "" && !contains(result.Message, tt.wantMsg) {
+			if tt.wantMsg != "" && !strings.Contains(result.Message, tt.wantMsg) {
 				t.Errorf("checkRepro() message = %q, want to contain %q",
 					result.Message, tt.wantMsg)
 			}
@@ -526,18 +527,4 @@ func TestCodeRabbitReview(t *testing.T) {
 			}
 		})
 	}
-}
-
-func contains(s, substr string) bool {
-	return len(s) >= len(substr) && (s == substr || len(substr) == 0 ||
-		(len(s) > 0 && len(substr) > 0 && containsHelper(s, substr)))
-}
-
-func containsHelper(s, substr string) bool {
-	for i := 0; i <= len(s)-len(substr); i++ {
-		if s[i:i+len(substr)] == substr {
-			return true
-		}
-	}
-	return false
 }

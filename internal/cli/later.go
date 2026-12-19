@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -278,7 +279,7 @@ func resolveTaskProfile(ctx context.Context, client apiclient.Client, values tas
 			return matches[0], "repository", repository, nil
 		case 0:
 		default:
-			if values.allowDefault && values.defaultPro != "" && contains(matches, values.defaultPro) {
+			if values.allowDefault && values.defaultPro != "" && slices.Contains(matches, values.defaultPro) {
 				return values.defaultPro, "default", repository, nil
 			}
 			return "", "", repository, fmt.Errorf(
@@ -353,15 +354,6 @@ func expandHome(path string) string {
 		return path
 	}
 	return filepath.Join(home, strings.TrimPrefix(path, "~"))
-}
-
-func contains(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
 }
 
 // laterTaskName derives a short, single-line task name from free text.

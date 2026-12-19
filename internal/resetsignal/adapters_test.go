@@ -320,7 +320,7 @@ func TestCodexResetAlertStates(t *testing.T) {
 			if signal.Kind != want.kind || signal.Withdrawn != want.withdrawn {
 				t.Fatalf("signal = %+v", signal)
 			}
-			if unknown := contains(signal.Warnings, "unrecognized latest alert state"); unknown != (state == "mystery") {
+			if unknown := anyContains(signal.Warnings, "unrecognized latest alert state"); unknown != (state == "mystery") {
 				t.Fatalf("unrecognized-state warning = %v, warnings %v", unknown, signal.Warnings)
 			}
 		})
@@ -348,7 +348,7 @@ func TestCodexResetStaleAlertDoesNotHideLivePrediction(t *testing.T) {
 				t.Fatal(err)
 			}
 			if signal.Kind != KindPrediction || signal.AnnouncementID != "" || signal.PublishedAt != nil || signal.Freshness != Fresh ||
-				!contains(signal.Warnings, "latest alert not used as the announcement") {
+				!anyContains(signal.Warnings, "latest alert not used as the announcement") {
 				t.Fatalf("signal = %+v", signal)
 			}
 			signal.Feed = "codex-reset"
@@ -372,7 +372,7 @@ func TestCodexResetConfirmedAlertCompletesBesideBankedAndIgnoresOtherKinds(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if banked.Kind != KindCompleted || banked.Withdrawn || banked.BankedState != "available" || !contains(banked.Warnings, "supplemental fact kept in banked_state") {
+	if banked.Kind != KindCompleted || banked.Withdrawn || banked.BankedState != "available" || !anyContains(banked.Warnings, "supplemental fact kept in banked_state") {
 		t.Fatalf("banked = %+v", banked)
 	}
 	boost, err := normalizeCodexReset([]byte(codexForecast("null", "null",
@@ -380,7 +380,7 @@ func TestCodexResetConfirmedAlertCompletesBesideBankedAndIgnoresOtherKinds(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if boost.Kind != KindPrediction || boost.Withdrawn || !contains(boost.Warnings, `kind "boost" did not change the claim`) {
+	if boost.Kind != KindPrediction || boost.Withdrawn || !anyContains(boost.Warnings, `kind "boost" did not change the claim`) {
 		t.Fatalf("boost = %+v", boost)
 	}
 }
@@ -412,7 +412,7 @@ func TestCodexResetBankedSurvivesLatestAlertStates(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if signal.Kind != KindBanked || signal.BankedState != "available" || signal.Withdrawn || signal.Corrected || (want.warning != "" && !contains(signal.Warnings, want.warning)) {
+			if signal.Kind != KindBanked || signal.BankedState != "available" || signal.Withdrawn || signal.Corrected || (want.warning != "" && !anyContains(signal.Warnings, want.warning)) {
 				t.Fatalf("signal = %+v", signal)
 			}
 			if want.retracts != (signal.RetractedAnnouncement != nil) || (want.retracts && (signal.AnnouncementID != "" || signal.PublishedAt != nil ||
@@ -486,7 +486,7 @@ func TestCodexResetCorrectedActiveAlertLeavesClaimUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if signal.Corrected || signal.Withdrawn || signal.Kind != KindPromised || !contains(signal.Warnings, "edited by the tracker") {
+	if signal.Corrected || signal.Withdrawn || signal.Kind != KindPromised || !anyContains(signal.Warnings, "edited by the tracker") {
 		t.Fatalf("signal = %+v", signal)
 	}
 	signal.Feed = "codex-reset"
@@ -516,12 +516,12 @@ func TestCodexResetCompletedPastOfficialWindowStaysCompleted(t *testing.T) {
 		t.Fatal(err)
 	}
 	if signal.Kind != KindCompleted || signal.Window.End == nil || signal.Window.End.After(fixtureNow) ||
-		!isCurrent(signal, fixtureNow) || contains(signal.Warnings, "announcement window has expired") {
+		!isCurrent(signal, fixtureNow) || anyContains(signal.Warnings, "announcement window has expired") {
 		t.Fatalf("signal = %+v current=%v", signal, isCurrent(signal, fixtureNow))
 	}
 	signal.Feed = "codex-reset"
 	if report := BuildReport(fixtureNow, []SourceResult{{Signal: &signal}}); report.State != KindCompleted ||
-		contains(report.Uncertainty, "reported window expired") {
+		anyContains(report.Uncertainty, "reported window expired") {
 		t.Fatalf("report = %+v", report)
 	}
 }
@@ -539,7 +539,7 @@ func TestCodexResetFallbackAlertWithoutIDIsIgnored(t *testing.T) {
 				t.Fatal(err)
 			}
 			if signal.Kind != KindPrediction || signal.Withdrawn || signal.Corrected || signal.PublishedAt != nil ||
-				!contains(signal.Warnings, "latest alert not used as the announcement: no id") {
+				!anyContains(signal.Warnings, "latest alert not used as the announcement: no id") {
 				t.Fatalf("signal = %+v", signal)
 			}
 		})
@@ -563,7 +563,7 @@ func TestCodexResetPredictionPastOfficialWindowIsNotCurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if signal.Kind != KindPrediction || signal.Freshness != Fresh || isCurrent(signal, fixtureNow) ||
-		!contains(signal.Warnings, "announcement window has expired") {
+		!anyContains(signal.Warnings, "announcement window has expired") {
 		t.Fatalf("signal = %+v current=%v", signal, isCurrent(signal, fixtureNow))
 	}
 	signal.Feed = "codex-reset"
@@ -571,7 +571,7 @@ func TestCodexResetPredictionPastOfficialWindowIsNotCurrent(t *testing.T) {
 	// The ended window ages only the official claim; the fresh snapshot's
 	// probabilities stay a current, unlinked prediction.
 	if report.State != KindPrediction || len(report.CurrentPredictions) != 1 || len(report.HistoricalPredictions) != 0 ||
-		!contains(report.Uncertainty, "reported window expired") {
+		!anyContains(report.Uncertainty, "reported window expired") {
 		t.Fatalf("report = %+v", report)
 	}
 
@@ -684,7 +684,7 @@ func TestResetBeaconForecastStateIsNoCurrentEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if listed.AnnouncementID != "" || listed.ClaimedOriginalURL != "" || !contains(listed.Warnings, "treated as history") {
+	if listed.AnnouncementID != "" || listed.ClaimedOriginalURL != "" || !anyContains(listed.Warnings, "treated as history") {
 		t.Fatalf("listed = %+v", listed)
 	}
 	listed.Feed = "resetbeacon"
@@ -728,7 +728,7 @@ func TestCodexResetFreshLastResetAtIsACompletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	if signal.Kind != KindCompleted || signal.PublishedAt == nil || !signal.PublishedAt.Equal(resetAt) || signal.Withdrawn ||
-		value(signal.Prediction24Percent) != 18 || !contains(signal.Warnings, "derived from the documented last_reset_at") {
+		value(signal.Prediction24Percent) != 18 || !anyContains(signal.Warnings, "derived from the documented last_reset_at") {
 		t.Fatalf("signal = %+v", signal)
 	}
 	signal.Feed = "codex-reset"
@@ -754,7 +754,7 @@ func TestCodexResetFreshLastResetAtIsACompletion(t *testing.T) {
 				t.Fatal(err)
 			}
 			if signal.Kind != KindPrediction || signal.PublishedAt != nil || signal.Freshness != Fresh ||
-				(test.warning != "" && !contains(signal.Warnings, test.warning)) {
+				(test.warning != "" && !anyContains(signal.Warnings, test.warning)) {
 				t.Fatalf("signal = %+v", signal)
 			}
 		})
@@ -790,7 +790,7 @@ func TestCodexResetLastResetAtIsConservative(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if signal.Kind != test.kind || signal.Withdrawn != test.withdrawn || (test.warning != "" && !contains(signal.Warnings, test.warning)) {
+			if signal.Kind != test.kind || signal.Withdrawn != test.withdrawn || (test.warning != "" && !anyContains(signal.Warnings, test.warning)) {
 				t.Fatalf("signal = %+v", signal)
 			}
 			if test.official == "null" && (signal.AnnouncementID != "" || signal.ClaimedOriginalURL != "") {
@@ -837,12 +837,12 @@ func TestResetBeaconUncheckedStatesAreStale(t *testing.T) {
 					t.Fatal(err)
 				}
 				if signal.Freshness != Stale || isCurrent(signal, fixtureNow) ||
-					!contains(signal.Warnings, `state "`+unchecked+`" means the current check is missing or outdated`) {
+					!anyContains(signal.Warnings, `state "`+unchecked+`" means the current check is missing or outdated`) {
 					t.Fatalf("signal = %+v", signal)
 				}
 				signal.Feed = "resetbeacon"
 				alone := BuildReport(fixtureNow, []SourceResult{{Signal: &signal}})
-				if alone.State != KindUnknown || !contains(alone.Uncertainty, "resetbeacon: freshness is stale") {
+				if alone.State != KindUnknown || !anyContains(alone.Uncertainty, "resetbeacon: freshness is stale") {
 					t.Fatalf("alone report = %+v", alone)
 				}
 				withCodex := BuildReport(fixtureNow, []SourceResult{{Signal: &signal}, {Signal: &codex}})
