@@ -1335,7 +1335,9 @@ function hideModal(el) {
   let {opener, openerKey} = openModal;
   openModal = null;
   if (opener && !opener.isConnected && openerKey) opener = document.querySelector(openerKey);
-  if (opener && opener.isConnected && !opener.hidden) opener.focus({preventScroll: true});
+  // A tab switch (after a run is admitted) can hide the opener's panel; fall back to the active tab.
+  if (!opener?.isConnected || !opener.getClientRects().length) opener = document.querySelector('.m-tab.active');
+  opener?.focus({preventScroll: true});
 }
 document.addEventListener('keydown', event => {
   if (!openModal) return;
@@ -1802,7 +1804,7 @@ $('#m-run-confirm-ok').addEventListener('click', async () => {
       showError(data.error || `HTTP ${resp.status}`);
     } else if (resp.status === 202) {
       await refreshDashboard();
-      switchTab('runs');
+      if (!confirmPending || confirmPending === pending) switchTab('runs');
     } else {
       showError(data.result?.reason || 'Task was not admitted. Refreshing its eligibility.');
       await loadCandidates(providerID);

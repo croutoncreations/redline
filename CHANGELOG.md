@@ -23,7 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Dashboard: each row's **Manage** button in the Scheduled jobs table is named for its job ("Manage Audit authentication"), so screen-reader users can tell the buttons apart.
 - The mobile dashboard's "Run now" confirmation and job action sheet now move keyboard focus
   into the dialog, keep Tab inside it, close on Escape, and return focus to the control that
-  opened them.
+  opened them (or to the Runs tab after a run is admitted).
 - The API credits rules line shows a sub-day `firesale_window` in hours (for example
   "within 12 hours of expiry") instead of rounding it to whole days.
 - Cursor model discovery drops the `(current)` and `(default)` markers from model labels, not
