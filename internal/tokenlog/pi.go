@@ -104,19 +104,29 @@ func loadPiFile(ctx context.Context, sessionID, path, targetProvider string, aft
 		return nil, fmt.Errorf("open Pi session %q: %w", path, err)
 	}
 	defer file.Close()
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 64*1024), 64*1024*1024)
+	reader := bufio.NewReaderSize(file, 64*1024)
 	transport, ok := piProviderTransport[targetProvider]
 	if !ok {
 		return nil, nil
 	}
 	providerNeedle := []byte(`"provider":"` + transport + `"`)
 	var result []capacity.TokenObservation
-	for scanner.Scan() {
+	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		line := scanner.Bytes()
+		line, tooLong, err := readPiLine(reader)
+		if err != nil {
+			if err != io.EOF {
+				return nil, fmt.Errorf("read Pi session %q: %w", path, err)
+			}
+			break
+		}
+		// A line over the limit (a tool result embedding a file) is not a
+		// usage record; skip it rather than lose the rest of the session.
+		if tooLong {
+			continue
+		}
 		// Pi writes compact JSONL. Most lines are user/tool events or use an
 		// unrelated provider; reject those without paying the JSON decode cost.
 		if !bytes.Contains(line, providerNeedle) {
@@ -158,10 +168,31 @@ func loadPiFile(ctx context.Context, sessionID, path, targetProvider string, aft
 			CacheCreationTokens: cacheCreation, Confidence: "high",
 		})
 	}
-	if err := scanner.Err(); err != nil && err != io.EOF {
-		return nil, fmt.Errorf("read Pi session %q: %w", path, err)
-	}
 	return result, nil
+}
+
+const maxPiLineBytes = 64 * 1024 * 1024
+
+// readPiLine returns the next line without its newline. A line longer than
+// maxPiLineBytes is consumed and reported as tooLong. A final line with no
+// newline is returned normally; io.EOF is returned only once nothing is left.
+func readPiLine(reader *bufio.Reader) (line []byte, tooLong bool, err error) {
+	for {
+		chunk, chunkErr := reader.ReadSlice('\n')
+		if !tooLong {
+			line = append(line, chunk...)
+			if len(line) > maxPiLineBytes {
+				line, tooLong = nil, true
+			}
+		}
+		if chunkErr == bufio.ErrBufferFull {
+			continue
+		}
+		if chunkErr != nil && (chunkErr != io.EOF || (len(line) == 0 && !tooLong)) {
+			return nil, false, chunkErr
+		}
+		return bytes.TrimRight(line, "\r\n"), tooLong, nil
+	}
 }
 
 func piRecordTime(values ...json.RawMessage) (time.Time, bool) {
