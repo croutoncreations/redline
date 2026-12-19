@@ -1300,14 +1300,19 @@ function renderLogContent() {
     ? (currentLogContent || '(empty log)')
     : formatLogContent(currentLogContent);
 }
+// Only the latest log request may write the pane, so a slow response for a stream or run the user
+// has since left cannot replace the one whose button is pressed.
+let logRequestID = 0;
 async function loadLog(stream) {
+  const requestID = ++logRequestID;
   const output = $('#log-content'); output.textContent = 'Loading…';
   try {
     const response = await fetch(`/v1/runs/${encodeURIComponent(currentRun)}/logs?stream=${stream}&tail_bytes=100000`), data = await response.json();
+    if (requestID !== logRequestID) return;
     if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
     currentLogContent = data.content || '';
     renderLogContent();
-  } catch (error) { output.textContent = `Log unavailable: ${error.message}`; }
+  } catch (error) { if (requestID === logRequestID) output.textContent = `Log unavailable: ${error.message}`; }
 }
 function durationInput(nanos) {
   if (!nanos) return '';

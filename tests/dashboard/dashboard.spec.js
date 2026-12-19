@@ -1354,6 +1354,30 @@ test('loads both run log streams and controls an existing task', async ({ page }
   await expect.poll(() => state.requests.some(item => item.path === '/v1/tasks/audit-auth/disable')).toBe(true);
 });
 
+test('keeps the selected log stream when an older stream request resolves later', async ({ page }) => {
+  await loadDashboard(page);
+  let releaseStdout;
+  const stdoutHeld = new Promise(resolve => { releaseStdout = resolve; });
+  let stdoutStarted = false;
+  await page.route(/\/v1\/runs\/[^/]+\/logs\?/, async route => {
+    const stream = new URL(route.request().url()).searchParams.get('stream');
+    if (stream !== 'stdout') return route.fallback();
+    stdoutStarted = true;
+    await stdoutHeld;
+    await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'stale stdout failure' }) });
+  });
+  await page.getByRole('button', { name: 'View details →' }).click();
+  await expect.poll(() => stdoutStarted).toBe(true);
+  await page.getByRole('button', { name: 'stderr' }).click();
+  await expect(page.locator('#log-content')).toContainText('warning from stderr');
+  releaseStdout();
+  await page.waitForResponse(response => response.url().includes('stream=stdout'));
+  await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 50)));
+  await expect(page.getByRole('button', { name: 'stderr' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#log-content')).toContainText('warning from stderr');
+  await expect(page.locator('#log-content')).not.toContainText('stale stdout failure');
+});
+
 test('summarizes queue states, previews long run history, and keeps log context', async ({ page }) => {
   const dashboard = dashboardFixture();
   dashboard.tasks = [
