@@ -777,6 +777,27 @@ test('run confirm dialog moves focus in, traps Tab, closes on Escape and restore
   await expect(opener).toBeFocused();
 });
 
+test('run confirm restores focus to a re-rendered opener and a stale dispatch keeps a newer dialog', async ({ page }) => {
+  await loadMobileDashboard(page, { dispatchOutcome: 409 });
+  await page.locator('#m-tab-queue').click();
+  const run = page.locator('[data-testid="candidate-fix-perf"] [data-action="candidate-run"]');
+  await run.focus();
+  await page.keyboard.press('Enter');
+  await page.evaluate('render(dashboard)'); // a live update replaces the opener node
+  await page.keyboard.press('Escape');
+  await expect(run).toBeFocused();
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route('**/v1/tasks/fix-perf/dispatch', async route => { await held; await route.fallback(); });
+  await run.click();
+  await page.locator('#m-run-confirm-ok').click();
+  await page.keyboard.press('Escape');
+  await run.click();
+  release();
+  await expect(page.locator('#m-error-banner')).toBeVisible();
+  await expect(page.locator('#m-run-confirm')).toBeVisible();
+});
+
 test('health pill is accessible and reflects health state', async ({ page }) => {
   const dashboard = dashboardFixture();
   dashboard.health.status = 'ok';

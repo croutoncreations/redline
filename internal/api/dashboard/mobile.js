@@ -1314,9 +1314,17 @@ function renderCandidates(data, providerID) {
 
 // Modal dialogs (run confirm, action sheet): move focus in, keep Tab inside,
 // close on Escape, and hand focus back to whatever opened them.
-let openModal = null; // {el, opener, onClose}
+let openModal = null; // {el, opener, openerKey, onClose}
+// A live update can re-render the opener; this selector finds its replacement.
+function modalOpenerKey(opener) {
+  const d = opener?.dataset;
+  if (!d?.action || !d.task) return null;
+  return `[data-action="${CSS.escape(d.action)}"][data-task="${CSS.escape(d.task)}"]` +
+    `[data-provider="${CSS.escape(d.provider || '')}"]`;
+}
 function showModal(el, opener, onClose) {
-  openModal = {el, opener: opener || document.activeElement, onClose};
+  opener = opener || document.activeElement;
+  openModal = {el, opener, openerKey: modalOpenerKey(opener), onClose};
   el.hidden = false;
   const first = el.querySelector('button:not([disabled])');
   first?.focus();
@@ -1324,8 +1332,9 @@ function showModal(el, opener, onClose) {
 function hideModal(el) {
   el.hidden = true;
   if (!openModal || openModal.el !== el) return;
-  const opener = openModal.opener;
+  let {opener, openerKey} = openModal;
   openModal = null;
+  if (opener && !opener.isConnected && openerKey) opener = document.querySelector(openerKey);
   if (opener && opener.isConnected && !opener.hidden) opener.focus({preventScroll: true});
 }
 document.addEventListener('keydown', event => {
@@ -1775,7 +1784,8 @@ $('#m-run-confirm').addEventListener('click', e => {
 });
 $('#m-run-confirm-ok').addEventListener('click', async () => {
   if (!confirmPending) return;
-  const {providerID, taskID} = confirmPending;
+  const pending = confirmPending;
+  const {providerID, taskID} = pending;
   const btn = $('#m-run-confirm-ok');
   btn.disabled = true;
   try {
@@ -1801,7 +1811,8 @@ $('#m-run-confirm-ok').addEventListener('click', async () => {
     showError(`Dispatch failed: ${err.message}`);
   } finally {
     btn.disabled = false;
-    closeRunConfirm();
+    // A newer confirmation opened after Cancel/Escape is not this dispatch's to close.
+    if (confirmPending === pending) closeRunConfirm();
   }
 });
 
