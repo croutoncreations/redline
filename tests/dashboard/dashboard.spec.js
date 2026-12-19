@@ -1349,6 +1349,28 @@ test('reports a Hermes discovery failure after saving a connection in the profil
   await expect(page.getByRole('dialog', { name: 'Harness & workspace setup' }).getByRole('alert')).toHaveText('gateway unreachable');
 });
 
+test('clears a Hermes discovery failure once Refresh Hermes succeeds', async ({ page }) => {
+  await loadDashboard(page);
+  let failDiscovery = true;
+  await page.route('http://redline.test/v1/runtime-connections/*/discover', route => failDiscovery ? route.fulfill({
+    status: 502, contentType: 'application/json', body: JSON.stringify({ error: 'gateway unreachable' }),
+  }) : route.fallback());
+  await page.getByRole('button', { name: 'Profiles' }).click();
+  await page.locator('#profile-harness').selectOption('hermes');
+  await page.getByRole('button', { name: '+ Connection' }).click();
+  await page.locator('#runtime-id').fill('hermes-remote');
+  await page.locator('#runtime-url').fill('https://hermes.example');
+  await page.getByRole('button', { name: 'Save connection' }).click();
+  const profileDialog = page.getByRole('dialog', { name: 'Harness & workspace setup' });
+  await expect(profileDialog.getByRole('alert')).toHaveText('gateway unreachable');
+
+  failDiscovery = false;
+  await page.getByRole('button', { name: 'Refresh Hermes' }).click();
+
+  await expect(page.locator('#profile-hermes-status')).toContainText('discovered');
+  await expect(page.locator('#profile-form-error')).toBeHidden();
+});
+
 test('loads both run log streams and controls an existing task', async ({ page }) => {
   const state = await loadDashboard(page);
   await page.getByRole('button', { name: 'View details →' }).click();
