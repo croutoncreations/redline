@@ -1312,6 +1312,54 @@ function renderCandidates(data, providerID) {
   });
 }
 
+// Modal dialogs (run confirm, action sheet): move focus in, keep Tab inside,
+// close on Escape, and hand focus back to whatever opened them.
+let openModal = null; // {el, opener, openerKey, onClose}
+// A live update can re-render the opener; this selector finds its replacement.
+function modalOpenerKey(opener) {
+  const d = opener?.dataset;
+  if (!d?.action || !d.task) return null;
+  return `[data-action="${CSS.escape(d.action)}"][data-task="${CSS.escape(d.task)}"]` +
+    `[data-provider="${CSS.escape(d.provider || '')}"]`;
+}
+function showModal(el, opener, onClose) {
+  opener = opener || document.activeElement;
+  openModal = {el, opener, openerKey: modalOpenerKey(opener), onClose};
+  el.hidden = false;
+  const first = el.querySelector('button:not([disabled])');
+  first?.focus();
+}
+function hideModal(el) {
+  el.hidden = true;
+  if (!openModal || openModal.el !== el) return;
+  let {opener, openerKey} = openModal;
+  openModal = null;
+  if (opener && !opener.isConnected && openerKey) opener = document.querySelector(openerKey);
+  // A tab switch (after a run is admitted) can hide the opener's panel; fall back to the active tab.
+  if (!opener?.isConnected || !opener.getClientRects().length) opener = document.querySelector('.m-tab.active');
+  opener?.focus({preventScroll: true});
+}
+document.addEventListener('keydown', event => {
+  if (!openModal) return;
+  const {el, onClose} = openModal;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    onClose();
+  } else if (event.key === 'Tab') {
+    const items = [...el.querySelectorAll('button:not([disabled])')];
+    if (!items.length) return;
+    const first = items[0], last = items[items.length - 1];
+    if (!el.contains(document.activeElement)) { event.preventDefault(); first.focus(); }
+    else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+  }
+});
+
+function closeRunConfirm() {
+  hideModal($('#m-run-confirm'));
+  confirmPending = null;
+}
+
 function openRunConfirm(event) {
   const btn = event.currentTarget;
   const providerID = btn.dataset.provider;
@@ -1322,7 +1370,7 @@ function openRunConfirm(event) {
   const provider = providerMap.get(providerID);
   $('#m-run-confirm-title').textContent = `Run "${taskName}"?`;
   $('#m-run-confirm-body').textContent = `Provider: ${providerID}`;
-  $('#m-run-confirm').hidden = false;
+  showModal($('#m-run-confirm'), btn, closeRunConfirm);
 }
 
 function openCandidateOverflow(btn) {
@@ -1333,13 +1381,14 @@ function openCandidateOverflow(btn) {
 
   openActionSheet(taskName, [
     eligible ? {label: 'Run now', action: () => {
+      const opener = openModal?.opener;
       closeActionSheet();
       // simulate click via confirmPending
       confirmPending = {providerID, taskID, taskName};
       const body = `Provider: ${providerID}`;
       $('#m-run-confirm-title').textContent = `Run "${taskName}"?`;
       $('#m-run-confirm-body').textContent = body;
-      $('#m-run-confirm').hidden = false;
+      showModal($('#m-run-confirm'), opener, closeRunConfirm);
     }} : null,
     {label: 'Enable', action: async () => { closeActionSheet(); await taskControl(taskID, 'enable'); }},
     {label: 'Disable', action: async () => { closeActionSheet(); await taskControl(taskID, 'disable'); }},
@@ -1373,7 +1422,7 @@ function openActionSheet(label, items) {
   });
   $('#m-action-sheet-buttons').innerHTML = '';
   $('#m-action-sheet-buttons').appendChild(btns);
-  sheet.hidden = false;
+  showModal(sheet, document.activeElement, closeActionSheet);
   actionSheetCloser = closeActionSheet;
   sheet.addEventListener('click', handleActionSheetBackdrop);
 }
@@ -1384,7 +1433,7 @@ function handleActionSheetBackdrop(e) {
 
 function closeActionSheet() {
   const sheet = $('#m-action-sheet');
-  sheet.hidden = true;
+  hideModal(sheet);
   sheet.removeEventListener('click', handleActionSheetBackdrop);
   actionSheetCloser = null;
 }
@@ -1731,19 +1780,14 @@ tabs.forEach((btn, index) => {
 });
 
 // ── Run confirm sheet ─────────────────────────────────────────────────────────
-$('#m-run-confirm-cancel').addEventListener('click', () => {
-  $('#m-run-confirm').hidden = true;
-  confirmPending = null;
-});
+$('#m-run-confirm-cancel').addEventListener('click', closeRunConfirm);
 $('#m-run-confirm').addEventListener('click', e => {
-  if (e.target === $('#m-run-confirm')) {
-    $('#m-run-confirm').hidden = true;
-    confirmPending = null;
-  }
+  if (e.target === $('#m-run-confirm')) closeRunConfirm();
 });
 $('#m-run-confirm-ok').addEventListener('click', async () => {
   if (!confirmPending) return;
-  const {providerID, taskID} = confirmPending;
+  const pending = confirmPending;
+  const {providerID, taskID} = pending;
   const btn = $('#m-run-confirm-ok');
   btn.disabled = true;
   try {
@@ -1760,7 +1804,7 @@ $('#m-run-confirm-ok').addEventListener('click', async () => {
       showError(data.error || `HTTP ${resp.status}`);
     } else if (resp.status === 202) {
       await refreshDashboard();
-      switchTab('runs');
+      if (!confirmPending || confirmPending === pending) switchTab('runs');
     } else {
       showError(data.result?.reason || 'Task was not admitted. Refreshing its eligibility.');
       await loadCandidates(providerID);
@@ -1769,8 +1813,8 @@ $('#m-run-confirm-ok').addEventListener('click', async () => {
     showError(`Dispatch failed: ${err.message}`);
   } finally {
     btn.disabled = false;
-    $('#m-run-confirm').hidden = true;
-    confirmPending = null;
+    // A newer confirmation opened after Cancel/Escape is not this dispatch's to close.
+    if (confirmPending === pending) closeRunConfirm();
   }
 });
 
