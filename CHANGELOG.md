@@ -18,9 +18,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- The mobile dashboard Runs tab badge is announced as "1 unread run", not "1 unread runs".
 - The run-log dialog no longer fails to render when a Claude Code log has a message whose content is a plain string rather than a list of blocks.
 - Dashboard: each row's **Manage** button in the Scheduled jobs table is named for its job ("Manage Audit authentication"), so screen-reader users can tell the buttons apart.
 - Antigravity: a long `agy --version` string is no longer cut mid-character in the stored snapshot payload.
+- The API credits rules line shows a sub-day `firesale_window` in hours (for example
+  "within 12 hours of expiry") instead of rounding it to whole days.
 - Cursor model discovery drops the `(current)` and `(default)` markers from model labels, not
   just `(current, default)`.
 - A reset announcement quote cut at its length limit no longer ends in a stray space.
