@@ -31,19 +31,26 @@ func EnsureToken(configPath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	file, err := createPrivateFile(path)
-	if os.IsExist(err) {
-		return ReadToken(configPath)
-	}
+	// Write the token to a private temporary file first and publish it with a
+	// hard link, which fails if the target exists. A concurrent caller can
+	// then never observe a created-but-still-empty credential file.
+	temporary, temporaryPath, err := createPrivateTemp(filepath.Dir(path), ".api-token-")
 	if err != nil {
 		return "", fmt.Errorf("create API token %q: %w", path, err)
 	}
-	if _, err := file.WriteString(token + "\n"); err != nil {
-		_ = file.Close()
+	defer os.Remove(temporaryPath)
+	if _, err := temporary.WriteString(token + "\n"); err != nil {
+		_ = temporary.Close()
 		return "", fmt.Errorf("write API token %q: %w", path, err)
 	}
-	if err := file.Close(); err != nil {
+	if err := temporary.Close(); err != nil {
 		return "", fmt.Errorf("close API token %q: %w", path, err)
+	}
+	if err := os.Link(temporaryPath, path); err != nil {
+		if os.IsExist(err) {
+			return ReadToken(configPath)
+		}
+		return "", fmt.Errorf("create API token %q: %w", path, err)
 	}
 	return token, nil
 }
