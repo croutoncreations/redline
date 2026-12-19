@@ -34,7 +34,7 @@ let latestRuns = [], latestAttempts = [], taskNames = new Map();
 let showAllRuns = false, showAllAttempts = false;
 const ACTIVITY_PREVIEW = 8;
 let profiles = [], profilesLoaded = false, taskTemplates = [], providerAccounts = [], providerCatalog = [], harnessCatalog = [], editingProfile = '', policyCatalog = {};
-let runtimeConnections = [], agentContexts = [], hermesDiscovery = null, editingRuntimeConnection = '';
+let runtimeConnections = [], agentContexts = [], hermesDiscovery = null, editingRuntimeConnection = '', profileErrorFromDiscovery = false;
 let latestDashboard = null, onboardingStep = 1, onboardingEvaluated = false, onboardingProfileID = '';
 const capacityCache = new Map();
 
@@ -1392,6 +1392,8 @@ async function discoverSelectedHermes(selectedProfile='',selectedProject='',sele
   installHermesModels();
   setModelControl('hermes',selectedModel);
   $('#profile-hermes-status').textContent = `Hermes ${hermesDiscovery.version || ''} · ${(hermesDiscovery.profiles || []).length} profile${(hermesDiscovery.profiles || []).length === 1 ? '' : 's'} discovered`;
+  // A successful retry clears an earlier discovery failure, but not an unrelated profile error.
+  if (profileErrorFromDiscovery) showProfileError('');
 }
 async function importHermesDesktop() {
   const imports = (await apiRequest('/v1/runtime-connections/imports')) || [];
@@ -1434,8 +1436,10 @@ async function saveRuntimeConnection(event) {
     const path=editingRuntimeConnection ? `/v1/runtime-connections/${encodeURIComponent(editingRuntimeConnection)}` : '/v1/runtime-connections';
     const saved=await apiRequest(path,{method:editingRuntimeConnection ? 'PATCH' : 'POST',body:JSON.stringify(payload)});
     await loadRuntimeConfiguration(); $('#profile-runtime-connection').value=saved.id;
-    $('#runtime-dialog').close(); await discoverSelectedHermes();
-  } catch(error) { showRuntimeError(error.message); } finally { $('#save-runtime').disabled=false; }
+    $('#runtime-dialog').close();
+  } catch(error) { showRuntimeError(error.message); return; } finally { $('#save-runtime').disabled=false; }
+  // The runtime dialog is closed now, so report discovery failures in the profile form.
+  try { await discoverSelectedHermes(); } catch(error) { showProfileError(error.message,true); }
 }
 async function deleteRuntimeConnection() {
   if (!editingRuntimeConnection || !confirm(`Delete connection “${editingRuntimeConnection}”? Remove its execution profiles first.`)) return;
@@ -1621,8 +1625,9 @@ async function saveTask(event) {
 }
 
 const lines = (value) => String(value || '').split('\n').map(item => item.trim()).filter(Boolean);
-function showProfileError(message) {
+function showProfileError(message,fromDiscovery=false) {
   $('#profile-form-error').hidden = !message; $('#profile-form-error').textContent = message || '';
+  profileErrorFromDiscovery = !!message && fromDiscovery;
 }
 function renderProfiles() {
   $('#profiles-list').innerHTML = profiles.length ? profiles.map(profile => `<button type="button" class="profile-card ${profile.id === editingProfile ? 'active' : ''}" data-profile="${escapeHTML(profile.id)}"><strong>${escapeHTML(profile.id)}</strong><span>${escapeHTML(profile.provider_account_id)} · ${escapeHTML(profile.model || profile.harness_type)}</span><small>${escapeHTML(title(profile.workspace_provider))}</small></button>`).join('') : '<p class="empty">No profiles yet.</p>';
@@ -1821,8 +1826,10 @@ async function refresh() {
     const response = await fetch('/v1/dashboard',{headers:{Accept:'application/json'}}), data = await response.json();
     if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
     render(data);
+    return '';
   } catch (error) {
     $('#error-banner').hidden = false; $('#error-banner').textContent = `Dashboard refresh failed: ${error.message}`;
+    return error.message;
   } finally { button.disabled = false; }
 }
 function connectLive() {
@@ -1866,7 +1873,9 @@ $('#onboarding-refresh-detection').addEventListener('click',async event => {
       loadProfileOptions(true),
       Promise.allSettled(accountIDs.map(id => apiRequest(`/v1/providers/${encodeURIComponent(id)}/refresh`,{method:'POST',body:'{}'}))),
     ]);
-    await refresh();
+    // The open setup dialog makes the page banner inert, so surface the failure here too.
+    const refreshError = await refresh();
+    if (refreshError) throw new Error(refreshError);
     renderOnboardingAccounts();
     const providerReady = latestDashboard?.providers?.some(item => item.snapshot && !item.snapshot_stale);
     if (providerReady && profiles.length && latestDashboard?.tasks?.length) {
@@ -1905,7 +1914,7 @@ $('#delete-profile').addEventListener('click',deleteProfile);
 $('#close-profiles').addEventListener('click',() => $('#profiles-dialog').close());
 $('#profile-provider').addEventListener('change',() => { const model=selectedModel(), harness=$('#profile-harness').value; if (!editingProfile && harness !== 'pi' && harness !== 'command') setHarnessControl(preferredHarness()); else setHarnessControl(harness); const next=$('#profile-harness').value; updateHarnessFields(editingProfile && next === harness ? model : preferredModel(next)); updateProfileExample(); });
 $('#profile-harness').addEventListener('change',() => updateHarnessFields(preferredModel($('#profile-harness').value)));
-$('#profile-runtime-connection').addEventListener('change',() => { $('#edit-runtime-connection').disabled=!$('#profile-runtime-connection').value; discoverSelectedHermes().catch(error => showProfileError(`Hermes discovery failed: ${error.message}`)); });
+$('#profile-runtime-connection').addEventListener('change',() => { $('#edit-runtime-connection').disabled=!$('#profile-runtime-connection').value; discoverSelectedHermes().catch(error => showProfileError(`Hermes discovery failed: ${error.message}`,true)); });
 $('#profile-runtime-profile').addEventListener('change',() => { renderHermesProjects(); installHermesModels(); setModelControl('hermes','default'); });
 $('#import-hermes-desktop').addEventListener('click',() => importHermesDesktop().catch(error => showProfileError(`Hermes import failed: ${error.message}`)));
 $('#new-runtime-connection').addEventListener('click',() => openRuntimeConnection());
@@ -1914,7 +1923,7 @@ $('#runtime-form').addEventListener('submit',saveRuntimeConnection);
 $('#delete-runtime').addEventListener('click',deleteRuntimeConnection);
 $('#close-runtime').addEventListener('click',() => $('#runtime-dialog').close());
 $('#cancel-runtime').addEventListener('click',() => $('#runtime-dialog').close());
-$('#refresh-hermes-options').addEventListener('click',() => discoverSelectedHermes($('#profile-runtime-profile').value,$('#profile-runtime-project').value,selectedModel()).catch(error => showProfileError(`Hermes discovery failed: ${error.message}`)));
+$('#refresh-hermes-options').addEventListener('click',() => discoverSelectedHermes($('#profile-runtime-profile').value,$('#profile-runtime-project').value,selectedModel()).catch(error => showProfileError(`Hermes discovery failed: ${error.message}`,true)));
 $('#refresh-profile-options').addEventListener('click',async () => { const button=$('#refresh-profile-options'), selected=$('#profile-harness').value, model=selectedModel(); button.disabled=true; try { await loadProfileOptions(true); setHarnessControl(selected); updateHarnessFields(model); } catch(error) { showProfileError(`Discovery failed: ${error.message}`); } finally { button.disabled=false; } });
 $('#profile-model-choice').addEventListener('change',() => { $('#profile-model-custom').hidden = $('#profile-model-choice').value !== '__other__'; if (!$('#profile-model-custom').hidden) $('#profile-model-custom').focus(); updateModelHint(); });
 $('#profile-model-custom').addEventListener('input',updateModelHint);
