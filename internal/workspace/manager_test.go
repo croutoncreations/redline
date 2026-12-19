@@ -540,3 +540,57 @@ func (f *fakeRunner) Run(_ context.Context, command redprocess.Command) (int, er
 	}
 	return f.run(command)
 }
+
+// A service started from a Git hook or agent inherits GIT_DIR and friends.
+// They override -C, so a worktree add would land in the wrong repository.
+func TestGitWorktreeIgnoresInheritedGitEnvironment(t *testing.T) {
+	initRepo := func() string {
+		dir := t.TempDir()
+		gitWorkspaceTest(t, dir, "init", "-b", "main")
+		gitWorkspaceTest(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-m", "init")
+		return dir
+	}
+	repo, other := initRepo(), initRepo()
+	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
+	t.Setenv("GIT_WORK_TREE", other)
+
+	got, err := workspace.Manager{}.Prepare(context.Background(), "run-1", "Task", domain.ExecutionProfile{
+		WorkspaceProvider: "git-worktree", Repository: repo, BaseBranch: "main",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Directory != filepath.Join(repo, ".redline", "worktrees", "run-1") {
+		t.Fatalf("directory = %q", got.Directory)
+	}
+	cmd := exec.Command("git", "-C", other, "branch", "--list", "redline/run-1")
+	for _, entry := range os.Environ() {
+		if !strings.HasPrefix(entry, "GIT_") {
+			cmd.Env = append(cmd.Env, entry)
+		}
+	}
+	out, _ := cmd.CombinedOutput()
+	if strings.TrimSpace(string(out)) != "" {
+		t.Fatalf("branch created in the unrelated repository: %s", out)
+	}
+}
+
+func TestGitRevisionResolverIgnoresInheritedGitEnvironment(t *testing.T) {
+	runner := &revisionRunner{}
+	t.Setenv("GIT_DIR", "/elsewhere/.git")
+	t.Setenv("GIT_WORK_TREE", "/elsewhere")
+	_, err := workspace.GitRevisionResolver{Runner: runner}.Resolve(context.Background(), domain.ExecutionProfile{
+		Repository: "/repo", BaseBranch: "main",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range runner.command.Env {
+		if strings.HasPrefix(strings.ToUpper(entry), "GIT_") {
+			t.Fatalf("resolver passed %q to git", entry)
+		}
+	}
+	if runner.command.Env == nil {
+		t.Fatal("resolver left the environment unset, so git inherits GIT_DIR")
+	}
+}
