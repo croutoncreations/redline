@@ -155,8 +155,5 @@ func (s CommandSink) Deliver(ctx context.Context, event domain.NotificationEvent
 }
 
 func (s CommandSink) runner() redprocess.Runner {
-	if s.Runner != nil {
-		return s.Runner
-	}
-	return redprocess.ExecRunner{}
+	return redprocess.OrExec(s.Runner)
 }

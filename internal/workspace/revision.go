@@ -44,8 +44,5 @@ func (r GitRevisionResolver) Resolve(ctx context.Context, profile domain.Executi
 }
 
 func (r GitRevisionResolver) runner() redprocess.Runner {
-	if r.Runner != nil {
-		return r.Runner
-	}
-	return redprocess.ExecRunner{}
+	return redprocess.OrExec(r.Runner)
 }
