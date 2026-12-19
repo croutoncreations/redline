@@ -38,6 +38,12 @@ func (r *revisionRunner) Run(_ context.Context, command redprocess.Command) (int
 
 func TestGitRevisionResolverTreatsBaseBranchAsARevisionNotAnOption(t *testing.T) {
 	repo := t.TempDir()
+	// An inherited GIT_DIR (or work tree/index) would send both the fixture's
+	// writes and the resolver's lookup to another repository, ignoring -C.
+	for _, key := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"} {
+		t.Setenv(key, "")
+		os.Unsetenv(key)
+	}
 	git := func(args ...string) string {
 		t.Helper()
 		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
