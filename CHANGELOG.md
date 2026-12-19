@@ -148,6 +148,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Token-usage sync from Gatepost no longer fails outright when one indexed Pi session file has
   since been deleted; the missing file is skipped and the other sessions are still counted.
 - The Android app no longer garbles a decision reason or reset note that starts with a non-ASCII letter when it capitalises the first letter.
+- Pairing with an explicit host written as a fully qualified name with a root dot and a port
+  (`name.ts.net.:8443`) is no longer rejected as not listed in `api.trusted_hosts`.
 - Cursor plan names that begin with a non-ASCII character are no longer corrupted when Redline
   title-cases them for display.
 - **Run now** and healthy allowance bars read green instead of the red used for failures, errors and
