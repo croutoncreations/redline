@@ -240,9 +240,17 @@ function creditsTone(fraction) {
 function creditsExpiryLine(credits) {
   return credits?.promo_remaining > 0 && credits.expires_at ? `Expires ${relative(credits.expires_at)} · ${creditsDate(credits.expires_at)}` : 'No promotional credit';
 }
+// Words the window exactly ("1 hour 30 minutes"): the scheduler uses the full
+// duration, so rounding would promise work earlier or later than it starts.
+function creditsWindowText(seconds) {
+  const secs = seconds || 259200;
+  const unit = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  if (secs % 86400 === 0) return unit(secs / 86400, 'day');
+  const h = Math.floor(secs / 3600), m = Math.floor((secs % 3600) / 60), s = secs % 60;
+  return [h && unit(h, 'hour'), m && unit(m, 'minute'), s && unit(s, 'second')].filter(Boolean).join(' ');
+}
 function creditsRuleLine(credits) {
-  const days = Math.round((credits.firesale_window_seconds || 259200) / 86400);
-  const pacing = credits.pacing === 'even' ? 'Even pacing across the grant' : `Firesale: runs within ${days} day${days === 1 ? '' : 's'} of expiry`;
+  const pacing = credits.pacing === 'even' ? 'Even pacing across the grant' : `Firesale: runs within ${creditsWindowText(credits.firesale_window_seconds)} of expiry`;
   return `Jobs start above ${money(credits.min_promo_balance || 0)} · ${pacing}`;
 }
 /** The card's headline and secondary line, shared by the card and the carousel. */
