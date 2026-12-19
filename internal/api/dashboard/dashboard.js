@@ -1434,8 +1434,10 @@ async function saveRuntimeConnection(event) {
     const path=editingRuntimeConnection ? `/v1/runtime-connections/${encodeURIComponent(editingRuntimeConnection)}` : '/v1/runtime-connections';
     const saved=await apiRequest(path,{method:editingRuntimeConnection ? 'PATCH' : 'POST',body:JSON.stringify(payload)});
     await loadRuntimeConfiguration(); $('#profile-runtime-connection').value=saved.id;
-    $('#runtime-dialog').close(); await discoverSelectedHermes();
-  } catch(error) { showRuntimeError(error.message); } finally { $('#save-runtime').disabled=false; }
+    $('#runtime-dialog').close();
+  } catch(error) { showRuntimeError(error.message); return; } finally { $('#save-runtime').disabled=false; }
+  // The runtime dialog is closed now, so report discovery failures in the profile form.
+  try { await discoverSelectedHermes(); } catch(error) { showProfileError(error.message); }
 }
 async function deleteRuntimeConnection() {
   if (!editingRuntimeConnection || !confirm(`Delete connection “${editingRuntimeConnection}”? Remove its execution profiles first.`)) return;
@@ -1821,8 +1823,10 @@ async function refresh() {
     const response = await fetch('/v1/dashboard',{headers:{Accept:'application/json'}}), data = await response.json();
     if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
     render(data);
+    return '';
   } catch (error) {
     $('#error-banner').hidden = false; $('#error-banner').textContent = `Dashboard refresh failed: ${error.message}`;
+    return error.message;
   } finally { button.disabled = false; }
 }
 function connectLive() {
@@ -1866,7 +1870,9 @@ $('#onboarding-refresh-detection').addEventListener('click',async event => {
       loadProfileOptions(true),
       Promise.allSettled(accountIDs.map(id => apiRequest(`/v1/providers/${encodeURIComponent(id)}/refresh`,{method:'POST',body:'{}'}))),
     ]);
-    await refresh();
+    // The open setup dialog makes the page banner inert, so surface the failure here too.
+    const refreshError = await refresh();
+    if (refreshError) throw new Error(refreshError);
     renderOnboardingAccounts();
     const providerReady = latestDashboard?.providers?.some(item => item.snapshot && !item.snapshot_stale);
     if (providerReady && profiles.length && latestDashboard?.tasks?.length) {

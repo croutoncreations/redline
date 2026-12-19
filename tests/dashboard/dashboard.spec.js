@@ -842,6 +842,18 @@ test('refresh detection rechecks subscription usage and reloads account readines
   ]);
 });
 
+test('refresh detection reports a dashboard reload failure inside the setup dialog', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  dashboard.tasks = [];
+  const state = await loadDashboard(page, { dashboard, profiles: [], waitForReady: false });
+  await page.getByRole('button', { name: 'Continue' }).click();
+  state.dashboardError = true;
+
+  await page.getByRole('button', { name: 'Refresh detection' }).click();
+
+  await expect(page.getByRole('dialog', { name: 'Set up Redline' }).getByRole('alert')).toHaveText('Detection refresh failed: dashboard unavailable');
+});
+
 test('refresh detection recomputes defaults from newly available capabilities', async ({ page }) => {
   const dashboard = dashboardFixture();
   dashboard.tasks = [];
@@ -1319,6 +1331,22 @@ test('creates edits and deletes a standalone Hermes runtime connection', async (
   page.once('dialog', confirmation => confirmation.accept());
   await page.getByRole('button', { name: 'Delete connection' }).click();
   await expect.poll(() => state.requests.some(item => item.method === 'DELETE' && item.path === '/v1/runtime-connections/hermes-remote')).toBe(true);
+});
+
+test('reports a Hermes discovery failure after saving a connection in the profile form', async ({ page }) => {
+  await loadDashboard(page);
+  await page.route('http://redline.test/v1/runtime-connections/*/discover', route => route.fulfill({
+    status: 502, contentType: 'application/json', body: JSON.stringify({ error: 'gateway unreachable' }),
+  }));
+  await page.getByRole('button', { name: 'Profiles' }).click();
+  await page.locator('#profile-harness').selectOption('hermes');
+  await page.getByRole('button', { name: '+ Connection' }).click();
+  await page.locator('#runtime-id').fill('hermes-remote');
+  await page.locator('#runtime-url').fill('https://hermes.example');
+  await page.getByRole('button', { name: 'Save connection' }).click();
+
+  await expect(page.getByRole('dialog', { name: 'New Hermes connection' })).toBeHidden();
+  await expect(page.getByRole('dialog', { name: 'Harness & workspace setup' }).getByRole('alert')).toHaveText('gateway unreachable');
 });
 
 test('loads both run log streams and controls an existing task', async ({ page }) => {
