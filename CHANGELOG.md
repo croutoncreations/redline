@@ -27,6 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   just `(current, default)`.
 - A reset announcement quote cut at its length limit no longer ends in a stray space.
 - A promotional credit about to lapse is described as expiring in "1 minute", not "1 minutes".
+- CLI errors for a non-JSON error response no longer repeat the status code (`404 404 Not Found`).
 
 ### Pricing
 
