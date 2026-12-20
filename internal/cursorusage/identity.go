@@ -148,11 +148,13 @@ func cursorCLIAccount(ctx context.Context) (string, error) {
 func parseCLIAccount(output []byte) (string, error) {
 	text := string(output)
 	// Progress or update text around the JSON can contain braces or even whole
-	// JSON objects, so try each line that starts an object until one decodes
-	// and carries isAuthenticated.
+	// JSON objects, so try the first object on each line. A progress prefix
+	// may share a line with the status object.
 	for offset := 0; offset < len(text); {
 		line := text[offset:]
-		if candidate := strings.TrimLeft(line, " \t"); strings.HasPrefix(candidate, "{") {
+		prefix, _, _ := strings.Cut(line, "\n")
+		if start := strings.IndexByte(prefix, '{'); start >= 0 {
+			candidate := line[start:]
 			var status struct {
 				IsAuthenticated *bool `json:"isAuthenticated"`
 				UserInfo        struct {
