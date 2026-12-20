@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/croutoncreations/redline/internal/config"
+	"github.com/croutoncreations/redline/internal/duet"
 	"github.com/croutoncreations/redline/internal/openusage"
 )
 
@@ -67,6 +68,7 @@ type accountsResponse struct {
 }
 
 type accountRequest struct {
+	DuetBeta       bool     `json:"duet_beta,omitempty"`
 	WeeklyPolicy   *string  `json:"weekly_policy,omitempty"`
 	SessionReserve *float64 `json:"session_reserve,omitempty"`
 	ID             string   `json:"id"`
@@ -91,6 +93,8 @@ var errProfileOverHTTP = "claude_config_dir can only be set on the Mac running R
 // signInGuidance is the owner-facing setup text for a provider account.
 func signInGuidance(provider, card string, profileDir ...string) string {
 	switch strings.ToLower(provider) {
+	case "duet":
+		return duet.Guidance
 	case "claude":
 		if len(profileDir) > 0 && strings.TrimSpace(profileDir[0]) != "" {
 			dir := config.DisplayClaudeConfigDir(profileDir[0])
@@ -226,7 +230,7 @@ func (s *Server) accountsSnapshot() (accountsResponse, error) {
 // sameManagedFields compares the fields a managed account can set, so a
 // running provider matches the file entry it was built from.
 func sameManagedFields(saved, running config.Provider) bool {
-	return saved.Provider == running.Provider && saved.Label == running.Label && saved.UsageSource == running.UsageSource &&
+	return saved.DuetIdentity == running.DuetIdentity && saved.Provider == running.Provider && saved.Label == running.Label && saved.UsageSource == running.UsageSource &&
 		saved.OpenUsageURL == running.OpenUsageURL && saved.OpenUsageCard == running.OpenUsageCard &&
 		config.NormalizeClaudeConfigDir(saved.ClaudeConfigDir) == config.NormalizeClaudeConfigDir(running.ClaudeConfigDir) &&
 		saved.WindowWeeklyCost == running.WindowWeeklyCost && saved.Policy == running.Policy &&
@@ -267,8 +271,8 @@ func (s *Server) createAccount(w http.ResponseWriter, r *http.Request) {
 			Error: "Claude API credits accounts are added on the machine running Redline with `redline account add-claude-credits`, so their keys never pass through the API"})
 		return
 	}
-	if account.Provider != "claude" && account.Provider != "codex" {
-		writeJSON(w, http.StatusBadRequest, problem{Error: "provider must be claude or codex; other providers are configured in the config file"})
+	if account.Provider != "claude" && account.Provider != "codex" && account.Provider != "duet" {
+		writeJSON(w, http.StatusBadRequest, problem{Error: "provider must be claude or codex or duet; other providers are configured in the config file"})
 		return
 	}
 	if err := config.ValidateAccountID(account.ID); err != nil {
@@ -284,6 +288,18 @@ func (s *Server) createAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	applyAccountRequest(&account, request)
+	if request.DuetBeta != (account.Provider == "duet") {
+		writeJSON(w, http.StatusBadRequest, problem{Error: "Claude Duet requires explicit opt-in with duet_beta=true. " + duet.Guidance})
+		return
+	}
+	if account.Provider == "duet" {
+		_, identity, err := duet.Check(r.Context(), "", s.now)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, problem{Error: err.Error() + ". " + duet.Guidance})
+			return
+		}
+		account.DuetIdentity = identity
+	}
 	s.mutateAccounts(w, http.StatusCreated, func(saved []config.ManagedAccount) ([]config.ManagedAccount, error) {
 		if s.config.ConfigFileAccount(account.ID) {
 			return nil, accountConflict("account %q is defined in the config file", account.ID)
