@@ -32,6 +32,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The Mac tray keeps keyboard navigation in view, hides live readings while offline, and marks expired reset balances as last known. Pace and Grok reset times now respect window boundaries and stale reports.
 - The mobile dashboard Runs tab badge is announced as "1 unread run", not "1 unread runs".
 - Claude Code jobs no longer pause an account when a tool reports “not logged in”. Redline checks Claude’s stderr and structured authentication errors.
+- Android run logs no longer show a raw JSON line for a transcript entry whose message content is a plain string (such as the prompt echo).
 - The run-log dialog no longer fails to render when a Claude Code log has a message whose content is a plain string rather than a list of blocks.
 - Dashboard: each row's **Manage** button in the Scheduled jobs table is named for its job ("Manage Audit authentication"), so screen-reader users can tell the buttons apart.
 - On Windows, a mixed-case `Cursor_Api_Key` or `Gemini_Api_Key` in the environment is no longer
@@ -154,7 +155,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   run low), matching the phone.
 
 ### Fixed
-- Android run logs no longer show a raw JSON line for a transcript entry whose message content is a plain string (such as the prompt echo).
 
 - A Codex usage response whose 5-hour or weekly window has no reset time is now rejected as
   incomplete. It was read as resetting at 1970-01-01, which fed the scheduler a window that looked
