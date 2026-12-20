@@ -103,3 +103,18 @@ func ownerOnlySecurityDescriptor() (*windows.SECURITY_DESCRIPTOR, error) {
 	}
 	return sd, nil
 }
+
+// A reader of the published file can prevent deletion of a second hard
+// link on Windows. Move the private file within its directory instead,
+// without MOVEFILE_REPLACE_EXISTING so concurrent creators cannot clobber it.
+func publishPrivateFile(temporary, path string) error {
+	from, err := windows.UTF16PtrFromString(temporary)
+	if err != nil {
+		return err
+	}
+	to, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	return windows.MoveFileEx(from, to, 0)
+}

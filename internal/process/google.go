@@ -1,6 +1,6 @@
 package process
 
-import "slices"
+import "runtime"
 
 // googleCredentialVariables switch Google's CLIs from the signed-in plan to
 // API-key (or Vertex) billing. None may reach the Antigravity CLI: Redline
@@ -14,9 +14,12 @@ var googleCredentialVariables = []string{
 // WithoutGoogleCredentials returns environment without the Google
 // credential variables. Used for every agy invocation: usage reads and runs.
 //
-// Names match exactly on every platform, unlike WithoutVariables.
+// Names match like WithoutVariables: ignoring case on Windows, where a
+// mixed-case Gemini_Api_Key is the same variable the CLI reads.
 func WithoutGoogleCredentials(environment []string) []string {
-	return withoutMatching(environment, func(name string) bool {
-		return slices.Contains(googleCredentialVariables, name)
-	})
+	return withoutGoogleCredentials(runtime.GOOS, environment)
+}
+
+func withoutGoogleCredentials(goos string, environment []string) []string {
+	return WithoutVariables(goos, environment, googleCredentialVariables...)
 }
