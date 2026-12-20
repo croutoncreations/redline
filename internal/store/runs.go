@@ -442,18 +442,23 @@ func (d *DB) RecoverInterruptedRuns(ctx context.Context, now time.Time) error {
 		return fmt.Errorf("begin interrupted-run recovery: %w", err)
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, `SELECT id, task_id, workspace_directory
-FROM runs WHERE state IN ('preparing', 'running')`)
+	rows, err := tx.QueryContext(ctx, `SELECT r.id, r.task_id, r.workspace_directory, r.provider_account_id,
+    r.state = 'running' AND COALESCE(p.harness_type, '') = 'duet'
+FROM runs r
+LEFT JOIN tasks t ON t.id = r.task_id
+LEFT JOIN execution_profiles p ON p.id = t.execution_profile_id
+WHERE r.state IN ('preparing', 'running')`)
 	if err != nil {
 		return fmt.Errorf("find interrupted runs: %w", err)
 	}
 	type interrupted struct {
-		runID, taskID, workspaceDirectory string
+		runID, taskID, workspaceDirectory, account string
+		pauseDuet                                  bool
 	}
 	var items []interrupted
 	for rows.Next() {
 		var item interrupted
-		if err := rows.Scan(&item.runID, &item.taskID, &item.workspaceDirectory); err != nil {
+		if err := rows.Scan(&item.runID, &item.taskID, &item.workspaceDirectory, &item.account, &item.pauseDuet); err != nil {
 			rows.Close()
 			return fmt.Errorf("scan interrupted run: %w", err)
 		}
@@ -465,6 +470,21 @@ FROM runs WHERE state IN ('preparing', 'running')`)
 	}
 	rows.Close()
 	for _, item := range items {
+		// A Duet task can outlive its monitor. Pause in the recovery transaction
+		// so a new run cannot submit another copy before the owner checks Duet.
+		if item.pauseDuet {
+			if _, err := tx.ExecContext(ctx, setProviderPausedSQL, item.account, true); err != nil {
+				return fmt.Errorf("pause interrupted Duet account: %w", err)
+			}
+			payload, err := json.Marshal(map[string]string{"provider_account_id": item.account, "reason": "Duet completion unconfirmed after restart"})
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO run_events(run_id,event_type,occurred_at,payload_json) VALUES (?,?,?,?)`, item.runID, domain.RunEventProviderPaused, formatTime(now), payload); err != nil {
+				return fmt.Errorf("record Duet recovery pause: %w", err)
+			}
+		}
+
 		if _, err := tx.ExecContext(ctx, `UPDATE runs SET state = 'failed', completed_at = ?,
 exit_code = -1, error = 'service restarted while run was active',
 finalize_state = CASE WHEN workspace_directory <> '' THEN 'preserved' ELSE 'skipped' END,
