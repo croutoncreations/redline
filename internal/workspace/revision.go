@@ -29,6 +29,7 @@ func (r GitRevisionResolver) Resolve(ctx context.Context, profile domain.Executi
 	exitCode, err := r.runner().Run(ctx, redprocess.Command{
 		Name: "git", Args: []string{"-C", profile.Repository, "rev-parse", ref},
 		Stdout: &stdout, Stderr: io.Discard,
+		Env: withoutGitEnvironment(),
 	})
 	if err != nil {
 		return "", fmt.Errorf("resolve repository revision: %w", err)
