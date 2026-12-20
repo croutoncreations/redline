@@ -27,6 +27,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   stale with last week's numbers. `agy` reports a full weekly window with no reset time until the
   group is first used; Redline now reads that, shows the weekly window as not reported, and holds
   dispatch until there is a reset to pace against.
+- The MCP `redline_overview` summary reports how many providers and tasks there are, instead of
+  stopping at the 20 it lists.
 - A Pi session line larger than 64 MiB is skipped so token usage from other records and sessions remains available.
 - `POST /v1/tasks/{id}/{control}` with an unsupported control now answers **404** like the
   provider controls, not **500**. The supported controls are `enable`, `disable` and `retry`;
