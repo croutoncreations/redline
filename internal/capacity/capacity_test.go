@@ -212,3 +212,23 @@ func snapshot(at time.Time, short, weekly float64, shortReset, weeklyReset time.
 		Short:  &decision.UsageWindow{Remaining: short, ResetsAt: shortReset},
 		Weekly: decision.UsageWindow{Remaining: weekly, ResetsAt: weeklyReset}}
 }
+
+// A reset derived as now + seconds-left jitters between polls. Readings whose
+// resets straddle a whole-minute rounding boundary are still one window.
+func TestEstimateKeepsJitteredResetsStraddlingAMinuteBoundaryInOneWindow(t *testing.T) {
+	start := time.Date(2026, 7, 17, 10, 0, 0, 0, time.UTC)
+	shortReset := start.Add(5*time.Hour + 29*time.Second)
+	weeklyReset := start.Add(4*24*time.Hour + 29*time.Second)
+	snapshots := []decision.UsageSnapshot{
+		snapshot(start, 1.00, .80, shortReset, weeklyReset),
+		snapshot(start.Add(time.Minute), .95, .78, shortReset.Add(2*time.Second), weeklyReset.Add(2*time.Second)),
+	}
+	observations := []capacity.TokenObservation{
+		{Provider: "claude", ObservedAt: start.Add(30 * time.Second), InputTokens: 5_000},
+	}
+
+	got := capacity.Estimate("claude", snapshots, observations, .10, start.Add(time.Hour))
+	if got.Short == nil || got.Weekly == nil {
+		t.Fatalf("jittered resets split one window into two: %#v", got)
+	}
+}
