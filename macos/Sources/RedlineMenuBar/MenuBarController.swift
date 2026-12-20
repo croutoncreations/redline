@@ -80,7 +80,7 @@ final class MenuBarController: NSObject {
         Task {
             let failure = await supervisor.ensureRunning()
             popoverModel.apply(startupFailure: failure)
-            await refresh()
+            await refresh(.afterAction)
         }
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.refresh() }
@@ -117,18 +117,12 @@ final class MenuBarController: NSObject {
     func reconnectAfterServiceMigration() async {
         let failure = await supervisor.ensureRunning()
         popoverModel.apply(startupFailure: failure)
-        await refresh()
+        await refresh(.afterAction)
     }
 
-    private func refresh() async {
+    private func refresh(_ reason: PopoverViewModel.DashboardRead = .routine) async {
         popoverModel.apply(installationIssue: installationIssue())
-        do {
-            let snapshot = try await client.dashboard()
-            popoverModel.apply(snapshot)
-        } catch {
-            let message = error.localizedDescription
-            popoverModel.apply(error: message)
-        }
+        await popoverModel.reloadDashboard(reason)
         // A second, independent call piggybacked on the same 20-second timer
         // rather than a Timer of its own. Its failure is swallowed here: relay
         // status is an addition to the dashboard render, and a broken or
@@ -215,7 +209,7 @@ final class MenuBarController: NSObject {
         runLogWindow.show(run: run)
         Task {
             try? await client.markRunRead(run.id)
-            await refresh()
+            await refresh(.afterAction)
         }
     }
 
