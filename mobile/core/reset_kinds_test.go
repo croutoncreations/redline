@@ -125,7 +125,14 @@ func TestNegativeBankedResetsDoNotPanic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if credits := decodeUsage(t, raw).Providers[0].ResetCredits; credits != nil && len(credits.Expiries) != 0 {
+	if credits := decodeUsage(t, raw).Providers[0].ResetCredits; credits == nil || credits.Available != 0 || len(credits.Expiries) != 0 {
+		t.Fatalf("credits = %+v", credits)
+	}
+}
+
+func TestResetCreditsSkipOversizedBreakdown(t *testing.T) {
+	credits := usageWithDetails(t, 1, `[{"id":"multi","kind":"fable","expires_at":"2026-09-09T07:59:00Z","resets_left":1000000}]`)
+	if credits == nil || credits.Available != 1 || len(credits.Kinds) != 0 {
 		t.Fatalf("credits = %+v", credits)
 	}
 }
