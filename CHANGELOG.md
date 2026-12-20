@@ -27,6 +27,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   stale with last week's numbers. `agy` reports a full weekly window with no reset time until the
   group is first used; Redline now reads that, shows the weekly window as not reported, and holds
   dispatch until there is a reset to pace against.
+- The MCP `redline_overview` summary reports how many providers and tasks there are, instead of
+  stopping at the 20 it lists.
 - A Pi session line larger than 64 MiB is skipped so token usage from other records and sessions remains available.
 - Concurrent first launches now share a complete API token, avoiding intermittent startup errors.
 - The Mac tray keeps keyboard navigation in view, hides live readings while offline, and marks expired reset balances as last known. Pace and Grok reset times now respect window boundaries and stale reports.
@@ -155,8 +157,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
-- The MCP `redline_overview` summary reports how many providers and tasks there are, instead of
-  stopping at the 20 it lists.
 - A Codex usage response whose 5-hour or weekly window has no reset time is now rejected as
   incomplete. It was read as resetting at 1970-01-01, which fed the scheduler a window that looked
   already over.
