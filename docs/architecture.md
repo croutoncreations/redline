@@ -56,7 +56,7 @@ Agent instructions and lifecycle hooks remain responsible for commit, push, and 
 - Organic calibration of five-hour-to-weekly capacity from paired usage snapshots.
 - Empirical 5-hour and weekly processed-token capacity estimates from Codex, Claude Code, and
   explicitly mapped Pi subscription sessions.
-- Versioned Codex-credit and Claude API-dollar-equivalent allowance estimates with pricing coverage.
+- Versioned Codex-credit and Claude/Antigravity API-dollar-equivalent allowance estimates with pricing coverage.
 - Independent read-only usage monitoring while automatic dispatch remains disabled.
 
 ### Decisions and scheduling

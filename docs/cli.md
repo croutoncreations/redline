@@ -39,6 +39,13 @@ a reported weekly cap. The reserve protects that fraction of every 5-hour window
 (`[0,1)`, default 0.50); it requires `session_only`. Other policy values are rejected;
 `--weekly-policy ''` restores the default hold and clears a saved session reserve.
 Changes require a service restart. Main-config accounts must be edited in YAML.
+
+To read a specific OpenUsage card, run `redline account discover <claude|codex>` to list the
+cards on this Mac and which account reads each, then
+`redline account add <id> --provider claude --card claude@ab12cd34`. `add` and `edit` also take
+`--openusage-url URL` and `--source openusage|auto|native`; `add --card` defaults the source to
+`openusage` unless `--source` is given. See
+[OpenUsage cards and run logins](scheduling.md#openusage-cards-and-run-logins).
 See [session-only scheduling](scheduling.md#claude-team-seats-without-a-reported-weekly-cap)
 for the hidden-weekly-cap risk and model-budget gates.
 
@@ -101,6 +108,7 @@ redline token sync --provider claude-main
 redline --config redline.yaml token rotate --yes          # replaces the master token; after a restart every device session and legacy pairing is signed out
 redline capacity --provider claude-main
 redline metrics launch --days 21 --provider claude-main
+redline metrics rollovers --days 56 --provider claude-main   # weekly allowance left at each rollover
 ```
 
 ### Public reset-signal preview
@@ -277,7 +285,7 @@ in memory, so restarting a watcher begins at the latest completion, not the prev
 ## Machine-readable output
 
 `task list`, `profile list`, `run list`, `run show`, `run events`, `health`, `candidates`,
-`calibration`, `capacity`, `metrics launch`, `token sync`, `notification list`, `reset preview`,
+`calibration`, `capacity`, `metrics launch`, `metrics rollovers`, `token sync`, `notification list`, `reset preview`,
 `reset signals`, `reset firesale start|stop`, and the
 `scheduler status|history|attempts` commands print JSON on success. `status`, `decision`,
 `usage refresh`, `task add`, `later`, `reset redeem`, `notification test`, `scheduler evaluate|execute`, and `run logs` print JSON with
@@ -297,7 +305,7 @@ redline notification test --event all
 The test command sends synthetic data only; it never contacts providers or redeems a reset.
 Defaults: `reset.expiring`, first Codex account or otherwise first configured account (sorted by
 ID). Supported types: `run.started`, `run.completed`, `run.failed`, `scheduler.error`,
-`reset.expiring`, `reset.redeemed`, `reset.redeem_failed`, `firesale.started`, `firesale.ended`, `account.needs_login`, `account.session_key_needed`.
+`reset.expiring`, `reset.redeemed`, `reset.redeem_failed`, `firesale.started`, `firesale.ended`, `reset.announced`, `account.needs_login`, `account.session_key_needed`.
 `all` sends one of each about a second apart. Output includes the title/message and delivery
 status; `--json` returns the delivery record (an array for `all`). Failed deliveries exit 1.
 Explicit tests bypass `notifications.events`, but require `notifications.enabled: true` and the
@@ -325,8 +333,13 @@ fails if the relay route is not currently usable; `--host` and `--port` then do 
 code and are not checked against `api.trusted_hosts`, though `--port` must still be 1–65535. The code includes a relay route whenever the relay
 is connected, and the command prints the relay status before the QR code.
 
-The relay is managed with `redline relay status|activate <key> [--label LABEL]|devices|device
-deactivate <id>|setup --url URL|off|deactivate`.
+The relay is managed with `redline relay status|signin [--label LABEL] [--no-browser]|activate <key>
+[--label LABEL]|devices|device deactivate <id>|setup --url URL|off|deactivate`.
+
+`relay signin` signs this Mac into your Crouton HQ account for the hosted relay. It prints a
+confirmation code and link, opens the link in your browser unless `--no-browser` is given, waits
+for you to approve it, then prints `Signed in as <email>.` and the relay status. `--label` names
+this Mac on your account. Use `activate <key>` instead if you have a license key.
 
 See [Mobile dashboard setup](mobile.md) for the full pairing and relay flow.
 

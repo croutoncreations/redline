@@ -16,6 +16,7 @@ import (
 
 	"github.com/croutoncreations/redline/internal/artifacts"
 	"github.com/croutoncreations/redline/internal/domain"
+	"github.com/croutoncreations/redline/internal/duet"
 	"github.com/croutoncreations/redline/internal/hermes"
 	redprocess "github.com/croutoncreations/redline/internal/process"
 )
@@ -37,6 +38,7 @@ type Adapter struct {
 }
 
 type Request struct {
+	Now               func() time.Time
 	RunID             string
 	OutputDirectory   string
 	Task              domain.Task
@@ -60,7 +62,8 @@ type Result struct {
 func IsAuthenticationFailure(failure string) bool {
 	return strings.HasPrefix(failure, "Claude Code is signed out.") ||
 		strings.HasPrefix(failure, "Codex CLI is signed out.") ||
-		strings.HasPrefix(failure, "Cursor CLI is signed out.")
+		strings.HasPrefix(failure, "Cursor CLI is signed out.") ||
+		strings.HasPrefix(failure, "Antigravity CLI is signed out.")
 }
 
 func (a Adapter) Run(ctx context.Context, request Request) (Result, error) {
@@ -103,6 +106,13 @@ func (a Adapter) Run(ctx context.Context, request Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	if request.Profile.HarnessType == "duet" {
+		cmd, err := duet.Prepare(ctx, request.Profile.DuetIdentity, request.RunID, prompt, request.Now)
+		if err != nil {
+			return result, err
+		}
+		return a.runDuet(ctx, cmd, stdout, stderr, result)
+	}
 	command, cleanup, err := buildCommand(request, prompt, stdout, stderr)
 	if err != nil {
 		return Result{}, err
@@ -112,6 +122,31 @@ func (a Adapter) Run(ctx context.Context, request Request) (Result, error) {
 	result.ExitCode = exitCode
 	if err != nil {
 		return result, fmt.Errorf("launch %s harness: %w", request.Profile.HarnessType, err)
+	}
+	if request.Profile.HarnessType == HarnessAntigravity {
+		// agy reports a refused action, or a turn that ended in error, with
+		// exit 0; the result event says what happened.
+		_ = stdout.Sync()
+		_ = stderr.Sync()
+		outcome := readAgyOutcome(result.OutputFile, result.ErrorFile)
+		if exitCode != 0 || !outcome.sawResult || !strings.EqualFold(outcome.status, "SUCCESS") {
+			classifyAgyError(&outcome, result.ErrorFile)
+		}
+		result.Failure = antigravityFailure(exitCode, outcome, strings.TrimSpace(request.Profile.Model))
+		metadata := map[string]any{}
+		if outcome.conversation != "" {
+			metadata["conversation_id"] = outcome.conversation
+			metadata["resume_command"] = "agy --conversation " + outcome.conversation
+		}
+		// The model agy says it ran, so a mismatch is recorded as what
+		// actually ran rather than the profile's model.
+		if outcome.model != "" {
+			metadata["actual_model"] = outcome.model
+		}
+		if len(metadata) > 0 {
+			result.Metadata = metadata
+		}
+		return result, nil
 	}
 	if exitCode != 0 {
 		_ = stdout.Sync()
@@ -390,7 +425,8 @@ func sweepRunScratch(temp string, now time.Time) (int, []error) {
 	var errs []error
 	for _, entry := range entries {
 		name := entry.Name()
-		if !entry.IsDir() || !(strings.HasPrefix(name, claudeCreditsScratchPrefix) || strings.HasPrefix(name, piCreditsScratchPrefix)) {
+		if !entry.IsDir() || !(strings.HasPrefix(name, claudeCreditsScratchPrefix) || strings.HasPrefix(name, piCreditsScratchPrefix) ||
+			strings.HasPrefix(name, antigravityScratchPrefix)) {
 			continue
 		}
 		info, err := entry.Info()
@@ -611,6 +647,8 @@ func buildHarnessCommand(
 			"--sandbox", "enabled", "--workspace", request.Workspace.Directory, "--model", model}
 		base.Args = append(base.Args, request.Profile.HarnessArgs...)
 		base.Stdin = strings.NewReader(prompt)
+	case HarnessAntigravity:
+		return buildAntigravityCommand(base, request, prompt, scratch)
 	case "pi":
 		base.Name = "pi"
 		base.Args = []string{"--print", "--mode", "json", "--name", "redline-" + request.RunID}
@@ -656,13 +694,16 @@ var cursorReservedArgs = []string{"--api-key", "--endpoint", "-e", "--workspace"
 // ValidateHarnessArgs rejects harness arguments that would override what
 // Redline relies on for a harness.
 func ValidateHarnessArgs(harnessType string, args []string) error {
+	if harnessType == HarnessAntigravity {
+		return validateAntigravityHarnessArgs(args)
+	}
 	if harnessType != "cursor-agent" {
 		return nil
 	}
 	for _, arg := range args {
 		name, _, _ := strings.Cut(arg, "=")
 		if slices.Contains(cursorReservedArgs, name) {
-			return fmt.Errorf("harness_args may not set %s for cursor-agent: Redline sets the workspace, and the CLI uses its own `agent login`", name)
+			return fmt.Errorf("harness_args %s is unsupported for cursor-agent: Redline sets the workspace, and the CLI uses its own `agent login`", name)
 		}
 	}
 	return nil
@@ -769,4 +810,14 @@ func (a Adapter) runner() redprocess.Runner {
 		return a.Runner
 	}
 	return redprocess.ExecRunner{}
+}
+
+func (a Adapter) runDuet(ctx context.Context, cmd redprocess.Command, stdout, stderr io.Writer, result Result) (Result, error) {
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	var err error
+	result.ExitCode, err = a.runner().Run(ctx, cmd)
+	if err != nil || result.ExitCode != 0 {
+		result.Failure = "Duet completion unconfirmed. Check the task in Duet before resuming the account or retrying."
+	}
+	return result, err
 }
