@@ -200,7 +200,7 @@ function cursorPoolRing(snap, stale) {
   return `<span class="m-ring-cell">${ring(tightest?.remaining ?? null, 58, stale)}<small>${esc(label)}</small><em>${tightest ? 'lowest pool' : 'not available'}</em></span>`;
 }
 function providerLabel(provider) {
-  return {claude: 'Claude', codex: 'Codex', cursor: 'Cursor', antigravity: 'Antigravity', [API_CREDITS]: 'OpenAI API credits', [CLAUDE_API_CREDITS]: 'Claude API credits'}[provider] || title(provider);
+  return {duet: 'Claude Duet (beta)', claude: 'Claude', codex: 'Codex', cursor: 'Cursor', antigravity: 'Antigravity', [API_CREDITS]: 'OpenAI API credits', [CLAUDE_API_CREDITS]: 'Claude API credits'}[provider] || title(provider);
 }
 // The Antigravity model group an account tracks, named where no label is set.
 const ANTIGRAVITY_POOLS = {gemini: 'Gemini', partner: 'Claude & GPT'};
@@ -342,7 +342,7 @@ function renderUsageProvider(item) {
   const paused = item.paused;
   const snap = item.snapshot;
   const provider = String(item.provider || item.id).toLowerCase();
-  const icon = provider === 'claude' || isClaudeCredits(provider) ? '/assets/claude.svg' : provider === 'codex' ? '/assets/codex.svg' : '';
+  const icon = provider === 'duet' || provider === 'claude' || isClaudeCredits(provider) ? '/assets/claude.svg' : provider === 'codex' ? '/assets/codex.svg' : '';
   const credits = isAPICredits(provider);
   const accountLabel = credits ? String(item.label || '').trim() : provider === 'antigravity' ? (String(item.label || '').trim() || antigravityPool(item)) : '';
   const accountAllowances = (snap?.allowances || []).filter(a => a.scope === 'account');
@@ -456,7 +456,8 @@ function renderUsageDetail(item, opts = {}) {
       </div>`);
     }
     if (weeklyWindow) {
-      windows.push(meter(`${esc(lastKnown)}${isMonthly(snap) ? 'Monthly subscription' : 'Weekly allowance'}`, weeklyWindow.remaining, resetLine(weeklyWindow)));
+    const duetCredit = item.display_balance;
+      windows.push(meter(`${esc(lastKnown)}${duetCredit ? esc(duetCredit) : isMonthly(snap) ? 'Monthly subscription' : 'Weekly allowance'}`, weeklyWindow.remaining, resetLine(weeklyWindow)));
     } else if (snap.weekly_unavailable) {
       windows.push(`<div data-testid="weekly-not-reported">
         <div class="m-meter-head"><span>Weekly allowance</span><b>Not reported</b></div>
@@ -954,7 +955,7 @@ function renderFamily(group) {
   const page = index >= 0 ? index + 1 : 0;
   if (index < 0 && selected) accountCarouselPage.set(provider, '');
   const name = providerLabel(provider);
-  const icon = provider === 'claude' || isClaudeCredits(provider) ? '/assets/claude.svg' : provider === 'codex' ? '/assets/codex.svg' : '';
+  const icon = provider === 'duet' || provider === 'claude' || isClaudeCredits(provider) ? '/assets/claude.svg' : provider === 'codex' ? '/assets/codex.svg' : '';
   // Keep the overview cue compact enough to stay on one line at large text
   // sizes. The adjacent arrow buttons already expose the non-swipe path.
   const position = page === 0 ? 'Overview · swipe' : `Account ${page} of ${accounts.length}`;

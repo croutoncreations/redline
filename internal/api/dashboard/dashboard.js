@@ -45,7 +45,7 @@ const onboardingStorage = {
 };
 
 function providerName(provider) {
-  return provider === 'claude' ? 'Claude' : provider === 'codex' ? 'Codex' : provider === 'cursor' ? 'Cursor' : provider === 'antigravity' ? 'Antigravity' : API_CREDITS_NAMES[provider] || title(provider);
+  return provider === 'duet' ? 'Claude Duet (beta)' : provider === 'claude' ? 'Claude' : provider === 'codex' ? 'Codex' : provider === 'cursor' ? 'Cursor' : provider === 'antigravity' ? 'Antigravity' : API_CREDITS_NAMES[provider] || title(provider);
 }
 // An Antigravity account tracks one model group of the Google plan; the
 // group is named next to the account so two Antigravity tiles are told apart.
@@ -84,7 +84,7 @@ function usageSourceName(source) {
 }
 
 function directHarnessFor(provider) {
-  const id = provider === 'claude' ? 'claude-code' : provider === 'codex' ? 'codex-cli' : provider === 'cursor' ? 'cursor-agent' : provider === 'antigravity' ? 'antigravity' : isClaudeCredits(provider) ? 'claude-code' : isAPICredits(provider) ? 'pi' : '';
+  const id = provider === 'duet' ? 'duet' : provider === 'claude' ? 'claude-code' : provider === 'codex' ? 'codex-cli' : provider === 'cursor' ? 'cursor-agent' : provider === 'antigravity' ? 'antigravity' : isClaudeCredits(provider) ? 'claude-code' : isAPICredits(provider) ? 'pi' : '';
   return harnessCatalog.find(item => item.id === id);
 }
 
@@ -95,12 +95,13 @@ function providerSetupGuidance(provider, accountID = '<id>') {
   if (provider === 'claude') return {label:'Claude Code',login:'claude auth login',url:'https://docs.anthropic.com/en/docs/claude-code/getting-started'};
   if (provider === 'codex') return {label:'Codex CLI',login:'codex login',url:'https://developers.openai.com/codex/cli/'};
   if (provider === 'cursor') return {label:'Cursor CLI',login:'agent login',url:'https://cursor.com/docs/cli/installation'};
+  if (provider === 'duet') return {label:'Claude Duet',login:'Keep Duet open on Tasks with Settings → Usage → Claude Duet usage open. Grant Accessibility access to Redline.',url:''};
   if (provider === 'antigravity') return {label:'Antigravity CLI',login:'agy login',url:'https://antigravity.google/'};
   return {label:providerName(provider),login:'',url:''};
 }
 
 function installedHarnessesFor(provider) {
-  const preferred = provider === 'claude' ? ['claude-code','pi'] : provider === 'codex' ? ['codex-cli','pi'] : provider === 'cursor' ? ['cursor-agent'] : provider === 'antigravity' ? ['antigravity'] : [];
+  const preferred = provider === 'duet' ? ['duet'] : provider === 'claude' ? ['claude-code','pi'] : provider === 'codex' ? ['codex-cli','pi'] : provider === 'cursor' ? ['cursor-agent'] : provider === 'antigravity' ? ['antigravity'] : [];
   const authenticationRank = harness => harness.authentication === 'authenticated' ? 0 : harness.authentication === 'signed_out' ? 2 : 1;
   return preferred.map(id => harnessCatalog.find(item => item.id === id))
     .filter(item => item?.installed && (item.id !== 'pi' || (item.models?.[provider] || []).length > 0))
@@ -121,6 +122,10 @@ function renderOnboardingAccounts() {
     const authStatus = authenticated
       ? 'Agent sign-in verified'
       : `Sign in from Terminal · <code>${escapeHTML(guidance.login)}</code>`;
+    if (item.provider === 'duet') return `<article class="onboarding-account">
+      <div><strong>Claude Duet · opt-in beta</strong><span>${escapeHTML(item.id)}</span></div>
+      <ul><li>macOS only. Keep Claude Duet running with Tasks and Settings → Usage → Claude Duet usage open. You can hide it with ⌘H.</li>
+      <li class="${authenticated && usageReady ? 'ready' : 'needs-action'}">${escapeHTML(harness?.error || item.usage_source?.last_error || (authenticated && usageReady ? 'Native usage verified' : 'Check Accessibility access and refresh usage.'))}</li></ul></article>`;
     if (isAPICredits(item.provider)) return creditsOnboardingAccount(item, usageReady, source);
     return `<article class="onboarding-account">
       <div><strong>${escapeHTML(providerName(item.provider))}</strong><span>${escapeHTML(item.id)}</span></div>
@@ -724,7 +729,7 @@ function providerCompact(item) {
   const snap = item.snapshot, provider = String(item.provider || item.id).toLowerCase();
   const stale = Boolean(item.snapshot_stale);
   const source = item.usage_source?.active || snap?.source || 'unknown';
-  const icon = provider === 'claude' ? 'claude.svg' : provider === 'cursor' || provider === 'antigravity' ? '' : 'codex.svg';
+  const icon = provider === 'claude' || provider === 'duet' ? 'claude.svg' : provider === 'cursor' || provider === 'antigravity' ? '' : 'codex.svg';
   // A Team seat reports no weekly window: no weekly number and no weekly
   // bar. Its 5-hour window is the number it does have, so the headline and
   // the bar show that instead, labelled 5h -- never as a weekly figure.
@@ -757,7 +762,8 @@ function providerCompact(item) {
     if (snap.short) windows.push(meter(`${lastKnown}5-hour window`,snap.short.remaining,snap.short.resets_at));
     else if (snap.short_window_not_started) windows.push(notStartedMeter(`${lastKnown}5-hour window`));
     else if (snap.short_window_unavailable) windows.push('<div data-testid="short-window-unavailable"><div class="meter-head"><span>5-hour window</span><b>unavailable</b></div><div class="reset">Reset time unavailable · dispatch holds until readable</div></div>');
-    if (snap.weekly) windows.push(meter(`${lastKnown}${monthly ? 'monthly subscription' : 'weekly allowance'}`,snap.weekly.remaining,snap.weekly.resets_at));
+    const duetCredit = item.display_balance;
+    if (snap.weekly) windows.push(meter(`${lastKnown}${duetCredit || (monthly ? 'monthly subscription' : 'weekly allowance')}`,snap.weekly.remaining,snap.weekly.resets_at));
     else if (snap.weekly_unavailable) windows.push(`<div data-testid="weekly-not-reported"><div class="meter-head"><span>weekly allowance</span><b>not reported</b></div><div class="reset">Weekly limit not reported for this account · ${item.weekly_policy === 'session_only' ? 'session-only scheduling' : 'dispatch holds'}</div></div>`);
     (snap.allowances || []).filter(window => window.scope === 'model').forEach(window => {
       const label = `${lastKnown}${window.source_label || title(window.key)}${window.reset_inferred ? ' · reset inferred' : ''}`;
@@ -1713,7 +1719,7 @@ function populateRepositoryChoices(selected='') {
 }
 function preferredHarness() {
   const provider = providerCatalog.find(item => item.id === $('#profile-provider').value)?.provider;
-  return provider === 'claude' ? 'claude-code' : provider === 'codex' ? 'codex-cli' : provider === 'cursor' ? 'cursor-agent' : provider === 'antigravity' ? 'antigravity' : isClaudeCredits(provider) ? 'claude-code' : isAPICredits(provider) ? 'pi' : 'command';
+  return provider === 'duet' ? 'duet' : provider === 'claude' ? 'claude-code' : provider === 'codex' ? 'codex-cli' : provider === 'cursor' ? 'cursor-agent' : provider === 'antigravity' ? 'antigravity' : isClaudeCredits(provider) ? 'claude-code' : isAPICredits(provider) ? 'pi' : 'command';
 }
 function preferredModel(harness) {
   if (creditsPi(harness)) return creditsPiModels()[0]?.id || '';
