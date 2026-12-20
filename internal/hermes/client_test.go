@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"runtime/pprof"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1080,5 +1081,30 @@ func TestListJobsAcceptsResponseWithSmallTrailingWhitespace(t *testing.T) {
 	}
 	if len(jobs) != 1 || jobs[0].ID != "job-1" {
 		t.Fatalf("jobs = %+v, want one job-1", jobs)
+	}
+}
+
+func TestRunJobTracksAcceptedJobAcrossOversizedResponses(t *testing.T) {
+	var posts, reads atomic.Int32
+	padding := strings.Repeat(" ", 16<<20)
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" {
+			posts.Add(1)
+			fmt.Fprint(w, `{"job":{"id":"demo"}}`, padding)
+			return
+		}
+		fmt.Fprint(w, `{"runs":[]}`)
+		if reads.Add(1) > 1 {
+			fmt.Fprint(w, padding)
+		}
+	}))
+	defer gateway.Close()
+	client := hermes.Client{HTTPClient: func(context.Context, domain.RuntimeConnection) (*http.Client, string, error) {
+		return gateway.Client(), gateway.URL, nil
+	}}
+	var recorded domain.ExternalRun
+	result, err := client.RunJob(t.Context(), hermes.JobRunRequest{Connection: domain.RuntimeConnection{ID: "remote"}, JobID: "demo", OnExternalStarted: func(v domain.ExternalRun) error { recorded = v; return nil }})
+	if err == nil || !strings.Contains(err.Error(), "before retrying") || !strings.Contains(err.Error(), "exceeds") || posts.Load() != 1 || result.Job.ID != "demo" || recorded.RunID != "demo" || recorded.RuntimeConnectionID != "remote" {
+		t.Fatalf("posts=%d recorded=%+v result=%+v err=%v", posts.Load(), recorded, result, err)
 	}
 }

@@ -359,7 +359,11 @@ func (c Client) RunJob(ctx context.Context, request JobRunRequest) (JobRunResult
 		known[run.ID] = struct{}{}
 	}
 	job, err := c.TriggerJob(ctx, request.Connection, request.JobID)
-	if err != nil {
+	// An oversized 2xx acknowledgement still means the POST was accepted.
+	// Monitor the requested job without trusting the body or repeating the POST.
+	if errors.Is(err, errResponseTooLarge) {
+		job = Job{ID: request.JobID}
+	} else if err != nil {
 		return JobRunResult{}, err
 	}
 	interval := c.PollInterval
@@ -370,6 +374,14 @@ func (c Client) RunJob(ctx context.Context, request JobRunRequest) (JobRunResult
 	for {
 		runs, err := listJobRuns(ctx, httpClient, baseURL, request.JobID)
 		if err != nil {
+			if errors.Is(err, errResponseTooLarge) {
+				if tracked.ID == "" && request.OnExternalStarted != nil {
+					if recordErr := request.OnExternalStarted(domain.ExternalRun{RuntimeConnectionID: request.Connection.ID, RunID: job.ID}); recordErr != nil {
+						err = errors.Join(err, fmt.Errorf("record Hermes job: %w", recordErr))
+					}
+				}
+				return JobRunResult{Job: job, Run: tracked}, fmt.Errorf("Hermes accepted job %q but monitoring stopped; check its status before retrying: %w", job.ID, err)
+			}
 			return JobRunResult{}, fmt.Errorf("monitor Hermes job %q: %w", request.JobID, err)
 		}
 		if tracked.ID == "" {
@@ -885,6 +897,8 @@ func normalizeBaseURL(raw string) (string, error) {
 // memory. The WebSocket side applies the same idea with SetReadLimit.
 const maxGatewayResponseBytes = 16 << 20
 
+var errResponseTooLarge = fmt.Errorf("response exceeds %d bytes", maxGatewayResponseBytes)
+
 func decodeBoundedJSON(body io.Reader, result any) error {
 	limited := &io.LimitedReader{R: body, N: maxGatewayResponseBytes + 1}
 	err := json.NewDecoder(limited).Decode(result)
@@ -896,7 +910,7 @@ func decodeBoundedJSON(body io.Reader, result any) error {
 		_, _ = io.Copy(io.Discard, limited)
 	}
 	if limited.N <= 0 {
-		return fmt.Errorf("response exceeds %d bytes", maxGatewayResponseBytes)
+		return errResponseTooLarge
 	}
 	return err
 }
