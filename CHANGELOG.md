@@ -184,6 +184,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - OpenAI API credit accounts now count every promo grant that expires at the same soonest moment
   toward the amount about to lapse, not just the first one, so it is no longer understated.
 - An API-credit grant that already expired no longer triggers a firesale or even-pacing run on the grants that are still live.
+- A Claude reset grant holding several resets now lists a deadline for each of them in the banked
+  reset expiries, instead of one per grant, so the phone and menu bar no longer show fewer
+  deadlines than resets.
 - Banked reset expiry dates no longer come from resets you cannot use. A paused or not-yet-active
   Claude reset could replace the spendable reset's deadline in the menu bar, the mobile web
   dashboard and the Android app (for example "1 available" with the paused reset's date).
