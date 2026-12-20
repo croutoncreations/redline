@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 
 	"github.com/croutoncreations/redline/internal/domain"
@@ -28,17 +29,17 @@ func (s *Server) listRuntimeConnections(w http.ResponseWriter, r *http.Request) 
 }
 
 type runtimeConnectionCreate struct {
-	ID                string `json:"id"`
-	Runtime           string `json:"runtime"`
-	Transport         string `json:"transport"`
-	URL               string `json:"url"`
-	CredentialSource  string `json:"credential_source"`
-	CredentialRef     string `json:"credential_ref"`
-	DesktopConfigPath string `json:"desktop_config_path"`
-	CallbackBaseURL   string `json:"callback_base_url"`
-	TimeoutSeconds    int    `json:"timeout_seconds"`
-	CallbackStore     any    `json:"callback_store"`
-	MaxConcurrentRuns int    `json:"max_concurrent_runs"`
+	ID                string          `json:"id"`
+	Runtime           string          `json:"runtime"`
+	Transport         string          `json:"transport"`
+	URL               string          `json:"url"`
+	CredentialSource  string          `json:"credential_source"`
+	CredentialRef     string          `json:"credential_ref"`
+	DesktopConfigPath string          `json:"desktop_config_path"`
+	CallbackBaseURL   string          `json:"callback_base_url"`
+	TimeoutSeconds    int             `json:"timeout_seconds"`
+	CallbackStore     json.RawMessage `json:"callback_store"`
+	MaxConcurrentRuns int             `json:"max_concurrent_runs"`
 	// CreatedAt is accepted so Hermes Desktop import can POST the discovery
 	// object unchanged. The stored timestamp stays server-owned.
 	CreatedAt string `json:"created_at"`
@@ -82,16 +83,16 @@ func (s *Server) getRuntimeConnection(w http.ResponseWriter, r *http.Request) {
 }
 
 type runtimeConnectionUpdate struct {
-	Runtime           *string `json:"runtime"`
-	Transport         *string `json:"transport"`
-	URL               *string `json:"url"`
-	CredentialSource  *string `json:"credential_source"`
-	CredentialRef     *string `json:"credential_ref"`
-	DesktopConfigPath *string `json:"desktop_config_path"`
-	CallbackBaseURL   *string `json:"callback_base_url"`
-	TimeoutSeconds    *int    `json:"timeout_seconds"`
-	CallbackStore     any     `json:"callback_store"`
-	MaxConcurrentRuns *int    `json:"max_concurrent_runs"`
+	Runtime           *string         `json:"runtime"`
+	Transport         *string         `json:"transport"`
+	URL               *string         `json:"url"`
+	CredentialSource  *string         `json:"credential_source"`
+	CredentialRef     *string         `json:"credential_ref"`
+	DesktopConfigPath *string         `json:"desktop_config_path"`
+	CallbackBaseURL   *string         `json:"callback_base_url"`
+	TimeoutSeconds    *int            `json:"timeout_seconds"`
+	CallbackStore     json.RawMessage `json:"callback_store"`
+	MaxConcurrentRuns *int            `json:"max_concurrent_runs"`
 }
 
 func (s *Server) updateRuntimeConnection(w http.ResponseWriter, r *http.Request) {
@@ -129,7 +130,7 @@ func (s *Server) updateRuntimeConnection(w http.ResponseWriter, r *http.Request)
 	if request.TimeoutSeconds != nil {
 		item.TimeoutSeconds = *request.TimeoutSeconds
 	}
-	if request.CallbackStore != nil {
+	if len(request.CallbackStore) > 0 && string(request.CallbackStore) != "null" {
 		encoded, err := encodeCallbackStore(request.CallbackStore)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, problem{Error: "callback_store must be JSON"})

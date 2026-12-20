@@ -163,31 +163,31 @@ type profileUpdateInput struct {
 }
 
 type runtimeConnectionCreateInput struct {
-	ID                string `json:"id" jsonschema:"stable runtime connection ID"`
-	Runtime           string `json:"runtime" jsonschema:"runtime type; hermes or grok-bot"`
-	Transport         string `json:"transport" jsonschema:"gateway or local for hermes; webhook for grok-bot"`
-	URL               string `json:"url,omitempty" jsonschema:"Hermes Gateway base URL or Grok Bot webhook URL"`
-	CredentialSource  string `json:"credential_source,omitempty" jsonschema:"hermes_desktop, environment, file, or empty for an ungated Hermes endpoint"`
-	CredentialRef     string `json:"credential_ref,omitempty" jsonschema:"environment variable name or credential JSON file path; never the secret itself"`
-	DesktopConfigPath string `json:"desktop_config_path,omitempty" jsonschema:"optional Hermes Desktop connection.json path"`
-	CallbackBaseURL   string `json:"callback_base_url,omitempty" jsonschema:"public origin for Grok Bot completion callbacks"`
-	TimeoutSeconds    int    `json:"timeout_seconds,omitempty" jsonschema:"Grok Bot callback wait timeout in seconds"`
-	CallbackStore     any    `json:"callback_store,omitempty" jsonschema:"opaque JSON forwarded to Growth Bot as callback_store"`
-	MaxConcurrentRuns int    `json:"max_concurrent_runs,omitempty" jsonschema:"maximum simultaneous runs through this connection; defaults to 1"`
+	ID                string          `json:"id" jsonschema:"stable runtime connection ID"`
+	Runtime           string          `json:"runtime" jsonschema:"runtime type; hermes or grok-bot"`
+	Transport         string          `json:"transport" jsonschema:"gateway or local for hermes; webhook for grok-bot"`
+	URL               string          `json:"url,omitempty" jsonschema:"Hermes Gateway base URL or Grok Bot webhook URL"`
+	CredentialSource  string          `json:"credential_source,omitempty" jsonschema:"hermes_desktop, environment, file, or empty for an ungated Hermes endpoint"`
+	CredentialRef     string          `json:"credential_ref,omitempty" jsonschema:"environment variable name or credential JSON file path; never the secret itself"`
+	DesktopConfigPath string          `json:"desktop_config_path,omitempty" jsonschema:"optional Hermes Desktop connection.json path"`
+	CallbackBaseURL   string          `json:"callback_base_url,omitempty" jsonschema:"public origin for Grok Bot completion callbacks"`
+	TimeoutSeconds    int             `json:"timeout_seconds,omitempty" jsonschema:"Grok Bot callback wait timeout in seconds"`
+	CallbackStore     json.RawMessage `json:"callback_store,omitempty" jsonschema:"opaque JSON forwarded to Growth Bot as callback_store"`
+	MaxConcurrentRuns int             `json:"max_concurrent_runs,omitempty" jsonschema:"maximum simultaneous runs through this connection; defaults to 1"`
 }
 
 type runtimeConnectionUpdateInput struct {
-	ID                string  `json:"id" jsonschema:"runtime connection ID"`
-	Runtime           *string `json:"runtime,omitempty" jsonschema:"new runtime type"`
-	Transport         *string `json:"transport,omitempty" jsonschema:"new transport"`
-	URL               *string `json:"url,omitempty" jsonschema:"new Gateway or webhook URL"`
-	CredentialSource  *string `json:"credential_source,omitempty" jsonschema:"new credential source"`
-	CredentialRef     *string `json:"credential_ref,omitempty" jsonschema:"new environment variable name or credential file path"`
-	DesktopConfigPath *string `json:"desktop_config_path,omitempty" jsonschema:"new Hermes Desktop config path"`
-	CallbackBaseURL   *string `json:"callback_base_url,omitempty" jsonschema:"new public callback origin for Grok Bot"`
-	TimeoutSeconds    *int    `json:"timeout_seconds,omitempty" jsonschema:"new Grok Bot callback timeout"`
-	CallbackStore     any     `json:"callback_store,omitempty" jsonschema:"new opaque callback_store JSON"`
-	MaxConcurrentRuns *int    `json:"max_concurrent_runs,omitempty" jsonschema:"new concurrency limit"`
+	ID                string          `json:"id" jsonschema:"runtime connection ID"`
+	Runtime           *string         `json:"runtime,omitempty" jsonschema:"new runtime type"`
+	Transport         *string         `json:"transport,omitempty" jsonschema:"new transport"`
+	URL               *string         `json:"url,omitempty" jsonschema:"new Gateway or webhook URL"`
+	CredentialSource  *string         `json:"credential_source,omitempty" jsonschema:"new credential source"`
+	CredentialRef     *string         `json:"credential_ref,omitempty" jsonschema:"new environment variable name or credential file path"`
+	DesktopConfigPath *string         `json:"desktop_config_path,omitempty" jsonschema:"new Hermes Desktop config path"`
+	CallbackBaseURL   *string         `json:"callback_base_url,omitempty" jsonschema:"new public callback origin for Grok Bot"`
+	TimeoutSeconds    *int            `json:"timeout_seconds,omitempty" jsonschema:"new Grok Bot callback timeout"`
+	CallbackStore     json.RawMessage `json:"callback_store,omitempty" jsonschema:"new opaque callback_store JSON"`
+	MaxConcurrentRuns *int            `json:"max_concurrent_runs,omitempty" jsonschema:"new concurrency limit"`
 }
 
 type runtimeConnectionDiscoverInput struct {
@@ -632,7 +632,7 @@ func (s *server) runtimeConnectionUpdate(ctx context.Context, _ *mcp.CallToolReq
 	putOptional(body, "desktop_config_path", input.DesktopConfigPath)
 	putOptional(body, "callback_base_url", input.CallbackBaseURL)
 	putOptional(body, "timeout_seconds", input.TimeoutSeconds)
-	if input.CallbackStore != nil {
+	if len(input.CallbackStore) > 0 && string(input.CallbackStore) != "null" {
 		body["callback_store"] = input.CallbackStore
 	}
 	putOptional(body, "max_concurrent_runs", input.MaxConcurrentRuns)

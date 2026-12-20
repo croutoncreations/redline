@@ -22,11 +22,14 @@ func ValidateStatusURL(raw string) error {
 // host, and an optional trailing slash. Query, fragment, userinfo, and any
 // other path would make the appended callback route miss Redline.
 func ValidateCallbackOrigin(raw string) error {
-	parsed, err := url.Parse(strings.TrimSpace(raw))
+	trimmed := strings.TrimSpace(raw)
+	parsed, err := url.Parse(trimmed)
 	if err != nil || parsed.Host == "" || parsed.User != nil {
 		return fmt.Errorf("callback_base_url must be an http(s) origin")
 	}
-	if parsed.RawQuery != "" || parsed.Fragment != "" {
+	// RawQuery and Fragment stay empty for a trailing "?" or "#", but the
+	// delimiter would still turn the appended callback route into query text.
+	if parsed.ForceQuery || parsed.RawQuery != "" || parsed.Fragment != "" || strings.Contains(trimmed, "#") {
 		return fmt.Errorf("callback_base_url must be an http(s) origin")
 	}
 	if parsed.Path != "" && parsed.Path != "/" {

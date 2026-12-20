@@ -88,13 +88,16 @@ installed Redline service. If the menu-bar app is already listening on `7436`, r
 build on `17436` and point the tunnel and CLI at that port.
 
 1. Open a worktree of this branch and copy the example config. Uncomment a `cursor-main` account
-   in `redline.yaml` so the profile's `provider_account_id` exists. Manual dispatch still requires
-   a fresh Cursor usage snapshot; refresh usage after the service starts.
+   in `redline.yaml` so the profile's `provider_account_id` exists. The commented example pins
+   `usage_source: openusage`; start OpenUsage first, or set `usage_source` to `native` or `auto`,
+   so the later usage refresh can record a fresh Cursor snapshot. Manual dispatch still requires
+   that snapshot.
 
 ```bash
 # From an existing Redline checkout, or from a DevX session worktree:
 git fetch origin cursor/grok-bot-webhook-runner-7bf3
-git worktree add ../redline-grok-bot cursor/grok-bot-webhook-runner-7bf3
+# FETCH_HEAD is the commit just fetched, including in a single-branch clone.
+git worktree add --detach ../redline-grok-bot FETCH_HEAD
 cd ../redline-grok-bot
 cp config.example.yaml redline.yaml
 mkdir -p /tmp/redline-grok-bot

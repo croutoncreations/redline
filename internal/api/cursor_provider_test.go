@@ -120,6 +120,42 @@ func TestCursorSchedulesFromThePoolTheModelDrawsFrom(t *testing.T) {
 	}
 }
 
+// Grok Bot weekly quota is not a scheduling signal, so an otherwise eligible
+// Grok Bot task stays queued until an operator dispatches it.
+func TestAutomaticSchedulerLeavesGrokBotTasksQueued(t *testing.T) {
+	server, db := newCursorServer(t, cursorLimitsCard(5, 5, 5, 15*24*time.Hour))
+	if err := db.CreateRuntimeConnection(t.Context(), domain.RuntimeConnection{
+		ID: "grok-main", Runtime: "grok-bot", Transport: "webhook",
+		URL:              "https://api2.cursor.sh/automations/webhook/example",
+		CredentialSource: "environment", CredentialRef: "GROK_BOT_WEBHOOK_TOKEN",
+		MaxConcurrentRuns: 1,
+	}, apiNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateAgentContext(t.Context(), domain.AgentContext{
+		ID: "grok-default", RuntimeConnectionID: "grok-main", SessionMode: "isolated",
+	}, apiNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateProfile(t.Context(), domain.ExecutionProfile{
+		ID: "grok-profile", ProviderAccountID: "cursor-main", AgentContextID: "grok-default",
+		HarnessType: "grok-bot", WorkspaceProvider: "runtime-owned", Repository: "/tmp/redline-grok-bot",
+	}, apiNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateTask(t.Context(), domain.Task{
+		ID: "grok-task", Name: "grok-task", Priority: 100, ExecutionProfileID: "grok-profile", Type: domain.OneOff,
+	}, apiNow); err != nil {
+		t.Fatal(err)
+	}
+
+	result := postJSON[cursorEvaluation](t, server.URL+"/v1/scheduler/evaluate", map[string]any{"provider_account_id": "cursor-main"})
+	if result.SelectedTask != nil {
+		t.Fatalf("automatic selection chose %#v", result.SelectedTask)
+	}
+	assertCursorRejection(t, result, "grok-task", "Grok Bot jobs are dispatched manually")
+}
+
 // Pace is judged against the month, not a week: 60% left with half the month
 // to go is only slightly ahead, so nothing runs. The same numbers against a
 // 7-day period would look far behind pace and release work.

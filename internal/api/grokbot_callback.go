@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -62,10 +63,18 @@ func encodeCallbackStore(value any) (string, error) {
 	case string:
 		return typed, nil
 	case json.RawMessage:
-		if len(typed) == 0 || string(typed) == "null" {
+		raw := bytes.TrimSpace(typed)
+		if len(raw) == 0 || string(raw) == "null" {
 			return "", nil
 		}
-		return string(typed), nil
+		if raw[0] == '"' {
+			var text string
+			if err := json.Unmarshal(raw, &text); err != nil {
+				return "", err
+			}
+			return text, nil
+		}
+		return string(raw), nil
 	case map[string]any:
 		if len(typed) == 0 {
 			return "{}", nil

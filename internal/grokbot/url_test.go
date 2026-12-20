@@ -28,6 +28,12 @@ func TestValidateTransportURLs(t *testing.T) {
 	if err := grokbot.ValidateCallbackOrigin("https://tunnel.example?source=grok"); err == nil {
 		t.Fatal("expected callback origin query to be rejected")
 	}
+	if err := grokbot.ValidateCallbackOrigin("https://tunnel.example?"); err == nil {
+		t.Fatal("expected empty callback origin query to be rejected")
+	}
+	if err := grokbot.ValidateCallbackOrigin("https://tunnel.example#"); err == nil {
+		t.Fatal("expected empty callback origin fragment to be rejected")
+	}
 	if err := grokbot.ValidateCallbackOrigin("https://tunnel.example/redline"); err == nil {
 		t.Fatal("expected callback origin path to be rejected")
 	}

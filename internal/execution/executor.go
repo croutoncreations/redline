@@ -148,6 +148,7 @@ func (e Executor) Execute(
 		Now:   e.now,
 		RunID: run.ID, OutputDirectory: e.OutputDirectory,
 		Task: task, Profile: profile, Workspace: prepared,
+		RuntimeConnectionID: run.RuntimeConnectionID,
 		OnExternalStarted: func(external domain.ExternalRun) error {
 			if externalStore, ok := e.Store.(interface {
 				UpdateRunExternal(context.Context, string, domain.ExternalRun) error

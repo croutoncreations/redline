@@ -44,13 +44,16 @@ type Adapter struct {
 }
 
 type Request struct {
-	Now               func() time.Time
-	RunID             string
-	OutputDirectory   string
-	Task              domain.Task
-	Profile           domain.ExecutionProfile
-	Workspace         domain.Workspace
-	OnExternalStarted func(domain.ExternalRun) error
+	Now             func() time.Time
+	RunID           string
+	OutputDirectory string
+	Task            domain.Task
+	Profile         domain.ExecutionProfile
+	Workspace       domain.Workspace
+	// RuntimeConnectionID is the connection reserved when the run was admitted.
+	// A later rebind of the agent context must not send the job elsewhere.
+	RuntimeConnectionID string
+	OnExternalStarted   func(domain.ExternalRun) error
 }
 
 func ResultFilePath(outputDirectory, runID string) string {
@@ -360,6 +363,9 @@ func (a Adapter) runGrokBot(
 	}
 	if connection.Runtime != "grok-bot" {
 		return result, fmt.Errorf("agent context %q is not bound to a grok-bot runtime connection", agentContext.ID)
+	}
+	if request.RuntimeConnectionID != "" && connection.ID != request.RuntimeConnectionID {
+		return result, fmt.Errorf("agent context %q is no longer bound to runtime connection %q", agentContext.ID, request.RuntimeConnectionID)
 	}
 	runResult, err := a.GrokBot.Run(ctx, grokbot.RunRequest{
 		RunID: request.RunID, Prompt: prompt, Connection: connection, Context: agentContext,

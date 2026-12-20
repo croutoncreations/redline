@@ -128,6 +128,9 @@ func (c Client) Run(ctx context.Context, request RunRequest) (RunResult, error) 
 
 	base := strings.TrimRight(strings.TrimSpace(request.Connection.CallbackBaseURL), "/")
 	if base != "" {
+		if err := ValidateCallbackOrigin(base); err != nil {
+			return RunResult{}, err
+		}
 		dispatch.CallbackURL = base + "/v1/external/grok-bot/callback"
 		dispatch.CallbackToken = callbackToken
 	}
@@ -140,6 +143,10 @@ func (c Client) Run(ctx context.Context, request RunRequest) (RunResult, error) 
 	runUUID, err := c.dispatch(waitCtx, webhookURL, token, dispatch)
 	if err != nil {
 		if waitCtx.Err() != nil && ctx.Err() == nil {
+			// Growth Bot can finish the callback while the webhook ack is still stalled.
+			if result, acceptedErr, ok := acceptedCallback("", results, token, callbackToken); ok {
+				return result, acceptedErr
+			}
 			return RunResult{TimedOut: true, Status: StatusFailed,
 				Summary: fmt.Sprintf("no grok-bot callback within %s", timeout)}, fmt.Errorf("grok-bot callback timed out after %s", timeout)
 		}
@@ -161,8 +168,9 @@ func (c Client) Run(ctx context.Context, request RunRequest) (RunResult, error) 
 	}
 	var pollTicker *time.Ticker
 	var pollC <-chan time.Time
-	if storeConfig.Kind == "http" && strings.TrimSpace(storeConfig.StatusURL) != "" {
-		if err := ValidateStatusURL(storeConfig.StatusURL); err != nil {
+	statusURL := strings.TrimSpace(storeConfig.StatusURL)
+	if storeConfig.Kind == "http" && statusURL != "" {
+		if err := ValidateStatusURL(statusURL); err != nil {
 			return RunResult{}, err
 		}
 		pollTicker = time.NewTicker(pollEvery)
@@ -179,12 +187,8 @@ func (c Client) Run(ctx context.Context, request RunRequest) (RunResult, error) 
 				return RunResult{RunUUID: runUUID}, fmt.Errorf("grok-bot wait cancelled: %w", ctx.Err())
 			}
 			// A callback accepted just before the deadline must win over timeout.
-			select {
-			case payload, ok := <-results:
-				if ok {
-					return resultFromPayload(runUUID, payload)
-				}
-			default:
+			if result, acceptedErr, ok := acceptedCallback(runUUID, results, token, callbackToken); ok {
+				return result, acceptedErr
 			}
 			return RunResult{RunUUID: runUUID, TimedOut: true, Status: StatusFailed,
 				Summary: fmt.Sprintf("no grok-bot callback within %s", timeout)}, fmt.Errorf("grok-bot callback timed out after %s", timeout)
@@ -193,7 +197,7 @@ func (c Client) Run(ctx context.Context, request RunRequest) (RunResult, error) 
 				return RunResult{RunUUID: runUUID, TimedOut: true, Status: StatusFailed,
 					Summary: "grok-bot waiter closed without a callback"}, fmt.Errorf("grok-bot callback waiter closed")
 			}
-			return resultFromPayload(runUUID, payload)
+			return resultFromPayload(runUUID, payload, token, callbackToken)
 		case <-pollC:
 			// Bound each poll so a stalled status URL cannot block the wait
 			// loop past the overall deadline or behind an arriving callback.
@@ -205,7 +209,7 @@ func (c Client) Run(ctx context.Context, request RunRequest) (RunResult, error) 
 				pollBudget = 30 * time.Second
 			}
 			pollCtx, pollCancel := context.WithTimeout(waitCtx, pollBudget)
-			payload, ready, pollErr := c.pollStatus(pollCtx, storeConfig.StatusURL, request.RunID)
+			payload, ready, pollErr := c.pollStatus(pollCtx, statusURL, request.RunID)
 			pollCancel()
 			if pollErr != nil {
 				// Transient poll errors are ignored until timeout.
@@ -219,7 +223,7 @@ func (c Client) Run(ctx context.Context, request RunRequest) (RunResult, error) 
 					select {
 					case accepted, ok := <-results:
 						if ok {
-							return resultFromPayload(runUUID, accepted)
+							return resultFromPayload(runUUID, accepted, token, callbackToken)
 						}
 					default:
 					}
@@ -230,13 +234,27 @@ func (c Client) Run(ctx context.Context, request RunRequest) (RunResult, error) 
 					return RunResult{RunUUID: runUUID, TimedOut: true, Status: StatusFailed,
 						Summary: "grok-bot waiter closed without a callback"}, fmt.Errorf("grok-bot callback waiter closed")
 				}
-				return resultFromPayload(runUUID, accepted)
+				return resultFromPayload(runUUID, accepted, token, callbackToken)
 			}
 		}
 	}
 }
 
-func resultFromPayload(runUUID string, payload CallbackPayload) (RunResult, error) {
+func acceptedCallback(runUUID string, results <-chan CallbackPayload, secrets ...string) (RunResult, error, bool) {
+	select {
+	case payload, ok := <-results:
+		if !ok {
+			return RunResult{}, nil, false
+		}
+		result, err := resultFromPayload(runUUID, payload, secrets...)
+		return result, err, true
+	default:
+		return RunResult{}, nil, false
+	}
+}
+
+func resultFromPayload(runUUID string, payload CallbackPayload, secrets ...string) (RunResult, error) {
+	payload.Summary = redactSecrets(payload.Summary, secrets...)
 	result := RunResult{RunUUID: runUUID, Status: payload.Status, Summary: payload.Summary}
 	switch payload.Status {
 	case StatusCompleted:
@@ -351,7 +369,9 @@ func redactErr(err error, secrets ...string) error {
 
 func redactSecrets(value string, secrets ...string) string {
 	for _, secret := range secrets {
-		if secret == "" {
+		// Short test doubles such as "s" are not credentials, and replacing
+		// them would corrupt ordinary summary text.
+		if len(secret) < 8 {
 			continue
 		}
 		value = strings.ReplaceAll(value, secret, "[REDACTED]")

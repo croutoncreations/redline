@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -162,6 +163,37 @@ func TestCreateGrokBotRuntimeConnection(t *testing.T) {
 	if item.Runtime != "grok-bot" || item.CallbackBaseURL != "https://tunnel.example" ||
 		item.TimeoutSeconds != 1800 || item.CallbackStore == "" {
 		t.Fatalf("item = %#v", item)
+	}
+}
+
+func TestRuntimeConnectionPreservesCallbackStoreNumbers(t *testing.T) {
+	server, _ := newGrokBotCallbackServer(t)
+	body := []byte(`{
+		"id":"grok-main","runtime":"grok-bot","transport":"webhook",
+		"url":"https://api2.cursor.sh/automations/webhook/example",
+		"credential_source":"environment","credential_ref":"GROK_BOT_WEBHOOK_TOKEN",
+		"callback_store":{"record_id":9007199254740993}
+	}`)
+	req, err := http.NewRequest(http.MethodPost, server.URL+"/v1/runtime-connections", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer test-token")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status=%d", resp.StatusCode)
+	}
+	var item domain.RuntimeConnection
+	if err := json.NewDecoder(resp.Body).Decode(&item); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(item.CallbackStore, "9007199254740993") {
+		t.Fatalf("callback_store = %s", item.CallbackStore)
 	}
 }
 

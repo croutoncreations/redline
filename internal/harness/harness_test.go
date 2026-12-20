@@ -392,6 +392,27 @@ func TestGrokBotHarnessDispatchesAndRecordsResult(t *testing.T) {
 	}
 }
 
+func TestGrokBotHarnessRejectsReboundConnection(t *testing.T) {
+	contexts := fakeContexts{
+		context:    domain.AgentContext{ID: "grok-default", RuntimeConnectionID: "grok-other"},
+		connection: domain.RuntimeConnection{ID: "grok-other", Runtime: "grok-bot", Transport: "webhook", URL: "https://w"},
+	}
+	runner := &fakeGrokBotRunner{result: grokbot.RunResult{RunUUID: "r", Status: grokbot.StatusCompleted}}
+	_, err := (harness.Adapter{Contexts: contexts, GrokBot: runner}).Run(t.Context(), harness.Request{
+		RunID: "run-rebind", OutputDirectory: t.TempDir(),
+		Task:                domain.Task{ID: "task", Prompt: "x"},
+		Profile:             domain.ExecutionProfile{AgentContextID: "grok-default", HarnessType: "grok-bot"},
+		Workspace:           domain.Workspace{Directory: t.TempDir()},
+		RuntimeConnectionID: "grok-main",
+	})
+	if err == nil || !strings.Contains(err.Error(), "no longer bound") {
+		t.Fatalf("err = %v", err)
+	}
+	if runner.request.RunID != "" {
+		t.Fatal("rebound connection was dispatched")
+	}
+}
+
 func TestGrokBotHarnessMapsBlockedToFailure(t *testing.T) {
 	contexts := fakeContexts{
 		context:    domain.AgentContext{ID: "grok-default", RuntimeConnectionID: "grok-main"},

@@ -2323,8 +2323,13 @@ func (s *Server) providerCandidates(w http.ResponseWriter, r *http.Request) {
 			writeError(w, evaluateErr)
 			return
 		}
+		eligible, reason := verdict.Eligible, verdict.Reason
+		if eligible && verdict.Profile.HarnessType == "grok-bot" {
+			eligible = false
+			reason = "Grok Bot jobs are dispatched manually"
+		}
 		view := candidateView{TaskID: task.ID, Name: task.Name, Priority: task.Priority,
-			Eligible: verdict.Eligible, Reason: verdict.Reason, EligibleAt: verdict.EligibleAt}
+			Eligible: eligible, Reason: reason, EligibleAt: verdict.EligibleAt}
 		response.Candidates = append(response.Candidates, view)
 		if response.DispatchAvailable && response.SelectedTaskID == "" && view.Eligible {
 			response.SelectedTaskID = task.ID
@@ -2928,6 +2933,12 @@ func (s *Server) selectTaskCached(
 		verdict, err := s.evaluateCandidate(ctx, provider, task, suppliedRevision, snapshot, base, revisions)
 		if err != nil {
 			return domain.Task{}, domain.ExecutionProfile{}, "", base, err
+		}
+		// Grok Bot weekly quota is not a scheduling signal. Automatic selection
+		// leaves those jobs queued until an operator dispatches them by hand.
+		if requestedTaskID == "" && verdict.Profile.HarnessType == "grok-bot" {
+			verdict.Eligible = false
+			verdict.Reason = "Grok Bot jobs are dispatched manually"
 		}
 		if !verdict.Eligible {
 			rejections = appendCandidateRejection(rejections, task.ID, verdict.Reason)
