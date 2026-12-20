@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- [Claude Duet](docs/profiles-and-tasks.md#claude-duet-on-macos) is an opt-in macOS beta for weekly promotional balances and task dispatch. Keep the native Duet app running with Tasks and usage details open.
+
+- The Mac menu now adapts usage gauges to the account count, with reset countdowns and numeric pace for each window, banked reset expiries and per-account details.
+- The Mac usage grid includes promotional API balances, grant expiry and pace, plus rings for Grok model pools and Grok Bot. Open an account to pause or resume scheduling. Open Grok details for on-demand spend and credit balances.
 - **Crouton HQ hosted relay** (`redline-relay.croutonhq.com`): the hosted end-to-end encrypted relay is now available in macOS **Pair a Device** and via `redline relay signin`, signing your Mac into your Crouton HQ account (`account.croutonhq.com/redline`) with a browser confirmation code instead of pasting a separate license key.
 - Launch metrics report how often each account's 5-hour window held work back:
   `short_window_blocks` and `short_window_block_rate` (automatic checks that waited on the 5-hour
@@ -18,8 +22,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- An Antigravity account whose model group is untouched after its weekly reset no longer shows as
+  stale with last week's numbers. `agy` reports a full weekly window with no reset time until the
+  group is first used; Redline now reads that, shows the weekly window as not reported, and holds
+  dispatch until there is a reset to pace against.
+- The Mac tray keeps keyboard navigation in view, hides live readings while offline, and marks expired reset balances as last known. Pace and Grok reset times now respect window boundaries and stale reports.
+- The mobile dashboard Runs tab badge is announced as "1 unread run", not "1 unread runs".
 - The run-log dialog no longer fails to render when a Claude Code log has a message whose content is a plain string rather than a list of blocks.
 - Dashboard: each row's **Manage** button in the Scheduled jobs table is named for its job ("Manage Audit authentication"), so screen-reader users can tell the buttons apart.
+- On Windows, a mixed-case `Cursor_Api_Key` or `Gemini_Api_Key` in the environment is no longer
+  passed to the Cursor and Antigravity CLIs; their credential scrubbing now ignores case there, as
+  it already did for the other variables Redline strips.
+- The API credits rules line shows a sub-day `firesale_window` in hours (for example
+  "within 12 hours of expiry") instead of rounding it to whole days.
 - Cursor model discovery drops the `(current)` and `(default)` markers from model labels, not
   just `(current, default)`.
 - A reset announcement quote cut at its length limit no longer ends in a stray space.
@@ -135,6 +150,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - A paired device name containing a tab or newline keeps the word break ("Pixel 8 Pro") instead of
   running the words together ("Pixel8 Pro").
+- A Codex usage response whose 5-hour or weekly window has no reset time is now rejected as
+  incomplete. It was read as resetting at 1970-01-01, which fed the scheduler a window that looked
+  already over.
 - The Android credits card no longer words a sample just under an hour or a day old as "60 mins ago" or "24 hrs ago"; it rolls over to "1 hr ago" or "1 day ago".
 - Paging completed runs no longer crashes the service when a run finishes while a page is being read.
 - The web dashboard shows a recurring job interval that is not a whole number of hours in minutes
@@ -144,9 +162,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Banked reset expiry dates no longer come from resets you cannot use. A paused or not-yet-active
   Claude reset could replace the spendable reset's deadline in the menu bar, the mobile web
   dashboard and the Android app (for example "1 available" with the paused reset's date).
+- Creating, cleaning up and resolving a job's Git worktree now ignore `GIT_DIR`, `GIT_WORK_TREE` and
+  other `GIT_*` variables inherited by the service, so a service started from a Git hook no longer
+  creates the job branch in an unrelated repository.
 - Token-usage sync from Gatepost no longer fails outright when one indexed Pi session file has
   since been deleted; the missing file is skipped and the other sessions are still counted.
 - The Android app no longer garbles a decision reason or reset note that starts with a non-ASCII letter when it capitalises the first letter.
+- A profile whose base branch is an annotated tag now shows the tagged commit as its source revision, and a base branch shaped like a git option is rejected instead of being passed to `git rev-parse`.
 - Cursor plan names that begin with a non-ASCII character are no longer corrupted when Redline
   title-cases them for display.
 - **Run now** and healthy allowance bars read green instead of the red used for failures, errors and
