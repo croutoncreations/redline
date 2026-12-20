@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- A job interval so small in days (such as `1e-20d`) that it rounds to zero is now rejected as an invalid duration instead of silently saving a zero interval.
 - Only the owner can redirect runtime credentials. Paired devices can still import the local Hermes Desktop connection.
 - An Antigravity account whose model group is untouched after its weekly reset no longer shows as
   stale with last week's numbers. `agy` reports a full weekly window with no reset time until the
