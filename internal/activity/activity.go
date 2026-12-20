@@ -255,7 +255,7 @@ func trimLinkPunctuation(raw string) string {
 	}
 	url := raw
 	for {
-		url = strings.TrimRight(url, ".,;:!?*_`")
+		url = strings.TrimRight(url, ".,;:!?*_`”’…")
 		if url == "" {
 			return url
 		}
