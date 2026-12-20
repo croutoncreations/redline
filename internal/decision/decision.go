@@ -370,15 +370,21 @@ func (s *UsageSnapshot) ApplyBankedResets(resets *BankedResets) {
 			if countedAt.IsZero() {
 				countedAt = s.ObservedAt
 			}
+			// Sort grants before expanding them so even many large grants
+			// allocate at most listed deadlines, keeping the earliest first.
+			var grants []BankedReset
 			for _, detail := range s.BankedResetDetails {
-				// Held resets are not counted, so their deadlines would
-				// displace those of the resets that are.
-				if detail.ExpiresAt != nil && detail.Spendable(countedAt) {
-					// One deadline per reset: a multi-use grant holds
-					// several that share its deadline.
-					for range min(detail.ResetsLeft, listed) {
-						expiries = append(expiries, *detail.ExpiresAt)
-					}
+				if detail.ExpiresAt != nil && !detail.ExpiresAt.IsZero() && detail.Spendable(countedAt) {
+					grants = append(grants, detail)
+				}
+			}
+			sort.Slice(grants, func(i, j int) bool { return grants[i].ExpiresAt.Before(*grants[j].ExpiresAt) })
+			for _, grant := range grants {
+				for range min(grant.ResetsLeft, listed-len(expiries)) {
+					expiries = append(expiries, *grant.ExpiresAt)
+				}
+				if len(expiries) == listed {
+					break
 				}
 			}
 		}
