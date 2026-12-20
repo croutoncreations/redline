@@ -181,21 +181,26 @@ func readPiLine(ctx context.Context, reader *bufio.Reader) (line []byte, tooLong
 		if err := ctx.Err(); err != nil {
 			return nil, false, err
 		}
-		chunk, more, err := reader.ReadLine()
-		if err != nil {
+		chunk, err := reader.ReadSlice('\n')
+		if err != nil && err != bufio.ErrBufferFull && (err != io.EOF || (len(chunk) == 0 && len(line) == 0 && !tooLong)) {
 			return nil, false, err
 		}
 		if !tooLong {
-			if len(chunk) > maxPiLineBytes-len(line) {
+			// Allow space for CRLF, including when split across reads.
+			if len(chunk) > maxPiLineBytes+2-len(line) {
 				line, tooLong = nil, true
-			} else if len(line) == 0 && !more {
-				return chunk, false, nil
+			} else if len(line) == 0 && err != bufio.ErrBufferFull {
+				line = chunk
 			} else {
 				line = append(line, chunk...)
 			}
 		}
-		if !more {
-			return line, tooLong, nil
+		if err != bufio.ErrBufferFull {
+			line = bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))
+			if tooLong || len(line) > maxPiLineBytes {
+				return nil, true, nil
+			}
+			return line, false, nil
 		}
 	}
 }
