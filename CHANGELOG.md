@@ -175,6 +175,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Banked reset expiry dates no longer come from resets you cannot use. A paused or not-yet-active
   Claude reset could replace the spendable reset's deadline in the menu bar, the mobile web
   dashboard and the Android app (for example "1 available" with the paused reset's date).
+- A run whose output log is longer than 512 KB no longer shows the half-line cut off at the start of
+  the tail window as its summary.
 - Links in a run summary no longer keep a trailing curly quote or ellipsis, so a pull request link
   quoted as “https://…/pull/54” opens the right page.
 - Creating, cleaning up and resolving a job's Git worktree now ignore `GIT_DIR`, `GIT_WORK_TREE` and
