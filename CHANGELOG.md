@@ -199,6 +199,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   creates the job branch in an unrelated repository.
 - Token-usage sync from Gatepost no longer fails outright when one indexed Pi session file has
   since been deleted; the missing file is skipped and the other sessions are still counted.
+- The Android app no longer crashes when a usage snapshot reports a negative banked-reset count
+  alongside a dated expiry; the count is treated as zero.
 - The Android app no longer garbles a decision reason or reset note that starts with a non-ASCII letter when it capitalises the first letter.
 - A profile whose base branch is an annotated tag now shows the tagged commit as its source revision, and a base branch shaped like a git option is rejected instead of being passed to `git rev-parse`.
 - A Cursor account is no longer held as "cannot confirm which account the CLI is signed in to"
