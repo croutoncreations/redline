@@ -171,14 +171,36 @@ struct OwnerAccountShapeTests {
         #expect(viewModel.snapshot?.providers.count == snapshot.providers.count && viewModel.errorMessage == nil)
     }
 
-    @Test func latePollFailureKeepsNewerDashboard() async throws {
-        let snapshot = try Self.afterFix()
-        let viewModel = model(snapshot)
+    @Test func overlappingPollsAllowSlowReadsToFinish() async throws {
+        let fresh = try Self.afterFix()
+        let viewModel = model(try Self.beforeFix())
         await viewModel.readDashboard {
-            await viewModel.readDashboard { snapshot }
+            await viewModel.readDashboard {
+                Issue.record("A second poll started while the first was pending")
+                throw URLError(.timedOut)
+            }
+            return fresh
+        }
+        let shown = try #require(viewModel.snapshot.flatMap { AccountTray(snapshot: $0) })
+        #expect(shown.rows.prefix(5).allSatisfy { $0.status == .ok })
+        await viewModel.readDashboard {
+            await viewModel.readDashboard { fresh }
             throw URLError(.timedOut)
         }
-        #expect(viewModel.snapshot?.providers.count == snapshot.providers.count)
+        #expect(viewModel.snapshot == nil && viewModel.errorMessage != nil)
+        await viewModel.readDashboard { fresh }
+        #expect(viewModel.snapshot != nil && viewModel.errorMessage == nil)
+    }
+
+    @Test func latePollFailureKeepsNewerDashboard() async throws {
+        let fresh = try Self.afterFix()
+        let viewModel = model(try Self.beforeFix())
+        await viewModel.readDashboard {
+            await viewModel.readDashboard(.afterAction) { fresh }
+            throw URLError(.timedOut)
+        }
+        let shown = try #require(viewModel.snapshot.flatMap { AccountTray(snapshot: $0) })
+        #expect(shown.rows.prefix(5).allSatisfy { $0.status == .ok })
         #expect(viewModel.errorMessage == nil)
     }
 
@@ -186,7 +208,7 @@ struct OwnerAccountShapeTests {
         let snapshot = try Self.afterFix()
         let viewModel = model(snapshot)
         await viewModel.readDashboard {
-            await viewModel.readDashboard { throw URLError(.notConnectedToInternet) }
+            await viewModel.readDashboard(.afterAction) { throw URLError(.notConnectedToInternet) }
             return snapshot
         }
         #expect(viewModel.snapshot == nil)
