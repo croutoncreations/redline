@@ -388,3 +388,38 @@ func TestManualFiresaleLifecycle(t *testing.T) {
 		})
 	}
 }
+
+// A seat that reports no weekly cap is listed as unavailable, and starting a
+// firesale on it is refused with 409 unless it opted into session_only.
+func TestManualFiresaleWeeklyUnavailableNeedsSessionOnly(t *testing.T) {
+	for _, policy := range []string{"", "session_only"} {
+		t.Run("policy="+policy, func(t *testing.T) {
+			s, db, snapshot := redemptionServer(t, "claude")
+			provider := s.config.Providers["main"]
+			provider.WeeklyPolicy = policy
+			s.config.Providers["main"] = provider
+			snapshot.WeeklyUnavailable = true
+			snapshot.Weekly = decision.UsageWindow{}
+			snapshot.ObservedAt = snapshot.ObservedAt.Add(time.Second)
+			snapshot.Short = &decision.UsageWindow{Remaining: .5, ResetsAt: snapshot.ObservedAt.Add(time.Hour)}
+			if err := db.SaveSnapshot(t.Context(), snapshot, nil); err != nil {
+				t.Fatal(err)
+			}
+			list := manualAction(s, "GET", "/v1/firesales", "", "secret")
+			if list.Code != 200 {
+				t.Fatalf("get=%d %s", list.Code, list.Body)
+			}
+			listed := strings.Contains(list.Body.String(), `"reason_unavailable":"weekly usage not reported"`)
+			start := manualAction(s, "POST", "/v1/firesales", `{"account":"main","until":"15m"}`, "secret")
+			if policy == "" {
+				if !listed || start.Code != 409 {
+					t.Fatalf("listed=%v start=%d %s", listed, start.Code, start.Body)
+				}
+				return
+			}
+			if listed || start.Code != 201 {
+				t.Fatalf("listed=%v start=%d %s", listed, start.Code, start.Body)
+			}
+		})
+	}
+}
