@@ -1923,7 +1923,7 @@ func (s *Server) validateProfileRuntime(ctx context.Context, profile domain.Exec
 		return fmt.Errorf("a Grok Bot runtime connection is required for a Grok Bot execution profile")
 	}
 	if profile.HarnessType == "grok-bot" && profile.WorkspaceProvider != "runtime-owned" {
-		return fmt.Errorf("Grok Bot execution profiles require workspace_provider runtime-owned")
+		return fmt.Errorf("workspace_provider must be runtime-owned for Grok Bot execution profiles")
 	}
 	return nil
 }

@@ -96,6 +96,39 @@ func TestGrokBotCallbackSkipsTrustedHostAndAPIToken(t *testing.T) {
 	}
 }
 
+func TestCreateRuntimeConnectionAcceptsDiscoveryCreatedAt(t *testing.T) {
+	server, _ := newGrokBotCallbackServer(t)
+	body := map[string]any{
+		"id": "hermes-desktop", "runtime": "hermes", "transport": "gateway",
+		"url": "https://hermes.example", "credential_source": "hermes_desktop",
+		"created_at": "0001-01-01T00:00:00Z",
+	}
+	encoded, _ := json.Marshal(body)
+	req, err := http.NewRequest(http.MethodPost, server.URL+"/v1/runtime-connections", bytes.NewReader(encoded))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer test-token")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		var problem map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&problem)
+		t.Fatalf("status=%d problem=%v", resp.StatusCode, problem)
+	}
+	var item domain.RuntimeConnection
+	if err := json.NewDecoder(resp.Body).Decode(&item); err != nil {
+		t.Fatal(err)
+	}
+	if item.CreatedAt.IsZero() || item.CreatedAt.Year() == 1 {
+		t.Fatalf("created_at = %s, want server time", item.CreatedAt)
+	}
+}
+
 func TestCreateGrokBotRuntimeConnection(t *testing.T) {
 	server, _ := newGrokBotCallbackServer(t)
 	body := map[string]any{
@@ -129,6 +162,81 @@ func TestCreateGrokBotRuntimeConnection(t *testing.T) {
 	if item.Runtime != "grok-bot" || item.CallbackBaseURL != "https://tunnel.example" ||
 		item.TimeoutSeconds != 1800 || item.CallbackStore == "" {
 		t.Fatalf("item = %#v", item)
+	}
+}
+
+func TestCreateGrokBotRuntimeConnectionRejectsCleartextAndBadOrigin(t *testing.T) {
+	server, _ := newGrokBotCallbackServer(t)
+	for _, body := range []map[string]any{
+		{
+			"id": "http-remote", "runtime": "grok-bot", "transport": "webhook",
+			"url": "http://webhook.example/hook", "credential_source": "environment",
+			"credential_ref": "GROK_BOT_WEBHOOK_TOKEN",
+		},
+		{
+			"id": "bad-origin", "runtime": "grok-bot", "transport": "webhook",
+			"url": grokbot.DefaultWebhookURL, "credential_source": "environment",
+			"credential_ref":    "GROK_BOT_WEBHOOK_TOKEN",
+			"callback_base_url": "https://tunnel.example?source=grok",
+		},
+	} {
+		encoded, _ := json.Marshal(body)
+		req, err := http.NewRequest(http.MethodPost, server.URL+"/v1/runtime-connections", bytes.NewReader(encoded))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer test-token")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("%s: status=%d, want 400", body["id"], resp.StatusCode)
+		}
+	}
+}
+
+func TestGrokBotProfileRejectsNonRuntimeWorkspace(t *testing.T) {
+	server, _ := newGrokBotCallbackServer(t)
+	post := func(path string, body map[string]any) *http.Response {
+		t.Helper()
+		encoded, _ := json.Marshal(body)
+		req, err := http.NewRequest(http.MethodPost, server.URL+path, bytes.NewReader(encoded))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer test-token")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = resp.Body.Close() })
+		return resp
+	}
+	if resp := post("/v1/runtime-connections", map[string]any{
+		"id": "grok-main", "runtime": "grok-bot", "transport": "webhook",
+		"url": grokbot.DefaultWebhookURL, "credential_source": "environment",
+		"credential_ref": "GROK_BOT_WEBHOOK_TOKEN",
+	}); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("connection status=%d", resp.StatusCode)
+	}
+	if resp := post("/v1/agent-contexts", map[string]any{
+		"id": "grok-context", "runtime_connection_id": "grok-main", "session_mode": "isolated",
+	}); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("context status=%d", resp.StatusCode)
+	}
+	resp := post("/v1/profiles", map[string]any{
+		"id": "grok-profile", "provider_account_id": "cursor-main",
+		"agent_context_id": "grok-context", "harness_type": "grok-bot",
+		"workspace_provider": "existing-directory",
+	})
+	if resp.StatusCode != http.StatusBadRequest {
+		var problem map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&problem)
+		t.Fatalf("status=%d problem=%v, want 400", resp.StatusCode, problem)
 	}
 }
 

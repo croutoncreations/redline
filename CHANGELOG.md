@@ -12,8 +12,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   Growth Bot’s automation webhook, waits for an authenticated
   `POST /v1/external/grok-bot/callback` (or optional `callback_store` HTTP poll), and times out
   if nothing returns. Runtime connections use `runtime: grok-bot` / `transport: webhook` with
-  env or `0600` file Bearer credentials (never YAML). See [docs/grok-bot.md](docs/grok-bot.md)
-  and `examples/grok-bot-profile.yaml`.
+  env or `0600` file Bearer credentials (never YAML). Webhook, callback, and status URLs must be
+  HTTPS except on loopback. See [docs/grok-bot.md](docs/grok-bot.md) and
+  `examples/grok-bot-profile.yaml`.
 - **Crouton HQ hosted relay** (`redline-relay.croutonhq.com`): the hosted end-to-end encrypted relay is now available in macOS **Pair a Device** and via `redline relay signin`, signing your Mac into your Crouton HQ account (`account.croutonhq.com/redline`) with a browser confirmation code instead of pasting a separate license key.
 - Launch metrics report how often each account's 5-hour window held work back:
   `short_window_blocks` and `short_window_block_rate` (automatic checks that waited on the 5-hour

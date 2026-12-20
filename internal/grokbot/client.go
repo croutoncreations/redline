@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -45,7 +46,14 @@ func (c Client) httpClient() *http.Client {
 	if c.HTTP != nil {
 		return c.HTTP
 	}
-	return http.DefaultClient
+	return &http.Client{CheckRedirect: refuseInsecureRedirect}
+}
+
+func refuseInsecureRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	return validateTransportURL(req.URL.String(), "redirect URL")
 }
 
 func (c Client) now() time.Time {
@@ -78,6 +86,9 @@ func (c Client) Run(ctx context.Context, request RunRequest) (RunResult, error) 
 	webhookURL := strings.TrimSpace(request.Connection.URL)
 	if webhookURL == "" {
 		return RunResult{}, fmt.Errorf("grok-bot runtime connection requires a webhook URL")
+	}
+	if err := ValidateWebhookURL(webhookURL); err != nil {
+		return RunResult{}, err
 	}
 	token, err := c.loadToken(request.Connection)
 	if err != nil {
@@ -151,6 +162,9 @@ func (c Client) Run(ctx context.Context, request RunRequest) (RunResult, error) 
 	var pollTicker *time.Ticker
 	var pollC <-chan time.Time
 	if storeConfig.Kind == "http" && strings.TrimSpace(storeConfig.StatusURL) != "" {
+		if err := ValidateStatusURL(storeConfig.StatusURL); err != nil {
+			return RunResult{}, err
+		}
 		pollTicker = time.NewTicker(pollEvery)
 		defer pollTicker.Stop()
 		pollC = pollTicker.C
@@ -163,6 +177,14 @@ func (c Client) Run(ctx context.Context, request RunRequest) (RunResult, error) 
 		case <-waitCtx.Done():
 			if ctx.Err() != nil {
 				return RunResult{RunUUID: runUUID}, fmt.Errorf("grok-bot wait cancelled: %w", ctx.Err())
+			}
+			// A callback accepted just before the deadline must win over timeout.
+			select {
+			case payload, ok := <-results:
+				if ok {
+					return resultFromPayload(runUUID, payload)
+				}
+			default:
 			}
 			return RunResult{RunUUID: runUUID, TimedOut: true, Status: StatusFailed,
 				Summary: fmt.Sprintf("no grok-bot callback within %s", timeout)}, fmt.Errorf("grok-bot callback timed out after %s", timeout)
@@ -190,8 +212,25 @@ func (c Client) Run(ctx context.Context, request RunRequest) (RunResult, error) 
 				continue
 			}
 			if ready {
-				_ = c.Waiters.Complete(request.RunID, callbackToken, payload)
-				return resultFromPayload(runUUID, payload)
+				// The registry is the only authority for the terminal result.
+				// A callback that already completed the waiter must not be
+				// replaced by a later poll response.
+				if err := c.Waiters.Complete(request.RunID, callbackToken, payload); err != nil {
+					select {
+					case accepted, ok := <-results:
+						if ok {
+							return resultFromPayload(runUUID, accepted)
+						}
+					default:
+					}
+					continue
+				}
+				accepted, ok := <-results
+				if !ok {
+					return RunResult{RunUUID: runUUID, TimedOut: true, Status: StatusFailed,
+						Summary: "grok-bot waiter closed without a callback"}, fmt.Errorf("grok-bot callback waiter closed")
+				}
+				return resultFromPayload(runUUID, accepted)
 			}
 		}
 	}
@@ -238,7 +277,7 @@ func (c Client) dispatch(ctx context.Context, webhookURL, bearer string, body Di
 	req.Header.Set("Authorization", "Bearer "+bearer)
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
-		return "", fmt.Errorf("dispatch grok-bot webhook: %w", redactErr(err, bearer))
+		return "", fmt.Errorf("dispatch grok-bot webhook: %w", redactErr(err, bearer, body.CallbackToken))
 	}
 	defer resp.Body.Close()
 	limited := io.LimitReader(resp.Body, 64*1024)
@@ -247,7 +286,7 @@ func (c Client) dispatch(ctx context.Context, webhookURL, bearer string, body Di
 		return "", fmt.Errorf("read grok-bot dispatch response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		safeBody := redactSecrets(truncate(string(data), 512), bearer, body.CallbackToken)
+		safeBody := truncate(redactSecrets(string(data), bearer, body.CallbackToken), 512)
 		return "", fmt.Errorf("grok-bot webhook returned HTTP %d: %s", resp.StatusCode, safeBody)
 	}
 	var ack DispatchResponse
@@ -284,13 +323,15 @@ func (c Client) pollStatus(ctx context.Context, statusURL, jobID string) (Callba
 	if err := json.Unmarshal(data, &payload); err != nil {
 		return CallbackPayload{}, false, err
 	}
-	if payload.JobID != "" && payload.JobID != jobID {
-		return CallbackPayload{}, false, fmt.Errorf("status poll job_id mismatch")
+	if payload.JobID != jobID {
+		if payload.JobID != "" {
+			return CallbackPayload{}, false, fmt.Errorf("status poll job_id mismatch")
+		}
+		return CallbackPayload{}, false, nil
 	}
 	if !ValidStatus(payload.Status) {
 		return CallbackPayload{}, false, nil
 	}
-	payload.JobID = jobID
 	return payload, true, nil
 }
 

@@ -39,6 +39,9 @@ type runtimeConnectionCreate struct {
 	TimeoutSeconds    int    `json:"timeout_seconds"`
 	CallbackStore     any    `json:"callback_store"`
 	MaxConcurrentRuns int    `json:"max_concurrent_runs"`
+	// CreatedAt is accepted so Hermes Desktop import can POST the discovery
+	// object unchanged. The stored timestamp stays server-owned.
+	CreatedAt string `json:"created_at"`
 }
 
 func (s *Server) createRuntimeConnection(w http.ResponseWriter, r *http.Request) {

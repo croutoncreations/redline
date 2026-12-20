@@ -42,11 +42,11 @@ Webhook Bearer credentials follow the Hermes pattern: `credential_source` is
 
 | Field | Meaning |
 | --- | --- |
-| `url` | Growth Bot webhook URL (required; configurable per connection) |
+| `url` | Growth Bot webhook URL (required; configurable per connection). HTTPS, or HTTP only on a loopback host |
 | `credential_ref` | Env var name or path to a `0600` file with the Bearer token / JSON `{"bearer_token":"…"}` |
-| `callback_base_url` | Public origin for callbacks (e.g. `https://….trycloudflare.com`) |
-| `timeout_seconds` | Wait bound after dispatch (default 3600) |
-| `callback_store` | Opaque JSON forwarded to Growth Bot; if `kind` is `http` and `status_url` is set, Redline also polls that URL for the callback JSON shape |
+| `callback_base_url` | Public origin for callbacks (e.g. `https://….trycloudflare.com`). No path, query, or fragment |
+| `timeout_seconds` | Wait bound that starts before the webhook is sent, so a slow dispatch leaves less time for the callback (default 3600) |
+| `callback_store` | Opaque JSON object forwarded to Growth Bot; if `kind` is `http` and `status_url` is set, Redline also polls that URL. Remote status URLs must be HTTPS. The status JSON must include the same `job_id` |
 
 ## Dispatch and callback schemas
 
@@ -150,8 +150,10 @@ go run ./cmd/redline --config redline.yaml --api "$API" task dispatch grok-bot-s
 5. The dispatch call returns as soon as admission succeeds; the run stays `running` until Growth
    Bot POSTs `completed`, `failed`, or `blocked` to
    `https://TUNNEL.trycloudflare.com/v1/external/grok-bot/callback`, or `timeout_seconds` elapses.
-   Inspect the run with `redline run list` and `redline run logs <run-id>`. A successful smoke test
-   shows `GROK_BOT_SMOKE_OK` in the callback summary.
+   Inspect the run with
+   `go run ./cmd/redline --config redline.yaml --api "$API" run list` and
+   `go run ./cmd/redline --config redline.yaml --api "$API" run logs <run-id>`.
+   A successful smoke test shows `GROK_BOT_SMOKE_OK` in the callback summary.
 
 ## Related
 

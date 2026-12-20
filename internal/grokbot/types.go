@@ -3,6 +3,7 @@
 package grokbot
 
 import (
+	"bytes"
 	"encoding/json"
 	"time"
 )
@@ -61,8 +62,10 @@ func ParseCallbackStore(raw json.RawMessage) (CallbackStoreConfig, map[string]an
 	if len(raw) == 0 || string(raw) == "null" {
 		return CallbackStoreConfig{}, nil, nil
 	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
 	var opaque map[string]any
-	if err := json.Unmarshal(raw, &opaque); err != nil {
+	if err := decoder.Decode(&opaque); err != nil {
 		return CallbackStoreConfig{}, nil, err
 	}
 	var typed CallbackStoreConfig

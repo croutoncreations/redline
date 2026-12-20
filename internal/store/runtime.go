@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/croutoncreations/redline/internal/domain"
+	"github.com/croutoncreations/redline/internal/grokbot"
 )
 
 func validateRuntimeConnection(item domain.RuntimeConnection) error {
@@ -38,7 +39,10 @@ func validateRuntimeConnection(item domain.RuntimeConnection) error {
 			return fmt.Errorf("grok-bot runtime transport must be webhook")
 		}
 		if strings.TrimSpace(item.URL) == "" {
-			return fmt.Errorf("grok-bot runtime connection requires a webhook URL")
+			return fmt.Errorf("webhook URL is required for a grok-bot runtime connection")
+		}
+		if err := grokbot.ValidateWebhookURL(item.URL); err != nil {
+			return err
 		}
 		switch item.CredentialSource {
 		case "environment", "file":
@@ -49,16 +53,22 @@ func validateRuntimeConnection(item domain.RuntimeConnection) error {
 			return fmt.Errorf("grok-bot credential_source must be environment or file")
 		}
 		if item.TimeoutSeconds < 0 {
-			return fmt.Errorf("timeout_seconds cannot be negative")
+			return fmt.Errorf("timeout_seconds must be zero or positive")
 		}
-		if store := strings.TrimSpace(item.CallbackStore); store != "" {
-			if !json.Valid([]byte(store)) {
-				return fmt.Errorf("callback_store must be valid JSON")
+		if storeJSON := strings.TrimSpace(item.CallbackStore); storeJSON != "" {
+			config, _, err := grokbot.ParseCallbackStore(json.RawMessage(storeJSON))
+			if err != nil {
+				return fmt.Errorf("callback_store must be a JSON object with supported polling fields")
+			}
+			if config.Kind == "http" && strings.TrimSpace(config.StatusURL) != "" {
+				if err := grokbot.ValidateStatusURL(config.StatusURL); err != nil {
+					return err
+				}
 			}
 		}
 		if base := strings.TrimSpace(item.CallbackBaseURL); base != "" {
-			if !strings.HasPrefix(base, "https://") && !strings.HasPrefix(base, "http://") {
-				return fmt.Errorf("callback_base_url must be an http(s) origin")
+			if err := grokbot.ValidateCallbackOrigin(base); err != nil {
+				return err
 			}
 		}
 	default:

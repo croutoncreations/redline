@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -158,6 +159,18 @@ func TestGrokBotRuntimeConnectionRoundTrip(t *testing.T) {
 		URL: "https://example", CredentialSource: "environment", CredentialRef: "T",
 	}, now); err == nil {
 		t.Fatal("expected webhook transport validation error")
+	}
+	for _, item := range []domain.RuntimeConnection{
+		{ID: "http-remote", Runtime: "grok-bot", Transport: "webhook", URL: "http://webhook.example/hook", CredentialSource: "environment", CredentialRef: "T"},
+		{ID: "bad-callback", Runtime: "grok-bot", Transport: "webhook", URL: "https://webhook.example/hook", CredentialSource: "environment", CredentialRef: "T", CallbackBaseURL: "https://tunnel.example?source=grok"},
+		{ID: "bad-store", Runtime: "grok-bot", Transport: "webhook", URL: "https://webhook.example/hook", CredentialSource: "environment", CredentialRef: "T", CallbackStore: `[]`},
+		{ID: "bad-timeout", Runtime: "grok-bot", Transport: "webhook", URL: "https://webhook.example/hook", CredentialSource: "environment", CredentialRef: "T", TimeoutSeconds: -1},
+	} {
+		if err := db.CreateRuntimeConnection(t.Context(), item, now); err == nil {
+			t.Fatalf("expected validation error for %s", item.ID)
+		} else if !strings.Contains(err.Error(), "must be") && !strings.Contains(err.Error(), "required") {
+			t.Fatalf("%s: error %q is not classified as a client validation error", item.ID, err)
+		}
 	}
 }
 
