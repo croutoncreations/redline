@@ -74,3 +74,22 @@ func TestAccountEditCannotChangeProvider(t *testing.T) {
 		t.Fatal("changing provider must be refused")
 	}
 }
+
+func TestDuetBetaFlag(t *testing.T) {
+	calls := make(chan bool, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		calls <- body["duet_beta"] == true && body["provider"] == "duet"
+		_, _ = w.Write([]byte(accountsReply))
+	}))
+	defer server.Close()
+	var out, errOut bytes.Buffer
+	args := []string{"--api", server.URL, "account", "add", "duet-mac", "--provider", "duet"}
+	if cli.Run(args, &out, &errOut, time.Now) == 0 || len(calls) != 0 || !strings.Contains(errOut.String(), "--duet-beta") {
+		t.Fatal(errOut.String())
+	}
+	if cli.Run(append(args, "--duet-beta"), &out, &errOut, time.Now) != 0 || len(calls) != 1 || !<-calls {
+		t.Fatal(errOut.String())
+	}
+}
