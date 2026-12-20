@@ -41,6 +41,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   "within 12 hours of expiry") instead of rounding it to whole days.
 - Cursor model discovery drops the `(current)` and `(default)` markers from model labels, not
   just `(current, default)`.
+- Capacity and cost estimates now group reset times less than an hour apart to avoid splitting a window when reported times vary by a few seconds.
 - A reset announcement quote cut at its length limit no longer ends in a stray space.
 - Redline limits Hermes Gateway HTTP responses to 16 MiB. If a successful job trigger exceeds
   the limit, Redline continues monitoring the requested job without repeating the trigger.
