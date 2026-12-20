@@ -604,12 +604,16 @@ func TestCleanupRejectsUnknownPolicyAndProvider(t *testing.T) {
 		t.Fatal("runner must not be called")
 		return 0, nil
 	}}}
-	for name, profile := range map[string]domain.ExecutionProfile{
-		"policy":   {WorkspaceProvider: "git-worktree", Repository: t.TempDir(), CleanupPolicy: "sometimes"},
-		"provider": {WorkspaceProvider: "mystery", Repository: t.TempDir(), CleanupPolicy: "always"},
+	for name, test := range map[string]struct {
+		profile domain.ExecutionProfile
+		want    string
+	}{
+		"policy":   {domain.ExecutionProfile{WorkspaceProvider: "git-worktree", Repository: t.TempDir(), CleanupPolicy: "sometimes"}, "unsupported cleanup policy"},
+		"provider": {domain.ExecutionProfile{WorkspaceProvider: "mystery", Repository: t.TempDir(), CleanupPolicy: "always"}, "unsupported workspace provider"},
 	} {
-		if err := manager.Cleanup(context.Background(), workspace.CleanupRequest{Success: true, Profile: profile}); err == nil {
-			t.Errorf("%s: expected error", name)
+		err := manager.Cleanup(context.Background(), workspace.CleanupRequest{Success: true, Profile: test.profile})
+		if err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("%s: err = %v, want error containing %q", name, err, test.want)
 		}
 	}
 	for _, provider := range []string{"existing-directory", "command", "runtime-owned"} {
