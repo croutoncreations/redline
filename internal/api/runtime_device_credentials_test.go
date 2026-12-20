@@ -2,8 +2,10 @@ package api_test
 
 import (
 	"encoding/json"
+	"github.com/croutoncreations/redline/internal/hermes"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -21,7 +23,9 @@ func TestPairedDeviceCannotRedirectRuntimeCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	t.Setenv("HOME", t.TempDir()) // no Hermes Desktop import available
+	home := t.TempDir()
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home) // no Hermes Desktop import available
 	cfg := testConfig("http://unused")
 	cfg.APIToken = "owner-secret"
 	s := api.NewServer(cfg, db, func() time.Time { return apiNow })
@@ -70,5 +74,30 @@ func TestPairedDeviceCannotRedirectRuntimeCredentials(t *testing.T) {
 	}
 	if w := do("PATCH", "/v1/runtime-connections/hermes", `{"url":"https://new-gateway.example"}`, cfg.APIToken); w.Code != http.StatusOK {
 		t.Fatalf("owner PATCH=%d %s", w.Code, w.Body)
+	}
+
+	path := filepath.Join(home, "Library/Application Support/Hermes/connection.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"mode":"remote","remote":{"url":"https://gateway.example"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	desktop, err := hermes.DiscoverDesktopConnection()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		path   string
+		status int
+	}{{path + ".other", http.StatusForbidden}, {path, http.StatusCreated}} {
+		desktop.DesktopConfigPath = tc.path
+		body, err := json.Marshal(desktop)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w := do("POST", "/v1/runtime-connections", string(body), device); w.Code != tc.status {
+			t.Fatalf("import %q: %d %s", tc.path, w.Code, w.Body)
+		}
 	}
 }

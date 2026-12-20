@@ -86,11 +86,12 @@ const runtimeCredentialOwnerOnly = "pointing a runtime connection at a URL or cr
 // Hermes Desktop import, which carries no credential reference and is
 // resolved from the local Desktop configuration.
 func deviceMayCreateRuntimeConnection(item domain.RuntimeConnection) bool {
-	if item.CredentialSource != "hermes_desktop" || item.CredentialRef != "" || item.DesktopConfigPath != "" {
+	if item.CredentialSource != "hermes_desktop" || item.CredentialRef != "" {
 		return false
 	}
 	discovered, err := hermes.DiscoverDesktopConnection()
-	return err == nil && strings.TrimSpace(item.URL) == discovered.URL
+	return err == nil && strings.TrimSpace(item.URL) == discovered.URL &&
+		(item.DesktopConfigPath == "" || item.DesktopConfigPath == discovered.DesktopConfigPath)
 }
 
 func (u runtimeConnectionUpdate) changesCredentialRouting(current domain.RuntimeConnection) bool {
