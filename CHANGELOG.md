@@ -33,6 +33,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   `POST /v1/tasks/{id}/dispatch` is a separate endpoint and is unchanged.
 - Concurrent first launches now share a complete API token, avoiding intermittent startup errors.
 - The Mac tray keeps keyboard navigation in view, hides live readings while offline, and marks expired reset balances as last known. Pace and Grok reset times now respect window boundaries and stale reports.
+- The Android app showed a successful run as "Failed", and counted it among the failures, when the
+  run's result manifest (`REDLINE_RESULT_FILE`) named its own outcome, such as `changes_proposed`.
 - The mobile dashboard Runs tab badge is announced as "1 unread run", not "1 unread runs".
 - Claude Code jobs no longer pause an account when a tool reports “not logged in”. Redline checks Claude’s stderr and structured authentication errors.
 - The run-log dialog no longer fails to render when a Claude Code log has a message whose content is a plain string rather than a list of blocks.
