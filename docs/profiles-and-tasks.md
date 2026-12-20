@@ -200,12 +200,17 @@ than guessing:
 
 - a missing group or fraction;
 - a bucket that reports a count instead of a fraction;
-- a weekly window without a reset time;
+- a partly used weekly window without a reset time;
 - a window other than `weekly` and `5h`;
 - a non-zero exit, or a status other than `SUCCESS`.
 
 A 5-hour window with no reset time counts as not started only when it is full; otherwise it is
 shown as unavailable.
+
+Antigravity starts a group's weekly clock on first use, so right after a reset an untouched group
+reports a full weekly window with no reset time. Redline reads that instead of marking the account
+stale, but with no reset there is no pace to schedule against: the account shows **weekly not
+reported** and holds until a model in that group has been used once.
 
 `agy` holds one Google login at a time. For each `agy` binary, Redline remembers the first account
 it sees (as a SHA-256 digest of the address, never the address). If `agy` is later signed in to a
