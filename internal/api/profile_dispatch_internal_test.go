@@ -1,8 +1,10 @@
 package api
 
 import (
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/croutoncreations/redline/internal/config"
 	"github.com/croutoncreations/redline/internal/domain"
@@ -84,5 +86,46 @@ func TestRunsCarryTheirAccountsAgyPath(t *testing.T) {
 	}
 	if got := profileForAccount(stored, config.Provider{Provider: "codex"}); got.AgyPath != "" {
 		t.Fatalf("codex run agy path = %q", got.AgyPath)
+	}
+}
+
+func TestDuetAccountRequiresNativeHarness(t *testing.T) {
+	acct := config.Provider{Provider: "duet", DuetIdentity: "fingerprint"}
+	p := domain.ExecutionProfile{HarnessType: "duet", Model: "default"}
+	if err := profileHarnessFitsAccount(p, acct); err != nil {
+		t.Fatal(err)
+	}
+	if profileForAccount(p, acct).DuetIdentity != "fingerprint" {
+		t.Fatal("missing account binding")
+	}
+	if profileHarnessFitsAccount(p, config.Provider{Provider: "claude"}) == nil {
+		t.Fatal("allowed a Claude account")
+	}
+	p.Model = "other"
+	if profileHarnessFitsAccount(p, acct) == nil {
+		t.Fatal("accepted unsupported model")
+	}
+	p.Model = "default"
+	p.HarnessType = "claude-code"
+	if profileHarnessFitsAccount(p, acct) == nil {
+		t.Fatal("would spend Claude Code quota")
+	}
+}
+
+func TestDuetExpiredDispatchAndDiscovery(t *testing.T) {
+	s, _, _ := redemptionServer(t, "duet")
+	end := time.Date(2027, 1, 9, 8, 0, 0, 0, time.UTC)
+	for _, now := range []time.Time{end.Add(-time.Second), end} {
+		s.now = func() time.Time { return now }
+		s.catalogAt = now
+		w := httptest.NewRecorder()
+		s.profileOptions(w, httptest.NewRequest("GET", "/v1/profile-options", nil))
+		if strings.Contains(w.Body.String(), `"id":"duet"`) != now.Before(end) {
+			t.Fatal(w.Body.String())
+		}
+	}
+	response, admitted, err := s.dispatchCore(t.Context(), schedulerRequest{ProviderAccountID: "main"}, "manual-task")
+	if err != nil || admitted || response.Result.Reason != "Claude Duet promotion has ended" {
+		t.Fatalf("dispatch %v %v %v", response.Result, admitted, err)
 	}
 }

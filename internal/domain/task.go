@@ -83,6 +83,8 @@ type ExecutionProfile struct {
 	APICreditsVendor       string `json:"-"`
 	APICreditsKey          string `json:"-"`
 	APICreditsOrganization string `json:"-"`
+	// DuetIdentity binds this run to the account label seen at setup.
+	DuetIdentity string `json:"-"`
 	// AgyPath is not part of the stored profile. The service fills it in for
 	// one run on an Antigravity account whose agy_path is set, so the run
 	// uses the same CLI the account's usage is read from.

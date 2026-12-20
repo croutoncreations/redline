@@ -15,6 +15,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   env or `0600` file Bearer credentials (never YAML). Webhook, callback, and status URLs must be
   HTTPS except on loopback. See [docs/grok-bot.md](docs/grok-bot.md) and
   `examples/grok-bot-profile.yaml`.
+- [Claude Duet](docs/profiles-and-tasks.md#claude-duet-on-macos) is an opt-in macOS beta for weekly promotional balances and task dispatch. Keep the native Duet app running with Tasks and usage details open.
+
 - The Mac menu now adapts usage gauges to the account count, with reset countdowns and numeric pace for each window, banked reset expiries and per-account details.
 - The Mac usage grid includes promotional API balances, grant expiry and pace, plus rings for Grok model pools and Grok Bot. Open an account to pause or resume scheduling. Open Grok details for on-demand spend and credit balances.
 - **Crouton HQ hosted relay** (`redline-relay.croutonhq.com`): the hosted end-to-end encrypted relay is now available in macOS **Pair a Device** and via `redline relay signin`, signing your Mac into your Crouton HQ account (`account.croutonhq.com/redline`) with a browser confirmation code instead of pasting a separate license key.
@@ -35,6 +37,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The mobile dashboard Runs tab badge is announced as "1 unread run", not "1 unread runs".
 - The run-log dialog no longer fails to render when a Claude Code log has a message whose content is a plain string rather than a list of blocks.
 - Dashboard: each row's **Manage** button in the Scheduled jobs table is named for its job ("Manage Audit authentication"), so screen-reader users can tell the buttons apart.
+- On Windows, a mixed-case `Cursor_Api_Key` or `Gemini_Api_Key` in the environment is no longer
+  passed to the Cursor and Antigravity CLIs; their credential scrubbing now ignores case there, as
+  it already did for the other variables Redline strips.
 - The API credits rules line shows a sub-day `firesale_window` in hours (for example
   "within 12 hours of expiry") instead of rounding it to whole days.
 - Cursor model discovery drops the `(current)` and `(default)` markers from model labels, not
@@ -152,6 +157,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- A Codex usage response whose 5-hour or weekly window has no reset time is now rejected as
+  incomplete. It was read as resetting at 1970-01-01, which fed the scheduler a window that looked
+  already over.
 - The Android credits card no longer words a sample just under an hour or a day old as "60 mins ago" or "24 hrs ago"; it rolls over to "1 hr ago" or "1 day ago".
 - Paging completed runs no longer crashes the service when a run finishes while a page is being read.
 - The web dashboard shows a recurring job interval that is not a whole number of hours in minutes

@@ -160,6 +160,40 @@ providers:
     window_weekly_cost: 0.10   # one run's share of a pool; also the pool reserve if larger
 ```
 
+### Claude Duet on macOS
+
+**Opt-in beta. macOS only.** The native Claude Duet Mac app must stay running with
+**Tasks** and **Settings → Usage → Claude Duet usage** open. Closing either window
+blocks fresh readings and new launches. No browser extension is involved. UI changes
+can interrupt monitoring. Jobs can spill into your normal plan or paid usage credits.
+
+1. Install Claude Duet. Standalone CLI builds also require Xcode Command Line Tools (`xcode-select --install`). Sign in to
+   Duet in the same desktop session as the Redline service. Grant the service host access
+   under System Settings → Privacy & Security → Accessibility.
+2. Leave the main window on **Tasks** and open **Settings → Usage → Claude Duet usage**.
+   Keep both open. You can hide the app with ⌘H. The bridge uses English UI labels and
+   interprets the weekly reset in the Mac's local time.
+3. Run `redline account add duet-mac --provider duet --duet-beta`. Setup verifies the running app,
+   permissions, Tasks and a live credit refresh before saving. Restart the Redline service.
+4. Create a profile for `duet-mac` with harness `duet` and model `default`. Start with a
+   self-contained prompt. Duet chooses its model and tools. Only the prompt goes to Duet.
+   Redline's local workspace and files aren't attached.
+
+The default Duet card shows dollars left alongside the weekly percentage. After January 8,
+2027 Pacific time, Redline hides the card and stops polling and launching Duet tasks.
+The account, profile and history remain available. A weekly zero balance does not hide the card.
+
+One Duet account and one run at a time are supported. Setup records a hash of the visible
+account label. Two logins with identical labels cannot be distinguished. Pause dispatch
+before switching accounts and verify the login before resuming. The bridge checks the
+promotional balance again before sending. A job can use more than the remaining credit
+and spill into regular usage. Redline cannot impose a spending cap in the app.
+
+Each task gets an `RLN-` marker. The run log records progress and the row summary when
+Duet reports **Ready for review** or **Done**. Read the full answer in Duet. A task needing
+input, paused or failed requires review. If monitoring stops or a title loses the marker,
+Redline pauses the account after an unconfirmed send. Check Duet before resuming or retrying. Stopping Redline's monitor does not cancel a submitted task.
+
 ### Google Antigravity
 
 A `provider: antigravity` account watches the quota of a Google AI Ultra (or Pro) plan in Google
