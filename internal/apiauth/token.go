@@ -31,8 +31,8 @@ func EnsureToken(configPath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// Write the token to a private temporary file first and publish it with a
-	// hard link, which fails if the target exists. A concurrent caller can
+	// Write the token to a private temporary file first and publish it
+	// only if the target is absent. A concurrent caller can
 	// then never observe a created-but-still-empty credential file.
 	temporary, temporaryPath, err := createPrivateTemp(filepath.Dir(path), ".api-token-")
 	if err != nil {
@@ -46,7 +46,7 @@ func EnsureToken(configPath string) (string, error) {
 	if err := temporary.Close(); err != nil {
 		return "", fmt.Errorf("close API token %q: %w", path, err)
 	}
-	if err := os.Link(temporaryPath, path); err != nil {
+	if err := publishPrivateFile(temporaryPath, path); err != nil {
 		if os.IsExist(err) {
 			return ReadToken(configPath)
 		}

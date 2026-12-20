@@ -202,6 +202,13 @@ func TestEnsureTokenConcurrentCallersAgree(t *testing.T) {
 	ready.Wait()
 	close(start)
 	done.Wait()
+	entries, err := os.ReadDir(filepath.Dir(configPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != filepath.Base(apiauth.TokenPath(configPath)) {
+		t.Fatal("expected only the published token after concurrent creation")
+	}
 	stored, err := apiauth.ReadToken(configPath)
 	if err != nil {
 		t.Fatal(err)
@@ -211,7 +218,7 @@ func TestEnsureTokenConcurrentCallersAgree(t *testing.T) {
 			t.Fatalf("caller %d: %v", i, errs[i])
 		}
 		if tokens[i] != stored {
-			t.Fatalf("caller %d got %q, stored token is %q", i, tokens[i], stored)
+			t.Fatalf("caller %d received a different token", i)
 		}
 	}
 }
