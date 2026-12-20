@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -560,9 +561,9 @@ func TestGitWorktreeCleanupRemovesOnlyManagedWorktrees(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				want := "-C " + repo + " worktree remove --force " + test.directory
-				if len(got) != 1 || got[0].Name != "git" || strings.Join(got[0].Args, " ") != want {
-					t.Fatalf("commands = %#v, want git %s", got, want)
+				want := []string{"-C", repo, "worktree", "remove", "--force", test.directory}
+				if len(got) != 1 || got[0].Name != "git" || !slices.Equal(got[0].Args, want) {
+					t.Fatalf("commands = %#v, want git %q", got, want)
 				}
 				return
 			}
