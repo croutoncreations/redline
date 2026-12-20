@@ -39,6 +39,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Claude Code jobs no longer pause an account when a tool reports “not logged in”. Redline checks Claude’s stderr and structured authentication errors.
 - Android run logs no longer show a raw JSON line for a transcript entry whose message content is a plain string (such as the prompt echo).
 - The run-log dialog no longer fails to render when a Claude Code log has a message whose content is a plain string rather than a list of blocks.
+- The API rejects a day duration too small to represent, such as `"1e-15d"`, with HTTP 400
+  instead of silently treating it as unset, matching how `"0d"` is already rejected.
 - Dashboard: each row's **Manage** button in the Scheduled jobs table is named for its job ("Manage Audit authentication"), so screen-reader users can tell the buttons apart.
 - On Windows, a mixed-case `Cursor_Api_Key` or `Gemini_Api_Key` in the environment is no longer
   passed to the Cursor and Antigravity CLIs; their credential scrubbing now ignores case there, as
