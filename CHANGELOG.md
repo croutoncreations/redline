@@ -211,6 +211,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - A notification command, hook or job command that leaves a background process holding its output
   no longer keeps Redline waiting on it past the timeout; Redline stops waiting five seconds after
   the command exits or is cancelled. A command that exited successfully still counts as succeeded.
+- Pairing codes for an IPv6 trusted host on the default port 443 bracket the address
+  (`https://[fd7a::1]/pair`); they were unparseable without the brackets.
 - Pairing a phone with `--host name:port` keeps the port in the QR endpoint instead of silently
   using 443. A port of 0, above 65535 or not a number is refused. A port set on a trusted host
   entry still wins.
