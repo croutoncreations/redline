@@ -67,3 +67,17 @@ func snapshot(shortRemaining, weeklyRemaining float64, shortReset, weeklyReset t
 		Weekly: decision.UsageWindow{Remaining: weeklyRemaining, ResetsAt: weeklyReset},
 	}
 }
+
+func TestEstimateKeepsJitteredResetsStraddlingAMinuteBoundaryInOneWindow(t *testing.T) {
+	short := time.Date(2026, 7, 18, 5, 0, 29, 0, time.UTC)
+	weekly := time.Date(2026, 7, 24, 17, 0, 29, 0, time.UTC)
+	snapshots := []decision.UsageSnapshot{
+		snapshot(1.00, 0.80, short, weekly),
+		snapshot(0.40, 0.75, short.Add(2*time.Second), weekly.Add(2*time.Second)),
+	}
+
+	got := calibration.EstimateWindowWeeklyCost("claude", snapshots, 0.08, weekly)
+	if got.InformativeWindows != 1 {
+		t.Fatalf("jittered resets split one window into two: %#v", got)
+	}
+}
