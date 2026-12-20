@@ -220,6 +220,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   digits (such as `99999999999999999999x`) is now ignored instead of being read as an indefinite wait.
 - A usage provider that answers 429 with an enormous `Retry-After` is now waited out. The value
   used to overflow and Redline polled again after its one-minute minimum.
+- Pairing with an explicit host written as a fully qualified name with a root dot and a port
+  (`name.ts.net.:8443`) is no longer rejected as not listed in `api.trusted_hosts`.
 - A harness artifact reporting a negative token count no longer stops Redline recovering usage from
   a run's later artifacts; the malformed record is ignored.
 - The relay no longer reports a push device as unregistered after an unrelated 404 from Firebase, so
