@@ -27,6 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   stale with last week's numbers. `agy` reports a full weekly window with no reset time until the
   group is first used; Redline now reads that, shows the weekly window as not reported, and holds
   dispatch until there is a reset to pace against.
+- A Pi session line larger than 64 MiB is skipped so token usage from other records and sessions remains available.
 - Concurrent first launches now share a complete API token, avoiding intermittent startup errors.
 - The Mac tray keeps keyboard navigation in view, hides live readings while offline, and marks expired reset balances as last known. Pace and Grok reset times now respect window boundaries and stale reports.
 - The mobile dashboard Runs tab badge is announced as "1 unread run", not "1 unread runs".
