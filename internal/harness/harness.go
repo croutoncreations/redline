@@ -16,6 +16,7 @@ import (
 
 	"github.com/croutoncreations/redline/internal/artifacts"
 	"github.com/croutoncreations/redline/internal/domain"
+	"github.com/croutoncreations/redline/internal/duet"
 	"github.com/croutoncreations/redline/internal/hermes"
 	redprocess "github.com/croutoncreations/redline/internal/process"
 )
@@ -37,6 +38,7 @@ type Adapter struct {
 }
 
 type Request struct {
+	Now               func() time.Time
 	RunID             string
 	OutputDirectory   string
 	Task              domain.Task
@@ -103,6 +105,13 @@ func (a Adapter) Run(ctx context.Context, request Request) (Result, error) {
 	prompt, err := loadPrompt(request.Task, request.Workspace.Directory)
 	if err != nil {
 		return Result{}, err
+	}
+	if request.Profile.HarnessType == "duet" {
+		cmd, err := duet.Prepare(ctx, request.Profile.DuetIdentity, request.RunID, prompt, request.Now)
+		if err != nil {
+			return result, err
+		}
+		return a.runDuet(ctx, cmd, stdout, stderr, result)
 	}
 	command, cleanup, err := buildCommand(request, prompt, stdout, stderr)
 	if err != nil {
@@ -177,9 +186,13 @@ func diagnoseFailure(harnessType string, paths ...string) string {
 		paths = paths[1:]
 	}
 	var evidence strings.Builder
-	for _, path := range paths {
+	var stderr string
+	for i, path := range paths {
 		data, err := artifacts.ReadFileTail(path, 64*1024)
 		if err == nil {
+			if harnessType == "claude-code" && i == 1 {
+				stderr = strings.ToLower(string(data))
+			}
 			evidence.Write(data)
 			evidence.WriteByte('\n')
 		}
@@ -191,7 +204,7 @@ func diagnoseFailure(harnessType string, paths ...string) string {
 		// tool output (`gh auth status` says "not logged in"). Only its
 		// structured error marker, which tool output cannot produce unescaped,
 		// counts there; the free-text phrase is trusted from stderr alone.
-		if (len(paths) == 2 && strings.Contains(strings.ToLower(stderrEvidence(paths[1])), "not logged in")) ||
+		if strings.Contains(stderr, "not logged in") ||
 			strings.Contains(normalized, `"error":"authentication_failed"`) {
 			return "Claude Code is signed out. Run `claude auth login`, then retry this job."
 		}
@@ -209,14 +222,6 @@ func diagnoseFailure(harnessType string, paths ...string) string {
 		}
 	}
 	return ""
-}
-
-func stderrEvidence(path string) string {
-	data, err := artifacts.ReadFileTail(path, 64*1024)
-	if err != nil {
-		return ""
-	}
-	return string(data)
 }
 
 func (a Adapter) runHermesJob(
@@ -813,4 +818,14 @@ func (a Adapter) runner() redprocess.Runner {
 		return a.Runner
 	}
 	return redprocess.ExecRunner{}
+}
+
+func (a Adapter) runDuet(ctx context.Context, cmd redprocess.Command, stdout, stderr io.Writer, result Result) (Result, error) {
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	var err error
+	result.ExitCode, err = a.runner().Run(ctx, cmd)
+	if err != nil || result.ExitCode != 0 {
+		result.Failure = "Duet completion unconfirmed. Check the task in Duet before resuming the account or retrying."
+	}
+	return result, err
 }
