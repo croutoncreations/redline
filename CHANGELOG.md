@@ -143,9 +143,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
-- A notification command, hook or job command that leaves a background process holding its output
-  no longer keeps Redline waiting on it past the timeout; Redline stops waiting five seconds after
-  the command exits or is cancelled. A command that exited successfully still counts as succeeded.
 - The Android credits card no longer words a sample just under an hour or a day old as "60 mins ago" or "24 hrs ago"; it rolls over to "1 hr ago" or "1 day ago".
 - Paging completed runs no longer crashes the service when a run finishes while a page is being read.
 - The web dashboard shows a recurring job interval that is not a whole number of hours in minutes
@@ -163,6 +160,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Run now** and healthy allowance bars read green instead of the red used for failures, errors and
   the offline pill. On the desktop dashboard the meter and chip bars fill green while healthy
   (amber, then red, as they run low), matching the `/m` dashboard, the phone and the credits bars.
+- A notification command, hook or job command that leaves a background process holding its output
+  no longer keeps Redline waiting on it past the timeout; Redline stops waiting five seconds after
+  the command exits or is cancelled. A command that exited successfully still counts as succeeded.
 - Pairing a phone with `--host name:port` keeps the port in the QR endpoint instead of silently
   using 443. A port of 0, above 65535 or not a number is refused. A port set on a trusted host
   entry still wins.
