@@ -197,7 +197,9 @@ func retryDelay(value string, now time.Time) (time.Duration, bool) {
 			return time.Duration(math.MaxInt64), true
 		}
 		return time.Duration(seconds) * time.Second, true
-	} else if errors.Is(err, strconv.ErrRange) && !strings.HasPrefix(value, "-") {
+	} else if errors.Is(err, strconv.ErrRange) && strings.Trim(value, "0123456789") == "" {
+		// ParseInt reports ErrRange as soon as a digit prefix overflows, before
+		// it reads the rest, so only an all-digit value is a valid delay.
 		return time.Duration(math.MaxInt64), true
 	}
 	if date, err := http.ParseTime(value); err == nil && date.After(now) {

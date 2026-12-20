@@ -212,6 +212,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Pairing a phone with `--host name:port` keeps the port in the QR endpoint instead of silently
   using 443. A port of 0, above 65535 or not a number is refused. A port set on a trusted host
   entry still wins.
+- A reset-signal feed's malformed `Retry-After` header that starts with an overflowing run of
+  digits (such as `99999999999999999999x`) is now ignored instead of being read as an indefinite wait.
 - A usage provider that answers 429 with an enormous `Retry-After` is now waited out. The value
   used to overflow and Redline polled again after its one-minute minimum.
 - A harness artifact reporting a negative token count no longer stops Redline recovering usage from
