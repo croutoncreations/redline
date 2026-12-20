@@ -192,6 +192,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   used to overflow and Redline polled again after its one-minute minimum.
 - A harness artifact reporting a negative token count no longer stops Redline recovering usage from
   a run's later artifacts; the malformed record is ignored.
+- Android rejects pairing codes that include a fragment in the relay URL during scanning.
 - The relay no longer reports a push device as unregistered after an unrelated 404 from Firebase, so
   the desktop stops deleting still-valid device registrations. Only an explicit unregistered or
   invalid-token answer removes one.
