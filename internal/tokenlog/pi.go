@@ -115,7 +115,7 @@ func loadPiFile(ctx context.Context, sessionID, path, targetProvider string, aft
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		line, tooLong, err := readPiLine(reader)
+		line, tooLong, err := readPiLine(ctx, reader)
 		if err != nil {
 			if err != io.EOF {
 				return nil, fmt.Errorf("read Pi session %q: %w", path, err)
@@ -176,22 +176,27 @@ const maxPiLineBytes = 64 * 1024 * 1024
 // readPiLine returns the next line without its newline. A line longer than
 // maxPiLineBytes is consumed and reported as tooLong. A final line with no
 // newline is returned normally; io.EOF is returned only once nothing is left.
-func readPiLine(reader *bufio.Reader) (line []byte, tooLong bool, err error) {
+func readPiLine(ctx context.Context, reader *bufio.Reader) (line []byte, tooLong bool, err error) {
 	for {
-		chunk, chunkErr := reader.ReadSlice('\n')
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		chunk, more, err := reader.ReadLine()
+		if err != nil {
+			return nil, false, err
+		}
 		if !tooLong {
-			line = append(line, chunk...)
-			if len(line) > maxPiLineBytes {
+			if len(chunk) > maxPiLineBytes-len(line) {
 				line, tooLong = nil, true
+			} else if len(line) == 0 && !more {
+				return chunk, false, nil
+			} else {
+				line = append(line, chunk...)
 			}
 		}
-		if chunkErr == bufio.ErrBufferFull {
-			continue
+		if !more {
+			return line, tooLong, nil
 		}
-		if chunkErr != nil && (chunkErr != io.EOF || (len(line) == 0 && !tooLong)) {
-			return nil, false, chunkErr
-		}
-		return bytes.TrimRight(line, "\r\n"), tooLong, nil
 	}
 }
 
