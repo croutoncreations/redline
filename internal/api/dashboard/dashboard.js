@@ -34,7 +34,7 @@ let latestRuns = [], latestAttempts = [], taskNames = new Map();
 let showAllRuns = false, showAllAttempts = false;
 const ACTIVITY_PREVIEW = 8;
 let profiles = [], profilesLoaded = false, taskTemplates = [], providerAccounts = [], providerCatalog = [], harnessCatalog = [], editingProfile = '', policyCatalog = {};
-let runtimeConnections = [], agentContexts = [], hermesDiscovery = null, editingRuntimeConnection = '', profileErrorFromDiscovery = false;
+let runtimeConnections = [], agentContexts = [], hermesDiscovery = null, editingRuntimeConnection = '', profileFormError = '', profileDiscoveryError = '';
 let latestDashboard = null, onboardingStep = 1, onboardingEvaluated = false, onboardingProfileID = '';
 const capacityCache = new Map();
 
@@ -1383,7 +1383,7 @@ async function discoverSelectedHermes(selectedProfile='',selectedProject='',sele
   hermesDiscovery = await apiRequest(`/v1/runtime-connections/${encodeURIComponent(connection)}/discover`,{
     method:'POST',
     body:JSON.stringify({provider:providerSlug,include_models:true,model_limit:200})
-  });
+  }).catch(error => { error.hermesDiscovery = true; throw error; });
   $('#profile-runtime-profile').innerHTML = (hermesDiscovery.profiles || []).map(item =>
     `<option value="${escapeHTML(item.name)}">${escapeHTML(item.name)} · ${escapeHTML(item.provider || 'provider')} / ${escapeHTML(item.model || 'default')}</option>`
   ).join('');
@@ -1393,7 +1393,7 @@ async function discoverSelectedHermes(selectedProfile='',selectedProject='',sele
   setModelControl('hermes',selectedModel);
   $('#profile-hermes-status').textContent = `Hermes ${hermesDiscovery.version || ''} · ${(hermesDiscovery.profiles || []).length} profile${(hermesDiscovery.profiles || []).length === 1 ? '' : 's'} discovered`;
   // A successful retry clears an earlier discovery failure, but not an unrelated profile error.
-  if (profileErrorFromDiscovery) showProfileError('');
+  if (profileDiscoveryError) showProfileError('',true);
 }
 async function importHermesDesktop() {
   const imports = (await apiRequest('/v1/runtime-connections/imports')) || [];
@@ -1625,9 +1625,13 @@ async function saveTask(event) {
 }
 
 const lines = (value) => String(value || '').split('\n').map(item => item.trim()).filter(Boolean);
+// Discovery failures are kept apart from other profile errors so a successful retry clears only them.
+// An empty non-discovery message resets the form and clears both.
 function showProfileError(message,fromDiscovery=false) {
-  $('#profile-form-error').hidden = !message; $('#profile-form-error').textContent = message || '';
-  profileErrorFromDiscovery = !!message && fromDiscovery;
+  if (fromDiscovery) profileDiscoveryError = message || '';
+  else { profileFormError = message || ''; if (!message) profileDiscoveryError = ''; }
+  const text = [profileFormError,profileDiscoveryError].filter(Boolean).join(' ');
+  $('#profile-form-error').hidden = !text; $('#profile-form-error').textContent = text;
 }
 function renderProfiles() {
   $('#profiles-list').innerHTML = profiles.length ? profiles.map(profile => `<button type="button" class="profile-card ${profile.id === editingProfile ? 'active' : ''}" data-profile="${escapeHTML(profile.id)}"><strong>${escapeHTML(profile.id)}</strong><span>${escapeHTML(profile.provider_account_id)} · ${escapeHTML(profile.model || profile.harness_type)}</span><small>${escapeHTML(title(profile.workspace_provider))}</small></button>`).join('') : '<p class="empty">No profiles yet.</p>';
@@ -1764,7 +1768,7 @@ async function editProfile(id) {
     $('#profile-cleanup').value = profile.cleanup_policy || ''; $('#profile-require-clean').checked = !!profile.require_clean;
     $('#profile-harness-command').value = profile.harness_command || ''; $('#profile-harness-args').value = (profile.harness_args || []).join('\n'); $('#profile-workspace-args').value = (profile.workspace_args || []).join('\n');
     $('#profile-prepare').value = profile.prepare_command || ''; $('#profile-finalize').value = profile.finalize_command || ''; $('#delete-profile').hidden = false; renderProfiles();
-  } catch (error) { showProfileError(error.message); }
+  } catch (error) { showProfileError(error.message,!!error.hermesDiscovery); }
 }
 async function saveProfile(event) {
   event.preventDefault(); showProfileError('');
@@ -1916,7 +1920,7 @@ $('#profile-provider').addEventListener('change',() => { const model=selectedMod
 $('#profile-harness').addEventListener('change',() => updateHarnessFields(preferredModel($('#profile-harness').value)));
 $('#profile-runtime-connection').addEventListener('change',() => { $('#edit-runtime-connection').disabled=!$('#profile-runtime-connection').value; discoverSelectedHermes().catch(error => showProfileError(`Hermes discovery failed: ${error.message}`,true)); });
 $('#profile-runtime-profile').addEventListener('change',() => { renderHermesProjects(); installHermesModels(); setModelControl('hermes','default'); });
-$('#import-hermes-desktop').addEventListener('click',() => importHermesDesktop().catch(error => showProfileError(`Hermes import failed: ${error.message}`)));
+$('#import-hermes-desktop').addEventListener('click',() => importHermesDesktop().catch(error => showProfileError(`Hermes import failed: ${error.message}`,!!error.hermesDiscovery)));
 $('#new-runtime-connection').addEventListener('click',() => openRuntimeConnection());
 $('#edit-runtime-connection').addEventListener('click',() => openRuntimeConnection($('#profile-runtime-connection').value));
 $('#runtime-form').addEventListener('submit',saveRuntimeConnection);

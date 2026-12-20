@@ -1371,6 +1371,30 @@ test('clears a Hermes discovery failure once Refresh Hermes succeeds', async ({ 
   await expect(page.locator('#profile-form-error')).toBeHidden();
 });
 
+test('keeps an unrelated profile error when a Hermes import discovery failure is cleared', async ({ page }) => {
+  await loadDashboard(page);
+  await page.route(url => url.pathname === '/v1/profile-options' && url.searchParams.has('refresh'), route => route.fulfill({
+    status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'scan failed' }),
+  }));
+  let failDiscovery = true;
+  await page.route('http://redline.test/v1/runtime-connections/*/discover', route => failDiscovery ? route.fulfill({
+    status: 502, contentType: 'application/json', body: JSON.stringify({ error: 'gateway unreachable' }),
+  }) : route.fallback());
+  await page.getByRole('button', { name: 'Profiles' }).click();
+  await page.locator('#profile-harness').selectOption('hermes');
+  await page.getByRole('button', { name: 'Refresh discovery' }).click();
+  const alert = page.locator('#profile-form-error');
+  await expect(alert).toHaveText('Discovery failed: scan failed');
+  await page.getByRole('button', { name: 'Import Desktop' }).click();
+  await expect(alert).toHaveText('Discovery failed: scan failed Hermes import failed: gateway unreachable');
+
+  failDiscovery = false;
+  await page.getByRole('button', { name: 'Refresh Hermes' }).click();
+
+  await expect(page.locator('#profile-hermes-status')).toContainText('discovered');
+  await expect(alert).toHaveText('Discovery failed: scan failed');
+});
+
 test('loads both run log streams and controls an existing task', async ({ page }) => {
   const state = await loadDashboard(page);
   await page.getByRole('button', { name: 'View details →' }).click();
