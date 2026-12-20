@@ -164,6 +164,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   (for example "90m") instead of rounding it to "2h". Intervals are shown rounded to the nearest
   minute, so "90m30s" reads as "91m".
 - `redline status --provider <id>` for an account that is configured but has no usage snapshot yet (for example before the provider login) now says so, with the account state and sign-in hint from `redline account list`, and exits 2, instead of failing with a 404 `record not found`.
+- OpenAI API credit accounts now count every promo grant that expires at the same soonest moment
+  toward the amount about to lapse, not just the first one, so it is no longer understated.
 - An API-credit grant that already expired no longer triggers a firesale or even-pacing run on the grants that are still live.
 - Banked reset expiry dates no longer come from resets you cannot use. A paused or not-yet-active
   Claude reset could replace the spendable reset's deadline in the menu bar, the mobile web
