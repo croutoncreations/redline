@@ -1,5 +1,5 @@
 // Redline mobile PWA service worker — caches static shell only, never /v1 API.
-const CACHE = 'redline-mobile-v35';
+const CACHE = 'redline-mobile-v36';
 const SHELL = [
   '/m',
   '/assets/mobile/mobile.css',
