@@ -91,6 +91,18 @@ fi
 mkdir -p "${app_path}/Contents/MacOS" "${app_path}/Contents/Resources/bin" "${app_path}/Contents/Frameworks"
 cp "${swift_bin_path}/RedlineMenuBar" "${app_path}/Contents/MacOS/RedlineMenuBar"
 cp "${temporary_root}/redline" "${app_path}/Contents/Resources/bin/redline"
+# Bundle a native helper so dashboard polling never invokes a compiler.
+duet_helper="${app_path}/Contents/MacOS/RedlineDuet"
+build_duet() {
+  xcrun swiftc -target "$1-apple-macosx13.0" "${repository_root}/internal/duet/bridge.swift" -o "$2"
+}
+if [[ "${build_arch}" == universal ]]; then
+  build_duet arm64 "${temporary_root}/duet-arm64"
+  build_duet x86_64 "${temporary_root}/duet-x86_64"
+  lipo -create "${temporary_root}/duet-arm64" "${temporary_root}/duet-x86_64" -output "${duet_helper}"
+else
+  build_duet "${build_arch}" "${duet_helper}"
+fi
 ditto "${sparkle_framework}" "${app_path}/Contents/Frameworks/Sparkle.framework"
 if [[ "${build_arch}" != "universal" ]]; then
   while IFS= read -r -d '' candidate; do
@@ -178,6 +190,7 @@ fi
 # same identity as Redline. Then seal the embedded service and outer app.
 codesign "${sign_options[@]}" --deep --preserve-metadata=entitlements "${app_path}/Contents/Frameworks/Sparkle.framework"
 codesign "${sign_options[@]}" "${app_path}/Contents/Resources/bin/redline"
+codesign "${sign_options[@]}" "${duet_helper}"
 if [[ "${sign_identity}" == "-" ]]; then
   local_entitlements="${temporary_root}/Redline.local.entitlements"
   plutil -create xml1 "${local_entitlements}"

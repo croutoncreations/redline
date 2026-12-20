@@ -16,6 +16,7 @@ import (
 
 	"github.com/croutoncreations/redline/internal/artifacts"
 	"github.com/croutoncreations/redline/internal/domain"
+	"github.com/croutoncreations/redline/internal/duet"
 	"github.com/croutoncreations/redline/internal/hermes"
 	redprocess "github.com/croutoncreations/redline/internal/process"
 )
@@ -37,6 +38,7 @@ type Adapter struct {
 }
 
 type Request struct {
+	Now               func() time.Time
 	RunID             string
 	OutputDirectory   string
 	Task              domain.Task
@@ -103,6 +105,13 @@ func (a Adapter) Run(ctx context.Context, request Request) (Result, error) {
 	prompt, err := loadPrompt(request.Task, request.Workspace.Directory)
 	if err != nil {
 		return Result{}, err
+	}
+	if request.Profile.HarnessType == "duet" {
+		cmd, err := duet.Prepare(ctx, request.Profile.DuetIdentity, request.RunID, prompt, request.Now)
+		if err != nil {
+			return result, err
+		}
+		return a.runDuet(ctx, cmd, stdout, stderr, result)
 	}
 	command, cleanup, err := buildCommand(request, prompt, stdout, stderr)
 	if err != nil {
@@ -801,4 +810,14 @@ func (a Adapter) runner() redprocess.Runner {
 		return a.Runner
 	}
 	return redprocess.ExecRunner{}
+}
+
+func (a Adapter) runDuet(ctx context.Context, cmd redprocess.Command, stdout, stderr io.Writer, result Result) (Result, error) {
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	var err error
+	result.ExitCode, err = a.runner().Run(ctx, cmd)
+	if err != nil || result.ExitCode != 0 {
+		result.Failure = "Duet completion unconfirmed. Check the task in Duet before resuming the account or retrying."
+	}
+	return result, err
 }
