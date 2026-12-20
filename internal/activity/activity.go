@@ -178,6 +178,15 @@ func summaryFromJSON(value any) string {
 			return strings.TrimSpace(text)
 		}
 	}
+	// agy's terminal event: {"event":"result","result":{"response":"…"}}.
+	if object["event"] == "result" {
+		if result, ok := object["result"].(map[string]any); ok {
+			if text, ok := result["response"].(string); ok && strings.TrimSpace(text) != "" {
+				return strings.TrimSpace(text)
+			}
+		}
+		return ""
+	}
 	if item, ok := object["item"]; ok {
 		if text := summaryFromJSON(item); text != "" {
 			return text
@@ -246,7 +255,7 @@ func trimLinkPunctuation(raw string) string {
 	}
 	url := raw
 	for {
-		url = strings.TrimRight(url, ".,;:!?*_`")
+		url = strings.TrimRight(url, ".,;:!?*_`”’…")
 		if url == "" {
 			return url
 		}

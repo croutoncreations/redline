@@ -7,6 +7,8 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -27,7 +29,8 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PushSettings(push: PushClient, newlyPaired: Boolean, open: Boolean, host: String, connection: String,
-                 onUnpair: () -> Unit, onClose: () -> Unit) {
+                 onUnpair: () -> Unit, onClose: () -> Unit,
+                 ringsLayout: Boolean = false, onRingsLayout: ((Boolean) -> Unit)? = null) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -85,6 +88,26 @@ fun PushSettings(push: PushClient, newlyPaired: Boolean, open: Boolean, host: St
         ModalBottomSheet(onDismissRequest = onClose, containerColor = Panel, contentColor = TextPrimary) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Settings", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                onRingsLayout?.let { set ->
+                    Text("Display", color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    ListItem(
+                        headlineContent = { Text("Ring layout for Capacity", color = TextPrimary, fontSize = 14.sp) },
+                        supportingContent = {
+                            Text(
+                                if (ringsLayout) "On · rings per account. Turn off for the classic cards." else "Off · classic cards and carousels",
+                                color = TextMuted, fontSize = 12.sp,
+                            )
+                        },
+                        trailingContent = {
+                            Switch(checked = ringsLayout, onCheckedChange = null,
+                                colors = SwitchDefaults.colors(checkedThumbColor = TextPrimary, checkedTrackColor = Accent, uncheckedThumbColor = TextMuted, uncheckedTrackColor = Line))
+                        },
+                        colors = ListItemDefaults.colors(containerColor = PanelRaised),
+                        // One focus stop for TalkBack: the row is the switch.
+                        modifier = Modifier.toggleable(value = ringsLayout, role = Role.Switch, onValueChange = set),
+                    )
+                    HorizontalDivider(color = Line)
+                }
                 Text("Notifications", color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 val status = pushSettingsStatus(BuildConfig.PUSH_ENABLED, enabled, permissionGranted, registration)
                 val available = BuildConfig.PUSH_ENABLED && !working
