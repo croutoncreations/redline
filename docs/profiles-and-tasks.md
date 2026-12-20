@@ -159,6 +159,100 @@ providers:
     window_weekly_cost: 0.10   # one run's share of a pool; also the pool reserve if larger
 ```
 
+### Google Antigravity
+
+A `provider: antigravity` account watches the quota of a Google AI Ultra (or Pro) plan in Google
+Antigravity. Redline reads it with Google's own CLI on the Mac where it is signed in: it runs
+`agy login --status` and `agy usage --json`, never handles a Google token, and never calls
+Antigravity's endpoints itself.
+
+Antigravity meters each model group separately, with its own weekly and 5-hour windows, so each
+Redline account tracks one group:
+
+| `antigravity_pool` | Antigravity group | Models |
+| --- | --- | --- |
+| `gemini` | Gemini Models | Gemini 4 Neon, Carbon, Hydrogen; Orchestrator |
+| `partner` | Claude and GPT models | Claude Opus 5.5, Claude Sonnet 5.5 |
+
+On the Mac running Redline, `redline account add-antigravity` checks that `agy` is signed in with a
+Google account and can read both groups. It then adds one account per group
+(`antigravity-gemini`, `antigravity-partner`) with the path of the `agy` it checked, so the
+service runs the same CLI. `--pools`, `--prefix`, `--label`, `--agy-path` and `--dry-run` adjust
+it; restart Redline to apply. Or write the accounts in the config file:
+
+```yaml
+providers:
+  antigravity-gemini:
+    provider: antigravity
+    antigravity_pool: gemini
+    window_weekly_cost: 0.10
+  antigravity-partner:
+    provider: antigravity
+    antigravity_pool: partner
+    agy_path: ~/.local/bin/agy   # optional; default: agy on PATH
+    window_weekly_cost: 0.10
+```
+
+Usage always comes from the CLI (`usage_source` is `native`; OpenUsage has no Antigravity card).
+Both accounts share one `agy usage` call per poll, and `agy login --status` is checked before and
+after it. Anything Redline has not seen working is treated as unknown and holds the account rather
+than guessing:
+
+- a missing group or fraction;
+- a bucket that reports a count instead of a fraction;
+- a partly used weekly window without a reset time;
+- a window other than `weekly` and `5h`;
+- a non-zero exit, or a status other than `SUCCESS`.
+
+A 5-hour window with no reset time counts as not started only when it is full; otherwise it is
+shown as unavailable.
+
+Antigravity starts a group's weekly clock on first use, so right after a reset an untouched group
+reports a full weekly window with no reset time. Redline reads that instead of marking the account
+stale, but with no reset there is no pace to schedule against: the account shows **weekly not
+reported** and holds until a model in that group has been used once.
+
+`agy` holds one Google login at a time. For each `agy` binary, Redline remembers the first account
+it sees (as a SHA-256 digest of the address, never the address). If `agy` is later signed in to a
+different account, the account shows **Accounts differ** and holds until `agy` is signed back in
+or Redline is restarted. A signed-out CLI shows **Signed out · run agy login**. Only Google OAuth
+sign-ins count. `GEMINI_API_KEY`, `GOOGLE_API_KEY` and the Vertex variables are removed from the
+CLI's environment, so a key elsewhere on the machine cannot change which bill is read. Each stored
+snapshot records the `agy --version` that produced it.
+
+#### Running jobs on Antigravity
+
+A profile on an Antigravity account uses the `antigravity` harness, and only that harness may use
+the account. The profile must name an `agy` model from the account's group (`agy models` lists
+them), for example `gemini-4-neon-medium` on the Gemini account or `claude-sonnet-5-5-medium` on the
+Claude and GPT account. The model is always passed, so a run never uses the CLI's own default,
+which may be in the other group.
+
+A run starts `agy` headless in the job's workspace with the account's `agy_path`. The prompt goes
+in on standard input, not on the command line. The run uses your own
+`~/.gemini/antigravity-cli/settings.json`, plus one rule for that run only: the agent may create
+and edit files in the workspace. Your settings file is never changed. Commands, network access and
+everything else follow your settings, as when you run `agy` yourself. In testing (agy 1.5.30), a
+symlink in the repository pointing outside the workspace, and agy settings files committed in the
+repository, did not extend that rule beyond the workspace.
+
+To give a profile more, add flags under **Harness args**. A profile may use only these:
+`--dangerously-skip-permissions` (no prompts and no restrictions; only for repositories you trust),
+`--sandbox`, `--mode`, `--effort`, `--print-timeout` (there is no limit otherwise),
+`--json-schema`, `--log-file` and `--disable-slash-commands`. Anything else, including a bare word,
+`--agent` (an agent can choose its own model), or a flag Redline sets, is refused when the profile
+is saved. Redline's own flags come after the profile's.
+
+The model must be a `gemini-…` model on the Gemini account or a `claude-…` or `gpt-…` model on the
+Claude and GPT account. `agy` refuses a model id it does not know rather than using its default,
+and Redline fails a run if `agy` reports starting with a different model than the profile's.
+
+`agy` reports success even when headless mode refused an action the job needed. Redline reads the
+run's result and marks such a run **failed**, naming what was refused and how to allow it. A
+signed-out CLI fails the run with "Antigravity CLI is signed out" and pauses the account until you
+run `agy login` and resume it. The run's token usage is recorded, and its conversation can be
+resumed with `agy --conversation <id>` (the id is in the run's events).
+
 The advanced **Allowance routing override** in the dashboard corresponds to `budget_model_group`;
 leave it automatic unless a provider exposes a separate model-specific pool that model-name
 inference cannot identify.
@@ -204,6 +298,18 @@ Optional prepare/finalize hooks run before and after the harness. Cleanup defaul
 `on_success` and `always` are also supported. Execution-profile fields, including lifecycle
 commands, are retained with each run for reproducibility, so pass secrets via the environment
 rather than embedding them in profile command strings.
+
+Hook commands run through the shell and receive these environment variables (in addition to the
+service environment):
+
+| Command | Variables |
+| --- | --- |
+| Generic-command workspace `prepare_command` (runs in the repository) | `REDLINE_RUN_ID`, `REDLINE_TASK_NAME`, `REDLINE_REPO`, `REDLINE_BASE_BRANCH` |
+| Prepare hook (runs in the prepared workspace) | the four above, plus `REDLINE_WORKSPACE_DIR`, `REDLINE_SESSION_ID` |
+| Finalize hook (runs in the workspace) | `REDLINE_RUN_ID`, `REDLINE_TASK_ID`, `REDLINE_RUN_STATUS`, `REDLINE_EXIT_CODE`, `REDLINE_WORKSPACE_DIR`, `REDLINE_SESSION_ID`, `REDLINE_OUTPUT_FILE`, `REDLINE_RESULT_FILE` |
+
+The harness itself also gets `REDLINE_RUN_ID`, `REDLINE_TASK_ID`, `REDLINE_TASK_NAME`,
+`REDLINE_WORKSPACE_DIR`, `REDLINE_SESSION_ID` and `REDLINE_RESULT_FILE`.
 
 For report-only tasks such as release readiness, choose a profile whose prepare/finalize hooks
 and custom harness commands do not change repository files, commit, push, open pull requests,

@@ -1,0 +1,22 @@
+{
+  "conversation_id": "",
+  "status": "ERROR",
+  "response": "Gemini Models\tWeekly Limit Remaining\t96%\t2026-12-18T20:16:45Z\nGemini Models\tFive Hour Limit Remaining\t84%\t2026-12-12T01:16:45Z\nClaude and GPT models\tWeekly Limit Remaining\t100%\t2026-12-18T20:17:02Z\nClaude and GPT models\tFive Hour Limit Remaining\t100%\t2026-12-12T01:17:02Z\n",
+  "duration_seconds": 0,
+  "num_turns": 0,
+  "usage": {
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "thinking_tokens": 0,
+    "cache_read_tokens": 0,
+    "total_tokens": 0
+  },
+  "command": {
+    "name": "usage",
+    "data": {
+      "description": "Within each group, models share a weekly limit and a 5-hour limit. Quota is consumed proportionally to the cost of the tokens. Thus, limits will last longer with shorter tasks or using more cost-effective models. The 5-hour limit smooths out aggregate demand to fairly distribute global capacity across all users, while your weekly limit is tied directly to your individual tier.",
+      "groups": []
+    }
+  },
+  "error": "quota service unavailable"
+}
