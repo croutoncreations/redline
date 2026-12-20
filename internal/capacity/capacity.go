@@ -158,6 +158,7 @@ type point struct {
 
 func estimateWindow(kind, provider string, snapshots []decision.UsageSnapshot, observations []TokenObservation) *WindowEstimate {
 	groups := make(map[int64][]point)
+	var resets decision.ResetGroups
 	for _, snapshot := range snapshots {
 		if snapshot.Provider != provider {
 			continue
@@ -175,7 +176,7 @@ func estimateWindow(kind, provider string, snapshots []decision.UsageSnapshot, o
 			}
 			remaining, reset = snapshot.Weekly.Remaining, snapshot.Weekly.ResetsAt
 		}
-		key := reset.UTC().Round(time.Minute).Unix()
+		key := resets.Key(reset)
 		groups[key] = append(groups[key], point{at: snapshot.ObservedAt, remaining: remaining, reset: reset})
 	}
 
