@@ -28,8 +28,9 @@ published externally.
 
 ### Why this layout
 
-- Matches Anthropic’s official plugin conventions: only `plugin.json` lives under
-  `.claude-plugin/`; skills and `.mcp.json` sit at the plugin root.
+- Matches Anthropic’s official plugin conventions: `plugin.json` and the listing
+  `icon.png` live under `.claude-plugin/`; skills and `.mcp.json` sit at the
+  plugin root.
 - Keeps the Go service tree clean: the plugin is a dedicated subdirectory, so
   `claude --plugin-dir ./plugins/redline` loads exactly one plugin.
 - A root `marketplace.json` (without a root `plugin.json`) follows the
