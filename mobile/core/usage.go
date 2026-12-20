@@ -538,7 +538,11 @@ func resetCredits(snapshot *decision.UsageSnapshot, now time.Time) *ResetCredits
 	if snapshot.BankedResets == nil {
 		return nil
 	}
-	credits := &ResetCredits{Available: max(0, *snapshot.BankedResets)}
+	if *snapshot.BankedResets < 0 {
+		// An invalid total cannot validate a breakdown, even one with only held resets.
+		return &ResetCredits{}
+	}
+	credits := &ResetCredits{Available: *snapshot.BankedResets}
 	expiries := snapshot.BankedResetsExpiries
 	if len(expiries) == 0 && snapshot.BankedResetsExpireAt != nil {
 		expiries = []time.Time{*snapshot.BankedResetsExpireAt}
