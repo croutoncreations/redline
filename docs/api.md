@@ -186,6 +186,7 @@ GET|PATCH|DELETE /v1/runtime-connections/{id}
 POST /v1/runtime-connections/{id}/discover
 GET  /v1/runtime-connections/{id}/jobs
 POST /v1/runtime-connections/{id}/jobs/{job}/run
+POST /v1/external/grok-bot/callback
 GET|POST /v1/agent-contexts
 GET|PATCH|DELETE /v1/agent-contexts/{id}
 GET|POST /v1/tasks
@@ -225,6 +226,11 @@ that restarts without saving its cursor should request a new baseline; it won't 
 
 Run log responses are tail-bounded to 64 KiB and may only resolve regular files beneath the
 configured `run_artifacts_dir`; paths and symlinks that escape that root are rejected.
+
+`POST /v1/external/grok-bot/callback` is authenticated only by the per-job `callback_token`
+Growth Bot received at dispatch. It does not use the Redline API token, and it skips the
+trusted-host gate so a temporary public tunnel can deliver the callback. See
+[Grok Bot integration](grok-bot.md).
 
 ## Firesale task fields
 

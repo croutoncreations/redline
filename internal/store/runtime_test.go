@@ -209,3 +209,115 @@ func TestRuntimeConnectionAndAgentContextUpdateAndDelete(t *testing.T) {
 		t.Fatalf("deleted connection error = %v", err)
 	}
 }
+
+// TestUpdateRunExternalOnlyTouchesActiveRuns guards the state guard in
+// UpdateRunExternal: a late runtime callback must not rewrite the external
+// run/session ids of a run that already finished (they are the audit link to
+// the remote session), and an unknown run must report ErrNotFound rather than
+// silently succeeding.
+func TestUpdateRunExternalOnlyTouchesActiveRuns(t *testing.T) {
+	t.Parallel()
+	db := openTaskDB(t)
+	now := time.Date(2026, 7, 24, 12, 0, 0, 0, time.UTC)
+	profile := domain.ExecutionProfile{
+		ID: "p1", ProviderAccountID: "codex-main",
+		HarnessType: "codex-cli", WorkspaceProvider: "existing-directory",
+	}
+	if err := db.CreateProfile(t.Context(), profile, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateTask(t.Context(), domain.Task{
+		ID: "t1", Name: "t1", ExecutionProfileID: profile.ID, Type: domain.OneOff,
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.AdmitTask(t.Context(), "run-1", "t1", "codex-main", "", now); err != nil {
+		t.Fatal(err)
+	}
+
+	first := domain.ExternalRun{RuntimeConnectionID: "hermes-pi", RunID: "ext-1", SessionID: "sess-1"}
+	if err := db.UpdateRunExternal(t.Context(), "run-1", first); err != nil {
+		t.Fatal(err)
+	}
+	run, err := db.GetRun(t.Context(), "run-1")
+	if err != nil || run.External != first {
+		t.Fatalf("external = %#v err=%v, want %#v", run.External, err, first)
+	}
+
+	if err := db.CompleteRun(t.Context(), "run-1", domain.RunCompletion{State: domain.RunCompleted}, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	late := domain.ExternalRun{RuntimeConnectionID: "other", RunID: "ext-2", SessionID: "sess-2"}
+	if err := db.UpdateRunExternal(t.Context(), "run-1", late); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("update finished run error = %v, want ErrNotFound", err)
+	}
+	run, err = db.GetRun(t.Context(), "run-1")
+	if err != nil || run.External != first {
+		t.Fatalf("finished run external = %#v err=%v, want unchanged %#v", run.External, err, first)
+	}
+	if err := db.UpdateRunExternal(t.Context(), "missing", first); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("update missing run error = %v, want ErrNotFound", err)
+	}
+}
+
+// TestUpdateAgentContextPersistsValidatesAndReportsMissing covers
+// UpdateAgentContext and ListAgentContexts: updates must persist, invalid
+// edits must be rejected without touching the stored row, a zero concurrency
+// limit defaults to 1, and a missing id is ErrNotFound.
+func TestUpdateAgentContextPersistsValidatesAndReportsMissing(t *testing.T) {
+	t.Parallel()
+	db := openTaskDB(t)
+	now := time.Date(2026, 7, 24, 12, 0, 0, 0, time.UTC)
+	if err := db.CreateRuntimeConnection(t.Context(), domain.RuntimeConnection{
+		ID: "hermes-pi", Runtime: "hermes", Transport: "local",
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	item := domain.AgentContext{
+		ID: "b-ctx", RuntimeConnectionID: "hermes-pi", Profile: "default",
+		WorkingDirectory: "/srv/old", SessionMode: "isolated", MaxConcurrentRuns: 2,
+	}
+	other := domain.AgentContext{ID: "a-ctx", RuntimeConnectionID: "hermes-pi", SessionMode: "isolated"}
+	for _, c := range []domain.AgentContext{item, other} {
+		if err := db.CreateAgentContext(t.Context(), c, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	item.WorkingDirectory = "/srv/new"
+	item.SessionMode = "persistent"
+	item.MaxConcurrentRuns = 0
+	if err := db.UpdateAgentContext(t.Context(), item); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.GetAgentContext(t.Context(), "b-ctx")
+	if err != nil || got.WorkingDirectory != "/srv/new" || got.SessionMode != "persistent" || got.MaxConcurrentRuns != 1 {
+		t.Fatalf("updated context = %#v err=%v", got, err)
+	}
+
+	bad := item
+	bad.SessionMode = "bogus"
+	if err := db.UpdateAgentContext(t.Context(), bad); err == nil {
+		t.Fatal("expected invalid session mode to be rejected")
+	}
+	bad = item
+	bad.MaxConcurrentRuns = -1
+	if err := db.UpdateAgentContext(t.Context(), bad); err == nil {
+		t.Fatal("expected negative concurrency to be rejected")
+	}
+	got, _ = db.GetAgentContext(t.Context(), "b-ctx")
+	if got.SessionMode != "persistent" || got.WorkingDirectory != "/srv/new" {
+		t.Fatalf("rejected update changed stored row: %#v", got)
+	}
+
+	missing := item
+	missing.ID = "nope"
+	if err := db.UpdateAgentContext(t.Context(), missing); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("update missing context error = %v, want ErrNotFound", err)
+	}
+
+	list, err := db.ListAgentContexts(t.Context())
+	if err != nil || len(list) != 2 || list[0].ID != "a-ctx" || list[1].ID != "b-ctx" {
+		t.Fatalf("list = %#v err=%v, want [a-ctx b-ctx]", list, err)
+	}
+}

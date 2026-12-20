@@ -81,6 +81,78 @@ Redline responds `{"success":true}`. `completed` finishes the run successfully;
 `failed` and `blocked` fail it (blocked surfaces in the harness failure text). Missing
 callbacks past `timeout_seconds` fail the run as timed out.
 
+## Local MacBook smoke test
+
+Use a DevX session worktree (or any checkout of this branch) so the smoke test does not touch the
+installed Redline service. If the menu-bar app is already listening on `7436`, run this source
+build on `17436` and point the tunnel and CLI at that port.
+
+1. Open a worktree of this branch and copy the example config. Uncomment a `cursor-main` account
+   in `redline.yaml` so the profile's `provider_account_id` exists. Manual dispatch still requires
+   a fresh Cursor usage snapshot; refresh usage after the service starts.
+
+```bash
+# From an existing Redline checkout, or from a DevX session worktree:
+git fetch origin cursor/grok-bot-webhook-runner-7bf3
+git worktree add ../redline-grok-bot cursor/grok-bot-webhook-runner-7bf3
+cd ../redline-grok-bot
+cp config.example.yaml redline.yaml
+mkdir -p /tmp/redline-grok-bot
+```
+
+2. Put the Growth Bot webhook Bearer token in the **service** environment (never in YAML):
+
+```bash
+export GROK_BOT_WEBHOOK_TOKEN='…'
+go run ./cmd/redline --config redline.yaml serve --listen 127.0.0.1:17436
+```
+
+   The source build writes `api-token` beside `redline.yaml`. The installed app's token is
+   `~/Library/Application Support/Redline/api-token`.
+
+3. In another terminal, expose that loopback listener and note the `https://….trycloudflare.com`
+   origin:
+
+```bash
+cloudflared tunnel --url http://127.0.0.1:17436
+```
+
+4. Create the runtime connection, agent context, profile, and smoke task. Replace
+   `https://TUNNEL.trycloudflare.com` with the cloudflared origin (no path). The webhook URL below
+   is Growth Bot's current automation URL; change `url` if you are targeting a different webhook.
+
+```bash
+API=http://127.0.0.1:17436
+TOKEN="$(<api-token)"
+
+curl -sS -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{
+    "id": "grok-main",
+    "runtime": "grok-bot",
+    "transport": "webhook",
+    "url": "https://api2.cursor.sh/automations/webhook/f615ca62-3c5d-5c61-a166-b68f69a2b306",
+    "credential_source": "environment",
+    "credential_ref": "GROK_BOT_WEBHOOK_TOKEN",
+    "callback_base_url": "https://TUNNEL.trycloudflare.com",
+    "timeout_seconds": 1800
+  }' "$API/v1/runtime-connections"
+
+curl -sS -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"id":"grok-default","runtime_connection_id":"grok-main","session_mode":"isolated"}' \
+  "$API/v1/agent-contexts"
+
+go run ./cmd/redline --config redline.yaml --api "$API" profile add --file examples/grok-bot-profile.yaml
+go run ./cmd/redline --config redline.yaml --api "$API" task add --file examples/grok-bot-smoke-task.yaml
+go run ./cmd/redline --config redline.yaml --api "$API" usage refresh --provider cursor-main
+go run ./cmd/redline --config redline.yaml --api "$API" task dispatch grok-bot-smoke
+```
+
+5. The dispatch call returns as soon as admission succeeds; the run stays `running` until Growth
+   Bot POSTs `completed`, `failed`, or `blocked` to
+   `https://TUNNEL.trycloudflare.com/v1/external/grok-bot/callback`, or `timeout_seconds` elapses.
+   Inspect the run with `redline run list` and `redline run logs <run-id>`. A successful smoke test
+   shows `GROK_BOT_SMOKE_OK` in the callback summary.
+
 ## Related
 
 - [Execution profiles and tasks](profiles-and-tasks.md)

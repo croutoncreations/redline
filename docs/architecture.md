@@ -56,7 +56,7 @@ Agent instructions and lifecycle hooks remain responsible for commit, push, and 
 - Organic calibration of five-hour-to-weekly capacity from paired usage snapshots.
 - Empirical 5-hour and weekly processed-token capacity estimates from Codex, Claude Code, and
   explicitly mapped Pi subscription sessions.
-- Versioned Codex-credit and Claude API-dollar-equivalent allowance estimates with pricing coverage.
+- Versioned Codex-credit and Claude/Antigravity API-dollar-equivalent allowance estimates with pricing coverage.
 - Independent read-only usage monitoring while automatic dispatch remains disabled.
 
 ### Decisions and scheduling
@@ -80,8 +80,8 @@ Agent instructions and lifecycle hooks remain responsible for commit, push, and 
 - Existing-directory, Git worktree, DevX, and generic-command workspace providers.
 - Configurable DevX creation arguments such as `workspace_args: [--target, host]`.
 - Optional workspace setup/finalize hooks and opt-in cleanup policies.
-- Noninteractive Codex CLI, Claude Code, Pi, Hermes Gateway, Grok Bot webhook, and generic-command
-  harness adapters.
+- Noninteractive Codex CLI, Claude Code, Antigravity CLI, Pi, Hermes Gateway, Grok Bot webhook, and
+  generic-command harness adapters.
 - Local/remote runtime connections and agent contexts for selecting runtime-owned profiles,
   projects, working directories, and isolated sessions.
 
