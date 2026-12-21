@@ -19,6 +19,7 @@ import (
 	"github.com/croutoncreations/redline/internal/cursorusage"
 	"github.com/croutoncreations/redline/internal/decision"
 	"github.com/croutoncreations/redline/internal/domain"
+	"github.com/croutoncreations/redline/internal/duet"
 	"github.com/croutoncreations/redline/internal/resetsignal"
 	"github.com/croutoncreations/redline/internal/scheduler"
 	"github.com/croutoncreations/redline/internal/store"
@@ -56,6 +57,7 @@ type dashboardDemo struct {
 }
 
 type dashboardProvider struct {
+	DisplayBalance string  `json:"display_balance,omitempty"`
 	WeeklyPolicy   string  `json:"weekly_policy,omitempty"`
 	SessionReserve float64 `json:"session_reserve,omitempty"`
 	ID             string  `json:"id"`
@@ -473,6 +475,9 @@ func (s *Server) dashboardData(ctx context.Context) (dashboardResponse, error) {
 	sort.Strings(providerIDs)
 	for _, id := range providerIDs {
 		configured := s.config.Providers[id]
+		if configured.IsDuet() && duet.Expired(s.now()) {
+			continue
+		}
 		item := dashboardProvider{ID: id, Provider: configured.Provider, UsageSource: s.usageSources.Status(id),
 			Label: configured.Label, OpenUsageCard: configured.OpenUsageCard, RunLoginUnknown: config.RunLoginUnknown(configured),
 			WeeklyPolicy: configured.WeeklyPolicy, SessionReserve: configured.EffectiveSessionReserve(),
@@ -584,6 +589,13 @@ func (s *Server) dashboardData(ctx context.Context) (dashboardResponse, error) {
 		}
 		item.PendingReset = pendingResetFor(result.ResetSignal, id, configured.Provider, s.now())
 		item.AccountStatus = accountStatus(item)
+		if configured.IsDuet() && item.Snapshot != nil && !item.SnapshotStale {
+			item.DisplayBalance = duet.Balance(*item.Snapshot)
+			// Preserve custom labels. Existing Android builds only show the label.
+			if item.DisplayBalance != "" && (item.Label == "" || item.Label == "Claude Duet") {
+				item.Label = "Duet " + item.DisplayBalance
+			}
+		}
 		result.Providers = append(result.Providers, item)
 	}
 	orderDashboardProviders(result.Providers, s.now())

@@ -200,7 +200,7 @@ function cursorPoolRing(snap, stale) {
   return `<span class="m-ring-cell">${ring(tightest?.remaining ?? null, 58, stale)}<small>${esc(label)}</small><em>${tightest ? 'lowest pool' : 'not available'}</em></span>`;
 }
 function providerLabel(provider) {
-  return {claude: 'Claude', codex: 'Codex', cursor: 'Cursor', antigravity: 'Antigravity', [API_CREDITS]: 'OpenAI API credits', [CLAUDE_API_CREDITS]: 'Claude API credits'}[provider] || title(provider);
+  return {duet: 'Claude Duet (beta)', claude: 'Claude', codex: 'Codex', cursor: 'Cursor', antigravity: 'Antigravity', [API_CREDITS]: 'OpenAI API credits', [CLAUDE_API_CREDITS]: 'Claude API credits'}[provider] || title(provider);
 }
 // The Antigravity model group an account tracks, named where no label is set.
 const ANTIGRAVITY_POOLS = {gemini: 'Gemini', partner: 'Claude & GPT'};
@@ -240,9 +240,17 @@ function creditsTone(fraction) {
 function creditsExpiryLine(credits) {
   return credits?.promo_remaining > 0 && credits.expires_at ? `Expires ${relative(credits.expires_at)} · ${creditsDate(credits.expires_at)}` : 'No promotional credit';
 }
+// Words the window exactly ("1 hour 30 minutes"): the scheduler uses the full
+// duration, so rounding would promise work earlier or later than it starts.
+function creditsWindowText(seconds) {
+  const secs = seconds || 259200;
+  const unit = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  if (secs % 86400 === 0) return unit(secs / 86400, 'day');
+  const h = Math.floor(secs / 3600), m = Math.floor((secs % 3600) / 60), s = secs % 60;
+  return [h && unit(h, 'hour'), m && unit(m, 'minute'), s && unit(s, 'second')].filter(Boolean).join(' ');
+}
 function creditsRuleLine(credits) {
-  const days = Math.round((credits.firesale_window_seconds || 259200) / 86400);
-  const pacing = credits.pacing === 'even' ? 'Even pacing across the grant' : `Firesale: runs within ${days} day${days === 1 ? '' : 's'} of expiry`;
+  const pacing = credits.pacing === 'even' ? 'Even pacing across the grant' : `Firesale: runs within ${creditsWindowText(credits.firesale_window_seconds)} of expiry`;
   return `Jobs start above ${money(credits.min_promo_balance || 0)} · ${pacing}`;
 }
 /** The card's headline and secondary line, shared by the card and the carousel. */
@@ -334,7 +342,7 @@ function renderUsageProvider(item) {
   const paused = item.paused;
   const snap = item.snapshot;
   const provider = String(item.provider || item.id).toLowerCase();
-  const icon = provider === 'claude' || isClaudeCredits(provider) ? '/assets/claude.svg' : provider === 'codex' ? '/assets/codex.svg' : '';
+  const icon = provider === 'duet' || provider === 'claude' || isClaudeCredits(provider) ? '/assets/claude.svg' : provider === 'codex' ? '/assets/codex.svg' : '';
   const credits = isAPICredits(provider);
   const accountLabel = credits ? String(item.label || '').trim() : provider === 'antigravity' ? (String(item.label || '').trim() || antigravityPool(item)) : '';
   const accountAllowances = (snap?.allowances || []).filter(a => a.scope === 'account');
@@ -448,7 +456,8 @@ function renderUsageDetail(item, opts = {}) {
       </div>`);
     }
     if (weeklyWindow) {
-      windows.push(meter(`${esc(lastKnown)}${isMonthly(snap) ? 'Monthly subscription' : 'Weekly allowance'}`, weeklyWindow.remaining, resetLine(weeklyWindow)));
+    const duetCredit = item.display_balance;
+      windows.push(meter(`${esc(lastKnown)}${duetCredit ? esc(duetCredit) : isMonthly(snap) ? 'Monthly subscription' : 'Weekly allowance'}`, weeklyWindow.remaining, resetLine(weeklyWindow)));
     } else if (snap.weekly_unavailable) {
       windows.push(`<div data-testid="weekly-not-reported">
         <div class="m-meter-head"><span>Weekly allowance</span><b>Not reported</b></div>
@@ -946,7 +955,7 @@ function renderFamily(group) {
   const page = index >= 0 ? index + 1 : 0;
   if (index < 0 && selected) accountCarouselPage.set(provider, '');
   const name = providerLabel(provider);
-  const icon = provider === 'claude' || isClaudeCredits(provider) ? '/assets/claude.svg' : provider === 'codex' ? '/assets/codex.svg' : '';
+  const icon = provider === 'duet' || provider === 'claude' || isClaudeCredits(provider) ? '/assets/claude.svg' : provider === 'codex' ? '/assets/codex.svg' : '';
   // Keep the overview cue compact enough to stay on one line at large text
   // sizes. The adjacent arrow buttons already expose the non-swipe path.
   const position = page === 0 ? 'Overview · swipe' : `Account ${page} of ${accounts.length}`;
@@ -1387,7 +1396,7 @@ function renderRuns(runs, unread) {
   const badge = $('#m-runs-badge');
   badge.hidden = unreadRuns === 0;
   badge.textContent = unreadRuns > 99 ? '99+' : String(unreadRuns);
-  badge.setAttribute('aria-label', `${unreadRuns} unread runs`);
+  badge.setAttribute('aria-label', `${unreadRuns} unread ${unreadRuns === 1 ? 'run' : 'runs'}`);
 
   const list = $('#m-runs-list');
   const empty = $('#m-runs-empty');

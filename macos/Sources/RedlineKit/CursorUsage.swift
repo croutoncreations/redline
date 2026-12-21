@@ -124,8 +124,9 @@ public struct CursorMeter: Codable, Sendable, Equatable, Identifiable {
     /// Nil when Cursor gave no denominator; never invented.
     public let limit: Double?
     public let resetsAt: String?
+    public let windowSeconds: Int?
 
-    public init(key: String, label: String, group: String, unit: String, used: Double, limit: Double? = nil, resetsAt: String? = nil) {
+    public init(key: String, label: String, group: String, unit: String, used: Double, limit: Double? = nil, resetsAt: String? = nil, windowSeconds: Int? = nil) {
         self.key = key
         self.label = label
         self.group = group
@@ -133,11 +134,13 @@ public struct CursorMeter: Codable, Sendable, Equatable, Identifiable {
         self.used = used
         self.limit = limit
         self.resetsAt = resetsAt
+        self.windowSeconds = windowSeconds
     }
 
     enum CodingKeys: String, CodingKey {
         case key, label, group, unit, used, limit
         case resetsAt = "resets_at"
+        case windowSeconds = "window_seconds"
     }
 
     /// A positive limit, or nil. Zero is treated as "no denominator".
@@ -254,10 +257,11 @@ public enum CursorUsageFormat {
     }
 
     /// "Resets in 2d · Sat, Oct 11, 9:22 PM PDT", or the exhausted wording.
-    public static func resetLine(for meter: CursorMeter, now: Date = Date(), timeZone: TimeZone = .current, locale: Locale = .current) -> String {
+    public static func resetLine(for meter: CursorMeter, now: Date = Date(), stale: Bool = false, timeZone: TimeZone = .current, locale: Locale = .current) -> String {
         guard let reset = date(meter.resetsAt) else {
             return meter.boundedLimit == nil ? "No limit reported" : "Reset date not reported"
         }
+        if stale { return "Last reported reset · " + absolute(reset, timeZone: timeZone, locale: locale) }
         let prefix = meter.isExhausted ? "Available again" : "Resets"
         return "\(prefix) \(relative(reset, now: now)) · \(absolute(reset, timeZone: timeZone, locale: locale))"
     }
