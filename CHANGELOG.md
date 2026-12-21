@@ -32,6 +32,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Automatic scheduling no longer dispatches Grok Bot jobs. Those runs start only when an operator
   dispatches the task, matching the Grok Bot guide. A callback that arrives while the webhook
   acknowledgement is still stalled is kept instead of being recorded as a timeout.
+- The provider status API now explains when a configured account has no usage snapshot and how to refresh it.
+- The headless quickstart now downloads the example configuration for the latest release. The MCP and launchd instructions explain how to use a custom configuration path.
 - Only the owner can redirect runtime credentials. Paired devices can still import the local Hermes Desktop connection.
 - An Antigravity account whose model group is untouched after its weekly reset no longer shows as
   stale with last week's numbers. `agy` reports a full weekly window with no reset time until the
