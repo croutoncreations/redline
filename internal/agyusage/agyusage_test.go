@@ -129,6 +129,39 @@ func TestShortWindowWithoutResetIsNotStartedOnlyWhenFull(t *testing.T) {
 	}
 }
 
+// Real output from 2026-12-18, just after the partner pool's weekly reset:
+// both of its buckets are full and carry no reset time until first use.
+func TestUntouchedPoolReadsAsNotStartedAndHolds(t *testing.T) {
+	const fixtureName = "usage-2026-12-18-partner-untouched.json"
+	got, err := snapshot(t, fixtureName, config.AntigravityPoolPartner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.WeeklyUnavailable || got.Weekly != (decision.UsageWindow{}) {
+		t.Fatalf("weekly = %+v, unavailable = %v; want no weekly number and no invented reset", got.Weekly, got.WeeklyUnavailable)
+	}
+	if got.Short != nil || !got.ShortWindowNotStarted || got.ShortWindowUnavailable {
+		t.Fatalf("short = %+v, flags = %+v", got.Short, got)
+	}
+	if len(got.Allowances) != 0 {
+		t.Fatalf("allowances = %+v, want none without a reset", got.Allowances)
+	}
+	// No reset means no pace: the account reads, but work stays held.
+	result := decision.Evaluate(decision.Input{Snapshot: got, Now: observed, MaxSnapshotAge: time.Hour, WindowWeeklyCost: 0.1})
+	if result.Decision != decision.Unknown {
+		t.Fatalf("decision = %+v, want UNKNOWN", result)
+	}
+
+	// The pool that has been used still reads in full.
+	used, err := snapshot(t, fixtureName, config.AntigravityPoolGemini)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if used.WeeklyUnavailable || used.Weekly.ResetsAt.Format(time.RFC3339) != "2026-12-25T20:16:45Z" || used.Short == nil {
+		t.Fatalf("gemini = %+v", used)
+	}
+}
+
 func TestRenamedBucketIDsFallBackToGroupName(t *testing.T) {
 	got, err := snapshot(t, "renamed-ids.json", config.AntigravityPoolGemini)
 	if err != nil {
