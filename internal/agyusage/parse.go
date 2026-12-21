@@ -12,6 +12,7 @@ import (
 	"math"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/croutoncreations/redline/internal/config"
 	"github.com/croutoncreations/redline/internal/decision"
@@ -260,7 +261,11 @@ func sanitize(text string) string {
 	text = emailLike.ReplaceAllString(text, "[account]")
 	text = strings.Join(strings.Fields(text), " ")
 	if len(text) > 160 {
-		text = strings.TrimSpace(text[:157]) + "..."
+		cut := 157
+		for cut > 0 && !utf8.RuneStart(text[cut]) {
+			cut--
+		}
+		text = strings.TrimSpace(text[:cut]) + "..."
 	}
 	return text
 }
