@@ -754,6 +754,85 @@ test('run confirm dialog has aria-modal and labelledby', async ({ page }) => {
   await expect(dialog).toHaveAttribute('aria-labelledby', 'm-run-confirm-title');
 });
 
+test('run confirm dialog moves focus in, traps Tab, closes on Escape and restores focus', async ({ page }) => {
+  await loadMobileDashboard(page, {
+    candidates: {
+      'codex-main': candidatesFixture('codex-main', { eligible: true, dispatch_available: true }),
+      'claude-main': candidatesFixture('claude-main', { eligible: true }),
+    },
+  });
+  await page.locator('#m-tab-queue').click();
+  const opener = page.locator('[data-testid="next-up"] button[data-action="run-now"]');
+  await opener.focus();
+  await page.keyboard.press('Enter');
+  const dialog = page.locator('#m-run-confirm');
+  await expect(dialog).toBeVisible();
+  await expect(page.locator('#m-run-confirm-cancel')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#m-run-confirm-ok')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#m-run-confirm-cancel')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(opener).toBeFocused();
+});
+
+test('run confirm restores focus to a re-rendered opener and a stale dispatch keeps a newer dialog', async ({ page }) => {
+  await loadMobileDashboard(page, { dispatchOutcome: 409 });
+  await page.locator('#m-tab-queue').click();
+  const run = page.locator('[data-testid="candidate-fix-perf"] [data-action="candidate-run"]');
+  await run.focus();
+  await page.keyboard.press('Enter');
+  await page.evaluate('render(dashboard)'); // a live update replaces the opener node
+  await page.keyboard.press('Escape');
+  await expect(run).toBeFocused();
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route('**/v1/tasks/fix-perf/dispatch', async route => { await held; await route.fallback(); });
+  await run.click();
+  await page.locator('#m-run-confirm-ok').click();
+  await page.keyboard.press('Escape');
+  await run.click();
+  release();
+  await expect(page.locator('#m-error-banner')).toBeVisible();
+  await expect(page.locator('#m-run-confirm')).toBeVisible();
+});
+
+test('a delayed admission focuses Runs after Escape dismisses the confirmation', async ({ page }) => {
+  await loadMobileDashboard(page, { dispatchOutcome: 202 });
+  await page.locator('#m-tab-queue').click();
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route('**/v1/tasks/fix-perf/dispatch', async route => { await held; await route.fallback(); });
+  await page.locator('[data-testid="candidate-fix-perf"] [data-action="candidate-run"]').click();
+  await page.locator('#m-run-confirm-ok').click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#m-run-confirm')).toBeHidden();
+  release();
+  await expect(page.locator('#m-tab-runs')).toBeFocused();
+});
+
+test('admitted run focuses the Runs tab; a stale admission leaves a newer confirm on Queue', async ({ page }) => {
+  const state = await loadMobileDashboard(page, { dispatchOutcome: 202 });
+  await page.locator('#m-tab-queue').click();
+  const run = page.locator('[data-testid="candidate-fix-perf"] [data-action="candidate-run"]');
+  await run.click();
+  await page.locator('#m-run-confirm-ok').click();
+  await expect(page.locator('#m-tab-runs')).toBeFocused();
+  await page.locator('#m-tab-queue').click();
+  let release; const held = new Promise(resolve => { release = resolve; });
+  await page.route('**/v1/tasks/fix-perf/dispatch', async route => { await held; await route.fallback(); });
+  await run.click();
+  await page.locator('#m-run-confirm-ok').click();
+  await page.keyboard.press('Escape');
+  await run.click();
+  release();
+  await expect.poll(() => state.requests.filter(r => r.path === '/v1/tasks/fix-perf/dispatch').length).toBe(2);
+  await page.waitForTimeout(300); // let the stale 202 handler finish
+  await expect(page.locator('#m-queue-panel')).toBeVisible();
+  await expect(page.locator('#m-run-confirm')).toBeVisible();
+});
+
 test('health pill is accessible and reflects health state', async ({ page }) => {
   const dashboard = dashboardFixture();
   dashboard.health.status = 'ok';
