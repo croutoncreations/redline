@@ -1,7 +1,13 @@
 # CLI reference
 
-Every `redline` command except `version`, `serve`, `demo`, `token rotate`, and the
-standalone read-only `reset preview` is a client of the local HTTP API.
+Most commands use the local HTTP API. `version`, `serve`, `demo`, `token rotate` and
+`reset preview` run locally. Run these account commands on the machine running Redline
+because they read profiles or manage accounts and credentials directly:
+
+- `account profiles`, `account add-profile` and `account add-antigravity`
+- `account add-openai-credits` and `account add-claude-credits`
+- `account set-session-key`, `account set-api-key` and `account clear-keys`
+
 The default API is `http://127.0.0.1:7436`; override it with `--api` before the subcommand:
 
 ```bash
