@@ -161,3 +161,24 @@ func TestSummarizeShortWindowsMidWindowRecovery(t *testing.T) {
 		t.Fatalf("spike = %#v", spike)
 	}
 }
+
+// A reading taken after its window's reset says nothing about that window, so
+// it must not set the lowest remaining either.
+func TestSummarizeShortWindowsLowestIgnoresReadingAfterReset(t *testing.T) {
+	base := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
+	reset := base.Add(5 * time.Hour)
+	got := SummarizeShortWindows([]store.ShortWindowReading{
+		{ObservedAt: base.Add(time.Hour), Remaining: .6, ResetsAt: reset},
+		{ObservedAt: base.Add(2 * time.Hour), Remaining: .5, ResetsAt: reset},
+		{ObservedAt: base.Add(6 * time.Hour), Remaining: 0, ResetsAt: reset},
+	}, base.Add(8*time.Hour))
+	if got.LowestRemaining == nil || *got.LowestRemaining != .5 {
+		t.Fatalf("lowest = %v, want 0.5", got.LowestRemaining)
+	}
+	stale := SummarizeShortWindows([]store.ShortWindowReading{
+		{ObservedAt: base.Add(6 * time.Hour), Remaining: 0, ResetsAt: reset},
+	}, base.Add(8*time.Hour))
+	if stale.Exhausted != 0 || stale.LowestRemaining != nil {
+		t.Fatalf("stale = %#v, want no exhausted window and no lowest", stale)
+	}
+}

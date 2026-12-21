@@ -532,11 +532,15 @@ func numberAccounts(providers []ProviderUsage) {
 }
 
 // resetCredits renders the reset-credit balance with its deadlines. A
-// deadline already past is dropped; the count is kept as reported, because
+// deadline already past is dropped; a valid count is kept as reported, because
 // the desktop's collector, not the phone, decides when it is untrustworthy.
 func resetCredits(snapshot *decision.UsageSnapshot, now time.Time) *ResetCredits {
 	if snapshot.BankedResets == nil {
 		return nil
+	}
+	if *snapshot.BankedResets < 0 {
+		// An invalid total cannot validate a breakdown, even one with only held resets.
+		return &ResetCredits{}
 	}
 	credits := &ResetCredits{Available: *snapshot.BankedResets}
 	expiries := snapshot.BankedResetsExpiries
@@ -549,8 +553,8 @@ func resetCredits(snapshot *decision.UsageSnapshot, now time.Time) *ResetCredits
 		}
 	}
 	sort.Slice(credits.Expiries, func(i, j int) bool { return credits.Expiries[i].Before(credits.Expiries[j]) })
-	if len(credits.Expiries) > credits.Available {
-		credits.Expiries = credits.Expiries[:credits.Available]
+	if keep := credits.Available; len(credits.Expiries) > keep {
+		credits.Expiries = credits.Expiries[:keep]
 	}
 	if len(credits.Expiries) > 0 {
 		credits.NextExpiresInSeconds = secondsUntil(credits.Expiries[0], now)
@@ -606,6 +610,11 @@ func resetKindGroups(details []decision.BankedReset, available int, now time.Tim
 		if held {
 			group.Held += detail.ResetsLeft
 		} else {
+			// Fall back to the aggregate if the breakdown is inconsistent
+			// or would expand more deadlines than the service lists.
+			if detail.ResetsLeft > available-spendable || detail.ResetsLeft > 100-spendable {
+				return nil
+			}
 			group.Available += detail.ResetsLeft
 			spendable += detail.ResetsLeft
 			if detail.ExpiresAt != nil {
