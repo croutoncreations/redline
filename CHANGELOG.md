@@ -41,6 +41,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   run's result manifest (`REDLINE_RESULT_FILE`) named its own outcome, such as `changes_proposed`.
 - The mobile dashboard Runs tab badge is announced as "1 unread run", not "1 unread runs".
 - A Codex or Cursor access token whose `exp` claim is fractional or in exponent notation is now refreshed before it expires, instead of being treated as having no expiry.
+- An Antigravity run error built from agy's CRLF-terminated output no longer ends in a stray
+  carriage return.
 - Claude Code jobs no longer pause an account when a tool reports “not logged in”. Redline checks Claude’s stderr and structured authentication errors.
 - Android run logs no longer show a raw JSON line for a transcript entry whose message content is a plain string (such as the prompt echo).
 - The run-log dialog no longer fails to render when a Claude Code log has a message whose content is a plain string rather than a list of blocks.
@@ -61,8 +63,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Redline limits Hermes Gateway HTTP responses to 16 MiB. If a successful job trigger exceeds
   the limit, Redline continues monitoring the requested job without repeating the trigger.
 - A promotional credit about to lapse is described as expiring in "1 minute", not "1 minutes".
-- An Antigravity run error built from agy's CRLF-terminated output no longer ends in a stray
-  carriage return.
 
 ### Pricing
 
