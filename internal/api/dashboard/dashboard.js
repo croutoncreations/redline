@@ -251,16 +251,22 @@ async function finishJobCreation(task, start) {
       await apiRequest('/v1/scheduler/enable?only_task_id=' + encodeURIComponent(task.id), {method:'POST'});
     } catch (error) { failure = error.message; }
   }
-  await refresh();
-  if (failure) {
+  const refreshError = await refresh();
+  if (refreshError) {
+    $('#error-banner').textContent = 'Job saved. Scheduling status is unknown. Refresh before making changes.';
+    return false;
+  }
+  if (failure && latestDashboard.scheduler.enabled === false) {
     showSchedulerSetup(true);
     schedulerError('Job saved. Scheduling could not be confirmed. ' + failure);
   }
+  return latestDashboard.scheduler.enabled === false;
 }
 
 function renderOnboardingReview() {
   const schedulerOn = Boolean(latestDashboard?.scheduler?.enabled);
   if (onboardingStep === 4) {
+    $('#onboarding-next').dataset.requireOff = String(!schedulerOn);
     $('#onboarding-next').textContent = schedulerOn ? 'Create enabled job' : firstJob() ? 'Create job & enable scheduling' : 'Queue job & review scheduling';
     $('#onboarding-activation').textContent = schedulerOn
       ? 'This job will be saved enabled and can run when your capacity policy allows.'
@@ -322,13 +328,13 @@ async function saveOnboardingJob(queueOnly) {
     name, execution_profile_id:onboardingProfileID || $('#onboarding-profile-id').value.trim(), runtime_job_id:'',
     priority:50, type:$('#onboarding-job-type').value, dispatch_tier:$('#onboarding-job-tier').value,
     min_interval:$('#onboarding-job-type').value === 'recurring' ? $('#onboarding-job-interval').value.trim() : '', prompt, prompt_file:'', require_repo_change:false,
-    enabled:true,
+    enabled:true, require_scheduler_off:queueOnly || $('#onboarding-next').dataset.requireOff === 'true',
   })});
   onboardingStorage.set('completed','true');
   onboardingStorage.remove('dismissed');
   $('#onboarding-dialog').close();
-  await finishJobCreation(task,start);
-  if (!start && !queueOnly && latestDashboard?.scheduler?.enabled === false) showSchedulerSetup(true);
+  const waiting = await finishJobCreation(task,start);
+  if (!start && !queueOnly && waiting) showSchedulerSetup(true);
 }
 
 async function advanceOnboarding(event) {
@@ -341,7 +347,10 @@ async function advanceOnboarding(event) {
     if (onboardingStep === 3) { await saveOnboardingProfile(); showOnboardingStep(4); }
     else if (onboardingStep === 4) await saveOnboardingJob(event.currentTarget.id === 'queue-only');
     else showOnboardingStep(onboardingStep + 1);
-  } catch (error) { showOnboardingError(error.message); }
+  } catch (error) {
+    if (onboardingStep === 4 && error.status === 409 && !(await refresh())) showOnboardingStep(4);
+    showOnboardingError(error.message);
+  }
   finally { $('#queue-only').disabled = false; button.disabled = false; back.disabled = false; if (onboardingStep === 2) updateAccountStep(); }
 }
 
@@ -1715,9 +1724,13 @@ async function saveTask(event) {
   const save = $('#save-task'); save.disabled = true;
   try {
     const start = !id && payload.enabled && !$('#task-schedule-field').hidden && $('#task-schedule').checked;
+    if (!id && payload.enabled && !$('#task-schedule-field').hidden) payload.require_scheduler_off = true;
     const saved = await apiRequest(id ? `/v1/tasks/${encodeURIComponent(id)}` : '/v1/tasks',{method:id ? 'PATCH' : 'POST',body:JSON.stringify(payload)});
     $('#task-dialog').close(); await finishJobCreation(saved,start);
-  } catch (error) { showTaskError(error.message); } finally { save.disabled = false; }
+  } catch (error) {
+    if (!id && error.status === 409 && !(await refresh())) syncNewTaskActivation();
+    showTaskError(error.message);
+  } finally { save.disabled = false; }
 }
 
 const lines = (value) => String(value || '').split('\n').map(item => item.trim()).filter(Boolean);

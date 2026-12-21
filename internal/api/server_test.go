@@ -4301,6 +4301,16 @@ func TestLiveScheduling(t *testing.T) {
 	}
 	set("enable?only_task_id=wrong", 409, false)
 	set("enable?only_task_id=first", 200, true)
+	// A second client switched scheduling on after the wizard offered Queue only.
+	resp, err := http.Post(server.URL+"/v1/tasks", "application/json", strings.NewReader(`{"name":"waiting","prompt":"test","type":"one_off","execution_profile_id":"profile","require_scheduler_off":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("stale queue-only save returned %d, want conflict", resp.StatusCode)
+	}
+	set("enable?only_task_id=first", 409, true)
 	set("enable", 200, true)
 	data, _ := os.ReadFile(path)
 	if !strings.Contains(string(data), "true # preserve") {
