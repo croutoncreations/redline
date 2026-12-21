@@ -267,3 +267,14 @@ func TestConsoleOrganizationDisplayNameIsSafeToPrint(t *testing.T) {
 		}
 	}
 }
+
+// A name cut right after a word must not leave a space before the ellipsis.
+func TestConsoleOrganizationDisplayNameTruncationLeavesNoTrailingSpace(t *testing.T) {
+	want := strings.Repeat("x", 58) + "…"
+	for _, space := range []string{" ", "\u00a0", "\u3000"} {
+		name := strings.Repeat("x", 58) + space + "Team"
+		if got := (ConsoleOrganization{Name: name}).DisplayName(); got != want {
+			t.Errorf("DisplayName(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
