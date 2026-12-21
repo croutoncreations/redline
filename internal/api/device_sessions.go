@@ -62,7 +62,8 @@ func cleanDeviceName(name string) string {
 	if len(runes) > maxDeviceNameRunes {
 		runes = runes[:maxDeviceNameRunes]
 	}
-	return string(runes)
+	// Truncating can leave the space that separated the cut word.
+	return strings.TrimRight(string(runes), " ")
 }
 
 func deviceTokenHash(token string) string {

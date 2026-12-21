@@ -65,6 +65,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `POST /v1/tasks/{id}/{control}` with an unsupported control now answers **404** like the
   provider controls, not **500**. The supported controls are `enable`, `disable` and `retry`;
   `POST /v1/tasks/{id}/dispatch` is a separate endpoint and is unchanged.
+- A paired device name cut at the 100-character limit no longer ends in a stray space.
 - Concurrent first launches now share a complete API token, avoiding intermittent startup errors.
 - The Mac tray keeps keyboard navigation in view, hides live readings while offline, and marks expired reset balances as last known. Pace and Grok reset times now respect window boundaries and stale reports.
 - The Android health line says "1 dispatch error" and "1 notification failure" instead of
