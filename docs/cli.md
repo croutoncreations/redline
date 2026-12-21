@@ -1,7 +1,13 @@
 # CLI reference
 
-Every `redline` command except `version`, `serve`, `demo`, `token rotate`, and the
-standalone read-only `reset preview` is a client of the local HTTP API.
+Most commands use the local HTTP API. `version`, `serve`, `demo`, `token rotate` and
+`reset preview` run locally. Run these account commands on the machine running Redline
+because they read profiles or manage accounts and credentials directly:
+
+- `account profiles`, `account add-profile` and `account add-antigravity`
+- `account add-openai-credits` and `account add-claude-credits`
+- `account set-session-key`, `account set-api-key` and `account clear-keys`
+
 The default API is `http://127.0.0.1:7436`; override it with `--api` before the subcommand:
 
 ```bash
@@ -19,6 +25,7 @@ redline --config redline.yaml serve --listen 127.0.0.1:17436
 redline dashboard                                         # open the authenticated local dashboard
 redline --config redline.yaml --api http://127.0.0.1:17436 dashboard
 redline mcp                                               # stdio MCP server (see mcp.md)
+redline demo list                                         # list available demo scenarios
 redline health
 redline health --window 24h
 ```
@@ -31,6 +38,23 @@ use `redline pair` instead. Opening the bare dashboard URL in a browser shows th
 instructions; API requests continue to require authentication.
 
 ## Managed accounts
+
+```bash
+redline account list [--json]                          # accounts, where each comes from, and status
+redline account discover <claude|codex> [--json]       # OpenUsage cards on this Mac and who reads each
+redline account profiles [--prefix .claude-cc-] [--json]   # Claude Code profile dirs in your home folder
+redline account add-antigravity [--prefix antigravity] [--pools gemini,partner] [--label L] [--agy-path PATH] [--dry-run] [--json]
+redline account add work --provider claude --label Work
+redline account edit work --label "Work seat"
+redline account disable <id>                           # keep on file, stop watching
+redline account enable <id>
+redline account remove <id>                            # refused while profiles use it
+```
+
+`disable`, `enable` and `remove` only apply to Redline-managed accounts; main-config accounts
+are listed but changed by editing YAML. `add-antigravity` creates `<prefix>-gemini` and
+`<prefix>-partner` accounts (see [Google Antigravity](profiles-and-tasks.md#google-antigravity)). Run
+`redline account` with no subcommand for the full usage text.
 
 `redline account add <id> --provider claude`, `redline account add-profile <id> --dir <path>`,
 and `redline account edit <id>` accept
@@ -109,6 +133,7 @@ redline --config redline.yaml token rotate --yes          # replaces the master 
 redline capacity --provider claude-main
 redline metrics launch --days 21 --provider claude-main
 redline metrics rollovers --days 56 --provider claude-main   # weekly allowance left at each rollover
+redline metrics rollovers --exclude-early                 # hide early (redeemed or provider-issued) rollovers
 ```
 
 ### Public reset-signal preview
@@ -298,14 +323,16 @@ Some results are reported as JSON instead: `decision --json` exits 2 when the de
 
 ```bash
 redline notification list
-redline notification test [--event TYPE] [--provider ID] [--push] [--json]
+redline notification test [--event TYPE|all] [--provider ID] [--push] [--json]
 redline notification test --event all
 ```
 
 The test command sends synthetic data only; it never contacts providers or redeems a reset.
 Defaults: `reset.expiring`, first Codex account or otherwise first configured account (sorted by
 ID). Supported types: `run.started`, `run.completed`, `run.failed`, `scheduler.error`,
-`reset.expiring`, `reset.redeemed`, `reset.redeem_failed`, `firesale.started`, `firesale.ended`, `reset.announced`, `account.needs_login`, `account.session_key_needed`.
+`reset.expiring`, `reset.redeemed`, `reset.redeem_failed`, `reset.announced`, `firesale.started`, `firesale.ended`, `account.needs_login`, `account.session_key_needed`.
+An explicit `--provider` turns the `reset.announced` sample into an offer to start a 15-minute
+firesale on that account.
 `all` sends one of each about a second apart. Output includes the title/message and delivery
 status; `--json` returns the delivery record (an array for `all`). Failed deliveries exit 1.
 Explicit tests bypass `notifications.events`, but require `notifications.enabled: true` and the

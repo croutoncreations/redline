@@ -83,7 +83,7 @@ func SummarizeShortWindows(readings []store.ShortWindowReading, until time.Time)
 		metrics.MinutesExhausted += summary.minutesExhausted
 		metrics.MidWindowRecoveries += summary.recoveries
 		metrics.RecoveredWithoutReset += summary.recovered
-		if metrics.LowestRemaining == nil || summary.lowest < *metrics.LowestRemaining {
+		if summary.seen && (metrics.LowestRemaining == nil || summary.lowest < *metrics.LowestRemaining) {
 			lowest := summary.lowest
 			metrics.LowestRemaining = &lowest
 		}
@@ -100,6 +100,8 @@ type windowSummary struct {
 	recoveries       int
 	recovered        float64
 	lowest           float64
+	// seen is whether any reading fell inside the window.
+	seen bool
 }
 
 // summarizeWindow reads one window's readings, oldest first, up to end.
@@ -109,7 +111,7 @@ type windowSummary struct {
 // two readings in a row stayed at or under. So a single high or low reading
 // never counts. After a recovery the settled low starts again from there.
 func summarizeWindow(readings []store.ShortWindowReading, end time.Time) windowSummary {
-	summary := windowSummary{lowest: readings[0].Remaining}
+	var summary windowSummary
 	var exhaustedAt time.Time
 	closeExhausted := func(at time.Time) {
 		if !exhaustedAt.IsZero() && at.After(exhaustedAt) {
@@ -125,7 +127,11 @@ func summarizeWindow(readings []store.ShortWindowReading, end time.Time) windowS
 			// it says nothing about this window.
 			break
 		}
-		summary.lowest = min(summary.lowest, reading.Remaining)
+		if summary.seen {
+			summary.lowest = min(summary.lowest, reading.Remaining)
+		} else {
+			summary.lowest, summary.seen = reading.Remaining, true
+		}
 		if i > from {
 			prev := readings[i-1]
 			if haveSettled && min(prev.Remaining, reading.Remaining) > settled+ShortWindowRecoveryRise {

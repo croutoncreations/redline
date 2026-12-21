@@ -78,15 +78,24 @@ Run Redline without the menu-bar app - on a Linux box that dispatches overnight,
 
 ```bash
 brew install croutoncreations/tap/redline          # macOS / Linux
+# or, with Go installed:
 go install github.com/croutoncreations/redline/cmd/redline@latest
 ```
+
+Add the directory printed by `go env GOBIN` to your `PATH`. If it prints nothing,
+`go install` uses `$(go env GOPATH)/bin` by default.
 
 Or grab a prebuilt archive from [Releases](https://github.com/croutoncreations/redline/releases/latest).
 Linux and Windows builds are exercised in CI; Windows is newer and less battle-tested, so please
 [report anything odd](https://github.com/croutoncreations/redline/issues).
 
+Start from the `config.example.yaml` that matches your release. The copy on `main` can contain
+settings that the released binary rejects. The release archives include a matching copy (on
+Windows, copy it from the zip to `redline.yaml`), or download the one for the latest release:
+
 ```bash
-curl -fsSLo redline.yaml https://raw.githubusercontent.com/croutoncreations/redline/main/config.example.yaml
+release=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/croutoncreations/redline/releases/latest)
+curl -fsSLo redline.yaml "https://raw.githubusercontent.com/croutoncreations/redline/${release##*/}/config.example.yaml"
 # edit providers and policy, then:
 redline --config redline.yaml serve   # leave running; in another terminal:
 redline --config redline.yaml dashboard # opens and authenticates your browser
@@ -143,6 +152,13 @@ configuration/database/logs, and how to pause all providers.
 See [Agent-assisted install](docs/agent-install.md) for what the agent must not do.
 
 </details>
+
+### Claude Duet (opt-in beta, macOS only)
+
+Requires the native Claude Duet Mac app and Accessibility access. Standalone CLI builds also need Xcode Command Line Tools.
+**Keep Duet running with Tasks and the Claude Duet usage detail open.** You can hide it
+with ⌘H. Jobs may use regular plan limits or paid credits when promotional credit runs out.
+[Opt in and configure Duet](docs/profiles-and-tasks.md#claude-duet-on-macos).
 
 ## How it works
 
@@ -213,6 +229,9 @@ codex mcp add redline -- redline mcp
 ```
 
 Use `/Applications/Redline.app/Contents/Resources/bin/redline` if the CLI is not on your `PATH`.
+If your `redline.yaml` is not in the [standard location](docs/getting-started.md#where-data-lives),
+as after the headless steps above, register `redline --config /absolute/path/redline.yaml mcp`
+after the `--` instead (add `--api` if you changed the port). Otherwise tool calls fail with `401`.
 Read-only tools are the default; the single dispatch tool is annotated as mutating so hosts can
 gate it.
 

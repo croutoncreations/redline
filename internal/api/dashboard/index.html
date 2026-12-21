@@ -155,6 +155,11 @@
           <span class="onboarding-kicker">Accounts &amp; usage</span>
           <h3>Confirm what Redline can use.</h3>
           <p>Installation and subscription usage are checked separately. OpenUsage is used automatically when available, with native provider usage as fallback.</p>
+          <details class="field-note">
+            <summary>Claude Duet · opt-in beta · macOS only</summary>
+            <p>Install the native Claude Duet Mac app. Standalone CLI builds also need Xcode Command Line Tools. Grant Redline Accessibility access. <strong>Keep Duet running with Tasks and Settings → Usage → Claude Duet usage open.</strong> You can hide the app with ⌘H. Closing either window stops fresh readings and new launches.</p>
+            <p>Jobs can spill into your regular plan or paid credits. Verify the signed-in account before use. To opt in on the Mac, run <code>redline account add duet-mac --provider duet --duet-beta</code> and restart Redline.</p>
+          </details>
           <div id="onboarding-accounts" class="onboarding-accounts"></div>
           <button id="onboarding-refresh-detection" class="quiet-button" type="button">Refresh detection</button>
         </section>
