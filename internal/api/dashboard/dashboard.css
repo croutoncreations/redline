@@ -241,3 +241,4 @@ button:focus-visible,select:focus-visible,summary:focus-visible{outline:2px soli
    and the fix wraps. */
 .credits-compact.signed-out .provider-copy-line{flex-wrap:wrap;row-gap:2px}
 .credits-compact.signed-out .provider-window-line span{white-space:normal;overflow-wrap:anywhere}
+#onboarding-next:disabled{background:var(--line);color:var(--muted);cursor:not-allowed}

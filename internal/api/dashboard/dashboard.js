@@ -228,7 +228,7 @@ function showOnboardingStep(step) {
   profileID.disabled = onboardingStep === 3 && Boolean(onboardingProfileID);
   $('#onboarding-progress').textContent = `${onboardingStep} of 4`;
   $('#onboarding-back').hidden = onboardingStep === 1;
-  $('#onboarding-next').textContent = onboardingStep === 4 ? 'Create enabled job' : 'Continue';
+  if (onboardingStep !== 4) $('#onboarding-next').textContent = 'Continue';
   if (onboardingStep === 2) updateAccountStep();
   if (onboardingStep === 4) renderOnboardingReview();
 }
@@ -1924,10 +1924,6 @@ $('#onboarding-back').addEventListener('click',() => showOnboardingStep(onboardi
 $('#onboarding-next').addEventListener('click',advanceOnboarding);
 $('#onboarding-provider').addEventListener('change',() => setOnboardingDefaults(true));
 $('#onboarding-harness').addEventListener('change',syncOnboardingHarness);
-for (const selector of ['#onboarding-job-name','#onboarding-job-prompt','#onboarding-job-tier']) {
-  $(selector).addEventListener('input',renderOnboardingReview);
-  $(selector).addEventListener('change',renderOnboardingReview);
-}
 $('#onboarding-job-type').addEventListener('change',syncOnboardingJobType);
 $('#onboarding-refresh-detection').addEventListener('click',async event => {
   // currentTarget is cleared once the handler yields, so keep the button for finally.

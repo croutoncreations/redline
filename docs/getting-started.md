@@ -75,7 +75,10 @@ interactively before asking it to run unattended.
 The last guide step creates the first job. Give it a name and bounded prompt, then review its
 account, harness, model, workspace, cadence, and activation state. Because this is a job you
 explicitly chose to create, it is saved **enabled**. The global scheduler is still off on a stock
-installation, so the job waits until you deliberately enable scheduling.
+installation. **Queue job & review scheduling** saves the job and opens the instructions for
+enabling automatic dispatch. You can close the instructions and leave the job waiting.
+Turning on the scheduler applies to **all enabled jobs**. If scheduling is already on,
+**Create enabled job** lets the job run as soon as your policy allows.
 
 Later, choose **+ New job** to add another job from an editable prompt preset or from scratch. New
 jobs default to **Enabled after creation**; clear that option when you intentionally want to save a

@@ -772,6 +772,7 @@ test('does not offer Hermes in simple onboarding without a runtime context', asy
   await loadDashboard(page, { dashboard, profiles: [], profileOptions, waitForReady: false });
   await page.getByRole('button', { name: 'Continue' }).click();
   await expect(page.locator('#onboarding-next')).toBeDisabled();
+  await expect(page.locator('#onboarding-next')).toHaveCSS('cursor', 'not-allowed');
   await expect(page.locator('[data-onboarding-step="2"]')).toBeVisible();
   await expect(page.locator('#onboarding-install-hint')).toContainText('Refresh detection');
   await expect(page.locator('#onboarding-harness')).toHaveValue('');
