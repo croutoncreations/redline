@@ -24,6 +24,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - The provider status API now explains when a configured account has no usage snapshot and how to refresh it.
 - The headless quickstart now downloads the example configuration for the latest release. The MCP and launchd instructions explain how to use a custom configuration path.
+- A paired device name containing a tab or newline keeps the word break ("Pixel 8 Pro") instead of
+  running the words together ("Pixel8 Pro").
 - Only the owner can redirect runtime credentials. Paired devices can still import the local Hermes Desktop connection.
 - An Antigravity account whose model group is untouched after its weekly reset no longer shows as
   stale with last week's numbers. `agy` reports a full weekly window with no reset time until the
@@ -173,8 +175,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `redline notification test --push` says "1 device woken" instead of "1 devices woken".
 - Launch metrics' `short_windows.lowest_remaining` no longer comes from a 5-hour reading taken
   after that window reset, and is left out when no reading falls inside a window.
-- A paired device name containing a tab or newline keeps the word break ("Pixel 8 Pro") instead of
-  running the words together ("Pixel8 Pro").
 - A Codex usage response whose 5-hour or weekly window has no reset time is now rejected as
   incomplete. It was read as resetting at 1970-01-01, which fed the scheduler a window that looked
   already over.
