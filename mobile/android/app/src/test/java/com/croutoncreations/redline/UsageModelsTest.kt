@@ -444,7 +444,7 @@ class SchedulingLineTest {
     @Test
     fun `dispatching says so`() {
         val s = Scheduling(reservePercent = 25, weeklyFloors = floors, decision = "ADMIT", reason = "weekly remaining exceeds prorated short-window throughput")
-        assertEquals("Dispatching · weekly remaining exceeds prorated short-window throughput", schedulingLine(s))
+        assertEquals("Eligible · weekly remaining exceeds prorated short-window throughput", schedulingLine(s))
     }
 
     @Test

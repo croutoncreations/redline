@@ -690,7 +690,7 @@ func (c *Client) FetchUsage() (string, error) {
 	var payload dashboardPayload
 	// The read model also carries every run, task, and dispatch attempt, which
 	// is roughly 97% of its weight and none of what this screen renders. Asking
-	// for the two members it uses keeps a refresh to a few kilobytes, which
+	// for the members it uses keeps a refresh to a few kilobytes, which
 	// matters on mobile data and matters more through a relay.
 	err := c.get(ctx, "/v1/dashboard?fields="+usageFields, &payload)
 	if isUnknownFieldError(err) {
@@ -715,7 +715,7 @@ func (c *Client) FetchUsage() (string, error) {
 
 // usageFields are the dashboard members the capacity screen renders. Cursor's
 // usage card rides along; it is a few hundred bytes.
-const usageFields = "providers,health,cursor_usage"
+const usageFields = "providers,health,cursor_usage,scheduler"
 
 // legacyUsageFields is what a desktop from before Cursor usage accepts.
 const legacyUsageFields = "providers,health"

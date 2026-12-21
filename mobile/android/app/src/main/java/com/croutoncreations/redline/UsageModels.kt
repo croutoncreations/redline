@@ -441,8 +441,8 @@ fun carouselPositionLabel(page: Int, accounts: Int): String =
 fun accountGroupSummary(provider: String, accounts: List<ProviderUsage>): String {
     // The same rule as each account's own badge, so the header never counts
     // an account as dispatching that says it is paused or out of date.
-    val dispatching = accounts.count { accountDispatchState(it) == "dispatching" }
-    return "${providerDisplayName(provider)} · ${accounts.size} accounts · $dispatching of ${accounts.size} dispatching"
+    val dispatching = accounts.count { accountDispatchState(it) == "eligible" }
+    return "${providerDisplayName(provider)} · ${accounts.size} accounts · $dispatching of ${accounts.size} eligible"
 }
 
 /** What TalkBack announces when an account page comes into view. */
@@ -465,7 +465,7 @@ fun accountDispatchState(account: ProviderUsage): String = when {
     account.weeklyNotReported && !account.dispatching -> "dispatch held, weekly not reported"
     account.credits?.noPromo == true && !account.dispatching -> "dispatch held, no promotional credit"
     account.accountStatus == "no_data" || (account.weekly == null && account.credits == null) -> "no usage yet"
-    account.dispatching -> "dispatching"
+    account.dispatching -> "eligible"
     account.scheduling?.decision.isNullOrEmpty() -> "no scheduler decision yet"
     else -> "dispatch held"
 }
@@ -753,7 +753,7 @@ fun schedulingLine(
     formatTime: (String) -> String = { formatResetAt(it) },
 ): String {
     if (scheduling.decision.isEmpty()) return ""
-    if (scheduling.admits) return "Dispatching · ${scheduling.reason}"
+    if (scheduling.admits) return "Eligible · ${scheduling.reason}"
 
     if (scheduling.projectedTriggerAt.isNotEmpty()) {
         val at = formatTime(scheduling.projectedTriggerAt)
