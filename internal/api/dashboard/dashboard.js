@@ -255,7 +255,6 @@ async function finishJobCreation(task, start) {
   if (failure) {
     showSchedulerSetup(true);
     schedulerError('Job saved. Scheduling could not be confirmed. ' + failure);
-
   }
 }
 

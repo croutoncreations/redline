@@ -72,6 +72,7 @@ struct StatusPopoverView: View {
         .background(.ultraThinMaterial)
         .onDisappear {
             model.closeDetails()
+            schedulingChoice = nil
             grokGroup = nil
             highlightedID = nil
         }
@@ -693,9 +694,9 @@ struct StatusPopoverView: View {
         guard model.errorMessage == nil else { return "Redline is offline" }
         if model.installationIssue != nil { return "Redline setup needs attention" }
         return switch trayState?.activity {
-        case .running: "Running a queued job"
+        case .running: snapshot?.health.activeRuns == 0 ? "Checking the queue" : "Running a queued job"
         case .attention: "Redline needs attention"
-        case .waiting: "Waiting for spare capacity"
+        case .waiting: snapshot?.scheduler.enabled == false ? "Monitoring usage" : "Waiting for spare capacity"
         case nil: "Starting Redline"
         }
     }
@@ -705,7 +706,10 @@ struct StatusPopoverView: View {
         if model.errorMessage != nil { return "The local service could not be reached" }
         if let issue = model.installationIssue { return issue.title }
         if trayState?.activity == .attention { return "The service is online, but recent operations failed" }
-        if trayState?.activity == .running { return "An admitted task is currently active" }
+        if trayState?.activity == .running {
+            return snapshot?.health.activeRuns == 0 ? "Checking available capacity" : "An admitted task is currently active"
+        }
+        if snapshot?.scheduler.enabled == false { return "Automatic scheduling is off" }
         return "Monitoring usage and the dispatch queue"
     }
 

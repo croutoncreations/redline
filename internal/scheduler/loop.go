@@ -83,6 +83,14 @@ func (l *Loop) Trigger() {
 }
 
 func (l *Loop) Run(ctx context.Context) {
+	if l.isEnabled() {
+		l.RunControllable(ctx)
+	}
+}
+
+// RunControllable stays available for a later opt-in, even when disabled
+// at startup. Fixed configuration workers use Run and exit when disabled.
+func (l *Loop) RunControllable(ctx context.Context) {
 	l.Trigger()
 	ticker := time.NewTicker(l.interval)
 	defer ticker.Stop()

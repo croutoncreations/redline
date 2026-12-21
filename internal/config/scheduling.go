@@ -17,9 +17,16 @@ var errSchedulerEdit = errors.New("Cannot safely update scheduler.enabled. Check
 // SaveScheduling changes only the scheduler flag. Preserve comments, unknown
 // fields and secret references instead of serializing the resolved Config.
 func SaveScheduling(path string, previous, enabled bool) error {
+	if path == "" {
+		return errSchedulerEdit
+	}
 	path, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return errSchedulerEdit
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0222 == 0 {
+		return errors.New("Cannot save scheduling. Check write access to the configuration file.")
 	}
 	original, err := os.ReadFile(path)
 	if err != nil {
@@ -53,6 +60,9 @@ func SaveScheduling(path string, previous, enabled bool) error {
 
 func schedulerYAML(data []byte, previous, enabled bool) ([]byte, error) {
 	var doc yaml.Node
+	if bytes.Contains(bytes.ReplaceAll(data, []byte("\r\n"), nil), []byte("\r")) {
+		return nil, errSchedulerEdit
+	}
 	before, _, err := decode(data)
 	if err != nil || before.Scheduler.Enabled != previous || yaml.Unmarshal(data, &doc) != nil || len(doc.Content) != 1 {
 		return nil, errSchedulerEdit

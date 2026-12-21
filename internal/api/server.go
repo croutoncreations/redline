@@ -1224,7 +1224,7 @@ func (s *Server) StartScheduler(ctx context.Context) {
 	s.loopWorkers.Add(1)
 	go func() {
 		defer s.loopWorkers.Done()
-		s.scheduler.Run(ctx)
+		s.scheduler.RunControllable(ctx)
 	}()
 	s.loopWorkers.Add(1)
 	go func() {

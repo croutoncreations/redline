@@ -1451,7 +1451,7 @@ test('loads both run log streams and controls an existing task', async ({ page }
 	page.once('dialog', confirmation => confirmation.accept());
 	await page.getByRole('button', { name: 'Delete' }).click();
 	await expect(page.locator('#task-form-error')).toContainText('task has run history');
-  await page.getByRole('button', { name: 'Disable' }).click();
+  await page.getByRole('button', { name: 'Disable', exact: true }).click();
   await expect.poll(() => state.requests.some(item => item.path === '/v1/tasks/audit-auth/disable')).toBe(true);
 });
 

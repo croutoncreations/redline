@@ -141,7 +141,7 @@ func TestEnableRunningLoop(t *testing.T) {
 	l := scheduler.NewLoop(false, time.Hour, []string{"test"}, func(context.Context, string) error { dispatched <- struct{}{}; return nil })
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go l.Run(ctx)
+	go l.RunControllable(ctx)
 	l.SetEnabled(true)
 	select {
 	case <-dispatched:

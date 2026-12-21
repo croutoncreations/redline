@@ -29,7 +29,7 @@ func (s *Server) setScheduling(w http.ResponseWriter, r *http.Request) {
 			writeError(w, err)
 			return
 		}
-		if !enabled || id == "" || len(tasks) != 1 || tasks[0].ID != id || len(runs) > 0 {
+		if !enabled || id == "" || len(tasks) != 1 || tasks[0].ID != id || !tasks[0].Enabled || len(runs) > 0 {
 			writeJSON(w, http.StatusConflict, problem{Error: "The queue changed. Review all jobs before enabling scheduling."})
 			return
 		}
