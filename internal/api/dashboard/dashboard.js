@@ -1075,6 +1075,10 @@ function renderTasks(tasks) {
     });
   });
 }
+function setToggleActive(button, active) {
+  button.classList.toggle('active', active);
+  button.setAttribute('aria-pressed', String(active));
+}
 function showMoreButton(total, kind, expanded, noun) {
   if (total <= ACTIVITY_PREVIEW) return '';
   const label = expanded ? `Show latest ${ACTIVITY_PREVIEW}` : `Show all ${total} ${noun}`;
@@ -1228,8 +1232,8 @@ async function openLogs(runID) {
     result.hidden = true; result.innerHTML = '';
   }
   $('#logs-dialog').showModal();
-  document.querySelectorAll('.log-tabs button[data-stream]').forEach(b => b.classList.toggle('active',b.dataset.stream === 'stdout'));
-  document.querySelectorAll('[data-log-view]').forEach(b => b.classList.toggle('active',b.dataset.logView === currentLogView));
+  document.querySelectorAll('.log-tabs button[data-stream]').forEach(b => setToggleActive(b,b.dataset.stream === 'stdout'));
+  document.querySelectorAll('[data-log-view]').forEach(b => setToggleActive(b,b.dataset.logView === currentLogView));
   if (run && !run.activity_read_at && (run.state === 'completed' || run.state === 'failed')) {
     apiRequest(`/v1/runs/${encodeURIComponent(runID)}/read`,{method:'POST'}).then(() => {
       run.activity_read_at = new Date().toISOString();
@@ -1302,14 +1306,19 @@ function renderLogContent() {
     ? (currentLogContent || '(empty log)')
     : formatLogContent(currentLogContent);
 }
+// Only the latest log request may write the pane, so a slow response for a stream or run the user
+// has since left cannot replace the one whose button is pressed.
+let logRequestID = 0;
 async function loadLog(stream) {
+  const requestID = ++logRequestID;
   const output = $('#log-content'); output.textContent = 'Loading…';
   try {
     const response = await fetch(`/v1/runs/${encodeURIComponent(currentRun)}/logs?stream=${stream}&tail_bytes=100000`), data = await response.json();
+    if (requestID !== logRequestID) return;
     if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
     currentLogContent = data.content || '';
     renderLogContent();
-  } catch (error) { output.textContent = `Log unavailable: ${error.message}`; }
+  } catch (error) { if (requestID === logRequestID) output.textContent = `Log unavailable: ${error.message}`; }
 }
 function durationInput(nanos) {
   if (!nanos) return '';
@@ -1934,8 +1943,8 @@ $('#profile-model-choice').addEventListener('change',() => { $('#profile-model-c
 $('#profile-model-custom').addEventListener('input',updateModelHint);
 $('#profile-repository-recent').addEventListener('change',() => { if ($('#profile-repository-recent').value) $('#profile-repository').value = $('#profile-repository-recent').value; });
 $('#close-logs').addEventListener('click',() => $('#logs-dialog').close());
-document.querySelectorAll('.log-tabs button[data-stream]').forEach(button => button.addEventListener('click',async () => { document.querySelectorAll('.log-tabs button[data-stream]').forEach(b => b.classList.remove('active')); button.classList.add('active'); await loadLog(button.dataset.stream); }));
-document.querySelectorAll('[data-log-view]').forEach(button => button.addEventListener('click',() => { currentLogView=button.dataset.logView; document.querySelectorAll('[data-log-view]').forEach(b => b.classList.toggle('active',b === button)); renderLogContent(); }));
+document.querySelectorAll('.log-tabs button[data-stream]').forEach(button => button.addEventListener('click',async () => { document.querySelectorAll('.log-tabs button[data-stream]').forEach(b => setToggleActive(b,b === button)); await loadLog(button.dataset.stream); }));
+document.querySelectorAll('[data-log-view]').forEach(button => button.addEventListener('click',() => { currentLogView=button.dataset.logView; document.querySelectorAll('[data-log-view]').forEach(b => setToggleActive(b,b === button)); renderLogContent(); }));
 document.addEventListener('click',() => document.querySelectorAll('.provider-compact.open').forEach(card => card.classList.remove('open')));
 document.addEventListener('keydown',event => {
   if (event.key !== 'Escape') return;
