@@ -486,7 +486,11 @@ const staleRunScratchAge = 24 * time.Hour
 func SweepRunScratch(now time.Time) {
 	removed, errs := sweepRunScratch(os.TempDir(), now)
 	if removed > 0 {
-		log.Printf("redline: removed %d stale run scratch directories", removed)
+		noun := "directories"
+		if removed == 1 {
+			noun = "directory"
+		}
+		log.Printf("redline: removed %d stale run scratch %s", removed, noun)
 	}
 	for _, err := range errs {
 		log.Printf("redline: could not remove stale run scratch directory: %v", err)
