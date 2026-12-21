@@ -141,6 +141,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   scoped to one workspace, because Redline can't send `anthropic-workspace-id` for an unscoped
   key. `set-api-key` names a Console session key, a subscription (OAuth) token or an Admin key
   when given one, and `set-session-key` refuses all three kinds of API key.
+- Config validation errors now include the offending value and a fix hint: a missing or unknown
+  `active_policy`, `database`, or `providers` entry, `weekly_policy`, `session_reserve`,
+  `banked_resets` `on_expiry`, and `reset_signals` `poll_interval`/`firesale` settings.
 
 ### Fixed
 
