@@ -178,7 +178,7 @@ func TestRelayBootstrapValidationAgreesWithServiceResolution(t *testing.T) {
 		{name: "custom URL and issuer contradict", relayYAML: "  enabled: true\n  url: https://relay.example.com\n  issuer_url: https://issuer.example.com/api", wantError: "issuer_url"},
 		{name: "unsafe custom URL", relayYAML: "  enabled: true\n  url: http://relay.example.com", wantError: "relay url"},
 		{name: "custom URL query", relayYAML: "  enabled: true\n  url: https://relay.example.com?tenant=one", wantError: "query or fragment"},
-		{name: "custom URL fragment", relayYAML: "  enabled: true\n  url: https://relay.example.com/#section", wantError: "query or fragment"},
+		{name: "custom URL fragment", relayYAML: "  enabled: true\n  url: https://relay.example.com/#section", wantError: "must not contain a fragment"},
 		// The hosted address can't become a self-hosted (license-free) relay;
 		// spelled out in YAML it resolves to hosted mode, license and all.
 		{name: "hosted URL resolves to hosted, not custom", relayYAML: "  enabled: true\n  url: " + config.DefaultHostedRelayURL, wantMode: config.RelayModeHosted, wantURL: config.DefaultHostedRelayURL},
@@ -223,7 +223,7 @@ func TestResolveRelayBootstrapUsesManagedStatePersistencePredicate(t *testing.T)
 		{name: "hosted", bootstrap: config.RelayBootstrap{Enabled: true}, managed: config.RelayManagedState{Mode: config.RelayModeHosted, URL: config.DefaultHostedRelayURL, IssuerURL: config.DefaultIssuerURL}},
 		{name: "self hosted", bootstrap: config.RelayBootstrap{Enabled: true, URL: "https://relay.example.com"}, managed: config.RelayManagedState{Mode: config.RelayModeSelfHosted, URL: "https://relay.example.com"}},
 		{name: "self hosted query", bootstrap: config.RelayBootstrap{Enabled: true, URL: "https://relay.example.com?tenant=one"}, managed: config.RelayManagedState{Mode: config.RelayModeSelfHosted, URL: "https://relay.example.com?tenant=one"}, wantError: "query or fragment"},
-		{name: "self hosted fragment", bootstrap: config.RelayBootstrap{Enabled: true, URL: "https://relay.example.com/#section"}, managed: config.RelayManagedState{Mode: config.RelayModeSelfHosted, URL: "https://relay.example.com/#section"}, wantError: "query or fragment"},
+		{name: "self hosted fragment", bootstrap: config.RelayBootstrap{Enabled: true, URL: "https://relay.example.com/#section"}, managed: config.RelayManagedState{Mode: config.RelayModeSelfHosted, URL: "https://relay.example.com/#section"}, wantError: "must not contain a fragment"},
 		// Earlier builds wrote the hosted address as `url:`; it means hosted,
 		// not a self-hosted relay that happens to share the hosted address.
 		{name: "hosted URL spelled out", bootstrap: config.RelayBootstrap{Enabled: true, URL: config.DefaultHostedRelayURL}, managed: config.RelayManagedState{Mode: config.RelayModeHosted, URL: config.DefaultHostedRelayURL, IssuerURL: config.DefaultIssuerURL}},
