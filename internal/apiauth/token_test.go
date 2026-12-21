@@ -39,6 +39,10 @@ func TestReadTokenRejectsBroadPermissions(t *testing.T) {
 	if err := os.WriteFile(path, []byte("abcdefghijklmnopqrstuvwxyz1234567890\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// Explicitly set the test mode even under a restrictive umask.
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := apiauth.ReadToken(configPath); err == nil {
 		t.Fatal("expected insecure permission error")
 	}
@@ -94,6 +98,10 @@ func TestRotateTokenRejectsInsecurePermissions(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "redline.yaml")
 	path := apiauth.TokenPath(configPath)
 	if err := os.WriteFile(path, []byte("abcdefghijklmnopqrstuvwxyz1234567890\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Explicitly set the test mode even under a restrictive umask.
+	if err := os.Chmod(path, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := apiauth.RotateToken(configPath); err == nil {
@@ -152,11 +160,13 @@ func TestEnsureTokenDoesNotOverwriteUnusableExistingToken(t *testing.T) {
 		mode     os.FileMode
 	}{
 		"too short":        {"short\n", 0o600},
+		"empty":            {"", 0o600},
+		"group readable":   {strings.Repeat("a", 40), 0o640},
 		"broad permission": {strings.Repeat("a", 40) + "\n", 0o644},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			if tc.mode == 0o644 && runtime.GOOS == "windows" {
+			if tc.mode != 0o600 && runtime.GOOS == "windows" {
 				t.Skip("POSIX permission bits are not enforced on Windows")
 			}
 			configPath := filepath.Join(t.TempDir(), "redline.yaml")
