@@ -186,9 +186,13 @@ func diagnoseFailure(harnessType string, paths ...string) string {
 		paths = paths[1:]
 	}
 	var evidence strings.Builder
-	for _, path := range paths {
+	var stderr string
+	for i, path := range paths {
 		data, err := artifacts.ReadFileTail(path, 64*1024)
 		if err == nil {
+			if harnessType == "claude-code" && i == 1 {
+				stderr = strings.ToLower(string(data))
+			}
 			evidence.Write(data)
 			evidence.WriteByte('\n')
 		}
@@ -196,7 +200,11 @@ func diagnoseFailure(harnessType string, paths ...string) string {
 	normalized := strings.ToLower(evidence.String())
 	switch harnessType {
 	case "claude-code":
-		if strings.Contains(normalized, "not logged in") ||
+		// stdout is the stream-json transcript, which carries the task's own
+		// tool output (`gh auth status` says "not logged in"). Only its
+		// structured error marker, which tool output cannot produce unescaped,
+		// counts there; the free-text phrase is trusted from stderr alone.
+		if strings.Contains(stderr, "not logged in") ||
 			strings.Contains(normalized, `"error":"authentication_failed"`) {
 			return "Claude Code is signed out. Run `claude auth login`, then retry this job."
 		}
