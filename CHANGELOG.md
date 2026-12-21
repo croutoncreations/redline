@@ -29,6 +29,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   stale with last week's numbers. `agy` reports a full weekly window with no reset time until the
   group is first used; Redline now reads that, shows the weekly window as not reported, and holds
   dispatch until there is a reset to pace against.
+- The MCP `redline_provider_capacity` summary says "1 snapshot" and "1 token observation", not
+  "1 snapshots" and "1 token observations".
 - The MCP `redline_overview` summary reports how many providers and tasks there are, instead of
   stopping at the 20 it lists.
 - A Pi session line larger than 64 MiB is skipped so token usage from other records and sessions remains available.
@@ -52,8 +54,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   it already did for the other variables Redline strips.
 - The API credits rules line shows a sub-day `firesale_window` in hours (for example
   "within 12 hours of expiry") instead of rounding it to whole days.
-- The MCP `redline_provider_capacity` summary says "1 snapshot" and "1 token observation", not
-  "1 snapshots" and "1 token observations".
 - Cursor model discovery drops the `(current)` and `(default)` markers from model labels, not
   just `(current, default)`.
 - The Efficiency page's 4- and 12-month ranges for monthly quotas no longer start a day late when
