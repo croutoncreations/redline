@@ -36,6 +36,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   provider controls, not **500**. The supported controls are `enable`, `disable` and `retry`;
   `POST /v1/tasks/{id}/dispatch` is a separate endpoint and is unchanged.
 - Concurrent first launches now share a complete API token, avoiding intermittent startup errors.
+- The scratch cleanup log now uses “1 directory” when it removes a single directory.
 - The Mac tray keeps keyboard navigation in view, hides live readings while offline, and marks expired reset balances as last known. Pace and Grok reset times now respect window boundaries and stale reports.
 - The Android app showed a successful run as "Failed", and counted it among the failures, when the
   run's result manifest (`REDLINE_RESULT_FILE`) named its own outcome, such as `changes_proposed`.
