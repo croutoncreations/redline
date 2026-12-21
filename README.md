@@ -82,7 +82,8 @@ brew install croutoncreations/tap/redline          # macOS / Linux
 go install github.com/croutoncreations/redline/cmd/redline@latest
 ```
 
-`go install` puts the binary in `$(go env GOPATH)/bin`, which needs to be on your `PATH`.
+Add the directory printed by `go env GOBIN` to your `PATH`. If it prints nothing,
+`go install` uses `$(go env GOPATH)/bin` by default.
 
 Or grab a prebuilt archive from [Releases](https://github.com/croutoncreations/redline/releases/latest).
 Linux and Windows builds are exercised in CI; Windows is newer and less battle-tested, so please

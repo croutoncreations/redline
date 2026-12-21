@@ -94,8 +94,8 @@ using provider quota.
 
 ### Relay
 
-CI also tests the relay Worker under `relay/`. If you change it, use Node.js 22 or later (Wrangler's
-minimum):
+CI also tests the relay Worker under `relay/`. If you change it, use Node.js 22.12+
+on the 22.x line or Node.js 24 or later.
 
 ```bash
 cd relay
