@@ -33,6 +33,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   dispatch until there is a reset to pace against.
 - The MCP `redline_overview` summary reports how many providers and tasks there are, instead of
   stopping at the 20 it lists.
+- Antigravity: a long `agy --version` string is no longer cut mid-character in the stored snapshot payload.
 - A Pi session line larger than 64 MiB is skipped so token usage from other records and sessions remains available.
 - `POST /v1/tasks/{id}/{control}` with an unsupported control now answers **404** like the
   provider controls, not **500**. The supported controls are `enable`, `disable` and `retry`;
