@@ -405,8 +405,9 @@ func (s *server) providerCapacity(ctx context.Context, _ *mcp.CallToolRequest, i
 	if err := s.client.Do(ctx, http.MethodGet, providerPath(input.ProviderAccountID, "capacity"), nil, &estimate); err != nil {
 		return nil, Output{}, err
 	}
-	summary := fmt.Sprintf("%s capacity estimate confidence is %s from %d snapshots and %d token observations.",
-		input.ProviderAccountID, estimate.Confidence, estimate.SnapshotCount, estimate.TokenObservationCount)
+	summary := fmt.Sprintf("%s capacity estimate confidence is %s from %s and %s.",
+		input.ProviderAccountID, estimate.Confidence,
+		countNoun(estimate.SnapshotCount, "snapshot"), countNoun(estimate.TokenObservationCount, "token observation"))
 	return nil, Output{Summary: summary, Data: estimate}, nil
 }
 
@@ -883,4 +884,12 @@ func truncateString(value string, limit int) (string, bool) {
 		limit--
 	}
 	return value[:limit], true
+}
+
+// countNoun words a count with the right singular or plural noun.
+func countNoun(count int, noun string) string {
+	if count == 1 {
+		return fmt.Sprintf("1 %s", noun)
+	}
+	return fmt.Sprintf("%d %ss", count, noun)
 }

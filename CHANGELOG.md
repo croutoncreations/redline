@@ -40,6 +40,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   stale with last week's numbers. `agy` reports a full weekly window with no reset time until the
   group is first used; Redline now reads that, shows the weekly window as not reported, and holds
   dispatch until there is a reset to pace against.
+- The MCP `redline_provider_capacity` summary says "1 snapshot" and "1 token observation", not
+  "1 snapshots" and "1 token observations".
 - The MCP `redline_overview` summary reports how many providers and tasks there are, instead of
   stopping at the 20 it lists.
 - Antigravity: a long `agy --version` string is no longer cut mid-character in the stored snapshot payload.
