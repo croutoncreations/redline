@@ -48,6 +48,11 @@ const maxDeviceNameRunes = 100
 // and caps the length of a name supplied by a pairing device.
 func cleanDeviceName(name string) string {
 	name = strings.Map(func(r rune) rune {
+		// Tab and newline are control characters but also word separators;
+		// keep them as spaces so strings.Fields collapses them below.
+		if unicode.IsSpace(r) {
+			return ' '
+		}
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return -1
 		}

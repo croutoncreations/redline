@@ -31,6 +31,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The profile editor's repository picker and repository path fields now have
   accessible names, so screen readers no longer announce them as unlabeled.
 - The headless quickstart now downloads the example configuration for the latest release. The MCP and launchd instructions explain how to use a custom configuration path.
+- A paired device name containing a tab or newline keeps the word break ("Pixel 8 Pro") instead of
+  running the words together ("Pixel8 Pro").
 - Only the owner can redirect runtime credentials. Paired devices can still import the local Hermes Desktop connection.
 - An Antigravity account whose model group is untouched after its weekly reset no longer shows as
   stale with last week's numbers. `agy` reports a full weekly window with no reset time until the
