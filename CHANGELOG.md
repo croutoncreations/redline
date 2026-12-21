@@ -32,6 +32,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The MCP `redline_overview` summary reports how many providers and tasks there are, instead of
   stopping at the 20 it lists.
 - A Pi session line larger than 64 MiB is skipped so token usage from other records and sessions remains available.
+- CLI errors for a non-JSON error response no longer repeat the status code (`404 404 Not Found`).
 - `POST /v1/tasks/{id}/{control}` with an unsupported control now answers **404** like the
   provider controls, not **500**. The supported controls are `enable`, `disable` and `retry`;
   `POST /v1/tasks/{id}/dispatch` is a separate endpoint and is unchanged.
@@ -61,7 +62,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Redline limits Hermes Gateway HTTP responses to 16 MiB. If a successful job trigger exceeds
   the limit, Redline continues monitoring the requested job without repeating the trigger.
 - A promotional credit about to lapse is described as expiring in "1 minute", not "1 minutes".
-- CLI errors for a non-JSON error response no longer repeat the status code (`404 404 Not Found`).
 
 ### Pricing
 
