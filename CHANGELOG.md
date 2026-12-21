@@ -86,6 +86,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   is selected, instead of showing it only through colour. A slow response for the stream you
   switched away from no longer replaces the selected stream's log.
 - The run-log dialog no longer fails to render when a Claude Code log has a message whose content is a plain string rather than a list of blocks.
+- `redline run watch` no longer leaves a space before the "..." when it shortens a long run summary.
 - The API rejects a day duration too small to represent, such as `"1e-15d"`, with HTTP 400
   instead of silently treating it as unset, matching how `"0d"` is already rejected.
 - Dashboard: the provider usage tiles tell screen readers whether their details panel is expanded or collapsed.
