@@ -45,10 +45,15 @@ func TestCodexCredentialsRefreshNearExpiryAndPreserveFile(t *testing.T) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		requests <- refreshRequest{
+		select {
+		case requests <- refreshRequest{
 			method: r.Method, contentType: r.Header.Get("Content-Type"),
 			grantType: r.Form.Get("grant_type"), clientID: r.Form.Get("client_id"),
 			refreshToken: r.Form.Get("refresh_token"),
+		}:
+		default:
+			http.Error(w, "unexpected second refresh", http.StatusBadRequest)
+			return
 		}
 		_, _ = w.Write([]byte(`{"access_token":"new-access","refresh_token":"new-refresh","id_token":"new-id"}`))
 	}))
@@ -63,13 +68,18 @@ func TestCodexCredentialsRefreshNearExpiryAndPreserveFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.AccessToken != "new-access" || got.AccountID != "account-1" {
-		t.Fatalf("credential = %#v, want refreshed token and preserved account", got)
+		t.Fatal("expected refreshed token and preserved account")
 	}
-	request := <-requests
+	var request refreshRequest
+	select {
+	case request = <-requests:
+	default:
+		t.Fatal("expected a refresh request at the five-minute boundary")
+	}
 	if request.method != http.MethodPost || request.contentType != "application/x-www-form-urlencoded" ||
 		request.grantType != "refresh_token" || request.clientID != codexClientID ||
 		request.refreshToken != "old-refresh" {
-		t.Fatalf("refresh request = %#v", request)
+		t.Fatal("refresh request did not match the expected form")
 	}
 	if store.swaps != 1 {
 		t.Fatalf("credential swaps = %d, want 1", store.swaps)
@@ -81,12 +91,12 @@ func TestCodexCredentialsRefreshNearExpiryAndPreserveFile(t *testing.T) {
 	}
 	tokens, ok := stored["tokens"].(map[string]any)
 	if !ok {
-		t.Fatalf("stored tokens = %#v", stored["tokens"])
+		t.Fatal("missing token object")
 	}
 	if tokens["access_token"] != "new-access" || tokens["refresh_token"] != "new-refresh" ||
 		tokens["id_token"] != "new-id" || tokens["account_id"] != "account-1" ||
 		tokens["future_field"] != "preserve" {
-		t.Fatalf("stored tokens = %#v", tokens)
+		t.Fatal("refreshed token fields or preserved metadata differ")
 	}
 	if unknown, ok := stored["unknown"].(map[string]any); !ok || unknown["keep"] != true {
 		t.Fatalf("unknown fields were not preserved: %#v", stored["unknown"])
@@ -113,7 +123,7 @@ func TestCodexCredentialsDoNotRefreshFreshToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.AccessToken != accessToken || got.AccountID != "account-1" {
-		t.Fatalf("credential = %#v", got)
+		t.Fatal("fresh credential or account changed unexpectedly")
 	}
 	if store.swaps != 0 {
 		t.Fatalf("credential swaps = %d, want 0", store.swaps)
