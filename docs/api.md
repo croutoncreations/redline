@@ -277,7 +277,9 @@ Example result:
 ```
 
 Outcomes are `redeemed`, `nothing_to_reset`, `unavailable`, `cooldown`, `gone`, `failed`, and
-`dry_run_ok`. `cooldown_until` is an optional RFC3339 timestamp; `resets_left` is optional.
+`dry_run_ok`. The redemption history can also show `unknown` if the reset expires before Redline
+can confirm whether the provider honored the request. Check the provider for the result.
+`cooldown_until` is an optional RFC3339 timestamp. `resets_left` is optional.
 Refill verification compares weekly remaining allowance and the reset boundary after a usage
 refresh. Unverified redemption still returns `redeemed` with a note. HTTP errors cover invalid
 requests, unknown providers, transport/storage failures, and **409** for an in-progress redemption
@@ -287,7 +289,8 @@ refuse both real and dry-run redemption with **409**, without reading credential
 
 Attempts include `id`, `provider_account_id`, `reset_id`, `request_id`, `trigger`
 (`manual`, `automatic`, or `dry_run`), `state` (`pending` or `done`), `outcome`, `code`, `reason`,
-`created_at`, and optional `completed_at`. Transport failures remain pending with failure details
+`created_at`, and optional `completed_at`. A new pending attempt starts with an empty
+`outcome` (`""`). A transport failure sets `outcome` to `failed` and leaves `state` as `pending`
 so retries reuse the original key. Provider endpoints are fixed, not user-configurable, to prevent
 sending bearer tokens to another host. See [redemption safety and caveats](scheduling.md#redeeming-banked-resets).
 

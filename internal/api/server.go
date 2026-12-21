@@ -2166,6 +2166,10 @@ func (s *Server) deleteTask(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) taskControl(w http.ResponseWriter, r *http.Request) {
 	control := r.PathValue("control")
+	if control != "enable" && control != "disable" && control != "retry" {
+		writeJSON(w, http.StatusNotFound, problem{Error: "unknown task control"})
+		return
+	}
 	if err := s.store.SetTaskControl(r.Context(), r.PathValue("task"), control, s.now()); err != nil {
 		writeError(w, err)
 		return
@@ -3832,7 +3836,11 @@ func parseDuration(value string) (time.Duration, error) {
 			days > float64(math.MaxInt64)/float64(24*time.Hour) {
 			return 0, fmt.Errorf("invalid duration")
 		}
-		return time.Duration(days * float64(24*time.Hour)), nil
+		duration := time.Duration(days * float64(24*time.Hour))
+		if duration <= 0 {
+			return 0, fmt.Errorf("invalid duration")
+		}
+		return duration, nil
 	}
 	duration, err := time.ParseDuration(value)
 	if err != nil || duration <= 0 {
