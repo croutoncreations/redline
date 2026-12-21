@@ -31,6 +31,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   dispatch until there is a reset to pace against.
 - The MCP `redline_overview` summary reports how many providers and tasks there are, instead of
   stopping at the 20 it lists.
+- Antigravity: a long `agy --version` string is no longer cut mid-character in the stored snapshot payload.
 - A Pi session line larger than 64 MiB is skipped so token usage from other records and sessions remains available.
 - `POST /v1/tasks/{id}/{control}` with an unsupported control now answers **404** like the
   provider controls, not **500**. The supported controls are `enable`, `disable` and `retry`;
@@ -47,7 +48,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The API rejects a day duration too small to represent, such as `"1e-15d"`, with HTTP 400
   instead of silently treating it as unset, matching how `"0d"` is already rejected.
 - Dashboard: each row's **Manage** button in the Scheduled jobs table is named for its job ("Manage Audit authentication"), so screen-reader users can tell the buttons apart.
-- Antigravity: a long `agy --version` string is no longer cut mid-character in the stored snapshot payload.
 - On Windows, a mixed-case `Cursor_Api_Key` or `Gemini_Api_Key` in the environment is no longer
   passed to the Cursor and Antigravity CLIs; their credential scrubbing now ignores case there, as
   it already did for the other variables Redline strips.
