@@ -45,6 +45,51 @@ func TestApplyBankedResetsPreservesBothDeadlineReports(t *testing.T) {
 	}
 }
 
+// Paused and not-yet-started resets are not in the count, so their deadlines
+// must not stand in for those of the resets that are.
+func TestApplyBankedResetsIgnoresDeadlinesOfHeldResets(t *testing.T) {
+	now := time.Date(2026, 9, 10, 0, 0, 0, 0, time.UTC)
+	soon, later, startsAt := now.Add(24*time.Hour), now.Add(30*24*time.Hour), now.Add(time.Hour)
+	held := []decision.BankedReset{
+		{ID: "paused", ResetsLeft: 1, Paused: true, ExpiresAt: &soon},
+		{ID: "future", ResetsLeft: 1, StartsAt: &startsAt, ExpiresAt: &soon},
+	}
+	for name, test := range map[string]struct {
+		live     decision.BankedReset
+		expiries []time.Time
+		expireAt *time.Time
+	}{
+		"spendable reset expires later":   {decision.BankedReset{ID: "live", ResetsLeft: 1, ExpiresAt: &later}, []time.Time{later}, &later},
+		"spendable reset has no deadline": {decision.BankedReset{ID: "live", ResetsLeft: 1}, nil, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			snapshot := decision.UsageSnapshot{ObservedAt: now}
+			snapshot.ApplyBankedResets(&decision.BankedResets{Available: 1, NextExpiresAt: test.live.ExpiresAt,
+				Details: append(append([]decision.BankedReset(nil), held...), test.live)})
+			if !reflect.DeepEqual(snapshot.BankedResetsExpiries, test.expiries) || !reflect.DeepEqual(snapshot.BankedResetsExpireAt, test.expireAt) {
+				t.Fatalf("expiries = %v, expire_at = %v; want %v, %v",
+					snapshot.BankedResetsExpiries, snapshot.BankedResetsExpireAt, test.expiries, test.expireAt)
+			}
+		})
+	}
+}
+
+// A cached report counts at its own time, so a reset that started between the
+// snapshot and the report is counted and its deadline must be kept.
+func TestApplyBankedResetsJudgesDerivedDeadlinesAtReportTime(t *testing.T) {
+	observed := time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC)
+	startsAt, counted := observed.Add(time.Minute), observed.Add(2*time.Minute)
+	soon, later := observed.Add(24*time.Hour), observed.Add(7*24*time.Hour)
+	snapshot := decision.UsageSnapshot{ObservedAt: observed}
+	snapshot.ApplyBankedResets(&decision.BankedResets{Available: 2, NextExpiresAt: &soon, ObservedAt: counted, Details: []decision.BankedReset{
+		{ID: "new", ResetsLeft: 1, StartsAt: &startsAt, ExpiresAt: &soon},
+		{ID: "old", ResetsLeft: 1, ExpiresAt: &later},
+	}})
+	if want := []time.Time{soon, later}; !reflect.DeepEqual(snapshot.BankedResetsExpiries, want) {
+		t.Fatalf("expiries = %v, want %v", snapshot.BankedResetsExpiries, want)
+	}
+}
+
 // A Fable reset clears the 5-hour window and the Fable allowance
 // (seven_day_overage_included) but not the week. Mapping that allowance to
 // "weekly" would treat it as a weekly reset when scheduling and verifying.
@@ -98,5 +143,42 @@ func TestBankedResetDetailsValidation(t *testing.T) {
 		if s.Validate() == nil {
 			t.Fatalf("accepted invalid detail: %#v", detail)
 		}
+	}
+}
+
+// One grant can hold several resets sharing its deadline, and the deadline
+// list names each reset's own, so such a grant must contribute one per reset.
+func TestApplyBankedResetsListsADeadlinePerResetOfAMultiUseGrant(t *testing.T) {
+	now := time.Date(2026, 9, 10, 0, 0, 0, 0, time.UTC)
+	soon, later := now.Add(24*time.Hour), now.Add(30*24*time.Hour)
+	snapshot := decision.UsageSnapshot{ObservedAt: now}
+	snapshot.ApplyBankedResets(&decision.BankedResets{Available: 3, Details: []decision.BankedReset{
+		{ID: "multi", ResetsLeft: 2, ExpiresAt: &soon},
+		{ID: "single", ResetsLeft: 1, ExpiresAt: &later},
+	}})
+	want := []time.Time{soon, soon, later}
+	if !reflect.DeepEqual(snapshot.BankedResetsExpiries, want) {
+		t.Fatalf("expiries = %v, want %v", snapshot.BankedResetsExpiries, want)
+	}
+}
+
+// A provider-reported count sizes the deadline list only up to a fixed cap,
+// so an implausible count cannot make it allocate one deadline per reset.
+func TestApplyBankedResetsBoundsTheDeadlineListForAnImplausibleCount(t *testing.T) {
+	now := time.Date(2026, 9, 10, 0, 0, 0, 0, time.UTC)
+	soon, later := now.Add(24*time.Hour), now.Add(30*24*time.Hour)
+	snapshot := decision.UsageSnapshot{ObservedAt: now}
+	snapshot.ApplyBankedResets(&decision.BankedResets{Available: 1_000_000_001, Details: []decision.BankedReset{
+		{ID: "huge", ResetsLeft: 1_000_000_000, ExpiresAt: &later},
+		{ID: "single", ResetsLeft: 1, ExpiresAt: &soon},
+	}})
+	if got := *snapshot.BankedResets; got != 1_000_000_001 {
+		t.Fatalf("count = %d, want the reported count", got)
+	}
+	if got := len(snapshot.BankedResetsExpiries); got != 100 {
+		t.Fatalf("listed %d deadlines, want the cap of 100", got)
+	}
+	if !snapshot.BankedResetsExpiries[0].Equal(soon) || !snapshot.BankedResetsExpiries[99].Equal(later) {
+		t.Fatalf("expiries = %v .. %v, want the soonest first", snapshot.BankedResetsExpiries[0], snapshot.BankedResetsExpiries[99])
 	}
 }
