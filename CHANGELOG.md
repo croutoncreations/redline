@@ -68,6 +68,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   it already did for the other variables Redline strips.
 - The API credits rules line shows a sub-day `firesale_window` in hours (for example
   "within 12 hours of expiry") instead of rounding it to whole days.
+- A long Cursor usage error that contains non-ASCII text is shortened on a character boundary, so
+  it no longer ends in a broken character before the `...`.
 - Cursor model discovery drops the `(current)` and `(default)` markers from model labels, not
   just `(current, default)`.
 - The Efficiency page's 4- and 12-month ranges for monthly quotas no longer start a day late when
