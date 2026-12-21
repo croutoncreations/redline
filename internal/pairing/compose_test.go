@@ -50,6 +50,25 @@ func TestPlanUsesPortFromExplicitHost(t *testing.T) {
 	}
 }
 
+func TestPlanExplicitFQDNWithTrailingDotAndPort(t *testing.T) {
+	for _, host := range []string{"mac.example.ts.net.", "mac.example.ts.net.:8443"} {
+		plan, err := PlanRoutes([]string{"mac.example.ts.net"}, config.ResolvedRelay{
+			RelayManagedState: config.RelayManagedState{Mode: config.RelayModeOff},
+			Readiness:         config.RelayReadinessOff,
+		}, Options{Host: host})
+		if err != nil {
+			t.Fatalf("host %q: %v", host, err)
+		}
+		want := "mac.example.ts.net"
+		if strings.HasSuffix(host, ":8443") {
+			want += ":8443"
+		}
+		if plan.Endpoint != want {
+			t.Fatalf("host %q: endpoint = %q, want %q", host, plan.Endpoint, want)
+		}
+	}
+}
+
 func TestPlanRejectsInvalidExplicitHostPort(t *testing.T) {
 	for _, host := range []string{"mac.example.ts.net:0", "mac.example.ts.net:abc", "mac.example.ts.net:65536", "mac.example.ts.net:-1"} {
 		_, err := PlanRoutes([]string{"mac.example.ts.net"}, config.ResolvedRelay{

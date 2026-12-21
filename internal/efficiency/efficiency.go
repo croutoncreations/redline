@@ -44,9 +44,17 @@ func (r Range) Since(now time.Time, monthly bool) time.Time {
 	case count == 0:
 		return time.Time{}
 	case monthly:
-		return now.AddDate(0, -count, 0)
+		return monthsBefore(now, count)
 	}
 	return now.AddDate(0, 0, -7*count)
+}
+
+// monthsBefore steps back whole calendar months, clamping to the last day of a
+// shorter month. AddDate would normalize Apr 31 to May 1 and drop a day.
+func monthsBefore(t time.Time, months int) time.Time {
+	first := time.Date(t.Year(), t.Month(), 1, t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), t.Location()).AddDate(0, -months, 0)
+	lastDay := first.AddDate(0, 1, -1).Day()
+	return first.AddDate(0, 0, min(t.Day(), lastDay)-1)
 }
 
 // Earliest is the earliest window end the range includes for any account:
