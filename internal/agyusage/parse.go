@@ -21,8 +21,8 @@ import (
 const (
 	shortPeriodSeconds  = int64((5 * time.Hour) / time.Second)
 	weeklyPeriodSeconds = int64((7 * 24 * time.Hour) / time.Second)
-	// fullFraction is how close to 1 a 5-hour bucket with no reset time
-	// must be to count as not started rather than unreadable.
+	// fullFraction is how close to 1 a bucket with no reset time must be to
+	// count as not started rather than unreadable.
 	fullFraction = 0.9999
 )
 
@@ -133,16 +133,26 @@ func Snapshot(report Report, pool string, observedAt time.Time) (decision.UsageS
 	if err != nil {
 		return decision.UsageSnapshot{}, err
 	}
-	if !ok {
-		// Without a reset there is no pace to measure against; holding is
-		// the only safe answer, and no reset is invented.
+	switch {
+	case ok:
+		snapshot.Weekly = decision.UsageWindow{Remaining: weeklyRemaining, ResetsAt: weeklyReset, PeriodSeconds: weeklyPeriodSeconds}
+		snapshot.Allowances = append(snapshot.Allowances, decision.AllowanceWindow{
+			Key: "weekly", SourceLabel: label + " · weekly", Scope: "account", Role: "weekly",
+			Remaining: weeklyRemaining, ResetsAt: weeklyReset, PeriodDurationSeconds: weeklyPeriodSeconds,
+		})
+	case weeklyRemaining >= fullFraction:
+		// A full pool with no reset has not started its week: agy starts the
+		// clock on first use (seen 2026-12-18, after the partner pool's
+		// reset). That is a reading, not a failure, so the account is not
+		// left on its last sample. There is still no reset to pace against
+		// and none is invented, so the weekly window is recorded as
+		// unavailable, which holds dispatch.
+		snapshot.WeeklyUnavailable = true
+	default:
+		// Partly used with no reset is not a shape agy has been seen to
+		// report; holding is the only safe answer.
 		return decision.UsageSnapshot{}, fmt.Errorf("antigravity %s pool weekly bucket has no reset time", pool)
 	}
-	snapshot.Weekly = decision.UsageWindow{Remaining: weeklyRemaining, ResetsAt: weeklyReset, PeriodSeconds: weeklyPeriodSeconds}
-	snapshot.Allowances = append(snapshot.Allowances, decision.AllowanceWindow{
-		Key: "weekly", SourceLabel: label + " · weekly", Scope: "account", Role: "weekly",
-		Remaining: weeklyRemaining, ResetsAt: weeklyReset, PeriodDurationSeconds: weeklyPeriodSeconds,
-	})
 
 	if short == nil {
 		// Every Antigravity pool has a 5-hour window. Not seeing one is a
