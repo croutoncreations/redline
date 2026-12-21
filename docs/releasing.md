@@ -101,6 +101,7 @@ shipped app and the key is the *public* half of the Ed25519 pair whose private h
 login keychain under account `redline-release`.
 
 ```bash
+bash <<'RELEASE'
 set -euo pipefail
 build_number=N
 REDLINE_VERSION=X.Y.Z \
@@ -123,6 +124,7 @@ for delta in dist/releases/Redline"${build_number}"-*.delta; do
   fi
 done
 gh release upload vX.Y.Z dist/releases/appcast.xml
+RELEASE
 ```
 
 - `REDLINE_VERSION` must equal the tag without the leading `v`; the cask URL and the Sparkle
