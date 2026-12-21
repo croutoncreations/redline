@@ -101,8 +101,9 @@ type RuntimeConnection struct {
 	DesktopConfigPath string `json:"desktop_config_path,omitempty"`
 	// CallbackBaseURL is the internet-reachable origin Growth Bot should POST
 	// completion callbacks to (for example a cloudflared quick tunnel URL).
-	// Redline appends /v1/external/grok-bot/callback. Empty skips callback_url
-	// on dispatch (completion then relies on callback_store polling or timeout).
+	// Redline appends /v1/external/grok-bot/callback. A grok-bot connection
+	// needs this origin or an http callback_store status_url so the remote
+	// result can reach Redline.
 	CallbackBaseURL string `json:"callback_base_url,omitempty"`
 	// TimeoutSeconds bounds how long a grok-bot harness waits for a callback
 	// (default 3600). Zero means use the package default.

@@ -44,7 +44,7 @@ Webhook Bearer credentials follow the Hermes pattern: `credential_source` is
 | --- | --- |
 | `url` | Growth Bot webhook URL (required; configurable per connection). HTTPS, or HTTP only on a loopback host |
 | `credential_ref` | Env var name or path to a `0600` file with the Bearer token / JSON `{"bearer_token":"…"}` |
-| `callback_base_url` | Public origin for callbacks (e.g. `https://….trycloudflare.com`). No path, query, or fragment |
+| `callback_base_url` | Public origin for callbacks (e.g. `https://….trycloudflare.com`). No path, query, or fragment. Required unless `callback_store` sets `kind` `http` and an HTTPS `status_url` |
 | `timeout_seconds` | Wait bound that starts before the webhook is sent, so a slow dispatch leaves less time for the callback (default 3600) |
 | `callback_store` | Opaque JSON object forwarded to Growth Bot; if `kind` is `http` and `status_url` is set, Redline also polls that URL. Remote status URLs must be HTTPS. The status JSON must include the same `job_id` |
 
@@ -107,6 +107,9 @@ mkdir -p /tmp/redline-grok-bot
 
 ```bash
 export GROK_BOT_WEBHOOK_TOKEN='…'
+# Isolate this service's scratch directories from an installed Redline that
+# sweeps stale redline-* temp dirs after 24 hours.
+export TMPDIR=/tmp/redline-grok-bot
 go run ./cmd/redline --config redline.yaml serve --listen 127.0.0.1:17436
 ```
 
@@ -149,6 +152,11 @@ go run ./cmd/redline --config redline.yaml --api "$API" task add --file examples
 go run ./cmd/redline --config redline.yaml --api "$API" usage refresh --provider cursor-main
 go run ./cmd/redline --config redline.yaml --api "$API" task dispatch grok-bot-smoke
 ```
+
+   Check `result.decision` in that output. `wait` means no run was created: read
+   `result.reason`, fix that condition, and dispatch again. Admission can wait for
+   Cursor usage, a paused provider, an unknown login, or a full concurrency limit.
+   Only an admitted dispatch returns HTTP 202 and starts a run.
 
 5. The dispatch call returns as soon as admission succeeds; the run stays `running` until Growth
    Bot POSTs `completed`, `failed`, or `blocked` to

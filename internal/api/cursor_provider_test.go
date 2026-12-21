@@ -128,7 +128,7 @@ func TestAutomaticSchedulerLeavesGrokBotTasksQueued(t *testing.T) {
 		ID: "grok-main", Runtime: "grok-bot", Transport: "webhook",
 		URL:              "https://api2.cursor.sh/automations/webhook/example",
 		CredentialSource: "environment", CredentialRef: "GROK_BOT_WEBHOOK_TOKEN",
-		MaxConcurrentRuns: 1,
+		CallbackBaseURL: "https://tunnel.example", MaxConcurrentRuns: 1,
 	}, apiNow); err != nil {
 		t.Fatal(err)
 	}

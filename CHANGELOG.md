@@ -31,7 +31,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Automatic scheduling no longer dispatches Grok Bot jobs. Those runs start only when an operator
   dispatches the task, matching the Grok Bot guide. A callback that arrives while the webhook
-  acknowledgement is still stalled is kept instead of being recorded as a timeout.
+  acknowledgement is still stalled finishes the run immediately, and a callback accepted before a
+  failed webhook acknowledgement is kept. Only the owner can change a Grok Bot callback origin or
+  polling store, and a paired-device update cannot overwrite a concurrent owner change to those
+  routes. A Grok Bot connection must set `callback_base_url` or an HTTP `callback_store` status URL.
 - The provider status API now explains when a configured account has no usage snapshot and how to refresh it.
 - The headless quickstart now downloads the example configuration for the latest release. The MCP and launchd instructions explain how to use a custom configuration path.
 - Only the owner can redirect runtime credentials. Paired devices can still import the local Hermes Desktop connection.
@@ -93,7 +96,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Profiles and tasks now lists the `REDLINE_*` environment variables that prepare and finalize
   hooks and the harness receive.
 - [Grok Bot webhook harness](docs/grok-bot.md): local MacBook smoke-test steps with cloudflared,
-  dispatch/callback JSON schemas, and credential setup (`GROK_BOT_WEBHOOK_TOKEN`).
+  dispatch/callback JSON schemas, credential setup (`GROK_BOT_WEBHOOK_TOKEN`), and how to read a
+  dispatch `wait` response.
 - The CLI reference covers `redline account discover` and the `--card`, `--openusage-url` and
   `--source` flags on `account add` and `account edit`.
 

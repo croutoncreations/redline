@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strconv"
 	"time"
 	"unicode/utf8"
@@ -19,6 +20,7 @@ import (
 	"github.com/croutoncreations/redline/internal/decision"
 	"github.com/croutoncreations/redline/internal/domain"
 	"github.com/croutoncreations/redline/internal/hermes"
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -320,10 +322,14 @@ func New(client apiclient.Client) *mcp.Server {
 		"Update harness, model, workspace, repository, or lifecycle-hook fields on an execution profile.", true, true, false), s.profileUpdate)
 	mcp.AddTool(result, mutationTool("redline_profile_delete", "Delete execution profile",
 		"Delete an execution profile. The service rejects deletion while a task references it.", true, false, false), s.profileDelete)
-	mcp.AddTool(result, mutationTool("redline_runtime_connection_create", "Create runtime connection",
-		"Create a Hermes runtime connection using only a credential reference, never an inline secret.", false, false, true), s.runtimeConnectionCreate)
-	mcp.AddTool(result, mutationTool("redline_runtime_connection_update", "Update runtime connection",
-		"Update a runtime endpoint, credential reference, or concurrency setting.", true, true, true), s.runtimeConnectionUpdate)
+	createConnection := mutationTool("redline_runtime_connection_create", "Create runtime connection",
+		"Create a Hermes runtime connection using only a credential reference, never an inline secret.", false, false, true)
+	createConnection.InputSchema = runtimeConnectionSchema[runtimeConnectionCreateInput]()
+	mcp.AddTool(result, createConnection, s.runtimeConnectionCreate)
+	updateConnection := mutationTool("redline_runtime_connection_update", "Update runtime connection",
+		"Update a runtime endpoint, credential reference, or concurrency setting.", true, true, true)
+	updateConnection.InputSchema = runtimeConnectionSchema[runtimeConnectionUpdateInput]()
+	mcp.AddTool(result, updateConnection, s.runtimeConnectionUpdate)
 	mcp.AddTool(result, mutationTool("redline_runtime_connection_delete", "Delete runtime connection",
 		"Delete an unreferenced runtime connection.", true, false, false), s.runtimeConnectionDelete)
 	mcp.AddTool(result, mutationTool("redline_runtime_connection_discover", "Discover runtime options",
@@ -769,6 +775,22 @@ func readTool(name, title, description string) *mcp.Tool {
 	return &mcp.Tool{Name: name, Title: title, Description: description, Annotations: &mcp.ToolAnnotations{
 		Title: title, ReadOnlyHint: true, DestructiveHint: &destructive, OpenWorldHint: &openWorld,
 	}}
+}
+
+// runtimeConnectionSchema keeps callback_store as raw JSON for numeric
+// precision, while advertising that the field accepts any JSON value. The
+// default schema for json.RawMessage is an integer array, which rejects the
+// object Growth Bot expects.
+func runtimeConnectionSchema[T any]() *jsonschema.Schema {
+	schema, err := jsonschema.For[T](&jsonschema.ForOptions{
+		TypeSchemas: map[reflect.Type]*jsonschema.Schema{
+			reflect.TypeFor[json.RawMessage](): {},
+		},
+	})
+	if err != nil {
+		panic(err)
+	}
+	return schema
 }
 
 func mutationTool(name, title, description string, destructive, idempotent, openWorld bool) *mcp.Tool {

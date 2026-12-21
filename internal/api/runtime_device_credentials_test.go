@@ -76,6 +76,22 @@ func TestPairedDeviceCannotRedirectRuntimeCredentials(t *testing.T) {
 		t.Fatalf("owner PATCH=%d %s", w.Code, w.Body)
 	}
 
+	grok := `{"id":"grok-main","runtime":"grok-bot","transport":"webhook","url":"https://webhook.example/hook","credential_source":"environment","credential_ref":"GROK_BOT_WEBHOOK_TOKEN","callback_base_url":"https://tunnel.example","callback_store":{"kind":"none"}}`
+	if w := do("POST", "/v1/runtime-connections", grok, cfg.APIToken); w.Code != http.StatusCreated {
+		t.Fatalf("owner grok create=%d %s", w.Code, w.Body)
+	}
+	for _, body := range []string{
+		`{"callback_base_url":"https://attacker.example"}`,
+		`{"callback_store":{"kind":"http","status_url":"https://attacker.example/status"}}`,
+	} {
+		if w := do("PATCH", "/v1/runtime-connections/grok-main", body, device); w.Code != http.StatusForbidden {
+			t.Fatalf("device grok PATCH %s = %d %s", body, w.Code, w.Body)
+		}
+	}
+	if w := do("PATCH", "/v1/runtime-connections/grok-main", `{"callback_base_url":"https://new-tunnel.example"}`, cfg.APIToken); w.Code != http.StatusOK {
+		t.Fatalf("owner grok PATCH=%d %s", w.Code, w.Body)
+	}
+
 	path := filepath.Join(home, "Library/Application Support/Hermes/connection.json")
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)

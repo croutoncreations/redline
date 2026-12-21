@@ -154,6 +154,14 @@ func TestGrokBotRuntimeConnectionRoundTrip(t *testing.T) {
 		got.TimeoutSeconds != 1800 || got.CallbackStore != `{"kind":"none"}` {
 		t.Fatalf("got=%#v err=%v", got, err)
 	}
+	pollOnly := domain.RuntimeConnection{
+		ID: "grok-poll", Runtime: "grok-bot", Transport: "webhook",
+		URL: "https://webhook.example/hook", CredentialSource: "environment", CredentialRef: "GROK_BOT_WEBHOOK_TOKEN",
+		CallbackStore: `{"kind":"http","status_url":"https://store.example/status"}`, MaxConcurrentRuns: 1,
+	}
+	if err := db.CreateRuntimeConnection(t.Context(), pollOnly, now); err != nil {
+		t.Fatal(err)
+	}
 	if err := db.CreateRuntimeConnection(t.Context(), domain.RuntimeConnection{
 		ID: "bad-transport", Runtime: "grok-bot", Transport: "gateway",
 		URL: "https://example", CredentialSource: "environment", CredentialRef: "T",
@@ -164,7 +172,8 @@ func TestGrokBotRuntimeConnectionRoundTrip(t *testing.T) {
 		{ID: "http-remote", Runtime: "grok-bot", Transport: "webhook", URL: "http://webhook.example/hook", CredentialSource: "environment", CredentialRef: "T"},
 		{ID: "bad-callback", Runtime: "grok-bot", Transport: "webhook", URL: "https://webhook.example/hook", CredentialSource: "environment", CredentialRef: "T", CallbackBaseURL: "https://tunnel.example?source=grok"},
 		{ID: "bad-store", Runtime: "grok-bot", Transport: "webhook", URL: "https://webhook.example/hook", CredentialSource: "environment", CredentialRef: "T", CallbackStore: `[]`},
-		{ID: "bad-timeout", Runtime: "grok-bot", Transport: "webhook", URL: "https://webhook.example/hook", CredentialSource: "environment", CredentialRef: "T", TimeoutSeconds: -1},
+		{ID: "bad-timeout", Runtime: "grok-bot", Transport: "webhook", URL: "https://webhook.example/hook", CredentialSource: "environment", CredentialRef: "T", TimeoutSeconds: -1, CallbackBaseURL: "https://tunnel.example"},
+		{ID: "no-completion", Runtime: "grok-bot", Transport: "webhook", URL: "https://webhook.example/hook", CredentialSource: "environment", CredentialRef: "T"},
 	} {
 		if err := db.CreateRuntimeConnection(t.Context(), item, now); err == nil {
 			t.Fatalf("expected validation error for %s", item.ID)
@@ -207,6 +216,19 @@ func TestRuntimeConnectionAndAgentContextUpdateAndDelete(t *testing.T) {
 	got, err := db.GetRuntimeConnection(t.Context(), connection.ID)
 	if err != nil || got.URL != connection.URL || got.CredentialRef != "HERMES_NEW" || got.MaxConcurrentRuns != 3 {
 		t.Fatalf("connection=%#v err=%v", got, err)
+	}
+	stale := got
+	got.URL = "https://owner.example"
+	if err := db.UpdateRuntimeConnection(t.Context(), got); err != nil {
+		t.Fatal(err)
+	}
+	stale.MaxConcurrentRuns = 4
+	if err := db.UpdateRuntimeConnectionIfRoutingUnchanged(t.Context(), stale, stale); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("stale routing update error = %v", err)
+	}
+	got, err = db.GetRuntimeConnection(t.Context(), connection.ID)
+	if err != nil || got.URL != "https://owner.example" || got.MaxConcurrentRuns != 3 {
+		t.Fatalf("owner routing was overwritten: %#v err=%v", got, err)
 	}
 
 	if err := db.DeleteRuntimeConnection(t.Context(), connection.ID); !errors.Is(err, store.ErrConflict) {

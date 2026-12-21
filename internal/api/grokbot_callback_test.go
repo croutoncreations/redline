@@ -172,6 +172,7 @@ func TestRuntimeConnectionPreservesCallbackStoreNumbers(t *testing.T) {
 		"id":"grok-main","runtime":"grok-bot","transport":"webhook",
 		"url":"https://api2.cursor.sh/automations/webhook/example",
 		"credential_source":"environment","credential_ref":"GROK_BOT_WEBHOOK_TOKEN",
+		"callback_base_url":"https://tunnel.example",
 		"callback_store":{"record_id":9007199254740993}
 	}`)
 	req, err := http.NewRequest(http.MethodPost, server.URL+"/v1/runtime-connections", bytes.NewReader(body))
@@ -251,7 +252,8 @@ func TestGrokBotProfileRejectsNonRuntimeWorkspace(t *testing.T) {
 	if resp := post("/v1/runtime-connections", map[string]any{
 		"id": "grok-main", "runtime": "grok-bot", "transport": "webhook",
 		"url": grokbot.DefaultWebhookURL, "credential_source": "environment",
-		"credential_ref": "GROK_BOT_WEBHOOK_TOKEN",
+		"credential_ref":    "GROK_BOT_WEBHOOK_TOKEN",
+		"callback_base_url": "https://tunnel.example",
 	}); resp.StatusCode != http.StatusCreated {
 		t.Fatalf("connection status=%d", resp.StatusCode)
 	}

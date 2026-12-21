@@ -126,7 +126,7 @@ func TestTimeoutFallback(t *testing.T) {
 
 	client := grokbot.Client{
 		HTTP: webhook.Client(), Waiters: registry,
-		LoadToken: func(domain.RuntimeConnection) (string, error) { return "secret", nil },
+		LoadToken: func(domain.RuntimeConnection) (string, error) { return "webhook-secret", nil },
 	}
 	_, err := client.Run(context.Background(), grokbot.RunRequest{
 		RunID: "run-timeout", Prompt: "hang",
@@ -157,7 +157,7 @@ func TestFailedAndBlockedStatuses(t *testing.T) {
 			defer webhook.Close()
 			client := grokbot.Client{
 				HTTP: webhook.Client(), Waiters: registry,
-				LoadToken: func(domain.RuntimeConnection) (string, error) { return "s", nil },
+				LoadToken: func(domain.RuntimeConnection) (string, error) { return "webhook-secret", nil },
 			}
 			errs := make(chan error, 1)
 			go func() {
@@ -336,7 +336,7 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 func TestDispatchRejectsCleartextWebhook(t *testing.T) {
 	client := grokbot.Client{
 		Waiters:   grokbot.NewRegistry(),
-		LoadToken: func(domain.RuntimeConnection) (string, error) { return "secret", nil },
+		LoadToken: func(domain.RuntimeConnection) (string, error) { return "webhook-secret", nil },
 	}
 	_, err := client.Run(context.Background(), grokbot.RunRequest{
 		RunID: "run-http", Prompt: "x",
@@ -379,7 +379,7 @@ func TestPollDoesNotReplaceAcceptedCallback(t *testing.T) {
 	})
 	client := grokbot.Client{
 		HTTP: http.DefaultClient, Waiters: registry,
-		LoadToken: func(domain.RuntimeConnection) (string, error) { return "s", nil },
+		LoadToken: func(domain.RuntimeConnection) (string, error) { return "webhook-secret", nil },
 	}
 	done := make(chan error, 1)
 	go func() {
@@ -439,7 +439,7 @@ func TestPollIgnoresStatusWithoutJobID(t *testing.T) {
 	})
 	client := grokbot.Client{
 		HTTP: http.DefaultClient, Waiters: registry,
-		LoadToken: func(domain.RuntimeConnection) (string, error) { return "s", nil },
+		LoadToken: func(domain.RuntimeConnection) (string, error) { return "webhook-secret", nil },
 	}
 	_, err := client.Run(context.Background(), grokbot.RunRequest{
 		RunID: "run-poll-id", Prompt: "poll",
@@ -488,7 +488,7 @@ func TestStatusPollIsBoundedByDeadline(t *testing.T) {
 	})
 	client := grokbot.Client{
 		HTTP: http.DefaultClient, Waiters: registry,
-		LoadToken: func(domain.RuntimeConnection) (string, error) { return "s", nil },
+		LoadToken: func(domain.RuntimeConnection) (string, error) { return "webhook-secret", nil },
 	}
 	started := time.Now()
 	_, err := client.Run(context.Background(), grokbot.RunRequest{
@@ -555,7 +555,7 @@ func TestHTTPCallbackStorePoll(t *testing.T) {
 	})
 	client := grokbot.Client{
 		HTTP: http.DefaultClient, Waiters: registry,
-		LoadToken: func(domain.RuntimeConnection) (string, error) { return "s", nil },
+		LoadToken: func(domain.RuntimeConnection) (string, error) { return "webhook-secret", nil },
 	}
 	errs := make(chan error, 1)
 	results := make(chan grokbot.RunResult, 1)
@@ -599,7 +599,7 @@ func TestDispatchTimeoutKeepsCallbackAcceptedDuringStalledAck(t *testing.T) {
 	defer webhook.Close()
 	client := grokbot.Client{
 		HTTP: webhook.Client(), Waiters: registry,
-		LoadToken: func(domain.RuntimeConnection) (string, error) { return "secret", nil },
+		LoadToken: func(domain.RuntimeConnection) (string, error) { return "webhook-secret", nil },
 	}
 	result, err := client.Run(context.Background(), grokbot.RunRequest{
 		RunID: "run-stalled-ack", Prompt: "finish",
@@ -630,7 +630,7 @@ func TestPollTrimsStatusURL(t *testing.T) {
 	})
 	client := grokbot.Client{
 		HTTP: http.DefaultClient, Waiters: registry,
-		LoadToken: func(domain.RuntimeConnection) (string, error) { return "s", nil },
+		LoadToken: func(domain.RuntimeConnection) (string, error) { return "webhook-secret", nil },
 	}
 	result, err := client.Run(context.Background(), grokbot.RunRequest{
 		RunID: "run-trim", Prompt: "poll",
@@ -692,4 +692,113 @@ func TestCallbackSummaryRedactsBearer(t *testing.T) {
 	if !strings.Contains(result.Summary, "[REDACTED]") {
 		t.Fatalf("summary = %q", result.Summary)
 	}
+}
+
+func TestShortBearerIsRedacted(t *testing.T) {
+	registry := grokbot.NewRegistry()
+	webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = io.WriteString(w, "upstream echoed token=s")
+	}))
+	defer webhook.Close()
+	client := grokbot.Client{
+		HTTP: webhook.Client(), Waiters: registry,
+		LoadToken: func(domain.RuntimeConnection) (string, error) { return "s", nil },
+	}
+	connection := domain.RuntimeConnection{
+		ID: "grok-main", Runtime: "grok-bot", Transport: "webhook", URL: webhook.URL,
+		CallbackBaseURL: "https://tunnel.example", TimeoutSeconds: 2,
+		CredentialSource: "environment", CredentialRef: "GROK_BOT_WEBHOOK_TOKEN",
+	}
+	_, err := client.Run(context.Background(), grokbot.RunRequest{
+		RunID: "run-short-secret", Prompt: "hi", Connection: connection,
+	})
+	if err == nil || strings.Contains(err.Error(), "token=s") {
+		t.Fatalf("short bearer leaked: %v", err)
+	}
+	if !strings.Contains(err.Error(), "[REDACTED]") {
+		t.Fatalf("expected redaction marker in %v", err)
+	}
+}
+
+func TestCallbackBeforeWebhookErrorIsKept(t *testing.T) {
+	registry := grokbot.NewRegistry()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req grokbot.DispatchRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		close(started)
+		<-release
+		if err := registry.Complete(req.JobID, req.CallbackToken, grokbot.CallbackPayload{
+			JobID: req.JobID, Status: grokbot.StatusCompleted, Summary: "done before 502",
+		}); err != nil {
+			t.Errorf("complete: %v", err)
+		}
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = io.WriteString(w, "webhook failed")
+	}))
+	defer webhook.Close()
+	client := grokbot.Client{
+		HTTP: webhook.Client(), Waiters: registry,
+		LoadToken: func(domain.RuntimeConnection) (string, error) { return "webhook-secret", nil },
+	}
+	connection := domain.RuntimeConnection{
+		ID: "grok-main", Runtime: "grok-bot", Transport: "webhook", URL: webhook.URL,
+		CallbackBaseURL: "https://tunnel.example", TimeoutSeconds: 5,
+		CredentialSource: "environment", CredentialRef: "GROK_BOT_WEBHOOK_TOKEN",
+	}
+	done := make(chan struct{})
+	var result grokbot.RunResult
+	var runErr error
+	go func() {
+		defer close(done)
+		result, runErr = client.Run(context.Background(), grokbot.RunRequest{
+			RunID: "run-502", Prompt: "hi", Connection: connection,
+		})
+	}()
+	<-started
+	close(release)
+	<-done
+	if runErr != nil || result.Status != grokbot.StatusCompleted || !strings.Contains(result.Summary, "done before 502") {
+		t.Fatalf("result=%#v err=%v", result, runErr)
+	}
+}
+
+func TestCallbackDuringStalledAckReturnsBeforeDeadline(t *testing.T) {
+	registry := grokbot.NewRegistry()
+	started := make(chan struct{})
+	webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req grokbot.DispatchRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		close(started)
+		if err := registry.Complete(req.JobID, req.CallbackToken, grokbot.CallbackPayload{
+			JobID: req.JobID, Status: grokbot.StatusCompleted, Summary: "early callback",
+		}); err != nil {
+			t.Errorf("complete: %v", err)
+		}
+		time.Sleep(2 * time.Second)
+		_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "runUuid": "late"})
+	}))
+	defer webhook.Close()
+	client := grokbot.Client{
+		HTTP: webhook.Client(), Waiters: registry,
+		LoadToken: func(domain.RuntimeConnection) (string, error) { return "webhook-secret", nil },
+	}
+	connection := domain.RuntimeConnection{
+		ID: "grok-main", Runtime: "grok-bot", Transport: "webhook", URL: webhook.URL,
+		CallbackBaseURL: "https://tunnel.example", TimeoutSeconds: 5,
+		CredentialSource: "environment", CredentialRef: "GROK_BOT_WEBHOOK_TOKEN",
+	}
+	startedAt := time.Now()
+	result, err := client.Run(context.Background(), grokbot.RunRequest{
+		RunID: "run-stalled", Prompt: "hi", Connection: connection,
+	})
+	if err != nil || result.Status != grokbot.StatusCompleted || result.Summary != "early callback" {
+		t.Fatalf("result=%#v err=%v", result, err)
+	}
+	if time.Since(startedAt) > 1500*time.Millisecond {
+		t.Fatalf("callback waited for stalled ack: %s", time.Since(startedAt))
+	}
+	<-started
 }

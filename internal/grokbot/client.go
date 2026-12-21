@@ -14,6 +14,10 @@ import (
 	"github.com/croutoncreations/redline/internal/domain"
 )
 
+// dispatchAckGrace is how long a callback waits for a still-running webhook
+// acknowledgement before the run finishes without a runUuid.
+const dispatchAckGrace = 400 * time.Millisecond
+
 // RunRequest is everything needed to dispatch one Redline run to Grok Bot.
 type RunRequest struct {
 	RunID             string
@@ -140,8 +144,20 @@ func (c Client) Run(ctx context.Context, request RunRequest) (RunResult, error) 
 	waitCtx, cancelWait := context.WithDeadline(ctx, deadline)
 	defer cancelWait()
 
-	runUUID, err := c.dispatch(waitCtx, webhookURL, token, dispatch)
+	runUUID, err := c.awaitDispatch(ctx, waitCtx, webhookURL, token, dispatch, results)
 	if err != nil {
+		if result, acceptedErr, ok := acceptedDispatchResult(err); ok {
+			if result.RunUUID != "" && request.OnExternalStarted != nil {
+				if recordErr := request.OnExternalStarted(domain.ExternalRun{
+					RuntimeConnectionID: request.Connection.ID,
+					RunID:               request.RunID,
+					SessionID:           result.RunUUID,
+				}); recordErr != nil {
+					return RunResult{}, fmt.Errorf("record external grok-bot run: %w", recordErr)
+				}
+			}
+			return result, acceptedErr
+		}
 		if waitCtx.Err() != nil && ctx.Err() == nil {
 			// Growth Bot can finish the callback while the webhook ack is still stalled.
 			if result, acceptedErr, ok := acceptedCallback("", results, token, callbackToken); ok {
@@ -149,6 +165,13 @@ func (c Client) Run(ctx context.Context, request RunRequest) (RunResult, error) 
 			}
 			return RunResult{TimedOut: true, Status: StatusFailed,
 				Summary: fmt.Sprintf("no grok-bot callback within %s", timeout)}, fmt.Errorf("grok-bot callback timed out after %s", timeout)
+		}
+		if ctx.Err() != nil {
+			return RunResult{}, fmt.Errorf("grok-bot wait cancelled: %w", ctx.Err())
+		}
+		// A callback can be accepted before the webhook returns an error such as 502.
+		if result, acceptedErr, ok := acceptedCallback("", results, token, callbackToken); ok {
+			return result, acceptedErr
 		}
 		return RunResult{}, err
 	}
@@ -311,10 +334,13 @@ func (c Client) dispatch(ctx context.Context, webhookURL, bearer string, body Di
 	if err := json.Unmarshal(data, &ack); err != nil {
 		return "", fmt.Errorf("decode grok-bot dispatch response: %w", err)
 	}
-	if !ack.Success || strings.TrimSpace(ack.RunUUID) == "" {
+	runUUID := strings.TrimSpace(ack.RunUUID)
+	if !ack.Success || runUUID == "" {
 		return "", fmt.Errorf("grok-bot webhook did not return success with runUuid")
 	}
-	return ack.RunUUID, nil
+	// The acknowledgement is remote input. Redact credentials before the UUID is
+	// stored or written to run history.
+	return redactSecrets(runUUID, bearer, body.CallbackToken), nil
 }
 
 func (c Client) pollStatus(ctx context.Context, statusURL, jobID string) (CallbackPayload, bool, error) {
@@ -369,12 +395,87 @@ func redactErr(err error, secrets ...string) error {
 
 func redactSecrets(value string, secrets ...string) string {
 	for _, secret := range secrets {
-		// Short test doubles such as "s" are not credentials, and replacing
-		// them would corrupt ordinary summary text.
-		if len(secret) < 8 {
+		if secret == "" {
 			continue
 		}
 		value = strings.ReplaceAll(value, secret, "[REDACTED]")
 	}
 	return value
+}
+
+type acceptedDispatch struct {
+	result RunResult
+	err    error
+}
+
+func (e acceptedDispatch) Error() string {
+	if e.err != nil {
+		return e.err.Error()
+	}
+	return "grok-bot callback accepted during dispatch"
+}
+
+func acceptedDispatchResult(err error) (RunResult, error, bool) {
+	var accepted acceptedDispatch
+	if errors.As(err, &accepted) {
+		return accepted.result, accepted.err, true
+	}
+	return RunResult{}, nil, false
+}
+
+// awaitDispatch waits for the webhook acknowledgement or a terminal callback.
+// A callback that arrives while the acknowledgement is stalled finishes the run
+// without waiting for the dispatch deadline.
+func (c Client) awaitDispatch(ctx, waitCtx context.Context, webhookURL, token string, body DispatchRequest, results <-chan CallbackPayload) (string, error) {
+	dispatchCtx, cancel := context.WithCancel(waitCtx)
+	defer cancel()
+	type outcome struct {
+		uuid string
+		err  error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		uuid, err := c.dispatch(dispatchCtx, webhookURL, token, body)
+		done <- outcome{uuid, err}
+	}()
+	select {
+	case <-ctx.Done():
+		cancel()
+		<-done
+		return "", ctx.Err()
+	case <-waitCtx.Done():
+		cancel()
+		out := <-done
+		return out.uuid, out.err
+	case payload, ok := <-results:
+		runUUID := ""
+		// Give a normal acknowledgement a moment to supply runUuid. A stalled
+		// acknowledgement must not hold the callback until the job deadline.
+		timer := time.NewTimer(dispatchAckGrace)
+		select {
+		case out := <-done:
+			timer.Stop()
+			if out.err == nil {
+				runUUID = out.uuid
+			}
+		case <-timer.C:
+			cancel()
+			<-done
+		case <-waitCtx.Done():
+			timer.Stop()
+			cancel()
+			<-done
+		case <-ctx.Done():
+			timer.Stop()
+			cancel()
+			<-done
+		}
+		if !ok {
+			return "", fmt.Errorf("grok-bot callback waiter closed")
+		}
+		result, err := resultFromPayload(runUUID, payload, token, body.CallbackToken)
+		return "", acceptedDispatch{result: result, err: err}
+	case out := <-done:
+		return out.uuid, out.err
+	}
 }

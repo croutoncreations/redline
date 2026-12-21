@@ -108,11 +108,12 @@ func isPairedDevice(r *http.Request) bool {
 }
 
 // runtimeCredentialOwnerOnly explains why a paired device cannot aim a
-// connection's stored credential somewhere new. A connection's URL together
-// with its credential source decides where a Gateway secret read from disk or
-// the environment is sent, so a lost or compromised paired device must not be
-// able to redirect it to a host it controls.
-const runtimeCredentialOwnerOnly = "pointing a runtime connection at a URL or credential requires the owner API bearer token"
+// connection's stored credential or completion route somewhere new. A
+// connection's URL together with its credential source decides where a Gateway
+// secret is sent. For Grok Bot, callback_base_url and callback_store decide
+// who may finish the run, so a lost or compromised paired device must not be
+// able to redirect either destination.
+const runtimeCredentialOwnerOnly = "pointing a runtime connection at a URL, credential, or callback destination requires the owner API bearer token"
 
 // deviceMayCreateRuntimeConnection allows a paired device to add only the
 // Hermes Desktop import, which carries no credential reference and is
@@ -128,9 +129,14 @@ func deviceMayCreateRuntimeConnection(item domain.RuntimeConnection) bool {
 
 func (u runtimeConnectionUpdate) changesCredentialRouting(current domain.RuntimeConnection) bool {
 	changed := func(next *string, now string) bool { return next != nil && *next != now }
-	return changed(u.Transport, current.Transport) || changed(u.URL, current.URL) ||
+	if changed(u.Transport, current.Transport) || changed(u.URL, current.URL) ||
 		changed(u.CredentialSource, current.CredentialSource) || changed(u.CredentialRef, current.CredentialRef) ||
-		changed(u.DesktopConfigPath, current.DesktopConfigPath)
+		changed(u.DesktopConfigPath, current.DesktopConfigPath) ||
+		changed(u.CallbackBaseURL, current.CallbackBaseURL) {
+		return true
+	}
+	// A paired device may not set, replace, or clear the polling destination.
+	return len(u.CallbackStore) > 0 && string(u.CallbackStore) != "null"
 }
 
 func (s *Server) updateRuntimeConnection(w http.ResponseWriter, r *http.Request) {
@@ -144,6 +150,7 @@ func (s *Server) updateRuntimeConnection(w http.ResponseWriter, r *http.Request)
 		writeError(w, err)
 		return
 	}
+	checked := item
 	if isPairedDevice(r) && request.changesCredentialRouting(item) {
 		writeJSON(w, http.StatusForbidden, problem{Error: runtimeCredentialOwnerOnly})
 		return
@@ -186,7 +193,15 @@ func (s *Server) updateRuntimeConnection(w http.ResponseWriter, r *http.Request)
 	if item.MaxConcurrentRuns == 0 {
 		item.MaxConcurrentRuns = 1
 	}
-	if err := s.store.UpdateRuntimeConnection(r.Context(), item); err != nil {
+	if isPairedDevice(r) {
+		// Write only if the routing fields still match the row this request
+		// authorized. Otherwise a concurrent owner change could be overwritten
+		// by the stale copy read above.
+		err = s.store.UpdateRuntimeConnectionIfRoutingUnchanged(r.Context(), item, checked)
+	} else {
+		err = s.store.UpdateRuntimeConnection(r.Context(), item)
+	}
+	if err != nil {
 		writeError(w, err)
 		return
 	}
