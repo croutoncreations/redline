@@ -1628,6 +1628,7 @@ test('scheduler setup shows the actual config and local listener without activat
   await expect(page.locator('#scheduler-config-path')).toHaveText(dashboard.config_path);
   await expect(page.locator('#scheduler-restart-command')).toContainText('--listen \'127.0.0.1:17436\'');
   await expect(dialog).toContainText('subscription allowance');
+  await dialog.getByText('Manual configuration', { exact: true }).click();
   await expect(dialog).toContainText('Ctrl+C');
   await expect(dialog.getByRole('link', { name: 'Read the scheduling setup guide' })).toHaveAttribute('href', /docs\/getting-started/);
   expect(state.requests.filter(item => item.method !== 'GET')).toHaveLength(0);
@@ -1639,6 +1640,7 @@ test('scheduler instructions safely render unknown paths and support Windows hos
   const dashboard = dashboardFixture(); dashboard.scheduler = { enabled: false };
   await loadDashboard(page, { dashboard });
   await page.getByRole('button', { name: 'Enable scheduling…' }).click();
+  await page.getByText('Manual configuration', { exact: true }).click();
   await expect(page.locator('#scheduler-config-fallback')).toBeVisible();
   await page.getByRole('dialog', { name: 'Enable automatic scheduling' }).getByRole('button', { name: 'Close', exact: true }).click();
   dashboard.config_path = "C:\\Users\\tester's <img src=x onerror=alert(1)>\\redline.yaml";
@@ -1722,4 +1724,32 @@ test('provider usage tiles report hover-revealed details as expanded', async ({ 
   await expect(claude).toHaveAttribute('aria-expanded', 'true');
   await page.mouse.move(5, 5);
   await expect(claude).toHaveAttribute('aria-expanded', 'false');
+});
+
+for (const choice of ['enable','queue','conflict']) {
+  test('first job scheduling choice: ' + choice, async ({page}) => {
+    const dashboard = dashboardFixture();
+    dashboard.tasks = []; dashboard.runs = []; dashboard.scheduler.enabled = false;
+    const state = await loadDashboard(page,{dashboard,waitForReady:false,schedulerError:choice === 'conflict' ? 'Queue changed' : ''});
+    await page.locator('#resume-onboarding').click();
+    await page.locator('#onboarding-job-name').fill('First job');
+    await page.locator('#onboarding-job-prompt').fill('Review one test');
+    await expect(page.locator('#onboarding-next')).toHaveText('Create job & enable scheduling');
+    await page.locator(choice === 'queue' ? '#queue-only' : '#onboarding-next').click();
+    await expect(page.locator('#onboarding-dialog')).toBeHidden();
+    if (choice === 'enable') await expect(page.locator('#scheduler-stop')).toBeVisible();
+    if (choice === 'conflict') await expect(page.locator('#scheduler-error')).toContainText('Queue changed');
+    expect(state.requests.filter(r => r.path === '/v1/tasks' && r.method === 'POST')).toHaveLength(1);
+    expect(state.requests.filter(r => r.path === '/v1/scheduler/enable').map(r => r.onlyTask)).toEqual(choice === 'queue' ? [] : ['created-task']);
+  });
+}
+
+test('scheduler controls enable and disable only after confirmation', async ({page}) => {
+  const dashboard = dashboardFixture(); dashboard.scheduler.enabled = false;
+  await loadDashboard(page,{dashboard});
+  await page.locator('#scheduler-setup').click();
+  await page.locator('#scheduler-enable').click();
+  await page.locator('#scheduler-stop').click();
+  await page.locator('#scheduler-stop-dialog button[value="disable"]').click();
+  await expect(page.locator('#scheduler-banner')).toBeVisible();
 });

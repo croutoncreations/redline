@@ -14,6 +14,7 @@ import kotlinx.serialization.json.Json
  */
 @Serializable
 data class UsageView(
+    @SerialName("scheduling_enabled") val schedulingEnabled: Boolean? = null,
     @SerialName("generated_at") val generatedAt: String = "",
     val providers: List<ProviderUsage> = emptyList(),
     /** Whether the scheduler itself is working, shown as a header pill. */

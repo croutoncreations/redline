@@ -17,6 +17,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- Enable or disable automatic scheduling from the dashboard, Mac menu, mobile web,
+  Android, CLI or MCP. First-job setup offers **Create job & enable scheduling** and
+  **Queue only**. Changes persist without restarting Redline.
+
 - [Claude Duet](docs/profiles-and-tasks.md#claude-duet-on-macos) is an opt-in macOS beta for weekly promotional balances and task dispatch. Keep the native Duet app running with Tasks and usage details open.
 
 - The Mac menu now adapts usage gauges to the account count, with reset countdowns and numeric pace for each window, banked reset expiries and per-account details.
@@ -141,8 +145,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Fixed
 
 - First-run setup now checks for a supported agent before workspace setup. An unavailable
-  account no longer interrupts setup for another provider. When scheduling is off, creating
-  your first job opens instructions for enabling automatic dispatch.
+  account no longer interrupts setup for another provider.
 - The CLI explains how to restore a refused OpenUsage connection. Task action help flags
   now show usage without sending a request to the service.
 - Dashboard: setup, job, profile and runtime form errors and the error banner are now announced

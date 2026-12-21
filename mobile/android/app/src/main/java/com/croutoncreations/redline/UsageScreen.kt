@@ -77,9 +77,10 @@ fun UsageScreen(
     rings: Boolean = false,
     /** Bumped when the Usage tab is tapped again; the ring layout closes any open detail. */
     closeDetails: Int = 0,
+    onSetScheduling: (Boolean) -> Unit = {},
 ) {
     CompositionLocalProvider(LocalFiresale provides firesale) {
-        UsageScreenContent(state, onRetry, onUnpair, onControlProvider, onViewQueue, onOpenAccounts, accountSelection, onOpenSettings, rings, closeDetails)
+        UsageScreenContent(state, onRetry, onUnpair, onControlProvider, onViewQueue, onOpenAccounts, accountSelection, onOpenSettings, rings, closeDetails, onSetScheduling)
     }
 }
 
@@ -95,10 +96,25 @@ private fun UsageScreenContent(
     onOpenSettings: (() -> Unit)?,
     rings: Boolean,
     closeDetails: Int,
+    onSetScheduling: (Boolean) -> Unit,
 ) {
     Surface(color = Background, modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             Header(state, onUnpair, onOpenAccounts, onOpenSettings)
+            state.view?.schedulingEnabled?.let { enabled ->
+                var confirm by remember(enabled) { mutableStateOf(false) }
+                val action = if (enabled) "Disable" else "Enable"
+                TextButton(onClick = { confirm = true }) {
+                    Text(if (enabled) "Scheduling on · Disable…" else "Scheduling off · Enable…")
+                }
+                if (confirm) AlertDialog(
+                    onDismissRequest = { confirm = false },
+                    title = { Text("$action automatic scheduling?") },
+                    text = { Text(if (enabled) "Active runs will continue." else "All eligible jobs on the paired computer can start immediately.") },
+                    confirmButton = { TextButton(onClick = { confirm = false; onSetScheduling(!enabled) }) { Text(action) } },
+                    dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
+                )
+            }
             when {
                 // Only show a spinner with nothing behind it on a cold start;
                 // a refresh over existing data should not blank the screen.

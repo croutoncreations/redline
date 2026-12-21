@@ -1405,8 +1405,21 @@ func runProviderControl(
 
 func runScheduler(client apiclient.Client, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: redline scheduler <evaluate|execute|history|attempts|status>")
+		fmt.Fprintln(stderr, "usage: redline scheduler <enable|disable|evaluate|execute|history|attempts|status>")
 		return 1
+	}
+	if args[0] == "enable" || args[0] == "disable" {
+		if len(args) != 1 {
+			fmt.Fprintln(stderr, "usage: redline scheduler enable|disable (applies to all enabled tasks)")
+			return 1
+		}
+		var status autoscheduler.Status
+		if err := client.Do(context.Background(), http.MethodPost, "/v1/scheduler/"+args[0], nil, &status); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		writeJSON(stdout, status)
+		return 0
 	}
 	if args[0] == "status" {
 		var status autoscheduler.Status

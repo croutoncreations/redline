@@ -25,7 +25,6 @@ type Status struct {
 }
 
 type Loop struct {
-	enabled   bool
 	interval  time.Duration
 	providers []string
 	dispatch  DispatchFunc
@@ -43,15 +42,38 @@ func NewLoop(enabled bool, interval time.Duration, providers []string, dispatch 
 	ordered := append([]string(nil), providers...)
 	sort.Strings(ordered)
 	return &Loop{
-		enabled: enabled, interval: interval, providers: ordered, dispatch: dispatch,
+		interval: interval, providers: ordered, dispatch: dispatch,
 		trigger: make(chan struct{}, 1),
 		status:  Status{Enabled: enabled, PollInterval: interval.String(), Providers: make([]ProviderStatus, 0)},
 	}
 }
 
+// SetEnabled wakes the loop immediately on opt-in. Disabling waits for the
+// current admission cycle to finish, without cancelling already launched jobs.
+func (l *Loop) SetEnabled(enabled bool) {
+	l.cycleMu.Lock()
+	defer l.cycleMu.Unlock()
+	l.mu.Lock()
+	changed := l.status.Enabled != enabled
+	l.status.Enabled = enabled
+	if !enabled {
+		l.status.NextCycleAt = nil
+	}
+	l.mu.Unlock()
+	if changed && enabled {
+		l.Trigger()
+	}
+}
+
+func (l *Loop) isEnabled() bool {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return l.status.Enabled
+}
+
 // Trigger requests a cycle in Run's goroutine. Pending requests coalesce.
 func (l *Loop) Trigger() {
-	if !l.enabled {
+	if !l.isEnabled() {
 		return
 	}
 	select {
@@ -61,10 +83,7 @@ func (l *Loop) Trigger() {
 }
 
 func (l *Loop) Run(ctx context.Context) {
-	if !l.enabled {
-		return
-	}
-	l.RunCycle(ctx, time.Now().UTC())
+	l.Trigger()
 	ticker := time.NewTicker(l.interval)
 	defer ticker.Stop()
 	for {
@@ -83,11 +102,11 @@ func (l *Loop) Run(ctx context.Context) {
 }
 
 func (l *Loop) RunCycle(ctx context.Context, now time.Time) {
-	if !l.enabled {
-		return
-	}
 	l.cycleMu.Lock()
 	defer l.cycleMu.Unlock()
+	if !l.isEnabled() || ctx.Err() != nil {
+		return
+	}
 	l.mu.Lock()
 	l.status.Running = true
 	l.mu.Unlock()

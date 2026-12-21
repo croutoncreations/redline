@@ -235,8 +235,9 @@ type WeeklyFloor struct {
 
 // UsageView is the whole capacity screen.
 type UsageView struct {
-	GeneratedAt time.Time       `json:"generated_at"`
-	Providers   []ProviderUsage `json:"providers"`
+	SchedulingEnabled *bool           `json:"scheduling_enabled,omitempty"`
+	GeneratedAt       time.Time       `json:"generated_at"`
+	Providers         []ProviderUsage `json:"providers"`
 	// Health rides along because the same payload already carries it and the
 	// header shows a health pill; fetching it separately would ask the desktop
 	// twice for something it already sent.
@@ -316,6 +317,9 @@ func isCanonicalPool(allowance decision.AllowanceWindow) bool {
 // It deliberately does not embed the server's dashboardResponse, which is
 // unexported and carries scheduler and task detail the usage screen ignores.
 type dashboardPayload struct {
+	Scheduler struct {
+		Enabled *bool `json:"enabled"`
+	} `json:"scheduler"`
 	GeneratedAt time.Time      `json:"generated_at"`
 	Health      *healthPayload `json:"health,omitempty"`
 	CursorUsage *cursorReport  `json:"cursor_usage,omitempty"`
@@ -368,8 +372,9 @@ type dashboardPayload struct {
 // refresh cannot render differently.
 func renderUsage(payload dashboardPayload, now time.Time) UsageView {
 	view := UsageView{
-		GeneratedAt: payload.GeneratedAt,
-		Providers:   make([]ProviderUsage, 0, len(payload.Providers)),
+		SchedulingEnabled: payload.Scheduler.Enabled,
+		GeneratedAt:       payload.GeneratedAt,
+		Providers:         make([]ProviderUsage, 0, len(payload.Providers)),
 	}
 	if payload.Health != nil {
 		health := payload.Health.render()

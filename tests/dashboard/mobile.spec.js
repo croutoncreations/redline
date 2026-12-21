@@ -1132,3 +1132,15 @@ test.describe('Cursor usage card in another timezone', () => {
     await expect(page.getByTestId('cursor-meter-grokBot').locator('.m-reset')).toContainText('Thu 23 Jul, 05:22 BST');
   });
 });
+
+test('mobile scheduling controls require confirmation', async ({page}) => {
+  const dashboard = dashboardFixture(); dashboard.scheduler.enabled = false;
+  const state = await loadMobileDashboard(page,{dashboard});
+  const button = page.locator('#m-scheduler');
+  page.once('dialog',dialog => dialog.dismiss());
+  await button.click();
+  expect(state.requests.some(r => r.path === '/v1/scheduler/enable')).toBe(false);
+  page.once('dialog',dialog => dialog.accept());
+  await button.click();
+  await expect(button).toContainText('Scheduling on');
+});

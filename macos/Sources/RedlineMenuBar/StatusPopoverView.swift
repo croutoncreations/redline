@@ -22,6 +22,7 @@ struct StatusPopoverView: View {
     private var clock: Date { fixedNow ?? Date() }
 
     @FocusState private var usageFocused: Bool
+    @State private var schedulingChoice: Bool?
     @State private var highlightedID: String?
     @State private var grokGroup: CursorMeter.Group?
     private var items: [TrayItem] { snapshot.map(TrayItem.items) ?? [] }
@@ -405,10 +406,26 @@ struct StatusPopoverView: View {
             if let snapshot {
                 HStack(spacing: 12) {
                     Label(snapshot.scheduler.enabled ? "Scheduler on" : "Scheduler off", systemImage: "clock.arrow.circlepath")
+                    Button(snapshot.scheduler.enabled ? "Disable…" : "Enable…") {
+                        schedulingChoice = !snapshot.scheduler.enabled
+                    }
+                    .disabled(model.changingScheduling)
+                    .controlSize(.small)
                     Spacer()
                     Label("\(snapshot.health.activeRuns) running", systemImage: "bolt.fill")
                 }
                 .font(.system(size: 12, weight: .medium))
+            }
+            if let enabled = schedulingChoice {
+                Text(enabled ? "All eligible jobs can start immediately. This setting persists after restart." : "Stop automatic scheduling for all jobs? Active runs will continue.")
+                    .font(.caption).fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button("Cancel") { schedulingChoice = nil }
+                    Button(enabled ? "Enable scheduling" : "Disable scheduling") {
+                        schedulingChoice = nil
+                        Task { await model.setScheduling(enabled) }
+                    }
+                }
             }
             if let failure = model.startupFailure {
                 VStack(alignment: .leading, spacing: 6) {

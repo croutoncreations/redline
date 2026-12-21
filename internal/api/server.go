@@ -97,6 +97,7 @@ type Server struct {
 	push               *push.Dispatcher
 	revision           workspace.RevisionResolver
 	artifacts          artifacts.Reader
+	schedulerMu        sync.Mutex
 	scheduler          *autoscheduler.Loop
 	usageMonitor       *autoscheduler.Loop
 	profileLogins      *profileLogins
@@ -539,6 +540,8 @@ func newServer(
 	mux.HandleFunc("POST /v1/scheduler/evaluate", server.evaluateScheduler)
 	mux.HandleFunc("POST /v1/scheduler/execute", server.executeScheduler)
 	mux.HandleFunc("GET /v1/scheduler/status", server.schedulerStatus)
+	mux.HandleFunc("POST /v1/scheduler/enable", server.setScheduling)
+	mux.HandleFunc("POST /v1/scheduler/disable", server.setScheduling)
 	mux.HandleFunc("GET /v1/usage-monitor/status", server.usageMonitorStatus)
 	mux.HandleFunc("GET /v1/scheduler/decisions", server.listDecisions)
 	mux.HandleFunc("GET /v1/scheduler/attempts", server.listAttempts)
@@ -2016,7 +2019,10 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	if request.Enabled != nil && !*request.Enabled {
 		task.State = domain.Disabled
 	}
-	if err := s.store.CreateTask(r.Context(), task, s.now()); err != nil {
+	s.schedulerMu.Lock()
+	err = s.store.CreateTask(r.Context(), task, s.now())
+	s.schedulerMu.Unlock()
+	if err != nil {
 		writeError(w, err)
 		return
 	}

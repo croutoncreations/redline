@@ -135,3 +135,22 @@ func TestConcurrentCyclesAreSerialized(t *testing.T) {
 		t.Fatalf("maximum concurrent dispatches = %d", maximum.Load())
 	}
 }
+
+func TestEnableRunningLoop(t *testing.T) {
+	dispatched := make(chan struct{}, 3)
+	l := scheduler.NewLoop(false, time.Hour, []string{"test"}, func(context.Context, string) error { dispatched <- struct{}{}; return nil })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go l.Run(ctx)
+	l.SetEnabled(true)
+	select {
+	case <-dispatched:
+	case <-time.After(3 * time.Second):
+		t.Fatal("no immediate dispatch")
+	}
+	l.SetEnabled(false)
+	l.RunCycle(ctx, time.Now())
+	if len(dispatched) != 0 || l.Status().NextCycleAt != nil || l.Status().Enabled {
+		t.Fatal("disabled loop dispatched")
+	}
+}

@@ -312,6 +312,7 @@ class MainActivity : ComponentActivity() {
                                 onOpen = { id -> firesaleModel.selectAccount(id); firesaleSheetOpen = true },
                                 onStop = firesaleModel::stop,
                             ),
+                            onSetScheduling = usageModel::setScheduling,
                             onControlProvider = { id, control ->
                                 usageModel.controlProvider(id, control)
                             },

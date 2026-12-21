@@ -236,3 +236,26 @@ func TestCooldownLabelRoundsSubSecondRemainderUp(t *testing.T) {
 		}
 	}
 }
+
+func TestSchedulingControls(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" {
+			fmtBody := `{"scheduler":{"enabled":false},"providers":[]}`
+			w.Write([]byte(fmtBody))
+			return
+		}
+		if r.Method != "POST" || r.URL.Path != "/v1/scheduler/enable" {
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+		}
+		w.Write([]byte("{}"))
+	}))
+	defer server.Close()
+	client := NewClient(server.URL, "token")
+	data, err := client.FetchUsage()
+	if err != nil || !strings.Contains(data, `"scheduling_enabled":false`) {
+		t.Fatalf("%s %v", data, err)
+	}
+	if err := client.SetScheduling(true); err != nil {
+		t.Fatal(err)
+	}
+}

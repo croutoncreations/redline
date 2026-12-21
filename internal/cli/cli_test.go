@@ -1394,3 +1394,20 @@ func TestOpenUsageConnectionGuidance(t *testing.T) {
 		}
 	}
 }
+
+func TestLiveSchedulerControl(t *testing.T) {
+	for _, action := range []string{"enable", "disable"} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != "POST" || r.URL.Path != "/v1/scheduler/"+action {
+				t.Errorf("%s %s", r.Method, r.URL.Path)
+			}
+			fmt.Fprintf(w, `{"enabled":%t}`, action == "enable")
+		}))
+		var out bytes.Buffer
+		code := cli.Run([]string{"--api", server.URL, "scheduler", action}, &out, &out, time.Now)
+		server.Close()
+		if code != 0 || !strings.Contains(out.String(), "enabled") {
+			t.Fatal(out.String())
+		}
+	}
+}
