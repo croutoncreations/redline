@@ -104,8 +104,8 @@ private fun UsageScreenContent(
             state.view?.schedulingEnabled?.let { enabled ->
                 var confirm by remember(enabled) { mutableStateOf(false) }
                 val action = if (enabled) "Disable" else "Enable"
-                TextButton(onClick = { confirm = true }) {
-                    Text(if (enabled) "Scheduling on · Disable…" else "Scheduling off · Enable…")
+                TextButton(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (enabled) "Scheduling on · Disable scheduling" else "Scheduling off · Enable scheduling")
                 }
                 if (confirm) AlertDialog(
                     onDismissRequest = { confirm = false },

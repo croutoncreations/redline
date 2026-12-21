@@ -1136,11 +1136,15 @@ test.describe('Cursor usage card in another timezone', () => {
 test('mobile scheduling controls require confirmation', async ({page}) => {
   const dashboard = dashboardFixture(); dashboard.scheduler.enabled = false;
   const state = await loadMobileDashboard(page,{dashboard});
+  await page.setViewportSize({ width: 320, height: 640 });
   const button = page.locator('#m-scheduler');
+  await expect(button).toHaveText('Scheduling off · Enable scheduling');
+  expect(await button.evaluate(el => el.clientWidth >= 280 && el.scrollWidth <= el.clientWidth)).toBe(true);
   page.once('dialog',dialog => dialog.dismiss());
   await button.click();
   expect(state.requests.some(r => r.path === '/v1/scheduler/enable')).toBe(false);
   page.once('dialog',dialog => dialog.accept());
   await button.click();
-  await expect(button).toContainText('Scheduling on');
+  await expect(button).toHaveText('Scheduling on · Disable scheduling');
+  expect(await button.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
 });

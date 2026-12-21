@@ -1601,7 +1601,7 @@ $('#m-scheduler').addEventListener('click', async () => {
 
 function render(data) {
   $('#m-scheduler').hidden = typeof data.scheduler?.enabled !== 'boolean';
-  $('#m-scheduler').textContent = data.scheduler?.enabled ? 'Scheduling on · Disable…' : 'Scheduling off · Enable…';
+  $('#m-scheduler').textContent = data.scheduler?.enabled ? 'Scheduling on · Disable scheduling' : 'Scheduling off · Enable scheduling';
   dashboard = data;
   taskNames = new Map((data.tasks || []).map(t => [t.id, t.name]));
   providerMap = new Map((data.providers || []).map(p => [p.id, p]));
