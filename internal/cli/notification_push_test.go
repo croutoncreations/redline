@@ -38,3 +38,15 @@ func TestNotificationTestPushCommand(t *testing.T) {
 		})
 	}
 }
+
+func TestNotificationTestPushCommandSingularDevice(t *testing.T) {
+	relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"id":1,"status":"delivered","payload":{"title":"Test","message":"Sample"},"push":{"configured":true,"woken":1}}`)
+	}))
+	defer relay.Close()
+	var out, errOut bytes.Buffer
+	code := cli.RunWithInput([]string{"--api", relay.URL, "notification", "test", "--push"}, strings.NewReader(""), &out, &errOut, time.Now)
+	if code != 0 || !strings.Contains(out.String(), "Push: 1 device woken\n") {
+		t.Fatalf("code=%d out=%s err=%s", code, &out, &errOut)
+	}
+}

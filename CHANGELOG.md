@@ -182,6 +182,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- `redline notification test --push` says "1 device woken" instead of "1 devices woken".
 - Launch metrics' `short_windows.lowest_remaining` no longer comes from a 5-hour reading taken
   after that window reset, and is left out when no reading falls inside a window.
 - A Codex usage response whose 5-hour or weekly window has no reset time is now rejected as
