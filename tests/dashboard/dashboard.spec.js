@@ -24,6 +24,32 @@ test('renders operational state and applies live dashboard events', async ({ pag
   await expect(page.getByText('reconnecting')).toBeVisible();
 });
 
+test('an OpenUsage card with no local login says dispatch is held and why', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  const [claude] = dashboard.providers;
+  claude.run_login_unknown = 'OpenUsage card claude@f48a43e1 is not tied to a Claude login on this Mac, so runs would spend the default login; usage is shown but work holds. Bind the account to its Claude Code profile with `redline account add-profile`';
+  claude.latest_decision = { decision: 'RUN', mode: 'pace_threshold', reason: 'stale' };
+  await loadDashboard(page, { dashboard });
+  const card = page.locator('[data-provider-id="claude-main"]');
+  await expect(card.locator('.provider-pressure')).toHaveText('Dispatch held · login unknown');
+  await page.getByRole('button', { name: 'Show Claude usage details' }).click();
+  await expect(card).toContainText('redline account add-profile');
+});
+
+test('an unreadable active five-hour window is unavailable, never unrestricted', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  const [claude] = dashboard.providers;
+  delete claude.snapshot.short;
+  claude.snapshot.short_window_unavailable = true;
+  claude.snapshot.allowances = (claude.snapshot.allowances || []).filter(a => a.key !== 'session');
+  await loadDashboard(page, { dashboard });
+  const card = page.locator('[data-provider-id="claude-main"]');
+  await expect(card.locator('.provider-trigger')).toContainText('5h unavailable · dispatch held');
+  await expect(card).not.toContainText('No 5h limit');
+  await page.getByRole('button', { name: 'Show Claude usage details' }).click();
+  await expect(card.locator('[data-testid="short-window-unavailable"]')).toContainText('dispatch holds until readable');
+});
+
 test('shows banked resets with their expiry, and nothing when the provider does not report them', async ({ page }) => {
   const dashboard = dashboardFixture();
   const [claude, codex] = dashboard.providers;
@@ -36,7 +62,7 @@ test('shows banked resets with their expiry, and nothing when the provider does 
   const claudeResets = page.locator('[data-provider-id="claude-main"] .banked-resets');
   await expect(claudeResets).toContainText('Banked resets');
   await expect(claudeResets).toContainText('1 available');
-  await expect(claudeResets).toContainText(/Expires in \d+ days · Oct 2[23]/);
+  await expect(claudeResets).toContainText(/Expires in 3 months · Oct 2[23]/);
   await expect(claudeResets).not.toHaveClass(/soon/);
 
   await page.getByRole('button', { name: 'Show Codex usage details' }).click();
@@ -48,6 +74,126 @@ test('shows banked resets with their expiry, and nothing when the provider does 
   await page.getByRole('button', { name: 'Show Claude usage details' }).click();
   await expect(page.locator('[data-provider-id="claude-main"] .provider-detail')).toContainText('Fable');
   await expect(page.locator('[data-provider-id="claude-main"] .banked-resets')).toHaveCount(0);
+});
+
+test('an announced Codex reset is noted on the card and in its details, and a passed one is not', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  const [claude, codex] = dashboard.providers;
+  codex.pending_reset = { kind: 'PROMISED', expected_by: '2026-07-20T21:00:00Z', source: 'thsottiaux', url: 'https://x.com/thsottiaux/status/1', announcement_key: 'announcement:1', firesale: true };
+  await loadDashboard(page, { dashboard });
+
+  const note = page.locator('[data-provider-id="codex-main"] [data-testid="pending-reset"]');
+  await expect(note).toBeVisible();
+  // The deadline is when the reset is due by, not when it happens.
+  await expect(note).toContainText(/^Announced reset by .* \(in 2 hrs\) · firesale running$/);
+  await expect(page.locator('[data-provider-id="claude-main"] [data-testid="pending-reset"]')).toHaveCount(0);
+
+  // Screen readers hear it too: the card's button label carries it.
+  await page.getByRole('button', { name: /Show Codex usage details\. Announced reset by/ }).click();
+  const detail = page.locator('[data-provider-id="codex-main"] [data-testid="pending-reset-detail"]');
+  await expect(detail).toContainText('Announced reset');
+  await expect(detail).toContainText('unconfirmed');
+  await expect(detail).toContainText('Promised to land by');
+  await expect(detail).toContainText('Announced by @thsottiaux');
+  await expect(detail).toContainText('not confirmed for this account');
+  await expect(detail.locator('a')).toHaveAttribute('href', 'https://x.com/thsottiaux/status/1');
+
+  // Feed data is untrusted: a non-https link is never made clickable.
+  codex.pending_reset.url = 'javascript:alert(1)';
+  await loadDashboard(page, { dashboard });
+  await page.getByRole('button', { name: /Show Codex usage details/ }).click();
+  await expect(page.locator('[data-provider-id="codex-main"] [data-testid="pending-reset-detail"]')).toContainText('Announced by @thsottiaux');
+  await expect(page.locator('[data-provider-id="codex-main"] [data-testid="pending-reset-detail"] a')).toHaveCount(0);
+
+  codex.pending_reset.expected_by = '2026-07-20T18:00:00Z';
+  await loadDashboard(page, { dashboard });
+  await expect(page.locator('[data-provider-id="codex-main"] [data-testid="pending-reset"]')).toHaveCount(0);
+  expect(claude.pending_reset).toBeUndefined();
+});
+
+test('an untouched five hour window reads as full and starting on first use', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  const [claude] = dashboard.providers;
+  // The provider starts the window's clock on first use, so an unused one has
+  // no reset time. It is full -- not missing -- and no reset is invented.
+  delete claude.snapshot.short;
+  claude.snapshot.allowances = (claude.snapshot.allowances || []).filter(a => a.key !== 'session');
+  claude.snapshot.short_window_not_started = true;
+  await loadDashboard(page, { dashboard });
+
+  const card = page.locator('[data-provider-id="claude-main"]');
+  await expect(card).not.toContainText('No 5h limit');
+  await expect(card).toContainText('5h 100% · starts on first use');
+  await page.getByRole('button', { name: 'Show Claude usage details' }).click();
+  const window = card.locator('[data-testid="short-window-not-started"]');
+  await expect(window).toContainText('5-hour window');
+  await expect(window).toContainText('100% left');
+  await expect(window).toContainText('Starts on first use · resets 5h after');
+});
+
+test('splits banked resets by kind with each expiry, and falls back when details are incomplete', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  const [claude] = dashboard.providers;
+  // Two full resets with different expiries and three Fable resets sharing one,
+  // as Claude reports them; the fixture clock is 2026-07-20.
+  claude.snapshot.banked_resets = 5;
+  claude.snapshot.banked_resets_expire_at = '2026-07-22T19:00:00Z';
+  claude.snapshot.banked_reset_details = [
+    { id: 'full-a', kind: 'full', expires_at: '2026-07-22T19:00:00Z', resets_left: 1 },
+    { id: 'full-b', kind: 'full', expires_at: '2026-08-16T04:59:00Z', resets_left: 1 },
+    { id: 'fable-a', kind: 'fable', expires_at: '2027-03-09T07:59:00Z', resets_left: 1 },
+    { id: 'fable-b', kind: 'fable', expires_at: '2027-03-09T07:59:00Z', resets_left: 1 },
+    { id: 'fable-c', kind: 'fable', expires_at: '2027-03-09T07:59:00Z', resets_left: 1 },
+  ];
+  await loadDashboard(page, { dashboard });
+  await page.getByRole('button', { name: 'Show Claude usage details' }).click();
+  const resets = page.locator('[data-provider-id="claude-main"] .banked-resets');
+  await expect(resets).toContainText('5 available');
+  const full = resets.locator('[data-reset-kind="full"]');
+  await expect(full).toContainText('Full resets');
+  await expect(full.locator('.reset')).toHaveCount(2);
+  await expect(full.locator('.reset').nth(0)).toContainText(/Expires Jul 22, .* · in 2 days/);
+  await expect(full.locator('.reset').nth(0)).toHaveClass(/soon/);
+  await expect(full.locator('.reset').nth(1)).toContainText(/Expires Aug 1[56], .* · in 4 weeks/);
+  await expect(full.locator('.reset').nth(1)).not.toHaveClass(/soon/);
+  const fable = resets.locator('[data-reset-kind="fable"]');
+  await expect(fable).toContainText('Fable resets');
+  await expect(fable).toContainText(/All expire Mar [89], 2027/);
+  await expect(fable.locator('.reset.soon')).toHaveCount(0);
+  await expect(fable.locator('.help')).toHaveAttribute('data-help', /doesn't reset the whole week/);
+
+  // Details that do not account for the whole count are not trusted.
+  claude.snapshot.banked_reset_details = claude.snapshot.banked_reset_details.slice(0, 2);
+  await loadDashboard(page, { dashboard });
+  await page.getByRole('button', { name: 'Show Claude usage details' }).click();
+  await expect(resets.locator('[data-reset-kind]')).toHaveCount(0);
+  await expect(resets).toContainText('Next expires in 2 days');
+});
+
+test('banked resets show held resets apart from the count and say why a reset is unusable', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  const [claude] = dashboard.providers;
+  // Paused and not-yet-started grants are held but not in the count.
+  claude.snapshot.banked_resets = 2;
+  claude.snapshot.banked_reset_details = [
+    { id: 'full-a', kind: 'full', expires_at: '2026-08-16T04:59:00Z', resets_left: 1 },
+    { id: 'full-paused', kind: 'full', expires_at: '2026-08-20T04:59:00Z', resets_left: 1, paused: true, unavailable_reason: 'paused' },
+    { id: 'fable-a', kind: 'fable', expires_at: '2027-03-09T07:59:00Z', resets_left: 1, unavailable_reason: 'blocked_seven_day' },
+    { id: 'opus-later', kind: 'opus', starts_at: '2026-08-01T00:00:00Z', expires_at: '2026-09-01T00:00:00Z', resets_left: 1, unavailable_reason: 'not_started' },
+  ];
+  await loadDashboard(page, { dashboard });
+  await page.getByRole('button', { name: 'Show Claude usage details' }).click();
+  const resets = page.locator('[data-provider-id="claude-main"] .banked-resets');
+  await expect(resets).toContainText('2 available');
+  const full = resets.locator('[data-reset-kind="full"]');
+  await expect(full.locator('.meter-head b')).toHaveText('1 +1 held');
+  await expect(full.locator('.reset')).toHaveCount(2);
+  await expect(full.locator('.reset.hint')).toHaveText('1 paused');
+  await expect(resets.locator('[data-reset-kind="fable"] .reset.hint')).toHaveText("Can't be used while you're at your weekly limit");
+  const opus = resets.locator('[data-reset-kind="opus"]');
+  await expect(opus.locator('.meter-head span')).toHaveText(/^Opus reset \?/);
+  await expect(opus.locator('.meter-head b')).toHaveText('0 +1 held');
+  await expect(opus.locator('.reset.hint')).toHaveText("Isn't active yet");
 });
 
 test('labels synthetic demo data prominently without affecting production dashboards', async ({ page }) => {
@@ -110,6 +256,20 @@ test('uses surplus-first wording for pace waits', async ({ page }) => {
   const codex = page.getByRole('button', { name: 'Show Codex usage details' });
   await expect(codex).toContainText('6% capacity surplus');
   await expect(codex).not.toContainText('behind pace');
+});
+
+// "Stale" alone sent people looking in the wrong place. A provider that is
+// stale because its CLI signed out says so, with the fix, without expanding.
+test('a signed-out provider says so and names the fix', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  dashboard.providers[0].snapshot_stale = true;
+  dashboard.providers[0].error = 'Usage data is stale; scheduling is paused until a fresh snapshot is available. Claude Code is signed out on this Mac; run `claude auth login` to sign in again';
+  dashboard.providers[0].usage_source = { active: 'openusage', reason: 'signed_out', last_error: 'native usage source: Claude Code is signed out on this Mac; run `claude auth login` to sign in again', consecutive_failures: 3 };
+  await loadDashboard(page, { dashboard });
+  const claude = page.getByRole('button', { name: 'Show Claude usage details' });
+  await expect(claude).toContainText('Signed out');
+  await expect(claude).toContainText('claude auth login');
+  await expect(claude).not.toContainText('53% weekly');
 });
 
 test('does not present a stale usage percentage as current', async ({ page }) => {
@@ -217,6 +377,35 @@ test('creates a scheduled job with tier and recurrence settings', async ({ page 
   expect(state.requests.find(item => item.path === '/v1/tasks').body).toMatchObject({ priority: 82, dispatch_tier: 'expiring', type: 'recurring', min_interval: '7d', require_repo_change: true, enabled: true });
 });
 
+test('announces job scheduling help in the keyboard job-creation flow', async ({ page }) => {
+  await loadDashboard(page);
+  await page.getByRole('button', { name: '+ New job' }).click();
+  await expect(page.locator('#task-dialog')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Close' }).focus();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+
+  const help = page.getByRole('note', { name: /^Priority help:/ });
+  await expect(help).toBeFocused();
+  await expect(help).toHaveAccessibleName('Priority help: When several jobs are eligible at the same time, the one with the highest priority is dispatched first.');
+
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#task-priority')).toBeFocused();
+  await expect(page.locator('#task-priority')).toHaveAccessibleName('Priority');
+
+  await page.keyboard.press('Tab');
+  const runWhenHelp = page.getByRole('note', { name: /^Run when help:/ });
+  await expect(runWhenHelp).toBeFocused();
+  await expect(runWhenHelp).toHaveAccessibleName("Run when help: How much capacity surplus must build up before this job runs. Standard surplus runs earliest; Near expiry waits until allowance is close to resetting unused. Firesale runs only when the policy's firesale trigger fires (a large surplus about to expire).");
+
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#task-tier')).toBeFocused();
+  await expect(page.locator('#task-tier')).toHaveAccessibleName('Run when');
+});
+
 test('creates a firesale job with an optional faster interval', async ({ page }) => {
   const state = await loadDashboard(page);
   await page.getByRole('button', { name: '+ New job' }).click();
@@ -247,6 +436,14 @@ test('shows the firesale badge and faster recurring interval in the queue', asyn
   await expect(page.locator('[data-provider-id="codex-main"] .provider-detail')).toContainText("All job tiers are eligible; firesale intervals and the provider's firesale concurrency limit are in effect.");
 });
 
+test('shows a recurring interval that is not a whole number of hours exactly', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  dashboard.tasks[0].min_interval = 90 * 60 * 1e9;
+  dashboard.tasks[0].firesale_min_interval = 330 * 60 * 1e9;
+  await loadDashboard(page, { dashboard });
+  await expect(page.locator('[data-task-row="audit-auth"]')).toContainText('90m minimum · 330m in firesale');
+});
+
 test('warns when a firesale job uses a provider policy without a firesale trigger', async ({ page }) => {
   const dashboard = dashboardFixture();
   dashboard.policies.standard.firesale_trigger = .45;
@@ -259,6 +456,7 @@ test('warns when a firesale job uses a provider policy without a firesale trigge
   await page.locator('#task-tier').selectOption('firesale');
   await expect(warning).toBeVisible();
   await expect(warning).toContainText('no firesale trigger');
+  await expect(page.locator('#task-tier')).toHaveAccessibleDescription(/no firesale trigger/);
   await expect(page.locator('#task-tier').locator('..').locator('.help')).toHaveAttribute('data-help', /Firesale runs only when the policy's firesale trigger fires \(a large surplus about to expire\)\./);
   await page.locator('#task-profile').selectOption('pi-custom');
   await expect(warning).toBeHidden();
@@ -266,6 +464,7 @@ test('warns when a firesale job uses a provider policy without a firesale trigge
   await expect(warning).toBeVisible();
   await page.locator('#task-tier').selectOption('behind');
   await expect(warning).toBeHidden();
+  await expect(page.locator('#task-tier')).not.toHaveAttribute('aria-describedby');
 });
 
 test('hides and clears the firesale interval for one-off jobs', async ({ page }) => {
@@ -664,6 +863,40 @@ test('refresh detection recomputes defaults from newly available capabilities', 
 
   await expect(page.locator('#onboarding-provider')).toHaveValue('codex-main');
   await expect(page.locator('#onboarding-harness')).toHaveValue('codex-cli');
+});
+
+test('refresh detection can be used again after a harness is installed', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  dashboard.tasks = [];
+  const pageErrors = [];
+  const forcedDetections = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (url.pathname === '/v1/profile-options' && url.searchParams.get('refresh') === 'true') forcedDetections.push(url.pathname);
+  });
+  const notInstalled = () => profileOptionsFixture().harnesses.map(harness => ({
+    ...harness, installed: harness.id === 'command',
+  }));
+  const state = await loadDashboard(page, {
+    dashboard, profiles: [], waitForReady: false,
+    profileOptions: { ...profileOptionsFixture(), harnesses: notInstalled() },
+  });
+  await page.getByRole('button', { name: 'Continue' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Set up Redline' });
+  const refreshButton = page.getByRole('button', { name: 'Refresh detection' });
+  await expect(dialog).toContainText('Install Claude Code');
+
+  await refreshButton.click();
+  await expect(refreshButton).toBeEnabled();
+
+  state.profileOptions = profileOptionsFixture();
+  await refreshButton.click();
+
+  await expect(dialog).toContainText('Claude Code · Installed');
+  await expect(refreshButton).toBeEnabled();
+  expect(forcedDetections).toHaveLength(2);
+  expect(pageErrors).toEqual([]);
 });
 
 test('prefers the provider whose compatible harness is installed', async ({ page }) => {
@@ -1101,6 +1334,7 @@ test('loads both run log streams and controls an existing task', async ({ page }
   await expect(page.locator('#log-content')).toContainText('warning from stderr');
   await page.getByRole('button', { name: 'Close' }).click();
 
+  await expect(page.getByRole('button', { name: 'Manage Audit authentication' })).toBeVisible();
   await page.getByRole('row').filter({ hasText: 'Audit authentication' }).click();
   await expect(page.getByRole('dialog', { name: 'Manage scheduled job' })).toBeVisible();
 	await page.locator('#task-priority').fill('75');
@@ -1196,6 +1430,30 @@ test('renders form dropdowns at the same height as text fields', async ({ page }
   expect(new Set(Object.values(profile)).size, JSON.stringify(profile)).toBe(1);
 });
 
+test('a Team seat with no weekly limit renders "not reported" instead of failing', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  const [claude] = dashboard.providers;
+  // OpenUsage Team seats report no account-wide weekly window.
+  delete claude.snapshot.weekly;
+  claude.snapshot.allowances = (claude.snapshot.allowances || []).filter(a => a.key !== 'weekly');
+  claude.snapshot.weekly_unavailable = true;
+  await loadDashboard(page, { dashboard });
+  const card = page.locator('[data-provider-id="claude-main"]');
+  await page.getByRole('button', { name: 'Show Claude usage details' }).click();
+  await expect(card.locator('[data-testid="weekly-not-reported"]')).toContainText('not reported');
+  await expect(card).not.toContainText('NaN');
+  // The compact row: no weekly bar or weekly percent. The number it has is
+  // the 5-hour window, shown and labelled as such, and it says why dispatch holds.
+  await expect(card).not.toContainText(/\d+% weekly/);
+  await expect(card.getByRole('progressbar', { name: /weekly remaining/ })).toHaveCount(0);
+  await expect(card.locator('.provider-copy-line b')).toHaveText('62% 5h');
+  await expect(card.getByRole('progressbar', { name: '62% 5-hour remaining' })).toHaveCount(1);
+  await expect(card.locator('.provider-trigger')).toContainText('5h 62% · resets');
+  await expect(card.locator('.provider-trigger')).toContainText('Weekly not reported');
+  await expect(card.locator('.provider-pressure')).toHaveText('Dispatch held · weekly not reported');
+});
+
+
 
 test('repository validation feedback keeps onboarding on the workspace step and allows correction', async ({ page }) => {
   const dashboard = dashboardFixture(); dashboard.tasks = [];
@@ -1252,4 +1510,18 @@ test('scheduler instructions safely render unknown paths and support Windows hos
   await expect(page.locator('#scheduler-config-path img')).toHaveCount(0);
   await expect(page.locator('#scheduler-restart-command')).toContainText("tester's".replace("'", "''"));
   await expect(page.locator('#scheduler-config-fallback')).toBeHidden();
+});
+
+// A meter shows how much allowance is left: green while healthy, amber below
+// 35% and red below 15%. Red is for trouble, so a healthy bar is never red.
+test('allowance bars are green when healthy, amber when low and red when nearly gone', async ({ page }) => {
+  await loadDashboard(page);
+  const fill = await page.evaluate(() => Object.fromEntries([...document.styleSheets].flatMap(sheet => [...sheet.cssRules])
+    .filter(rule => rule.selectorText && /progress-value/.test(rule.selectorText))
+    .flatMap(rule => rule.selectorText.split(',').map(selector => [selector.trim(), rule.style.background || rule.style.backgroundColor]))));
+  for (const bar of ['.compact-progress', '.meter-progress']) {
+    expect(fill[`${bar}::-webkit-progress-value`]).toBe('var(--green)');
+    expect(fill[`${bar}.warn::-webkit-progress-value`]).toBe('var(--amber)');
+  }
+  expect(fill['.meter-progress.danger::-webkit-progress-value']).toBe('rgb(255, 123, 114)');
 });

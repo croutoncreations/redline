@@ -169,7 +169,7 @@ func (s *Server) startResetFiresale(ctx context.Context, a resetsignal.Announcem
 // event ends it. Claims precede notification delivery (at most once).
 func (s *Server) reconcileResetSignalFiresales(ctx context.Context) error {
 	notices, err := s.reconcileResetSignalFiresalesLocked(ctx)
-	return errors.Join(err, s.deliverFiresaleNotices(ctx, notices))
+	return errors.Join(err, s.deliverFiresaleNotices(ctx, notices), s.reconcileManualFiresales(ctx))
 }
 
 func (s *Server) reconcileResetSignalFiresalesLocked(ctx context.Context) ([]firesaleNotice, error) {
@@ -248,7 +248,7 @@ func (s *Server) resetFiresaleUsageRefilled(ctx context.Context, sale store.Rese
 		return false, nil
 	}
 	// Snapshots are keyed by the configured usage provider, not the account ID.
-	snapshot, _, err := s.store.LatestSnapshot(ctx, s.config.Providers[sale.ProviderAccountID].Provider)
+	snapshot, _, err := s.store.LatestSnapshot(ctx, sale.ProviderAccountID, s.config.Providers[sale.ProviderAccountID].Provider)
 	if errors.Is(err, store.ErrNotFound) {
 		return false, nil
 	}

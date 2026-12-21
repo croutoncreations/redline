@@ -40,8 +40,11 @@ active device sessions survive restarts, and `last_used_at` updates at most once
 | View data; create/edit/manage jobs and profiles; start runs | Allowed | Allowed |
 | Pause/resume providers; start/stop firesales | Allowed | Allowed |
 | Redeem banked resets (including dry runs) | Allowed | Only with `api.paired_devices.allow_reset_redemption: true` (default false) |
+| Point a runtime connection at a new URL or credential (create, or change `transport`/`url`/`credential_*`/`desktop_config_path`) | Allowed | Forbidden (Hermes Desktop import excepted) |
 | Create pairing tokens (`POST /v1/pairing`) | Allowed | Forbidden |
 | List/revoke devices | Allowed | Forbidden |
+| List push registrations | Allowed | Forbidden |
+| Register/remove own push token | Forbidden | Allowed (device session required) |
 | Test notifications (`POST /v1/notifications/test`) | Allowed | Forbidden |
 | Rotate API token | Local owner CLI only | No HTTP endpoint |
 
@@ -59,6 +62,23 @@ upgrading.
 `last_used_at`, and optional `revoked_at`; neither raw tokens nor hashes are returned.
 `DELETE /v1/devices/{id}` revokes a session (`204`, or `404` for an unknown ID). Revoked credentials
 receive `401`. Pairing redeem optionally accepts `name` and `kind` (default `browser`).
+
+`POST /v1/devices/session` (owner only) exchanges the owner credential for a new device session:
+body `{"name":"Pixel 9","kind":"mobile"}`, response `201`
+`{"token":"...","device":{"id","name","kind"}}` with `Cache-Control: no-store`. Phones paired
+before device sessions hold the owner token; they call this once to move to a scoped, revocable
+credential without re-pairing. A device session calling it gets `403`.
+
+## Push registrations
+
+See [push notifications](push-notifications.md) for configuration, privacy, validation, and examples.
+`PUT /v1/push/registration` and `DELETE /v1/push/registration` require a device session and
+return 204; the owner bearer gets 403. Owner-only `GET /v1/push/registrations` returns
+`{registrations: [...], dropped: N, coalesced: N}` with device id/name, platform, provider,
+a token suffix (never the full token), and updated_at. Revoked/rotated sessions are excluded.
+`POST /v1/notifications/test` accepts `"push": true` to await test wakes and adds
+`"push": {"configured": false, "woken": 0}` to its delivery response when push is disabled.
+The global notifications enabled switch still applies (409 when off).
 
 ## Remote access
 
@@ -80,6 +100,61 @@ scheduler decisions, and bounded run-log tails. Jobs and execution profiles can 
 managed there. A server-sent event stream (`/v1/dashboard/events`) keeps the page current while it
 is open; the aggregate API does not expose task prompts or lifecycle commands.
 
+`providers[]` is in display order, and clients keep it rather than sorting:
+
+1. Accounts whose `account_status` is not `ok`, in ID order.
+2. Accounts with something to lose, soonest deadline first. The deadline is the earlier of:
+   - the reset of the window the account is paced against, if at least 10% of that window is left.
+     That is the weekly, monthly or credit-grant window; or the 5-hour window when no weekly limit
+     is reported, or when the weekly reset has passed since the last reading. A current weekly
+     window with less than 10% left gives no deadline; the 5-hour window is not used instead.
+   - the expiry of a spendable banked reset (not paused, already started). This counts however
+     little of the window is left.
+3. Accounts with neither.
+
+Ties keep ID order. Paused accounts are not treated differently.
+
+When `cursor_usage` is enabled, `/v1/dashboard` also carries a `cursor_usage` report.
+`GET /v1/cursor-usage` returns the same report under the `cursor` key in a stable envelope:
+
+```json
+{"generated_at":"2026-11-24T18:30:00Z","cursor":{"source":"openusage","meters":[],"balances":[]}}
+```
+
+`cursor` is `null` when no report is available. The report is display-only and includes Grok Bot,
+on-demand spend and credits. A separate `provider: cursor` account is scheduled only from the
+monthly subscription pools; see [Cursor](profiles-and-tasks.md#cursor). A monthly account window
+carries `snapshot.weekly.period_seconds` (about 2592000); clients should label it monthly.
+
+An API credits account (`provider` is `openai-api-credits` or `anthropic-api-credits`) carries
+its dollar balance in `snapshot.credits`. Its `snapshot.weekly` window mirrors the promotional
+balance as a fraction so generic clients keep working, but clients should show dollars:
+
+```json
+{"promo_remaining":62.40,"promo_granted":100,"next_expiring":62.40,
+ "effective_at":"2026-11-01T00:00:00Z","expires_at":"2026-12-01T00:00:00Z",
+ "paid_available":7.25,"min_promo_balance":5,"pacing":"firesale","firesale_window_seconds":259200,
+ "grants":[{"kind":"promo","amount":100,"remaining":62.40,"expires_at":"2026-12-01T00:00:00Z"},
+           {"kind":"other","amount":10,"remaining":7.25}]}
+```
+
+- Only the promotional balance (`promo_*`, `next_expiring`, `expires_at`) is scheduling
+  capacity. `paid_available` is purchased and other credit, shown but never scheduled; the
+  dashboards label it "Other credit".
+- `grants` lists grants that still hold money, soonest expiry first. `kind` is `promo`,
+  `purchase`, `auto_recharge` or `other`.
+- Grants end at 00:00 UTC, so show expiry dates in UTC.
+- An account whose session key is missing or rejected has `account_status: "signed_out"`; show
+  the fix (`redline account set-session-key <account>`), not the last balance.
+
+Keys are never accepted or returned over HTTP; they are set only with the CLI on the machine
+running Redline, and the API refuses to create API credits accounts.
+
+A provider with `run_login_unknown` set never dispatches work, whatever its latest decision
+says: it reads a non-default OpenUsage card, and a run would start as the default login. The
+field is the sentence to show. Its scheduler decisions have mode `login_unknown`. See
+[scheduling](scheduling.md#openusage-cards-and-run-logins).
+
 ## Endpoints
 
 ```text
@@ -87,9 +162,11 @@ GET  /v1/health
 GET  /v1/health/details?window={duration}
 GET  /v1/dashboard
 GET  /v1/dashboard/events
+GET  /v1/cursor-usage
 POST /v1/pairing
 POST /v1/pairing/redeem
 GET  /v1/devices
+POST /v1/devices/session
 DELETE /v1/devices/{id}
 POST /v1/providers/{account}/refresh
 GET  /v1/providers/{account}/status
@@ -124,6 +201,8 @@ GET  /v1/scheduler/status
 GET  /v1/usage-monitor/status
 GET  /v1/scheduler/attempts?provider={account}
 GET  /v1/metrics/launch?days={n}&provider={account}
+GET  /v1/metrics/rollovers?days={n}&provider={account}&exclude_early={bool}
+GET  /v1/metrics/efficiency?range={last|4|12|all}&provider={account}&exclude_early={bool}
 GET  /v1/runs
 GET  /v1/runs/completions?baseline=true
 GET  /v1/runs/completions?after={cursor}&limit={n}
@@ -133,13 +212,16 @@ GET  /v1/runs/{id}/logs?stream={stream}&tail_bytes={n}
 POST /v1/runs/{id}/read
 POST /v1/runs/read-all
 GET  /v1/notifications
+GET|POST /v1/firesales
+DELETE /v1/firesales/{account}
 ```
 
 `/v1/runs/completions?baseline=true` returns `{"cursor": n, "runs": []}` to start watching
 only future completions. Then request `?after=n&limit=100`, process the returned `runs` in
-completion order, and use the returned `cursor` for the next page. `limit` defaults to 100 and is
-capped at 100. The cursor is a durable, transactionally allocated completion sequence, not a wall
-clock; it covers tied timestamps, delayed commits, and service-recovered failed runs. A client
+completion order, and use the returned `cursor` for the next page. `limit` defaults to 100 and
+must be an integer from 1 through 100; out-of-range values return **400**. The cursor is a durable,
+transactionally allocated completion sequence, not a wall clock; it covers tied timestamps,
+delayed commits, and service-recovered failed runs. A client
 that restarts without saving its cursor should request a new baseline; it won't replay old runs.
 
 Run log responses are tail-bounded to 64 KiB and may only resolve regular files beneath the
@@ -169,6 +251,15 @@ history route accepts both owner and device authentication.
   spends nothing. It is ignored for dry runs. Unresolved redemptions are retried before selecting
   another reset. Completed successes return `replayed: true` and `completed_at` without a new
   provider call or verification claim.
+- Claude only: `"kind"` in the redeem body chooses which kind of reset to spend (`auto`, `full`,
+  `fable`, `weekly`, `session`, `opus`, `sonnet`). It reads the account's resets fresh at its limit
+  (`at_wall`) and picks as Claude Code's `/limit-reset` does; `auto` fits the limit reached.
+  `GET /v1/providers/{id}/banked-resets/choice?kind=…` returns the reset that would be spent,
+  without spending it, for a confirmation to bind with `expected_reset_id`. It answers **422** with
+  the reason and the kinds that can be used when none fits. Same authorization as redeem.
+- Both routes answer **409** for an account Redline cannot spend from: a non-default OpenUsage
+  card, or a second account on the provider's default login. A Claude Code profile account spends
+  from its own login ([details](scheduling.md#redeeming-banked-resets)).
 - `GET /v1/providers/{id}/banked-resets/redemptions` returns at most 20 recent attempts, newest
   first, including pending operations whose idempotency keys survive restarts. An ambiguous
   request finalized at expiry has outcome `unknown`; check the provider before trying another reset.
@@ -180,18 +271,76 @@ Example result:
 ```
 
 Outcomes are `redeemed`, `nothing_to_reset`, `unavailable`, `cooldown`, `gone`, `failed`, and
-`dry_run_ok`. `cooldown_until` is an optional RFC3339 timestamp; `resets_left` is optional.
+`dry_run_ok`. The redemption history can also show `unknown` if the reset expires before Redline
+can confirm whether the provider honored the request. Check the provider for the result.
+`cooldown_until` is an optional RFC3339 timestamp. `resets_left` is optional.
 Refill verification compares weekly remaining allowance and the reset boundary after a usage
 refresh. Unverified redemption still returns `redeemed` with a note. HTTP errors cover invalid
 requests, unknown providers, transport/storage failures, and **409** for an in-progress redemption
-or ambiguous local login (multiple configured accounts of the same provider type). Demo servers
+or an account Redline cannot spend from (see above). Refused accounts retain reminder
+notifications but cannot shorten the automatic reset horizon. Demo servers
 refuse both real and dry-run redemption with **409**, without reading credentials or sending requests.
 
 Attempts include `id`, `provider_account_id`, `reset_id`, `request_id`, `trigger`
 (`manual`, `automatic`, or `dry_run`), `state` (`pending` or `done`), `outcome`, `code`, `reason`,
-`created_at`, and optional `completed_at`. Transport failures remain pending with failure details
+`created_at`, and optional `completed_at`. A new pending attempt starts with an empty
+`outcome` (`""`). A transport failure sets `outcome` to `failed` and leaves `state` as `pending`
 so retries reuse the original key. Provider endpoints are fixed, not user-configurable, to prevent
 sending bearer tokens to another host. See [redemption safety and caveats](scheduling.md#redeeming-banked-resets).
+
+## Managed account weekly policy
+
+`POST /v1/accounts` and `PATCH /v1/accounts/{account}` accept `weekly_policy`
+(`""` for default hold, or `"session_only"` for Claude only) and `session_reserve`
+(a fraction in `[0,1)`, default 0.50 with `session_only`). A reserve without
+`session_only`, an unknown policy, or session-only on another provider is rejected.
+Both fields persist in `accounts.yaml` and appear in account responses; restart the
+service to apply changes. Setting `weekly_policy` to `""` clears a saved reserve.
+Main-config accounts remain read-only through this API.
+
+Dashboard providers include `weekly_policy` and the effective `session_reserve`.
+For opted-in accounts whose snapshot has `weekly_unavailable`, scheduling uses the
+session pool (plus required model pools), mode `session_only`, with no weekly number.
+See [scheduling](scheduling.md#claude-team-seats-without-a-reported-weekly-cap).
+
+## Manual firesales (any provider)
+
+Owner and paired-device principals may use all three routes; unauthenticated calls receive **401**.
+
+- `GET /v1/firesales` returns `{"manual":[{"account":"claude-main","started_at":"2026-10-27T12:00:00Z","deadline":"2026-10-27T12:15:00Z","started_by":"owner"}],"eligible":[{"account":"claude-main","label":"claude-main","provider":"claude","weekly_resets_at":null,"reason_unavailable":"weekly usage not reported"}]}`.
+  All configured accounts are listed, including paused accounts. Seats without a reported
+  weekly cap are unavailable unless they opt into `weekly_policy: session_only`; these
+  seats can start duration-based firesales, never spend the session reserve, and still
+  have a null `weekly_resets_at`. `weekly_resets_at` and
+  `reason_unavailable` are nullable. Reasons include `weekly usage not reported`,
+  `weekly allowance used up`, and `provider paused`; these warnings do not prevent a start,
+  except that a seat whose snapshot marks the weekly cap unavailable (`weekly_unavailable`)
+  and has not opted into `session_only` answers **409** `weekly usage not reported`.
+- `POST /v1/firesales` accepts `{"account":"claude-main","until":"15m"}` or
+  `{"account":"claude-main","until":"weekly_reset"}`. Durations must be **5m–168h** (seven days).
+  Returns **201** with the sale object shown in `manual`; restarting an active sale replaces its
+  deadline and returns **200**, preserving its original start time and actor. Invalid durations
+  receive **400**, unknown accounts **404**, unknown/past weekly resets **409** for `weekly_reset`,
+  and demo mode **409**. Reads use cached usage; they never fetch the provider.
+- `DELETE /v1/firesales/{account}` returns **204**, or **404** if no sale is active or the account
+  is unknown. It does not stop an announcement firesale.
+
+Sales survive restarts and end on stop (`stopped`), expiry (`deadline_passed`), or a weekly reset
+moving later by at least one hour (`completed`). Missing telemetry at start means there is no
+reset baseline: only stop or deadline can end that sale. Increasing remaining alone does not end it.
+`firesale.started` and `firesale.ended` data contain `trigger: "manual"`, `account`, `deadline`,
+`started_by` (`owner` or `device:<name>`), and `reason` (empty on start). Notices are claimed after
+persistence, delivered outside lifecycle locks, and not retried if delivery fails.
+
+To test a phone's Start action without a new event type, send
+`POST /v1/notifications/test` with `{"event":"reset.announced","provider":"claude-main"}`
+(owner only). This synthetic **PROMISED** announcement, titled "Test: Start a claude-main firesale?"
+and worded about that account rather than Codex, has a window end two hours ahead and adds
+`data.manual_account: "claude-main"` and `data.manual_for: "15m"`. Clients should prefer these keys
+when present: show **Start firesale (15m)** and POST `{"account":"claude-main","until":"15m"}`
+to `/v1/firesales`. Sending the sample without `provider` retains the **COMPLETED** kind, with no
+manual Start keys. Sending the test never itself starts work; using its Start action can start a
+real manual sale.
 
 ## Reset signals and firesales
 
@@ -199,6 +348,12 @@ sending bearer tokens to another host. See [redemption safety and caveats](sched
   time without fetching trackers. It adds `firesale: {active, mode, announcement_key, deadline,
   started_at, providers}`; times are RFC3339 UTC or null when inactive. Dashboard JSON includes
   this same state under `reset_signal` when monitoring is enabled.
+- Each Codex account in dashboard `providers[]` carries `pending_reset: {kind, expected_by,
+  window_certainty, source, url, announcement_key, firesale}` while the viable announcement is
+  PROMISED or SCHEDULED with a future deadline; it is absent otherwise. `expected_by` is the
+  deadline (the reset is due by then), and `firesale` is true when this account is in that
+  announcement's firesale. It is tracker evidence, not an account reset time. See
+  [reset signals](reset-signal-preview.md#expected-reset-note-on-account-cards).
 - `POST /v1/reset-signals/firesale` accepts `{"announcement_key":"announcement:123","action":"start"}`
   or `"action":"stop"`, returning the firesale object. Both owner and device principals may
   start/stop firesales (bearer or cookie); demo mode refuses with **409**. Both actions are idempotent.

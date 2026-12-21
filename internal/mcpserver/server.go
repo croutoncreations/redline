@@ -284,11 +284,11 @@ func New(client apiclient.Client) *mcp.Server {
 	mcp.AddTool(result, readTool("redline_profile_get", "Get execution profile",
 		"Get one execution profile, including harness, model, repository, workspace, and lifecycle hooks."), s.profileGet)
 	mcp.AddTool(result, readTool("redline_runtime_connections_list", "List runtime connections",
-		"List configured remote runtime connections without exposing credential contents."), s.runtimeConnectionsList)
+		"List configured remote runtime connections with a bounded response, without exposing credential contents."), s.runtimeConnectionsList)
 	mcp.AddTool(result, readTool("redline_runtime_connection_get", "Get runtime connection",
 		"Get one runtime connection and its credential reference, never the referenced secret."), s.runtimeConnectionGet)
 	mcp.AddTool(result, readTool("redline_agent_contexts_list", "List agent contexts",
-		"List configured runtime profiles, projects, and remote working directories."), s.agentContextsList)
+		"List configured runtime profiles, projects, and remote working directories with a bounded response."), s.agentContextsList)
 	mcp.AddTool(result, readTool("redline_agent_context_get", "Get agent context",
 		"Get one configured remote agent context."), s.agentContextGet)
 	mcp.AddTool(result, readTool("redline_runs_list", "List runs",
@@ -359,8 +359,10 @@ func (s *server) overview(ctx context.Context, _ *mcp.CallToolRequest, _ noInput
 	if err := s.client.Do(ctx, http.MethodGet, "/v1/dashboard", nil, &dashboard); err != nil {
 		return nil, Output{}, err
 	}
-	providersTruncated := len(dashboard.Providers) > maxOverviewItems
-	tasksTruncated := len(dashboard.Tasks) > maxOverviewItems
+	// Counted before bounding the lists, so the summary reports every item.
+	providerCount, taskCount := len(dashboard.Providers), len(dashboard.Tasks)
+	providersTruncated := providerCount > maxOverviewItems
+	tasksTruncated := taskCount > maxOverviewItems
 	dashboard.Providers = truncate(dashboard.Providers, maxOverviewItems)
 	dashboard.Tasks = truncate(dashboard.Tasks, maxOverviewItems)
 	dashboard.Runs = truncate(dashboard.Runs, 10)
@@ -377,7 +379,7 @@ func (s *server) overview(ctx context.Context, _ *mcp.CallToolRequest, _ noInput
 		"recent_runs": recentRuns, "recent_attempts": dashboard.Attempts,
 	}
 	summary := fmt.Sprintf("Redline is %s with %d provider(s), %d task(s), and %d active run(s).",
-		dashboard.Health.Status, len(dashboard.Providers), len(dashboard.Tasks), dashboard.Health.ActiveRuns)
+		dashboard.Health.Status, providerCount, taskCount, dashboard.Health.ActiveRuns)
 	return nil, Output{Summary: summary, Data: data}, nil
 }
 
@@ -392,6 +394,9 @@ func (s *server) providerStatus(ctx context.Context, _ *mcp.CallToolRequest, inp
 	}
 	summary := fmt.Sprintf("%s has %.1f%% weekly remaining and %s.",
 		input.ProviderAccountID, snapshot.Weekly.Remaining*100, short)
+	if snapshot.WeeklyUnavailable {
+		summary = fmt.Sprintf("%s does not report a weekly limit and %s.", input.ProviderAccountID, short)
+	}
 	return nil, Output{Summary: summary, Data: snapshot}, nil
 }
 
@@ -589,12 +594,12 @@ func (s *server) profileUpdate(ctx context.Context, _ *mcp.CallToolRequest, inpu
 	return nil, Output{Summary: fmt.Sprintf("Updated execution profile %s.", item.ID), Data: item}, nil
 }
 
-func (s *server) runtimeConnectionsList(ctx context.Context, _ *mcp.CallToolRequest, _ noInput) (*mcp.CallToolResult, Output, error) {
+func (s *server) runtimeConnectionsList(ctx context.Context, _ *mcp.CallToolRequest, input listInput) (*mcp.CallToolResult, Output, error) {
 	var items []domain.RuntimeConnection
 	if err := s.client.Do(ctx, http.MethodGet, "/v1/runtime-connections", nil, &items); err != nil {
 		return nil, Output{}, err
 	}
-	return nil, Output{Summary: fmt.Sprintf("Found %d runtime connections.", len(items)), Count: len(items), Data: items}, nil
+	return listOutput("runtime connection", items, input.Limit)
 }
 
 func (s *server) runtimeConnectionGet(ctx context.Context, _ *mcp.CallToolRequest, input idInput) (*mcp.CallToolResult, Output, error) {
@@ -651,12 +656,12 @@ func (s *server) runtimeConnectionDiscover(ctx context.Context, _ *mcp.CallToolR
 	}, nil
 }
 
-func (s *server) agentContextsList(ctx context.Context, _ *mcp.CallToolRequest, _ noInput) (*mcp.CallToolResult, Output, error) {
+func (s *server) agentContextsList(ctx context.Context, _ *mcp.CallToolRequest, input listInput) (*mcp.CallToolResult, Output, error) {
 	var items []domain.AgentContext
 	if err := s.client.Do(ctx, http.MethodGet, "/v1/agent-contexts", nil, &items); err != nil {
 		return nil, Output{}, err
 	}
-	return nil, Output{Summary: fmt.Sprintf("Found %d agent contexts.", len(items)), Count: len(items), Data: items}, nil
+	return listOutput("agent context", items, input.Limit)
 }
 
 func (s *server) agentContextGet(ctx context.Context, _ *mcp.CallToolRequest, input idInput) (*mcp.CallToolResult, Output, error) {

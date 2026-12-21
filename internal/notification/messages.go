@@ -21,7 +21,33 @@ func WithMessage(event domain.NotificationEvent, provider string) domain.Notific
 		name = "Claude"
 	}
 	d := event.Data
+	if d["trigger"] == "manual" && provider != "" {
+		name = provider
+	}
 	switch event.Type {
+	case domain.EventAccountSessionKeyNeeded:
+		label := d["label"]
+		if label == "" {
+			label = event.ProviderAccountID
+		}
+		if strings.EqualFold(provider, "anthropic-api-credits") {
+			event.Title = label + " needs a fresh Claude Console session key"
+			event.Message = "Claude API credits work is held on this account until you paste the sessionKey cookie from platform.claude.com " +
+				"on the computer running Redline: pbpaste | redline account set-session-key " + event.ProviderAccountID
+			break
+		}
+		event.Title = label + " needs a fresh OpenAI session key"
+		event.Message = "OpenAI API credits work is held on this account until you paste one on the computer running Redline: " +
+			"pbpaste | redline account set-session-key " + event.ProviderAccountID
+	case domain.EventAccountNeedsLogin:
+		label := d["label"]
+		if label == "" {
+			label = event.ProviderAccountID
+		}
+		dir := d["claude_config_dir"]
+		event.Title = label + " needs to sign in to Claude Code"
+		event.Message = "Its login can't be renewed in the background, so work is held on this account. Run CLAUDE_CONFIG_DIR=" +
+			shellPath(dir) + " claude and sign in with /login."
 	case domain.EventResetExpiring:
 		event.Title = name + " banked reset expiring"
 		count, _ := strconv.Atoi(d["count"])
@@ -72,6 +98,15 @@ func WithMessage(event domain.NotificationEvent, provider string) domain.Notific
 		}
 	case domain.EventFiresaleStarted:
 		event.Title = name + " firesale started"
+		if d["trigger"] == "manual" {
+			deadline, _ := time.Parse(time.RFC3339Nano, d["deadline"])
+			who := strings.TrimPrefix(d["started_by"], "device:")
+			if d["started_by"] == "owner" {
+				who = "you"
+			}
+			event.Message = name + " firesale started by " + who + " until " + deadline.UTC().Format("Mon 15:04 UTC") + ". Running queued work."
+			break
+		}
 		if d["trigger"] == "reset_announcement" {
 			deadline, _ := time.Parse(time.RFC3339Nano, d["deadline"])
 			who := "Public trackers"
@@ -85,8 +120,11 @@ func WithMessage(event domain.NotificationEvent, provider string) domain.Notific
 		deadline := reset.UTC().Format("Mon 15:04 UTC")
 		if source := d["effective_reset_source"]; source != "" && source != "weekly" {
 			label := strings.ReplaceAll(source, "_", " ")
-			if source == "predicted_global" {
+			switch source {
+			case "predicted_global":
 				label = "predicted global reset"
+			case "session":
+				label = "5-hour reset"
 			}
 			deadline = "the " + label + " at " + deadline
 		}
@@ -100,6 +138,11 @@ func WithMessage(event domain.NotificationEvent, provider string) domain.Notific
 		event.Message += " All job tiers unlocked."
 	case domain.EventFiresaleEnded:
 		event.Title = name + " firesale ended"
+		if d["trigger"] == "manual" {
+			reason := map[string]string{"deadline_passed": "the deadline passed", "completed": "the weekly window reset", "stopped": "stopped by you"}[d["reason"]]
+			event.Message = "Firesale ended: " + reason + ". Back to normal pacing."
+			break
+		}
 		event.Message = "Back to normal pacing."
 		if d["trigger"] == "reset_announcement" {
 			reason := map[string]string{
@@ -116,4 +159,25 @@ func WithMessage(event domain.NotificationEvent, provider string) domain.Notific
 		}
 	}
 	return event
+}
+
+// shellPath writes a path so it can be pasted into a shell: as is when it
+// is plain, otherwise single-quoted with a leading "~/" left outside the
+// quotes so the shell still expands it.
+func shellPath(path string) string {
+	plain := true
+	for _, r := range path {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("~/._-+", r)) {
+			plain = false
+			break
+		}
+	}
+	if plain {
+		return path
+	}
+	prefix := ""
+	if rest, ok := strings.CutPrefix(path, "~/"); ok {
+		prefix, path = "~/", rest
+	}
+	return prefix + "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
 }

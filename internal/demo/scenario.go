@@ -159,6 +159,9 @@ func Scenarios() []Scenario {
 		{"decision-run", "The same task admitted because capacity surplus exceeds the pace trigger"},
 		{"decision-run-near-expiry", "The same task admitted shortly before a weekly reset with capacity still unused"},
 		{"decision-unknown", "The same task held because its synthetic usage sample is stale"},
+		{"multi-account", "Three synthetic Claude accounts (one stale) and Codex, for the accounts carousel"},
+		{"api-credits", "Claude and Codex plus a synthetic OpenAI API credits account two days from expiry"},
+		{"claude-credits", "Claude and Codex plus a synthetic Claude API credits account two days from expiry"},
 	}
 }
 
@@ -200,6 +203,15 @@ func CreateForProvider(ctx context.Context, scenario, provider, root string, now
 	if isDecisionScenario(scenario) {
 		snapshots = decisionFixtureSnapshots(scenario, provider, now)
 	}
+	if scenario == "multi-account" {
+		snapshots = multiAccountSnapshots(now)
+	}
+	if scenario == "api-credits" {
+		snapshots["api-credits"] = apiCreditsSnapshot(now)
+	}
+	if scenario == "claude-credits" {
+		snapshots["claude-credits"] = claudeCreditsSnapshot(now)
+	}
 	env := &Environment{Root: root, Config: cfg, Database: database, Snapshots: snapshots}
 	if err := seed(ctx, env, scenario, provider, now); err != nil {
 		database.Close()
@@ -227,19 +239,52 @@ func fixtureConfig(root, scenario, provider string) config.Config {
 		pace = 0.30
 		label += " · " + strings.TrimSuffix(provider, "-main")
 	}
+	providers := map[string]config.Provider{
+		"claude-main": {Provider: "claude", UsageSource: "native", WindowWeeklyCost: .10, Policy: "standard"},
+		"codex-main":  {Provider: "codex", UsageSource: "native", WindowWeeklyCost: .10, Policy: "standard"},
+	}
+	if scenario == "multi-account" {
+		// Synthetic accounts. The cards are made-up ids; nothing is fetched.
+		providers["claude-main"] = config.Provider{Provider: "claude", UsageSource: "native", Label: "Personal",
+			WindowWeeklyCost: .10, Policy: "standard"}
+		providers["claude-client"] = config.Provider{Provider: "claude", UsageSource: "openusage", OpenUsageURL: "http://127.0.0.1:1",
+			OpenUsageCard: "claude@d3a0c11e", Label: "Client — Northwind long-running engagement", WindowWeeklyCost: .10, Policy: "standard"}
+		providers["claude-side"] = config.Provider{Provider: "claude", UsageSource: "openusage", OpenUsageURL: "http://127.0.0.1:1",
+			OpenUsageCard: "claude@d3a05de0", Label: "Side project", WindowWeeklyCost: .10, Policy: "standard"}
+	}
+	if scenario == "api-credits" {
+		// Synthetic: nothing is fetched and no key exists.
+		providers["api-credits"] = config.Provider{Provider: config.ProviderAPICredits, Label: "Linked org",
+			WindowWeeklyCost: .05, Policy: "standard", APICredits: &config.APICredits{OrganizationID: "org-demo"}}
+	}
+	if scenario == "claude-credits" {
+		// Synthetic: a made-up Console organization UUID; nothing is fetched
+		// and no key exists.
+		providers["claude-credits"] = config.Provider{Provider: config.ProviderAnthropicAPICredits, Label: "Console org",
+			WindowWeeklyCost: .05, Policy: "standard",
+			APICredits: &config.APICredits{OrganizationID: "00000000-0000-4000-8000-00000000c1a0"}}
+	}
 	return config.Config{
 		Database: filepath.Join(root, "redline-demo.db"), RunArtifactsDir: filepath.Join(root, "runs"),
 		ActivePolicy: "standard", MaxSnapshotAge: "15m", DemoScenario: label,
 		Scheduler:    config.Scheduler{Enabled: true, PollInterval: "5m"},
 		UsageMonitor: config.UsageMonitor{Enabled: false},
-		Providers: map[string]config.Provider{
-			"claude-main": {Provider: "claude", UsageSource: "native", WindowWeeklyCost: .10, Policy: "standard"},
-			"codex-main":  {Provider: "codex", UsageSource: "native", WindowWeeklyCost: .10, Policy: "standard"},
-		},
+		Providers:    providers,
 		Policies: map[string]config.Policy{
-			"standard": {TriggerMargin: .02, RollingReserve: .25, PaceGapTrigger: &pace, FiresaleTrigger: &firesale},
+			"standard": standardPolicy(scenario, &pace, &firesale),
 		},
 	}
+}
+
+// standardPolicy is the demo's policy. The multi-account scenario adds the
+// 72h/50% and 24h/20% weekly floors so the account pages draw floor ticks;
+// every other scenario keeps the policy its screenshots were taken with.
+func standardPolicy(scenario string, pace, firesale *float64) config.Policy {
+	policy := config.Policy{TriggerMargin: .02, RollingReserve: .25, PaceGapTrigger: pace, FiresaleTrigger: firesale}
+	if scenario == "multi-account" {
+		policy.PaceThresholds = []config.PaceThreshold{{TimeRemaining: "72h", MinWeeklyRemaining: .5}, {TimeRemaining: "24h", MinWeeklyRemaining: .2}}
+	}
+	return policy
 }
 
 func decisionFixtureSnapshots(scenario, provider string, now time.Time) map[string]decision.UsageSnapshot {
@@ -269,6 +314,67 @@ func decisionFixtureSnapshots(scenario, provider string, now time.Time) map[stri
 	return result
 }
 
+// multiAccountSnapshots: three synthetic Claude accounts with different plans,
+// windows and reset credits (one marked stale by its source), plus Codex.
+// Plans are labels only.
+func multiAccountSnapshots(now time.Time) map[string]decision.UsageSnapshot {
+	result := fixtureSnapshots(now)
+	two, expiresSoon, expiresLater := 2, now.Add(4*24*time.Hour), now.Add(10*24*time.Hour)
+	personal := result["claude-main"]
+	personal.Plan, personal.Source = "Max 20x", "demo"
+	personal.Weekly = decision.UsageWindow{Remaining: .41, ResetsAt: now.Add(76 * time.Hour)}
+	personal.Allowances[0].ResetsAt = personal.Weekly.ResetsAt
+	personal.BankedResets, personal.BankedResetsExpireAt = &two, &expiresSoon
+	personal.BankedResetsExpiries = []time.Time{expiresSoon, expiresLater}
+	result["claude-main"] = personal
+	result["claude-client"] = decision.UsageSnapshot{
+		Provider: "claude", ObservedAt: now, Source: "demo", Confidence: "synthetic", Plan: "Team",
+		Short:  &decision.UsageWindow{Remaining: 0, ResetsAt: now.Add(57 * time.Minute)},
+		Weekly: decision.UsageWindow{Remaining: .58, ResetsAt: now.Add(4*24*time.Hour + 8*time.Hour)},
+	}
+	result["claude-side"] = decision.UsageSnapshot{
+		// Fresh, but the source itself says the numbers are out of date --
+		// how an OpenUsage card whose updates are blocked arrives.
+		Provider: "claude", ObservedAt: now, Source: "demo", Confidence: "synthetic", Plan: "Pro",
+		ShortWindowNotStarted: true, SourceStale: true,
+		Weekly: decision.UsageWindow{Remaining: 0, ResetsAt: now.Add(30 * time.Hour)},
+	}
+	return result
+}
+
+// apiCreditsSnapshot is a synthetic $100 monthly grant with $62.40 left,
+// two days from expiry (inside the firesale window), plus $7.25 of
+// purchased credit that is shown but never scheduled.
+func apiCreditsSnapshot(now time.Time) decision.UsageSnapshot {
+	expiry := now.Add(2*24*time.Hour + 5*time.Hour)
+	start := expiry.Add(-30 * 24 * time.Hour)
+	rechargeStart, rechargeExpiry := now.Add(-40*24*time.Hour), now.Add(325*24*time.Hour)
+	return decision.UsageSnapshot{
+		Provider: config.ProviderAPICredits, ObservedAt: now, Source: "demo", Confidence: "synthetic",
+		Weekly: decision.UsageWindow{Remaining: .624, ResetsAt: expiry, PeriodSeconds: int64(30 * 24 * time.Hour / time.Second)},
+		Credits: &decision.CreditsBalance{PromoRemaining: 62.4, PromoGranted: 100, NextExpiring: 62.4,
+			EffectiveAt: &start, ExpiresAt: &expiry, PaidAvailable: 7.25, MinPromoBalance: 5, Pacing: "firesale",
+			FiresaleWindowSeconds: int64(72 * time.Hour / time.Second),
+			Grants: []decision.CreditGrant{
+				{Kind: "promo", Amount: 100, Remaining: 62.4, EffectiveAt: &start, ExpiresAt: &expiry},
+				{Kind: "auto_recharge", Amount: 10, Remaining: 7.25, EffectiveAt: &rechargeStart, ExpiresAt: &rechargeExpiry},
+			}},
+	}
+}
+
+// claudeCreditsSnapshot is apiCreditsSnapshot's balance as the Claude
+// Console reports it: the subscription credit is the promo grant, and the
+// $7.25 left is a purchased tranche without expiry.
+func claudeCreditsSnapshot(now time.Time) decision.UsageSnapshot {
+	snapshot := apiCreditsSnapshot(now)
+	snapshot.Provider = config.ProviderAnthropicAPICredits
+	credits := *snapshot.Credits
+	purchased := now.Add(-40 * 24 * time.Hour)
+	credits.Grants = []decision.CreditGrant{credits.Grants[0], {Kind: "purchase", Amount: 10, Remaining: 7.25, EffectiveAt: &purchased}}
+	snapshot.Credits = &credits
+	return snapshot
+}
+
 func fixtureSnapshots(now time.Time) map[string]decision.UsageSnapshot {
 	shortReset := now.Add(2*time.Hour + 12*time.Minute)
 	weeklyReset := now.Add(3*24*time.Hour + 8*time.Hour)
@@ -287,7 +393,9 @@ func fixtureSnapshots(now time.Time) map[string]decision.UsageSnapshot {
 }
 
 func seed(ctx context.Context, env *Environment, scenario, provider string, now time.Time) error {
-	for _, snapshot := range env.Snapshots {
+	for account, snapshot := range env.Snapshots {
+		// Usage is stored per account; the map key is the account id.
+		snapshot.Account = account
 		raw, _ := json.Marshal(snapshot)
 		if err := env.Database.SaveSnapshot(ctx, snapshot, raw); err != nil {
 			return err
@@ -299,12 +407,33 @@ func seed(ctx context.Context, env *Environment, scenario, provider string, now 
 	if err := seedDecisions(ctx, env.Database, now); err != nil {
 		return err
 	}
+	if scenario == "api-credits" || scenario == "claude-credits" {
+		// The credits account's own decision, from the real rules.
+		account := scenario
+		policy := env.Config.Policies["standard"]
+		result := decision.Evaluate(decision.Input{Snapshot: env.Snapshots[account], WindowWeeklyCost: .05,
+			TriggerMargin: policy.TriggerMargin, RollingReserve: policy.RollingReserve, Now: now, MaxSnapshotAge: 15 * time.Minute})
+		result.Policy = "standard"
+		payload, _ := json.Marshal(map[string]any{"snapshot": env.Snapshots[account], "result": result})
+		if _, err := env.Database.RecordSchedulerDecision(ctx, domain.SchedulerDecision{ProviderAccountID: account, DecisionJSON: payload},
+			now.Add(-time.Minute)); err != nil {
+			return err
+		}
+	}
 	if scenario == "empty" {
 		return nil
 	}
 	profiles := []domain.ExecutionProfile{
 		{ID: "codex-demo", ProviderAccountID: "codex-main", HarnessType: "codex-cli", Model: "gpt-5.6", WorkspaceProvider: "git-worktree", Repository: "/Demo/Atlas", BaseBranch: "main", RequireClean: true},
 		{ID: "claude-demo", ProviderAccountID: "claude-main", HarnessType: "claude-code", Model: "claude-opus-4.8", WorkspaceProvider: "git-worktree", Repository: "/Demo/Atlas", BaseBranch: "main", RequireClean: true},
+	}
+	if scenario == "api-credits" {
+		profiles = append(profiles, domain.ExecutionProfile{ID: "pi-credits-demo", ProviderAccountID: "api-credits", HarnessType: "pi",
+			Model: "openai/gpt-5.6", WorkspaceProvider: "git-worktree", Repository: "/Demo/Atlas", BaseBranch: "main", RequireClean: true})
+	}
+	if scenario == "claude-credits" {
+		profiles = append(profiles, domain.ExecutionProfile{ID: "claude-credits-demo", ProviderAccountID: "claude-credits", HarnessType: "claude-code",
+			Model: "claude-sonnet-4-6", WorkspaceProvider: "git-worktree", Repository: "/Demo/Atlas", BaseBranch: "main", RequireClean: true})
 	}
 	for _, profile := range profiles {
 		if err := env.Database.CreateProfile(ctx, profile, now.Add(-14*24*time.Hour)); err != nil {
@@ -316,6 +445,16 @@ func seed(ctx context.Context, env *Environment, scenario, provider string, now 
 		{ID: "test-coverage", Name: "Improve test coverage", Prompt: "Add a focused regression test for one high-risk path.", Priority: 80, ExecutionProfileID: "claude-demo", Type: domain.Recurring, DispatchTier: domain.DispatchBehind, MinInterval: 72 * time.Hour},
 		{ID: "release-notes", Name: "Draft release notes", Prompt: "Summarize the latest user-visible changes in concise release notes.", Priority: 65, ExecutionProfileID: "claude-demo", Type: domain.OneOff, DispatchTier: domain.DispatchWellBehind},
 		{ID: "dependency-review", Name: "Review dependency health", Prompt: "Review one outdated dependency and recommend a safe next step.", Priority: 55, ExecutionProfileID: "codex-demo", Type: domain.Recurring, DispatchTier: domain.DispatchExpiring, MinInterval: 7 * 24 * time.Hour},
+	}
+	if scenario == "api-credits" {
+		tasks = append(tasks, domain.Task{ID: "character-art", Name: "Generate character portraits",
+			Prompt: "Generate portraits for the next batch of story characters with the Images API.", Priority: 70,
+			ExecutionProfileID: "pi-credits-demo", Type: domain.OneOff, DispatchTier: domain.DispatchFiresale})
+	}
+	if scenario == "claude-credits" {
+		tasks = append(tasks, domain.Task{ID: "docs-sweep", Name: "Sweep stale documentation",
+			Prompt: "Find documentation that no longer matches the code and fix it in one pull request.", Priority: 70,
+			ExecutionProfileID: "claude-credits-demo", Type: domain.OneOff, DispatchTier: domain.DispatchFiresale})
 	}
 	for _, task := range tasks {
 		if err := env.Database.CreateTask(ctx, task, now.Add(-10*24*time.Hour)); err != nil {
@@ -434,7 +573,7 @@ func completedRun(ctx context.Context, env *Environment, id, task, provider stri
 }
 
 func providerName(id string) string {
-	if id == "claude-main" {
+	if id == "claude-main" || id == "claude-credits" {
 		return "claude"
 	}
 	return "codex"

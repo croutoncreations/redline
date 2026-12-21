@@ -67,8 +67,10 @@ func deviceTokenHash(token string) string {
 // sessionIssuer fingerprints the current master token. Sessions record it at
 // creation and only match while the same master token is loaded, so rotation
 // revokes them all. An HMAC keeps the master token unrecoverable from the DB.
-func (s *Server) sessionIssuer() string {
-	mac := hmac.New(sha256.New, []byte(s.config.APIToken))
+func (s *Server) sessionIssuer() string { return sessionIssuer(s.config.APIToken) }
+
+func sessionIssuer(token string) string {
+	mac := hmac.New(sha256.New, []byte(token))
 	mac.Write([]byte("redline device session issuer v1"))
 	return fmt.Sprintf("%x", mac.Sum(nil))
 }
@@ -115,8 +117,9 @@ func (s *Server) legacyDeviceSession(r *http.Request) (string, string, error) {
 func (s *Server) authorized(r *http.Request) (principal, error) {
 	token := ""
 	viaCookie := false
-	if authorization := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(authorization, "Bearer ") {
-		token = strings.TrimSpace(strings.TrimPrefix(authorization, "Bearer "))
+	// HTTP authentication schemes are case-insensitive (RFC 9110 §11.1).
+	if scheme, credential, ok := strings.Cut(strings.TrimSpace(r.Header.Get("Authorization")), " "); ok && strings.EqualFold(scheme, "Bearer") {
+		token = strings.TrimSpace(credential)
 	} else if cookie, err := r.Cookie(apiSessionCookie); err == nil {
 		token, viaCookie = cookie.Value, true
 	}
@@ -134,6 +137,52 @@ func (s *Server) authorized(r *http.Request) (principal, error) {
 		return principal{}, err
 	}
 	return principal{deviceID: id, viaCookie: viaCookie, token: token}, nil
+}
+
+// exchangeDeviceSession lets a client holding the owner credential (a phone
+// paired before device sessions existed) trade it for a scoped device session
+// in place, without re-pairing. The client then stores only the new token.
+func (s *Server) exchangeDeviceSession(w http.ResponseWriter, r *http.Request) {
+	if !requireOwner(w, r) {
+		return
+	}
+	var body *struct {
+		Name string `json:"name"`
+		Kind string `json:"kind"`
+	}
+	if err := decodeJSON(r, &body); err != nil || body == nil {
+		writeJSON(w, http.StatusBadRequest, problem{Error: "request body must be an object with name and kind"})
+		return
+	}
+	if body.Kind == "" {
+		body.Kind = "mobile"
+	}
+	if body.Kind != "browser" && body.Kind != "mobile" {
+		writeJSON(w, http.StatusBadRequest, problem{Error: "kind must be browser or mobile"})
+		return
+	}
+	name := cleanDeviceName(body.Name)
+	if name == "" {
+		name = "Paired device"
+	}
+	token, id, err := s.newDeviceSession(r, name, body.Kind)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusCreated, struct {
+		Token  string `json:"token"`
+		Device struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+			Kind string `json:"kind"`
+		} `json:"device"`
+	}{Token: token, Device: struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+		Kind string `json:"kind"`
+	}{id, name, body.Kind}})
 }
 
 var errDeviceRevoked = errors.New("device session revoked")
@@ -166,4 +215,14 @@ func (s *Server) revokeDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// ownerOnly wraps device- and relay-management handlers: paired devices keep
+// job control but cannot manage pairing, other devices, or the relay.
+func ownerOnly(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if requireOwner(w, r) {
+			next(w, r)
+		}
+	}
 }

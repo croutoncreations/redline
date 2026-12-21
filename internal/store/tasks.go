@@ -348,10 +348,12 @@ queue_sequence = ?, updated_at = ? WHERE id = ? AND state = 'failed'`, sequence,
 	return nil
 }
 
-func (d *DB) SetProviderPaused(ctx context.Context, provider string, paused bool) error {
-	_, err := d.db.ExecContext(ctx, `INSERT INTO provider_controls(provider_account_id, paused, updated_at)
+const setProviderPausedSQL = `INSERT INTO provider_controls(provider_account_id, paused, updated_at)
 VALUES (?, ?, CURRENT_TIMESTAMP)
-ON CONFLICT(provider_account_id) DO UPDATE SET paused = excluded.paused, updated_at = CURRENT_TIMESTAMP`,
+ON CONFLICT(provider_account_id) DO UPDATE SET paused = excluded.paused, updated_at = CURRENT_TIMESTAMP`
+
+func (d *DB) SetProviderPaused(ctx context.Context, provider string, paused bool) error {
+	_, err := d.db.ExecContext(ctx, setProviderPausedSQL,
 		provider, paused)
 	if err != nil {
 		return fmt.Errorf("set provider pause state: %w", err)
@@ -496,10 +498,10 @@ func (d *DB) LatestAutomaticFiresale(ctx context.Context, provider string) (bool
 	return d.latestAutomaticFiresale(ctx, provider, false)
 }
 
-// LatestAutomaticPressureFiresale excludes announcement sales, whose lifecycle
-// notifications are claimed separately in reset_signal_firesales. An
-// announcement decision reads as "not in a pressure firesale" on purpose: when
-// the announcement sale ends (with its own firesale.ended) while pace pressure
+// LatestAutomaticPressureFiresale excludes announcement and manual sales, whose
+// lifecycle notifications are claimed separately. A forced decision reads as
+// "not in a pressure firesale" on purpose: when
+// the forced sale ends (with its own firesale.ended) while pace pressure
 // still holds, the next decision announces a pressure firesale.started, so the
 // user is never told a firesale ended while one silently continues.
 func (d *DB) LatestAutomaticPressureFiresale(ctx context.Context, provider string) (bool, error) {
@@ -508,7 +510,7 @@ func (d *DB) LatestAutomaticPressureFiresale(ctx context.Context, provider strin
 
 func (d *DB) latestAutomaticFiresale(ctx context.Context, provider string, pressureOnly bool) (bool, error) {
 	var firesale bool
-	err := d.db.QueryRowContext(ctx, `SELECT CASE WHEN ? AND COALESCE(json_extract(decision_json, '$.result.firesale_trigger'), '') = 'reset_announcement' THEN 0 ELSE json_extract(decision_json, '$.provider_firesale') END
+	err := d.db.QueryRowContext(ctx, `SELECT CASE WHEN ? AND COALESCE(json_extract(decision_json, '$.result.firesale_trigger'), '') IN ('reset_announcement', 'manual') THEN 0 ELSE json_extract(decision_json, '$.provider_firesale') END
 FROM scheduler_decisions WHERE provider_account_id = ?
 AND json_extract(decision_json, '$.trigger') = 'automatic'
 AND COALESCE(json_extract(decision_json, '$.result.decision'), '') != 'UNKNOWN'
