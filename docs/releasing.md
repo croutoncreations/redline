@@ -94,6 +94,27 @@ the lint in the `homebrew/brew` container instead:
 
 ## 3. Build and upload the macOS app
 
+### Publish a tested stable build
+
+Use the exact signed files you tested. On the signing Mac, run the following after the tag
+starts its Release workflow. Omit `--publish` for a read-only check after Release succeeds.
+
+```bash
+scripts/publish-macos-release.py vX.Y.Z dist/releases --publish
+```
+
+This command checks the DMG checksum, Developer ID team, notarization tickets, app version,
+bundled commit and Sparkle signatures. It waits for the matching tag's Release run if needed.
+It uploads only to the latest stable release, checks each uploaded digest, and publishes
+the feed last. Retry with the same directory after a network failure. A conflicting asset
+or failed workflow stops publication. The tap cask remains a separate step.
+
+### Build a new candidate or upload manually
+
+Use the packaging command below to prepare a candidate before testing. If using the
+automated publisher above, skip the manual `gh release upload` commands. For manual uploads,
+wait for a successful Release and include all referenced deltas before uploading the feed.
+
 On a Mac with the Developer ID identity and a `notarytool` keychain profile (see
 [Release DMG and notarization](native-macos.md#release-dmg-and-notarization) for creating the
 profile). The Sparkle values below are stable across releases: the feed URL is baked into every
@@ -146,6 +167,11 @@ RELEASE
   GitHub **pre-release** does not affect existing users: `latest` skips pre-releases.
 
 ## 4. Update the Homebrew cask
+
+The daily Homebrew drift workflow also checks the expiration GitHub reports for
+`HOMEBREW_TAP_TOKEN`. It opens a single reminder issue at 30 days remaining or if the
+check fails. After renewal, update the repository secret, rerun Homebrew drift on main
+and close the reminder once the credential check passes.
 
 ```bash
 REDLINE_VERSION=X.Y.Z ./scripts/update-homebrew-cask.sh dist/releases/Redline-X.Y.Z-universal.dmg

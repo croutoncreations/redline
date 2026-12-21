@@ -57,6 +57,12 @@ case "${build_arch}" in
   *) printf 'Unsupported build architecture: %s\n' "${build_arch}" >&2; exit 1 ;;
 esac
 
+# Keep Swift, cgo objects and the external linker aligned with LSMinimumSystemVersion.
+# Explicit cgo flags also keep the target in the Go build cache key.
+export MACOSX_DEPLOYMENT_TARGET=13.0
+export CGO_CFLAGS="${CGO_CFLAGS:--O2 -g} -mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET}"
+export CGO_LDFLAGS="${CGO_LDFLAGS:--O2 -g} -mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET}"
+
 swift_arch_args=(--arch "${build_arch}")
 if [[ "${build_arch}" == "universal" ]]; then
   swift_arch_args=(--arch arm64 --arch x86_64)
@@ -94,7 +100,7 @@ cp "${temporary_root}/redline" "${app_path}/Contents/Resources/bin/redline"
 # Bundle a native helper so dashboard polling never invokes a compiler.
 duet_helper="${app_path}/Contents/MacOS/RedlineDuet"
 build_duet() {
-  xcrun swiftc -target "$1-apple-macosx13.0" "${repository_root}/internal/duet/bridge.swift" -o "$2"
+  xcrun swiftc -target "$1-apple-macosx${MACOSX_DEPLOYMENT_TARGET}" "${repository_root}/internal/duet/bridge.swift" -o "$2"
 }
 if [[ "${build_arch}" == universal ]]; then
   build_duet arm64 "${temporary_root}/duet-arm64"
@@ -166,7 +172,7 @@ plutil -insert CFBundleName -string Redline "${info_plist}"
 plutil -insert CFBundlePackageType -string APPL "${info_plist}"
 plutil -insert CFBundleShortVersionString -string "${version}" "${info_plist}"
 plutil -insert CFBundleVersion -string "${build_number}" "${info_plist}"
-plutil -insert LSMinimumSystemVersion -string 13.0 "${info_plist}"
+plutil -insert LSMinimumSystemVersion -string "${MACOSX_DEPLOYMENT_TARGET}" "${info_plist}"
 plutil -insert LSUIElement -bool true "${info_plist}"
 plutil -insert NSAppTransportSecurity -xml '<dict><key>NSAllowsLocalNetworking</key><true/></dict>' "${info_plist}"
 plutil -insert NSHumanReadableCopyright -string "Copyright © 2026 Redline" "${info_plist}"
