@@ -22,6 +22,7 @@ struct StatusPopoverView: View {
     private var clock: Date { fixedNow ?? Date() }
 
     @FocusState private var usageFocused: Bool
+    @State private var schedulingChoice: Bool?
     @State private var highlightedID: String?
     @State private var grokGroup: CursorMeter.Group?
     private var items: [TrayItem] { snapshot.map(TrayItem.items) ?? [] }
@@ -71,6 +72,7 @@ struct StatusPopoverView: View {
         .background(.ultraThinMaterial)
         .onDisappear {
             model.closeDetails()
+            schedulingChoice = nil
             grokGroup = nil
             highlightedID = nil
         }
@@ -405,10 +407,26 @@ struct StatusPopoverView: View {
             if let snapshot {
                 HStack(spacing: 12) {
                     Label(snapshot.scheduler.enabled ? "Scheduler on" : "Scheduler off", systemImage: "clock.arrow.circlepath")
+                    if !snapshot.scheduler.enabled {
+                        Button("Enable…") { schedulingChoice = true }
+                            .disabled(model.changingScheduling)
+                            .controlSize(.small)
+                    }
                     Spacer()
                     Label("\(snapshot.health.activeRuns) running", systemImage: "bolt.fill")
                 }
                 .font(.system(size: 12, weight: .medium))
+            }
+            if let enabled = schedulingChoice, snapshot?.scheduler.enabled == !enabled {
+                Text(enabled ? "All eligible jobs can start immediately. This setting persists after restart." : "Stop automatic scheduling for all jobs? Active runs will continue.")
+                    .font(.caption).fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button("Cancel") { schedulingChoice = nil }
+                    Button(enabled ? "Enable scheduling" : "Disable scheduling") {
+                        schedulingChoice = nil
+                        Task { await model.setScheduling(enabled) }
+                    }
+                }
             }
             if let failure = model.startupFailure {
                 VStack(alignment: .leading, spacing: 6) {
@@ -603,6 +621,12 @@ struct StatusPopoverView: View {
                 .buttonStyle(.bordered)
                 .help("Enable or manage job notifications")
             Menu {
+                if snapshot?.scheduler.enabled == true {
+                    Menu("Settings") {
+                        Button("Disable automatic scheduling…") { schedulingChoice = false }
+                            .disabled(model.changingScheduling)
+                    }
+                }
                 Button("Pair a Device…", action: actions.pairDevice)
                 if relayStatus?.mode == .hosted {
                     Button("Manage subscription…", action: actions.manageSubscription)
@@ -676,9 +700,9 @@ struct StatusPopoverView: View {
         guard model.errorMessage == nil else { return "Redline is offline" }
         if model.installationIssue != nil { return "Redline setup needs attention" }
         return switch trayState?.activity {
-        case .running: "Running a queued job"
+        case .running: snapshot?.health.activeRuns == 0 ? "Checking the queue" : "Running a queued job"
         case .attention: "Redline needs attention"
-        case .waiting: "Waiting for spare capacity"
+        case .waiting: snapshot?.scheduler.enabled == false ? "Monitoring usage" : "Waiting for spare capacity"
         case nil: "Starting Redline"
         }
     }
@@ -688,7 +712,10 @@ struct StatusPopoverView: View {
         if model.errorMessage != nil { return "The local service could not be reached" }
         if let issue = model.installationIssue { return issue.title }
         if trayState?.activity == .attention { return "The service is online, but recent operations failed" }
-        if trayState?.activity == .running { return "An admitted task is currently active" }
+        if trayState?.activity == .running {
+            return snapshot?.health.activeRuns == 0 ? "Checking available capacity" : "An admitted task is currently active"
+        }
+        if snapshot?.scheduler.enabled == false { return "Automatic scheduling is off" }
         return "Monitoring usage and the dispatch queue"
     }
 

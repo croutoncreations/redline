@@ -120,6 +120,7 @@ State-changing tools:
 | `redline_provider_control` | Pause or resume provider dispatch |
 | `redline_provider_concurrency` | Set a provider parallel-run override or restore its configured default |
 | `redline_scheduler_evaluate` | Record a fresh decision without launching work |
+| `redline_scheduler_control` | Persistently enable or disable automatic scheduling across all providers with explicit user permission |
 | `redline_scheduler_dispatch` | Evaluate and potentially launch one eligible task |
 
 `redline_scheduler_dispatch` is intentionally separate and annotated as potentially destructive:

@@ -27,6 +27,7 @@
           <strong>Operational health</strong><p>Waiting for the first service snapshot.</p>
         </div>
       </div>
+      <button id="settings" class="refresh" type="button" aria-label="Settings" title="Settings" hidden>⚙</button>
       <span id="updated-at" class="updated">Not yet synced</span>
       <button id="refresh" class="refresh" type="button" title="Refresh dashboard" aria-label="Refresh dashboard">↻</button>
     </div>
@@ -56,7 +57,7 @@
     </section>
 
     <div id="control-view">
-    <div id="error-banner" class="error-banner" hidden></div>
+    <div id="error-banner" class="error-banner" hidden role="alert"></div>
     <section id="failure-alert" class="failure-alert" aria-live="polite" hidden></section>
 
     <section id="getting-started" class="getting-started" aria-label="Getting started" hidden>
@@ -118,18 +119,38 @@
     </footer>
   </main>
 
+  <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-title">
+    <form method="dialog">
+      <button class="settings-close" aria-label="Close settings">×</button>
+      <h2 id="settings-title">Settings</h2>
+      <p>Automatic scheduling is <strong id="scheduling-state"></strong></p>
+      <button type="button" class="quiet-button" id="scheduler-stop" hidden>Disable scheduling…</button>
+    </form>
+  </dialog>
+  <dialog id="scheduler-stop-dialog" class="onboarding-dialog" aria-labelledby="scheduler-stop-title">
+    <form method="dialog" class="onboarding-body">
+      <h2 id="scheduler-stop-title">Disable automatic scheduling?</h2>
+      <p>All jobs will stop scheduling automatically. Active runs will continue.</p>
+      <button class="quiet-button" value="cancel" autofocus>Cancel</button>
+      <button class="danger-button" value="disable">Disable scheduling</button>
+    </form>
+  </dialog>
   <dialog id="scheduler-setup-dialog" class="onboarding-dialog" aria-labelledby="scheduler-setup-title">
     <div class="dialog-head"><h2 id="scheduler-setup-title">Enable automatic scheduling</h2><button id="close-scheduler-setup" type="button" aria-label="Close">×</button></div>
     <div class="onboarding-body">
+      <p id="scheduler-job-queued" hidden>Your job is queued. Automatic scheduling is off. You can close this window to leave the job waiting.</p>
       <p>Review your enabled jobs, execution profiles, and provider reserves first. Enabling scheduling lets Redline spend spare subscription allowance on eligible jobs.</p>
-      <ol>
+      <p>All eligible jobs can start immediately. This setting persists after restart.</p>
+      <p id="scheduler-error" role="alert" hidden></p>
+      <button id="scheduler-enable" class="primary-button" type="button">Enable automatic scheduling</button>
+      <details><summary>Manual configuration</summary><ol>
         <li>Open the configuration used by this running service:<pre id="scheduler-config-path"></pre><p id="scheduler-config-fallback" hidden>The service did not report its configuration path. For the macOS app, use <code>~/Library/Application Support/Redline/redline.yaml</code>; for a CLI service, use the file passed to <code>--config</code>.</p></li>
         <li>Change only <code>scheduler.enabled</code> and save:<pre>scheduler:
   enabled: true</pre></li>
         <li>For the macOS app, quit Redline from its menu bar and reopen it. For a CLI service, stop its terminal process with Ctrl+C, then restart it with:<pre id="scheduler-restart-command"></pre><p>For a managed background service, restart it with your service manager instead of starting a second process.</p></li>
       </ol>
       <p>After restart, the Scheduler off banner disappears. Jobs still wait for fresh usage data and your policy’s allowance reserves. Set <code>scheduler.enabled: false</code> and restart to turn automatic dispatch off again.</p>
-      <p><a href="https://github.com/croutoncreations/redline/blob/main/docs/getting-started.md#5-enable-dispatch-deliberately" target="_blank" rel="noopener noreferrer">Read the scheduling setup guide</a></p>
+      <p><a href="https://github.com/croutoncreations/redline/blob/main/docs/getting-started.md#5-enable-dispatch-deliberately" target="_blank" rel="noopener noreferrer">Read the scheduling setup guide</a></p></details>
     </div>
   </dialog>
 
@@ -139,7 +160,7 @@
         <div><p class="eyebrow">FIRST-RUN GUIDE</p><h2 id="onboarding-title">Set up Redline</h2></div>
         <span id="onboarding-progress" class="count">1 of 4</span>
       </header>
-      <div id="onboarding-error" class="form-error onboarding-error" hidden></div>
+      <div id="onboarding-error" class="form-error onboarding-error" hidden role="alert"></div>
       <div class="onboarding-body">
         <section class="onboarding-step" data-onboarding-step="1">
           <span class="onboarding-kicker">Welcome</span>
@@ -161,6 +182,7 @@
             <p>Jobs can spill into your regular plan or paid credits. Verify the signed-in account before use. To opt in on the Mac, run <code>redline account add duet-mac --provider duet --duet-beta</code> and restart Redline.</p>
           </details>
           <div id="onboarding-accounts" class="onboarding-accounts"></div>
+          <p id="onboarding-install-hint" role="status" hidden>Install a supported agent CLI on the computer running Redline, then select Refresh detection. You can also skip setup for now.</p>
           <button id="onboarding-refresh-detection" class="quiet-button" type="button">Refresh detection</button>
         </section>
         <section class="onboarding-step" data-onboarding-step="3" hidden>
@@ -181,7 +203,7 @@
         <section class="onboarding-step" data-onboarding-step="4" hidden>
           <span class="onboarding-kicker">First job</span>
           <h3>Define and review your first job.</h3>
-          <p>This is work you explicitly chose to create. It will be saved enabled; if the global scheduler is currently off, it cannot run until you enable scheduling.</p>
+          <p id="onboarding-activation"></p>
           <div class="onboarding-fields">
             <label class="field field-wide"><span>Job name <small>required</small></span><input id="onboarding-job-name" required autocomplete="off" placeholder="e.g. Review one flaky test"></label>
             <label class="field field-wide"><span>Prompt <small>required</small></span><textarea id="onboarding-job-prompt" required rows="4" placeholder="Give the agent one bounded, verifiable objective."></textarea></label>
@@ -194,7 +216,7 @@
       </div>
       <footer class="onboarding-footer">
         <button id="onboarding-skip" class="quiet-button" type="button">Skip for now</button>
-        <div><button id="onboarding-back" class="quiet-button" type="button" hidden>Back</button><button id="onboarding-next" class="primary-button" type="button">Continue</button></div>
+        <div><button id="onboarding-back" class="quiet-button" type="button" hidden>Back</button><button id="queue-only" type="button" class="quiet-button" hidden>Queue only</button><button id="onboarding-next" class="primary-button" type="button">Continue</button></div>
       </footer>
     </form>
   </dialog>
@@ -203,7 +225,7 @@
     <form id="task-form" novalidate>
       <div class="dialog-head"><div><p class="eyebrow">JOB DEFINITION</p><h2 id="task-dialog-title">New scheduled job</h2></div><button id="close-task" type="button" aria-label="Close">×</button></div>
       <div class="form-body">
-        <div id="task-form-error" class="form-error" hidden></div>
+        <div id="task-form-error" class="form-error" hidden role="alert"></div>
         <input id="task-id" type="hidden">
         <label id="task-template-field" class="field field-wide"><span>Start from</span><select id="task-template"><option value="">Blank job</option></select><small id="task-template-description" class="field-note">Choose an editable starter prompt or begin from scratch.</small></label>
         <label class="field field-wide"><span>Name <small>required</small></span><input id="task-name" required autocomplete="off" placeholder="e.g. Review stale authentication code"></label>
@@ -217,6 +239,7 @@
         <label class="field field-wide"><span>Prompt</span><textarea id="task-prompt" rows="6" placeholder="Give the agent a bounded, concrete objective."></textarea></label>
         <label class="field field-wide"><span>Prompt file <small>optional</small></span><input id="task-prompt-file" autocomplete="off" placeholder="e.g. tasks/review-auth.md"></label>
         <label class="check-field field-wide"><input id="task-repo-change" type="checkbox"><span>Only rerun after the repository changes</span></label>
+        <label id="task-schedule-field" class="check-field field-wide" hidden><input type="checkbox" id="task-schedule"><span>Enable automatic scheduling for this first job and future enabled jobs</span></label>
         <label id="task-enabled-field" class="check-field field-wide"><input id="task-enabled" type="checkbox" checked><span>Enabled after creation</span></label>
       </div>
       <div class="form-footer"><div><button id="delete-task" class="danger-button" type="button" hidden>Delete</button><button id="toggle-task" class="quiet-button" type="button" hidden>Disable</button></div><div><button id="cancel-task" class="quiet-button" type="button">Cancel</button><button id="save-task" class="primary-button" type="submit">Save job</button></div></div>
@@ -228,7 +251,7 @@
     <div class="profile-layout">
       <aside id="profiles-list" class="profiles-list"></aside>
       <form id="profile-form" class="profile-form">
-        <div id="profile-form-error" class="form-error" hidden></div>
+        <div id="profile-form-error" class="form-error" hidden role="alert"></div>
         <div class="form-body">
           <label class="field"><span>Profile ID <small>required</small></span><input id="profile-id" required autocomplete="off" placeholder="claude-worktree"></label>
           <label class="field"><span>Provider account <i class="help" tabindex="0" data-help="The subscription allowance Redline should monitor for jobs using this profile.">?</i></span><select id="profile-provider" required></select></label>
@@ -244,7 +267,7 @@
           <label id="profile-model-field" class="field"><span>Model <i class="help" tabindex="0" data-help="Versioned models are discovered from the selected CLI's local catalog. Choose Other to enter any model identifier the harness accepts.">?</i></span><select id="profile-model-choice"></select><input id="profile-model-custom" class="nested-input" autocomplete="off" placeholder="Custom model identifier" hidden><small id="profile-model-hint" class="field-note" hidden>An OpenAI API credits account bills only openai/… models: choose or enter one, for example openai/gpt-5.6-sol.</small></label>
           <label id="profile-command-field" class="field" hidden><span>Custom command <i class="help" tabindex="0" data-help="Executed through the local shell. The task prompt is sent on standard input.">?</i></span><input id="profile-harness-command" autocomplete="off" placeholder="my-agent --non-interactive"></label>
           <label class="field"><span>Workspace provider <i class="help" tabindex="0" data-help="DevX and Git worktree isolate background changes. Existing directory uses the repository directly.">?</i></span><select id="profile-workspace" required><option value="devx">DevX session</option><option value="git-worktree">Git worktree</option><option value="existing-directory">Existing directory</option><option value="command">Custom setup command</option></select></label>
-          <div class="field field-wide"><span>Repository <i class="help" tabindex="0" data-help="Choose a repository already used by a profile, or type an absolute path directly.">?</i></span><select id="profile-repository-recent"><option value="">Recently used repositories…</option></select><input id="profile-repository" class="nested-input" autocomplete="off" placeholder="e.g. /Users/me/projects/example"></div>
+          <div class="field field-wide"><span>Repository <i class="help" tabindex="0" data-help="Choose a repository already used by a profile, or type an absolute path directly.">?</i></span><select id="profile-repository-recent" aria-label="Recently used repositories"><option value="">Recently used repositories…</option></select><input id="profile-repository" class="nested-input" aria-label="Repository path" autocomplete="off" placeholder="e.g. /Users/me/projects/example"></div>
           <label class="field"><span>Base branch</span><input id="profile-base-branch" autocomplete="off" placeholder="main"></label>
           <label class="field"><span>Cleanup policy</span><select id="profile-cleanup"><option value="">Default / preserve</option><option value="never">Never</option><option value="on_success">On success</option><option value="always">Always</option></select></label>
           <label class="check-field field-wide"><input id="profile-require-clean" type="checkbox"><span>Require a clean existing checkout</span></label>
@@ -265,7 +288,7 @@
     <form id="runtime-form">
       <div class="dialog-head"><div><p class="eyebrow">REMOTE RUNTIME</p><h2 id="runtime-dialog-title">Hermes connection</h2></div><button id="close-runtime" type="button" aria-label="Close">×</button></div>
       <div class="form-body">
-        <div id="runtime-form-error" class="form-error" hidden></div>
+        <div id="runtime-form-error" class="form-error" hidden role="alert"></div>
         <label class="field"><span>Connection ID</span><input id="runtime-id" required autocomplete="off" placeholder="hermes-remote"></label>
         <label class="field"><span>Gateway URL</span><input id="runtime-url" required type="url" autocomplete="off" placeholder="https://hermes.example"></label>
         <label class="field"><span>Credential source <i class="help" tabindex="0" data-help="Environment and file credentials are JSON containing either session_token, or provider/username/password. Redline stores only the variable name or file path.">?</i></span><select id="runtime-credential-source"><option value="">No authentication</option><option value="environment">Environment variable</option><option value="file">Protected JSON file</option><option value="hermes_desktop">Hermes Desktop session</option></select></label>
@@ -280,7 +303,7 @@
   <dialog id="logs-dialog" aria-labelledby="log-title">
     <div class="dialog-head"><div><p class="eyebrow">RUN ARTIFACTS</p><h2 id="log-title">Run logs</h2><small id="log-context" class="dialog-note"></small></div><button id="close-logs" type="button" aria-label="Close">×</button></div>
     <section id="run-result" class="run-result" hidden></section>
-    <div class="log-toolbar"><div class="log-tabs"><button class="active" data-stream="stdout">stdout</button><button data-stream="stderr">stderr</button></div><div class="log-view-tabs" aria-label="Log display"><button class="active" data-log-view="formatted">Formatted</button><button data-log-view="raw">Raw</button></div></div>
+    <div class="log-toolbar"><div class="log-tabs" role="group" aria-label="Log stream"><button type="button" class="active" aria-pressed="true" data-stream="stdout">stdout</button><button type="button" aria-pressed="false" data-stream="stderr">stderr</button></div><div class="log-view-tabs" role="group" aria-label="Log display"><button type="button" class="active" aria-pressed="true" data-log-view="formatted">Formatted</button><button type="button" aria-pressed="false" data-log-view="raw">Raw</button></div></div>
     <pre id="log-content">Select a stream.</pre>
   </dialog>
   <script src="/assets/efficiency.js" defer></script>

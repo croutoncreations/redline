@@ -279,6 +279,7 @@ func antigravityFailure(exitCode int, outcome agyOutcome, model string) string {
 // run and can reach notifications.
 func firstLine(text string) string {
 	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	line = strings.TrimSpace(line) // drops the \r of a CRLF line ending
 	line = emailLike.ReplaceAllString(line, "<account>")
 	if len(line) > 200 {
 		cut := 200

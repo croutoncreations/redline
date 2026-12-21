@@ -6,7 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- Downgrading: older versions reject `provider: openai-api-credits` accounts and the
+  `api_credits` settings. Before running an older binary, run
+  `redline account clear-keys <id>` to delete the account's keys from the Keychain, then
+  `redline account remove <id>` (after removing or reassigning the profiles that use it).
+  `clear-keys` needs the account to exist, so run it first. The database migration only adds
+  a column, so 0.1.13 opens it unchanged.
+
 ### Added
+
+- Enable or disable automatic scheduling from the dashboard, Mac menu, mobile web,
+  Android, CLI or MCP. First-job setup offers **Create job & enable scheduling** and
+  **Queue only**. Changes persist without restarting Redline.
 
 - [Claude Duet](docs/profiles-and-tasks.md#claude-duet-on-macos) is an opt-in macOS beta for weekly promotional balances and task dispatch. Keep the native Duet app running with Tasks and usage details open.
 
@@ -19,74 +32,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   that came back mid-window by more than 5 points), and
   `jobs.short_limit_failures` (Antigravity runs cut off by the 5-hour limit). Antigravity's Gemini
   and partner pools are reported separately.
-
-### Fixed
-
-- Only the owner can redirect runtime credentials. Paired devices can still import the local Hermes Desktop connection.
-- An Antigravity account whose model group is untouched after its weekly reset no longer shows as
-  stale with last week's numbers. `agy` reports a full weekly window with no reset time until the
-  group is first used; Redline now reads that, shows the weekly window as not reported, and holds
-  dispatch until there is a reset to pace against.
-- The MCP `redline_overview` summary reports how many providers and tasks there are, instead of
-  stopping at the 20 it lists.
-- A Pi session line larger than 64 MiB is skipped so token usage from other records and sessions remains available.
-- `POST /v1/tasks/{id}/{control}` with an unsupported control now answers **404** like the
-  provider controls, not **500**. The supported controls are `enable`, `disable` and `retry`;
-  `POST /v1/tasks/{id}/dispatch` is a separate endpoint and is unchanged.
-- Concurrent first launches now share a complete API token, avoiding intermittent startup errors.
-- The Mac tray keeps keyboard navigation in view, hides live readings while offline, and marks expired reset balances as last known. Pace and Grok reset times now respect window boundaries and stale reports.
-- The Android app showed a successful run as "Failed", and counted it among the failures, when the
-  run's result manifest (`REDLINE_RESULT_FILE`) named its own outcome, such as `changes_proposed`.
-- The mobile dashboard Runs tab badge is announced as "1 unread run", not "1 unread runs".
-- A Codex or Cursor access token whose `exp` claim is fractional or in exponent notation is now refreshed before it expires, instead of being treated as having no expiry.
-- Claude Code jobs no longer pause an account when a tool reports “not logged in”. Redline checks Claude’s stderr and structured authentication errors.
-- Android run logs no longer show a raw JSON line for a transcript entry whose message content is a plain string (such as the prompt echo).
-- The run-log dialog no longer fails to render when a Claude Code log has a message whose content is a plain string rather than a list of blocks.
-- The API rejects a day duration too small to represent, such as `"1e-15d"`, with HTTP 400
-  instead of silently treating it as unset, matching how `"0d"` is already rejected.
-- Dashboard: each row's **Manage** button in the Scheduled jobs table is named for its job ("Manage Audit authentication"), so screen-reader users can tell the buttons apart.
-- On Windows, a mixed-case `Cursor_Api_Key` or `Gemini_Api_Key` in the environment is no longer
-  passed to the Cursor and Antigravity CLIs; their credential scrubbing now ignores case there, as
-  it already did for the other variables Redline strips.
-- The API credits rules line shows a sub-day `firesale_window` in hours (for example
-  "within 12 hours of expiry") instead of rounding it to whole days.
-- Cursor model discovery drops the `(current)` and `(default)` markers from model labels, not
-  just `(current, default)`.
-- The Efficiency page's 4- and 12-month ranges for monthly quotas no longer start a day late when
-  today's date does not exist in the target month (for example, Aug 31 counting back four months).
-- Capacity and cost estimates now group reset times less than an hour apart to avoid splitting a window when reported times vary by a few seconds.
-- A reset announcement quote cut at its length limit no longer ends in a stray space.
-- Redline limits Hermes Gateway HTTP responses to 16 MiB. If a successful job trigger exceeds
-  the limit, Redline continues monitoring the requested job without repeating the trigger.
-- A promotional credit about to lapse is described as expiring in "1 minute", not "1 minutes".
-
-### Pricing
-
-- Allowance accounting now prices Antigravity runs in API-dollar equivalents. Gemini 4 Carbon, Neon
-  and Hydrogen use Gemini Developer API standard rates; partner Claude models use Anthropic API rates.
-  Google publishes no per-token rate for plan quota, so this is a proxy. Orchestrator runs show as a
-  range between Hydrogen and the planner model, because agy does not split their tokens. Efficiency
-  now shows a Redline share for Antigravity accounts. Its calibration sees only Redline runs (there
-  is no log of interactive agy use), so interactive use in the same window inflates that share.
-- Allowance accounting now prices OpenAI's GPT-6 Codex models, including GPT-6.3 Astra, at their
-  published credit rates: GPT-6.3 and 6.2 Astra, GPT-6 Astra, GPT-6.2, 6.1 and 6 Sol, GPT-6.1
-  Terra, and GPT-6 Luna. It also prices Claude Fable 5.2, Mythos 5.2, Opus 5.5, Sonnet 5.5,
-  Haiku 5.5 and Opus 5 at Anthropic API rates. Usage of these models was previously unpriced.
-  Haiku 5.5 charges more for prompts over 100,000 tokens, so its usage shows as a range from the
-  standard to the long-prompt price.
-
-### Documentation
-
-- The notification example now records deliveries without requiring a custom script. The CLI help lists the `--push` option for test notifications.
-- Profiles and tasks now lists the `REDLINE_*` environment variables that prepare and finalize
-  hooks and the harness receive.
-- Documented the local Claude Code plugin under [docs/claude-code-plugin.md](docs/claude-code-plugin.md)
-  and linked it from the README MCP section and `llms.txt`.
-- The CLI reference covers `redline account discover` and the `--card`, `--openusage-url` and
-  `--source` flags on `account add` and `account edit`.
-
-### Added
-
 - A **Claude Code plugin** at [`plugins/redline/`](plugins/redline/) packages the existing
   `redline mcp` stdio server (`.mcp.json`) with skills for capacity checks, safe job queueing, and
   setup, plus a repo-root [`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json) for
@@ -140,6 +85,36 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   one with several (listed by UUID and name, to rerun with `--organization-id`) is refused with
   what to do, and neither the account nor the key is saved. `--organization-id` still skips
   the lookup.
+- OpenAI API credits accounts. Redline reads the monthly API credits an eligible ChatGPT Pro or
+  Business subscription grants to a linked API organization, shows the promotional balance and
+  its expiry in dollars on the desktop dashboard, the menu bar, the Android app and the mobile
+  web page, and spends it on queued `pi` and `command` jobs before it lapses (firesale near
+  expiry by default, or even pacing). A job starts only while the balance, less a reservation
+  for each run already in flight, is above a dollar floor you set; the floor gates job starts
+  and is not a hard spending cap, since a running job is not stopped. Purchased credit is never
+  scheduling capacity. Runs get the account's own API key. Keys are entered with
+  `redline account add-openai-credits`, `set-session-key` and `set-api-key` on the machine
+  running Redline and stored in the Keychain (or owner-only files elsewhere). An expired or
+  missing session key sends an opt-in `account.session_key_needed` notification once.
+- Claude API credits accounts (`anthropic-api-credits`). Redline reads the API credit a Claude
+  subscription grants to a linked Claude Console organization, and shows and spends it the same
+  way as OpenAI API credits, labelled "Claude API credits" on every dashboard. Only in-effect
+  subscription credit is capacity. Purchased credit and other promotions are shown but never
+  scheduled, and an unrecognised response holds work. Queued `claude-code`, `pi` (`anthropic/…`
+  models) and `command` jobs can spend it. Claude Code runs with the account's API key in a fresh,
+  empty, run-scoped `CLAUDE_CONFIG_DIR`, so a stored subscription login is never used. pi runs load a
+  Redline extension that sends Anthropic models through `$ANTHROPIC_API_KEY`. Keys are entered with
+  `redline account add-claude-credits`, `set-session-key` (the platform.claude.com `sessionKey`
+  cookie) and `set-api-key` (`sk-ant-api…`), and are never put in a command line. For a hard
+  spending cap, use a key from a dedicated Console workspace with a spend limit.
+- The Android app shows banked resets by kind ("Full 1 · Fable 3"), tappable to list each
+  kind's deadlines and why any can't be spent now (paused, not active yet), matching the
+  desktop and the mobile web page. A phone talking to an older desktop shows the plain count
+  as before.
+- The Android app draws the pace mark on Cursor's usage card too: Grok Bot's weekly allowance
+  and the monthly model pools get the same white tick, and the same "ahead / on / behind pace"
+  TalkBack sentence, as the Claude and Codex meters. No mark is drawn when Cursor reported no
+  reset, or while the card is out of date.
 
 ### Changed
 
@@ -174,9 +149,97 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   key. `set-api-key` names a Console session key, a subscription (OAuth) token or an Admin key
   when given one, and `set-session-key` refuses all three kinds of API key.
 
-
 ### Fixed
 
+- Android now requests scheduling status on refresh and live updates so the warning and Settings action appear. Capacity labels eligible accounts separately from active runs.
+- Mobile web and Android show a prominent warning and a full-width Enable button when scheduling is off. Disable scheduling now lives in Settings across clients.
+- The Mac menu labels accounts with spare capacity as “Eligible” so a scheduling decision no longer looks like an active run.
+- A signed-out starter account with no usage history or queued work no longer raises
+  an automatic dispatch failure. Its sign-in status stays visible on the account.
+
+- First-run setup now checks for a supported agent before workspace setup. An unavailable
+  account no longer interrupts setup for another provider.
+- The CLI explains how to restore a refused OpenUsage connection. Task action help flags
+  now show usage without sending a request to the service.
+- Dashboard: setup, job, profile and runtime form errors and the error banner are now announced
+  by screen readers when they appear (`role="alert"`), instead of appearing silently. A failed
+  **Refresh detection** reload is reported inside the setup guide, and a Hermes discovery failure
+  after saving a connection is reported in the profile form instead of the closed connection dialog,
+  and cleared once a retry, including **Refresh Hermes**, succeeds.
+- The provider status API now explains when a configured account has no usage snapshot and how to refresh it.
+- The profile editor's repository picker and repository path fields now have
+  accessible names, so screen readers no longer announce them as unlabeled.
+- The headless quickstart now downloads the example configuration for the latest release. The MCP and launchd instructions explain how to use a custom configuration path.
+- A paired device name containing a tab or newline keeps the word break ("Pixel 8 Pro") instead of
+  running the words together ("Pixel8 Pro").
+- Only the owner can redirect runtime credentials. Paired devices can still import the local Hermes Desktop connection.
+- Antigravity usage errors and log lines longer than 160 bytes no longer cut a multi-byte character
+  in half, which left invalid UTF-8 in the message.
+- An Antigravity account whose model group is untouched after its weekly reset no longer shows as
+  stale with last week's numbers. `agy` reports a full weekly window with no reset time until the
+  group is first used; Redline now reads that, shows the weekly window as not reported, and holds
+  dispatch until there is a reset to pace against.
+- The MCP `redline_provider_capacity` summary says "1 snapshot" and "1 token observation", not
+  "1 snapshots" and "1 token observations".
+- The MCP `redline_overview` summary reports how many providers and tasks there are, instead of
+  stopping at the 20 it lists.
+- Antigravity: a long `agy --version` string is no longer cut mid-character in the stored snapshot payload.
+- A Pi session line larger than 64 MiB is skipped so token usage from other records and sessions remains available.
+- CLI errors for a non-JSON error response no longer repeat the status code (`404 404 Not Found`).
+- `POST /v1/tasks/{id}/{control}` with an unsupported control now answers **404** like the
+  provider controls, not **500**. The supported controls are `enable`, `disable` and `retry`;
+  `POST /v1/tasks/{id}/dispatch` is a separate endpoint and is unchanged.
+- A paired device name cut at the 100-character limit no longer ends in a stray space.
+- Concurrent first launches now share a complete API token, avoiding intermittent startup errors.
+- The scratch cleanup log now uses “1 directory” when it removes a single directory.
+- The Mac tray keeps keyboard navigation in view, hides live readings while offline, and marks expired reset balances as last known. Pace and Grok reset times now respect window boundaries and stale reports.
+- The Android health line says "1 dispatch error" and "1 notification failure" instead of
+  "1 dispatch errors" and "1 notification failures".
+- The Android app showed a successful run as "Failed", and counted it among the failures, when the
+  run's result manifest (`REDLINE_RESULT_FILE`) named its own outcome, such as `changes_proposed`.
+- The mobile dashboard's "Run now" confirmation and job action sheet now move keyboard focus
+  into the dialog, keep Tab inside it, close on Escape, and return focus to the control that
+  opened them (or to the Runs tab after a run is admitted).
+- The mobile dashboard Runs tab badge is announced as "1 unread run", not "1 unread runs".
+- `redline account profiles` no longer corrupts the suggested label for a Claude Code profile
+  directory whose name (or a word in it) begins with a non-ASCII character, such as `élan`.
+- A Codex or Cursor access token whose `exp` claim is fractional or in exponent notation is now refreshed before it expires, instead of being treated as having no expiry.
+- An Antigravity run error built from agy's CRLF-terminated output no longer ends in a stray
+  carriage return.
+- Claude Code jobs no longer pause an account when a tool reports “not logged in”. Redline checks Claude’s stderr and structured authentication errors.
+- The Android queue no longer says "cooldown for 0s" for a task with under a second of cooldown left.
+- Android run logs no longer show a raw JSON line for a transcript entry whose message content is a plain string (such as the prompt echo).
+- The run-log dialog tells screen readers which stream (stdout/stderr) and view (Formatted/Raw)
+  is selected, instead of showing it only through colour. A slow response for the stream you
+  switched away from no longer replaces the selected stream's log.
+- The run-log dialog no longer fails to render when a Claude Code log has a message whose content is a plain string rather than a list of blocks.
+- `redline run watch` no longer leaves a space before the "..." when it shortens a long run summary.
+- The API rejects a day duration too small to represent, such as `"1e-15d"`, with HTTP 400
+  instead of silently treating it as unset, matching how `"0d"` is already rejected.
+- Dashboard: the provider usage tiles tell screen readers whether their details panel is expanded or collapsed.
+- Dashboard: each row's **Manage** button in the Scheduled jobs table is named for its job ("Manage Audit authentication"), so screen-reader users can tell the buttons apart.
+- Dashboard: screen readers now announce the help text of every **?** help icon, including those on provider cards and the dispatch policy control, which previously showed it only as a hover tooltip.
+- On Windows, a mixed-case `Cursor_Api_Key` or `Gemini_Api_Key` in the environment is no longer
+  passed to the Cursor and Antigravity CLIs; their credential scrubbing now ignores case there, as
+  it already did for the other variables Redline strips.
+- A long Claude Console organization name cut at its length limit no longer shows a space before
+  the ellipsis.
+- The API credits rules line shows a sub-day `firesale_window` in hours (for example
+  "within 12 hours of expiry") instead of rounding it to whole days.
+- A long Cursor usage error that contains non-ASCII text is shortened on a character boundary, so
+  it no longer ends in a broken character before the `...`.
+- Cursor model discovery drops the `(current)` and `(default)` markers from model labels, not
+  just `(current, default)`.
+- The Efficiency page says "1 window", not "1 windows", for an account with one completed window.
+- The Efficiency page's 4- and 12-month ranges for monthly quotas no longer start a day late when
+  today's date does not exist in the target month (for example, Aug 31 counting back four months).
+- Capacity and cost estimates now group reset times less than an hour apart to avoid splitting a window when reported times vary by a few seconds.
+- A banked-reset expiry notification with just under an hour left now says "1h" instead of "60m".
+- A reset announcement quote cut at its length limit no longer ends in a stray space.
+- Redline limits Hermes Gateway HTTP responses to 16 MiB. If a successful job trigger exceeds
+  the limit, Redline continues monitoring the requested job without repeating the trigger.
+- A promotional credit about to lapse is described as expiring in "1 minute", not "1 minutes".
+- `redline notification test --push` says "1 device woken" instead of "1 devices woken".
 - Launch metrics' `short_windows.lowest_remaining` no longer comes from a 5-hour reading taken
   after that window reset, and is left out when no reading falls inside a window.
 - A Codex usage response whose 5-hour or weekly window has no reset time is now rejected as
@@ -265,61 +328,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Dashboard accessibility: the mobile dashboard's tabs work with the arrow, Home and End keys, the
   selected tab is the only tab stop, the priority help marker and the "Run when" select have proper accessible names, and the firesale
   warning is read with the select.
-
-### Security
-
-- Builds now use Go 1.26.11, which fixes GO-2026-6859 (a `net/http` HTTP/1 server crash from a
-  `MaxBytesReader` header race); `govulncheck` reported it reachable. Building from source
-  requires Go 1.26.11 or later.
-- Updated the MCP Go SDK to 1.9.0. `redline mcp` now refuses a request sent before `initialize`
-  with the JSON-RPC "Invalid Request" error code (`-32600`) instead of `0`.
-
-## [0.1.14] - 2026-11-26
-
-### Upgrade notes
-
-- Downgrading: older versions reject `provider: openai-api-credits` accounts and the
-  `api_credits` settings. Before running an older binary, run
-  `redline account clear-keys <id>` to delete the account's keys from the Keychain, then
-  `redline account remove <id>` (after removing or reassigning the profiles that use it).
-  `clear-keys` needs the account to exist, so run it first. The database migration only adds
-  a column, so 0.1.13 opens it unchanged.
-
-### Added
-
-- OpenAI API credits accounts. Redline reads the monthly API credits an eligible ChatGPT Pro or
-  Business subscription grants to a linked API organization, shows the promotional balance and
-  its expiry in dollars on the desktop dashboard, the menu bar, the Android app and the mobile
-  web page, and spends it on queued `pi` and `command` jobs before it lapses (firesale near
-  expiry by default, or even pacing). A job starts only while the balance, less a reservation
-  for each run already in flight, is above a dollar floor you set; the floor gates job starts
-  and is not a hard spending cap, since a running job is not stopped. Purchased credit is never
-  scheduling capacity. Runs get the account's own API key. Keys are entered with
-  `redline account add-openai-credits`, `set-session-key` and `set-api-key` on the machine
-  running Redline and stored in the Keychain (or owner-only files elsewhere). An expired or
-  missing session key sends an opt-in `account.session_key_needed` notification once.
-- Claude API credits accounts (`anthropic-api-credits`). Redline reads the API credit a Claude
-  subscription grants to a linked Claude Console organization, and shows and spends it the same
-  way as OpenAI API credits, labelled "Claude API credits" on every dashboard. Only in-effect
-  subscription credit is capacity. Purchased credit and other promotions are shown but never
-  scheduled, and an unrecognised response holds work. Queued `claude-code`, `pi` (`anthropic/…`
-  models) and `command` jobs can spend it. Claude Code runs with the account's API key in a fresh,
-  empty, run-scoped `CLAUDE_CONFIG_DIR`, so a stored subscription login is never used. pi runs load a
-  Redline extension that sends Anthropic models through `$ANTHROPIC_API_KEY`. Keys are entered with
-  `redline account add-claude-credits`, `set-session-key` (the platform.claude.com `sessionKey`
-  cookie) and `set-api-key` (`sk-ant-api…`), and are never put in a command line. For a hard
-  spending cap, use a key from a dedicated Console workspace with a spend limit.
-- The Android app shows banked resets by kind ("Full 1 · Fable 3"), tappable to list each
-  kind's deadlines and why any can't be spent now (paused, not active yet), matching the
-  desktop and the mobile web page. A phone talking to an older desktop shows the plain count
-  as before.
-- The Android app draws the pace mark on Cursor's usage card too: Grok Bot's weekly allowance
-  and the monthly model pools get the same white tick, and the same "ahead / on / behind pace"
-  TalkBack sentence, as the Claude and Codex meters. No mark is drawn when Cursor reported no
-  reset, or while the card is out of date.
-
-### Fixed
-
 - On Unix, relay startup now refuses an existing desktop identity file that is not an owner-only
   regular file, instead of using a Noise private key readable by another local account.
 - MCP runtime-connection and agent-context list tools now honor the documented 20-item default
@@ -344,6 +352,39 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   explanation, and calls the number field just "Priority".
 - `GET /v1/notifications` refuses a negative `after_id` with HTTP 400 instead of accepting it
   and replaying deliveries from the beginning.
+
+### Security
+
+- Builds now use Go 1.26.11, which fixes GO-2026-6859 (a `net/http` HTTP/1 server crash from a
+  `MaxBytesReader` header race); `govulncheck` reported it reachable. Building from source
+  requires Go 1.26.11 or later.
+- Updated the MCP Go SDK to 1.9.0. `redline mcp` now refuses a request sent before `initialize`
+  with the JSON-RPC "Invalid Request" error code (`-32600`) instead of `0`.
+
+### Pricing
+
+- Allowance accounting now prices Antigravity runs in API-dollar equivalents. Gemini 4 Carbon, Neon
+  and Hydrogen use Gemini Developer API standard rates; partner Claude models use Anthropic API rates.
+  Google publishes no per-token rate for plan quota, so this is a proxy. Orchestrator runs show as a
+  range between Hydrogen and the planner model, because agy does not split their tokens. Efficiency
+  now shows a Redline share for Antigravity accounts. Its calibration sees only Redline runs (there
+  is no log of interactive agy use), so interactive use in the same window inflates that share.
+- Allowance accounting now prices OpenAI's GPT-6 Codex models, including GPT-6.3 Astra, at their
+  published credit rates: GPT-6.3 and 6.2 Astra, GPT-6 Astra, GPT-6.2, 6.1 and 6 Sol, GPT-6.1
+  Terra, and GPT-6 Luna. It also prices Claude Fable 5.2, Mythos 5.2, Opus 5.5, Sonnet 5.5,
+  Haiku 5.5 and Opus 5 at Anthropic API rates. Usage of these models was previously unpriced.
+  Haiku 5.5 charges more for prompts over 100,000 tokens, so its usage shows as a range from the
+  standard to the long-prompt price.
+
+### Documentation
+
+- Documented the local Claude Code plugin under [docs/claude-code-plugin.md](docs/claude-code-plugin.md)
+  and linked it from the README MCP section and `llms.txt`.
+- The notification example now records deliveries without requiring a custom script. The CLI help lists the `--push` option for test notifications.
+- Profiles and tasks now lists the `REDLINE_*` environment variables that prepare and finalize
+  hooks and the harness receive.
+- The CLI reference covers `redline account discover` and the `--card`, `--openusage-url` and
+  `--source` flags on `account add` and `account edit`.
 
 ## [0.1.13] - 2026-11-11
 

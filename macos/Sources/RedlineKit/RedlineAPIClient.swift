@@ -42,6 +42,11 @@ public struct RedlineAPIClient: Sendable {
         try await request(endpoint(["v1", "runs", runID]), method: "GET", as: RunSummary.self)
     }
 
+    public func setScheduling(_ enabled: Bool) async throws {
+        let action = enabled ? "enable" : "disable"
+        _ = try await request(endpoint(["v1", "scheduler", action]), method: "POST", as: SchedulerSummary.self)
+    }
+
     public func pauseProvider(_ providerID: String) async throws -> ProviderControlResult {
         try await controlProvider(providerID, action: "pause")
     }

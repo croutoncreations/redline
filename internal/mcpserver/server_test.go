@@ -79,6 +79,7 @@ func TestServerExposesAgentToolsWithSafetyAnnotations(t *testing.T) {
 		"redline_agent_context_delete",
 		"redline_provider_control",
 		"redline_provider_concurrency",
+		"redline_scheduler_control",
 		"redline_scheduler_evaluate",
 		"redline_scheduler_dispatch",
 	}
@@ -807,4 +808,33 @@ func queryInt(t *testing.T, values url.Values, key string) int {
 		t.Fatalf("%s = %q: %v", key, values.Get(key), err)
 	}
 	return value
+}
+
+func TestProviderCapacitySummaryUsesSingularCounts(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/providers/codex/capacity", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"confidence":"low","snapshot_count":1,"token_observation_count":1}`)
+	})
+	session := connect(t, mux)
+	result := callTool(t, session, "redline_provider_capacity", map[string]any{"provider_account_id": "codex"})
+	if result.IsError {
+		t.Fatalf("capacity error: %s", contentText(result))
+	}
+	text := contentText(result)
+	if !strings.Contains(text, "from 1 snapshot and 1 token observation.") {
+		t.Fatalf("summary = %s, want singular counts", text)
+	}
+}
+
+func TestSchedulingControl(t *testing.T) {
+	session := connect(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.Path != "/v1/scheduler/enable" {
+			t.Errorf("%s %s", r.Method, r.URL.Path)
+		}
+		fmt.Fprint(w, `{"enabled":true}`)
+	}))
+	result := callTool(t, session, "redline_scheduler_control", map[string]any{"action": "enable"})
+	if result.IsError {
+		t.Fatal(result)
+	}
 }

@@ -320,6 +320,12 @@ async function loadDashboard(page, options = {}) {
       return route.fulfill({ status: 200, body, contentType, headers });
     }
     const json = (status, body) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+    if (method === 'POST' && ['/v1/scheduler/enable','/v1/scheduler/disable'].includes(url.pathname)) {
+      state.requests.push({method,path:url.pathname,onlyTask:url.searchParams.get('only_task_id')});
+      if (state.schedulerError) return json(409,{error:state.schedulerError});
+      state.dashboard.scheduler.enabled = url.pathname.endsWith('/enable');
+      return json(200,state.dashboard.scheduler);
+    }
     if (url.pathname === '/v1/dashboard') {
 		if (state.dashboardGate) { await state.dashboardGate; state.dashboardGate = null; }
       return state.dashboardError ? json(500, { error: 'dashboard unavailable' }) : json(200, state.dashboard);
@@ -532,6 +538,12 @@ async function loadMobileDashboard(page, options = {}) {
 
     const json = (status, body) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
+    if (method === 'POST' && ['/v1/scheduler/enable','/v1/scheduler/disable'].includes(url.pathname)) {
+      state.requests.push({method,path:url.pathname,onlyTask:url.searchParams.get('only_task_id')});
+      if (state.schedulerError) return json(409,{error:state.schedulerError});
+      state.dashboard.scheduler.enabled = url.pathname.endsWith('/enable');
+      return json(200,state.dashboard.scheduler);
+    }
     if (url.pathname === '/v1/dashboard') {
       state.requests.push({ method, path: url.pathname });
       if (state.sessionExpired) return json(401, { error: 'Redline API authentication is required' });
