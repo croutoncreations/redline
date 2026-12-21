@@ -144,6 +144,13 @@ See [Agent-assisted install](docs/agent-install.md) for what the agent must not 
 
 </details>
 
+### Claude Duet (opt-in beta, macOS only)
+
+Requires the native Claude Duet Mac app and Accessibility access. Standalone CLI builds also need Xcode Command Line Tools.
+**Keep Duet running with Tasks and the Claude Duet usage detail open.** You can hide it
+with ⌘H. Jobs may use regular plan limits or paid credits when promotional credit runs out.
+[Opt in and configure Duet](docs/profiles-and-tasks.md#claude-duet-on-macos).
+
 ## How it works
 
 ```text

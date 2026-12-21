@@ -1072,3 +1072,37 @@ func TestListTasksReturnsEmptySliceThenAllProfilesInQueueOrder(t *testing.T) {
 		t.Fatalf("ListTasks IDs = %v, want %v", ids, want)
 	}
 }
+
+func TestDuetRestartPausesAccount(t *testing.T) {
+	t.Parallel()
+	db := openTaskDB(t)
+	ctx := context.Background()
+	now := time.Date(2026, 7, 16, 18, 0, 0, 0, time.UTC)
+	if err := db.CreateProfile(ctx, domain.ExecutionProfile{
+		ID: "profile", ProviderAccountID: "duet-mac", HarnessType: "duet", WorkspaceProvider: "devx",
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateTask(ctx, domain.Task{
+		ID: "task", Name: "task", Priority: 50, ExecutionProfileID: "profile", Type: domain.OneOff,
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.AdmitTask(ctx, "run", "task", "duet-mac", "abc", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.MarkRunRunning(ctx, "run", domain.Workspace{Directory: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecoverInterruptedRuns(ctx, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if paused, err := db.ProviderPaused(ctx, "duet-mac"); err != nil || !paused {
+		t.Fatalf("paused=%v err=%v", paused, err)
+	}
+	run, _ := db.GetRun(ctx, "run")
+	task, _ := db.GetTask(ctx, "task")
+	if run.State != domain.RunFailed || task.State != domain.Failed {
+		t.Fatalf("run=%s task=%s", run.State, task.State)
+	}
+}
