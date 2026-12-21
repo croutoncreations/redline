@@ -842,6 +842,18 @@ test('refresh detection rechecks subscription usage and reloads account readines
   ]);
 });
 
+test('refresh detection reports a dashboard reload failure inside the setup dialog', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  dashboard.tasks = [];
+  const state = await loadDashboard(page, { dashboard, profiles: [], waitForReady: false });
+  await page.getByRole('button', { name: 'Continue' }).click();
+  state.dashboardError = true;
+
+  await page.getByRole('button', { name: 'Refresh detection' }).click();
+
+  await expect(page.getByRole('dialog', { name: 'Set up Redline' }).getByRole('alert')).toHaveText('Detection refresh failed: dashboard unavailable');
+});
+
 test('refresh detection recomputes defaults from newly available capabilities', async ({ page }) => {
   const dashboard = dashboardFixture();
   dashboard.tasks = [];
@@ -1321,16 +1333,84 @@ test('creates edits and deletes a standalone Hermes runtime connection', async (
   await expect.poll(() => state.requests.some(item => item.method === 'DELETE' && item.path === '/v1/runtime-connections/hermes-remote')).toBe(true);
 });
 
+test('reports a Hermes discovery failure after saving a connection in the profile form', async ({ page }) => {
+  await loadDashboard(page);
+  await page.route('http://redline.test/v1/runtime-connections/*/discover', route => route.fulfill({
+    status: 502, contentType: 'application/json', body: JSON.stringify({ error: 'gateway unreachable' }),
+  }));
+  await page.getByRole('button', { name: 'Profiles' }).click();
+  await page.locator('#profile-harness').selectOption('hermes');
+  await page.getByRole('button', { name: '+ Connection' }).click();
+  await page.locator('#runtime-id').fill('hermes-remote');
+  await page.locator('#runtime-url').fill('https://hermes.example');
+  await page.getByRole('button', { name: 'Save connection' }).click();
+
+  await expect(page.getByRole('dialog', { name: 'New Hermes connection' })).toBeHidden();
+  await expect(page.getByRole('dialog', { name: 'Harness & workspace setup' }).getByRole('alert')).toHaveText('gateway unreachable');
+});
+
+test('clears a Hermes discovery failure once Refresh Hermes succeeds', async ({ page }) => {
+  await loadDashboard(page);
+  let failDiscovery = true;
+  await page.route('http://redline.test/v1/runtime-connections/*/discover', route => failDiscovery ? route.fulfill({
+    status: 502, contentType: 'application/json', body: JSON.stringify({ error: 'gateway unreachable' }),
+  }) : route.fallback());
+  await page.getByRole('button', { name: 'Profiles' }).click();
+  await page.locator('#profile-harness').selectOption('hermes');
+  await page.getByRole('button', { name: '+ Connection' }).click();
+  await page.locator('#runtime-id').fill('hermes-remote');
+  await page.locator('#runtime-url').fill('https://hermes.example');
+  await page.getByRole('button', { name: 'Save connection' }).click();
+  const profileDialog = page.getByRole('dialog', { name: 'Harness & workspace setup' });
+  await expect(profileDialog.getByRole('alert')).toHaveText('gateway unreachable');
+
+  failDiscovery = false;
+  await page.getByRole('button', { name: 'Refresh Hermes' }).click();
+
+  await expect(page.locator('#profile-hermes-status')).toContainText('discovered');
+  await expect(page.locator('#profile-form-error')).toBeHidden();
+});
+
+test('keeps an unrelated profile error when a Hermes import discovery failure is cleared', async ({ page }) => {
+  await loadDashboard(page);
+  await page.route(url => url.pathname === '/v1/profile-options' && url.searchParams.has('refresh'), route => route.fulfill({
+    status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'scan failed' }),
+  }));
+  let failDiscovery = true;
+  await page.route('http://redline.test/v1/runtime-connections/*/discover', route => failDiscovery ? route.fulfill({
+    status: 502, contentType: 'application/json', body: JSON.stringify({ error: 'gateway unreachable' }),
+  }) : route.fallback());
+  await page.getByRole('button', { name: 'Profiles' }).click();
+  await page.locator('#profile-harness').selectOption('hermes');
+  await page.getByRole('button', { name: 'Refresh discovery' }).click();
+  const alert = page.locator('#profile-form-error');
+  await expect(alert).toHaveText('Discovery failed: scan failed');
+  await page.getByRole('button', { name: 'Import Desktop' }).click();
+  await expect(alert).toHaveText('Discovery failed: scan failed Hermes import failed: gateway unreachable');
+
+  failDiscovery = false;
+  await page.getByRole('button', { name: 'Refresh Hermes' }).click();
+
+  await expect(page.locator('#profile-hermes-status')).toContainText('discovered');
+  await expect(alert).toHaveText('Discovery failed: scan failed');
+});
+
 test('loads both run log streams and controls an existing task', async ({ page }) => {
   const state = await loadDashboard(page);
   await page.getByRole('button', { name: 'View details →' }).click();
   await expect(page.locator('#log-content')).toContainText('RESULT');
   await expect(page.locator('#log-content')).toContainText('ok');
   await expect(page.locator('#log-content')).toContainText('9,346 input · 7,040 cached · 28 output');
+  await expect(page.getByRole('button', { name: 'stdout' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Formatted' })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'Raw' }).click();
+  await expect(page.getByRole('button', { name: 'Raw' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Formatted' })).toHaveAttribute('aria-pressed', 'false');
   await expect(page.locator('#log-content')).toContainText('"result":"ok"');
   await page.getByRole('button', { name: 'Formatted' }).click();
   await page.getByRole('button', { name: 'stderr' }).click();
+  await expect(page.getByRole('button', { name: 'stderr' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'stdout' })).toHaveAttribute('aria-pressed', 'false');
   await expect(page.locator('#log-content')).toContainText('warning from stderr');
   await page.getByRole('button', { name: 'Close' }).click();
 
@@ -1346,6 +1426,30 @@ test('loads both run log streams and controls an existing task', async ({ page }
 	await expect(page.locator('#task-form-error')).toContainText('task has run history');
   await page.getByRole('button', { name: 'Disable' }).click();
   await expect.poll(() => state.requests.some(item => item.path === '/v1/tasks/audit-auth/disable')).toBe(true);
+});
+
+test('keeps the selected log stream when an older stream request resolves later', async ({ page }) => {
+  await loadDashboard(page);
+  let releaseStdout;
+  const stdoutHeld = new Promise(resolve => { releaseStdout = resolve; });
+  let stdoutStarted = false;
+  await page.route(/\/v1\/runs\/[^/]+\/logs\?/, async route => {
+    const stream = new URL(route.request().url()).searchParams.get('stream');
+    if (stream !== 'stdout') return route.fallback();
+    stdoutStarted = true;
+    await stdoutHeld;
+    await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'stale stdout failure' }) });
+  });
+  await page.getByRole('button', { name: 'View details →' }).click();
+  await expect.poll(() => stdoutStarted).toBe(true);
+  await page.getByRole('button', { name: 'stderr' }).click();
+  await expect(page.locator('#log-content')).toContainText('warning from stderr');
+  releaseStdout();
+  await page.waitForResponse(response => response.url().includes('stream=stdout'));
+  await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 50)));
+  await expect(page.getByRole('button', { name: 'stderr' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#log-content')).toContainText('warning from stderr');
+  await expect(page.locator('#log-content')).not.toContainText('stale stdout failure');
 });
 
 test('summarizes queue states, previews long run history, and keeps log context', async ({ page }) => {
@@ -1428,6 +1532,14 @@ test('renders form dropdowns at the same height as text fields', async ({ page }
   await expect(page.getByRole('dialog', { name: 'Harness & workspace setup' })).toBeVisible();
   const profile = await heights('#profiles-dialog', ['profile-id', 'profile-provider', 'profile-harness', 'profile-workspace', 'profile-base-branch', 'profile-cleanup', 'profile-repository-recent', 'profile-repository']);
   expect(new Set(Object.values(profile)).size, JSON.stringify(profile)).toBe(1);
+});
+
+test('profile repository controls have accessible names', async ({ page }) => {
+  await loadDashboard(page);
+  await page.getByRole('button', { name: 'Profiles' }).click();
+  await expect(page.getByRole('dialog', { name: 'Harness & workspace setup' })).toBeVisible();
+  await expect(page.locator('#profile-repository-recent')).toHaveAccessibleName('Recently used repositories');
+  await expect(page.locator('#profile-repository')).toHaveAccessibleName('Repository path');
 });
 
 test('a Team seat with no weekly limit renders "not reported" instead of failing', async ({ page }) => {
@@ -1524,4 +1636,36 @@ test('allowance bars are green when healthy, amber when low and red when nearly 
     expect(fill[`${bar}.warn::-webkit-progress-value`]).toBe('var(--amber)');
   }
   expect(fill['.meter-progress.danger::-webkit-progress-value']).toBe('rgb(255, 123, 114)');
+});
+
+test('provider usage tiles expose whether their details are expanded', async ({ page }) => {
+  await loadDashboard(page);
+  const claude = page.getByRole('button', { name: 'Show Claude usage details' });
+  const codex = page.getByRole('button', { name: 'Show Codex usage details' });
+  await expect(claude).toHaveAttribute('aria-expanded', 'false');
+  await expect(codex).toHaveAttribute('aria-expanded', 'false');
+  await claude.click();
+  await expect(claude).toHaveAttribute('aria-expanded', 'true');
+  await expect(codex).toHaveAttribute('aria-expanded', 'false');
+  await page.keyboard.press('Escape');
+  // The pointer is still over the tile, so hover keeps its details showing.
+  await expect(claude.locator('xpath=..').locator('.provider-detail')).toBeVisible();
+  await expect(claude).toHaveAttribute('aria-expanded', 'true');
+  await page.mouse.move(5, 5);
+  await expect(claude).toHaveAttribute('aria-expanded', 'false');
+  await page.mouse.click(5, 5);
+  await codex.focus();
+  await expect(codex).toHaveAttribute('aria-expanded', 'true');
+});
+
+test('provider usage tiles report hover-revealed details as expanded', async ({ page }) => {
+  await loadDashboard(page);
+  const claude = page.getByRole('button', { name: 'Show Claude usage details' });
+  await page.mouse.move(5, 5);
+  await expect(claude).toHaveAttribute('aria-expanded', 'false');
+  await claude.hover();
+  await expect(claude.locator('xpath=..').locator('.provider-detail')).toBeVisible();
+  await expect(claude).toHaveAttribute('aria-expanded', 'true');
+  await page.mouse.move(5, 5);
+  await expect(claude).toHaveAttribute('aria-expanded', 'false');
 });

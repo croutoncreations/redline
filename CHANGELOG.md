@@ -35,7 +35,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   failed webhook acknowledgement is kept. Only the owner can change a Grok Bot callback origin or
   polling store, and a paired-device update cannot overwrite a concurrent owner change to those
   routes. A Grok Bot connection must set `callback_base_url` or an HTTP `callback_store` status URL.
+- Dashboard: setup, job, profile and runtime form errors and the error banner are now announced
+  by screen readers when they appear (`role="alert"`), instead of appearing silently. A failed
+  **Refresh detection** reload is reported inside the setup guide, and a Hermes discovery failure
+  after saving a connection is reported in the profile form instead of the closed connection dialog,
+  and cleared once a retry, including **Refresh Hermes**, succeeds.
 - The provider status API now explains when a configured account has no usage snapshot and how to refresh it.
+- The profile editor's repository picker and repository path fields now have
+  accessible names, so screen readers no longer announce them as unlabeled.
 - The headless quickstart now downloads the example configuration for the latest release. The MCP and launchd instructions explain how to use a custom configuration path.
 - Only the owner can redirect runtime credentials. Paired devices can still import the local Hermes Desktop connection.
 - An Antigravity account whose model group is untouched after its weekly reset no longer shows as
@@ -44,6 +51,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   dispatch until there is a reset to pace against.
 - The MCP `redline_overview` summary reports how many providers and tasks there are, instead of
   stopping at the 20 it lists.
+- Antigravity: a long `agy --version` string is no longer cut mid-character in the stored snapshot payload.
 - A Pi session line larger than 64 MiB is skipped so token usage from other records and sessions remains available.
 - `POST /v1/tasks/{id}/{control}` with an unsupported control now answers **404** like the
   provider controls, not **500**. The supported controls are `enable`, `disable` and `retry`;
@@ -54,11 +62,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   run's result manifest (`REDLINE_RESULT_FILE`) named its own outcome, such as `changes_proposed`.
 - The mobile dashboard Runs tab badge is announced as "1 unread run", not "1 unread runs".
 - A Codex or Cursor access token whose `exp` claim is fractional or in exponent notation is now refreshed before it expires, instead of being treated as having no expiry.
+- An Antigravity run error built from agy's CRLF-terminated output no longer ends in a stray
+  carriage return.
 - Claude Code jobs no longer pause an account when a tool reports “not logged in”. Redline checks Claude’s stderr and structured authentication errors.
 - Android run logs no longer show a raw JSON line for a transcript entry whose message content is a plain string (such as the prompt echo).
+- The run-log dialog tells screen readers which stream (stdout/stderr) and view (Formatted/Raw)
+  is selected, instead of showing it only through colour. A slow response for the stream you
+  switched away from no longer replaces the selected stream's log.
 - The run-log dialog no longer fails to render when a Claude Code log has a message whose content is a plain string rather than a list of blocks.
 - The API rejects a day duration too small to represent, such as `"1e-15d"`, with HTTP 400
   instead of silently treating it as unset, matching how `"0d"` is already rejected.
+- Dashboard: the provider usage tiles tell screen readers whether their details panel is expanded or collapsed.
 - Dashboard: each row's **Manage** button in the Scheduled jobs table is named for its job ("Manage Audit authentication"), so screen-reader users can tell the buttons apart.
 - On Windows, a mixed-case `Cursor_Api_Key` or `Gemini_Api_Key` in the environment is no longer
   passed to the Cursor and Antigravity CLIs; their credential scrubbing now ignores case there, as
@@ -70,6 +84,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The Efficiency page's 4- and 12-month ranges for monthly quotas no longer start a day late when
   today's date does not exist in the target month (for example, Aug 31 counting back four months).
 - Capacity and cost estimates now group reset times less than an hour apart to avoid splitting a window when reported times vary by a few seconds.
+- A banked-reset expiry notification with just under an hour left now says "1h" instead of "60m".
 - A reset announcement quote cut at its length limit no longer ends in a stray space.
 - Redline limits Hermes Gateway HTTP responses to 16 MiB. If a successful job trigger exceeds
   the limit, Redline continues monitoring the requested job without repeating the trigger.
