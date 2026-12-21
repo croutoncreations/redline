@@ -73,6 +73,19 @@ type cliAccount struct {
 	SignIn          string   `json:"sign_in"`
 }
 
+// Keep the raw error in JSON. A failed connection alone says nothing about login state.
+func (a cliAccount) diagnostic() (string, string) {
+	message := strings.ToLower(a.LastError)
+	if strings.Contains(message, "fetch openusage") && (strings.Contains(message, "connection refused") || strings.Contains(message, "actively refused")) {
+		hint := "Start OpenUsage on the computer running Redline and check its local API address."
+		if a.UsageSource == "auto" && a.OpenUsageCard == "" {
+			hint += " For native usage, check that the provider CLI is installed and signed in on that computer."
+		}
+		return "Could not connect to OpenUsage", hint
+	}
+	return a.LastError, a.SignIn
+}
+
 type cliAccounts struct {
 	Accounts        []cliAccount `json:"accounts"`
 	RestartRequired bool         `json:"restart_required"`
@@ -296,7 +309,8 @@ func writeAccounts(output io.Writer, response cliAccounts) {
 	_ = table.Flush()
 	for _, account := range response.Accounts {
 		if account.Status == "signed_out" || account.Status == "error" {
-			fmt.Fprintf(output, "\n%s: %s\n  %s\n", account.ID, dash(account.LastError), account.SignIn)
+			message, hint := account.diagnostic()
+			fmt.Fprintf(output, "\n%s: %s\n  %s\n", account.ID, dash(message), hint)
 		}
 	}
 	if response.RestartRequired {

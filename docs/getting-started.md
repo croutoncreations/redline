@@ -74,8 +74,11 @@ interactively before asking it to run unattended.
 
 The last guide step creates the first job. Give it a name and bounded prompt, then review its
 account, harness, model, workspace, cadence, and activation state. Because this is a job you
-explicitly chose to create, it is saved **enabled**. The global scheduler is still off on a stock
-installation, so the job waits until you deliberately enable scheduling.
+explicitly chose to create, it is saved **enabled**. For a first job with no other jobs or run history,
+**Create job & enable scheduling** turns on automatic dispatch immediately. **Queue only**
+keeps it off. If another job appears before the change takes effect, Redline saves your job
+and asks you to review the queue. If scheduling is already on,
+**Create enabled job** lets the job run as soon as your policy allows.
 
 Later, choose **+ New job** to add another job from an editable prompt preset or from scratch. New
 jobs default to **Enabled after creation**; clear that option when you intentionally want to save a
@@ -94,13 +97,13 @@ optionally require the repository to change before another run.
 
 ## 5. Enable dispatch deliberately
 
-Review the queue and profiles, then choose **Enable scheduling…** in the dashboard’s
-**Scheduler off** banner. The instructions show the actual configuration file used by the running
-service and a restart command for its listen address. Set `scheduler.enabled` to `true` in that
-file and save it. For the menu-bar app, quit Redline from its menu and reopen it. For a CLI
-service, stop its terminal process with Ctrl+C and use the displayed restart command. If Redline
-is managed by launchd or another service manager, restart it through that manager. Opening these
-instructions does not enable scheduling. Start with the **Standard** policy. The provider card
+Review the queue and profiles. Choose **Enable scheduling…** in the dashboard and confirm.
+You can also use the Mac menu, the mobile dashboard, the Android Capacity screen, or
+`redline scheduler enable`. These controls apply immediately to all enabled jobs and save
+the setting in the service configuration. Disable scheduling from the same surface or with
+`redline scheduler disable`. Active runs continue.
+
+Start with the **Standard** policy. The provider card
 explains the latest
 `WAIT` or `RUN` decision and estimates when the next tier will become eligible if usage does not
 change.

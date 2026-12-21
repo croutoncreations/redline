@@ -168,6 +168,18 @@ func humaniseQueueReason(reason string, now time.Time) string {
 // an unchecked value could address an unintended endpoint.
 var providerControls = map[string]bool{"pause": true, "resume": true, "refresh": true}
 
+// SetScheduling controls automatic dispatch for all enabled jobs.
+func (c *Client) SetScheduling(enabled bool) error {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultTimeout)
+	defer cancel()
+	action := "disable"
+	if enabled {
+		action = "enable"
+	}
+	_, err := c.postNoBody(ctx, "/v1/scheduler/"+action, nil)
+	return err
+}
+
 // ControlProvider pauses, resumes, or refreshes a provider.
 func (c *Client) ControlProvider(providerAccountID, control string) error {
 	if strings.TrimSpace(providerAccountID) == "" {

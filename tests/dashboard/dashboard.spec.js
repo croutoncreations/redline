@@ -693,7 +693,7 @@ test('creates a capability-aware profile and an explicitly enabled first job', a
   await expect(guide).toContainText('Scheduler is off');
   await page.locator('#onboarding-job-name').fill('Review one flaky test');
   await page.locator('#onboarding-job-prompt').fill('Find one reproducible flaky test and report the evidence.');
-  await page.getByRole('button', { name: 'Create enabled job' }).click();
+  await page.getByRole('button', { name: 'Queue job & review scheduling' }).click();
 
   await expect.poll(() => state.requests.some(item => item.method === 'POST' && item.path === '/v1/tasks')).toBe(true);
   expect(state.requests.find(item => item.path === '/v1/tasks').body).toMatchObject({
@@ -701,6 +701,12 @@ test('creates a capability-aware profile and an explicitly enabled first job', a
     enabled: true,
   });
   await expect(guide).toBeHidden();
+  await expect(page.locator('#scheduler-job-queued')).toBeVisible();
+  await expect(page.locator('#scheduler-setup-dialog')).toContainText('scheduler.enabled');
+  await page.locator('#close-scheduler-setup').click();
+  await page.locator('#scheduler-setup').click();
+  await expect(page.locator('#scheduler-job-queued')).toBeHidden();
+  expect(state.requests.some(item => item.method === 'POST' && item.path.includes('scheduler'))).toBe(false);
   await expect.poll(() => page.evaluate(() => localStorage.getItem('redline.onboarding.completed'))).toBe('true');
 });
 
@@ -765,8 +771,10 @@ test('does not offer Hermes in simple onboarding without a runtime context', asy
   }));
   await loadDashboard(page, { dashboard, profiles: [], profileOptions, waitForReady: false });
   await page.getByRole('button', { name: 'Continue' }).click();
-  await page.getByRole('button', { name: 'Continue' }).click();
-
+  await expect(page.locator('#onboarding-next')).toBeDisabled();
+  await expect(page.locator('#onboarding-next')).toHaveCSS('cursor', 'not-allowed');
+  await expect(page.locator('[data-onboarding-step="2"]')).toBeVisible();
+  await expect(page.locator('#onboarding-install-hint')).toContainText('Refresh detection');
   await expect(page.locator('#onboarding-harness')).toHaveValue('');
   await expect(page.locator('#onboarding-harness')).toContainText('No supported agent CLI found');
   await expect(page.locator('#onboarding-harness')).not.toContainText('Hermes');
@@ -842,6 +850,22 @@ test('refresh detection rechecks subscription usage and reloads account readines
   ]);
 });
 
+test('an unavailable account does not block a verified provider or carry errors into workspace setup', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  dashboard.tasks = [];
+  dashboard.providers.find(item => item.id === 'claude-main').snapshot = null;
+  await loadDashboard(page, { dashboard, profiles: [], waitForReady: false });
+  await page.route('**/v1/providers/claude-main/refresh', route => route.fulfill({ status: 503, json: { error: 'signed out' } }));
+  await page.locator('#onboarding-next').click();
+  await page.locator('#onboarding-refresh-detection').click();
+  await expect(page.locator('#onboarding-refresh-detection')).toBeEnabled();
+  await expect(page.locator('#onboarding-error')).toBeHidden();
+  await expect(page.locator('#onboarding-accounts')).toContainText('Usage check needed');
+  await page.locator('#onboarding-next').click();
+  await expect(page.locator('#onboarding-provider')).toHaveValue('codex-main');
+  await expect(page.locator('#onboarding-error')).toBeHidden();
+});
+
 test('refresh detection reports a dashboard reload failure inside the setup dialog', async ({ page }) => {
   const dashboard = dashboardFixture();
   dashboard.tasks = [];
@@ -907,6 +931,9 @@ test('refresh detection can be used again after a harness is installed', async (
 
   await expect(dialog).toContainText('Claude Code · Installed');
   await expect(refreshButton).toBeEnabled();
+  await expect(page.locator('#onboarding-install-hint')).toBeHidden();
+  await page.locator('#onboarding-next').click();
+  await expect(page.locator('[data-onboarding-step="3"]')).toBeVisible();
   expect(forcedDetections).toHaveLength(2);
   expect(pageErrors).toEqual([]);
 });
@@ -1424,7 +1451,7 @@ test('loads both run log streams and controls an existing task', async ({ page }
 	page.once('dialog', confirmation => confirmation.accept());
 	await page.getByRole('button', { name: 'Delete' }).click();
 	await expect(page.locator('#task-form-error')).toContainText('task has run history');
-  await page.getByRole('button', { name: 'Disable' }).click();
+  await page.getByRole('button', { name: 'Disable', exact: true }).click();
   await expect.poll(() => state.requests.some(item => item.path === '/v1/tasks/audit-auth/disable')).toBe(true);
 });
 
@@ -1601,6 +1628,7 @@ test('scheduler setup shows the actual config and local listener without activat
   await expect(page.locator('#scheduler-config-path')).toHaveText(dashboard.config_path);
   await expect(page.locator('#scheduler-restart-command')).toContainText('--listen \'127.0.0.1:17436\'');
   await expect(dialog).toContainText('subscription allowance');
+  await dialog.getByText('Manual configuration', { exact: true }).click();
   await expect(dialog).toContainText('Ctrl+C');
   await expect(dialog.getByRole('link', { name: 'Read the scheduling setup guide' })).toHaveAttribute('href', /docs\/getting-started/);
   expect(state.requests.filter(item => item.method !== 'GET')).toHaveLength(0);
@@ -1612,6 +1640,7 @@ test('scheduler instructions safely render unknown paths and support Windows hos
   const dashboard = dashboardFixture(); dashboard.scheduler = { enabled: false };
   await loadDashboard(page, { dashboard });
   await page.getByRole('button', { name: 'Enable scheduling…' }).click();
+  await page.getByText('Manual configuration', { exact: true }).click();
   await expect(page.locator('#scheduler-config-fallback')).toBeVisible();
   await page.getByRole('dialog', { name: 'Enable automatic scheduling' }).getByRole('button', { name: 'Close', exact: true }).click();
   dashboard.config_path = "C:\\Users\\tester's <img src=x onerror=alert(1)>\\redline.yaml";
@@ -1695,4 +1724,35 @@ test('provider usage tiles report hover-revealed details as expanded', async ({ 
   await expect(claude).toHaveAttribute('aria-expanded', 'true');
   await page.mouse.move(5, 5);
   await expect(claude).toHaveAttribute('aria-expanded', 'false');
+});
+
+for (const choice of ['enable','queue','conflict']) {
+  test('first job scheduling choice: ' + choice, async ({page}) => {
+    const dashboard = dashboardFixture();
+    dashboard.tasks = []; dashboard.runs = []; dashboard.scheduler.enabled = false;
+    const state = await loadDashboard(page,{dashboard,waitForReady:false,schedulerError:choice === 'conflict' ? 'Queue changed' : ''});
+    await page.locator('#resume-onboarding').click();
+    await page.locator('#onboarding-job-name').fill('First job');
+    await page.locator('#onboarding-job-prompt').fill('Review one test');
+    await expect(page.locator('#onboarding-next')).toHaveText('Create job & enable scheduling');
+    await page.locator(choice === 'queue' ? '#queue-only' : '#onboarding-next').click();
+    await expect(page.locator('#onboarding-dialog')).toBeHidden();
+    if (choice === 'enable') await expect(page.locator('#scheduler-banner')).toBeHidden();
+    if (choice === 'conflict') await expect(page.locator('#scheduler-error')).toContainText('Queue changed');
+    expect(state.requests.filter(r => r.path === '/v1/tasks' && r.method === 'POST')).toHaveLength(1);
+    expect(state.requests.filter(r => r.path === '/v1/scheduler/enable').map(r => r.onlyTask)).toEqual(choice === 'queue' ? [] : ['created-task']);
+  });
+}
+
+test('scheduler controls enable and disable only after confirmation', async ({page}) => {
+  const dashboard = dashboardFixture(); dashboard.scheduler.enabled = false;
+  await loadDashboard(page,{dashboard});
+  await page.locator('#scheduler-setup').click();
+  await page.locator('#scheduler-enable').click();
+  await expect(page.locator('#scheduler-banner')).toBeHidden();
+  await expect(page.locator('#scheduler-stop')).toBeHidden();
+  await page.locator('#settings').click();
+  await page.locator('#scheduler-stop').click();
+  await page.locator('#scheduler-stop-dialog button[value="disable"]').click();
+  await expect(page.locator('#scheduler-banner')).toBeVisible();
 });

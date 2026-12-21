@@ -4123,8 +4123,8 @@ func TestSessionCookieResponsesAreNeverStorable(t *testing.T) {
 // wantFingerprint below.
 func TestServiceWorkerCacheNameTracksShellAssets(t *testing.T) {
 	t.Parallel()
-	const wantCacheName = "redline-mobile-v37"
-	const wantFingerprint = "3dc66677257cd4d4"
+	const wantCacheName = "redline-mobile-v40"
+	const wantFingerprint = "1a2d008df99c01e2"
 
 	worker, err := os.ReadFile(filepath.Join("dashboard", "sw.js"))
 	if err != nil {
@@ -4273,4 +4273,46 @@ INSERT INTO sessions VALUES ('pi:s1', 'pi', ?, 1784224800000, 1784224810000);`, 
 			}
 		})
 	}
+}
+
+func TestLiveScheduling(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("scheduler:\n  enabled: false # preserve\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	server, _ := newAPIServerConfigured(t, codexPayload, func(c *config.Config) { c.SourcePath = path; c.Scheduler.Enabled = false })
+	postJSON[domain.ExecutionProfile](t, server.URL+"/v1/profiles", map[string]any{"id": "profile", "provider_account_id": "codex-main", "harness_type": "command", "workspace_provider": "existing-directory"})
+	add := func(id string) {
+		postJSON[domain.Task](t, server.URL+"/v1/tasks", map[string]any{"id": id, "name": "job", "prompt": "test", "execution_profile_id": "profile", "type": "one_off"})
+	}
+	add("first")
+	set := func(action string, code int, want bool) {
+		t.Helper()
+		resp, err := http.Post(server.URL+"/v1/scheduler/"+action, "application/json", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var status struct{ Enabled bool }
+		getJSON(t, server.URL+"/v1/scheduler/status", &status)
+		if resp.StatusCode != code || status.Enabled != want {
+			t.Fatalf("%s returned %d, enabled %v", action, resp.StatusCode, status.Enabled)
+		}
+	}
+	set("enable?only_task_id=wrong", 409, false)
+	set("enable?only_task_id=first", 200, true)
+	set("enable", 200, true)
+	data, _ := os.ReadFile(path)
+	if !strings.Contains(string(data), "true # preserve") {
+		t.Fatal(string(data))
+	}
+	set("disable", 200, false)
+	add("second")
+	set("enable?only_task_id=first", 409, false)
+	set("enable", 200, true)
+	set("disable", 200, false)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	set("enable", 409, false)
 }

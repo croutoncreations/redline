@@ -119,6 +119,10 @@ type providerConcurrencyInput struct {
 	MaxConcurrentRuns int    `json:"max_concurrent_runs" jsonschema:"provider parallel run limit; use 0 to restore the configured default"`
 }
 
+type schedulingControl struct {
+	Action string `json:"action" jsonschema:"enable or disable automatic scheduling across all providers"`
+}
+
 type schedulerInput struct {
 	ProviderAccountID string `json:"provider_account_id" jsonschema:"configured Redline provider account ID"`
 	CurrentRevision   string `json:"current_revision,omitempty" jsonschema:"current repository commit SHA for repo-change eligibility"`
@@ -332,6 +336,8 @@ func New(client apiclient.Client) *mcp.Server {
 		"Pause or resume automatic dispatch for a configured provider account.", false, true, false), s.providerControl)
 	mcp.AddTool(result, mutationTool("redline_provider_concurrency", "Set provider concurrency",
 		"Set the provider parallel-run limit, or use zero to restore its configured default.", false, true, false), s.providerConcurrency)
+	mcp.AddTool(result, mutationTool("redline_scheduler_control", "Control automatic scheduling",
+		"Persistently enable or disable scheduling for all enabled tasks. Enabling may launch jobs immediately. Use only when the user explicitly requests this change.", true, true, true), s.controlScheduling)
 	mcp.AddTool(result, mutationTool("redline_scheduler_evaluate", "Evaluate scheduler",
 		"Evaluate current usage and task eligibility without launching a task.", false, false, false), s.schedulerEvaluate)
 	mcp.AddTool(result, mutationTool("redline_scheduler_dispatch", "Dispatch scheduler task",
@@ -734,6 +740,17 @@ func (s *server) providerConcurrency(ctx context.Context, _ *mcp.CallToolRequest
 		Summary: fmt.Sprintf("Updated provider concurrency for %s.", input.ProviderAccountID),
 		Data:    result,
 	}, nil
+}
+
+func (s *server) controlScheduling(ctx context.Context, _ *mcp.CallToolRequest, input schedulingControl) (*mcp.CallToolResult, Output, error) {
+	if input.Action != "enable" && input.Action != "disable" {
+		return nil, Output{}, fmt.Errorf("choose enable or disable")
+	}
+	var response map[string]any
+	if err := s.client.Do(ctx, http.MethodPost, "/v1/scheduler/"+input.Action, nil, &response); err != nil {
+		return nil, Output{}, err
+	}
+	return nil, Output{Summary: "Automatic scheduling " + input.Action + "d.", Data: response}, nil
 }
 
 func (s *server) schedulerEvaluate(ctx context.Context, _ *mcp.CallToolRequest, input schedulerInput) (*mcp.CallToolResult, Output, error) {
