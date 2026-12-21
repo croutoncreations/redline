@@ -333,6 +333,10 @@ type BankedResets struct {
 	ObservedAt time.Time
 }
 
+// maxListedBankedResetExpiries caps how many banked-reset deadlines a
+// snapshot lists. The soonest are kept; the count itself is not capped.
+const maxListedBankedResetExpiries = 100
+
 // ApplyBankedResets copies a reset report onto the snapshot. A nil report
 // leaves the snapshot saying nothing about resets.
 func (s *UsageSnapshot) ApplyBankedResets(resets *BankedResets) {
@@ -355,6 +359,9 @@ func (s *UsageSnapshot) ApplyBankedResets(resets *BankedResets) {
 		s.BankedResetsExpireAt = &expires
 	}
 	if count > 0 {
+		// The list is bounded independently of the provider's count, so an
+		// implausible count cannot make it allocate one deadline per unit.
+		listed := min(count, maxListedBankedResetExpiries)
 		expiries := resets.Expiries
 		if len(expiries) == 0 {
 			// Judge spendability when the report counted, which can differ
@@ -363,11 +370,21 @@ func (s *UsageSnapshot) ApplyBankedResets(resets *BankedResets) {
 			if countedAt.IsZero() {
 				countedAt = s.ObservedAt
 			}
+			// Sort grants before expanding them so even many large grants
+			// allocate at most listed deadlines, keeping the earliest first.
+			var grants []BankedReset
 			for _, detail := range s.BankedResetDetails {
-				// Held resets are not counted, so their deadlines would
-				// displace those of the resets that are.
-				if detail.ExpiresAt != nil && detail.Spendable(countedAt) {
-					expiries = append(expiries, *detail.ExpiresAt)
+				if detail.ExpiresAt != nil && !detail.ExpiresAt.IsZero() && detail.Spendable(countedAt) {
+					grants = append(grants, detail)
+				}
+			}
+			sort.Slice(grants, func(i, j int) bool { return grants[i].ExpiresAt.Before(*grants[j].ExpiresAt) })
+			for _, grant := range grants {
+				for range min(grant.ResetsLeft, listed-len(expiries)) {
+					expiries = append(expiries, *grant.ExpiresAt)
+				}
+				if len(expiries) == listed {
+					break
 				}
 			}
 		}
@@ -377,8 +394,8 @@ func (s *UsageSnapshot) ApplyBankedResets(resets *BankedResets) {
 			}
 		}
 		sort.Slice(s.BankedResetsExpiries, func(i, j int) bool { return s.BankedResetsExpiries[i].Before(s.BankedResetsExpiries[j]) })
-		if len(s.BankedResetsExpiries) > count {
-			s.BankedResetsExpiries = s.BankedResetsExpiries[:count]
+		if len(s.BankedResetsExpiries) > listed {
+			s.BankedResetsExpiries = s.BankedResetsExpiries[:listed]
 		}
 		if s.BankedResetsExpireAt == nil && len(s.BankedResetsExpiries) > 0 {
 			soonest := s.BankedResetsExpiries[0]
