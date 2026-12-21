@@ -23,6 +23,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Fixed
 
 - The provider status API now explains when a configured account has no usage snapshot and how to refresh it.
+- The profile editor's repository picker and repository path fields now have
+  accessible names, so screen readers no longer announce them as unlabeled.
 - The headless quickstart now downloads the example configuration for the latest release. The MCP and launchd instructions explain how to use a custom configuration path.
 - Only the owner can redirect runtime credentials. Paired devices can still import the local Hermes Desktop connection.
 - An Antigravity account whose model group is untouched after its weekly reset no longer shows as
