@@ -144,6 +144,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Android keeps the newest scheduling status when live and refreshed data arrive out of order, and reports an unconfirmed change separately from connectivity.
+- If another client turns on scheduling during first-job setup, Redline asks you to review the change before saving. The dashboard also checks scheduling after a lost enable response.
+- The Mac menu shows the scheduling confirmation even from account details.
+
 - Android now requests scheduling status on refresh and live updates so the warning and Settings action appear. Capacity labels eligible accounts separately from active runs.
 - Mobile web and Android show a prominent warning and a full-width Enable button when scheduling is off. Disable scheduling now lives in Settings across clients.
 - The Mac menu labels accounts with spare capacity as “Eligible” so a scheduling decision no longer looks like an active run.

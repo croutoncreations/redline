@@ -1942,6 +1942,7 @@ func (s *Server) listProfiles(w http.ResponseWriter, r *http.Request) {
 }
 
 type taskRequest struct {
+	RequireSchedulerOff bool                `json:"require_scheduler_off,omitempty"`
 	ID                  string              `json:"id"`
 	Name                string              `json:"name"`
 	Prompt              string              `json:"prompt"`
@@ -2021,6 +2022,12 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		task.State = domain.Disabled
 	}
 	s.schedulerMu.Lock()
+	// Serialize the user's queue-only precondition with live scheduling changes.
+	if request.RequireSchedulerOff && s.scheduler.Status().Enabled {
+		s.schedulerMu.Unlock()
+		writeJSON(w, http.StatusConflict, problem{Error: "Scheduling was turned on. Job not saved. Review the activation choice before saving."})
+		return
+	}
 	err = s.store.CreateTask(r.Context(), task, s.now())
 	s.schedulerMu.Unlock()
 	if err != nil {
@@ -2623,10 +2630,19 @@ func (s *Server) dispatchCore(
 		limits.RuntimeConnectionID = connection.ID
 		limits.RuntimeConnection = connection.MaxConcurrentRuns
 	}
+	// A manual run must not appear between the guarded first-job history
+	// check and activation. Automatic cycles already hold the loop's cycle
+	// lock, which SetEnabled waits for while holding schedulerMu.
+	if trigger != "automatic" {
+		s.schedulerMu.Lock()
+	}
 	run, err := s.store.AdmitTaskWithLimits(
 		ctx, uuid.NewString(), task.ID, request.ProviderAccountID, revision, response.Result.RequiredPools,
 		limits, s.now(),
 	)
+	if trigger != "automatic" {
+		s.schedulerMu.Unlock()
+	}
 	if err != nil {
 		if errors.Is(err, store.ErrConflict) {
 			response.Result.Decision = decision.Wait

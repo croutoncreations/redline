@@ -446,7 +446,8 @@ async function loadDashboard(page, options = {}) {
     if (url.pathname === '/v1/tasks' && method === 'GET') return json(200, Object.values(state.tasks));
     if (url.pathname === '/v1/tasks' && method === 'POST') {
       const body = request.postDataJSON(); state.requests.push({ method, path: url.pathname, body });
-		if (state.taskCreateError) return json(400, { error: state.taskCreateError });
+      if (body.require_scheduler_off && state.dashboard.scheduler.enabled) return json(409, {error:'Scheduling was turned on'});
+      if (state.taskCreateError) return json(400, { error: state.taskCreateError });
       const enabled = body.enabled !== false;
       const task = { ...body, id: 'created-task', enabled, state: enabled ? 'queued' : 'disabled' }; state.tasks[task.id] = task; return json(201, task);
     }

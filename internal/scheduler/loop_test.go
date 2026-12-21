@@ -149,8 +149,10 @@ func TestEnableRunningLoop(t *testing.T) {
 		t.Fatal("no immediate dispatch")
 	}
 	l.SetEnabled(false)
+	// Startup and opt-in can both complete a cycle before disable returns.
+	before := len(dispatched)
 	l.RunCycle(ctx, time.Now())
-	if len(dispatched) != 0 || l.Status().NextCycleAt != nil || l.Status().Enabled {
+	if len(dispatched) != before || l.Status().NextCycleAt != nil || l.Status().Enabled {
 		t.Fatal("disabled loop dispatched")
 	}
 }

@@ -66,6 +66,21 @@ struct StatusPopoverView: View {
                 }
             }
             Divider()
+            if let enabled = schedulingChoice, snapshot?.scheduler.enabled == !enabled {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(enabled ? "All eligible jobs can start immediately. This setting persists after restart." : "Stop automatic scheduling for all jobs? Active runs will continue.")
+                        .font(.caption).fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Button("Cancel") { schedulingChoice = nil }
+                        Button(enabled ? "Enable scheduling" : "Disable scheduling") {
+                            schedulingChoice = nil
+                            Task { await model.setScheduling(enabled) }
+                        }
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 8)
+            }
             footer
         }
         .frame(width: 420, height: 640)
@@ -416,17 +431,6 @@ struct StatusPopoverView: View {
                     Label("\(snapshot.health.activeRuns) running", systemImage: "bolt.fill")
                 }
                 .font(.system(size: 12, weight: .medium))
-            }
-            if let enabled = schedulingChoice, snapshot?.scheduler.enabled == !enabled {
-                Text(enabled ? "All eligible jobs can start immediately. This setting persists after restart." : "Stop automatic scheduling for all jobs? Active runs will continue.")
-                    .font(.caption).fixedSize(horizontal: false, vertical: true)
-                HStack {
-                    Button("Cancel") { schedulingChoice = nil }
-                    Button(enabled ? "Enable scheduling" : "Disable scheduling") {
-                        schedulingChoice = nil
-                        Task { await model.setScheduling(enabled) }
-                    }
-                }
             }
             if let failure = model.startupFailure {
                 VStack(alignment: .leading, spacing: 6) {
