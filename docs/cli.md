@@ -32,6 +32,23 @@ instructions; API requests continue to require authentication.
 
 ## Managed accounts
 
+```bash
+redline account list [--json]                          # accounts, where each comes from, and status
+redline account discover <claude|codex> [--json]       # OpenUsage cards on this Mac and who reads each
+redline account profiles [--prefix .claude-cc-] [--json]   # Claude Code profile dirs in your home folder
+redline account add-antigravity [--prefix antigravity] [--pools gemini,partner] [--label L] [--agy-path PATH] [--dry-run] [--json]
+redline account add work --provider claude --label Work
+redline account edit work --label "Work seat"
+redline account disable <id>                           # keep on file, stop watching
+redline account enable <id>
+redline account remove <id>                            # refused while profiles use it
+```
+
+`disable`, `enable` and `remove` only apply to Redline-managed accounts; main-config accounts
+are listed but changed by editing YAML. `add-antigravity` creates `<prefix>-gemini` and
+`<prefix>-partner` accounts (see [Google Antigravity](profiles-and-tasks.md#google-antigravity)). Run
+`redline account` with no subcommand for the full usage text.
+
 `redline account add <id> --provider claude`, `redline account add-profile <id> --dir <path>`,
 and `redline account edit <id>` accept
 `--weekly-policy session_only` and `--session-reserve 0.50` for Claude seats without
