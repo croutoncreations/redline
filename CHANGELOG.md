@@ -38,7 +38,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   Status polling no longer blocks an arriving callback, the first poll runs immediately, and a
   polling-only run can recover a result after an unreadable webhook acknowledgement. Webhook
   redirects are refused, Hermes connections cannot store a Grok Bot completion destination, and a
-  paired-device update cannot restore an older concurrency limit.
+  paired-device update cannot restore an older concurrency limit. Status polling starts before
+  the webhook acknowledgement returns, a callback-only run keeps waiting after a webhook HTTP 5xx
+  or transport error, and an overlapping runtime-connection update returns HTTP 409 instead of
+  restoring an older callback destination.
 - Dashboard: setup, job, profile and runtime form errors and the error banner are now announced
   by screen readers when they appear (`role="alert"`), instead of appearing silently. A failed
   **Refresh detection** reload is reported inside the setup guide, and a Hermes discovery failure

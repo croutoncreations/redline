@@ -46,7 +46,7 @@ Webhook Bearer credentials follow the Hermes pattern: `credential_source` is
 | `credential_ref` | Env var name or path to a `0600` file with the Bearer token / JSON `{"bearer_token":"…"}` |
 | `callback_base_url` | Public origin for callbacks (e.g. `https://….trycloudflare.com`). No path, query, or fragment. Required unless `callback_store` sets `kind` `http` and an HTTPS `status_url` |
 | `timeout_seconds` | Wait bound that starts before the webhook is sent, so a slow dispatch leaves less time for the callback (default 3600) |
-| `callback_store` | Opaque JSON object forwarded to Growth Bot; if `kind` is `http` and `status_url` is set, Redline also polls that URL. Remote status URLs must be HTTPS. The status JSON must include the same `job_id`. The first poll runs as soon as the wait starts, and a callback is handled while a poll is in flight. Webhook and status redirects are not followed |
+| `callback_store` | Opaque JSON object forwarded to Growth Bot; if `kind` is `http` and `status_url` is set, Redline also polls that URL. Remote status URLs must be HTTPS. The status JSON must include the same `job_id`. The first poll runs while the webhook acknowledgement is still outstanding, and a callback is handled while a poll is in flight. A webhook HTTP 5xx or transport error keeps waiting for the callback, a poll, or the timeout. Webhook and status redirects are not followed |
 
 ## Dispatch and callback schemas
 
@@ -132,6 +132,8 @@ cloudflared tunnel --url http://127.0.0.1:17436
 cd ../redline-grok-bot
 API=http://127.0.0.1:17436
 TOKEN="$(<api-token)"
+# The CLI prefers REDLINE_API_TOKEN when that variable is already set.
+export REDLINE_API_TOKEN="$TOKEN"
 
 curl -sS -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{
@@ -157,12 +159,19 @@ go run ./cmd/redline --config redline.yaml --api "$API" task dispatch grok-bot-s
 
    The CLI prints the dispatch JSON. Check `result.decision`. `WAIT` means no run
    was created: read `result.reason`, fix that condition, and dispatch again.
-   Admission can wait for Cursor usage, a paused provider, an unknown login, or a
-   full concurrency limit. An admitted dispatch includes a `run` object.
+   Admission can wait for Cursor usage, an unknown login, or a full concurrency
+   limit. An admitted dispatch includes a `run` object. If the provider is paused,
+   `task dispatch` prints a `409` `provider is paused` error instead of JSON;
+   resume the provider and dispatch again.
 
 5. The dispatch call returns as soon as admission succeeds; the run stays `running` until Growth
    Bot POSTs `completed`, `failed`, or `blocked` to
-   `https://TUNNEL.trycloudflare.com/v1/external/grok-bot/callback`, or `timeout_seconds` elapses.
+   `https://TUNNEL.trycloudflare.com/v1/external/grok-bot/callback`, a configured status URL
+   reports that result, or `timeout_seconds` elapses. Credential loading fails the run before
+   the webhook is sent. A webhook HTTP 4xx fails the run immediately. A webhook HTTP 5xx or
+   transport error keeps the run waiting, because Growth Bot may already have started the work.
+   A local failure or timeout does not cancel that remote work. Check the remote job before
+   dispatching the task again.
    Inspect the run with
    `go run ./cmd/redline --config redline.yaml --api "$API" run list` and
    `go run ./cmd/redline --config redline.yaml --api "$API" run logs <run-id>`.

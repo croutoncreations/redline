@@ -192,7 +192,7 @@ func TestDispatchErrorBodyRedactsSecrets(t *testing.T) {
 	webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req grokbot.DispatchRequest
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		w.WriteHeader(http.StatusBadGateway)
+		w.WriteHeader(http.StatusBadRequest)
 		_, _ = io.WriteString(w, "rejected Authorization=Bearer webhook-secret token="+req.CallbackToken)
 	}))
 	defer webhook.Close()
@@ -229,7 +229,7 @@ func TestDispatchErrorRedactsSecretSplitByTruncation(t *testing.T) {
 		case tokenCh <- req.CallbackToken:
 		default:
 		}
-		w.WriteHeader(http.StatusBadGateway)
+		w.WriteHeader(http.StatusBadRequest)
 		// 500 characters of padding put a 43-character token across the old
 		// 512-byte cut, so truncating before redaction would keep a prefix.
 		_, _ = io.WriteString(w, strings.Repeat("a", 500)+req.CallbackToken)
@@ -269,11 +269,13 @@ func TestDispatchErrorRedactsSecretSplitByTruncation(t *testing.T) {
 
 func TestDispatchTransportErrorRedactsCallbackToken(t *testing.T) {
 	registry := grokbot.NewRegistry()
+	var callbackToken string
 	client := grokbot.Client{
 		HTTP: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			data, _ := io.ReadAll(req.Body)
 			var body grokbot.DispatchRequest
 			_ = json.Unmarshal(data, &body)
+			callbackToken = body.CallbackToken
 			return nil, fmt.Errorf("malformed redirect Location %s %s", "webhook-secret", body.CallbackToken)
 		})},
 		Waiters:   registry,
@@ -283,23 +285,17 @@ func TestDispatchTransportErrorRedactsCallbackToken(t *testing.T) {
 		RunID: "run-do-redact", Prompt: "x",
 		Connection: domain.RuntimeConnection{
 			URL: "https://webhook.example/hook", CallbackBaseURL: "https://cb.example",
-			TimeoutSeconds: 5, CredentialSource: "environment", CredentialRef: "T",
+			TimeoutSeconds: 1, CredentialSource: "environment", CredentialRef: "T",
 		},
 	})
-	if err == nil {
-		t.Fatal("expected error")
+	if err == nil || !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("transport failure should keep waiting for the timeout, err=%v", err)
 	}
-	if strings.Contains(err.Error(), "webhook-secret") {
-		t.Fatalf("webhook bearer leaked in transport error: %v", err)
+	if callbackToken == "" {
+		t.Fatal("dispatch did not send a callback token")
 	}
-	// The callback token is generated inside Run. Any leftover would be the
-	// only base64url secret besides the redaction marker. The transport error
-	// is built from the dispatch body, so a missing redaction would echo it.
-	if !strings.Contains(err.Error(), "[REDACTED]") {
-		t.Fatalf("expected both secrets redacted in %v", err)
-	}
-	if strings.Contains(err.Error(), "malformed redirect Location") && strings.Count(err.Error(), "[REDACTED]") < 2 {
-		t.Fatalf("callback token was not redacted: %v", err)
+	if strings.Contains(err.Error(), "webhook-secret") || strings.Contains(err.Error(), callbackToken) || strings.Contains(err.Error(), "malformed redirect Location") {
+		t.Fatalf("timeout echoed a dispatch secret or transport error: %v", err)
 	}
 }
 
@@ -697,7 +693,7 @@ func TestCallbackSummaryRedactsBearer(t *testing.T) {
 func TestShortBearerIsRedacted(t *testing.T) {
 	registry := grokbot.NewRegistry()
 	webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusBadGateway)
+		w.WriteHeader(http.StatusBadRequest)
 		_, _ = io.WriteString(w, "upstream echoed token=s")
 	}))
 	defer webhook.Close()
@@ -985,4 +981,140 @@ func (b *atomicBool) get() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.v
+}
+
+func TestPollCompletesWhileWebhookAckStalls(t *testing.T) {
+	registry := grokbot.NewRegistry()
+	status := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(grokbot.CallbackPayload{
+			JobID: "run-stall-poll", Status: grokbot.StatusCompleted, Summary: "polled before ack",
+		})
+	}))
+	defer status.Close()
+	webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Read the body so a cancelled client request also cancels this handler.
+		// An unread body can leave the request context open after the client returns.
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	}))
+	defer webhook.Close()
+	storeJSON, _ := json.Marshal(map[string]any{
+		"kind": "http", "status_url": status.URL, "poll_interval_seconds": 30,
+	})
+	client := grokbot.Client{
+		HTTP: http.DefaultClient, Waiters: registry,
+		LoadToken: func(domain.RuntimeConnection) (string, error) { return "webhook-secret", nil },
+	}
+	started := time.Now()
+	result, err := client.Run(context.Background(), grokbot.RunRequest{
+		RunID: "run-stall-poll", Prompt: "poll",
+		Connection: domain.RuntimeConnection{
+			URL: webhook.URL, TimeoutSeconds: 3, CallbackStore: string(storeJSON),
+			CredentialSource: "environment", CredentialRef: "T",
+		},
+	})
+	if err != nil || result.Summary != "polled before ack" {
+		t.Fatalf("result=%#v err=%v", result, err)
+	}
+	if time.Since(started) > 2*time.Second {
+		t.Fatal("poll waited for the stalled webhook acknowledgement")
+	}
+}
+
+func TestCallbackAfterAmbiguousDispatchIsKept(t *testing.T) {
+	registry := grokbot.NewRegistry()
+	tokenCh := make(chan string, 1)
+	webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req grokbot.DispatchRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		tokenCh <- req.CallbackToken
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = io.WriteString(w, "ack lost")
+	}))
+	defer webhook.Close()
+	client := grokbot.Client{
+		HTTP: webhook.Client(), Waiters: registry,
+		LoadToken: func(domain.RuntimeConnection) (string, error) { return "webhook-secret", nil },
+	}
+	done := make(chan struct{})
+	var result grokbot.RunResult
+	var runErr error
+	go func() {
+		defer close(done)
+		result, runErr = client.Run(context.Background(), grokbot.RunRequest{
+			RunID: "run-late-callback", Prompt: "hi",
+			Connection: domain.RuntimeConnection{
+				URL: webhook.URL, CallbackBaseURL: "https://tunnel.example", TimeoutSeconds: 3,
+				CredentialSource: "environment", CredentialRef: "T",
+			},
+		})
+	}()
+	var callbackToken string
+	select {
+	case callbackToken = <-tokenCh:
+	case <-time.After(time.Second):
+		t.Fatal("dispatch did not start")
+	}
+	time.Sleep(150 * time.Millisecond)
+	if err := registry.Complete("run-late-callback", callbackToken, grokbot.CallbackPayload{
+		JobID: "run-late-callback", Status: grokbot.StatusCompleted, Summary: "late callback",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if runErr != nil || result.Summary != "late callback" {
+		t.Fatalf("result=%#v err=%v", result, runErr)
+	}
+}
+
+func TestShortBearerDoesNotSplitCallbackToken(t *testing.T) {
+	registry := grokbot.NewRegistry()
+	tokenCh := make(chan string, 1)
+	webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req grokbot.DispatchRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		tokenCh <- req.CallbackToken
+		_ = json.NewEncoder(w).Encode(grokbot.DispatchResponse{Success: true, RunUUID: "split-uuid"})
+	}))
+	defer webhook.Close()
+	client := grokbot.Client{
+		HTTP: webhook.Client(), Waiters: registry,
+		LoadToken: func(domain.RuntimeConnection) (string, error) { return "a", nil },
+	}
+	done := make(chan grokbot.RunResult, 1)
+	errs := make(chan error, 1)
+	go func() {
+		result, err := client.Run(context.Background(), grokbot.RunRequest{
+			RunID: "run-split-secret", Prompt: "redact",
+			Connection: domain.RuntimeConnection{
+				URL: webhook.URL, CallbackBaseURL: "https://cb.example", TimeoutSeconds: 3,
+				CredentialSource: "environment", CredentialRef: "T",
+			},
+		})
+		done <- result
+		errs <- err
+	}()
+	var callbackToken string
+	select {
+	case callbackToken = <-tokenCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("dispatch did not start")
+	}
+	if !strings.Contains(callbackToken, "a") {
+		t.Fatal("test needs a callback token that contains the short bearer")
+	}
+	if err := registry.Complete("run-split-secret", callbackToken, grokbot.CallbackPayload{
+		JobID: "run-split-secret", Status: grokbot.StatusFailed,
+		Summary: "echo " + callbackToken,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	result := <-done
+	err := <-errs
+	if err == nil || strings.Contains(result.Summary, callbackToken) || strings.Contains(err.Error(), callbackToken) {
+		t.Fatalf("callback token leaked after short-bearer redaction: result=%#v err=%v", result, err)
+	}
+	if strings.Contains(result.Summary, "[REDACTED]") == false {
+		t.Fatalf("summary = %q", result.Summary)
+	}
 }

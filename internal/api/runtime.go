@@ -198,14 +198,10 @@ func (s *Server) updateRuntimeConnection(w http.ResponseWriter, r *http.Request)
 	if item.MaxConcurrentRuns == 0 {
 		item.MaxConcurrentRuns = 1
 	}
-	if isPairedDevice(r) {
-		// Write only if the routing fields still match the row this request
-		// authorized. Otherwise a concurrent owner change could be overwritten
-		// by the stale copy read above.
-		err = s.store.UpdateRuntimeConnectionIfRoutingUnchanged(r.Context(), item, checked)
-	} else {
-		err = s.store.UpdateRuntimeConnection(r.Context(), item)
-	}
+	// Write only if the row still matches the copy this request read. Otherwise
+	// an overlapping update could restore an older callback destination or
+	// concurrency limit.
+	err = s.store.UpdateRuntimeConnectionIfRoutingUnchanged(r.Context(), item, checked)
 	if err != nil {
 		writeError(w, err)
 		return

@@ -153,8 +153,8 @@ func (d *DB) UpdateRuntimeConnection(ctx context.Context, item domain.RuntimeCon
 }
 
 // UpdateRuntimeConnectionIfRoutingUnchanged writes item only when the stored
-// routing fields still equal expected. A paired-device update uses this so a
-// concurrent owner change cannot be replaced by the copy read before the write.
+// routing fields still equal expected. Runtime connection updates use this so a
+// concurrent change cannot be replaced by the copy read before the write.
 func (d *DB) UpdateRuntimeConnectionIfRoutingUnchanged(ctx context.Context, item, expected domain.RuntimeConnection) error {
 	return d.updateRuntimeConnection(ctx, item, &expected)
 }

@@ -41,6 +41,7 @@ active device sessions survive restarts, and `last_used_at` updates at most once
 | Pause/resume providers; start/stop firesales | Allowed | Allowed |
 | Redeem banked resets (including dry runs) | Allowed | Only with `api.paired_devices.allow_reset_redemption: true` (default false) |
 | Point a runtime connection at a new URL, credential, or Grok Bot callback destination (create, or change `transport`/`url`/`credential_*`/`desktop_config_path`/`callback_base_url`/`callback_store`) | Allowed | Forbidden (Hermes Desktop import excepted; the import cannot carry `callback_base_url` or `callback_store`) |
+| Update a runtime connection after another request changed that row | HTTP 409 | HTTP 409 |
 | Create pairing tokens (`POST /v1/pairing`) | Allowed | Forbidden |
 | List/revoke devices | Allowed | Forbidden |
 | List push registrations | Allowed | Forbidden |
