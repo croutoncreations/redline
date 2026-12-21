@@ -1,14 +1,13 @@
 package process
 
 import (
+	"runtime"
 	"slices"
 	"testing"
 )
 
-// Cursor credentials can authenticate the CLI as a different account or send
-// its token to another endpoint. Every exact spelling of these variables must
-// be removed before Redline starts the CLI; names match exactly on every
-// platform, so other spellings and similarly named variables are kept.
+// The public scrubber must use the host OS matching rules and leave
+// similarly named variables intact.
 func TestWithoutCursorCredentialsDropsEveryCredentialVariable(t *testing.T) {
 	inherited := []string{
 		"CURSOR_API_KEY=key",
@@ -19,6 +18,9 @@ func TestWithoutCursorCredentialsDropsEveryCredentialVariable(t *testing.T) {
 		"PATH=/usr/bin:/bin",
 	}
 	want := []string{"Cursor_Api_Key=mixed-case-key", "CURSOR_API_KEY_BACKUP=keep", "PATH=/usr/bin:/bin"}
+	if runtime.GOOS == "windows" {
+		want = want[1:]
+	}
 	if got := WithoutCursorCredentials(inherited); !slices.Equal(got, want) {
 		t.Fatalf("credential filtering = %v, want %v", got, want)
 	}
