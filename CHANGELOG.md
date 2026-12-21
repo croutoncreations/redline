@@ -42,6 +42,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The mobile dashboard Runs tab badge is announced as "1 unread run", not "1 unread runs".
 - A Codex or Cursor access token whose `exp` claim is fractional or in exponent notation is now refreshed before it expires, instead of being treated as having no expiry.
 - Claude Code jobs no longer pause an account when a tool reports “not logged in”. Redline checks Claude’s stderr and structured authentication errors.
+- The Android queue no longer says "cooldown for 0s" for a task with under a second of cooldown left.
 - Android run logs no longer show a raw JSON line for a transcript entry whose message content is a plain string (such as the prompt echo).
 - The run-log dialog no longer fails to render when a Claude Code log has a message whose content is a plain string rather than a list of blocks.
 - The API rejects a day duration too small to represent, such as `"1e-15d"`, with HTTP 400
@@ -170,7 +171,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
-- The Android queue no longer says "cooldown for 0s" for a task with under a second of cooldown left.
 - `redline notification test --push` says "1 device woken" instead of "1 devices woken".
 - Launch metrics' `short_windows.lowest_remaining` no longer comes from a 5-hour reading taken
   after that window reset, and is left out when no reading falls inside a window.
