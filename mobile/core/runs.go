@@ -181,15 +181,12 @@ func metaLabel(record runRecord) string {
 	return strings.Join(parts, " \u00b7 ")
 }
 
-// isSuccessfulRun trusts the service's own outcome rather than inferring
-// success from the exit code, because a run can finish cleanly and still be
-// recorded as failed by the finalize step.
+// isSuccessfulRun judges success by the service's run state, not the exit code
+// alone. Outcome is free text from the run's result manifest
+// ("changes_proposed", for example), so it only counts against a run when it
+// explicitly says "failed".
 func isSuccessfulRun(record runRecord) bool {
-	outcome := record.Outcome
-	if outcome == "" {
-		outcome = record.State
-	}
-	return outcome == "completed" && record.ExitCode == 0
+	return record.State == "completed" && record.ExitCode == 0 && record.Outcome != "failed"
 }
 
 // shortRunID takes the leading segment of a UUID. Full run IDs are 36
@@ -364,12 +361,32 @@ type transcriptEntry struct {
 	Subtype string `json:"subtype"`
 	Result  string `json:"result"`
 	Message struct {
-		Content []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-			Name string `json:"name"`
-		} `json:"content"`
+		Content messageContent `json:"content"`
 	} `json:"message"`
+}
+
+type contentBlock struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+	Name string `json:"name"`
+}
+
+// messageContent is a message's content, which Claude writes either as a list
+// of blocks or, for a plain prompt, as a bare string.
+type messageContent []contentBlock
+
+func (c *messageContent) UnmarshalJSON(data []byte) error {
+	var text string
+	if json.Unmarshal(data, &text) == nil {
+		*c = messageContent{{Type: "text", Text: text}}
+		return nil
+	}
+	var blocks []contentBlock
+	if err := json.Unmarshal(data, &blocks); err != nil {
+		return err
+	}
+	*c = blocks
+	return nil
 }
 
 // render reduces one transcript entry to the line worth showing.
