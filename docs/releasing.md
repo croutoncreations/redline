@@ -101,6 +101,7 @@ shipped app and the key is the *public* half of the Ed25519 pair whose private h
 login keychain under account `redline-release`.
 
 ```bash
+set -euo pipefail
 build_number=N
 REDLINE_VERSION=X.Y.Z \
 REDLINE_BUILD_NUMBER="$build_number" \
