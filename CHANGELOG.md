@@ -144,6 +144,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- A signed-out starter account with no usage history or queued work no longer raises
+  an automatic dispatch failure. Its sign-in status stays visible on the account.
+
 - First-run setup now checks for a supported agent before workspace setup. An unavailable
   account no longer interrupts setup for another provider.
 - The CLI explains how to restore a refused OpenUsage connection. Task action help flags

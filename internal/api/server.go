@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/croutoncreations/redline/internal/agyusage"
@@ -2489,6 +2490,25 @@ func isContextCancellation(err error) bool {
 		strings.HasSuffix(message, ": "+context.Canceled.Error())
 }
 
+// An unused starter account is still monitored so signing in works without
+// restarting. Its initial login state is not a failed job dispatch.
+func (s *Server) unusedStarterAccount(ctx context.Context, id string, provider config.Provider, err error) bool {
+	if id != provider.Provider+"-main" || (provider.Provider != "claude" && provider.Provider != "codex") ||
+		provider.ClaudeConfigDir != "" || provider.OpenUsageCard != "" {
+		return false
+	}
+	// Auto mode probes OpenUsage before falling back to the native login.
+	probeUnavailable := provider.EffectiveUsageSource() == "auto" && errors.Is(err, syscall.ECONNREFUSED)
+	if !probeUnavailable && usage.FailureReason(err) != usage.ReasonSignedOut {
+		return false
+	}
+	if _, _, previous := s.store.LatestSnapshot(ctx, id, provider.Provider); !errors.Is(previous, store.ErrNotFound) {
+		return false
+	}
+	candidates, queryErr := s.store.DispatchCandidates(ctx, id)
+	return queryErr == nil && len(candidates) == 0
+}
+
 func (s *Server) dispatchCore(
 	ctx context.Context,
 	request schedulerRequest,
@@ -2546,6 +2566,10 @@ func (s *Server) dispatchCore(
 	}
 	response.Snapshot, response.Result, err = s.evaluateProvider(ctx, request.ProviderAccountID)
 	if err != nil {
+		if trigger == "automatic" && active == 0 && s.unusedStarterAccount(ctx, request.ProviderAccountID, configuredProvider, err) {
+			response.Result = decision.Result{Decision: decision.Wait, Reason: "No queued jobs for this unconnected account"}
+			return response, false, s.recordSchedulerResponse(ctx, request.ProviderAccountID, response)
+		}
 		return response, false, err
 	}
 	firesale := response.Result.Firesale

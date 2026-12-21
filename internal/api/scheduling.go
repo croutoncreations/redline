@@ -34,9 +34,12 @@ func (s *Server) setScheduling(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := config.SaveScheduling(s.config.SourcePath, current.Enabled, enabled); err != nil {
-		writeJSON(w, http.StatusConflict, problem{Error: err.Error()})
-		return
+	// A demo has synthetic state and no configuration file. Never touch the host configuration.
+	if s.config.DemoScenario == "" {
+		if err := config.SaveScheduling(s.config.SourcePath, current.Enabled, enabled); err != nil {
+			writeJSON(w, http.StatusConflict, problem{Error: err.Error()})
+			return
+		}
 	}
 	s.scheduler.SetEnabled(enabled)
 	writeJSON(w, http.StatusOK, s.scheduler.Status())
