@@ -91,6 +91,15 @@ func TestGitWorktreeIgnoresRedlineDirectory(t *testing.T) {
 	}
 }
 
+func TestGitFixtureIgnoresInheritedDirectory(t *testing.T) {
+	t.Setenv("GIT_DIR", filepath.Join(t.TempDir(), "inherited.git"))
+	repo := t.TempDir()
+	gitWorkspaceTest(t, repo, "init")
+	if _, err := os.Stat(filepath.Join(repo, ".git", "HEAD")); err != nil {
+		t.Fatalf("fixture did not initialize the selected repository: %v", err)
+	}
+}
+
 func gitWorkspaceTest(t *testing.T, repo string, args ...string) string {
 	t.Helper()
 	command := exec.Command("git", append([]string{"-C", repo}, args...)...)
