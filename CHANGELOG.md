@@ -79,6 +79,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - On Windows, a mixed-case `Cursor_Api_Key` or `Gemini_Api_Key` in the environment is no longer
   passed to the Cursor and Antigravity CLIs; their credential scrubbing now ignores case there, as
   it already did for the other variables Redline strips.
+- A long Claude Console organization name cut at its length limit no longer shows a space before
+  the ellipsis.
 - The API credits rules line shows a sub-day `firesale_window` in hours (for example
   "within 12 hours of expiry") instead of rounding it to whole days.
 - A long Cursor usage error that contains non-ASCII text is shortened on a character boundary, so
