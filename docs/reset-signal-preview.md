@@ -154,7 +154,7 @@ reset_signals:
   firesale: notify  # off | notify | auto; default notify when enabled
 notifications:
   enabled: true
-  command: ./scripts/redline-notify
+  command: "" # record-only (native Mac alerts), or the path to your own hook
   events: [reset.announced] # explicitly opt in; not a default event
 ```
 

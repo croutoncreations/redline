@@ -218,6 +218,50 @@ func TestAntigravitySchedulesEachPoolOnItsOwnQuota(t *testing.T) {
 	}
 }
 
+// A pool nobody has used since its weekly reset reports full buckets with no
+// reset time. The account reads (it is not left stale on last week's
+// numbers), but with no reset to pace against nothing is scheduled on it.
+func TestAntigravityUntouchedPoolReadsButHoldsDispatch(t *testing.T) {
+	weekly, short := apiNow.Add(3*24*time.Hour).Format(time.RFC3339), apiNow.Add(2*time.Hour).Format(time.RFC3339)
+	usage := fmt.Sprintf(`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+	  {"name":"Gemini Models","buckets":[
+	    {"id":"gemini-weekly","name":"x","window":"weekly","remaining_fraction":0.98,"reset_time":%q},
+	    {"id":"gemini-5h","name":"x","window":"5h","remaining_fraction":0.97,"reset_time":%q}]},
+	  {"name":"Claude and GPT models","buckets":[
+	    {"id":"3p-weekly","name":"x","window":"weekly","remaining_fraction":1},
+	    {"id":"3p-5h","name":"x","window":"5h","remaining_fraction":1}]}]}}}`, weekly, short)
+	agy := &fakeAgyCLI{login: "Signed in as owner@example.com (Google OAuth).\n", usage: usage}
+	server, db := newAntigravityServer(t, agy)
+	createAntigravityCandidate(t, db, "agy-partner", "agy-sonnet", "claude-sonnet-5-5-medium", "partner-task")
+	refreshAntigravity(t, server)
+
+	found := false
+	for _, provider := range dashboardFor(t, server).Providers {
+		if provider.ID != "agy-partner" {
+			continue
+		}
+		found = true
+		if provider.Snapshot == nil || provider.SnapshotStale || provider.UsageSource.LastError != "" {
+			t.Fatalf("snapshot = %#v stale=%v source=%+v", provider.Snapshot, provider.SnapshotStale, provider.UsageSource)
+		}
+		if !provider.Snapshot.WeeklyUnavailable || !provider.Snapshot.ShortWindowNotStarted || !provider.Snapshot.Weekly.ResetsAt.IsZero() {
+			t.Fatalf("snapshot = %#v", provider.Snapshot)
+		}
+	}
+	if !found {
+		t.Fatal("agy-partner is missing from the dashboard")
+	}
+
+	response := request(t, server, http.MethodPost, "/v1/scheduler/evaluate", map[string]any{"provider_account_id": "agy-partner"})
+	body := readBody(t, response)
+	if strings.Contains(body, `"selected_task":{`) || strings.Contains(body, `"decision":"RUN"`) || strings.Contains(body, `"decision":"ADMIT"`) {
+		t.Fatalf("untouched pool admitted work: status = %d body = %s", response.StatusCode, body)
+	}
+	if !strings.Contains(body, "weekly limit not reported") {
+		t.Fatalf("status = %d body = %s, want the weekly hold named", response.StatusCode, body)
+	}
+}
+
 // The launch metrics report each pool's 5-hour windows and how often its
 // reserve held dispatch, from the readings and checks the service stored.
 func TestAntigravityLaunchMetricsShowFiveHourBlocksPerPool(t *testing.T) {
