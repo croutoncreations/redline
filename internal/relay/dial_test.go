@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -1080,55 +1081,60 @@ func TestDialerRejectsHostileSessionBeforeNetwork(t *testing.T) {
 }
 
 func TestMultiplexerIdleEvictionIsPerChannelAndGenerationSafe(t *testing.T) {
-	keypair := mustTestKeypair(t)
-	responses := make(chan []byte, 2)
-	mux := newSessionMultiplexer(context.Background(), keypair, NewForwarder("http://127.0.0.1:1", nil), func(_ context.Context, frame []byte) error {
-		responses <- frame
-		return nil
-	})
-	defer mux.Close()
-	base := time.Unix(1_700_000_000, 0)
-	current := base
-	mux.now = func() time.Time { return current }
+	synctest.Test(t, func(t *testing.T) {
+		keypair := mustTestKeypair(t)
+		responses := make(chan []byte, 2)
+		mux := newSessionMultiplexer(context.Background(), keypair, NewForwarder("http://127.0.0.1:1", nil), func(_ context.Context, frame []byte) error {
+			responses <- frame
+			return nil
+		})
+		defer mux.Close()
+		base := time.Unix(1_700_000_000, 0)
+		current := base
+		mux.now = func() time.Time { return current }
 
-	channels := []relayChannel{{1}, {2}}
-	for _, channel := range channels {
+		channels := []relayChannel{{1}, {2}}
+		for _, channel := range channels {
+			phone, _ := core.NewInitiatorSession(core.DesktopPublicKey(keypair))
+			opening, _ := phone.StartHandshake()
+			if err := mux.Dispatch(append(channel[:], opening...)); err != nil {
+				t.Fatal(err)
+			}
+			<-responses
+		}
+
+		// Sending the response precedes finishProcessing. Wait for both workers
+		// to become idle before advancing the clock and testing eviction.
+		synctest.Wait()
+		mux.mu.Lock()
+		first := mux.sessions[channels[0]]
+		second := mux.sessions[channels[1]]
+		first.lastSeen = base
+		second.lastSeen = base.Add(idleTimeout - time.Second)
+		mux.mu.Unlock()
+		current = base.Add(idleTimeout)
+		mux.evictIfIdle(channels[0], first)
+		mux.evictIfIdle(channels[1], second)
+		if mux.count() != 1 || !mux.active(channels[1], second) {
+			t.Fatalf("idle eviction affected the active channel; count=%d", mux.count())
+		}
+
+		// Reuse the evicted bytes, then simulate the old timer firing late. The
+		// pointer identity check must preserve the replacement generation.
 		phone, _ := core.NewInitiatorSession(core.DesktopPublicKey(keypair))
 		opening, _ := phone.StartHandshake()
-		if err := mux.Dispatch(append(channel[:], opening...)); err != nil {
+		if err := mux.Dispatch(append(channels[0][:], opening...)); err != nil {
 			t.Fatal(err)
 		}
 		<-responses
-	}
-
-	mux.mu.Lock()
-	first := mux.sessions[channels[0]]
-	second := mux.sessions[channels[1]]
-	first.lastSeen = base
-	second.lastSeen = base.Add(idleTimeout - time.Second)
-	mux.mu.Unlock()
-	current = base.Add(idleTimeout)
-	mux.evictIfIdle(channels[0], first)
-	mux.evictIfIdle(channels[1], second)
-	if mux.count() != 1 || !mux.active(channels[1], second) {
-		t.Fatalf("idle eviction affected the active channel; count=%d", mux.count())
-	}
-
-	// Reuse the evicted bytes, then simulate the old timer firing late. The
-	// pointer identity check must preserve the replacement generation.
-	phone, _ := core.NewInitiatorSession(core.DesktopPublicKey(keypair))
-	opening, _ := phone.StartHandshake()
-	if err := mux.Dispatch(append(channels[0][:], opening...)); err != nil {
-		t.Fatal(err)
-	}
-	<-responses
-	mux.evictIfIdle(channels[0], first)
-	mux.mu.Lock()
-	replacement := mux.sessions[channels[0]]
-	mux.mu.Unlock()
-	if replacement == nil || replacement == first {
-		t.Fatal("late idle callback deleted the replacement generation")
-	}
+		mux.evictIfIdle(channels[0], first)
+		mux.mu.Lock()
+		replacement := mux.sessions[channels[0]]
+		mux.mu.Unlock()
+		if replacement == nil || replacement == first {
+			t.Fatal("late idle callback deleted the replacement generation")
+		}
+	})
 }
 
 func TestMultiplexerBoundsChannelsAndHostFrames(t *testing.T) {
