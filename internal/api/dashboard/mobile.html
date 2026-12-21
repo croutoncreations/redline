@@ -30,8 +30,17 @@
             aria-label="Scheduler health" aria-describedby="m-health-tip">
         <i aria-hidden="true"></i><span>checking</span>
       </span>
+      <button id="m-settings" class="m-settings" type="button" aria-label="Settings" title="Settings" hidden>⚙</button>
     </div>
   </header>
+  <dialog id="m-settings-dialog" class="settings-dialog" aria-labelledby="m-settings-title">
+    <form method="dialog">
+      <button class="settings-close" aria-label="Close settings">×</button>
+      <h2 id="m-settings-title">Settings</h2>
+      <p>Automatic scheduling is <strong id="m-scheduling-state"></strong></p>
+      <button type="button" class="m-btn" id="m-scheduler-stop" hidden>Disable scheduling…</button>
+    </form>
+  </dialog>
   <div id="m-health-tip" class="m-sr-only" role="tooltip">Operational health status</div>
 
   <!-- Stale connection banner -->
@@ -47,7 +56,11 @@
     <div class="m-section">
       <p class="m-eyebrow">PROVIDER USAGE</p>
       <h1 class="m-heading">Capacity</h1>
-      <button type="button" class="m-btn" id="m-scheduler" hidden></button>
+      <div id="m-scheduler-warning" role="status" hidden>
+        <strong>Scheduling is off</strong>
+        <p>Queued jobs won’t start automatically, even when capacity is available.</p>
+        <button type="button" class="m-btn" id="m-scheduler">Enable automatic scheduling</button>
+      </div>
     </div>
     <div id="m-usage-list" aria-label="Provider usage cards">
       <!-- provider cards injected here -->

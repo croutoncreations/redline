@@ -23,6 +23,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -101,17 +103,27 @@ private fun UsageScreenContent(
     Surface(color = Background, modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             Header(state, onUnpair, onOpenAccounts, onOpenSettings)
-            state.view?.schedulingEnabled?.let { enabled ->
-                var confirm by remember(enabled) { mutableStateOf(false) }
-                val action = if (enabled) "Disable" else "Enable"
-                TextButton(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (enabled) "Scheduling on · Disable scheduling" else "Scheduling off · Enable scheduling")
+            if (state.view?.schedulingEnabled == false) {
+                var confirm by remember { mutableStateOf(false) }
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    color = Warn.copy(alpha = 0.12f), shape = RoundedCornerShape(14.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Warn),
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Scheduling is off", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = TextPrimary)
+                        Text("Queued jobs won’t start automatically, even when capacity is available.", color = TextPrimary, fontSize = 14.sp)
+                        Button(
+                            onClick = { confirm = true }, modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = Warn, contentColor = Background),
+                        ) { Text("Enable automatic scheduling") }
+                    }
                 }
                 if (confirm) AlertDialog(
                     onDismissRequest = { confirm = false },
-                    title = { Text("$action automatic scheduling?") },
-                    text = { Text(if (enabled) "Active runs will continue." else "All eligible jobs on the paired computer can start immediately.") },
-                    confirmButton = { TextButton(onClick = { confirm = false; onSetScheduling(!enabled) }) { Text(action) } },
+                    title = { Text("Enable automatic scheduling?") },
+                    text = { Text("All eligible jobs on the paired computer can start immediately.") },
+                    confirmButton = { TextButton(onClick = { confirm = false; onSetScheduling(true) }) { Text("Enable") } },
                     dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
                 )
             }

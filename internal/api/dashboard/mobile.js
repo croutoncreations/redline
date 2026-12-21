@@ -1587,21 +1587,27 @@ function switchTab(name) {
 }
 
 // ── Dashboard data render ─────────────────────────────────────────────────────
-$('#m-scheduler').addEventListener('click', async () => {
-  const button = $('#m-scheduler');
-  const enable = dashboard.scheduler.enabled === false;
+$('#m-settings').addEventListener('click', () => $('#m-settings-dialog').showModal());
+$('#m-scheduler').addEventListener('click', event => setScheduling(event.currentTarget, true));
+$('#m-scheduler-stop').addEventListener('click', event => setScheduling(event.currentTarget, false));
+
+async function setScheduling(button, enable) {
   if (!window.confirm(enable ? 'Enable automatic scheduling for all enabled jobs? Eligible jobs can start immediately.' : 'Disable scheduling for all jobs? Active runs will continue.')) return;
+  if (!enable) $('#m-settings-dialog').close();
   button.disabled = true;
   try {
     await apiFetch('/v1/scheduler/' + (enable ? 'enable' : 'disable'), {method:'POST',body:'{}'});
     await refreshDashboard();
   } catch (error) { showError(error.message); }
   finally { button.disabled = false; }
-});
+}
 
 function render(data) {
-  $('#m-scheduler').hidden = typeof data.scheduler?.enabled !== 'boolean';
-  $('#m-scheduler').textContent = data.scheduler?.enabled ? 'Scheduling on · Disable scheduling' : 'Scheduling off · Enable scheduling';
+  const enabled = data.scheduler?.enabled;
+  $('#m-settings').hidden = typeof enabled !== 'boolean';
+  $('#m-scheduling-state').textContent = enabled === true ? 'on' : enabled === false ? 'off' : 'unknown';
+  $('#m-scheduler-warning').hidden = enabled !== false;
+  $('#m-scheduler-stop').hidden = enabled !== true;
   dashboard = data;
   taskNames = new Map((data.tasks || []).map(t => [t.id, t.name]));
   providerMap = new Map((data.providers || []).map(p => [p.id, p]));

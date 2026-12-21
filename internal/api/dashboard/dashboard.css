@@ -242,3 +242,9 @@ button:focus-visible,select:focus-visible,summary:focus-visible{outline:2px soli
 .credits-compact.signed-out .provider-copy-line{flex-wrap:wrap;row-gap:2px}
 .credits-compact.signed-out .provider-window-line span{white-space:normal;overflow-wrap:anywhere}
 #onboarding-next:disabled{background:var(--line);color:var(--muted);cursor:not-allowed}
+
+.settings-dialog { background: var(--panel); color: var(--text); width: min(360px, 90vw); height: fit-content; padding: 20px; border: 1px solid var(--line); border-radius: var(--radius); }
+.settings-dialog::backdrop { background: #0009; }
+.settings-dialog h2 { margin: 0; font-size: 20px; }
+.settings-dialog p { font-size: 15px; margin: 20px 0 14px; }
+.settings-close { float: right; background: transparent; border: none; color: inherit; font-size: 24px; padding: 8px 12px; margin: -10px; cursor: pointer; }

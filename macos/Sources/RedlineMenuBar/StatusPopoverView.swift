@@ -407,17 +407,17 @@ struct StatusPopoverView: View {
             if let snapshot {
                 HStack(spacing: 12) {
                     Label(snapshot.scheduler.enabled ? "Scheduler on" : "Scheduler off", systemImage: "clock.arrow.circlepath")
-                    Button(snapshot.scheduler.enabled ? "Disable…" : "Enable…") {
-                        schedulingChoice = !snapshot.scheduler.enabled
+                    if !snapshot.scheduler.enabled {
+                        Button("Enable…") { schedulingChoice = true }
+                            .disabled(model.changingScheduling)
+                            .controlSize(.small)
                     }
-                    .disabled(model.changingScheduling)
-                    .controlSize(.small)
                     Spacer()
                     Label("\(snapshot.health.activeRuns) running", systemImage: "bolt.fill")
                 }
                 .font(.system(size: 12, weight: .medium))
             }
-            if let enabled = schedulingChoice {
+            if let enabled = schedulingChoice, snapshot?.scheduler.enabled == !enabled {
                 Text(enabled ? "All eligible jobs can start immediately. This setting persists after restart." : "Stop automatic scheduling for all jobs? Active runs will continue.")
                     .font(.caption).fixedSize(horizontal: false, vertical: true)
                 HStack {
@@ -621,6 +621,12 @@ struct StatusPopoverView: View {
                 .buttonStyle(.bordered)
                 .help("Enable or manage job notifications")
             Menu {
+                if snapshot?.scheduler.enabled == true {
+                    Menu("Settings") {
+                        Button("Disable automatic scheduling…") { schedulingChoice = false }
+                            .disabled(model.changingScheduling)
+                    }
+                }
                 Button("Pair a Device…", action: actions.pairDevice)
                 if relayStatus?.mode == .hosted {
                     Button("Manage subscription…", action: actions.manageSubscription)

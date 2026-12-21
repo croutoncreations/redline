@@ -69,7 +69,7 @@ directory. Each launch starts from a known fixture, so use a different empty
 directory for another take.
 This avoids any command that deletes or overwrites an existing database.
 
-To stage scheduling controls, disable scheduling from the dashboard before starting
+To stage scheduling controls, disable scheduling from dashboard Settings before starting
 the first-job guide in the empty scene. Scheduling changes in demo mode apply only to
 the current demo process. They never edit your installed configuration or start a real job.
 

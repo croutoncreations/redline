@@ -1268,6 +1268,8 @@ function render(data) {
   const policies = new Set(data.providers.map(provider => provider.policy).filter(Boolean));
   $('#policy').textContent = policies.size > 1 ? 'per provider' : ([...policies][0] || data.active_policy || '—');
   $('#next-check').textContent = data.scheduler.next_cycle_at ? relative(data.scheduler.next_cycle_at) : data.scheduler.enabled ? 'starting' : 'disabled';
+  $('#settings').hidden = false;
+  $('#scheduling-state').textContent = data.scheduler.enabled ? 'on' : 'off';
   $('#scheduler-stop').hidden = !data.scheduler.enabled;
   $('#scheduler-banner').hidden = data.scheduler.enabled;
   $('#scheduler-banner span').textContent = data.tasks.some(task => task.enabled && task.state === 'queued')
@@ -2050,7 +2052,9 @@ $('#scheduler-enable').addEventListener('click',async () => {
   } catch (error) { schedulerError(error.message); }
   finally { button.disabled = false; }
 });
+$('#settings').addEventListener('click', () => $('#settings-dialog').showModal());
 $('#scheduler-stop').addEventListener('click',() => {
+  $('#settings-dialog').close();
   $('#scheduler-stop-dialog').returnValue = '';
   $('#scheduler-stop-dialog').showModal();
 });

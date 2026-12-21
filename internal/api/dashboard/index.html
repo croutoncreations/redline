@@ -27,7 +27,7 @@
           <strong>Operational health</strong><p>Waiting for the first service snapshot.</p>
         </div>
       </div>
-      <button id="scheduler-stop" type="button" class="quiet-button" hidden>Scheduling on · Disable…</button>
+      <button id="settings" class="refresh" type="button" aria-label="Settings" title="Settings" hidden>⚙</button>
       <span id="updated-at" class="updated">Not yet synced</span>
       <button id="refresh" class="refresh" type="button" title="Refresh dashboard" aria-label="Refresh dashboard">↻</button>
     </div>
@@ -119,6 +119,14 @@
     </footer>
   </main>
 
+  <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-title">
+    <form method="dialog">
+      <button class="settings-close" aria-label="Close settings">×</button>
+      <h2 id="settings-title">Settings</h2>
+      <p>Automatic scheduling is <strong id="scheduling-state"></strong></p>
+      <button type="button" class="quiet-button" id="scheduler-stop" hidden>Disable scheduling…</button>
+    </form>
+  </dialog>
   <dialog id="scheduler-stop-dialog" class="onboarding-dialog" aria-labelledby="scheduler-stop-title">
     <form method="dialog" class="onboarding-body">
       <h2 id="scheduler-stop-title">Disable automatic scheduling?</h2>

@@ -1737,7 +1737,7 @@ for (const choice of ['enable','queue','conflict']) {
     await expect(page.locator('#onboarding-next')).toHaveText('Create job & enable scheduling');
     await page.locator(choice === 'queue' ? '#queue-only' : '#onboarding-next').click();
     await expect(page.locator('#onboarding-dialog')).toBeHidden();
-    if (choice === 'enable') await expect(page.locator('#scheduler-stop')).toBeVisible();
+    if (choice === 'enable') await expect(page.locator('#scheduler-banner')).toBeHidden();
     if (choice === 'conflict') await expect(page.locator('#scheduler-error')).toContainText('Queue changed');
     expect(state.requests.filter(r => r.path === '/v1/tasks' && r.method === 'POST')).toHaveLength(1);
     expect(state.requests.filter(r => r.path === '/v1/scheduler/enable').map(r => r.onlyTask)).toEqual(choice === 'queue' ? [] : ['created-task']);
@@ -1749,6 +1749,9 @@ test('scheduler controls enable and disable only after confirmation', async ({pa
   await loadDashboard(page,{dashboard});
   await page.locator('#scheduler-setup').click();
   await page.locator('#scheduler-enable').click();
+  await expect(page.locator('#scheduler-banner')).toBeHidden();
+  await expect(page.locator('#scheduler-stop')).toBeHidden();
+  await page.locator('#settings').click();
   await page.locator('#scheduler-stop').click();
   await page.locator('#scheduler-stop-dialog button[value="disable"]').click();
   await expect(page.locator('#scheduler-banner')).toBeVisible();
