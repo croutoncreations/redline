@@ -35,10 +35,10 @@ jobs:
           script: |
             let number;
             const run = context.payload.workflow_run;
-            const signal = run?.name === 'Green Lane PR';
+            const signal = run?.path === '.github/workflows/green-lane-pr.yml';
             if (signal) {
               // Treat the title only as a hint. Validate against live API data.
-              if (run.event !== 'pull_request' || run.path !== '.github/workflows/green-lane-pr.yml') return;
+              if (run.event !== 'pull_request') return;
               number = Number(/^Green Lane PR ([1-9][0-9]*)$/.exec(run.display_title)?.[1]);
             } else if (context.eventName === 'workflow_run') {
               const associated = await github.paginate(github.rest.repos.listPullRequestsAssociatedWithCommit, {...context.repo, commit_sha:context.payload.workflow_run.head_sha, per_page:100});

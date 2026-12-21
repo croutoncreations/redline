@@ -56,11 +56,11 @@ def verify_bundle(dmg, version, build):
             run("hdiutil", "detach", mount)
 
 
-def assets(source, directory, tag):
+def assets(source_dir, directory, tag):
     # Snapshot the selected files before verification. A rebuild during the
     # workflow wait must never substitute different bytes for the tested ones.
     def stage(name):
-        return shutil.copyfile(source / name, directory / name)
+        return shutil.copyfile(source_dir / name, directory / name)
 
     stage("appcast.xml")
     feed = directory / "appcast.xml"

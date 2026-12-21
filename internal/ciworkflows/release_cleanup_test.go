@@ -32,7 +32,7 @@ func TestGreenLaneSignal(t *testing.T) {
 	test := `
 const assert=require('node:assert/strict');
 async function check(state, sha, want) {
-  const run={name:'Green Lane PR',path:'.github/workflows/green-lane-pr.yml',event:'pull_request',display_title:'Green Lane PR 23',head_sha:sha};
+  const run={name:'Green Lane PR 23',path:'.github/workflows/green-lane-pr.yml',event:'pull_request',display_title:'Green Lane PR 23',head_sha:sha};
   const context={payload:{workflow_run:run},repo:{}};
   const results=[];
   const core={setOutput:(k,v)=>results.push([k,v])};

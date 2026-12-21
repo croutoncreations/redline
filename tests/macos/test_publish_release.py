@@ -51,6 +51,32 @@ class PublishTest(unittest.TestCase):
         self.publish()
         self.assertEqual(self.sent, [path.name for path in self.files])
 
+    def test_stage_only_referenced_delta(self):
+        folder = self.files[0].parent
+        dmg = folder / "Redline-1.2.3-universal.dmg"
+        dmg.write_bytes(b"test")
+        checksum = folder / (dmg.name + ".sha256")
+        checksum.write_text(publisher.digest(dmg)[7:] + "  " + dmg.name)
+        delta = folder / "Redline16-15.delta"
+        delta.write_bytes(b"delta")
+        prefix = publisher.ROOT + "/download/v1.2.3/"
+        self.files[-1].write_text(f"""<rss xmlns:sparkle="{publisher.SPARKLE[1:-1]}">
+        <channel><item><sparkle:version>16</sparkle:version>
+        <sparkle:shortVersionString>1.2.3</sparkle:shortVersionString>
+        <enclosure url="{prefix}{dmg.name}" length="4"/>
+        <sparkle:deltas><enclosure url="{prefix}{delta.name}" length="5"
+        sparkle:deltaFrom="15"/></sparkle:deltas></item></channel></rss>""")
+        staged = folder / "stage"
+        staged.mkdir()
+        with patch.object(publisher, "run"), patch.object(
+            publisher, "verify_bundle", return_value="redline 1.2.3 (1234567, date)"
+        ):
+            files, commit = publisher.assets(folder, staged, "v1.2.3")
+        self.assertEqual(commit, "1234567")
+        self.assertEqual([f.name for f in files], [dmg.name, checksum.name, delta.name, "appcast.xml"])
+        delta.write_bytes(b"rebuilt")
+        self.assertEqual(files[2].read_bytes(), b"delta")
+
     def test_failure_blocks_uploads(self):
         self.status = "failure"
         with self.assertRaisesRegex(ValueError, "not succeeded"):
