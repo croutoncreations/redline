@@ -208,7 +208,19 @@ function useExistingOnboardingProfile(profile) {
   onboardingProfileID = profile.id;
 }
 
+function needsAgentInstall() {
+  return !onboardingProfileID && !providerCatalog.some(item => installedHarnessesFor(item.provider).length);
+}
+
+function updateAccountStep() {
+  const missing = needsAgentInstall();
+  $('#onboarding-install-hint').hidden = !missing;
+  $('#onboarding-next').disabled = missing || $('#onboarding-refresh-detection').disabled;
+}
+
 function showOnboardingStep(step) {
+  showOnboardingError('');
+  $('#onboarding-next').disabled = false;
   onboardingStep = Math.max(1,Math.min(4,step));
   document.querySelectorAll('[data-onboarding-step]').forEach(section => { section.hidden = Number(section.dataset.onboardingStep) !== onboardingStep; });
   const profileID = $('#onboarding-profile-id');
@@ -217,6 +229,7 @@ function showOnboardingStep(step) {
   $('#onboarding-progress').textContent = `${onboardingStep} of 4`;
   $('#onboarding-back').hidden = onboardingStep === 1;
   $('#onboarding-next').textContent = onboardingStep === 4 ? 'Create enabled job' : 'Continue';
+  if (onboardingStep === 2) updateAccountStep();
   if (onboardingStep === 4) renderOnboardingReview();
 }
 
@@ -227,6 +240,12 @@ function showOnboardingError(message) {
 
 function renderOnboardingReview() {
   const schedulerOn = Boolean(latestDashboard?.scheduler?.enabled);
+  if (onboardingStep === 4) {
+    $('#onboarding-next').textContent = schedulerOn ? 'Create enabled job' : 'Queue job & review scheduling';
+    $('#onboarding-activation').textContent = schedulerOn
+      ? 'This job will be saved enabled and can run when your capacity policy allows.'
+      : 'This job will be saved enabled and wait in the queue. Next, review how to turn on automatic scheduling for all enabled jobs.';
+  }
   const provider = providerCatalog.find(item => item.id === $('#onboarding-provider').value);
   const harness = harnessCatalog.find(item => item.id === $('#onboarding-harness').value);
   const selectedModel = $('#onboarding-model').value || 'default';
@@ -286,7 +305,8 @@ async function saveOnboardingJob() {
   onboardingStorage.set('completed','true');
   onboardingStorage.remove('dismissed');
   $('#onboarding-dialog').close();
-  await refresh();
+  const refreshError = await refresh();
+  if (!refreshError && latestDashboard?.scheduler?.enabled === false) showSchedulerSetup(true);
 }
 
 async function advanceOnboarding() {
@@ -299,7 +319,7 @@ async function advanceOnboarding() {
     else if (onboardingStep === 4) await saveOnboardingJob();
     else showOnboardingStep(onboardingStep + 1);
   } catch (error) { showOnboardingError(error.message); }
-  finally { button.disabled = false; back.disabled = false; }
+  finally { button.disabled = false; back.disabled = false; if (onboardingStep === 2) updateAccountStep(); }
 }
 
 async function openOnboarding(step=1) {
@@ -1226,6 +1246,9 @@ function render(data) {
   $('#policy').textContent = policies.size > 1 ? 'per provider' : ([...policies][0] || data.active_policy || '—');
   $('#next-check').textContent = data.scheduler.next_cycle_at ? relative(data.scheduler.next_cycle_at) : data.scheduler.enabled ? 'starting' : 'disabled';
   $('#scheduler-banner').hidden = data.scheduler.enabled;
+  $('#scheduler-banner span').textContent = data.tasks.some(task => task.enabled && task.state === 'queued')
+    ? 'Automatic dispatch is off. Queued jobs will wait until you enable scheduling.'
+    : 'Automatic dispatch is off. Configure jobs now, then review how to enable scheduling.';
   $('#active-runs').textContent = data.health.active_runs;
   $('#updated-at').textContent = `Updated ${shortTime(data.generated_at)}`;
   renderHealth(data.health,data.attempts); renderFailure(data.tasks,data.runs,data.providers); renderTasks(data.tasks); renderRuns(data.runs,data.unread_runs || 0); renderAttempts(data.attempts);
@@ -1910,6 +1933,7 @@ $('#onboarding-refresh-detection').addEventListener('click',async event => {
   // currentTarget is cleared once the handler yields, so keep the button for finally.
   const button = event.currentTarget;
   button.disabled = true;
+  updateAccountStep();
   try {
     showOnboardingError('');
     const accountIDs = (latestDashboard?.providers || []).map(provider => provider.id);
@@ -1931,10 +1955,12 @@ $('#onboarding-refresh-detection').addEventListener('click',async event => {
     const existing = onboardingProfileID && profiles.find(profile => profile.id === onboardingProfileID);
     if (existing) useExistingOnboardingProfile(existing);
     else setOnboardingDefaults();
-    const failures = usageResults.filter(result => result.status === 'rejected');
-    if (failures.length) showOnboardingError(`Could not refresh usage for ${failures.length} account${failures.length === 1 ? '' : 's'}. Check the sign-in guidance above and try again.`);
-  } catch (error) { showOnboardingError(`Detection refresh failed: ${error.message}`); }
-  finally { button.disabled = false; }
+    const failures = accountIDs.filter((_,i) => usageResults[i].status === 'rejected');
+    if (onboardingStep === 2 && failures.length && !providerReady) {
+      showOnboardingError(`Could not refresh usage for ${failures.join(', ')}. Check the account details below and try again.`);
+    }
+  } catch (error) { if (onboardingStep === 2) showOnboardingError(`Detection refresh failed: ${error.message}`); }
+  finally { button.disabled = false; if (onboardingStep === 2) updateAccountStep(); }
 });
 $('#mark-runs-read').addEventListener('click',async event => {
   const button = event.currentTarget; button.disabled = true;
@@ -1981,7 +2007,8 @@ document.addEventListener('keydown',event => {
   document.querySelectorAll('.provider-compact.open').forEach(card => card.classList.remove('open'));
   if (document.activeElement?.closest('.provider-compact')) document.activeElement.blur();
 });
-$('#scheduler-setup').addEventListener('click', () => {
+function showSchedulerSetup(jobQueued=false) {
+  $('#scheduler-job-queued').hidden = !jobQueued;
   const configPath = latestDashboard?.config_path;
   $('#scheduler-config-path').textContent = configPath || 'Configuration path unavailable';
   $('#scheduler-config-fallback').hidden = Boolean(configPath);
@@ -1992,7 +2019,8 @@ $('#scheduler-setup').addEventListener('click', () => {
     ? `redline --config ${quote(configPath)} serve${listen ? ` --listen ${quote(listen)}` : ''}`
     : 'redline --config /path/to/redline.yaml serve';
   $('#scheduler-setup-dialog').showModal();
-});
+}
+$('#scheduler-setup').addEventListener('click', () => showSchedulerSetup());
 $('#close-scheduler-setup').addEventListener('click', () => $('#scheduler-setup-dialog').close());
 
 // Help icons ("?") are focusable but their text lives in a CSS tooltip that screen

@@ -1361,3 +1361,36 @@ func TestStatusExplainsConfiguredAccountWithoutSnapshot(t *testing.T) {
 		t.Fatalf("not-running account: exit=%d stderr=%s", exit, stderr.String())
 	}
 }
+
+func TestTaskActionHelpNeverContactsService(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Errorf("unexpected request for help: %s", r.URL.Path) }))
+	defer server.Close()
+	for _, action := range []string{"dispatch", "retry", "enable", "disable", "delete"} {
+		for _, flag := range []string{"--help", "-h"} {
+			var stdout, stderr bytes.Buffer
+			exit := cli.Run([]string{"--api", server.URL, "task", action, flag}, &stdout, &stderr, time.Now)
+			if exit != 0 || !strings.Contains(stdout.String(), "task "+action+" <id>") {
+				t.Errorf("%s %s: %d %s %s", action, flag, exit, stdout.String(), stderr.String())
+			}
+		}
+	}
+}
+
+func TestOpenUsageConnectionGuidance(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/accounts" {
+			w.WriteHeader(404)
+			fmt.Fprint(w, `{"error":"record not found"}`)
+			return
+		}
+		fmt.Fprint(w, `{"accounts":[{"id":"codex-main","provider":"codex","running":true,"usage_source":"auto","status":"error","last_error":"fetch OpenUsage: dial tcp 127.0.0.1:6736: connect: connection refused","sign_in":"codex login"}]}`)
+	}))
+	defer server.Close()
+	for _, args := range [][]string{{"status", "--provider", "codex-main"}, {"account", "list"}} {
+		var out bytes.Buffer
+		cli.Run(append([]string{"--api", server.URL}, args...), &out, &out, time.Now)
+		if !strings.Contains(out.String(), "Start OpenUsage") || !strings.Contains(out.String(), "provider CLI") || strings.Contains(out.String(), "codex login") || strings.Contains(out.String(), "dial tcp") {
+			t.Errorf("%v: %s", args, out.String())
+		}
+	}
+}

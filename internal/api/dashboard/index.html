@@ -121,6 +121,7 @@
   <dialog id="scheduler-setup-dialog" class="onboarding-dialog" aria-labelledby="scheduler-setup-title">
     <div class="dialog-head"><h2 id="scheduler-setup-title">Enable automatic scheduling</h2><button id="close-scheduler-setup" type="button" aria-label="Close">×</button></div>
     <div class="onboarding-body">
+      <p id="scheduler-job-queued" hidden>Your job is queued. Automatic scheduling is off. You can close this window to leave the job waiting.</p>
       <p>Review your enabled jobs, execution profiles, and provider reserves first. Enabling scheduling lets Redline spend spare subscription allowance on eligible jobs.</p>
       <ol>
         <li>Open the configuration used by this running service:<pre id="scheduler-config-path"></pre><p id="scheduler-config-fallback" hidden>The service did not report its configuration path. For the macOS app, use <code>~/Library/Application Support/Redline/redline.yaml</code>; for a CLI service, use the file passed to <code>--config</code>.</p></li>
@@ -161,6 +162,7 @@
             <p>Jobs can spill into your regular plan or paid credits. Verify the signed-in account before use. To opt in on the Mac, run <code>redline account add duet-mac --provider duet --duet-beta</code> and restart Redline.</p>
           </details>
           <div id="onboarding-accounts" class="onboarding-accounts"></div>
+          <p id="onboarding-install-hint" role="status" hidden>Install a supported agent CLI on the computer running Redline, then select Refresh detection. You can also skip setup for now.</p>
           <button id="onboarding-refresh-detection" class="quiet-button" type="button">Refresh detection</button>
         </section>
         <section class="onboarding-step" data-onboarding-step="3" hidden>
@@ -181,7 +183,7 @@
         <section class="onboarding-step" data-onboarding-step="4" hidden>
           <span class="onboarding-kicker">First job</span>
           <h3>Define and review your first job.</h3>
-          <p>This is work you explicitly chose to create. It will be saved enabled; if the global scheduler is currently off, it cannot run until you enable scheduling.</p>
+          <p id="onboarding-activation"></p>
           <div class="onboarding-fields">
             <label class="field field-wide"><span>Job name <small>required</small></span><input id="onboarding-job-name" required autocomplete="off" placeholder="e.g. Review one flaky test"></label>
             <label class="field field-wide"><span>Prompt <small>required</small></span><textarea id="onboarding-job-prompt" required rows="4" placeholder="Give the agent one bounded, verifiable objective."></textarea></label>

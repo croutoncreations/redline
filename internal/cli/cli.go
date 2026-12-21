@@ -927,12 +927,13 @@ func explainNoSnapshot(client apiclient.Client, provider string, stderr io.Write
 			state = "unknown"
 		}
 		fmt.Fprintf(stderr, "%s: no usage snapshot yet (account state: %s", provider, state)
-		if account.LastError != "" {
-			fmt.Fprintf(stderr, " - %s", account.LastError)
+		message, hint := account.diagnostic()
+		if message != "" {
+			fmt.Fprintf(stderr, " - %s", message)
 		}
 		fmt.Fprintln(stderr, ")")
-		if account.SignIn != "" {
-			fmt.Fprintf(stderr, "  %s\n", account.SignIn)
+		if hint != "" {
+			fmt.Fprintf(stderr, "  %s\n", hint)
 		}
 		return true
 	}
@@ -1024,6 +1025,10 @@ func runResource(
 		}
 		return 0
 	case "delete":
+		if resource == "tasks" && len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
+			fmt.Fprintln(stdout, "usage: redline task delete <id>")
+			return 0
+		}
 		if resource != "tasks" || len(args) != 2 || args[1] == "" {
 			fmt.Fprintln(stderr, "usage: redline task delete <id>")
 			return 1
@@ -1039,10 +1044,22 @@ func runResource(
 			fmt.Fprintf(stderr, "usage: redline task %s <id> [--json]\n", args[0])
 			return 1
 		}
+		if args[1] == "--help" || args[1] == "-h" {
+			fmt.Fprintf(stdout, "usage: redline task %s <id> [--json]\n", args[0])
+			return 0
+		}
+		if args[1] == "" || args[1] == "--json" {
+			fmt.Fprintf(stderr, "usage: redline task %s <id> [--json]\n", args[0])
+			return 1
+		}
 		flags := flag.NewFlagSet("task "+args[0], flag.ContinueOnError)
 		flags.SetOutput(stderr)
 		jsonOutput := flags.Bool("json", false, "emit JSON")
 		if err := flags.Parse(args[2:]); err != nil {
+			return 1
+		}
+		if flags.NArg() != 0 {
+			fmt.Fprintf(stderr, "usage: redline task %s <id> [--json]\n", args[0])
 			return 1
 		}
 		var task domain.Task

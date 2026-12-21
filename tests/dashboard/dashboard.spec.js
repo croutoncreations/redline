@@ -693,7 +693,7 @@ test('creates a capability-aware profile and an explicitly enabled first job', a
   await expect(guide).toContainText('Scheduler is off');
   await page.locator('#onboarding-job-name').fill('Review one flaky test');
   await page.locator('#onboarding-job-prompt').fill('Find one reproducible flaky test and report the evidence.');
-  await page.getByRole('button', { name: 'Create enabled job' }).click();
+  await page.getByRole('button', { name: 'Queue job & review scheduling' }).click();
 
   await expect.poll(() => state.requests.some(item => item.method === 'POST' && item.path === '/v1/tasks')).toBe(true);
   expect(state.requests.find(item => item.path === '/v1/tasks').body).toMatchObject({
@@ -701,6 +701,12 @@ test('creates a capability-aware profile and an explicitly enabled first job', a
     enabled: true,
   });
   await expect(guide).toBeHidden();
+  await expect(page.locator('#scheduler-job-queued')).toBeVisible();
+  await expect(page.locator('#scheduler-setup-dialog')).toContainText('scheduler.enabled');
+  await page.locator('#close-scheduler-setup').click();
+  await page.locator('#scheduler-setup').click();
+  await expect(page.locator('#scheduler-job-queued')).toBeHidden();
+  expect(state.requests.some(item => item.method === 'POST' && item.path.includes('scheduler'))).toBe(false);
   await expect.poll(() => page.evaluate(() => localStorage.getItem('redline.onboarding.completed'))).toBe('true');
 });
 
@@ -765,8 +771,9 @@ test('does not offer Hermes in simple onboarding without a runtime context', asy
   }));
   await loadDashboard(page, { dashboard, profiles: [], profileOptions, waitForReady: false });
   await page.getByRole('button', { name: 'Continue' }).click();
-  await page.getByRole('button', { name: 'Continue' }).click();
-
+  await expect(page.locator('#onboarding-next')).toBeDisabled();
+  await expect(page.locator('[data-onboarding-step="2"]')).toBeVisible();
+  await expect(page.locator('#onboarding-install-hint')).toContainText('Refresh detection');
   await expect(page.locator('#onboarding-harness')).toHaveValue('');
   await expect(page.locator('#onboarding-harness')).toContainText('No supported agent CLI found');
   await expect(page.locator('#onboarding-harness')).not.toContainText('Hermes');
@@ -842,6 +849,22 @@ test('refresh detection rechecks subscription usage and reloads account readines
   ]);
 });
 
+test('an unavailable account does not block a verified provider or carry errors into workspace setup', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  dashboard.tasks = [];
+  dashboard.providers.find(item => item.id === 'claude-main').snapshot = null;
+  await loadDashboard(page, { dashboard, profiles: [], waitForReady: false });
+  await page.route('**/v1/providers/claude-main/refresh', route => route.fulfill({ status: 503, json: { error: 'signed out' } }));
+  await page.locator('#onboarding-next').click();
+  await page.locator('#onboarding-refresh-detection').click();
+  await expect(page.locator('#onboarding-refresh-detection')).toBeEnabled();
+  await expect(page.locator('#onboarding-error')).toBeHidden();
+  await expect(page.locator('#onboarding-accounts')).toContainText('Usage check needed');
+  await page.locator('#onboarding-next').click();
+  await expect(page.locator('#onboarding-provider')).toHaveValue('codex-main');
+  await expect(page.locator('#onboarding-error')).toBeHidden();
+});
+
 test('refresh detection reports a dashboard reload failure inside the setup dialog', async ({ page }) => {
   const dashboard = dashboardFixture();
   dashboard.tasks = [];
@@ -907,6 +930,9 @@ test('refresh detection can be used again after a harness is installed', async (
 
   await expect(dialog).toContainText('Claude Code · Installed');
   await expect(refreshButton).toBeEnabled();
+  await expect(page.locator('#onboarding-install-hint')).toBeHidden();
+  await page.locator('#onboarding-next').click();
+  await expect(page.locator('[data-onboarding-step="3"]')).toBeVisible();
   expect(forcedDetections).toHaveLength(2);
   expect(pageErrors).toEqual([]);
 });
