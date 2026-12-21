@@ -70,6 +70,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   instead of silently treating it as unset, matching how `"0d"` is already rejected.
 - Dashboard: the provider usage tiles tell screen readers whether their details panel is expanded or collapsed.
 - Dashboard: each row's **Manage** button in the Scheduled jobs table is named for its job ("Manage Audit authentication"), so screen-reader users can tell the buttons apart.
+- Dashboard: screen readers now announce the help text of every **?** help icon, including those on provider cards and the dispatch policy control, which previously showed it only as a hover tooltip.
 - On Windows, a mixed-case `Cursor_Api_Key` or `Gemini_Api_Key` in the environment is no longer
   passed to the Cursor and Antigravity CLIs; their credential scrubbing now ignores case there, as
   it already did for the other variables Redline strips.
