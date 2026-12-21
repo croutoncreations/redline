@@ -40,6 +40,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The Android app showed a successful run as "Failed", and counted it among the failures, when the
   run's result manifest (`REDLINE_RESULT_FILE`) named its own outcome, such as `changes_proposed`.
 - The mobile dashboard Runs tab badge is announced as "1 unread run", not "1 unread runs".
+- `redline account profiles` no longer corrupts the suggested label for a Claude Code profile
+  directory whose name (or a word in it) begins with a non-ASCII character, such as `élan`.
 - A Codex or Cursor access token whose `exp` claim is fractional or in exponent notation is now refreshed before it expires, instead of being treated as having no expiry.
 - Claude Code jobs no longer pause an account when a tool reports “not logged in”. Redline checks Claude’s stderr and structured authentication errors.
 - Android run logs no longer show a raw JSON line for a transcript entry whose message content is a plain string (such as the prompt echo).
@@ -211,8 +213,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   when `cursor-agent status` prints text containing braces before or after its JSON.
 - Cursor plan names that begin with a non-ASCII character are no longer corrupted when Redline
   title-cases them for display.
-- `redline account profiles` no longer corrupts the suggested label for a Claude Code profile
-  directory whose name (or a word in it) begins with a non-ASCII character, such as `élan`.
 - **Run now** and healthy allowance bars read green instead of the red used for failures, errors and
   the offline pill. On the desktop dashboard the meter and chip bars fill green while healthy
   (amber, then red, as they run low), matching the `/m` dashboard, the phone and the credits bars.
