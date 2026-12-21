@@ -798,6 +798,20 @@ test('run confirm restores focus to a re-rendered opener and a stale dispatch ke
   await expect(page.locator('#m-run-confirm')).toBeVisible();
 });
 
+test('a delayed admission focuses Runs after Escape dismisses the confirmation', async ({ page }) => {
+  await loadMobileDashboard(page, { dispatchOutcome: 202 });
+  await page.locator('#m-tab-queue').click();
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route('**/v1/tasks/fix-perf/dispatch', async route => { await held; await route.fallback(); });
+  await page.locator('[data-testid="candidate-fix-perf"] [data-action="candidate-run"]').click();
+  await page.locator('#m-run-confirm-ok').click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#m-run-confirm')).toBeHidden();
+  release();
+  await expect(page.locator('#m-tab-runs')).toBeFocused();
+});
+
 test('admitted run focuses the Runs tab; a stale admission leaves a newer confirm on Queue', async ({ page }) => {
   const state = await loadMobileDashboard(page, { dispatchOutcome: 202 });
   await page.locator('#m-tab-queue').click();
