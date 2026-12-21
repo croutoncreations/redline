@@ -145,6 +145,7 @@ func (e Executor) Execute(
 		"working_directory": prepared.Directory,
 	})
 	harnessResult, harnessErr := e.Harness.Run(ctx, harness.Request{
+		Now:   e.now,
 		RunID: run.ID, OutputDirectory: e.OutputDirectory,
 		Task: task, Profile: profile, Workspace: prepared,
 		OnExternalStarted: func(external domain.ExternalRun) error {
@@ -171,6 +172,11 @@ func (e Executor) Execute(
 	// A harness can report a failure with exit code 0: agy does when
 	// headless mode refused an action the job needed.
 	agentSucceeded := harnessErr == nil && harnessResult.ExitCode == 0 && harnessResult.Failure == ""
+	// Pause before releasing the concurrency slot. A later run uses a new
+	// marker and cannot know whether Duet accepted an earlier send.
+	if profile.HarnessType == "duet" && !agentSucceeded && harnessResult.Failure != "" {
+		e.pauseProvider(context.WithoutCancel(ctx), run, "Duet completion unconfirmed")
+	}
 	state := domain.RunCompleted
 	agentError := ""
 	if !agentSucceeded {
@@ -262,18 +268,7 @@ func (e Executor) complete(
 		return err
 	}
 	if completion.State == domain.RunFailed && harness.IsAuthenticationFailure(completion.Error) {
-		if controls, ok := e.Store.(interface {
-			SetProviderPaused(context.Context, string, bool) error
-		}); ok {
-			if err := controls.SetProviderPaused(ctx, run.ProviderAccountID, true); err != nil {
-				log.Printf("redline run %s pause provider after authentication failure: %v", run.ID, err)
-			} else {
-				e.recordEvent(ctx, run.ID, domain.RunEventProviderPaused, map[string]any{
-					"provider_account_id": run.ProviderAccountID,
-					"reason":              "harness authentication failed",
-				})
-			}
-		}
+		e.pauseProvider(ctx, run, "harness authentication failed")
 	}
 	terminalEvent := domain.RunEventCompleted
 	if completion.State == domain.RunFailed {
@@ -348,5 +343,20 @@ func auditProfile(profile domain.ExecutionProfile) map[string]any {
 		"repository": profile.Repository, "base_branch": profile.BaseBranch,
 		"require_clean": profile.RequireClean, "cleanup_policy": profile.CleanupPolicy,
 		"prepare_command": profile.PrepareCommand, "finalize_command": profile.FinalizeCommand,
+	}
+}
+
+func (e Executor) pauseProvider(ctx context.Context, run domain.Run, reason string) {
+	if controls, ok := e.Store.(interface {
+		SetProviderPaused(context.Context, string, bool) error
+	}); ok {
+		if err := controls.SetProviderPaused(ctx, run.ProviderAccountID, true); err != nil {
+			log.Printf("redline run %s pause provider: %v", run.ID, err)
+		} else {
+			e.recordEvent(ctx, run.ID, domain.RunEventProviderPaused, map[string]any{
+				"provider_account_id": run.ProviderAccountID,
+				"reason":              reason,
+			})
+		}
 	}
 }
