@@ -22,6 +22,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Dashboard: setup, job, profile and runtime form errors and the error banner are now announced
+  by screen readers when they appear (`role="alert"`), instead of appearing silently. A failed
+  **Refresh detection** reload is reported inside the setup guide, and a Hermes discovery failure
+  after saving a connection is reported in the profile form instead of the closed connection dialog,
+  and cleared once a retry, including **Refresh Hermes**, succeeds.
 - The provider status API now explains when a configured account has no usage snapshot and how to refresh it.
 - The profile editor's repository picker and repository path fields now have
   accessible names, so screen readers no longer announce them as unlabeled.
