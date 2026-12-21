@@ -54,6 +54,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   "within 12 hours of expiry") instead of rounding it to whole days.
 - Cursor model discovery drops the `(current)` and `(default)` markers from model labels, not
   just `(current, default)`.
+- The Efficiency page says "1 window", not "1 windows", for an account with one completed window.
 - The Efficiency page's 4- and 12-month ranges for monthly quotas no longer start a day late when
   today's date does not exist in the target month (for example, Aug 31 counting back four months).
 - Capacity and cost estimates now group reset times less than an hour apart to avoid splitting a window when reported times vary by a few seconds.
@@ -61,7 +62,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Redline limits Hermes Gateway HTTP responses to 16 MiB. If a successful job trigger exceeds
   the limit, Redline continues monitoring the requested job without repeating the trigger.
 - A promotional credit about to lapse is described as expiring in "1 minute", not "1 minutes".
-- The Efficiency page says "1 window", not "1 windows", for an account with one completed window.
 
 ### Pricing
 
