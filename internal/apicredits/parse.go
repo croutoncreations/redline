@@ -53,7 +53,7 @@ type Grant struct {
 type PromoBalance struct {
 	Granted   float64 `json:"granted"`
 	Remaining float64 `json:"remaining"`
-	// NextExpiring is what is left on the soonest-expiring grant: the
+	// NextExpiring is what is left on the soonest-expiring grants: the
 	// amount that lapses at ExpiresAt if unused.
 	NextExpiring float64    `json:"next_expiring"`
 	EffectiveAt  *time.Time `json:"effective_at,omitempty"`
@@ -120,10 +120,14 @@ func Parse(body []byte, now time.Time) (Report, error) {
 		}
 		report.Promo.Granted += grant.Amount
 		report.Promo.Remaining += grant.Remaining
-		if report.Promo.ExpiresAt == nil || grant.ExpiresAt.Before(*report.Promo.ExpiresAt) {
+		// Grants sharing the soonest expiry lapse together, so they sum.
+		switch {
+		case report.Promo.ExpiresAt == nil || grant.ExpiresAt.Before(*report.Promo.ExpiresAt):
 			report.Promo.ExpiresAt = grant.ExpiresAt
 			report.Promo.EffectiveAt = grant.EffectiveAt
 			report.Promo.NextExpiring = grant.Remaining
+		case grant.ExpiresAt.Equal(*report.Promo.ExpiresAt):
+			report.Promo.NextExpiring += grant.Remaining
 		}
 	}
 	return report, nil
