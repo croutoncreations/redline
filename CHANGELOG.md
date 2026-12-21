@@ -163,9 +163,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   key. `set-api-key` names a Console session key, a subscription (OAuth) token or an Admin key
   when given one, and `set-session-key` refuses all three kinds of API key.
 
-- On the web and mobile dashboards, "Run now" and the other triggered states are green instead of
-  the red used for failures, and allowance bars are green while healthy (amber, then red, as they
-  run low), matching the phone.
 
 ### Fixed
 
@@ -217,27 +214,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   the command exits or is cancelled. A command that exited successfully still counts as succeeded.
 - Pairing codes for an IPv6 trusted host on the default port 443 bracket the address
   (`https://[fd7a::1]/pair`); they were unparseable without the brackets.
-- Pairing a phone with `--host name:port` keeps the port in the QR endpoint instead of silently
-  using 443. A port of 0, above 65535 or not a number is refused. A port set on a trusted host
-  entry still wins.
 - A reset-signal feed's malformed `Retry-After` header that starts with an overflowing run of
   digits (such as `99999999999999999999x`) is now ignored instead of being read as an indefinite wait.
-- A usage provider that answers 429 with an enormous `Retry-After` is now waited out. The value
-  used to overflow and Redline polled again after its one-minute minimum.
 - Pairing with an explicit host written as a fully qualified name with a root dot and a port
   (`name.ts.net.:8443`) is no longer rejected as not listed in `api.trusted_hosts`.
-- A harness artifact reporting a negative token count no longer stops Redline recovering usage from
-  a run's later artifacts; the malformed record is ignored.
 - Android rejects pairing codes that include a fragment in the relay URL during scanning.
-- The relay no longer reports a push device as unregistered after an unrelated 404 from Firebase, so
-  the desktop stops deleting still-valid device registrations. Only an explicit unregistered or
-  invalid-token answer removes one.
-- Keyboard navigation on the `/m` mobile dashboard tabs: Arrow, Home and End move between tabs, and
-  only the selected tab is a tab stop.
-- On the desktop job form, **Run when** is named for assistive technology, and the firesale
-  warning is read with it when shown.
-- When `cursor-agent models` fails, the error shown in the runtime catalog is no longer cut in the
-  middle of a multi-byte character.
 - The mobile web account carousel keeps a stable height at large text sizes. Its overview cue no
   longer wraps onto an extra line while individual account pages remain on one line.
 - API credits cards on every surface (desktop and mobile web dashboards, menu bar, Android): the
@@ -271,7 +252,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - When `cursor-agent models` fails, the shortened error in the model catalog no longer ends in a
   half-cut multi-byte character.
 - Dashboard accessibility: the mobile dashboard's tabs work with the arrow, Home and End keys, the
-  priority help marker and the "Run when" select have proper accessible names, and the firesale
+  selected tab is the only tab stop, the priority help marker and the "Run when" select have proper accessible names, and the firesale
   warning is read with the select.
 
 ### Security
