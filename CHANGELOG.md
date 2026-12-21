@@ -25,6 +25,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The provider status API now explains when a configured account has no usage snapshot and how to refresh it.
 - The headless quickstart now downloads the example configuration for the latest release. The MCP and launchd instructions explain how to use a custom configuration path.
 - Only the owner can redirect runtime credentials. Paired devices can still import the local Hermes Desktop connection.
+- Antigravity usage errors and log lines longer than 160 bytes no longer cut a multi-byte character
+  in half, which left invalid UTF-8 in the message.
 - An Antigravity account whose model group is untouched after its weekly reset no longer shows as
   stale with last week's numbers. `agy` reports a full weekly window with no reset time until the
   group is first used; Redline now reads that, shows the weekly window as not reported, and holds
@@ -61,8 +63,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Redline limits Hermes Gateway HTTP responses to 16 MiB. If a successful job trigger exceeds
   the limit, Redline continues monitoring the requested job without repeating the trigger.
 - A promotional credit about to lapse is described as expiring in "1 minute", not "1 minutes".
-- Antigravity usage errors and log lines longer than 160 bytes no longer cut a multi-byte character
-  in half, which left invalid UTF-8 in the message.
 
 ### Pricing
 
