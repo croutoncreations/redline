@@ -87,7 +87,8 @@ Manual dispatch on another branch is refused. Review-triggered runs use trusted
 base code; fork token restrictions may require the hourly sweep to publish.
 
 `green-lane-reconcile.yml` refreshes all open PRs hourly at minute 23 and by
-manual dispatch. This catches resolved/reopened threads, which do not directly
+manual dispatch. It also checks the previous 24 hours of closures for missed
+invalidations, including PRs with merge conflicts. This catches resolved/reopened threads, which do not directly
 trigger Actions. Bot summary edits also enter through this sweep (or manual
 dispatch), without introducing an issue-comment write workflow. A planning job paginates the open list and splits it into
 five-PR shards; up to four shards run concurrently. No PR is silently omitted.

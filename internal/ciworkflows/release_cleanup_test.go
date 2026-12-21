@@ -96,3 +96,45 @@ date() {
 		})
 	}
 }
+
+func TestMissedCloseSignal(t *testing.T) {
+	wf := load(t, "green-lane-reconcile.yml")
+	var job struct {
+		Steps []struct{ With map[string]string }
+	}
+	n := wf.Jobs["invalidate-closed"]
+	if err := n.Decode(&job); err != nil {
+		t.Fatal(err)
+	}
+	if len(job.Steps) != 1 {
+		t.Fatal("expected one trusted close step")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node unavailable")
+	}
+	test := `
+const assert = require('node:assert/strict');
+const context = {repo:{}};
+const now = new Date().toISOString();
+const data = [1,2,3,4,5].map(number=>({number, head:{sha:String(number)}, updated_at:now, closed_at:now}));
+const created = [];
+const github = {paginate:{iterator:()=>[{data}]},rest:{
+  pulls:{get:async ({pull_number:n})=>({data:{state:n===2?'open':'closed',head:{sha:String(n)}}})},
+  checks:{
+    listForRef: async ({ref})=>({data:{check_runs:[{app:{slug:'github-actions'},output:{
+      title:ref==='3'?'Green Lane Shadow: closed':'Green Lane Shadow: would_merge',
+      text:ref==='5'?'Full evaluation saved':JSON.stringify({pr_number:ref==='4'?1:Number(ref)}),
+      summary:'PR #'+ref+' · head sha'
+    }}]}}),
+    create: async check=>created.push([check.head_sha,check.conclusion])
+  }
+}};
+(async()=>{` + job.Steps[0].With["script"] + `})().then(()=>{
+  assert.deepEqual(created,[['1','neutral'],['5','neutral']]);
+}).catch(e=>{console.error(e);process.exitCode=1});
+`
+	if out, err := exec.Command(node, "-e", test).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+}

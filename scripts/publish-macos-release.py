@@ -120,8 +120,9 @@ def upload(files, tag, commit, publish):
     expected = {path.name: digest(path) for path in files}
     for name, value in expected.items():
         require(name not in remote or remote[name] == value, f"Conflicting remote asset: {name}")
-    for path in files:
+    for index, path in enumerate(files):
         if path.name in remote:
+            require(remote[path.name] == expected[path.name], f"Conflicting remote asset: {path.name}")
             print("Already verified", path.name)
             continue
         if not publish:
@@ -130,7 +131,9 @@ def upload(files, tag, commit, publish):
         require(digest(path) == expected[path.name], f"File changed: {path.name}")
         run("gh", "release", "upload", tag, path, "--repo", REPO)
         remote = release_ready(tag, commit, False)
-        require(remote.get(path.name) == expected[path.name], f"Upload verification failed: {path.name}")
+        for uploaded in files[:index + 1]:
+            require(remote.get(uploaded.name) == expected[uploaded.name],
+                    f"Upload verification failed: {uploaded.name}")
         print("Uploaded and verified", path.name)
 
 

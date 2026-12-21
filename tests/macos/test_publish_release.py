@@ -89,6 +89,20 @@ class PublishTest(unittest.TestCase):
             self.publish()
         self.assertFalse(self.sent)
 
+    def test_conflict_during_upload_blocks_feed(self):
+        original = self.command
+
+        def concurrent_upload(*args):
+            result = original(*args)
+            if self.sent:
+                self.remote["test.delta"] = "unexpected"
+            return result
+
+        self.command = concurrent_upload
+        with self.assertRaisesRegex(ValueError, "Conflicting"):
+            self.publish()
+        self.assertNotIn("appcast.xml", self.sent)
+
     def test_resume_after_partial_upload(self):
         self.remote["test.dmg"] = publisher.digest(self.files[0])
         self.publish()
