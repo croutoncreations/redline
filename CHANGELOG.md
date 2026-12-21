@@ -61,6 +61,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The Android app showed a successful run as "Failed", and counted it among the failures, when the
   run's result manifest (`REDLINE_RESULT_FILE`) named its own outcome, such as `changes_proposed`.
 - The mobile dashboard Runs tab badge is announced as "1 unread run", not "1 unread runs".
+- `redline account profiles` no longer corrupts the suggested label for a Claude Code profile
+  directory whose name (or a word in it) begins with a non-ASCII character, such as `élan`.
 - A Codex or Cursor access token whose `exp` claim is fractional or in exponent notation is now refreshed before it expires, instead of being treated as having no expiry.
 - An Antigravity run error built from agy's CRLF-terminated output no longer ends in a stray
   carriage return.
