@@ -74,7 +74,7 @@ private enum Fixture {
     let personal = tray.rows[1]
     #expect(personal.title == "Personal")
     #expect(personal.plan == "Max 20x")
-    #expect(personal.stateLine == "Dispatching")
+    #expect(personal.stateLine == "Eligible")
     #expect(personal.session == AccountTrayWindow(
         value: "68%", reset: "2h 11m", detail: "68% left · resets in 2h 11m",
         spoken: "5-hour window, 68 percent left, resets in 2 hours 11 minutes",

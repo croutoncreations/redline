@@ -79,6 +79,7 @@ func TestServerExposesAgentToolsWithSafetyAnnotations(t *testing.T) {
 		"redline_agent_context_delete",
 		"redline_provider_control",
 		"redline_provider_concurrency",
+		"redline_scheduler_control",
 		"redline_scheduler_evaluate",
 		"redline_scheduler_dispatch",
 	}
@@ -851,5 +852,18 @@ func TestProviderCapacitySummaryUsesSingularCounts(t *testing.T) {
 	text := contentText(result)
 	if !strings.Contains(text, "from 1 snapshot and 1 token observation.") {
 		t.Fatalf("summary = %s, want singular counts", text)
+	}
+}
+
+func TestSchedulingControl(t *testing.T) {
+	session := connect(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.Path != "/v1/scheduler/enable" {
+			t.Errorf("%s %s", r.Method, r.URL.Path)
+		}
+		fmt.Fprint(w, `{"enabled":true}`)
+	}))
+	result := callTool(t, session, "redline_scheduler_control", map[string]any{"action": "enable"})
+	if result.IsError {
+		t.Fatal(result)
 	}
 }

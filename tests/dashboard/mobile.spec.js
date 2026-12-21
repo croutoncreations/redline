@@ -1132,3 +1132,30 @@ test.describe('Cursor usage card in another timezone', () => {
     await expect(page.getByTestId('cursor-meter-grokBot').locator('.m-reset')).toContainText('Thu 23 Jul, 05:22 BST');
   });
 });
+
+test('mobile scheduling controls require confirmation', async ({page}) => {
+  const dashboard = dashboardFixture(); dashboard.scheduler.enabled = false;
+  const state = await loadMobileDashboard(page,{dashboard});
+  await page.setViewportSize({ width: 320, height: 640 });
+  const button = page.locator('#m-scheduler');
+  await expect(button).toHaveText('Enable automatic scheduling');
+  await expect(page.locator('#m-scheduler-warning')).toContainText('Queued jobs won’t start automatically');
+  expect(await button.evaluate(el => el.clientWidth >= 250 && el.scrollWidth <= el.clientWidth)).toBe(true);
+  page.once('dialog',dialog => dialog.dismiss());
+  await button.click();
+  expect(state.requests.some(r => r.path === '/v1/scheduler/enable')).toBe(false);
+  page.once('dialog',dialog => dialog.accept());
+  await button.click();
+  await expect(page.locator('#m-scheduler-warning')).toBeHidden();
+  const stop = page.locator('#m-scheduler-stop');
+  await expect(stop).toBeHidden();
+  await page.locator('#m-settings').click();
+  await expect(stop).toBeVisible();
+  page.once('dialog', dialog => dialog.dismiss());
+  await stop.click();
+  expect(state.requests.some(r => r.path === '/v1/scheduler/disable')).toBe(false);
+  page.once('dialog', dialog => dialog.accept());
+  await stop.click();
+  await expect(button).toBeVisible();
+  await expect(page.locator('#m-settings-dialog')).toBeHidden();
+});

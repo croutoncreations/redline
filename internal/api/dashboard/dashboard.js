@@ -208,7 +208,19 @@ function useExistingOnboardingProfile(profile) {
   onboardingProfileID = profile.id;
 }
 
+function needsAgentInstall() {
+  return !onboardingProfileID && !providerCatalog.some(item => installedHarnessesFor(item.provider).length);
+}
+
+function updateAccountStep() {
+  const missing = needsAgentInstall();
+  $('#onboarding-install-hint').hidden = !missing;
+  $('#onboarding-next').disabled = missing || $('#onboarding-refresh-detection').disabled;
+}
+
 function showOnboardingStep(step) {
+  showOnboardingError('');
+  $('#onboarding-next').disabled = false;
   onboardingStep = Math.max(1,Math.min(4,step));
   document.querySelectorAll('[data-onboarding-step]').forEach(section => { section.hidden = Number(section.dataset.onboardingStep) !== onboardingStep; });
   const profileID = $('#onboarding-profile-id');
@@ -216,7 +228,9 @@ function showOnboardingStep(step) {
   profileID.disabled = onboardingStep === 3 && Boolean(onboardingProfileID);
   $('#onboarding-progress').textContent = `${onboardingStep} of 4`;
   $('#onboarding-back').hidden = onboardingStep === 1;
-  $('#onboarding-next').textContent = onboardingStep === 4 ? 'Create enabled job' : 'Continue';
+  $('#queue-only').hidden = onboardingStep !== 4 || !firstJob();
+  if (onboardingStep !== 4) $('#onboarding-next').textContent = 'Continue';
+  if (onboardingStep === 2) updateAccountStep();
   if (onboardingStep === 4) renderOnboardingReview();
 }
 
@@ -225,8 +239,34 @@ function showOnboardingError(message) {
   $('#onboarding-error').textContent = message || '';
 }
 
+function firstJob() {
+  return latestDashboard?.scheduler?.enabled === false && latestDashboard.tasks?.length === 0 && latestDashboard.runs?.length === 0;
+}
+
+async function finishJobCreation(task, start) {
+  let failure = '';
+  if (start) {
+    try {
+      if (!task?.id) throw new Error('Missing job ID. Review the queue before enabling scheduling.');
+      await apiRequest('/v1/scheduler/enable?only_task_id=' + encodeURIComponent(task.id), {method:'POST'});
+    } catch (error) { failure = error.message; }
+  }
+  await refresh();
+  if (failure) {
+    showSchedulerSetup(true);
+    schedulerError('Job saved. Scheduling could not be confirmed. ' + failure);
+  }
+}
+
 function renderOnboardingReview() {
   const schedulerOn = Boolean(latestDashboard?.scheduler?.enabled);
+  if (onboardingStep === 4) {
+    $('#onboarding-next').textContent = schedulerOn ? 'Create enabled job' : firstJob() ? 'Create job & enable scheduling' : 'Queue job & review scheduling';
+    $('#onboarding-activation').textContent = schedulerOn
+      ? 'This job will be saved enabled and can run when your capacity policy allows.'
+      : firstJob() ? 'Automatic scheduling can run this job as soon as capacity allows and applies to future enabled jobs. Choose Queue only to keep scheduling off.'
+      : 'This job will be saved enabled and wait in the queue. Next, review how to turn on automatic scheduling for all enabled jobs.';
+  }
   const provider = providerCatalog.find(item => item.id === $('#onboarding-provider').value);
   const harness = harnessCatalog.find(item => item.id === $('#onboarding-harness').value);
   const selectedModel = $('#onboarding-model').value || 'default';
@@ -234,7 +274,7 @@ function renderOnboardingReview() {
   $('#onboarding-review').innerHTML = `
     <div><span>Route</span><strong>${escapeHTML(providerName(provider?.provider || ''))} · ${escapeHTML(harness?.label || $('#onboarding-harness').value)} · ${escapeHTML(model ? modelLabel(model) : selectedModel)}</strong></div>
     <div><span>Workspace</span><strong>${escapeHTML(title($('#onboarding-workspace').value))} · ${escapeHTML($('#onboarding-repository').value)}</strong></div>
-    <div><span>Activation</span><strong>Enabled · ${schedulerOn ? 'Scheduler is on; eligible work may run' : 'Scheduler is off; job will wait'}</strong></div>`;
+    <div><span>Activation</span><strong>Enabled · ${schedulerOn ? 'Scheduler is on; eligible work may run' : firstJob() ? 'Choose automatic scheduling or queue only' : 'Scheduler is off; job will wait'}</strong></div>`;
 }
 
 function syncOnboardingJobType() {
@@ -271,13 +311,14 @@ async function saveOnboardingProfile() {
   await loadProfiles(true);
 }
 
-async function saveOnboardingJob() {
+async function saveOnboardingJob(queueOnly) {
   showOnboardingError('');
   const name = $('#onboarding-job-name').value.trim(), prompt = $('#onboarding-job-prompt').value.trim();
   if (!name) throw new Error('Name the job before creating it.');
   if (!prompt) throw new Error('Give the job a bounded prompt before creating it.');
   if ($('#onboarding-job-type').value === 'recurring' && !$('#onboarding-job-interval').value.trim()) throw new Error('Choose a minimum interval for the recurring job.');
-  await apiRequest('/v1/tasks',{method:'POST',body:JSON.stringify({
+  const start = !queueOnly && !$('#queue-only').hidden;
+  const task = await apiRequest('/v1/tasks',{method:'POST',body:JSON.stringify({
     name, execution_profile_id:onboardingProfileID || $('#onboarding-profile-id').value.trim(), runtime_job_id:'',
     priority:50, type:$('#onboarding-job-type').value, dispatch_tier:$('#onboarding-job-tier').value,
     min_interval:$('#onboarding-job-type').value === 'recurring' ? $('#onboarding-job-interval').value.trim() : '', prompt, prompt_file:'', require_repo_change:false,
@@ -286,20 +327,22 @@ async function saveOnboardingJob() {
   onboardingStorage.set('completed','true');
   onboardingStorage.remove('dismissed');
   $('#onboarding-dialog').close();
-  await refresh();
+  await finishJobCreation(task,start);
+  if (!start && !queueOnly && latestDashboard?.scheduler?.enabled === false) showSchedulerSetup(true);
 }
 
-async function advanceOnboarding() {
+async function advanceOnboarding(event) {
+  $('#queue-only').disabled = true;
   const button = $('#onboarding-next');
   const back = $('#onboarding-back');
   button.disabled = true;
   back.disabled = true;
   try {
     if (onboardingStep === 3) { await saveOnboardingProfile(); showOnboardingStep(4); }
-    else if (onboardingStep === 4) await saveOnboardingJob();
+    else if (onboardingStep === 4) await saveOnboardingJob(event.currentTarget.id === 'queue-only');
     else showOnboardingStep(onboardingStep + 1);
   } catch (error) { showOnboardingError(error.message); }
-  finally { button.disabled = false; back.disabled = false; }
+  finally { $('#queue-only').disabled = false; button.disabled = false; back.disabled = false; if (onboardingStep === 2) updateAccountStep(); }
 }
 
 async function openOnboarding(step=1) {
@@ -1225,7 +1268,13 @@ function render(data) {
   const policies = new Set(data.providers.map(provider => provider.policy).filter(Boolean));
   $('#policy').textContent = policies.size > 1 ? 'per provider' : ([...policies][0] || data.active_policy || '—');
   $('#next-check').textContent = data.scheduler.next_cycle_at ? relative(data.scheduler.next_cycle_at) : data.scheduler.enabled ? 'starting' : 'disabled';
+  $('#settings').hidden = false;
+  $('#scheduling-state').textContent = data.scheduler.enabled ? 'on' : 'off';
+  $('#scheduler-stop').hidden = !data.scheduler.enabled;
   $('#scheduler-banner').hidden = data.scheduler.enabled;
+  $('#scheduler-banner span').textContent = data.tasks.some(task => task.enabled && task.state === 'queued')
+    ? 'Automatic dispatch is off. Queued jobs will wait until you enable scheduling.'
+    : 'Automatic dispatch is off. Configure jobs now, then review how to enable scheduling.';
   $('#active-runs').textContent = data.health.active_runs;
   $('#updated-at').textContent = `Updated ${shortTime(data.generated_at)}`;
   renderHealth(data.health,data.attempts); renderFailure(data.tasks,data.runs,data.providers); renderTasks(data.tasks); renderRuns(data.runs,data.unread_runs || 0); renderAttempts(data.attempts);
@@ -1519,6 +1568,11 @@ function syncFiresaleWarning() {
 function syncNewTaskActivation() {
   const creating = !$('#task-id').value;
   $('#task-enabled-field').hidden = !creating;
+  $('#task-schedule-field').hidden = !creating || !firstJob() || !$('#task-enabled').checked;
+  if (!$('#task-schedule-field').hidden && $('#task-schedule').checked) {
+    $('#save-task').textContent = 'Create job & enable scheduling';
+    return;
+  }
   $('#save-task').textContent = creating ? ($('#task-enabled').checked ? 'Create enabled job' : 'Create disabled job') : 'Save changes';
 }
 async function updateTaskRuntimeJobs(selected='') {
@@ -1575,6 +1629,7 @@ async function openTask(id='') {
     $('#task-prompt-file').value = task?.prompt_file || '';
     $('#task-repo-change').checked = !!task?.require_repo_change;
     $('#task-enabled').checked = task?.enabled ?? true;
+    $('#task-schedule').checked = !task && firstJob();
     syncNewTaskActivation();
     $('#delete-task').hidden = !task || task.state === 'running';
     $('#toggle-task').hidden = !task || task.state === 'running';
@@ -1659,8 +1714,9 @@ async function saveTask(event) {
   if (!id) payload.enabled = $('#task-enabled').checked;
   const save = $('#save-task'); save.disabled = true;
   try {
-    await apiRequest(id ? `/v1/tasks/${encodeURIComponent(id)}` : '/v1/tasks',{method:id ? 'PATCH' : 'POST',body:JSON.stringify(payload)});
-    $('#task-dialog').close(); await refresh();
+    const start = !id && payload.enabled && !$('#task-schedule-field').hidden && $('#task-schedule').checked;
+    const saved = await apiRequest(id ? `/v1/tasks/${encodeURIComponent(id)}` : '/v1/tasks',{method:id ? 'PATCH' : 'POST',body:JSON.stringify(payload)});
+    $('#task-dialog').close(); await finishJobCreation(saved,start);
   } catch (error) { showTaskError(error.message); } finally { save.disabled = false; }
 }
 
@@ -1898,18 +1954,16 @@ $('#manage-profiles').addEventListener('click',openProfiles);
 $('#resume-onboarding').addEventListener('click',() => openOnboarding('resume'));
 $('#onboarding-skip').addEventListener('click',() => { onboardingStorage.set('dismissed','true'); $('#onboarding-dialog').close(); if (latestDashboard) renderGettingStarted(latestDashboard); });
 $('#onboarding-back').addEventListener('click',() => showOnboardingStep(onboardingStep - 1));
+$('#queue-only').addEventListener('click',advanceOnboarding);
 $('#onboarding-next').addEventListener('click',advanceOnboarding);
 $('#onboarding-provider').addEventListener('change',() => setOnboardingDefaults(true));
 $('#onboarding-harness').addEventListener('change',syncOnboardingHarness);
-for (const selector of ['#onboarding-job-name','#onboarding-job-prompt','#onboarding-job-tier']) {
-  $(selector).addEventListener('input',renderOnboardingReview);
-  $(selector).addEventListener('change',renderOnboardingReview);
-}
 $('#onboarding-job-type').addEventListener('change',syncOnboardingJobType);
 $('#onboarding-refresh-detection').addEventListener('click',async event => {
   // currentTarget is cleared once the handler yields, so keep the button for finally.
   const button = event.currentTarget;
   button.disabled = true;
+  updateAccountStep();
   try {
     showOnboardingError('');
     const accountIDs = (latestDashboard?.providers || []).map(provider => provider.id);
@@ -1931,10 +1985,12 @@ $('#onboarding-refresh-detection').addEventListener('click',async event => {
     const existing = onboardingProfileID && profiles.find(profile => profile.id === onboardingProfileID);
     if (existing) useExistingOnboardingProfile(existing);
     else setOnboardingDefaults();
-    const failures = usageResults.filter(result => result.status === 'rejected');
-    if (failures.length) showOnboardingError(`Could not refresh usage for ${failures.length} account${failures.length === 1 ? '' : 's'}. Check the sign-in guidance above and try again.`);
-  } catch (error) { showOnboardingError(`Detection refresh failed: ${error.message}`); }
-  finally { button.disabled = false; }
+    const failures = accountIDs.filter((_,i) => usageResults[i].status === 'rejected');
+    if (onboardingStep === 2 && failures.length && !providerReady) {
+      showOnboardingError(`Could not refresh usage for ${failures.join(', ')}. Check the account details below and try again.`);
+    }
+  } catch (error) { if (onboardingStep === 2) showOnboardingError(`Detection refresh failed: ${error.message}`); }
+  finally { button.disabled = false; if (onboardingStep === 2) updateAccountStep(); }
 });
 $('#mark-runs-read').addEventListener('click',async event => {
   const button = event.currentTarget; button.disabled = true;
@@ -1946,6 +2002,7 @@ $('#task-profile').addEventListener('change',() => { syncFiresaleWarning(); upda
 $('#task-tier').addEventListener('change',syncFiresaleWarning);
 $('#task-template').addEventListener('change',applyTaskTemplate);
 $('#task-type').addEventListener('change',syncIntervalField);
+$('#task-schedule').addEventListener('change',syncNewTaskActivation);
 $('#task-enabled').addEventListener('change',syncNewTaskActivation);
 $('#close-task').addEventListener('click',() => $('#task-dialog').close());
 $('#cancel-task').addEventListener('click',() => $('#task-dialog').close());
@@ -1981,7 +2038,37 @@ document.addEventListener('keydown',event => {
   document.querySelectorAll('.provider-compact.open').forEach(card => card.classList.remove('open'));
   if (document.activeElement?.closest('.provider-compact')) document.activeElement.blur();
 });
-$('#scheduler-setup').addEventListener('click', () => {
+function schedulerError(message) {
+  $('#scheduler-error').textContent = message;
+  $('#scheduler-error').hidden = !message;
+}
+$('#scheduler-enable').addEventListener('click',async () => {
+  const button = $('#scheduler-enable');
+  button.disabled = true;
+  try {
+    await apiRequest('/v1/scheduler/enable',{method:'POST'});
+    $('#scheduler-setup-dialog').close();
+    await refresh();
+  } catch (error) { schedulerError(error.message); }
+  finally { button.disabled = false; }
+});
+$('#settings').addEventListener('click', () => $('#settings-dialog').showModal());
+$('#scheduler-stop').addEventListener('click',() => {
+  $('#settings-dialog').close();
+  $('#scheduler-stop-dialog').returnValue = '';
+  $('#scheduler-stop-dialog').showModal();
+});
+$('#scheduler-stop-dialog').addEventListener('close', async event => {
+  if (event.target.returnValue !== 'disable') return;
+  try {
+    await apiRequest('/v1/scheduler/disable',{method:'POST'});
+    await refresh();
+  } catch (error) { $('#error-banner').hidden = false; $('#error-banner').textContent = error.message; }
+});
+function showSchedulerSetup(jobQueued=false) {
+  schedulerError('');
+  $('#scheduler-setup-dialog details').open = false;
+  $('#scheduler-job-queued').hidden = !jobQueued;
   const configPath = latestDashboard?.config_path;
   $('#scheduler-config-path').textContent = configPath || 'Configuration path unavailable';
   $('#scheduler-config-fallback').hidden = Boolean(configPath);
@@ -1992,7 +2079,8 @@ $('#scheduler-setup').addEventListener('click', () => {
     ? `redline --config ${quote(configPath)} serve${listen ? ` --listen ${quote(listen)}` : ''}`
     : 'redline --config /path/to/redline.yaml serve';
   $('#scheduler-setup-dialog').showModal();
-});
+}
+$('#scheduler-setup').addEventListener('click', () => showSchedulerSetup());
 $('#close-scheduler-setup').addEventListener('click', () => $('#scheduler-setup-dialog').close());
 
 // Help icons ("?") are focusable but their text lives in a CSS tooltip that screen

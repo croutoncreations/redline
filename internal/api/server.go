@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/croutoncreations/redline/internal/agyusage"
@@ -98,6 +99,7 @@ type Server struct {
 	push               *push.Dispatcher
 	revision           workspace.RevisionResolver
 	artifacts          artifacts.Reader
+	schedulerMu        sync.Mutex
 	scheduler          *autoscheduler.Loop
 	usageMonitor       *autoscheduler.Loop
 	profileLogins      *profileLogins
@@ -551,6 +553,8 @@ func newServer(
 	mux.HandleFunc("POST /v1/scheduler/evaluate", server.evaluateScheduler)
 	mux.HandleFunc("POST /v1/scheduler/execute", server.executeScheduler)
 	mux.HandleFunc("GET /v1/scheduler/status", server.schedulerStatus)
+	mux.HandleFunc("POST /v1/scheduler/enable", server.setScheduling)
+	mux.HandleFunc("POST /v1/scheduler/disable", server.setScheduling)
 	mux.HandleFunc("GET /v1/usage-monitor/status", server.usageMonitorStatus)
 	mux.HandleFunc("GET /v1/scheduler/decisions", server.listDecisions)
 	mux.HandleFunc("GET /v1/scheduler/attempts", server.listAttempts)
@@ -1240,7 +1244,7 @@ func (s *Server) StartScheduler(ctx context.Context) {
 	s.loopWorkers.Add(1)
 	go func() {
 		defer s.loopWorkers.Done()
-		s.scheduler.Run(ctx)
+		s.scheduler.RunControllable(ctx)
 	}()
 	s.loopWorkers.Add(1)
 	go func() {
@@ -2044,7 +2048,10 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	if request.Enabled != nil && !*request.Enabled {
 		task.State = domain.Disabled
 	}
-	if err := s.store.CreateTask(r.Context(), task, s.now()); err != nil {
+	s.schedulerMu.Lock()
+	err = s.store.CreateTask(r.Context(), task, s.now())
+	s.schedulerMu.Unlock()
+	if err != nil {
 		writeError(w, err)
 		return
 	}
@@ -2516,6 +2523,25 @@ func isContextCancellation(err error) bool {
 		strings.HasSuffix(message, ": "+context.Canceled.Error())
 }
 
+// An unused starter account is still monitored so signing in works without
+// restarting. Its initial login state is not a failed job dispatch.
+func (s *Server) unusedStarterAccount(ctx context.Context, id string, provider config.Provider, err error) bool {
+	if id != provider.Provider+"-main" || (provider.Provider != "claude" && provider.Provider != "codex") ||
+		provider.ClaudeConfigDir != "" || provider.OpenUsageCard != "" {
+		return false
+	}
+	// Auto mode probes OpenUsage before falling back to the native login.
+	probeUnavailable := provider.EffectiveUsageSource() == "auto" && errors.Is(err, syscall.ECONNREFUSED)
+	if !probeUnavailable && usage.FailureReason(err) != usage.ReasonSignedOut {
+		return false
+	}
+	if _, _, previous := s.store.LatestSnapshot(ctx, id, provider.Provider); !errors.Is(previous, store.ErrNotFound) {
+		return false
+	}
+	candidates, queryErr := s.store.DispatchCandidates(ctx, id)
+	return queryErr == nil && len(candidates) == 0
+}
+
 func (s *Server) dispatchCore(
 	ctx context.Context,
 	request schedulerRequest,
@@ -2573,6 +2599,10 @@ func (s *Server) dispatchCore(
 	}
 	response.Snapshot, response.Result, err = s.evaluateProvider(ctx, request.ProviderAccountID)
 	if err != nil {
+		if trigger == "automatic" && active == 0 && s.unusedStarterAccount(ctx, request.ProviderAccountID, configuredProvider, err) {
+			response.Result = decision.Result{Decision: decision.Wait, Reason: "No queued jobs for this unconnected account"}
+			return response, false, s.recordSchedulerResponse(ctx, request.ProviderAccountID, response)
+		}
 		return response, false, err
 	}
 	firesale := response.Result.Firesale

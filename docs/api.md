@@ -200,6 +200,8 @@ POST /v1/scheduler/evaluate
 POST /v1/scheduler/execute
 GET  /v1/scheduler/decisions?provider={account}
 GET  /v1/scheduler/status
+POST /v1/scheduler/enable
+POST /v1/scheduler/disable
 GET  /v1/usage-monitor/status
 GET  /v1/scheduler/attempts?provider={account}
 GET  /v1/metrics/launch?days={n}&provider={account}
@@ -379,3 +381,11 @@ persistence, lifecycle, and notification data.
 - [MCP and agent interface](mcp.md)
 - [CLI reference](cli.md)
 - [Architecture](architecture.md)
+
+### Automatic scheduling
+
+Enable and disable persist `scheduler.enabled` in the loaded configuration and return
+scheduler status. Enabling immediately evaluates eligible jobs across providers. Disabling
+leaves active jobs running. The first-job wizard passes `?only_task_id=<id>` when enabling.
+If there is another job, prior run history, or a configuration write conflict, the service
+returns HTTP 409 and keeps scheduling off. Job creation remains a separate operation.

@@ -274,6 +274,10 @@ prints the created task object directly.
 
 ## Scheduler
 
+Use `redline scheduler enable` to start automatic dispatch for all eligible tasks and
+`redline scheduler disable` to stop future automatic dispatch. Both persist the change
+in the service configuration and return scheduling status. Active runs continue.
+
 ```bash
 redline scheduler evaluate --provider codex-main --json
 redline scheduler evaluate --provider codex-main --revision "$(git rev-parse HEAD)"
@@ -312,7 +316,7 @@ in memory, so restarting a watcher begins at the latest completion, not the prev
 `task list`, `profile list`, `run list`, `run show`, `run events`, `health`, `candidates`,
 `calibration`, `capacity`, `metrics launch`, `metrics rollovers`, `token sync`, `notification list`, `reset preview`,
 `reset signals`, `reset firesale start|stop`, and the
-`scheduler status|history|attempts` commands print JSON on success. `status`, `decision`,
+`scheduler enable|disable|status|history|attempts` commands print JSON on success. `status`, `decision`,
 `usage refresh`, `task add`, `later`, `reset redeem`, `notification test`, `scheduler evaluate|execute`, and `run logs` print JSON with
 `--json`. Usage, validation, and API errors print a plain-text error to stderr and exit non-zero.
 Some results are reported as JSON instead: `decision --json` exits 2 when the decision is unknown,

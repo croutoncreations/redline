@@ -136,6 +136,7 @@ internal fun liveStateOf(raw: String): LiveState = when (raw) {
 interface UsageSource {
     /** Pauses, resumes, or refreshes a provider. Default keeps tests terse. */
     fun controlProvider(providerAccountId: String, control: String) = Unit
+    fun setScheduling(enabled: Boolean) { error("Scheduling unavailable") }
 
     /**
      * Reports whether the relay declined for lack of a current subscription.
@@ -349,10 +350,15 @@ class UsageViewModel(
      * The numbers on screen describe the state before the control was applied,
      * so leaving them would show a paused provider as running.
      */
-    fun controlProvider(providerAccountId: String, control: String) {
+    fun controlProvider(providerAccountId: String, control: String) =
+        applyControl { source.controlProvider(providerAccountId, control) }
+
+    fun setScheduling(enabled: Boolean) = applyControl { source.setScheduling(enabled) }
+
+    private fun applyControl(change: () -> Unit) {
         viewModelScope.launch {
             val result = runCatching {
-                boundedLoad(ioDispatcher) { source.controlProvider(providerAccountId, control) }
+                boundedLoad(ioDispatcher) { change() }
             }
             coroutineContext.ensureActive()
             result.fold(

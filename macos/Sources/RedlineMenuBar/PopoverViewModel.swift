@@ -118,6 +118,21 @@ final class PopoverViewModel: ObservableObject {
         }
     }
 
+    @Published private(set) var changingScheduling = false
+
+    func setScheduling(_ enabled: Bool) async {
+        guard !changingScheduling else { return }
+        changingScheduling = true
+        actionError = nil
+        defer { changingScheduling = false }
+        do {
+            try await client.setScheduling(enabled)
+            await reloadDashboard(.afterAction)
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+
     func setPaused(_ paused: Bool, providerID: String) async {
         guard providersBeingControlled.insert(providerID).inserted else { return }
         actionError = nil

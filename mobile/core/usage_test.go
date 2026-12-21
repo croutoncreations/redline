@@ -25,8 +25,8 @@ func usagePayload(t *testing.T, body string) *httptest.Server {
 		// The read model carries every run and task; the capacity screen
 		// renders neither, so asking for the whole thing would download tens
 		// of times more data than it uses.
-		if got := r.URL.Query().Get("fields"); got != "providers,health,cursor_usage" {
-			t.Errorf("fields = %q, want providers,health,cursor_usage", got)
+		if got := r.URL.Query().Get("fields"); got != "providers,health,cursor_usage,scheduler" {
+			t.Errorf("fields = %q, want providers,health,cursor_usage,scheduler", got)
 		}
 		if got := r.Header.Get("Authorization"); got != "Bearer test-token" {
 			t.Errorf("authorization = %q", got)
@@ -51,6 +51,7 @@ func decodeUsage(t *testing.T, raw string) core.UsageView {
 func TestFetchUsageReturnsRenderableJSON(t *testing.T) {
 	server := usagePayload(t, `{
 		"generated_at": "2026-07-20T19:00:00Z",
+		"scheduler": {"enabled":false},
 		"providers": [{
 			"id": "claude-main", "provider": "claude", "paused": false,
 			"snapshot_stale": false,
@@ -70,6 +71,9 @@ func TestFetchUsageReturnsRenderableJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	view := decodeUsage(t, raw)
+	if view.SchedulingEnabled == nil || *view.SchedulingEnabled {
+		t.Fatal("expected an explicit disabled scheduler")
+	}
 
 	if len(view.Providers) != 1 {
 		t.Fatalf("providers = %d, want 1", len(view.Providers))
