@@ -1068,7 +1068,7 @@ func TestCallbackAfterAmbiguousDispatchIsKept(t *testing.T) {
 }
 
 func TestShortBearerDoesNotSplitCallbackToken(t *testing.T) {
-	registry := grokbot.NewRegistry()
+	const bearer = "a"
 	tokenCh := make(chan string, 1)
 	webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req grokbot.DispatchRequest
@@ -1078,43 +1078,59 @@ func TestShortBearerDoesNotSplitCallbackToken(t *testing.T) {
 	}))
 	defer webhook.Close()
 	client := grokbot.Client{
-		HTTP: webhook.Client(), Waiters: registry,
-		LoadToken: func(domain.RuntimeConnection) (string, error) { return "a", nil },
+		HTTP:      webhook.Client(),
+		LoadToken: func(domain.RuntimeConnection) (string, error) { return bearer, nil },
 	}
-	done := make(chan grokbot.RunResult, 1)
-	errs := make(chan error, 1)
-	go func() {
-		result, err := client.Run(context.Background(), grokbot.RunRequest{
-			RunID: "run-split-secret", Prompt: "redact",
-			Connection: domain.RuntimeConnection{
-				URL: webhook.URL, CallbackBaseURL: "https://cb.example", TimeoutSeconds: 3,
-				CredentialSource: "environment", CredentialRef: "T",
-			},
-		})
-		done <- result
-		errs <- err
-	}()
-	var callbackToken string
-	select {
-	case callbackToken = <-tokenCh:
-	case <-time.After(2 * time.Second):
-		t.Fatal("dispatch did not start")
+	// Callback tokens are random, so retry until one contains the short bearer.
+	// A token without that character would not exercise the split-redaction case.
+	for attempt := 0; attempt < 64; attempt++ {
+		registry := grokbot.NewRegistry()
+		client.Waiters = registry
+		runID := fmt.Sprintf("run-split-secret-%d", attempt)
+		done := make(chan grokbot.RunResult, 1)
+		errs := make(chan error, 1)
+		go func() {
+			result, err := client.Run(context.Background(), grokbot.RunRequest{
+				RunID: runID, Prompt: "redact",
+				Connection: domain.RuntimeConnection{
+					URL: webhook.URL, CallbackBaseURL: "https://cb.example", TimeoutSeconds: 3,
+					CredentialSource: "environment", CredentialRef: "T",
+				},
+			})
+			done <- result
+			errs <- err
+		}()
+		var callbackToken string
+		select {
+		case callbackToken = <-tokenCh:
+		case <-time.After(2 * time.Second):
+			t.Fatal("dispatch did not start")
+		}
+		if !strings.Contains(callbackToken, bearer) {
+			if err := registry.Complete(runID, callbackToken, grokbot.CallbackPayload{
+				JobID: runID, Status: grokbot.StatusCompleted, Summary: "retry",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			<-done
+			<-errs
+			continue
+		}
+		if err := registry.Complete(runID, callbackToken, grokbot.CallbackPayload{
+			JobID: runID, Status: grokbot.StatusFailed,
+			Summary: "echo " + callbackToken,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		result := <-done
+		err := <-errs
+		if result.Summary != "echo [REDACTED]" || err == nil || err.Error() != "grok-bot run failed: echo [REDACTED]" {
+			t.Fatalf("callback token leaked after short-bearer redaction: result=%#v err=%v", result, err)
+		}
+		if strings.Contains(result.Summary, callbackToken) || strings.Contains(err.Error(), callbackToken) {
+			t.Fatalf("callback token leaked: result=%#v err=%v", result, err)
+		}
+		return
 	}
-	if !strings.Contains(callbackToken, "a") {
-		t.Fatal("test needs a callback token that contains the short bearer")
-	}
-	if err := registry.Complete("run-split-secret", callbackToken, grokbot.CallbackPayload{
-		JobID: "run-split-secret", Status: grokbot.StatusFailed,
-		Summary: "echo " + callbackToken,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	result := <-done
-	err := <-errs
-	if err == nil || strings.Contains(result.Summary, callbackToken) || strings.Contains(err.Error(), callbackToken) {
-		t.Fatalf("callback token leaked after short-bearer redaction: result=%#v err=%v", result, err)
-	}
-	if strings.Contains(result.Summary, "[REDACTED]") == false {
-		t.Fatalf("summary = %q", result.Summary)
-	}
+	t.Fatal("callback token never contained the short bearer")
 }

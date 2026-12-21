@@ -9,6 +9,15 @@ import (
 	"testing"
 )
 
+func TestRedactSecretsReplacesLongerSecretFirst(t *testing.T) {
+	const bearer = "a"
+	const callbackToken = "callback-token-with-a"
+	got := redactSecrets("echo "+callbackToken, bearer, callbackToken)
+	if got != "echo [REDACTED]" {
+		t.Fatalf("redacted = %q", got)
+	}
+}
+
 func TestDispatchRedactsTransportErrorSecrets(t *testing.T) {
 	const bearer = "webhook-secret"
 	const callbackToken = "callback-secret-value"
