@@ -5,11 +5,12 @@ macOS app half runs on a Mac with the signing identity and is uploaded to the sa
 Both publish to the Homebrew tap `croutoncreations/homebrew-tap`.
 
 ```text
-git tag vX.Y.Z && git push --tags
+git tag -a vX.Y.Z -m "Redline X.Y.Z" && git push origin vX.Y.Z
         |
         v
 .github/workflows/release.yml
   ci-gate         tag on main + CI green for that commit (waits up to 45 min)
+  homebrew-preflight  verify tap Contents write access without changing refs
   homebrew-check  snapshot build; brew style + brew audit --strict on the formula
   goreleaser   ->  GitHub release vX.Y.Z
                                      redline_X.Y.Z_<os>_<arch>.tar.gz / .zip
@@ -42,8 +43,8 @@ git push origin vX.Y.Z
 
 Tag a commit on `main` that CI ran on. That is normally the merge commit at the tip of `main`:
 CI only runs for the head of each push, so an older commit inside a multi-commit push has no run
-and is rejected. The **Release** workflow runs three jobs in order and
-publishes nothing unless the first two pass:
+and is rejected. The **Release** workflow requires all three checks to pass before
+GoReleaser publishes anything. After the CI gate the two Homebrew checks run in parallel.
 
 1. **ci-gate** fails if the tagged commit is not on `main`. Otherwise it waits for the **CI**
    workflow's push run for that commit and fails unless the run concludes `success`. It polls
@@ -59,7 +60,13 @@ publishes nothing unless the first two pass:
    the published one. PR CI runs the same check (the `homebrew` job), together with a
    cask rendered by `scripts/update-homebrew-cask.sh`, so a `.goreleaser.yaml` change that
    breaks the formula fails on its PR rather than at release time.
-3. **goreleaser** runs GoReleaser, which:
+3. **homebrew-preflight** uses the same `HOMEBREW_TAP_TOKEN` secret as GoReleaser to read
+   `Formula/redline.rb` on tap `main` and write its existing Git blob back by content. The
+   returned SHA must match. This tests Contents write access without changing any branch.
+   Branch protection can still block a commit. If the token expires, regenerate the fine-grained
+   token for `croutoncreations/homebrew-tap` with Contents read and write, update the Redline
+   repository Actions secret, then re-run the failed jobs after confirming nothing published.
+4. **goreleaser** runs GoReleaser, which:
 
 - builds `redline` for darwin, linux, and windows on amd64 and arm64 with `CGO_ENABLED=0` and the
   version baked in (`redline version` prints it);
@@ -69,8 +76,8 @@ publishes nothing unless the first two pass:
   `HOMEBREW_TAP_TOKEN` repository secret (a fine-grained token with *Contents: read/write* on the
   tap only).
 
-GoReleaser uses `mode: keep-existing`, so it never deletes assets that are already attached to the
-release. Order does not matter: the DMG can be uploaded before or after the workflow runs.
+Wait for the Release workflow to succeed before uploading the DMG or updating the cask.
+GoReleaser uses `mode: keep-existing` to preserve existing release assets.
 
 Rehearse locally without publishing anything:
 
@@ -115,8 +122,11 @@ shipped app and the key is the *public* half of the Ed25519 pair whose private h
 login keychain under account `redline-release`.
 
 ```bash
+bash <<'RELEASE'
+set -euo pipefail
+build_number=N
 REDLINE_VERSION=X.Y.Z \
-REDLINE_BUILD_NUMBER=N \
+REDLINE_BUILD_NUMBER="$build_number" \
 REDLINE_SIGN_IDENTITY="Developer ID Application: Crouton Creations, LLC (VALSDN267N)" \
 REDLINE_NOTARY_PROFILE=redline-notary \
 REDLINE_SPARKLE_FEED_URL="https://github.com/croutoncreations/redline/releases/latest/download/appcast.xml" \
@@ -127,8 +137,15 @@ REDLINE_SPARKLE_KEY_ACCOUNT="redline-release" \
 
 gh release upload vX.Y.Z \
   dist/releases/Redline-X.Y.Z-universal.dmg \
-  dist/releases/Redline-X.Y.Z-universal.dmg.sha256 \
-  dist/releases/appcast.xml
+  dist/releases/Redline-X.Y.Z-universal.dmg.sha256
+# Upload the feed last.
+for delta in dist/releases/Redline"${build_number}"-*.delta; do
+  if [[ -f "$delta" ]]; then
+    gh release upload vX.Y.Z "$delta" || exit 1
+  fi
+done
+gh release upload vX.Y.Z dist/releases/appcast.xml
+RELEASE
 ```
 
 - `REDLINE_VERSION` must equal the tag without the leading `v`; the cask URL and the Sparkle
