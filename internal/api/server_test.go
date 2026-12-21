@@ -38,6 +38,12 @@ import (
 	"github.com/croutoncreations/redline/internal/workspace"
 )
 
+// asyncWait bounds how long tests wait for background work (scheduler dispatch,
+// notification delivery). Every wait returns as soon as the event happens, so
+// this only matters when a test is already failing; it must be large enough
+// that a loaded machine running -race across packages does not trip it.
+const asyncWait = 30 * time.Second
+
 var apiNow = time.Date(2026, 7, 16, 18, 0, 0, 0, time.UTC)
 
 func TestLaunchMetricsReportsAutomaticWaitRate(t *testing.T) {
@@ -1582,7 +1588,7 @@ func TestListAndTaskControlEndpoints(t *testing.T) {
 		t.Fatalf("enabled = %#v", enabled)
 	}
 	requestStatus(t, http.MethodPost, server.URL+"/v1/tasks/missing/disable", `{}`, http.StatusNotFound)
-	requestStatus(t, http.MethodPost, server.URL+"/v1/tasks/controlled-task/archive", `{}`, http.StatusInternalServerError)
+	requestStatus(t, http.MethodPost, server.URL+"/v1/tasks/controlled-task/archive", `{}`, http.StatusNotFound)
 }
 
 func TestProfileAndTaskValidationErrorsOverServiceAPI(t *testing.T) {
@@ -1983,7 +1989,7 @@ func TestExecutionSkipsExhaustedFableAndAdmitsOpus(t *testing.T) {
 		if task.ID != "opus-task" {
 			t.Fatalf("executed task = %#v", task)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(asyncWait):
 		t.Fatal("executor was not called")
 	}
 }
@@ -2248,7 +2254,7 @@ func TestAutomaticSchedulerResolvesEachTaskRepositoryAndRecordsTrigger(t *testin
 		if task.ID != "run" {
 			t.Fatalf("executed task = %#v", task)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(asyncWait):
 		t.Fatal("automatic scheduler did not dispatch")
 	}
 	cancel()
@@ -2309,7 +2315,7 @@ func TestAutomaticSchedulerFillsConfiguredProviderConcurrency(t *testing.T) {
 		select {
 		case taskID := <-started:
 			got = append(got, taskID)
-		case <-time.After(time.Second):
+		case <-time.After(asyncWait):
 			t.Fatalf("started = %v; automatic scheduler did not fill concurrency", got)
 		}
 	}
@@ -2361,7 +2367,7 @@ func TestAutomaticSchedulerSkipsActiveProviderWithoutFetchingUsage(t *testing.T)
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	handler.StartScheduler(ctx)
-	deadline := time.Now().Add(time.Second)
+	deadline := time.Now().Add(asyncWait)
 	found := false
 	for time.Now().Before(deadline) {
 		decisions, err := db.ListSchedulerDecisions(t.Context(), "codex-main", 10)
@@ -2405,7 +2411,7 @@ func TestAutomaticSchedulerPersistsUsageFailureAttempt(t *testing.T) {
 	handler := api.NewServer(cfg, db, func() time.Time { return apiNow })
 	ctx, cancel := context.WithCancel(context.Background())
 	handler.StartScheduler(ctx)
-	deadline := time.Now().Add(time.Second)
+	deadline := time.Now().Add(asyncWait)
 	var attempts []domain.DispatchAttempt
 	for time.Now().Before(deadline) {
 		attempts, err = db.ListDispatchAttempts(t.Context(), "codex-main", 10)
@@ -2451,7 +2457,7 @@ func TestAutomaticSchedulerDoesNotPersistShutdownCancellationAsAnError(t *testin
 	handler.StartScheduler(ctx)
 	select {
 	case <-requestStarted:
-	case <-time.After(time.Second):
+	case <-time.After(asyncWait):
 		t.Fatal("usage request did not start")
 	}
 	cancel()
@@ -2572,7 +2578,7 @@ func automaticHermesServer(
 
 func waitForTaskRun(t *testing.T, db *store.DB, taskID string, state domain.RunState) domain.Run {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(asyncWait)
 	for time.Now().Before(deadline) {
 		runs, err := db.ListRuns(t.Context(), 100)
 		if err != nil {
@@ -3034,7 +3040,7 @@ func TestExecuteAdmitsTaskAndStartsExecutor(t *testing.T) {
 		if got.ID != response.Run.ID {
 			t.Fatalf("executed run %q, want %q", got.ID, response.Run.ID)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(asyncWait):
 		t.Fatal("executor was not started")
 	}
 }
@@ -3284,7 +3290,7 @@ func TestCandidatePreviewIsReadOnlyAndTargetedDispatchCanSelectLowerPriority(t *
 		if task.ID != "low" {
 			t.Fatalf("executed task=%q", task.ID)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(asyncWait):
 		t.Fatal("targeted executor was not started")
 	}
 	concurrencyPreview := httptest.NewRecorder()
@@ -3315,7 +3321,7 @@ func TestConcurrentExecuteContentionIsWaitNotError(t *testing.T) {
 		}
 		select {
 		case <-usageBarrier:
-		case <-time.After(time.Second):
+		case <-time.After(asyncWait):
 			t.Error("concurrent usage requests did not reach barrier")
 		}
 		_, _ = fmt.Fprint(w, codexPayload)
@@ -3584,7 +3590,7 @@ func TestExecuteEndToEndWithRealCommandHarness(t *testing.T) {
 	if response.Run == nil {
 		t.Fatal("expected admitted run")
 	}
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(asyncWait)
 	for time.Now().Before(deadline) {
 		run, err := db.GetRun(t.Context(), response.Run.ID)
 		if err != nil {
@@ -4112,8 +4118,8 @@ func TestSessionCookieResponsesAreNeverStorable(t *testing.T) {
 // wantFingerprint below.
 func TestServiceWorkerCacheNameTracksShellAssets(t *testing.T) {
 	t.Parallel()
-	const wantCacheName = "redline-mobile-v31"
-	const wantFingerprint = "ef8b171d4625926e"
+	const wantCacheName = "redline-mobile-v36"
+	const wantFingerprint = "4f5ca2c8ffa681dd"
 
 	worker, err := os.ReadFile(filepath.Join("dashboard", "sw.js"))
 	if err != nil {

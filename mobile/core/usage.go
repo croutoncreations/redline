@@ -326,10 +326,13 @@ type dashboardPayload struct {
 		Provider       string  `json:"provider"`
 		Label          string  `json:"label"`
 		OpenUsageCard  string  `json:"openusage_card"`
-		AccountStatus  string  `json:"account_status"`
-		Paused         bool    `json:"paused"`
-		SnapshotStale  bool    `json:"snapshot_stale"`
-		Error          string  `json:"error,omitempty"`
+		// AntigravityPool names the Antigravity model group an antigravity
+		// account tracks (gemini or partner); empty for other providers.
+		AntigravityPool string `json:"antigravity_pool"`
+		AccountStatus   string `json:"account_status"`
+		Paused          bool   `json:"paused"`
+		SnapshotStale   bool   `json:"snapshot_stale"`
+		Error           string `json:"error,omitempty"`
 		// usage_source is an object describing the collector in use, not a
 		// bare name: it also records when the collector last changed and how
 		// many times it has failed in a row.
@@ -390,6 +393,9 @@ func renderUsage(payload dashboardPayload, now time.Time) UsageView {
 			Stale:         item.SnapshotStale,
 			Error:         item.Error,
 			PendingReset:  pendingReset(item.PendingReset, now),
+		}
+		if provider.Label == "" {
+			provider.Label = antigravityPoolLabel(item.AntigravityPool)
 		}
 		if provider.Label == "" {
 			provider.Label = item.ID
@@ -508,8 +514,10 @@ func renderUsage(payload dashboardPayload, now time.Time) UsageView {
 }
 
 // numberAccounts sets each account's position among its provider's accounts.
-// The desktop sends accounts sorted by ID; that order is kept, so the
-// carousel pages do not reshuffle between refreshes.
+// The desktop sends accounts in display order (needing attention, then the
+// soonest to lose unused allowance); that order is kept so every client agrees. The
+// carousel remembers the selected account by ID, so a reorder between
+// refreshes does not move the reader to another account.
 func numberAccounts(providers []ProviderUsage) {
 	counts := map[string]int{}
 	for _, provider := range providers {
@@ -524,11 +532,15 @@ func numberAccounts(providers []ProviderUsage) {
 }
 
 // resetCredits renders the reset-credit balance with its deadlines. A
-// deadline already past is dropped; the count is kept as reported, because
+// deadline already past is dropped; a valid count is kept as reported, because
 // the desktop's collector, not the phone, decides when it is untrustworthy.
 func resetCredits(snapshot *decision.UsageSnapshot, now time.Time) *ResetCredits {
 	if snapshot.BankedResets == nil {
 		return nil
+	}
+	if *snapshot.BankedResets < 0 {
+		// An invalid total cannot validate a breakdown, even one with only held resets.
+		return &ResetCredits{}
 	}
 	credits := &ResetCredits{Available: *snapshot.BankedResets}
 	expiries := snapshot.BankedResetsExpiries
@@ -541,8 +553,8 @@ func resetCredits(snapshot *decision.UsageSnapshot, now time.Time) *ResetCredits
 		}
 	}
 	sort.Slice(credits.Expiries, func(i, j int) bool { return credits.Expiries[i].Before(credits.Expiries[j]) })
-	if len(credits.Expiries) > credits.Available {
-		credits.Expiries = credits.Expiries[:credits.Available]
+	if keep := credits.Available; len(credits.Expiries) > keep {
+		credits.Expiries = credits.Expiries[:keep]
 	}
 	if len(credits.Expiries) > 0 {
 		credits.NextExpiresInSeconds = secondsUntil(credits.Expiries[0], now)
@@ -598,6 +610,11 @@ func resetKindGroups(details []decision.BankedReset, available int, now time.Tim
 		if held {
 			group.Held += detail.ResetsLeft
 		} else {
+			// Fall back to the aggregate if the breakdown is inconsistent
+			// or would expand more deadlines than the service lists.
+			if detail.ResetsLeft > available-spendable || detail.ResetsLeft > 100-spendable {
+				return nil
+			}
 			group.Available += detail.ResetsLeft
 			spendable += detail.ResetsLeft
 			if detail.ExpiresAt != nil {
@@ -633,7 +650,7 @@ func resetKindGroups(details []decision.BankedReset, available int, now time.Tim
 			if total > 1 {
 				group.Notes = append(group.Notes, fmt.Sprintf("%d %s", reasons[kind][text], text))
 			} else {
-				group.Notes = append(group.Notes, strings.ToUpper(text[:1])+text[1:])
+				group.Notes = append(group.Notes, capitalised(text))
 			}
 		}
 		out = append(out, *group)
@@ -908,6 +925,9 @@ func providesShortWindow(snapshot *decision.UsageSnapshot) bool {
 // Mac, so the line says so: the phone itself has nothing to sign in to.
 func staleReason(provider, reason string) string {
 	if reason == "account_mismatch" {
+		if strings.EqualFold(provider, "antigravity") {
+			return "agy is signed in to a different Google account than before · sign it back in on your Mac"
+		}
 		return "Cursor CLI and app are on different accounts · sign both in to the same one on your Mac"
 	}
 	if reason != "signed_out" {
@@ -920,7 +940,22 @@ func staleReason(provider, reason string) string {
 		return "Codex is signed out · run codex login on your Mac"
 	case "cursor":
 		return "Cursor is signed out · run agent login on your Mac"
+	case "antigravity":
+		return "Antigravity is signed out · run agy login on your Mac"
 	default:
 		return "Signed out on your Mac · sign in again to resume"
+	}
+}
+
+// antigravityPoolLabel names an Antigravity model group for an account that
+// has no label of its own, so two Antigravity accounts are told apart.
+func antigravityPoolLabel(pool string) string {
+	switch strings.ToLower(strings.TrimSpace(pool)) {
+	case "gemini":
+		return "Gemini"
+	case "partner":
+		return "Claude & GPT"
+	default:
+		return ""
 	}
 }

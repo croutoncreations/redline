@@ -9,6 +9,7 @@ export const MAX_HOST_FRAME_BYTES = MAX_PAYLOAD_BYTES + CHANNEL_BYTES;
 // Application close code sent to a host displaced by a newer connection for
 // the same session. 4409 mirrors the HTTP 409 this used to be.
 export const HOST_REPLACED_CLOSE_CODE = 4409;
+const TOKEN_HASH_PATTERN = /^[0-9a-f]{64}$/;
 
 export class RelaySession extends DurableObject {
   constructor(ctx, env) {
@@ -32,6 +33,9 @@ export class RelaySession extends DurableObject {
   async connectHost(request) {
     const claims = this.claimsFromTrustedHeaders(request);
     if (!claims) return jsonError(402, "not_entitled");
+    if (claims.tokenHash && await this.isTokenRevoked(claims.tokenHash)) {
+      return jsonError(402, "not_entitled");
+    }
 
     // A new host replaces any attached one rather than being refused. A host
     // whose network path vanished without a close frame stays registered
@@ -98,8 +102,85 @@ export class RelaySession extends DurableObject {
     if (!generation || !this.hostForGeneration(generation)) return jsonError(423, "no_host");
     const claims = this.claimsFromTrustedHeaders(request);
     if (!claims) return jsonError(402, "not_entitled");
+    if (claims.tokenHash && await this.isTokenRevoked(claims.tokenHash)) {
+      return jsonError(402, "not_entitled");
+    }
     await this.storeClaims(claims, generation);
     return new Response(null, { status: 204 });
+  }
+
+  async revoke(revokedTokens = []) {
+    const nowMs = Date.now();
+    const existing = (await this.ctx.storage.get("revokedTokens")) || {};
+    const active = {};
+    for (const [hash, exp] of Object.entries(existing)) {
+      if (TOKEN_HASH_PATTERN.test(hash) && Number.isFinite(exp) && exp * 1000 > nowMs) {
+        active[hash] = exp;
+      }
+    }
+    if (Array.isArray(revokedTokens)) {
+      for (const entry of revokedTokens) {
+        if (
+          entry
+          && typeof entry.hash === "string"
+          && TOKEN_HASH_PATTERN.test(entry.hash)
+          && Number.isFinite(entry.exp)
+          && entry.exp * 1000 > nowMs
+        ) {
+          active[entry.hash] = Math.max(active[entry.hash] ?? 0, entry.exp);
+        }
+      }
+    }
+    const currentHash = await this.ctx.storage.get("hostTokenHash");
+    const currentExp = await this.ctx.storage.get("exp");
+    if (
+      typeof currentHash === "string"
+      && TOKEN_HASH_PATTERN.test(currentHash)
+      && Number.isFinite(currentExp)
+      && currentExp * 1000 > nowMs
+    ) {
+      active[currentHash] = Math.max(active[currentHash] ?? 0, currentExp);
+    }
+
+    if (Object.keys(active).length > 0) {
+      await this.ctx.storage.put("revokedTokens", active);
+    } else {
+      await this.ctx.storage.delete("revokedTokens");
+    }
+
+    const hosts = this.ctx.getWebSockets("host");
+    for (const host of hosts) {
+      const generation = hostGenerationFromSocket(this.ctx, host);
+      if (generation) {
+        for (const client of this.clientsForGeneration(generation)) {
+          safeClose(client, 1008, "entitlement revoked");
+        }
+      }
+      safeClose(host, 1008, "entitlement revoked");
+    }
+    await this.ctx.storage.delete(["exp", "maxClients", "hostGeneration", "hostTokenHash"]);
+    await this.ctx.storage.deleteAlarm();
+    return { ok: true, disconnectedHosts: hosts.length };
+  }
+
+  async isTokenRevoked(tokenHash) {
+    const existing = await this.ctx.storage.get("revokedTokens");
+    if (!existing || typeof existing !== "object") return false;
+    const nowMs = Date.now();
+    const active = {};
+    let changed = false;
+    for (const [hash, exp] of Object.entries(existing)) {
+      if (TOKEN_HASH_PATTERN.test(hash) && Number.isFinite(exp) && exp * 1000 > nowMs) {
+        active[hash] = exp;
+      } else {
+        changed = true;
+      }
+    }
+    if (changed) {
+      if (Object.keys(active).length > 0) await this.ctx.storage.put("revokedTokens", active);
+      else await this.ctx.storage.delete("revokedTokens");
+    }
+    return Object.prototype.hasOwnProperty.call(active, tokenHash);
   }
 
   claimsFromTrustedHeaders(request) {
@@ -112,16 +193,23 @@ export class RelaySession extends DurableObject {
     if (!Number.isFinite(exp) || exp <= 0 || !Number.isInteger(maxClients) || maxClients < 1 || maxClients > 25) {
       return null;
     }
-    return { exp, maxClients };
+    const rawHash = request.headers.get("X-Redline-Internal-Token-Hash");
+    const tokenHash = typeof rawHash === "string" && TOKEN_HASH_PATTERN.test(rawHash) ? rawHash : null;
+    return { exp, maxClients, ...(tokenHash ? { tokenHash } : {}) };
   }
 
   async storeClaims(claims, generation) {
-    await this.ctx.storage.deleteAll();
-    await this.ctx.storage.put({
+    const updates = {
       hostGeneration: generation,
       maxClients: claims.maxClients,
-      ...(claims.exp === undefined ? {} : { exp: claims.exp }),
-    });
+    };
+    const removals = [];
+    if (claims.exp === undefined) removals.push("exp");
+    else updates.exp = claims.exp;
+    if (!claims.tokenHash) removals.push("hostTokenHash");
+    else updates.hostTokenHash = claims.tokenHash;
+    if (removals.length > 0) await this.ctx.storage.delete(removals);
+    await this.ctx.storage.put(updates);
     if (claims.exp === undefined) {
       await this.ctx.storage.deleteAlarm();
       return;
@@ -230,7 +318,7 @@ export class RelaySession extends DurableObject {
 
   async clearClaims(generation) {
     if (await this.ctx.storage.get("hostGeneration") !== generation) return false;
-    await this.ctx.storage.delete(["exp", "maxClients", "hostGeneration"]);
+    await this.ctx.storage.delete(["exp", "maxClients", "hostGeneration", "hostTokenHash"]);
     await this.ctx.storage.deleteAlarm();
     return true;
   }

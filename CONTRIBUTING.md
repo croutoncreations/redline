@@ -105,6 +105,19 @@ npm test
 
 See [the relay README](relay/README.md) before deploying.
 
+### Claude Duet beta checks (macOS only)
+
+With the [Duet windows open](docs/profiles-and-tasks.md#claude-duet-on-macos),
+`REDLINE_TEST_DUET=1 go test ./internal/api -run '^TestDuetNativeSetup$' -count=1`
+checks setup and refresh against the running app using a temporary Redline database.
+
+**The following test sends a real task and spends credit.** Only run it with the
+account owner's permission. Hide Duet with ⌘H first. Never set this variable globally.
+
+```sh
+REDLINE_DUET_LIVE=submit-one go test ./internal/api -run '^TestDuetHiddenLiveDispatch$' -count=1 -v
+```
+
 ## macOS app
 
 The native menu-bar shell lives under `macos/`. It adopts an already-running Redline service or
