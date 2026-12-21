@@ -49,6 +49,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The Mac tray keeps keyboard navigation in view, hides live readings while offline, and marks expired reset balances as last known. Pace and Grok reset times now respect window boundaries and stale reports.
 - The Android app showed a successful run as "Failed", and counted it among the failures, when the
   run's result manifest (`REDLINE_RESULT_FILE`) named its own outcome, such as `changes_proposed`.
+- The mobile dashboard's "Run now" confirmation and job action sheet now move keyboard focus
+  into the dialog, keep Tab inside it, close on Escape, and return focus to the control that
+  opened them (or to the Runs tab after a run is admitted).
 - The mobile dashboard Runs tab badge is announced as "1 unread run", not "1 unread runs".
 - `redline account profiles` no longer corrupts the suggested label for a Claude Code profile
   directory whose name (or a word in it) begins with a non-ASCII character, such as `élan`.
