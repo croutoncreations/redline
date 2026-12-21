@@ -81,6 +81,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - An Antigravity run error built from agy's CRLF-terminated output no longer ends in a stray
   carriage return.
 - Claude Code jobs no longer pause an account when a tool reports “not logged in”. Redline checks Claude’s stderr and structured authentication errors.
+- The Android queue no longer says "cooldown for 0s" for a task with under a second of cooldown left.
 - Android run logs no longer show a raw JSON line for a transcript entry whose message content is a plain string (such as the prompt echo).
 - The run-log dialog tells screen readers which stream (stdout/stderr) and view (Formatted/Raw)
   is selected, instead of showing it only through colour. A slow response for the stream you
