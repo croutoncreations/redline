@@ -12,6 +12,10 @@ func (s *Server) setScheduling(w http.ResponseWriter, r *http.Request) {
 	defer s.schedulerMu.Unlock()
 	current := s.scheduler.Status()
 	if current.Enabled == enabled {
+		if r.URL.Query().Has("only_task_id") {
+			writeJSON(w, http.StatusConflict, problem{Error: "Scheduling already changed. Review the current queue."})
+			return
+		}
 		writeJSON(w, http.StatusOK, current)
 		return
 	}

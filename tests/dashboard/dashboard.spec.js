@@ -1726,7 +1726,7 @@ test('provider usage tiles report hover-revealed details as expanded', async ({ 
   await expect(claude).toHaveAttribute('aria-expanded', 'false');
 });
 
-for (const choice of ['enable','queue','conflict']) {
+for (const choice of ['enable','queue','conflict','stale','lost','unknown']) {
   test('first job scheduling choice: ' + choice, async ({page}) => {
     const dashboard = dashboardFixture();
     dashboard.tasks = []; dashboard.runs = []; dashboard.scheduler.enabled = false;
@@ -1735,7 +1735,29 @@ for (const choice of ['enable','queue','conflict']) {
     await page.locator('#onboarding-job-name').fill('First job');
     await page.locator('#onboarding-job-prompt').fill('Review one test');
     await expect(page.locator('#onboarding-next')).toHaveText('Create job & enable scheduling');
-    await page.locator(choice === 'queue' ? '#queue-only' : '#onboarding-next').click();
+    if (choice === 'stale') state.dashboard.scheduler.enabled = true;
+    if (choice === 'lost' || choice === 'unknown') {
+      await page.route('**/v1/scheduler/enable?*', route => {
+        state.dashboard.scheduler.enabled = true;
+        state.dashboardError = choice === 'unknown';
+        return route.abort();
+      });
+    }
+    await page.locator(['queue','stale'].includes(choice) ? '#queue-only' : '#onboarding-next').click();
+    if (choice === 'stale') {
+      await expect(page.locator('#onboarding-error')).toContainText('Scheduling was turned on');
+      await expect(page.locator('#onboarding-job-prompt')).toHaveValue('Review one test');
+      await expect(page.locator('#queue-only')).toBeHidden();
+      expect(state.tasks['created-task']).toBeUndefined();
+      return;
+    }
+    if (choice === 'lost' || choice === 'unknown') {
+      if (choice === 'lost') await expect(page.locator('#scheduler-banner')).toBeHidden();
+      else await expect(page.locator('#error-banner')).toContainText('Scheduling status is unknown');
+      await expect(page.locator('#scheduler-setup-dialog')).toBeHidden();
+      expect(state.tasks['created-task']).toBeTruthy();
+      return;
+    }
     await expect(page.locator('#onboarding-dialog')).toBeHidden();
     if (choice === 'enable') await expect(page.locator('#scheduler-banner')).toBeHidden();
     if (choice === 'conflict') await expect(page.locator('#scheduler-error')).toContainText('Queue changed');
