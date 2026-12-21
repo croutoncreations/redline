@@ -80,7 +80,9 @@ gh workflow run green-lane-shadow.yml --repo croutoncreations/redline --ref main
 
 The workflow builds and runs trusted code only. It never checks out or executes
 PR code and has read scopes plus `checks:write`, with no merge permission.
-The `pull_request_target` handler is safe only while that boundary is preserved.
+The permissionless `green-lane-pr.yml` signals PR changes via `workflow_run`.
+Shadow checks the hinted PR number and revision against the GitHub API before
+acting. It consumes no artifacts from the PR run.
 Manual dispatch on another branch is refused. Review-triggered runs use trusted
 base code; fork token restrictions may require the hourly sweep to publish.
 
