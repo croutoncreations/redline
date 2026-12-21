@@ -152,11 +152,13 @@ func TestEnsureTokenDoesNotOverwriteUnusableExistingToken(t *testing.T) {
 		mode     os.FileMode
 	}{
 		"too short":        {"short\n", 0o600},
+		"empty":            {"", 0o600},
+		"group readable":   {strings.Repeat("a", 40), 0o640},
 		"broad permission": {strings.Repeat("a", 40) + "\n", 0o644},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			if tc.mode == 0o644 && runtime.GOOS == "windows" {
+			if tc.mode != 0o600 && runtime.GOOS == "windows" {
 				t.Skip("POSIX permission bits are not enforced on Windows")
 			}
 			configPath := filepath.Join(t.TempDir(), "redline.yaml")
