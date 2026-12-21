@@ -637,7 +637,7 @@ func TestFetchUsageCarriesHealth(t *testing.T) {
 	if !view.Health.Degraded {
 		t.Error("a degraded scheduler must be marked")
 	}
-	if view.Health.Detail != "3 failed \u00b7 1 dispatch errors" {
+	if view.Health.Detail != "3 failed \u00b7 1 dispatch error" {
 		t.Errorf("detail = %q", view.Health.Detail)
 	}
 }
