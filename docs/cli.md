@@ -34,9 +34,11 @@ instructions; API requests continue to require authentication.
 
 ```bash
 redline account list [--json]                          # accounts, where each comes from, and status
-redline account discover claude|codex                  # OpenUsage cards on this Mac and who reads each
+redline account discover <claude|codex> [--json]       # OpenUsage cards on this Mac and who reads each
 redline account profiles [--prefix .claude-cc-] [--json]   # Claude Code profile dirs in your home folder
 redline account add-antigravity [--prefix antigravity] [--pools gemini,partner] [--label L] [--agy-path PATH] [--dry-run] [--json]
+redline account add work --provider claude --label Work
+redline account edit work --label "Work seat"
 redline account disable <id>                           # keep on file, stop watching
 redline account enable <id>
 redline account remove <id>                            # refused while profiles use it
