@@ -256,6 +256,7 @@ func (c Config) SchedulerInterval() (time.Duration, error) {
 }
 
 type Provider struct {
+	DuetIdentity string `yaml:"duet_identity,omitempty" json:"-"`
 	WeeklyPolicy string `yaml:"weekly_policy"`
 	// A pointer distinguishes an explicit zero from the conservative default.
 	SessionReserve            *float64     `yaml:"session_reserve"`
@@ -368,6 +369,8 @@ func (p Provider) EffectiveMaxConcurrentRuns() int {
 	return p.MaxConcurrentRuns
 }
 
+func (p Provider) IsDuet() bool { return strings.EqualFold(strings.TrimSpace(p.Provider), "duet") }
+
 func (p Provider) EffectiveUsageSource() string {
 	if source := strings.ToLower(strings.TrimSpace(p.UsageSource)); source != "" {
 		return source
@@ -379,7 +382,7 @@ func (p Provider) EffectiveUsageSource() string {
 	}
 	// API credits come only from the vendor's console; OpenUsage has none.
 	// Antigravity comes only from the agy CLI; OpenUsage has no card for it.
-	if p.IsAPICredits() || p.IsAntigravity() {
+	if p.IsDuet() || p.IsAPICredits() || p.IsAntigravity() {
 		return "native"
 	}
 	return "auto"
@@ -723,6 +726,9 @@ func validateAccountFields(name string, provider Provider) error {
 		return fmt.Errorf("provider %q: %w", name, err)
 	}
 	source := provider.EffectiveUsageSource()
+	if provider.IsDuet() && (provider.DuetIdentity == "" || source != "native" || provider.OpenUsageURL != "" || provider.EffectiveMaxConcurrentRuns() != 1) {
+		return fmt.Errorf("Duet requires one native login and one concurrent run. Use redline account add ID --provider duet --duet-beta")
+	}
 	if source != "auto" && source != "openusage" && source != "native" {
 		return fmt.Errorf("provider %q usage_source %q must be auto, openusage, or native", name, provider.UsageSource)
 	}

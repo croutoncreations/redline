@@ -258,3 +258,11 @@ func TestAntigravityOutcome(t *testing.T) {
 		t.Fatal("a signed-out run must pause the account")
 	}
 }
+
+// agy on Windows ends its lines with CRLF; the first line kept in a run error
+// must not carry the carriage return.
+func TestFirstLineDropsCarriageReturn(t *testing.T) {
+	if got := firstLine("quota problem\r\nsecond line\r\n"); got != "quota problem" {
+		t.Fatalf("firstLine = %q", got)
+	}
+}
