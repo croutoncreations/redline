@@ -25,6 +25,7 @@ redline --config redline.yaml serve --listen 127.0.0.1:17436
 redline dashboard                                         # open the authenticated local dashboard
 redline --config redline.yaml --api http://127.0.0.1:17436 dashboard
 redline mcp                                               # stdio MCP server (see mcp.md)
+redline demo list                                         # list available demo scenarios
 redline health
 redline health --window 24h
 ```
@@ -132,6 +133,7 @@ redline --config redline.yaml token rotate --yes          # replaces the master 
 redline capacity --provider claude-main
 redline metrics launch --days 21 --provider claude-main
 redline metrics rollovers --days 56 --provider claude-main   # weekly allowance left at each rollover
+redline metrics rollovers --exclude-early                 # hide early (redeemed or provider-issued) rollovers
 ```
 
 ### Public reset-signal preview
