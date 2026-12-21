@@ -46,7 +46,7 @@ Webhook Bearer credentials follow the Hermes pattern: `credential_source` is
 | `credential_ref` | Env var name or path to a `0600` file with the Bearer token / JSON `{"bearer_token":"…"}` |
 | `callback_base_url` | Public origin for callbacks (e.g. `https://….trycloudflare.com`). No path, query, or fragment. Required unless `callback_store` sets `kind` `http` and an HTTPS `status_url` |
 | `timeout_seconds` | Wait bound that starts before the webhook is sent, so a slow dispatch leaves less time for the callback (default 3600) |
-| `callback_store` | Opaque JSON object forwarded to Growth Bot; if `kind` is `http` and `status_url` is set, Redline also polls that URL. Remote status URLs must be HTTPS. The status JSON must include the same `job_id` |
+| `callback_store` | Opaque JSON object forwarded to Growth Bot; if `kind` is `http` and `status_url` is set, Redline also polls that URL. Remote status URLs must be HTTPS. The status JSON must include the same `job_id`. The first poll runs as soon as the wait starts, and a callback is handled while a poll is in flight. Webhook and status redirects are not followed |
 
 ## Dispatch and callback schemas
 
@@ -128,6 +128,8 @@ cloudflared tunnel --url http://127.0.0.1:17436
    is Growth Bot's current automation URL; change `url` if you are targeting a different webhook.
 
 ```bash
+# The service and tunnel occupy the earlier terminals. Start this one in the worktree.
+cd ../redline-grok-bot
 API=http://127.0.0.1:17436
 TOKEN="$(<api-token)"
 
@@ -153,10 +155,10 @@ go run ./cmd/redline --config redline.yaml --api "$API" usage refresh --provider
 go run ./cmd/redline --config redline.yaml --api "$API" task dispatch grok-bot-smoke
 ```
 
-   Check `result.decision` in that output. `wait` means no run was created: read
-   `result.reason`, fix that condition, and dispatch again. Admission can wait for
-   Cursor usage, a paused provider, an unknown login, or a full concurrency limit.
-   Only an admitted dispatch returns HTTP 202 and starts a run.
+   The CLI prints the dispatch JSON. Check `result.decision`. `WAIT` means no run
+   was created: read `result.reason`, fix that condition, and dispatch again.
+   Admission can wait for Cursor usage, a paused provider, an unknown login, or a
+   full concurrency limit. An admitted dispatch includes a `run` object.
 
 5. The dispatch call returns as soon as admission succeeds; the run stays `running` until Growth
    Bot POSTs `completed`, `failed`, or `blocked` to

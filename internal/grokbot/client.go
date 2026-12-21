@@ -47,17 +47,20 @@ type Client struct {
 }
 
 func (c Client) httpClient() *http.Client {
-	if c.HTTP != nil {
-		return c.HTTP
+	base := c.HTTP
+	if base == nil {
+		base = http.DefaultClient
 	}
-	return &http.Client{CheckRedirect: refuseInsecureRedirect}
+	// Copy so an injected client is not mutated. Redirects are refused: Go
+	// replays a POST body on 307/308, which would send the task, context, and
+	// callback bearer to a host the owner did not configure.
+	clone := *base
+	clone.CheckRedirect = refuseRedirect
+	return &clone
 }
 
-func refuseInsecureRedirect(req *http.Request, via []*http.Request) error {
-	if len(via) >= 10 {
-		return errors.New("stopped after 10 redirects")
-	}
-	return validateTransportURL(req.URL.String(), "redirect URL")
+func refuseRedirect(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
 }
 
 func (c Client) now() time.Time {
@@ -108,6 +111,13 @@ func (c Client) Run(ctx context.Context, request RunRequest) (RunResult, error) 
 	storeConfig, opaqueStore, err := ParseCallbackStore(json.RawMessage(request.Connection.CallbackStore))
 	if err != nil {
 		return RunResult{}, fmt.Errorf("decode callback_store: %w", err)
+	}
+	statusURL := strings.TrimSpace(storeConfig.StatusURL)
+	polling := storeConfig.Kind == "http" && statusURL != ""
+	if polling {
+		if err := ValidateStatusURL(statusURL); err != nil {
+			return RunResult{}, err
+		}
 	}
 
 	dispatch := DispatchRequest{
@@ -173,9 +183,13 @@ func (c Client) Run(ctx context.Context, request RunRequest) (RunResult, error) 
 		if result, acceptedErr, ok := acceptedCallback("", results, token, callbackToken); ok {
 			return result, acceptedErr
 		}
-		return RunResult{}, err
-	}
-	if request.OnExternalStarted != nil {
+		// A polling-only run has no callback to wait for. If the webhook may
+		// already have started the job, the status URL is the remaining way
+		// to recover a terminal result for this job id.
+		if !polling || !dispatchMayHaveStarted(err) {
+			return RunResult{}, err
+		}
+	} else if request.OnExternalStarted != nil {
 		if err := request.OnExternalStarted(domain.ExternalRun{
 			RuntimeConnectionID: request.Connection.ID,
 			RunID:               request.RunID,
@@ -191,15 +205,39 @@ func (c Client) Run(ctx context.Context, request RunRequest) (RunResult, error) 
 	}
 	var pollTicker *time.Ticker
 	var pollC <-chan time.Time
-	statusURL := strings.TrimSpace(storeConfig.StatusURL)
-	if storeConfig.Kind == "http" && statusURL != "" {
-		if err := ValidateStatusURL(statusURL); err != nil {
-			return RunResult{}, err
-		}
+	var pollDone <-chan pollOutcome
+	pollInFlight := false
+	if polling {
 		pollTicker = time.NewTicker(pollEvery)
 		defer pollTicker.Stop()
 		pollC = pollTicker.C
 	}
+	startPoll := func() {
+		if !polling || pollInFlight {
+			return
+		}
+		// Bound each poll so a stalled status URL cannot outlive the deadline.
+		// The wait loop keeps reading callbacks and cancellation while it runs.
+		pollBudget := pollEvery
+		if remaining := time.Until(deadline); remaining > 0 && remaining < pollBudget {
+			pollBudget = remaining
+		}
+		if pollBudget > 30*time.Second {
+			pollBudget = 30 * time.Second
+		}
+		pollCtx, pollCancel := context.WithTimeout(waitCtx, pollBudget)
+		done := make(chan pollOutcome, 1)
+		pollDone = done
+		pollInFlight = true
+		go func() {
+			payload, ready, pollErr := c.pollStatus(pollCtx, statusURL, request.RunID)
+			pollCancel()
+			done <- pollOutcome{payload: payload, ready: ready, err: pollErr}
+		}()
+	}
+	// Observe the status URL immediately. Waiting a full interval can miss a
+	// result that is already available when the timeout is shorter than the interval.
+	startPoll()
 
 	for {
 		select {
@@ -222,46 +260,59 @@ func (c Client) Run(ctx context.Context, request RunRequest) (RunResult, error) 
 			}
 			return resultFromPayload(runUUID, payload, token, callbackToken)
 		case <-pollC:
-			// Bound each poll so a stalled status URL cannot block the wait
-			// loop past the overall deadline or behind an arriving callback.
-			pollBudget := pollEvery
-			if remaining := time.Until(deadline); remaining > 0 && remaining < pollBudget {
-				pollBudget = remaining
-			}
-			if pollBudget > 30*time.Second {
-				pollBudget = 30 * time.Second
-			}
-			pollCtx, pollCancel := context.WithTimeout(waitCtx, pollBudget)
-			payload, ready, pollErr := c.pollStatus(pollCtx, statusURL, request.RunID)
-			pollCancel()
-			if pollErr != nil {
+			startPoll()
+		case outcome := <-pollDone:
+			pollDone = nil
+			pollInFlight = false
+			if outcome.err != nil || !outcome.ready {
 				// Transient poll errors are ignored until timeout.
 				continue
 			}
-			if ready {
-				// The registry is the only authority for the terminal result.
-				// A callback that already completed the waiter must not be
-				// replaced by a later poll response.
-				if err := c.Waiters.Complete(request.RunID, callbackToken, payload); err != nil {
-					select {
-					case accepted, ok := <-results:
-						if ok {
-							return resultFromPayload(runUUID, accepted, token, callbackToken)
-						}
-					default:
+			// The registry is the only authority for the terminal result.
+			// A callback that already completed the waiter must not be
+			// replaced by a later poll response.
+			if err := c.Waiters.Complete(request.RunID, callbackToken, outcome.payload); err != nil {
+				select {
+				case accepted, ok := <-results:
+					if ok {
+						return resultFromPayload(runUUID, accepted, token, callbackToken)
 					}
-					continue
+				default:
 				}
-				accepted, ok := <-results
-				if !ok {
-					return RunResult{RunUUID: runUUID, TimedOut: true, Status: StatusFailed,
-						Summary: "grok-bot waiter closed without a callback"}, fmt.Errorf("grok-bot callback waiter closed")
-				}
-				return resultFromPayload(runUUID, accepted, token, callbackToken)
+				continue
 			}
+			accepted, ok := <-results
+			if !ok {
+				return RunResult{RunUUID: runUUID, TimedOut: true, Status: StatusFailed,
+					Summary: "grok-bot waiter closed without a callback"}, fmt.Errorf("grok-bot callback waiter closed")
+			}
+			return resultFromPayload(runUUID, accepted, token, callbackToken)
 		}
 	}
 }
+
+type pollOutcome struct {
+	payload CallbackPayload
+	ready   bool
+	err     error
+}
+
+// dispatchMayHaveStarted reports a webhook failure that can happen after Growth
+// Bot accepted the job. A 4xx response means the webhook rejected the request.
+func dispatchMayHaveStarted(err error) bool {
+	var rejected dispatchRejected
+	if errors.As(err, &rejected) {
+		return rejected.status < 400 || rejected.status >= 500
+	}
+	return true
+}
+
+type dispatchRejected struct {
+	status int
+	msg    string
+}
+
+func (e dispatchRejected) Error() string { return e.msg }
 
 func acceptedCallback(runUUID string, results <-chan CallbackPayload, secrets ...string) (RunResult, error, bool) {
 	select {
@@ -328,7 +379,7 @@ func (c Client) dispatch(ctx context.Context, webhookURL, bearer string, body Di
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		safeBody := truncate(redactSecrets(string(data), bearer, body.CallbackToken), 512)
-		return "", fmt.Errorf("grok-bot webhook returned HTTP %d: %s", resp.StatusCode, safeBody)
+		return "", dispatchRejected{status: resp.StatusCode, msg: fmt.Sprintf("grok-bot webhook returned HTTP %d: %s", resp.StatusCode, safeBody)}
 	}
 	var ack DispatchResponse
 	if err := json.Unmarshal(data, &ack); err != nil {

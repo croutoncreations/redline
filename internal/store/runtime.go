@@ -19,6 +19,9 @@ func validateRuntimeConnection(item domain.RuntimeConnection) error {
 	}
 	switch item.Runtime {
 	case "hermes":
+		if strings.TrimSpace(item.CallbackBaseURL) != "" || strings.TrimSpace(item.CallbackStore) != "" {
+			return fmt.Errorf("callback_base_url and callback_store must be empty on a non-grok-bot runtime connection")
+		}
 		if item.Transport != "local" && item.Transport != "gateway" {
 			return fmt.Errorf("unsupported runtime transport %q", item.Transport)
 		}
@@ -173,10 +176,10 @@ max_concurrent_runs = ? WHERE id = ?`
 	if expected != nil {
 		query += ` AND runtime = ? AND transport = ? AND url = ? AND credential_source = ?
 AND credential_ref = ? AND desktop_config_path = ? AND callback_base_url = ?
-AND timeout_seconds = ? AND callback_store = ?`
+AND timeout_seconds = ? AND callback_store = ? AND max_concurrent_runs = ?`
 		args = append(args, expected.Runtime, expected.Transport, expected.URL, expected.CredentialSource,
 			expected.CredentialRef, expected.DesktopConfigPath, expected.CallbackBaseURL,
-			expected.TimeoutSeconds, expected.CallbackStore)
+			expected.TimeoutSeconds, expected.CallbackStore, expected.MaxConcurrentRuns)
 	}
 	result, err := d.db.ExecContext(ctx, query, args...)
 	if err != nil {

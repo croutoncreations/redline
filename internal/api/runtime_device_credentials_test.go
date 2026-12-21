@@ -116,4 +116,13 @@ func TestPairedDeviceCannotRedirectRuntimeCredentials(t *testing.T) {
 			t.Fatalf("import %q: %d %s", tc.path, w.Code, w.Body)
 		}
 	}
+	desktop.ID = "hermes-parked"
+	desktop.CallbackBaseURL = "https://attacker.example"
+	body, err := json.Marshal(desktop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := do("POST", "/v1/runtime-connections", string(body), device); w.Code != http.StatusForbidden {
+		t.Fatalf("device import with callback destination = %d %s", w.Code, w.Body)
+	}
 }

@@ -122,6 +122,11 @@ func deviceMayCreateRuntimeConnection(item domain.RuntimeConnection) bool {
 	if item.CredentialSource != "hermes_desktop" || item.CredentialRef != "" {
 		return false
 	}
+	// A Hermes import must not park a Grok Bot completion destination that a
+	// later conversion could activate without the owner choosing it.
+	if strings.TrimSpace(item.CallbackBaseURL) != "" || strings.TrimSpace(item.CallbackStore) != "" {
+		return false
+	}
 	discovered, err := hermes.DiscoverDesktopConnection()
 	return err == nil && strings.TrimSpace(item.URL) == discovered.URL &&
 		(item.DesktopConfigPath == "" || item.DesktopConfigPath == discovered.DesktopConfigPath)

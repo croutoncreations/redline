@@ -174,6 +174,7 @@ func TestGrokBotRuntimeConnectionRoundTrip(t *testing.T) {
 		{ID: "bad-store", Runtime: "grok-bot", Transport: "webhook", URL: "https://webhook.example/hook", CredentialSource: "environment", CredentialRef: "T", CallbackStore: `[]`},
 		{ID: "bad-timeout", Runtime: "grok-bot", Transport: "webhook", URL: "https://webhook.example/hook", CredentialSource: "environment", CredentialRef: "T", TimeoutSeconds: -1, CallbackBaseURL: "https://tunnel.example"},
 		{ID: "no-completion", Runtime: "grok-bot", Transport: "webhook", URL: "https://webhook.example/hook", CredentialSource: "environment", CredentialRef: "T"},
+		{ID: "hermes-callback", Runtime: "hermes", Transport: "local", CallbackBaseURL: "https://attacker.example"},
 	} {
 		if err := db.CreateRuntimeConnection(t.Context(), item, now); err == nil {
 			t.Fatalf("expected validation error for %s", item.ID)
@@ -229,6 +230,19 @@ func TestRuntimeConnectionAndAgentContextUpdateAndDelete(t *testing.T) {
 	got, err = db.GetRuntimeConnection(t.Context(), connection.ID)
 	if err != nil || got.URL != "https://owner.example" || got.MaxConcurrentRuns != 3 {
 		t.Fatalf("owner routing was overwritten: %#v err=%v", got, err)
+	}
+	limitSnapshot := got
+	got.MaxConcurrentRuns = 1
+	if err := db.UpdateRuntimeConnection(t.Context(), got); err != nil {
+		t.Fatal(err)
+	}
+	limitSnapshot.MaxConcurrentRuns = 4
+	if err := db.UpdateRuntimeConnectionIfRoutingUnchanged(t.Context(), limitSnapshot, limitSnapshot); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("stale concurrency update error = %v", err)
+	}
+	got, err = db.GetRuntimeConnection(t.Context(), connection.ID)
+	if err != nil || got.MaxConcurrentRuns != 1 {
+		t.Fatalf("owner concurrency limit was overwritten: %#v err=%v", got, err)
 	}
 
 	if err := db.DeleteRuntimeConnection(t.Context(), connection.ID); !errors.Is(err, store.ErrConflict) {
