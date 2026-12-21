@@ -298,14 +298,16 @@ Some results are reported as JSON instead: `decision --json` exits 2 when the de
 
 ```bash
 redline notification list
-redline notification test [--event TYPE] [--provider ID] [--push] [--json]
+redline notification test [--event TYPE|all] [--provider ID] [--push] [--json]
 redline notification test --event all
 ```
 
 The test command sends synthetic data only; it never contacts providers or redeems a reset.
 Defaults: `reset.expiring`, first Codex account or otherwise first configured account (sorted by
 ID). Supported types: `run.started`, `run.completed`, `run.failed`, `scheduler.error`,
-`reset.expiring`, `reset.redeemed`, `reset.redeem_failed`, `firesale.started`, `firesale.ended`, `reset.announced`, `account.needs_login`, `account.session_key_needed`.
+`reset.expiring`, `reset.redeemed`, `reset.redeem_failed`, `reset.announced`, `firesale.started`, `firesale.ended`, `account.needs_login`, `account.session_key_needed`.
+An explicit `--provider` turns the `reset.announced` sample into an offer to start a 15-minute
+firesale on that account.
 `all` sends one of each about a second apart. Output includes the title/message and delivery
 status; `--json` returns the delivery record (an array for `all`). Failed deliveries exit 1.
 Explicit tests bypass `notifications.events`, but require `notifications.enabled: true` and the
@@ -333,8 +335,13 @@ fails if the relay route is not currently usable; `--host` and `--port` then do 
 code and are not checked against `api.trusted_hosts`, though `--port` must still be 1–65535. The code includes a relay route whenever the relay
 is connected, and the command prints the relay status before the QR code.
 
-The relay is managed with `redline relay status|activate <key> [--label LABEL]|devices|device
-deactivate <id>|setup --url URL|off|deactivate`.
+The relay is managed with `redline relay status|signin [--label LABEL] [--no-browser]|activate <key>
+[--label LABEL]|devices|device deactivate <id>|setup --url URL|off|deactivate`.
+
+`relay signin` signs this Mac into your Crouton HQ account for the hosted relay. It prints a
+confirmation code and link, opens the link in your browser unless `--no-browser` is given, waits
+for you to approve it, then prints `Signed in as <email>.` and the relay status. `--label` names
+this Mac on your account. Use `activate <key>` instead if you have a license key.
 
 See [Mobile dashboard setup](mobile.md) for the full pairing and relay flow.
 
