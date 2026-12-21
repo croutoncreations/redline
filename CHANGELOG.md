@@ -64,6 +64,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   `POST /v1/tasks/{id}/dispatch` is a separate endpoint and is unchanged.
 - Concurrent first launches now share a complete API token, avoiding intermittent startup errors.
 - The Mac tray keeps keyboard navigation in view, hides live readings while offline, and marks expired reset balances as last known. Pace and Grok reset times now respect window boundaries and stale reports.
+- The Android health line says "1 dispatch error" and "1 notification failure" instead of
+  "1 dispatch errors" and "1 notification failures".
 - The Android app showed a successful run as "Failed", and counted it among the failures, when the
   run's result manifest (`REDLINE_RESULT_FILE`) named its own outcome, such as `changes_proposed`.
 - The mobile dashboard's "Run now" confirmation and job action sheet now move keyboard focus
