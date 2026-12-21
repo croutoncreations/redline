@@ -31,17 +31,18 @@ See [Architecture](architecture.md#execution-lifecycle) for the lifecycle state 
 ## Notifications
 
 Native macOS alerts can be enabled from the Redline app and cover job starts, completions,
-failures, banked-reset reminders and redemption outcomes, and firesale starts/ends. Reset and
-firesale alerts come from the app itself, using recorded deliveries, not an external notifier.
+failures, banked-reset reminders and redemption outcomes, announced Codex resets, firesale
+starts/ends, and accounts that need a new Claude Code sign-in or session key. Reset, firesale and
+account alerts come from the app itself, using recorded deliveries, not an external notifier.
 The app polls on its 20-second refresh cadence using the local API token. It seeds existing
 history silently on first use and persists its highest delivery ID across restarts. Clicking a
-reset or firesale alert opens the dashboard. Only redeem-now reminders and failed redemptions
-play a sound (subject to macOS notification settings).
+reset, firesale or account alert opens the dashboard. Only failed runs, redeem-now reminders,
+failed redemptions and account alerts play a sound (subject to macOS notification settings).
 
 Notifications are disabled by default. Set `notifications.enabled: true` to record deliveries.
 An empty or omitted `command` enables **record-only mode**: deliveries are marked `delivered`
 without running an external hook, ready for the native Mac app to display. You must still list
-the desired reset/firesale events in `events` and authorize notifications in the app.
+the desired reset, firesale and account events in `events` and authorize notifications in the app.
 When `command` is set, Redline also invokes that trusted local command with a versioned event
 document on stdin. Reset/firesale payloads include an optional, human-readable `title` plus
 `message`; existing consumers can continue using the unchanged data fields. Supported events are `run.started`,
@@ -54,7 +55,7 @@ do not recognize.
 ```yaml
 notifications:
   enabled: true
-  command: ./scripts/redline-notify
+  command: /absolute/path/to/your-notify-hook # your own script; Redline does not ship one
   timeout: 30s
   events: [run.started, run.completed, run.failed, scheduler.error, reset.expiring, reset.redeemed, reset.redeem_failed, firesale.started, firesale.ended, account.needs_login, account.session_key_needed]
 ```
@@ -176,15 +177,16 @@ redline notification test --event all --json
 `notification test` records and delivers a synthetic event through the same service and message
 builders without contacting providers or redeeming anything. It defaults to `reset.expiring` and
 the first Codex account (otherwise the first account, sorted by ID). `--event all` sends each of
-the ten supported event types about one second apart. Titles start with `Test: ` and data includes
+the twelve supported event types about one second apart. Titles start with `Test: ` and data includes
 `test: "true"`. Tests bypass the event subscription list, but disabled notifications return HTTP
 409 with instructions to enable them. The API is `POST /v1/notifications/test` with optional
 `event` and `provider` fields; it requires the bearer API token, not a pairing/browser cookie.
 It returns the delivery record, including `id`, `status`, and `last_error` on failure. Human CLI
 output includes the sent title/message and delivery status; `--json` prints the record (an array
 for `all`). A failed delivery exits non-zero. Native run alerts still use real run transitions;
-only reset/firesale test deliveries are displayed by the app. The `reset.announced` sample is a
-fake post with a placeholder link; it is global and ignores `--provider`.
+only reset, firesale and account test deliveries are displayed by the app. The `reset.announced`
+sample is a fake post with a placeholder link. Without `--provider` it reports a completed reset;
+with `--provider ID` it instead offers a [15-minute manual firesale on that account](api.md#manual-firesales-any-provider).
 
 ## Health
 
