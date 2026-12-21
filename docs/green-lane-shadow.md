@@ -373,3 +373,5 @@ branch administration service is introduced.
 The merged Homebrew CI check is also required for live/shadow eligibility and main protection. Release CI selection accepts only `push` or `workflow_dispatch` runs of the CI workflow on main for the exact tagged commit; PR-event runs remain excluded.
 
 Release-check and Homebrew publishing helpers (`scripts/brew-lint.sh`, `scripts/check-homebrew-versions.sh`, `scripts/update-homebrew-cask.sh`) are critical paths and excluded from automated merging.
+
+<!-- Temporary Green Lane lifecycle verification for #518. -->
