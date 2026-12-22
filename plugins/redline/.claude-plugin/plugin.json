@@ -1,0 +1,32 @@
+{
+  "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
+  "name": "redline",
+  "displayName": "Redline",
+  "version": "0.1.0",
+  "description": "Local, budget-aware job dispatcher that puts expiring Claude and Codex subscription capacity to work on queued agent jobs. Check 5-hour and weekly allowances, inspect the queue, and schedule backlog work without burning into active windows.",
+  "author": {
+    "name": "Crouton Creations",
+    "url": "https://www.croutoncreations.com/"
+  },
+  "homepage": "https://croutonhq.com/redline",
+  "repository": "https://github.com/croutoncreations/redline",
+  "license": "Apache-2.0",
+  "icon": "./.claude-plugin/icon.png",
+  "keywords": [
+    "redline",
+    "mcp",
+    "quota",
+    "allowance",
+    "subscription",
+    "scheduling",
+    "capacity",
+    "firesale",
+    "claude",
+    "codex",
+    "local"
+  ],
+  "documentationUrl": "https://github.com/croutoncreations/redline/blob/main/docs/mcp.md",
+  "supportUrl": "https://github.com/croutoncreations/redline/issues",
+  "privacyPolicyUrl": "https://github.com/croutoncreations/redline/blob/main/SECURITY.md",
+  "termsOfServiceUrl": "https://github.com/croutoncreations/redline/blob/main/LICENSE"
+}

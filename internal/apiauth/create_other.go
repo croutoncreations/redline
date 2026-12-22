@@ -10,3 +10,9 @@ import "os"
 func createPrivateFile(path string) (*os.File, error) {
 	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 }
+
+// publishPrivateFile atomically creates path only if it is absent.
+// The caller removes the temporary link after publication.
+func publishPrivateFile(temporary, path string) error {
+	return os.Link(temporary, path)
+}

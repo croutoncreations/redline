@@ -12,6 +12,7 @@ REDLINE_SIGN_IDENTITY="-" \
 
 app_path="${test_root}/Redline.app"
 for executable in \
+  "${app_path}/Contents/MacOS/RedlineDuet" \
   "${app_path}/Contents/MacOS/RedlineMenuBar" \
   "${app_path}/Contents/Resources/bin/redline"; do
   slices="$(lipo -archs "${executable}")"

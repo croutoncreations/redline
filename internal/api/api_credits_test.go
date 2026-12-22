@@ -20,6 +20,7 @@ import (
 	"github.com/croutoncreations/redline/internal/decision"
 	"github.com/croutoncreations/redline/internal/domain"
 	"github.com/croutoncreations/redline/internal/store"
+	"github.com/croutoncreations/redline/internal/store/storetest"
 )
 
 const testSessionKey = "sess-SYNTHETICSESSIONKEYFORTESTS0000000"
@@ -90,7 +91,7 @@ func newCreditsServer(t *testing.T, remaining float64, expiresIn time.Duration, 
 		_, _ = fmt.Fprint(w, fixture.body())
 	}))
 	t.Cleanup(platform.Close)
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +266,7 @@ func TestCreditsFloorReservesRunsAlreadyInFlight(t *testing.T) {
 // The reservation is re-checked when the run is admitted, so two dispatches
 // that both decided to run before either was admitted can't both start.
 func TestCreditsAdmissionRechecksTheReservation(t *testing.T) {
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

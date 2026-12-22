@@ -328,7 +328,14 @@ type BankedResets struct {
 	// Expiries is every reported deadline, soonest first. Optional.
 	Expiries []time.Time
 	Details  []BankedReset
+	// ObservedAt is when Available was counted. Optional: when zero, the
+	// snapshot's ObservedAt stands in.
+	ObservedAt time.Time
 }
+
+// maxListedBankedResetExpiries caps how many banked-reset deadlines a
+// snapshot lists. The soonest are kept; the count itself is not capped.
+const maxListedBankedResetExpiries = 100
 
 // ApplyBankedResets copies a reset report onto the snapshot. A nil report
 // leaves the snapshot saying nothing about resets.
@@ -352,11 +359,32 @@ func (s *UsageSnapshot) ApplyBankedResets(resets *BankedResets) {
 		s.BankedResetsExpireAt = &expires
 	}
 	if count > 0 {
+		// The list is bounded independently of the provider's count, so an
+		// implausible count cannot make it allocate one deadline per unit.
+		listed := min(count, maxListedBankedResetExpiries)
 		expiries := resets.Expiries
 		if len(expiries) == 0 {
+			// Judge spendability when the report counted, which can differ
+			// from when the snapshot was observed for a cached report.
+			countedAt := resets.ObservedAt
+			if countedAt.IsZero() {
+				countedAt = s.ObservedAt
+			}
+			// Sort grants before expanding them so even many large grants
+			// allocate at most listed deadlines, keeping the earliest first.
+			var grants []BankedReset
 			for _, detail := range s.BankedResetDetails {
-				if detail.ExpiresAt != nil && detail.ResetsLeft > 0 {
-					expiries = append(expiries, *detail.ExpiresAt)
+				if detail.ExpiresAt != nil && !detail.ExpiresAt.IsZero() && detail.Spendable(countedAt) {
+					grants = append(grants, detail)
+				}
+			}
+			sort.Slice(grants, func(i, j int) bool { return grants[i].ExpiresAt.Before(*grants[j].ExpiresAt) })
+			for _, grant := range grants {
+				for range min(grant.ResetsLeft, listed-len(expiries)) {
+					expiries = append(expiries, *grant.ExpiresAt)
+				}
+				if len(expiries) == listed {
+					break
 				}
 			}
 		}
@@ -366,8 +394,8 @@ func (s *UsageSnapshot) ApplyBankedResets(resets *BankedResets) {
 			}
 		}
 		sort.Slice(s.BankedResetsExpiries, func(i, j int) bool { return s.BankedResetsExpiries[i].Before(s.BankedResetsExpiries[j]) })
-		if len(s.BankedResetsExpiries) > count {
-			s.BankedResetsExpiries = s.BankedResetsExpiries[:count]
+		if len(s.BankedResetsExpiries) > listed {
+			s.BankedResetsExpiries = s.BankedResetsExpiries[:listed]
 		}
 		if s.BankedResetsExpireAt == nil && len(s.BankedResetsExpiries) > 0 {
 			soonest := s.BankedResetsExpiries[0]
@@ -775,7 +803,7 @@ func evaluateSessionOnly(in Input) Result {
 	result.RollingDispatchable = remaining - in.SessionReserve
 	if result.RollingDispatchable <= 0 {
 		result.Decision = Wait
-		result.Reason = "5-hour reserve protected (weekly limit not reported; session-only policy)"
+		result.Reason = ReasonSessionReserveProtected
 		return applyForcedFiresale(in, result, false)
 	}
 	result.Decision = Admit
@@ -805,6 +833,20 @@ func applyForcedFiresale(in Input, result Result, room bool) Result {
 		result.Reason = "manual firesale; running queued work before the deadline"
 	}
 	return result
+}
+
+// The reasons a WAIT gives when the 5-hour window, not the weekly one, is
+// what held dispatch: the window is down to its protected reserve.
+const (
+	ReasonShortReserveProtected   = "current 5-hour reserve protected"
+	ReasonSessionReserveProtected = "5-hour reserve protected (weekly limit not reported; session-only policy)"
+)
+
+// IsShortWindowBlock reports whether a decision reason means the 5-hour
+// window held dispatch. Stored dispatch attempts keep the reason, so this
+// also classifies history.
+func IsShortWindowBlock(reason string) bool {
+	return reason == ReasonShortReserveProtected || reason == ReasonSessionReserveProtected
 }
 
 func evaluateSlots(in Input) Result {
@@ -840,7 +882,7 @@ func evaluateSlots(in Input) Result {
 	}
 	if dispatchable <= 0 {
 		result.Decision = Wait
-		result.Reason = "current 5-hour reserve protected"
+		result.Reason = ReasonShortReserveProtected
 		return result
 	}
 	if overflow > in.TriggerMargin {
