@@ -9,6 +9,8 @@ and *jobs* in the dashboard and README.
 
 - `cmd/redline`: the single binary (service, CLI, MCP). `cmd/green-lane-*`: repo PR automation,
   not part of the product (see `docs/green-lane-shadow.md`).
+- `plugins/redline/`: Claude Code plugin packaging for `redline mcp` (local only; see
+  `docs/claude-code-plugin.md`). Do not submit it to external marketplaces unless asked.
 - `internal/`: all Go packages. `internal/api` is the HTTP service; the web dashboard and the `/m`
   mobile PWA are static files in `internal/api/dashboard/`, embedded via `go:embed`.
   `internal/store` owns SQLite and its migrations.

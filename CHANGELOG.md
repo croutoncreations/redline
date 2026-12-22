@@ -21,6 +21,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   env or `0600` file Bearer credentials (never YAML). Webhook, callback, and status URLs must be
   HTTPS except on loopback. See [docs/grok-bot.md](docs/grok-bot.md) and
   `examples/grok-bot-profile.yaml`.
+- A local Claude Code plugin packages Redline MCP with setup, capacity checks and job queueing skills. See [the plugin guide](docs/claude-code-plugin.md).
+
 - Claude Code jobs that stop because the account hit its usage limit now resume after the
   limit resets. Enable **Retry after the usage limit resets** on the profile to opt in.
   With Git worktree and DevX workspaces, the next
