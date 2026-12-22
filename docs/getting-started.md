@@ -46,12 +46,18 @@ reset time. When a five-hour limit exists, Redline shows that too.
 
 Usage monitoring does not enable automatic dispatch.
 
+If a ChatGPT Pro/Business or Claude subscription grants you monthly API credit, you can add it
+as its own account with `redline account add-openai-credits` or `add-claude-credits` (these need
+a release newer than 0.1.13); see [API credits](scheduling.md#openai-api-credits).
+
 ## 3. Create an execution profile
 
 Continue to **Workspace** in the first-run guide. Redline preselects the account, directly
 compatible installed harness, and discovered model when possible. It also defaults to an isolated
 Git worktree. Choose a profile name, repository path, and base branch. You can edit the result
-later under **Profiles**.
+later under **Profiles**. For local Git worktrees, Redline checks the repository directory and
+base branch before saving; correct the field if the path is missing, is not a Git checkout, or
+has no commit yet.
 
 The fields mean:
 
@@ -68,8 +74,11 @@ interactively before asking it to run unattended.
 
 The last guide step creates the first job. Give it a name and bounded prompt, then review its
 account, harness, model, workspace, cadence, and activation state. Because this is a job you
-explicitly chose to create, it is saved **enabled**. The global scheduler is still off on a stock
-installation, so the job waits until you deliberately enable scheduling.
+explicitly chose to create, it is saved **enabled**. For a first job with no other jobs or run history,
+**Create job & enable scheduling** turns on automatic dispatch immediately. **Queue only**
+keeps it off. If scheduling turns on while you are editing, review the updated choice before saving. If another job appears before the change takes effect, Redline saves your job
+and asks you to review the queue. If scheduling is already on,
+**Create enabled job** lets the job run as soon as your policy allows.
 
 Later, choose **+ New job** to add another job from an editable prompt preset or from scratch. New
 jobs default to **Enabled after creation**; clear that option when you intentionally want to save a
@@ -78,18 +87,27 @@ high-risk test gap.
 
 The **Run when** setting controls how much spare capacity must accumulate:
 
-- **Behind pace** runs earliest.
-- **Well behind pace** waits for a larger weekly surplus.
-- **Capacity likely to expire** is the most conservative tier.
+- **Standard surplus** runs earliest.
+- **High surplus** waits for a larger weekly surplus.
+- **Near expiry** waits until capacity is likely to expire.
+- **Firesale (lots expiring)** only unlocks when the policy's firesale trigger fires.
 
 Priority only orders jobs that are already eligible. For recurring jobs, set a minimum interval and
 optionally require the repository to change before another run.
 
 ## 5. Enable dispatch deliberately
 
-Review the queue and profiles, then set `scheduler.enabled` to `true` in Redline's configuration
-and restart the app. The dashboard's **Scheduler off** banner shows this instruction while global
-scheduling is disabled. Start with the **Standard** policy. The provider card explains the latest
+Review the queue and profiles. Choose **Enable scheduling…** in the dashboard and confirm.
+You can also use the Mac menu, the mobile dashboard, the Android Capacity screen, or
+`redline scheduler enable`. These controls apply immediately to all enabled jobs and save
+the setting in the service configuration. To turn it off, open **Settings** (under **…** on Mac)
+or run `redline scheduler disable`. Active runs continue.
+
+If you edit `redline.yaml` by hand, quit Redline or stop the service first, then restart it
+after saving. This prevents a simultaneous scheduling change from overwriting your edit.
+
+Start with the **Standard** policy. The provider card
+explains the latest
 `WAIT` or `RUN` decision and estimates when the next tier will become eligible if usage does not
 change.
 

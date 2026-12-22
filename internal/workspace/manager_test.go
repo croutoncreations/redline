@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -29,6 +33,136 @@ func TestExistingDirectoryWorkspace(t *testing.T) {
 	}
 }
 
+func TestGitWorktreeIgnoresRedlineDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("git-worktree integration uses POSIX paths")
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	for _, linked := range []bool{false, true} {
+		for _, subdirectory := range []bool{false, true} {
+			t.Run(fmt.Sprintf("linked=%t/subdirectory=%t", linked, subdirectory), func(t *testing.T) {
+				repo := t.TempDir()
+				gitWorkspaceTest(t, repo, "init")
+				const gitignore = "# user-maintained ignore rules\n/build/\n"
+				if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte(gitignore), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				gitWorkspaceTest(t, repo, "add", ".gitignore")
+				gitWorkspaceTest(t, repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "initial")
+				if linked {
+					checkout := filepath.Join(t.TempDir(), "linked")
+					gitWorkspaceTest(t, repo, "worktree", "add", "-b", "linked", checkout)
+					repo = checkout
+				}
+				if subdirectory {
+					repo = filepath.Join(repo, "component")
+					if err := os.Mkdir(repo, 0o755); err != nil {
+						t.Fatal(err)
+					}
+				}
+				manager := workspace.Manager{}
+				for _, run := range []string{"run-1", "run-2"} {
+					_, err := manager.Prepare(context.Background(), run, "Task", domain.ExecutionProfile{
+						WorkspaceProvider: "git-worktree", Repository: repo,
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					if status := gitWorkspaceTest(t, repo, "status", "--porcelain", "--untracked-files=all"); status != "" {
+						t.Fatalf("git status = %q, want clean checkout", status)
+					}
+				}
+				ignorePath := filepath.Join(repo, ".redline", ".gitignore")
+				got, err := os.ReadFile(ignorePath)
+				if err != nil || string(got) != "*\n" {
+					t.Fatalf("managed .gitignore = %q, err=%v", got, err)
+				}
+				info, err := os.Stat(ignorePath)
+				if err != nil || info.Mode().Perm() != 0o600 {
+					t.Fatalf("managed .gitignore must have mode 0600: %v, err=%v", info, err)
+				}
+				root := strings.TrimSpace(gitWorkspaceTest(t, repo, "rev-parse", "--show-toplevel"))
+				if got, err := os.ReadFile(filepath.Join(root, ".gitignore")); err != nil || string(got) != gitignore {
+					t.Fatalf("tracked .gitignore changed: %q, err=%v", got, err)
+				}
+			})
+		}
+	}
+}
+
+func TestGitFixtureIgnoresInheritedDirectory(t *testing.T) {
+	t.Setenv("GIT_DIR", filepath.Join(t.TempDir(), "inherited.git"))
+	repo := t.TempDir()
+	gitWorkspaceTest(t, repo, "init")
+	if _, err := os.Stat(filepath.Join(repo, ".git", "HEAD")); err != nil {
+		t.Fatalf("fixture did not initialize the selected repository: %v", err)
+	}
+}
+
+func gitWorkspaceTest(t *testing.T, repo string, args ...string) string {
+	t.Helper()
+	command := exec.Command("git", append([]string{"-C", repo}, args...)...)
+	// Drop inherited repository overrides such as GIT_DIR so fixture commands
+	// always target repo, even when the suite runs from a Git hook.
+	for _, entry := range os.Environ() {
+		if !strings.HasPrefix(strings.ToUpper(entry), "GIT_") {
+			command.Env = append(command.Env, entry)
+		}
+	}
+	command.Env = append(command.Env, "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1")
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, output)
+	}
+	return string(output)
+}
+
+func TestGitWorktreePreservesExistingIgnoreFile(t *testing.T) {
+	repo := t.TempDir()
+	redline := filepath.Join(repo, ".redline")
+	if err := os.Mkdir(redline, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const contents = "# user rules\nworktrees/\n"
+	ignorePath := filepath.Join(redline, ".gitignore")
+	if err := os.WriteFile(ignorePath, []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manager := workspace.Manager{Runner: &fakeRunner{run: func(command redprocess.Command) (int, error) {
+		return 0, os.MkdirAll(filepath.Join(redline, "worktrees", "run-1"), 0o700)
+	}}}
+	if _, err := manager.Prepare(context.Background(), "run-1", "Task", domain.ExecutionProfile{
+		WorkspaceProvider: "git-worktree", Repository: repo,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(ignorePath); err != nil || string(got) != contents {
+		t.Fatalf("existing .gitignore changed: %q, err=%v", got, err)
+	}
+}
+
+func TestGitWorktreeSkipsIgnoreFileInSymlinkDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows symlink creation requires special privileges")
+	}
+	repo, target := t.TempDir(), t.TempDir()
+	if err := os.Symlink(target, filepath.Join(repo, ".redline")); err != nil {
+		t.Fatal(err)
+	}
+	manager := workspace.Manager{Runner: &fakeRunner{run: func(command redprocess.Command) (int, error) {
+		return 0, os.MkdirAll(filepath.Join(repo, ".redline", "worktrees", "run-1"), 0o700)
+	}}}
+	if _, err := manager.Prepare(context.Background(), "run-1", "Task", domain.ExecutionProfile{
+		WorkspaceProvider: "git-worktree", Repository: repo,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(target, ".gitignore")); !os.IsNotExist(err) {
+		t.Fatalf("must not create .gitignore through a symlink: %v", err)
+	}
+}
+
 func TestGitWorktreeWorkspaceUsesIsolatedBranch(t *testing.T) {
 	repo := t.TempDir()
 	runner := &fakeRunner{run: func(command redprocess.Command) (int, error) {
@@ -46,6 +180,66 @@ func TestGitWorktreeWorkspaceUsesIsolatedBranch(t *testing.T) {
 	}
 	if got.Branch != "redline/run-1" || got.Directory != filepath.Join(repo, ".redline", "worktrees", "run-1") {
 		t.Fatalf("workspace = %#v", got)
+	}
+}
+
+func TestGitWorktreeParentDirectoryIsPrivate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not report POSIX permission bits")
+	}
+	repo := t.TempDir()
+	runner := &fakeRunner{run: func(command redprocess.Command) (int, error) {
+		return 0, os.MkdirAll(filepath.Join(repo, ".redline", "worktrees", "run-1"), 0o755)
+	}}
+	manager := workspace.Manager{Runner: runner}
+	if _, err := manager.Prepare(context.Background(), "run-1", "Task", domain.ExecutionProfile{
+		WorkspaceProvider: "git-worktree", Repository: repo, BaseBranch: "main",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".redline", filepath.Join(".redline", "worktrees")} {
+		path := filepath.Join(repo, name)
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatalf("stat %s: %v", path, err)
+		}
+		if mode := info.Mode().Perm(); mode != 0o700 {
+			t.Fatalf("%s mode = %o, want 0700 (worktrees hold a checkout plus anything the agent or hooks write, and must not be world-traversable)", path, mode)
+		}
+	}
+}
+
+func TestGitWorktreeTightensExistingPermissiveParents(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not report POSIX permission bits")
+	}
+	repo := t.TempDir()
+	parent := filepath.Join(repo, ".redline", "worktrees")
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{filepath.Join(repo, ".redline"), parent} {
+		if err := os.Chmod(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runner := &fakeRunner{run: func(command redprocess.Command) (int, error) {
+		return 0, os.MkdirAll(filepath.Join(parent, "run-1"), 0o755)
+	}}
+	manager := workspace.Manager{Runner: runner}
+	if _, err := manager.Prepare(context.Background(), "run-1", "Task", domain.ExecutionProfile{
+		WorkspaceProvider: "git-worktree", Repository: repo, BaseBranch: "main",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{filepath.Join(repo, ".redline"), parent} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mode := info.Mode().Perm(); mode != 0o700 {
+			t.Fatalf("%s mode = %o, want an existing 0755 parent tightened to 0700", path, mode)
+		}
 	}
 }
 
@@ -350,6 +544,104 @@ func TestCleanupPoliciesControlWorkspaceRemoval(t *testing.T) {
 	}
 }
 
+func TestGitWorktreeCleanupRemovesOnlyManagedWorktrees(t *testing.T) {
+	repo := t.TempDir()
+	root := filepath.Join(repo, ".redline", "worktrees")
+	managed := filepath.Join(root, "run-1")
+	tests := []struct {
+		name      string
+		directory string
+		wantRun   bool
+	}{
+		{name: "managed worktree", directory: managed, wantRun: true},
+		{name: "managed root itself", directory: root},
+		{name: "repository checkout", directory: repo},
+		{name: "parent of managed root", directory: filepath.Join(repo, ".redline")},
+		{name: "dotdot escape", directory: filepath.Join(root, "..", "..", "other")},
+		{name: "sibling with shared prefix", directory: root + "-evil"},
+		{name: "unrelated directory", directory: t.TempDir()},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var got []redprocess.Command
+			manager := workspace.Manager{Runner: &fakeRunner{run: func(command redprocess.Command) (int, error) {
+				got = append(got, command)
+				return 0, nil
+			}}}
+			err := manager.Cleanup(context.Background(), workspace.CleanupRequest{
+				Success:   true,
+				Profile:   domain.ExecutionProfile{WorkspaceProvider: "git-worktree", Repository: repo, CleanupPolicy: "always"},
+				Workspace: domain.Workspace{Directory: test.directory},
+			})
+			if test.wantRun {
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := []string{"-C", repo, "worktree", "remove", "--force", test.directory}
+				if len(got) != 1 || got[0].Name != "git" || !slices.Equal(got[0].Args, want) {
+					t.Fatalf("commands = %#v, want git %q", got, want)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "refusing to clean workspace") {
+				t.Fatalf("err = %v, want refusal", err)
+			}
+			if len(got) != 0 {
+				t.Fatalf("ran %#v for a directory outside the managed root", got)
+			}
+		})
+	}
+}
+
+func TestGitWorktreeCleanupFailureIncludesGitStderr(t *testing.T) {
+	repo := t.TempDir()
+	directory := filepath.Join(repo, ".redline", "worktrees", "run-1")
+	manager := workspace.Manager{Runner: &fakeRunner{run: func(command redprocess.Command) (int, error) {
+		_, _ = io.WriteString(command.Stderr, "fatal: cannot remove a locked working tree\n")
+		return 128, nil
+	}}}
+	err := manager.Cleanup(context.Background(), workspace.CleanupRequest{
+		Success:   true,
+		Profile:   domain.ExecutionProfile{WorkspaceProvider: "git-worktree", Repository: repo, CleanupPolicy: "always"},
+		Workspace: domain.Workspace{Directory: directory},
+	})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	for _, want := range []string{"locked working tree", "code 128", "git-worktree", directory} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q missing %q", err.Error(), want)
+		}
+	}
+}
+
+func TestCleanupRejectsUnknownPolicyAndProvider(t *testing.T) {
+	manager := workspace.Manager{Runner: &fakeRunner{run: func(redprocess.Command) (int, error) {
+		t.Fatal("runner must not be called")
+		return 0, nil
+	}}}
+	for name, test := range map[string]struct {
+		profile domain.ExecutionProfile
+		want    string
+	}{
+		"policy":   {domain.ExecutionProfile{WorkspaceProvider: "git-worktree", Repository: t.TempDir(), CleanupPolicy: "sometimes"}, "unsupported cleanup_policy"},
+		"provider": {domain.ExecutionProfile{WorkspaceProvider: "mystery", Repository: t.TempDir(), CleanupPolicy: "always"}, "unsupported workspace_provider"},
+	} {
+		err := manager.Cleanup(context.Background(), workspace.CleanupRequest{Success: true, Profile: test.profile})
+		if err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("%s: err = %v, want error containing %q", name, err, test.want)
+		}
+	}
+	for _, provider := range []string{"existing-directory", "command", "runtime-owned"} {
+		err := manager.Cleanup(context.Background(), workspace.CleanupRequest{
+			Success: true, Profile: domain.ExecutionProfile{WorkspaceProvider: provider, CleanupPolicy: "always"},
+		})
+		if err != nil {
+			t.Errorf("%s: %v", provider, err)
+		}
+	}
+}
+
 type fakeRunner struct {
 	run func(redprocess.Command) (int, error)
 }
@@ -362,4 +654,209 @@ func (f *fakeRunner) Run(_ context.Context, command redprocess.Command) (int, er
 		command.Stderr = &bytes.Buffer{}
 	}
 	return f.run(command)
+}
+
+// A service started from a Git hook or agent inherits GIT_DIR and friends.
+// They override -C, so a worktree add would land in the wrong repository.
+func TestGitWorktreeIgnoresInheritedGitEnvironment(t *testing.T) {
+	initRepo := func() string {
+		dir := t.TempDir()
+		gitWorkspaceTest(t, dir, "init", "-b", "main")
+		gitWorkspaceTest(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-m", "init")
+		return dir
+	}
+	repo, other := initRepo(), initRepo()
+	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
+	t.Setenv("GIT_WORK_TREE", other)
+
+	got, err := workspace.Manager{}.Prepare(context.Background(), "run-1", "Task", domain.ExecutionProfile{
+		WorkspaceProvider: "git-worktree", Repository: repo, BaseBranch: "main",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Directory != filepath.Join(repo, ".redline", "worktrees", "run-1") {
+		t.Fatalf("directory = %q", got.Directory)
+	}
+	cmd := exec.Command("git", "-C", other, "branch", "--list", "redline/run-1")
+	for _, entry := range os.Environ() {
+		if !strings.HasPrefix(entry, "GIT_") {
+			cmd.Env = append(cmd.Env, entry)
+		}
+	}
+	out, _ := cmd.CombinedOutput()
+	if strings.TrimSpace(string(out)) != "" {
+		t.Fatalf("branch created in the unrelated repository: %s", out)
+	}
+}
+
+func TestGitRevisionResolverIgnoresInheritedGitEnvironment(t *testing.T) {
+	runner := &revisionRunner{}
+	t.Setenv("GIT_DIR", "/elsewhere/.git")
+	t.Setenv("GIT_WORK_TREE", "/elsewhere")
+	_, err := workspace.GitRevisionResolver{Runner: runner}.Resolve(context.Background(), domain.ExecutionProfile{
+		Repository: "/repo", BaseBranch: "main",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range runner.command.Env {
+		if strings.HasPrefix(strings.ToUpper(entry), "GIT_") {
+			t.Fatalf("resolver passed %q to git", entry)
+		}
+	}
+	if runner.command.Env == nil {
+		t.Fatal("resolver left the environment unset, so git inherits GIT_DIR")
+	}
+}
+
+func assertErrorContains(t *testing.T, err error, wants ...string) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	for _, want := range wants {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q missing %q", err.Error(), want)
+		}
+	}
+}
+
+func TestPrepareRepositoryProblemsNameThePathAndCause(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "gone")
+	file := filepath.Join(t.TempDir(), "file.txt")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manager := workspace.Manager{}
+	profile := func(repository string) domain.ExecutionProfile {
+		return domain.ExecutionProfile{WorkspaceProvider: "git-worktree", Repository: repository}
+	}
+
+	_, err := manager.Prepare(context.Background(), "run-1", "Task", profile(missing))
+	assertErrorContains(t, err, `workspace_provider "git-worktree"`, "cannot stat "+missing, "no such file or directory")
+
+	_, err = manager.Prepare(context.Background(), "run-1", "Task", profile(file))
+	assertErrorContains(t, err, file+" exists but is not a directory")
+
+	_, err = manager.Prepare(context.Background(), "run-1", "Task", profile(""))
+	assertErrorContains(t, err, `workspace_provider "git-worktree" requires repository`)
+}
+
+func TestPrepareRejectsUnknownProviderListingValidOnes(t *testing.T) {
+	_, err := workspace.Manager{}.Prepare(context.Background(), "run-1", "Task", domain.ExecutionProfile{
+		WorkspaceProvider: "docker", Repository: t.TempDir(),
+	})
+	assertErrorContains(t, err, `"docker"`, "existing-directory", "git-worktree", "devx", "command", "runtime-owned")
+}
+
+func TestSetupHookFailureNamesDirectoryAndLogFiles(t *testing.T) {
+	repo := t.TempDir()
+	artifacts := t.TempDir()
+	runner := &fakeRunner{run: func(command redprocess.Command) (int, error) {
+		_, _ = io.WriteString(command.Stderr, "npm ERR! secret-token-value\n")
+		return 7, nil
+	}}
+	manager := workspace.Manager{Runner: runner, OutputDirectory: artifacts}
+	_, err := manager.Prepare(context.Background(), "run-9", "Task", domain.ExecutionProfile{
+		WorkspaceProvider: "existing-directory", Repository: repo, PrepareCommand: "npm ci",
+	})
+	assertErrorContains(t, err, "exited with code 7", repo, "run run-9",
+		filepath.Join(artifacts, "run-9.prepare.stderr.log"))
+	if strings.Contains(err.Error(), "secret-token-value") {
+		t.Errorf("hook stderr must stay in the 0600 log file, not the error: %q", err)
+	}
+}
+
+func TestFinalizeHookFailureNamesWorkspaceRunAndLogFiles(t *testing.T) {
+	artifacts := t.TempDir()
+	runner := &fakeRunner{run: func(redprocess.Command) (int, error) { return 3, nil }}
+	manager := workspace.Manager{Runner: runner, OutputDirectory: artifacts}
+	err := manager.Finalize(context.Background(), workspace.FinalizeRequest{
+		RunID: "run-4", Status: "failed",
+		Profile:   domain.ExecutionProfile{FinalizeCommand: "push-branch"},
+		Workspace: domain.Workspace{Directory: "/tmp/work"},
+	})
+	assertErrorContains(t, err, "exited with code 3", "/tmp/work", "run run-4", "status failed",
+		filepath.Join(artifacts, "run-4.finalize.stderr.log"))
+
+	err = workspace.Manager{Runner: runner}.Finalize(context.Background(), workspace.FinalizeRequest{
+		RunID:     "run-4",
+		Profile:   domain.ExecutionProfile{FinalizeCommand: "push-branch"},
+		Workspace: domain.Workspace{Directory: "/tmp/work"},
+	})
+	assertErrorContains(t, err, "hook output was not captured")
+}
+
+func TestCommandWorkspaceBadOutputDescribesButDoesNotEchoOutput(t *testing.T) {
+	repo := t.TempDir()
+	prepare := func(output string, exit int) error {
+		runner := &fakeRunner{run: func(command redprocess.Command) (int, error) {
+			_, _ = io.WriteString(command.Stdout, output)
+			return exit, nil
+		}}
+		_, err := workspace.Manager{Runner: runner}.Prepare(context.Background(), "run-1", "Task", domain.ExecutionProfile{
+			WorkspaceProvider: "command", Repository: repo, PrepareCommand: "prepare-workspace",
+		})
+		return err
+	}
+
+	assertErrorContains(t, prepare("Cloning into 'x'...\n", 0), "working_directory", "got 19 bytes of output")
+	if err := prepare(`token=hunter2-secret`, 0); err == nil || strings.Contains(err.Error(), "hunter2") {
+		t.Errorf("malformed prepare output must not be echoed into the stored error: %v", err)
+	}
+	assertErrorContains(t, prepare("", 0), "empty output")
+	assertErrorContains(t, prepare(`{"branch":"b"}`, 0), "unusable working_directory", "did not return working_directory")
+	missing := filepath.Join(repo, "nope")
+	payload, err := json.Marshal(map[string]string{"working_directory": missing})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertErrorContains(t, prepare(string(payload), 0), "cannot stat "+missing)
+	assertErrorContains(t, prepare("", 2), "code 2", repo)
+}
+
+func TestCommandWorkspaceFailureDoesNotEchoStderr(t *testing.T) {
+	output := t.TempDir()
+	repo := t.TempDir()
+	runner := &fakeRunner{run: func(command redprocess.Command) (int, error) {
+		_, _ = io.WriteString(command.Stderr, "token=hunter2-secret\n")
+		return 3, nil
+	}}
+	_, err := workspace.Manager{Runner: runner, OutputDirectory: output}.Prepare(context.Background(), "run-1", "Task", domain.ExecutionProfile{
+		WorkspaceProvider: "command", Repository: repo, PrepareCommand: "prepare-workspace",
+	})
+	path := workspace.ArtifactPath(output, "run-1", "prepare", "stderr")
+	assertErrorContains(t, err, "code 3", repo, path)
+	if data, err := os.ReadFile(path); err != nil || string(data) != "token=hunter2-secret\n" {
+		t.Fatal("missing private prepare diagnostic")
+	}
+	if strings.Contains(err.Error(), "hunter2") {
+		t.Errorf("prepare command stderr must not be echoed into the stored error: %v", err)
+	}
+}
+
+func TestRuntimeOwnedPrepareCommandErrorDoesNotEchoCommand(t *testing.T) {
+	repo := t.TempDir()
+	_, err := workspace.Manager{}.Prepare(context.Background(), "run-1", "Task", domain.ExecutionProfile{
+		WorkspaceProvider: "runtime-owned", Repository: repo, PrepareCommand: "deploy --token=hunter2-secret",
+	})
+	assertErrorContains(t, err, "does not support prepare_command", repo)
+	if strings.Contains(err.Error(), "hunter2") {
+		t.Errorf("prepare_command value must not be echoed into the stored error: %v", err)
+	}
+}
+
+func TestCleanupErrorsNameWorkspaceAndValidValues(t *testing.T) {
+	manager := workspace.Manager{}
+	err := manager.Cleanup(context.Background(), workspace.CleanupRequest{
+		Profile: domain.ExecutionProfile{CleanupPolicy: "sometimes", WorkspaceProvider: "devx"},
+	})
+	assertErrorContains(t, err, `"sometimes"`, "never", "on_success", "always")
+
+	err = manager.Cleanup(context.Background(), workspace.CleanupRequest{
+		Profile:   domain.ExecutionProfile{CleanupPolicy: "always", WorkspaceProvider: "devx"},
+		Workspace: domain.Workspace{Directory: "/tmp/work"},
+	})
+	assertErrorContains(t, err, "/tmp/work", "session id")
 }

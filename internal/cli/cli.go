@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,6 +26,7 @@ import (
 	"github.com/croutoncreations/redline/internal/api"
 	"github.com/croutoncreations/redline/internal/apiauth"
 	"github.com/croutoncreations/redline/internal/apiclient"
+	"github.com/croutoncreations/redline/internal/apicredits"
 	"github.com/croutoncreations/redline/internal/appdir"
 	"github.com/croutoncreations/redline/internal/artifacts"
 	"github.com/croutoncreations/redline/internal/calibration"
@@ -33,8 +35,12 @@ import (
 	"github.com/croutoncreations/redline/internal/decision"
 	"github.com/croutoncreations/redline/internal/demo"
 	"github.com/croutoncreations/redline/internal/domain"
+	"github.com/croutoncreations/redline/internal/harness"
 	"github.com/croutoncreations/redline/internal/launchmetrics"
 	"github.com/croutoncreations/redline/internal/mcpserver"
+	"github.com/croutoncreations/redline/internal/pairing"
+	"github.com/croutoncreations/redline/internal/relay"
+	"github.com/croutoncreations/redline/internal/resetsignal"
 	autoscheduler "github.com/croutoncreations/redline/internal/scheduler"
 	"github.com/croutoncreations/redline/internal/store"
 	"github.com/croutoncreations/redline/internal/version"
@@ -53,6 +59,9 @@ type schedulerResponse struct {
 	Run          *domain.Run            `json:"run,omitempty"`
 }
 
+// defaultConfigPath is the --config value when the flag is not given.
+const defaultConfigPath = "redline.yaml"
+
 func Run(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 	return RunWithInput(args, os.Stdin, stdout, stderr, now)
 }
@@ -66,7 +75,7 @@ func RunWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer, now 
 	}
 	global := flag.NewFlagSet("redline", flag.ContinueOnError)
 	global.SetOutput(stderr)
-	configPath := global.String("config", "redline.yaml", "service configuration file")
+	configPath := global.String("config", defaultConfigPath, "service configuration file")
 	apiURL := global.String("api", "http://127.0.0.1:7436", "Redline service API URL")
 	showVersion := global.Bool("version", false, "print the Redline version and exit")
 	if err := global.Parse(args); err != nil {
@@ -78,16 +87,43 @@ func RunWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer, now 
 	}
 	remaining := global.Args()
 	if len(remaining) == 0 {
-		fmt.Fprintln(stderr, "usage: redline [--api URL] <serve|demo|mcp|health|decision|status|calibration|capacity|metrics|token|usage|task|later|profile|scheduler|run|notification|candidates|pause|resume|pair|version>")
+		fmt.Fprintln(stderr, "usage: redline [--api URL] <serve|dashboard|demo|mcp|health|decision|status|calibration|capacity|metrics|token|usage|task|later|profile|scheduler|run|notification|reset|firesale|candidates|pause|resume|pair|devices|relay|account|version>")
 		return 1
+	}
+	// The public reset preview is standalone and unauthenticated. Handle it
+	// before constructing the service client so it never reads a local token.
+	if remaining[0] == "reset" && (len(remaining) < 2 || (remaining[1] != "redeem" && remaining[1] != "signals" && remaining[1] != "firesale")) {
+		return runResetPreview(remaining[1:], stdout, stderr, now)
 	}
 	client := apiclient.Client{BaseURL: *apiURL, Token: clientToken(*configPath)}
 	switch remaining[0] {
+	case "firesale":
+		return runManualFiresale(client, remaining[1:], stdout, stderr)
+	case "reset":
+		if remaining[1] == "firesale" {
+			return runResetFiresale(client, remaining[2:], stdout, stderr)
+		}
+		if remaining[1] == "signals" {
+			if len(remaining) != 2 {
+				fmt.Fprintln(stderr, "usage: redline reset signals")
+				return 1
+			}
+			var state resetsignal.State
+			if err := client.Do(context.Background(), http.MethodGet, "/v1/reset-signals", nil, &state); err != nil {
+				fmt.Fprintln(stderr, err)
+				return 1
+			}
+			writeJSON(stdout, state)
+			return 0
+		}
+		return runResetRedeem(client, remaining[2:], stdin, stdout, stderr, now)
 	case "version":
 		fmt.Fprintln(stdout, version.String())
 		return 0
 	case "serve":
 		return runServe(remaining[1:], *configPath, stdout, stderr, now)
+	case "dashboard":
+		return runDashboard(client, remaining[1:], stdout, stderr, openInBrowser)
 	case "demo":
 		return runDemo(remaining[1:], stdout, stderr, now)
 	case "mcp":
@@ -134,6 +170,38 @@ func RunWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer, now 
 		return runProviderControl(client, remaining[0], remaining[1:], stdout, stderr)
 	case "pair":
 		return runPair(client, remaining[1:], *configPath, stdout, stderr)
+	case "devices":
+		return runDevices(client, remaining[1:], stdout, stderr)
+	case "relay":
+		return runRelay(client, remaining[1:], stdout, stderr)
+	case "account":
+		// Profile commands work on this Mac's files, not through the API.
+		if len(remaining) > 1 && remaining[1] == "profiles" {
+			return runAccountProfiles(remaining[2:], *configPath, stdout, stderr)
+		}
+		if len(remaining) > 1 && remaining[1] == "add-profile" {
+			return runAccountAddProfile(remaining[2:], *configPath, stdout, stderr)
+		}
+		if len(remaining) > 1 && remaining[1] == "add-antigravity" {
+			return runAccountAddAntigravity(remaining[2:], *configPath, stdout, stderr)
+		}
+		// API credits accounts and their keys are set up locally: keys never
+		// pass through the HTTP API.
+		if len(remaining) > 1 {
+			switch remaining[1] {
+			case "add-openai-credits":
+				return runAccountAddOpenAICredits(remaining[2:], *configPath, stdin, stdout, stderr)
+			case "add-claude-credits":
+				return runAccountAddClaudeCredits(remaining[2:], *configPath, stdin, stdout, stderr)
+			case "set-session-key":
+				return runAccountSetKey(apicredits.SecretSessionKey, remaining[2:], *configPath, stdin, stdout, stderr)
+			case "set-api-key":
+				return runAccountSetKey(apicredits.SecretAPIKey, remaining[2:], *configPath, stdin, stdout, stderr)
+			case "clear-keys":
+				return runAccountClearKeys(remaining[2:], *configPath, stdout, stderr)
+			}
+		}
+		return runAccount(client, remaining[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "unknown command %q\n", remaining[0])
 		return 1
@@ -145,16 +213,47 @@ func writeHelp(output io.Writer) {
 	fmt.Fprintln(output, "")
 	fmt.Fprintln(output, "usage: redline [--api URL] [--config FILE] <command>")
 	fmt.Fprintln(output, "")
-	fmt.Fprintln(output, "commands: serve, demo, mcp, health, decision, status, calibration, capacity, metrics, token,")
-	fmt.Fprintln(output, "          usage, task, later, profile, scheduler, run, notification, candidates, pause, resume,")
-	fmt.Fprintln(output, "          pair, version")
+	fmt.Fprintln(output, "commands: serve, dashboard, demo, mcp, health, decision, status, calibration, capacity, metrics, token,")
+	fmt.Fprintln(output, "          usage, task, later, profile, scheduler, run, notification, reset, candidates, pause, resume,")
+	fmt.Fprintln(output, "          firesale, pair, devices, relay, account, version")
 	fmt.Fprintln(output, "")
 	fmt.Fprintln(output, `later "<text>"       queue a one-off task for this repository; it runs only when usage`)
 	fmt.Fprintln(output, "                     is behind pace and above your reserve")
 	fmt.Fprintln(output, "token rotate --yes   replace the API token and sign out every paired device")
+	fmt.Fprintln(output, "firesale start       --provider ACCOUNT (--for DURATION | --until-reset)")
+	fmt.Fprintln(output, "firesale stop        --provider ACCOUNT; firesale status prints JSON")
 	fmt.Fprintln(output, "")
 	fmt.Fprintln(output, "GitHub:  https://github.com/croutoncreations/redline")
 	fmt.Fprintln(output, "Updates: https://buttondown.com/croutoncreations?utm_source=redline&utm_medium=cli&utm_campaign=redline")
+}
+
+func runResetPreview(args []string, stdout, stderr io.Writer, now func() time.Time) int {
+	if len(args) == 0 || args[0] != "preview" {
+		fmt.Fprintln(stderr, "usage: redline reset preview [--timeout 5s]")
+		return 1
+	}
+	flags := flag.NewFlagSet("reset preview", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	timeout := flags.Duration("timeout", 5*time.Second, "total timeout for each bounded source request")
+	if err := flags.Parse(args[1:]); err != nil {
+		return 1
+	}
+	if flags.NArg() != 0 || *timeout <= 0 || *timeout > 30*time.Second {
+		fmt.Fprintln(stderr, "invalid reset preview arguments; timeout must be between 0 and 30s")
+		return 1
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), *timeout+time.Second)
+	defer cancel()
+	fetcher := resetsignal.Fetcher{
+		Timeout:   *timeout,
+		MaxBody:   256 << 10,
+		UserAgent: "redline-reset-preview/" + version.Version + " (+https://github.com/croutoncreations/redline)",
+		Now:       now,
+	}
+	sources := resetsignal.FetchAll(ctx, fetcher, nil)
+	report := resetsignal.BuildReport(now(), sources)
+	writeJSON(stdout, report)
+	return 0
 }
 
 func runDemo(args []string, stdout, stderr io.Writer, now func() time.Time) int {
@@ -310,14 +409,23 @@ func prepareDemoState(requested string) (string, bool, error) {
 }
 
 func runMetrics(client apiclient.Client, args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 || args[0] != "launch" {
-		fmt.Fprintln(stderr, "usage: redline metrics launch [--days N] [--provider ID]")
+	if len(args) == 0 || (args[0] != "launch" && args[0] != "rollovers") {
+		fmt.Fprintln(stderr, "usage: redline metrics <launch|rollovers> [--days N] [--provider ID] [--exclude-early]")
 		return 1
 	}
-	flags := flag.NewFlagSet("metrics launch", flag.ContinueOnError)
+	report := args[0]
+	defaultDays := 21
+	if report == "rollovers" {
+		defaultDays = 56
+	}
+	flags := flag.NewFlagSet("metrics "+report, flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	days := flags.Int("days", 21, "report window in days")
+	days := flags.Int("days", defaultDays, "report window in days")
 	provider := flags.String("provider", "", "optional configured provider account")
+	var excludeEarly *bool
+	if report == "rollovers" {
+		excludeEarly = flags.Bool("exclude-early", false, "hide early (redeemed or provider-issued) rollovers")
+	}
 	if err := flags.Parse(args[1:]); err != nil || *days < 1 || *days > 365 {
 		if *days < 1 || *days > 365 {
 			fmt.Fprintln(stderr, "--days must be between 1 and 365")
@@ -328,12 +436,18 @@ func runMetrics(client apiclient.Client, args []string, stdout, stderr io.Writer
 	if *provider != "" {
 		values.Set("provider", *provider)
 	}
-	var report launchmetrics.Report
-	if err := client.Do(context.Background(), http.MethodGet, "/v1/metrics/launch?"+values.Encode(), nil, &report); err != nil {
+	if excludeEarly != nil && *excludeEarly {
+		values.Set("exclude_early", "true")
+	}
+	var result any = &launchmetrics.Report{}
+	if report == "rollovers" {
+		result = &launchmetrics.RolloverReport{}
+	}
+	if err := client.Do(context.Background(), http.MethodGet, "/v1/metrics/"+report+"?"+values.Encode(), nil, result); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	writeJSON(stdout, report)
+	writeJSON(stdout, result)
 	return 0
 }
 
@@ -402,14 +516,16 @@ func runTokenRotate(args []string, configPath string, stdout, stderr io.Writer) 
 		fmt.Fprintln(stderr, "Re-run with --yes to confirm.")
 		return 1
 	}
-	// The new token is intentionally not printed: it stays in the protected
-	// file, and `pair --qr` is the supported way to hand it to a device.
+	// Device sessions are bound to the master token that issued them, so
+	// replacing the token file is the whole rotation: no database to find,
+	// and nothing left half done if it fails. The new token is intentionally
+	// not printed; `pair --qr` is the supported way to hand it to a device.
 	if _, err := apiauth.RotateToken(resolvedPath); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
 	fmt.Fprintf(stdout, "Rotated the Redline API token at %s\n", tokenPath)
-	fmt.Fprintln(stdout, "Restart Redline to load it, then run `redline pair --qr` to pair devices again.")
+	fmt.Fprintln(stdout, "Restart Redline to apply it: every paired device, including legacy pairings, is signed out. Then run `redline pair --qr` to pair devices again.")
 	return 0
 }
 
@@ -446,8 +562,11 @@ func runHealth(client apiclient.Client, args []string, stdout, stderr io.Writer)
 }
 
 func runNotifications(client apiclient.Client, args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "test" {
+		return runNotificationTest(client, args[1:], stdout, stderr)
+	}
 	if len(args) != 1 || args[0] != "list" {
-		fmt.Fprintln(stderr, "usage: redline notification list")
+		fmt.Fprintln(stderr, "usage: redline notification <list|test [--event TYPE|all] [--provider ID] [--push] [--json]>")
 		return 1
 	}
 	var deliveries []domain.NotificationDelivery
@@ -459,6 +578,19 @@ func runNotifications(client apiclient.Client, args []string, stdout, stderr io.
 	return 0
 }
 
+// wsaeaddrinuse is Winsock's WSAEADDRINUSE. Windows reports it for a bind to
+// a held address, and syscall.EADDRINUSE does not match it there.
+const wsaeaddrinuse = syscall.Errno(10048)
+
+// addressInUse reports whether a listen error means another process holds the
+// address on the given GOOS.
+func addressInUse(err error, goos string) bool {
+	if errors.Is(err, syscall.EADDRINUSE) {
+		return true
+	}
+	return goos == "windows" && errors.Is(err, wsaeaddrinuse)
+}
+
 func runServe(args []string, configPath string, stdout, stderr io.Writer, now func() time.Time) int {
 	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -466,42 +598,96 @@ func runServe(args []string, configPath string, stdout, stderr io.Writer, now fu
 	if err := flags.Parse(args); err != nil {
 		return 1
 	}
-	cfg, err := config.Load(configPath)
+	// Before anything can start a child process that would inherit it.
+	apicredits.CaptureSessionKeyEnv()
+	cfg, err := config.LoadForService(configPath)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline serve: %v\n", err)
 		return 1
 	}
 	for _, warning := range cfg.Warnings {
 		fmt.Fprintf(stderr, "config %s: %s\n", configPath, warning)
 	}
-	cfg.APIToken, err = apiauth.EnsureToken(configPath)
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
+	// Claim the service boundary before RelayResolver can initialize or update
+	// managed state. A losing second service therefore cannot mutate state.
 	listener, err := net.Listen("tcp", *listen)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline serve: cannot listen on %s: %v\n", *listen, err)
+		if addressInUse(err, runtime.GOOS) {
+			fmt.Fprintf(stderr, "another process (often a running redline service) holds %s; stop it or pass --listen with a different address\n", *listen)
+		}
 		return 1
 	}
 	defer listener.Close()
+	// From this boundary onward service components receive one deep owner, not
+	// separate state, Keychain, issuer, controller, or coordinator capabilities.
+	management, err := config.NewServiceRelayManager(context.Background(), cfg)
+	if err != nil {
+		fmt.Fprintln(stderr, "relay:", err)
+		return 1
+	}
+	var connectionGeneration uint64
+	relayManager := newRelaySupervisor(management, func(snapshot config.ResolvedRelay, tokenSource func() string) (relayDialerRun, error) {
+		connectionGeneration++
+		identity := config.RelayConnectionIdentity{
+			URL: snapshot.URL, SessionID: snapshot.SessionID, ReconnectGeneration: snapshot.ReconnectGeneration,
+			ConnectionGeneration: connectionGeneration,
+		}
+		management.SetConnection(identity, false)
+		dialer, err := newRelayDialer(cfg, snapshot, tokenSource, listener.Addr().String(), management.TriggerRelayEntitlement, func(connected bool) {
+			management.SetConnection(identity, connected)
+		}, func(format string, args ...any) {
+			fmt.Fprintf(stderr, format+"\n", args...)
+		})
+		if err != nil {
+			return nil, err
+		}
+		return dialer.Run, nil
+	})
+	defer relayManager.Close()
+	initialRelay := relayManager.Initial()
+	switch initialRelay.Readiness {
+	case config.RelayReadinessNeedsLicense:
+		fmt.Fprintln(stderr, "relay: needs_license")
+	case config.RelayReadinessUnavailable:
+		fmt.Fprintln(stderr, "relay: unavailable (secure store unavailable)")
+	}
+	cfg.APIToken, err = apiauth.EnsureToken(configPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "redline serve: prepare API token beside config %s: %v\n", configPath, err)
+		return 1
+	}
 	database, err := store.Open(cfg.Database)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline serve: open database %s (from config %s): %v\n", cfg.Database, configPath, err)
 		return 1
 	}
 	defer database.Close()
+	// Usage recorded before accounts were tracked belongs to the provider's
+	// only account, when there is exactly one; otherwise it stays unowned.
+	if _, err := database.AdoptLegacyUsage(context.Background(), cfg.LegacyUsageOwners()); err != nil {
+		fmt.Fprintf(stderr, "redline serve: adopt legacy usage in %s: %v\n", cfg.Database, err)
+		return 1
+	}
 	if err := database.RecoverInterruptedRuns(context.Background(), now()); err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline serve: recover interrupted runs in %s: %v\n", cfg.Database, err)
 		return 1
 	}
+	// Runs interrupted by a crash also left their scratch directories.
+	harness.SweepRunScratch(now())
 	if err := database.RecoverPendingNotificationDeliveries(context.Background(), now()); err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline serve: recover pending notification deliveries in %s: %v\n", cfg.Database, err)
 		return 1
 	}
-	apiServer := api.NewServer(cfg, database, now)
+	cfg.ListenAddress = listener.Addr().String()
+	apiServer := api.NewServerWithRelayManager(cfg, database, now, management)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// HTTP admission and handler draining precede controller/dialer cancellation.
+	// Keeping relay authority services alive during the drain lets every admitted
+	// management transaction finish its prepare/commit/abort protocol.
+	runtimeCtx, stopRuntime := context.WithCancel(context.Background())
+	defer stopRuntime()
 	apiServer.StartScheduler(ctx)
 	server := &http.Server{
 		Addr:              *listen,
@@ -509,26 +695,101 @@ func runServe(args []string, configPath string, stdout, stderr io.Writer, now fu
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	fmt.Fprintf(stdout, "Redline API listening on http://%s\n", listener.Addr())
-	errors := make(chan error, 1)
-	go func() { errors <- server.Serve(listener) }()
+	fmt.Fprintf(stdout, "Open the dashboard: redline --config %s --api %s dashboard\n", shellQuote(configPath), dashboardOrigin(listener.Addr().String()))
+
+	// Remote access is opt-in. The supervisor dials out and follows the same
+	// coordinator observed by API pairing instead of retaining startup state.
+	if initialRelay.CanDial() {
+		fmt.Fprintf(stdout, "Relay enabled via %s\n", initialRelay.URL)
+	}
+	relayDone := make(chan error, 1)
+	go func() { relayDone <- relayManager.Run(runtimeCtx) }()
+	controllerDone := make(chan struct{})
+	go func() {
+		management.Run(runtimeCtx)
+		close(controllerDone)
+	}()
+
+	serverDone := make(chan error, 1)
+	go func() { serverDone <- server.Serve(listener) }()
+	relayFinished := false
+	serverFinished := false
+	exitCode := 0
+
 	select {
-	case err := <-errors:
+	case err := <-serverDone:
+		serverFinished = true
 		stop()
-		apiServer.Wait()
 		if err != nil && err != http.ErrServerClosed {
-			fmt.Fprintln(stderr, err)
-			return 1
+			fmt.Fprintf(stderr, "redline serve: HTTP server on %s stopped: %v\n", listener.Addr(), err)
+			exitCode = 1
+		}
+	case err := <-relayDone:
+		relayFinished = true
+		stop()
+		if err != nil {
+			fmt.Fprintln(stderr, "relay:", err)
+			exitCode = 1
 		}
 	case <-ctx.Done():
-		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := server.Shutdown(shutdown); err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
-		apiServer.Wait()
 	}
-	return 0
+	// The drain budget must exceed the longest legitimate admitted operation
+	// (Configure's up-to-16s hosted-attempt wait, itself bounding a 15s issuer
+	// HTTP call) plus margin, or shutdown can interrupt an already-persisted
+	// mutation and leave its caller without an acknowledgement.
+	shutdown, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	if err := management.CloseAdmission(shutdown); err != nil {
+		fmt.Fprintln(stderr, "relay management shutdown:", err)
+		exitCode = 1
+	}
+	if !serverFinished {
+		if err := server.Shutdown(shutdown); err != nil {
+			fmt.Fprintf(stderr, "redline serve: HTTP shutdown on %s did not finish within 20s: %v\n", listener.Addr(), err)
+			exitCode = 1
+		}
+		<-serverDone
+	}
+	apiServer.Wait()
+	cancel()
+	stopRuntime()
+	if !relayFinished {
+		if err := <-relayDone; err != nil {
+			fmt.Fprintln(stderr, "relay:", err)
+			exitCode = 1
+		}
+	}
+	<-controllerDone
+	return exitCode
+}
+
+// newRelayDialer builds the outbound relay leg for a service that has remote
+// access enabled.
+//
+// The session id has already been resolved from atomically managed state rather
+// than minted per start, so a phone remains paired across service restarts.
+func newRelayDialer(cfg config.Config, snapshot config.ResolvedRelay, tokenSource func() string, localAddr string, signal func(relay.EntitlementSignal), connectionState func(bool), logf func(string, ...any)) (*relay.Dialer, error) {
+	keypair, err := relay.LoadOrCreateKeypair(
+		relay.DefaultKeypairPath(cfg.Relay.KeypairPath, cfg.Database),
+	)
+	if err != nil {
+		return nil, err
+	}
+	sessionID := strings.TrimSpace(snapshot.SessionID)
+	if sessionID == "" {
+		return nil, fmt.Errorf("resolved relay session_id is required when dial is enabled")
+	}
+	return relay.NewDialer(relay.DialerOptions{
+		RelayURL:               snapshot.URL,
+		SessionID:              sessionID,
+		Keypair:                keypair,
+		EntitlementTokenSource: tokenSource,
+		EntitlementSignal:      signal,
+		ConnectionState:        connectionState,
+		Logf:                   logf,
+		// Requests are replayed against this service's own listener, so the
+		// phone reaches exactly the API a local browser would.
+		Forwarder: relay.NewForwarder("http://"+localAddr, &http.Client{Timeout: 30 * time.Second}),
+	}), nil
 }
 
 // resolveTokenConfigPath returns the config path whose API token the running
@@ -541,7 +802,7 @@ func resolveTokenConfigPath(configPath string) string {
 	if _, err := apiauth.ReadToken(configPath); err == nil {
 		return configPath
 	}
-	if configPath != "redline.yaml" {
+	if configPath != defaultConfigPath {
 		return configPath
 	}
 	dataDir, err := appdir.Default()
@@ -588,13 +849,21 @@ func runDecision(client apiclient.Client, args []string, stdout, stderr io.Write
 }
 
 func runStatus(client apiclient.Client, args []string, stdout, stderr io.Writer) int {
-	provider, jsonOutput, ok := providerFlags("status", args, stderr)
+	provider, jsonOutput, ok := providerFlagsMissing("status", args, stderr, func() string {
+		return missingProviderMessage(client)
+	})
 	if !ok {
 		return 1
 	}
 	var snapshot decision.UsageSnapshot
 	path := "/v1/providers/" + url.PathEscape(provider) + "/status"
 	if err := client.Do(context.Background(), http.MethodGet, path, nil, &snapshot); err != nil {
+		var statusErr *apiclient.StatusError
+		if errors.As(err, &statusErr) && statusErr.Code == http.StatusNotFound {
+			if explainNoSnapshot(client, provider, stderr) {
+				return 2
+			}
+		}
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
@@ -604,9 +873,18 @@ func runStatus(client apiclient.Client, args []string, stdout, stderr io.Writer)
 		short := "unrestricted"
 		if snapshot.Short != nil {
 			short = percent(snapshot.Short.Remaining) + " remaining"
+		} else if snapshot.ShortWindowNotStarted {
+			// Full: the provider starts the clock on first use.
+			short = "100% remaining (starts on first use)"
+		} else if snapshot.ShortWindowUnavailable {
+			short = "unavailable (dispatch held until readable)"
 		}
-		fmt.Fprintf(stdout, "%s: 5-hour %s, %s weekly remaining (observed %s)\n",
-			snapshot.Provider, short, percent(snapshot.Weekly.Remaining), snapshot.ObservedAt.Format(time.RFC3339))
+		weekly := percent(snapshot.Weekly.Remaining) + " weekly remaining"
+		if snapshot.WeeklyUnavailable {
+			weekly = "weekly limit not reported"
+		}
+		fmt.Fprintf(stdout, "%s: 5-hour %s, %s (observed %s)\n",
+			snapshot.Provider, short, weekly, snapshot.ObservedAt.Format(time.RFC3339))
 		for _, allowance := range snapshot.Allowances {
 			if allowance.Key == "session" || allowance.Key == "weekly" {
 				continue
@@ -616,6 +894,50 @@ func runStatus(client apiclient.Client, args []string, stdout, stderr io.Writer)
 		}
 	}
 	return 0
+}
+
+// explainNoSnapshot handles a status 404 for an account that is configured but
+// has no usage record yet (for example before its provider login). It reports
+// the account state and recovery hint `account list` shows, and returns false
+// when the account is unknown or not running (disabled at startup or pending a
+// restart: the API's 404 is then about configuration, not a missing snapshot)
+// so the caller prints the original error. The caller exits 2, as for an
+// UNKNOWN decision: no snapshot never reads as usable.
+func explainNoSnapshot(client apiclient.Client, provider string, stderr io.Writer) bool {
+	var response cliAccounts
+	if err := client.Do(context.Background(), http.MethodGet, "/v1/accounts", nil, &response); err != nil {
+		return false
+	}
+	for _, account := range response.Accounts {
+		if account.ID != provider {
+			continue
+		}
+		if !account.Running {
+			return false
+		}
+		// Same precedence as `account list`: a running account's saved
+		// change (such as a disable) only applies after a restart.
+		state := account.Status
+		switch {
+		case account.Pending != "":
+			state = "pending " + account.Pending + " (restart)"
+		case account.Disabled:
+			state = "disabled"
+		case state == "":
+			state = "unknown"
+		}
+		fmt.Fprintf(stderr, "%s: no usage snapshot yet (account state: %s", provider, state)
+		message, hint := account.diagnostic()
+		if message != "" {
+			fmt.Fprintf(stderr, " - %s", message)
+		}
+		fmt.Fprintln(stderr, ")")
+		if hint != "" {
+			fmt.Fprintf(stderr, "  %s\n", hint)
+		}
+		return true
+	}
+	return false
 }
 
 func runUsage(client apiclient.Client, args []string, stdout, stderr io.Writer) int {
@@ -650,7 +972,7 @@ func runResource(
 	if len(args) == 0 {
 		commands := "add|list"
 		if resource == "tasks" {
-			commands = "add|list|enable|disable|retry|dispatch"
+			commands = "add|list|enable|disable|retry|dispatch|delete"
 		}
 		fmt.Fprintf(stderr, "usage: redline %s <%s>\n", strings.TrimSuffix(resource, "s"), commands)
 		return 1
@@ -702,8 +1024,31 @@ func runResource(
 			fmt.Fprintf(stdout, "created %s\n", strings.TrimSuffix(resource, "s"))
 		}
 		return 0
+	case "delete":
+		if resource == "tasks" && len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
+			fmt.Fprintln(stdout, "usage: redline task delete <id>")
+			return 0
+		}
+		if resource != "tasks" || len(args) != 2 || args[1] == "" {
+			fmt.Fprintln(stderr, "usage: redline task delete <id>")
+			return 1
+		}
+		if err := client.Do(context.Background(), http.MethodDelete, "/v1/tasks/"+url.PathEscape(args[1]), nil, nil); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "deleted task %s\n", args[1])
+		return 0
 	case "enable", "disable", "retry", "dispatch":
 		if resource != "tasks" || len(args) < 2 {
+			fmt.Fprintf(stderr, "usage: redline task %s <id> [--json]\n", args[0])
+			return 1
+		}
+		if args[1] == "--help" || args[1] == "-h" {
+			fmt.Fprintf(stdout, "usage: redline task %s <id> [--json]\n", args[0])
+			return 0
+		}
+		if args[1] == "" || args[1] == "--json" {
 			fmt.Fprintf(stderr, "usage: redline task %s <id> [--json]\n", args[0])
 			return 1
 		}
@@ -711,6 +1056,10 @@ func runResource(
 		flags.SetOutput(stderr)
 		jsonOutput := flags.Bool("json", false, "emit JSON")
 		if err := flags.Parse(args[2:]); err != nil {
+			return 1
+		}
+		if flags.NArg() != 0 {
+			fmt.Fprintf(stderr, "usage: redline task %s <id> [--json]\n", args[0])
 			return 1
 		}
 		var task domain.Task
@@ -769,10 +1118,166 @@ func runCandidates(client apiclient.Client, args []string, stdout, stderr io.Wri
 	return 0
 }
 
-type tailscaleStatus struct {
-	Self struct {
-		DNSName string `json:"DNSName"`
-	} `json:"Self"`
+func runRelay(client apiclient.Client, args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, "usage: redline relay <status|signin|activate|devices|device deactivate|setup|off|deactivate>")
+		return 1
+	}
+	requestStatus := func(method, path string, body any) int {
+		var status config.RelayStatus
+		if err := client.Do(context.Background(), method, path, body, &status); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		writeJSON(stdout, status)
+		return 0
+	}
+	switch args[0] {
+	case "status":
+		if len(args) != 1 {
+			fmt.Fprintln(stderr, "usage: redline relay status")
+			return 1
+		}
+		return requestStatus(http.MethodGet, "/v1/relay/status", nil)
+	case "signin":
+		flags := flag.NewFlagSet("relay signin", flag.ContinueOnError)
+		flags.SetOutput(stderr)
+		label := flags.String("label", "", "name shown for this Mac on your Crouton HQ account")
+		noBrowser := flags.Bool("no-browser", false, "print the sign-in link instead of opening it")
+		if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
+			return 1
+		}
+		return runRelaySignIn(client, *label, !*noBrowser, stdout, stderr, relaySignInPollInterval)
+	case "activate":
+		if len(args) < 2 || args[1] == "" {
+			fmt.Fprintln(stderr, "usage: redline relay activate <key> [--label LABEL]")
+			return 1
+		}
+		flags := flag.NewFlagSet("relay activate", flag.ContinueOnError)
+		flags.SetOutput(stderr)
+		label := flags.String("label", "", "optional device label")
+		if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 {
+			return 1
+		}
+		licenseKey := args[1]
+		var status config.RelayStatus
+		if err := client.Do(context.Background(), http.MethodPost, "/v1/relay/configure", config.RelayConfigureRequest{
+			Mode: config.RelayModeHosted, LicenseKey: licenseKey, Label: *label,
+		}, &status); err != nil {
+			fmt.Fprintln(stderr, strings.ReplaceAll(err.Error(), licenseKey, "[REDACTED]"))
+			return 1
+		}
+		var redacted bytes.Buffer
+		writeJSON(&redacted, status)
+		_, _ = fmt.Fprint(stdout, strings.ReplaceAll(redacted.String(), licenseKey, "[REDACTED]"))
+		return 0
+	case "devices":
+		if len(args) != 1 {
+			fmt.Fprintln(stderr, "usage: redline relay devices")
+			return 1
+		}
+		var response struct {
+			Devices []relay.Activation `json:"devices"`
+		}
+		if err := client.Do(context.Background(), http.MethodGet, "/v1/relay/devices", nil, &response); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		writeJSON(stdout, response.Devices)
+		return 0
+	case "device":
+		if len(args) != 3 || args[1] != "deactivate" || !validCLIActivationID(args[2]) {
+			fmt.Fprintln(stderr, "usage: redline relay device deactivate <id>")
+			return 1
+		}
+		path := "/v1/relay/devices/" + url.PathEscape(args[2])
+		if err := client.Do(context.Background(), http.MethodDelete, path, nil, nil); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		fmt.Fprintln(stdout, "relay device deactivated")
+		return 0
+	case "setup":
+		flags := flag.NewFlagSet("relay setup", flag.ContinueOnError)
+		flags.SetOutput(stderr)
+		relayURL := flags.String("url", "", "self-hosted relay URL")
+		if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 || *relayURL == "" {
+			if *relayURL == "" {
+				fmt.Fprintln(stderr, "--url is required")
+			}
+			return 1
+		}
+		return requestStatus(http.MethodPost, "/v1/relay/configure", config.RelayConfigureRequest{Mode: config.RelayModeSelfHosted, URL: *relayURL})
+	case "off":
+		if len(args) != 1 {
+			fmt.Fprintln(stderr, "usage: redline relay off")
+			return 1
+		}
+		return requestStatus(http.MethodPost, "/v1/relay/configure", config.RelayConfigureRequest{Mode: config.RelayModeOff})
+	case "deactivate":
+		if len(args) != 1 {
+			fmt.Fprintln(stderr, "usage: redline relay deactivate")
+			return 1
+		}
+		return requestStatus(http.MethodPost, "/v1/relay/deactivate", map[string]any{})
+	default:
+		fmt.Fprintf(stderr, "unknown relay command %q\n", args[0])
+		return 1
+	}
+}
+
+var relaySignInPollInterval = 2 * time.Second
+
+// runRelaySignIn asks the service to start "Sign in on this Mac", opens the
+// Crouton HQ approval page, and waits while the service finishes in the
+// background. The CLI never sees the device code or the issued credential.
+func runRelaySignIn(client apiclient.Client, label string, openBrowser bool, stdout, stderr io.Writer, interval time.Duration) int {
+	var status config.RelaySignInStatus
+	if err := client.Do(context.Background(), http.MethodPost, "/v1/relay/signin", map[string]string{"label": label}, &status); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "Confirm this code in your browser: %s\n%s\n", status.UserCode, status.VerificationURL)
+	if openBrowser && status.VerificationURL != "" {
+		if err := openInBrowser(status.VerificationURL); err != nil {
+			fmt.Fprintln(stderr, "Couldn't open a browser; open the link above.")
+		}
+	}
+	for status.Phase == config.RelaySignInWaiting {
+		time.Sleep(interval)
+		if err := client.Do(context.Background(), http.MethodGet, "/v1/relay/signin", nil, &status); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+	}
+	if status.Phase != config.RelaySignInComplete {
+		message := status.Error
+		if message == "" {
+			message = "sign-in did not finish"
+		}
+		fmt.Fprintln(stderr, message)
+		return 1
+	}
+	if status.Email != "" {
+		fmt.Fprintf(stdout, "Signed in as %s.\n", status.Email)
+	}
+	if status.Relay != nil {
+		writeJSON(stdout, *status.Relay)
+	}
+	return 0
+}
+
+func validCLIActivationID(id string) bool {
+	if id == "" || len(id) > 512 {
+		return false
+	}
+	for _, character := range id {
+		if (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') || (character >= '0' && character <= '9') || character == '_' || character == '-' {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 func runPair(client apiclient.Client, args []string, configPath string, stdout, stderr io.Writer) int {
@@ -781,6 +1286,7 @@ func runPair(client apiclient.Client, args []string, configPath string, stdout, 
 	qrOutput := flags.Bool("qr", false, "print a terminal pairing QR code")
 	host := flags.String("host", "", "Tailscale MagicDNS hostname")
 	port := flags.Int("port", 443, "Tailscale Serve HTTPS port")
+	relayOnly := flags.Bool("relay-only", false, "emit a relay-only code even when a tailnet host is available")
 	if err := flags.Parse(args); err != nil {
 		return 1
 	}
@@ -792,93 +1298,52 @@ func runPair(client apiclient.Client, args []string, configPath string, stdout, 
 		fmt.Fprintln(stderr, "--port must be between 1 and 65535")
 		return 1
 	}
-	cfg, err := config.Load(configPath)
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
+	_ = configPath // Pairing state belongs to the authenticated running service.
+	var code struct {
+		Token        string                     `json:"pairing_token"`
+		ExpiresAt    time.Time                  `json:"expires_at"`
+		PairingURL   string                     `json:"pairing_url"`
+		Routes       []pairing.Route            `json:"routes"`
+		Endpoint     string                     `json:"endpoint"`
+		RelayStatus  string                     `json:"relay_status"`
+		RelayRefusal pairing.RelayRefusalReason `json:"relay_refusal"`
 	}
-	selectedHost := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(*host), "."))
-	if selectedHost == "" {
-		selectedHost, err = tailscaleDNSName()
-		if err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
-	}
-	trusted := false
-	for _, configuredHost := range cfg.API.TrustedHosts {
-		if strings.EqualFold(configuredHost, selectedHost) {
-			trusted = true
-			break
-		}
-	}
-	if !trusted {
-		fmt.Fprintf(stderr, "host %q is not listed in api.trusted_hosts\n", selectedHost)
-		return 1
-	}
-	var pairing struct {
-		Token     string    `json:"pairing_token"`
-		ExpiresAt time.Time `json:"expires_at"`
-	}
-	if err := client.Do(context.Background(), http.MethodPost, "/v1/pairing", nil, &pairing); err != nil {
+	request := map[string]any{"host": *host, "port": *port, "relay_only": *relayOnly}
+	if err := client.Do(context.Background(), http.MethodPost, "/v1/pairing", request, &code); err != nil {
 		fmt.Fprintln(stderr, "create pairing token:", err)
 		return 1
 	}
-	if pairing.Token == "" || !pairing.ExpiresAt.After(time.Now()) {
-		fmt.Fprintln(stderr, "create pairing token: service returned an invalid pairing credential")
+	fmt.Fprintf(stdout, "Relay: %s\n", strings.ReplaceAll(code.RelayStatus, "_", " "))
+	if code.RelayRefusal != "" {
+		fmt.Fprintf(stdout, "Relay route unavailable: %s\n", strings.ReplaceAll(string(code.RelayRefusal), "_", " "))
+	}
+	if code.Token == "" || code.PairingURL == "" || !code.ExpiresAt.After(time.Now()) {
+		fmt.Fprintln(stderr, "create pairing token: service returned an invalid pairing credential or no usable route")
 		return 1
 	}
-	pairingURL := mobilePairingURL(selectedHost, *port, pairing.Token)
-	code, err := qrcode.New(pairingURL, qrcode.Medium)
+	qr, err := qrcode.New(code.PairingURL, qrcode.Medium)
 	if err != nil {
 		fmt.Fprintln(stderr, "create pairing QR:", err)
 		return 1
 	}
-	endpoint := selectedHost
-	if *port != 443 {
-		endpoint = net.JoinHostPort(selectedHost, strconv.Itoa(*port))
+	// Says exactly which routes the code offers, because "from a device on
+	// your tailnet" was wrong for two of the three.
+	hasDirect, hasRelay := false, false
+	for _, route := range code.Routes {
+		hasDirect = hasDirect || route == pairing.RouteDirect
+		hasRelay = hasRelay || route == pairing.RouteRelay
 	}
-	fmt.Fprintf(stdout, "Scan this QR code from a device on your tailnet to pair with %s:\n", endpoint)
-	renderTerminalQR(stdout, code.Bitmap())
-	fmt.Fprintln(stdout, "WARNING: This QR contains a pairing credential that grants full API access. Keep it private and rotate the API token if exposed.")
+	switch {
+	case hasDirect && hasRelay:
+		fmt.Fprintf(stdout, "Scan this QR code to pair — pairs over your tailnet (%s) and falls back to the relay:\n", code.Endpoint)
+	case hasDirect:
+		fmt.Fprintf(stdout, "Scan this QR code to pair — pairs over your tailnet (%s):\n", code.Endpoint)
+	default:
+		fmt.Fprintln(stdout, "Scan this QR code to pair — pairs over the relay only:")
+	}
+	renderTerminalQR(stdout, qr.Bitmap())
+	fmt.Fprintln(stdout, "WARNING: This QR contains a pairing credential that grants device control. Keep it private; revoke the device session or rotate the API token if exposed.")
 	return 0
-}
-
-func mobilePairingURL(host string, port int, token string) string {
-	endpoint := host
-	if port != 443 {
-		endpoint = net.JoinHostPort(host, strconv.Itoa(port))
-	}
-	pairingURL := url.URL{Scheme: "https", Host: endpoint, Path: "/pair"}
-	fragment := url.Values{}
-	fragment.Set("pairing_token", token)
-	pairingURL.Fragment = fragment.Encode()
-	return pairingURL.String()
-}
-
-func tailscaleDNSName() (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	output, err := exec.CommandContext(ctx, "tailscale", "status", "--json").CombinedOutput()
-	if err != nil {
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return "", fmt.Errorf("read Tailscale status: command timed out")
-		}
-		detail := strings.TrimSpace(string(output))
-		if detail != "" {
-			return "", fmt.Errorf("read Tailscale status: %s", detail)
-		}
-		return "", fmt.Errorf("read Tailscale status: %w", err)
-	}
-	var status tailscaleStatus
-	if err := json.Unmarshal(output, &status); err != nil {
-		return "", fmt.Errorf("decode Tailscale status: %w", err)
-	}
-	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(status.Self.DNSName), "."))
-	if host == "" {
-		return "", fmt.Errorf("Tailscale status did not include this device's MagicDNS name")
-	}
-	return host, nil
 }
 
 func renderTerminalQR(output io.Writer, bitmap [][]bool) {
@@ -940,8 +1405,21 @@ func runProviderControl(
 
 func runScheduler(client apiclient.Client, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: redline scheduler <evaluate|execute|history|attempts|status>")
+		fmt.Fprintln(stderr, "usage: redline scheduler <enable|disable|evaluate|execute|history|attempts|status>")
 		return 1
+	}
+	if args[0] == "enable" || args[0] == "disable" {
+		if len(args) != 1 {
+			fmt.Fprintln(stderr, "usage: redline scheduler enable|disable (applies to all enabled tasks)")
+			return 1
+		}
+		var status autoscheduler.Status
+		if err := client.Do(context.Background(), http.MethodPost, "/v1/scheduler/"+args[0], nil, &status); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		writeJSON(stdout, status)
+		return 0
 	}
 	if args[0] == "status" {
 		var status autoscheduler.Status
@@ -1070,7 +1548,7 @@ func runRuns(client apiclient.Client, args []string, stdout, stderr io.Writer) i
 		}
 		flags := flag.NewFlagSet("run logs", flag.ContinueOnError)
 		flags.SetOutput(stderr)
-		stream := flags.String("stream", "stdout", "stdout, stderr, prepare_stdout, prepare_stderr, finalize_stdout, or finalize_stderr")
+		stream := flags.String("stream", "stdout", "stdout, stderr, prepare_stdout, prepare_stderr, finalize_stdout, finalize_stderr, usage_limit_stdout, or usage_limit_stderr")
 		tailBytes := flags.Int64("tail-bytes", 32*1024, "maximum bytes from the end of the log")
 		jsonOutput := flags.Bool("json", false, "emit JSON metadata and content")
 		if err := flags.Parse(args[2:]); err != nil || !validRunLogStream(*stream) || *tailBytes <= 0 {
@@ -1103,7 +1581,8 @@ func runRuns(client apiclient.Client, args []string, stdout, stderr io.Writer) i
 
 func validRunLogStream(stream string) bool {
 	switch stream {
-	case "stdout", "stderr", "prepare_stdout", "prepare_stderr", "finalize_stdout", "finalize_stderr":
+	case "stdout", "stderr", "prepare_stdout", "prepare_stderr", "finalize_stdout", "finalize_stderr",
+		"usage_limit_stdout", "usage_limit_stderr":
 		return true
 	default:
 		return false
@@ -1111,6 +1590,33 @@ func validRunLogStream(stream string) bool {
 }
 
 func providerFlags(name string, args []string, stderr io.Writer) (string, bool, bool) {
+	return providerFlagsMissing(name, args, stderr, nil)
+}
+
+// missingProviderMessage explains a missing --provider with the configured
+// account IDs, read through the local API. If the API is unreachable it falls
+// back to a short hint.
+func missingProviderMessage(client apiclient.Client) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var response cliAccounts
+	if err := client.Do(ctx, http.MethodGet, "/v1/accounts", nil, &response); err == nil {
+		ids := make([]string, 0, len(response.Accounts))
+		for _, account := range response.Accounts {
+			if account.ID != "" {
+				ids = append(ids, account.ID)
+			}
+		}
+		if len(ids) > 0 {
+			return "--provider is required (one of: " + strings.Join(ids, ", ") + "; see `redline account list`)"
+		}
+	}
+	return "--provider is required; run `redline account list` to see account IDs"
+}
+
+// providerFlagsMissing is providerFlags with a custom message for a missing
+// --provider; a nil missing keeps the plain message.
+func providerFlagsMissing(name string, args []string, stderr io.Writer, missing func() string) (string, bool, bool) {
 	flags := flag.NewFlagSet(name, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	provider := flags.String("provider", "", "configured provider name")
@@ -1119,7 +1625,11 @@ func providerFlags(name string, args []string, stderr io.Writer) (string, bool, 
 		return "", false, false
 	}
 	if *provider == "" {
-		fmt.Fprintln(stderr, "--provider is required")
+		message := "--provider is required"
+		if missing != nil {
+			message = missing()
+		}
+		fmt.Fprintln(stderr, message)
 		return "", false, false
 	}
 	return *provider, *jsonOutput, true
@@ -1156,7 +1666,14 @@ func writeDecisionText(w io.Writer, response decisionResponse) {
 		{"Weekly reset", s.Weekly.ResetsAt.Format(time.RFC3339)},
 		{"Decision mode", string(r.Mode)},
 	}
-	if s.Short == nil {
+	if s.WeeklyUnavailable {
+		rows[2], rows[3] = [2]string{"Weekly remaining", "not reported"}, [2]string{"Weekly reset", "not reported"}
+	}
+	if s.Short == nil && s.ShortWindowNotStarted {
+		rows = append(rows, [2]string{"5-hour window", "100% remaining (starts on first use)"})
+	} else if s.Short == nil && s.ShortWindowUnavailable {
+		rows = append(rows, [2]string{"5-hour window", "unavailable (dispatch held until readable)"})
+	} else if s.Short == nil {
 		rows = append(rows, [2]string{"5-hour window", "unrestricted"})
 	} else {
 		rows = append(rows,
