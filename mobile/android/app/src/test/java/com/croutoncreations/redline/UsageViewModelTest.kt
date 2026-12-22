@@ -443,6 +443,24 @@ class LiveFreshnessTest {
     }
 
     @Test
+    fun `older usage cannot hide the current scheduling action`() {
+        val latest = UsageView(generatedAt = "2026-12-21T12:00:00.1Z", schedulingEnabled = true)
+        val older = UsageView(generatedAt = "2026-12-21T12:00:00Z", schedulingEnabled = false)
+        assertEquals(latest, UsageUiState(view = latest).newestView(older))
+        assertEquals(latest, UsageUiState(view = older).newestView(latest))
+    }
+
+    @Test
+    fun `a rejected scheduling edit is not a connection failure`() = runTest(dispatcher) {
+        val model = UsageViewModel(StreamingSource(), ioDispatcher = dispatcher)
+        model.setScheduling(true)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertTrue(model.state.value.schedulingUnconfirmed)
+        assertNull(model.state.value.failure)
+        assertTrue(model.state.value.hasData)
+    }
+
+    @Test
     fun `a live frame returns the route to direct`() = runTest(dispatcher) {
         val source = StreamingSource()
         val model = UsageViewModel(source, ioDispatcher = dispatcher)

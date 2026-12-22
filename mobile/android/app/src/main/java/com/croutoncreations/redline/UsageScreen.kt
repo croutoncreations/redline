@@ -23,6 +23,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -77,9 +79,10 @@ fun UsageScreen(
     rings: Boolean = false,
     /** Bumped when the Usage tab is tapped again; the ring layout closes any open detail. */
     closeDetails: Int = 0,
+    onSetScheduling: (Boolean) -> Unit = {},
 ) {
     CompositionLocalProvider(LocalFiresale provides firesale) {
-        UsageScreenContent(state, onRetry, onUnpair, onControlProvider, onViewQueue, onOpenAccounts, accountSelection, onOpenSettings, rings, closeDetails)
+        UsageScreenContent(state, onRetry, onUnpair, onControlProvider, onViewQueue, onOpenAccounts, accountSelection, onOpenSettings, rings, closeDetails, onSetScheduling)
     }
 }
 
@@ -95,10 +98,39 @@ private fun UsageScreenContent(
     onOpenSettings: (() -> Unit)?,
     rings: Boolean,
     closeDetails: Int,
+    onSetScheduling: (Boolean) -> Unit,
 ) {
     Surface(color = Background, modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             Header(state, onUnpair, onOpenAccounts, onOpenSettings)
+            if (state.schedulingUnconfirmed) {
+                Text("Scheduling change unconfirmed. Check the current setting and the desktop configuration.",
+                    color = Warn, modifier = Modifier.padding(horizontal = 16.dp), fontSize = 14.sp)
+            }
+            if (state.view?.schedulingEnabled == false) {
+                var confirm by remember { mutableStateOf(false) }
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    color = Warn.copy(alpha = 0.12f), shape = RoundedCornerShape(14.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Warn),
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Scheduling is off", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = TextPrimary)
+                        Text("Queued jobs won’t start automatically, even when capacity is available.", color = TextPrimary, fontSize = 14.sp)
+                        Button(
+                            onClick = { confirm = true }, modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = Warn, contentColor = Background),
+                        ) { Text("Enable automatic scheduling") }
+                    }
+                }
+                if (confirm) AlertDialog(
+                    onDismissRequest = { confirm = false },
+                    title = { Text("Enable automatic scheduling?") },
+                    text = { Text("All eligible jobs on the paired computer can start immediately.") },
+                    confirmButton = { TextButton(onClick = { confirm = false; onSetScheduling(true) }) { Text("Enable") } },
+                    dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
+                )
+            }
             when {
                 // Only show a spinner with nothing behind it on a cold start;
                 // a refresh over existing data should not blank the screen.

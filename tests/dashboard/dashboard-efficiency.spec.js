@@ -535,3 +535,25 @@ test('an unmeasured last window in the detail lists only what it draws', async (
   await expect(fill.locator('.eff-legend')).toContainText('Used (not split)');
   await expect(fill.locator('.eff-legend')).not.toContainText('Used by you');
 });
+
+// A brand-new account has completed one window; "1 windows" reads wrong on screen and aloud.
+test('a single completed window is described in the singular', async ({ page }) => {
+  await openEfficiency(page, {
+    query: 'range=all',
+    efficiency: params => {
+      const report = efficiencyFixture({ accounts: 1, range: params.range });
+      for (const group of report.groups) {
+        const account = group.accounts[0];
+        account.history = account.history.slice(-1);
+        const [window] = account.history;
+        Object.assign(account, { windows: 1, early_windows: window.kind === 'early' ? 1 : 0, used: 1 - window.lost, lost: window.lost, redline: window.redline });
+        Object.assign(group.totals, { windows: 1, early_windows: account.early_windows, used: account.used, lost: account.lost, redline: account.redline });
+      }
+      return report;
+    },
+  });
+  await expect(page.locator('.eff-hero .eff-stat').nth(0)).toContainText('across 1 window');
+  await expect(page.locator('.eff-hero .eff-stat').nth(0)).not.toContainText('1 windows');
+  await expect(page.locator('.eff-card-head').first()).not.toContainText('1 windows');
+  await expect(page.getByRole('img', { name: /Claude · main: 1 window, \d+% used on average/ })).toBeVisible();
+});

@@ -2,6 +2,7 @@ package activity
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"regexp"
 	"strings"
@@ -107,9 +108,22 @@ func Build(input Input) Result {
 }
 
 func outputDetails(path string) (string, []domain.RunArtifact) {
-	data, err := artifacts.ReadFileTail(path, maxOutputBytes)
+	// Read one byte more than the window so the byte before it shows whether
+	// the window starts on a line boundary or in the middle of a line.
+	data, err := artifacts.ReadFileTail(path, maxOutputBytes+1)
 	if err != nil {
 		return "", nil
+	}
+	// A log longer than the window may be read from mid-line; that leading
+	// fragment is not a message, so drop everything up to the first newline.
+	// When the extra byte is itself a newline only that byte is dropped and the
+	// complete first line is kept.
+	if len(data) > maxOutputBytes {
+		if newline := bytes.IndexByte(data, '\n'); newline >= 0 {
+			data = data[newline+1:]
+		} else {
+			data = nil
+		}
 	}
 	var last string
 	var artifacts []domain.RunArtifact
@@ -177,6 +191,15 @@ func summaryFromJSON(value any) string {
 		if text, ok := object[key].(string); ok && strings.TrimSpace(text) != "" {
 			return strings.TrimSpace(text)
 		}
+	}
+	// agy's terminal event: {"event":"result","result":{"response":"…"}}.
+	if object["event"] == "result" {
+		if result, ok := object["result"].(map[string]any); ok {
+			if text, ok := result["response"].(string); ok && strings.TrimSpace(text) != "" {
+				return strings.TrimSpace(text)
+			}
+		}
+		return ""
 	}
 	if item, ok := object["item"]; ok {
 		if text := summaryFromJSON(item); text != "" {
@@ -246,7 +269,7 @@ func trimLinkPunctuation(raw string) string {
 	}
 	url := raw
 	for {
-		url = strings.TrimRight(url, ".,;:!?*_`")
+		url = strings.TrimRight(url, ".,;:!?*_`”’…")
 		if url == "" {
 			return url
 		}
