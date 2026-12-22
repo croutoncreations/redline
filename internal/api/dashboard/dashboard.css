@@ -158,6 +158,8 @@ button:focus-visible,select:focus-visible,summary:focus-visible{outline:2px soli
 .pending-reset-detail{border-top:1px dashed var(--line);padding-top:10px}.pending-reset-detail .meter-head b{font-weight:400;color:var(--muted)}.pending-reset-detail a{color:#8ec5ff}
 /* Cursor usage (display only; never a queue) */
 .provider-logo.cursor{color:var(--text);font:700 13px ui-monospace,monospace}
+/* Google Antigravity: a monogram; no Google artwork is bundled */
+.provider-logo.antigravity{color:#8ab4f8;font:700 13px ui-monospace,monospace}
 .cursor-plan{margin-left:5px;padding:1px 5px;border:1px solid var(--line);border-radius:99px;color:var(--muted);font:600 8px ui-monospace,monospace;vertical-align:1px}
 .usage-only-badge{padding:1px 6px;border:1px dashed var(--line);border-radius:99px;color:var(--muted);font:600 8px ui-monospace,monospace!important;white-space:nowrap}
 .cursor-compact .provider-detail{max-height:min(70vh,560px);overflow:auto}
@@ -239,3 +241,10 @@ button:focus-visible,select:focus-visible,summary:focus-visible{outline:2px soli
    and the fix wraps. */
 .credits-compact.signed-out .provider-copy-line{flex-wrap:wrap;row-gap:2px}
 .credits-compact.signed-out .provider-window-line span{white-space:normal;overflow-wrap:anywhere}
+#onboarding-next:disabled{background:var(--line);color:var(--muted);cursor:not-allowed}
+
+.settings-dialog { background: var(--panel); color: var(--text); width: min(360px, 90vw); height: fit-content; padding: 20px; border: 1px solid var(--line); border-radius: var(--radius); }
+.settings-dialog::backdrop { background: #0009; }
+.settings-dialog h2 { margin: 0; font-size: 20px; }
+.settings-dialog p { font-size: 15px; margin: 20px 0 14px; }
+.settings-close { float: right; background: transparent; border: none; color: inherit; font-size: 24px; padding: 8px 12px; margin: -10px; cursor: pointer; }

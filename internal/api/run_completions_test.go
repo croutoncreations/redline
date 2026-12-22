@@ -107,7 +107,45 @@ func TestRunCompletionsEndpointAuthBaselineValidationAndPaging(t *testing.T) {
 	for _, invalid := range []string{"-1", "not-a-cursor", "9223372036854775808"} {
 		get(path+"?after="+url.QueryEscape(invalid), cfg.APIToken, http.StatusBadRequest)
 	}
-	for _, limit := range []int{0, -1, 101} {
-		get(fmt.Sprintf("%s?after=0&limit=%d", path, limit), cfg.APIToken, http.StatusBadRequest)
+}
+
+func TestRunCompletionsRejectsOutOfRangePageLimits(t *testing.T) {
+	t.Parallel()
+	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	cfg := testConfig("http://unused")
+	cfg.APIToken = "test-token-that-is-at-least-thirty-two-characters"
+	server := httptest.NewServer(api.NewServer(cfg, db, func() time.Time { return apiNow }))
+	defer server.Close()
+
+	for _, limit := range []int{-1, 0, 101} {
+		t.Run(fmt.Sprintf("limit=%d", limit), func(t *testing.T) {
+			req, err := http.NewRequest(http.MethodGet,
+				fmt.Sprintf("%s/v1/runs/completions?after=0&limit=%d", server.URL, limit), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+cfg.APIToken)
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusBadRequest {
+				t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusBadRequest)
+			}
+			var problem struct {
+				Error string `json:"error"`
+			}
+			if err := json.NewDecoder(resp.Body).Decode(&problem); err != nil {
+				t.Fatal(err)
+			}
+			if problem.Error != "limit must be between 1 and 100" {
+				t.Fatalf("error = %q", problem.Error)
+			}
+		})
 	}
 }

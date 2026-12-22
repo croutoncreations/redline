@@ -75,7 +75,7 @@ func (r *recorder) waitForState(t *testing.T, want string) {
 // protocol, which is a mistake worth not repeating.
 func usageFrame(now time.Time, remaining float64) string {
 	return fmt.Sprintf(
-		`{"generated_at":%q,"providers":[{"id":"claude-main","provider":"claude",`+
+		`{"generated_at":%q,"scheduler":{"enabled":true},"providers":[{"id":"claude-main","provider":"claude",`+
 			`"usage_source":{"active":"openusage"},"active_runs":0,"max_concurrent_runs":1,`+
 			`"snapshot":{"provider":"claude","observed_at":%q,"source":"openusage",`+
 			`"weekly":{"remaining":%v,"resets_at":%q}}}]}`,
@@ -90,8 +90,8 @@ func TestStreamUsageDeliversRenderedViews(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The stream re-sends the whole read model repeatedly, so trimming is
 		// where the saving compounds.
-		if got := r.URL.Query().Get("fields"); got != "providers,health,cursor_usage" {
-			t.Errorf("fields = %q, want providers,health,cursor_usage", got)
+		if got := r.URL.Query().Get("fields"); got != "providers,health,cursor_usage,scheduler" {
+			t.Errorf("fields = %q, want providers,health,cursor_usage,scheduler", got)
 		}
 		flusher := w.(http.Flusher)
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -113,6 +113,9 @@ func TestStreamUsageDeliversRenderedViews(t *testing.T) {
 	var first UsageView
 	if err := json.Unmarshal([]byte(payloads[0]), &first); err != nil {
 		t.Fatalf("decode: %v", err)
+	}
+	if first.SchedulingEnabled == nil || !*first.SchedulingEnabled {
+		t.Fatal("stream dropped the enabled scheduler")
 	}
 	if first.Providers[0].Weekly.RemainingPercent != 80 {
 		t.Errorf("first frame = %d%%", first.Providers[0].Weekly.RemainingPercent)

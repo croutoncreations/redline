@@ -427,6 +427,9 @@ public struct ProviderSummary: Codable, Sendable, Identifiable {
     /// so and names the fix, rather than leaving it in a hover tooltip.
     public var staleSummary: String {
         if accountMismatch {
+            if provider.lowercased() == "antigravity" {
+                return "agy switched Google accounts · sign it back in to the original account"
+            }
             return "Cursor CLI and app accounts differ · sign both in to the same account"
         }
         if signedOut && isAPICredits {
@@ -439,6 +442,7 @@ public struct ProviderSummary: Codable, Sendable, Identifiable {
             let tool = switch provider.lowercased() {
             case "claude": "Claude Code"
             case "cursor": "Cursor CLI"
+            case "antigravity": "Antigravity CLI"
             default: displayName
             }
             return "\(tool) is signed out · run \(login)"
@@ -451,6 +455,7 @@ public struct ProviderSummary: Codable, Sendable, Identifiable {
         case "claude": "Claude"
         case "codex": "Codex"
         case "cursor": "Cursor"
+        case "antigravity": "Antigravity"
         case "openai-api-credits": "OpenAI API credits"
         case "anthropic-api-credits": "Claude API credits"
         default: provider.capitalized
@@ -611,17 +616,21 @@ public struct UsageSnapshot: Codable, Sendable {
         case credits
     }
 
-    /// Counts banked resets by kind ("full", "fable", ...), in display order.
-    /// Empty unless the unexpired details account for the whole aggregate
-    /// count, so a partial or stale breakdown is never shown.
-    public func bankedResetKinds(now: Date = Date()) -> [(kind: String, count: Int)] {
-        guard let total = bankedResets, total > 0 else { return [] }
-        let live = bankedResetDetails.filter { detail in
+    func activeResetGrants(now: Date) -> [BankedResetDetail] {
+        bankedResetDetails.filter { detail in
             guard detail.resetsLeft > 0, !detail.paused else { return false }
             if let starts = detail.startsAt.flatMap(parseRFC3339), starts > now { return false }
             guard let expires = detail.expiresAt.flatMap(parseRFC3339) else { return true }
             return expires > now
         }
+    }
+
+    /// Counts banked resets by kind ("full", "fable", ...), in display order.
+    /// Empty unless the unexpired details account for the whole aggregate
+    /// count, so a partial or stale breakdown is never shown.
+    public func bankedResetKinds(now: Date = Date()) -> [(kind: String, count: Int)] {
+        guard let total = bankedResets, total > 0 else { return [] }
+        let live = activeResetGrants(now: now)
         guard live.reduce(0, { $0 + $1.resetsLeft }) == total else { return [] }
         var counts: [String: Int] = [:]
         for detail in live { counts[detail.kind ?? "", default: 0] += detail.resetsLeft }

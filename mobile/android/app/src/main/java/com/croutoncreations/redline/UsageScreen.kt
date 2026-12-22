@@ -23,6 +23,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -43,6 +45,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,9 +75,14 @@ fun UsageScreen(
     accountSelection: AccountSelection? = null,
     onOpenSettings: (() -> Unit)? = null,
     firesale: FiresaleControls? = null,
+    /** The ring-tile layout; false keeps the classic cards and carousels. */
+    rings: Boolean = false,
+    /** Bumped when the Usage tab is tapped again; the ring layout closes any open detail. */
+    closeDetails: Int = 0,
+    onSetScheduling: (Boolean) -> Unit = {},
 ) {
     CompositionLocalProvider(LocalFiresale provides firesale) {
-        UsageScreenContent(state, onRetry, onUnpair, onControlProvider, onViewQueue, onOpenAccounts, accountSelection, onOpenSettings)
+        UsageScreenContent(state, onRetry, onUnpair, onControlProvider, onViewQueue, onOpenAccounts, accountSelection, onOpenSettings, rings, closeDetails, onSetScheduling)
     }
 }
 
@@ -87,15 +96,47 @@ private fun UsageScreenContent(
     onOpenAccounts: (() -> Unit)?,
     accountSelection: AccountSelection?,
     onOpenSettings: (() -> Unit)?,
+    rings: Boolean,
+    closeDetails: Int,
+    onSetScheduling: (Boolean) -> Unit,
 ) {
     Surface(color = Background, modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             Header(state, onUnpair, onOpenAccounts, onOpenSettings)
+            if (state.schedulingUnconfirmed) {
+                Text("Scheduling change unconfirmed. Check the current setting and the desktop configuration.",
+                    color = Warn, modifier = Modifier.padding(horizontal = 16.dp), fontSize = 14.sp)
+            }
+            if (state.view?.schedulingEnabled == false) {
+                var confirm by remember { mutableStateOf(false) }
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    color = Warn.copy(alpha = 0.12f), shape = RoundedCornerShape(14.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Warn),
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Scheduling is off", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = TextPrimary)
+                        Text("Queued jobs won’t start automatically, even when capacity is available.", color = TextPrimary, fontSize = 14.sp)
+                        Button(
+                            onClick = { confirm = true }, modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = Warn, contentColor = Background),
+                        ) { Text("Enable automatic scheduling") }
+                    }
+                }
+                if (confirm) AlertDialog(
+                    onDismissRequest = { confirm = false },
+                    title = { Text("Enable automatic scheduling?") },
+                    text = { Text("All eligible jobs on the paired computer can start immediately.") },
+                    confirmButton = { TextButton(onClick = { confirm = false; onSetScheduling(true) }) { Text("Enable") } },
+                    dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
+                )
+            }
             when {
                 // Only show a spinner with nothing behind it on a cold start;
                 // a refresh over existing data should not blank the screen.
                 state.loading && !state.hasData -> CenteredProgress()
                 !state.hasData && state.failure != null -> FailureMessage(state.failure, onRetry)
+                state.view != null && rings -> CapacityRings(state, onRetry, onControlProvider, onViewQueue, closeDetails)
                 state.view != null -> RefreshableProviderList(
                     state,
                     onRetry,
@@ -641,7 +682,7 @@ internal fun ProviderDetails(
             provider.pendingReset?.let { reset ->
                 // Measured at draw time, ticking each minute, so an offline
                 // screen neither freezes the countdown nor outlives the deadline.
-                MinuteTick()
+                MinuteTick().value
                 val secondsLeft = pendingResetSecondsLeft(reset) ?: return@let
                 val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
                 val link = reset.url.takeIf { it.startsWith("https://", ignoreCase = true) }
@@ -666,7 +707,7 @@ internal fun ProviderDetails(
             // Stale wording is fixed times judged against the clock ("was due",
             // "today"); without fresh data nothing else recomposes the page,
             // so a minute tick keeps those judgements true while it sits open.
-            if (staleNumbers) MinuteTick()
+            if (staleNumbers) MinuteTick().value
 
             provider.credits?.let { CreditsHeadline(it) }
 
@@ -1142,19 +1183,24 @@ private fun UsageScreenPreview() {
 }
 
 /**
- * Recomposes its caller once a minute while composed. Used where the words
+ * A state that changes once a minute while composed. Used where the words
  * depend on the clock but no new data will arrive to refresh them.
+ *
+ * The caller must read `.value` in its own body, before the clock-dependent
+ * words are worked out: a state read inside this function would only
+ * recompose this function, not the caller (`val m = MinuteTick().value` or
+ * `MinuteTick().value`).
  */
 @Composable
-private fun MinuteTick() {
-    var minute by remember { mutableStateOf(0L) }
+internal fun MinuteTick(): androidx.compose.runtime.State<Long> {
+    val minute = remember { mutableStateOf(System.currentTimeMillis() / 60_000L) }
     androidx.compose.runtime.LaunchedEffect(Unit) {
         while (true) {
             kotlinx.coroutines.delay(60_000L - System.currentTimeMillis() % 60_000L)
-            minute = System.currentTimeMillis() / 60_000L
+            minute.value = System.currentTimeMillis() / 60_000L
         }
     }
-    @Suppress("UNUSED_EXPRESSION") minute
+    return minute
 }
 
 
@@ -1163,9 +1209,23 @@ private fun MinuteTick() {
  * deadlines and why any cannot be spent now. Starts open on an account page,
  * where there is room, and collapsed elsewhere.
  */
+/**
+ * Which accounts' banked-reset lists are open, keyed by account id, when
+ * something above the card holds it. The accounts carousel measures a hidden
+ * copy of each page to size itself; with the state held here both copies
+ * open and close together, so the card's height follows a tap. Null keeps
+ * the state in the card.
+ */
+internal val LocalResetKindsOpen = staticCompositionLocalOf<MutableState<Map<String, Boolean>>?> { null }
+
 @Composable
 private fun BankedResetKinds(provider: ProviderUsage, kinds: List<ResetKindGroup>, expanded: Boolean) {
-    var open by remember(provider.id) { mutableStateOf(expanded) }
+    val shared = LocalResetKindsOpen.current
+    var local by remember(provider.id) { mutableStateOf(expanded) }
+    val open = if (shared != null) shared.value[provider.id] ?: expanded else local
+    val toggle = {
+        if (shared != null) shared.value = shared.value + (provider.id to !open) else local = !open
+    }
     val count = provider.resetCredits?.available ?: 0
     val summary = resetKindsSummary(provider)
     Column(Modifier.fillMaxWidth()) {
@@ -1175,7 +1235,7 @@ private fun BankedResetKinds(provider: ProviderUsage, kinds: List<ResetKindGroup
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { open = !open }
+                .clickable { toggle() }
                 .testTag(BANKED_RESET_KINDS_TAG)
                 .semantics(mergeDescendants = true) {
                     contentDescription = "Banked quota resets: $count available. $summary. " +

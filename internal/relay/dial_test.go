@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -202,6 +203,7 @@ func TestDialerSurfacesTypedEntitlementHandshakeAndExpirySignals(t *testing.T) {
 // A relay that is down must not spin the desktop into a tight retry loop, and
 // must not give up either.
 func TestDialerRetriesAnUnavailableRelay(t *testing.T) {
+	t.Parallel()
 	var attempts int
 	var mu sync.Mutex
 	unavailable := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -247,6 +249,7 @@ func TestDialerRetriesAnUnavailableRelay(t *testing.T) {
 // dials in three seconds, which would bill the relay's owner for the privilege
 // of being attacked.
 func TestDialerBacksOffWhenTheRelayDropsAnAcceptedConnection(t *testing.T) {
+	t.Parallel()
 	var attempts int
 	var mu sync.Mutex
 	flapping := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -780,6 +783,7 @@ func mustTestKeypair(t *testing.T) noise.DHKey {
 // the host with outage backoff rather than letting an untrusted relay create a
 // hot loop. The next healthy connection must still recover.
 func TestDialerBacksOffAndRecoversAfterMalformedHostEnvelopes(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		frame []byte
@@ -1077,55 +1081,60 @@ func TestDialerRejectsHostileSessionBeforeNetwork(t *testing.T) {
 }
 
 func TestMultiplexerIdleEvictionIsPerChannelAndGenerationSafe(t *testing.T) {
-	keypair := mustTestKeypair(t)
-	responses := make(chan []byte, 2)
-	mux := newSessionMultiplexer(context.Background(), keypair, NewForwarder("http://127.0.0.1:1", nil), func(_ context.Context, frame []byte) error {
-		responses <- frame
-		return nil
-	})
-	defer mux.Close()
-	base := time.Unix(1_700_000_000, 0)
-	current := base
-	mux.now = func() time.Time { return current }
+	synctest.Test(t, func(t *testing.T) {
+		keypair := mustTestKeypair(t)
+		responses := make(chan []byte, 2)
+		mux := newSessionMultiplexer(context.Background(), keypair, NewForwarder("http://127.0.0.1:1", nil), func(_ context.Context, frame []byte) error {
+			responses <- frame
+			return nil
+		})
+		defer mux.Close()
+		base := time.Unix(1_700_000_000, 0)
+		current := base
+		mux.now = func() time.Time { return current }
 
-	channels := []relayChannel{{1}, {2}}
-	for _, channel := range channels {
+		channels := []relayChannel{{1}, {2}}
+		for _, channel := range channels {
+			phone, _ := core.NewInitiatorSession(core.DesktopPublicKey(keypair))
+			opening, _ := phone.StartHandshake()
+			if err := mux.Dispatch(append(channel[:], opening...)); err != nil {
+				t.Fatal(err)
+			}
+			<-responses
+		}
+
+		// Sending the response precedes finishProcessing. Wait for both workers
+		// to become idle before advancing the clock and testing eviction.
+		synctest.Wait()
+		mux.mu.Lock()
+		first := mux.sessions[channels[0]]
+		second := mux.sessions[channels[1]]
+		first.lastSeen = base
+		second.lastSeen = base.Add(idleTimeout - time.Second)
+		mux.mu.Unlock()
+		current = base.Add(idleTimeout)
+		mux.evictIfIdle(channels[0], first)
+		mux.evictIfIdle(channels[1], second)
+		if mux.count() != 1 || !mux.active(channels[1], second) {
+			t.Fatalf("idle eviction affected the active channel; count=%d", mux.count())
+		}
+
+		// Reuse the evicted bytes, then simulate the old timer firing late. The
+		// pointer identity check must preserve the replacement generation.
 		phone, _ := core.NewInitiatorSession(core.DesktopPublicKey(keypair))
 		opening, _ := phone.StartHandshake()
-		if err := mux.Dispatch(append(channel[:], opening...)); err != nil {
+		if err := mux.Dispatch(append(channels[0][:], opening...)); err != nil {
 			t.Fatal(err)
 		}
 		<-responses
-	}
-
-	mux.mu.Lock()
-	first := mux.sessions[channels[0]]
-	second := mux.sessions[channels[1]]
-	first.lastSeen = base
-	second.lastSeen = base.Add(idleTimeout - time.Second)
-	mux.mu.Unlock()
-	current = base.Add(idleTimeout)
-	mux.evictIfIdle(channels[0], first)
-	mux.evictIfIdle(channels[1], second)
-	if mux.count() != 1 || !mux.active(channels[1], second) {
-		t.Fatalf("idle eviction affected the active channel; count=%d", mux.count())
-	}
-
-	// Reuse the evicted bytes, then simulate the old timer firing late. The
-	// pointer identity check must preserve the replacement generation.
-	phone, _ := core.NewInitiatorSession(core.DesktopPublicKey(keypair))
-	opening, _ := phone.StartHandshake()
-	if err := mux.Dispatch(append(channels[0][:], opening...)); err != nil {
-		t.Fatal(err)
-	}
-	<-responses
-	mux.evictIfIdle(channels[0], first)
-	mux.mu.Lock()
-	replacement := mux.sessions[channels[0]]
-	mux.mu.Unlock()
-	if replacement == nil || replacement == first {
-		t.Fatal("late idle callback deleted the replacement generation")
-	}
+		mux.evictIfIdle(channels[0], first)
+		mux.mu.Lock()
+		replacement := mux.sessions[channels[0]]
+		mux.mu.Unlock()
+		if replacement == nil || replacement == first {
+			t.Fatal("late idle callback deleted the replacement generation")
+		}
+	})
 }
 
 func TestMultiplexerBoundsChannelsAndHostFrames(t *testing.T) {
@@ -1406,6 +1415,7 @@ func dialTestPhone(t *testing.T, relayURL, sessionID string, keypair noise.DHKey
 }
 
 func TestTwoMobileClientsMultiplexThroughOneDesktop(t *testing.T) {
+	t.Parallel()
 	slowStarted := make(chan struct{})
 	releaseSlow := make(chan struct{})
 	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {

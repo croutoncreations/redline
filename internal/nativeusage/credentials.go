@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -501,11 +502,12 @@ func jwtExpiry(token string) (time.Time, bool) {
 	if json.Unmarshal(payload, &claims) != nil {
 		return time.Time{}, false
 	}
-	seconds, err := strconv.ParseInt(claims.Exp.String(), 10, 64)
-	if err != nil {
+	// RFC 7519 NumericDate may be fractional or in exponent notation.
+	seconds, err := strconv.ParseFloat(claims.Exp.String(), 64)
+	if err != nil || math.IsNaN(seconds) || math.Abs(seconds) > 1e15 {
 		return time.Time{}, false
 	}
-	return time.Unix(seconds, 0).UTC(), true
+	return time.Unix(int64(math.Floor(seconds)), 0).UTC(), true
 }
 
 type firstFileStore struct {

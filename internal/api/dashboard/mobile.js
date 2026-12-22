@@ -186,7 +186,7 @@ function accountMismatch(item) {
   return Boolean(item.snapshot_stale && item.usage_source?.reason === 'account_mismatch');
 }
 function loginCommand(provider) {
-  return {claude: 'claude auth login', codex: 'codex login', cursor: 'agent login'}[String(provider || '').toLowerCase()] || '';
+  return {claude: 'claude auth login', codex: 'codex login', cursor: 'agent login', antigravity: 'agy login'}[String(provider || '').toLowerCase()] || '';
 }
 function isMonthly(snap) {
   return (snap?.weekly?.period_seconds || 0) > 8 * 86400;
@@ -200,7 +200,12 @@ function cursorPoolRing(snap, stale) {
   return `<span class="m-ring-cell">${ring(tightest?.remaining ?? null, 58, stale)}<small>${esc(label)}</small><em>${tightest ? 'lowest pool' : 'not available'}</em></span>`;
 }
 function providerLabel(provider) {
-  return {claude: 'Claude', codex: 'Codex', cursor: 'Cursor', [API_CREDITS]: 'OpenAI API credits', [CLAUDE_API_CREDITS]: 'Claude API credits'}[provider] || title(provider);
+  return {duet: 'Claude Duet (beta)', claude: 'Claude', codex: 'Codex', cursor: 'Cursor', antigravity: 'Antigravity', [API_CREDITS]: 'OpenAI API credits', [CLAUDE_API_CREDITS]: 'Claude API credits'}[provider] || title(provider);
+}
+// The Antigravity model group an account tracks, named where no label is set.
+const ANTIGRAVITY_POOLS = {gemini: 'Gemini', partner: 'Claude & GPT'};
+function antigravityPool(item) {
+  return ANTIGRAVITY_POOLS[String(item?.antigravity_pool || '').toLowerCase()] || '';
 }
 
 // ── API credits (OpenAI and Claude) ─────────────────────────────────────────────────────────────
@@ -235,9 +240,17 @@ function creditsTone(fraction) {
 function creditsExpiryLine(credits) {
   return credits?.promo_remaining > 0 && credits.expires_at ? `Expires ${relative(credits.expires_at)} · ${creditsDate(credits.expires_at)}` : 'No promotional credit';
 }
+// Words the window exactly ("1 hour 30 minutes"): the scheduler uses the full
+// duration, so rounding would promise work earlier or later than it starts.
+function creditsWindowText(seconds) {
+  const secs = seconds || 259200;
+  const unit = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  if (secs % 86400 === 0) return unit(secs / 86400, 'day');
+  const h = Math.floor(secs / 3600), m = Math.floor((secs % 3600) / 60), s = secs % 60;
+  return [h && unit(h, 'hour'), m && unit(m, 'minute'), s && unit(s, 'second')].filter(Boolean).join(' ');
+}
 function creditsRuleLine(credits) {
-  const days = Math.round((credits.firesale_window_seconds || 259200) / 86400);
-  const pacing = credits.pacing === 'even' ? 'Even pacing across the grant' : `Firesale: runs within ${days} day${days === 1 ? '' : 's'} of expiry`;
+  const pacing = credits.pacing === 'even' ? 'Even pacing across the grant' : `Firesale: runs within ${creditsWindowText(credits.firesale_window_seconds)} of expiry`;
   return `Jobs start above ${money(credits.min_promo_balance || 0)} · ${pacing}`;
 }
 /** The card's headline and secondary line, shared by the card and the carousel. */
@@ -329,9 +342,9 @@ function renderUsageProvider(item) {
   const paused = item.paused;
   const snap = item.snapshot;
   const provider = String(item.provider || item.id).toLowerCase();
-  const icon = provider === 'claude' || isClaudeCredits(provider) ? '/assets/claude.svg' : provider === 'codex' ? '/assets/codex.svg' : '';
+  const icon = provider === 'duet' || provider === 'claude' || isClaudeCredits(provider) ? '/assets/claude.svg' : provider === 'codex' ? '/assets/codex.svg' : '';
   const credits = isAPICredits(provider);
-  const accountLabel = credits ? String(item.label || '').trim() : '';
+  const accountLabel = credits ? String(item.label || '').trim() : provider === 'antigravity' ? (String(item.label || '').trim() || antigravityPool(item)) : '';
   const accountAllowances = (snap?.allowances || []).filter(a => a.scope === 'account');
   const session = accountAllowances.find(a => a.role === 'session' || a.role === 'short') || snap?.short || null;
   // A source that reports no weekly limit (Team seats) has none to draw:
@@ -443,7 +456,8 @@ function renderUsageDetail(item, opts = {}) {
       </div>`);
     }
     if (weeklyWindow) {
-      windows.push(meter(`${esc(lastKnown)}${isMonthly(snap) ? 'Monthly subscription' : 'Weekly allowance'}`, weeklyWindow.remaining, resetLine(weeklyWindow)));
+    const duetCredit = item.display_balance;
+      windows.push(meter(`${esc(lastKnown)}${duetCredit ? esc(duetCredit) : isMonthly(snap) ? 'Monthly subscription' : 'Weekly allowance'}`, weeklyWindow.remaining, resetLine(weeklyWindow)));
     } else if (snap.weekly_unavailable) {
       windows.push(`<div data-testid="weekly-not-reported">
         <div class="m-meter-head"><span>Weekly allowance</span><b>Not reported</b></div>
@@ -567,7 +581,7 @@ function renderUsageDetail(item, opts = {}) {
       ${credits && creditsSignedOut(item)
         ? '' // the header already says to re-paste the key
         : accountMismatch(item)
-        ? '<span class="m-source-error" data-testid="account-mismatch">Cursor CLI and app are on different accounts · sign both in to the same one on your Mac</span>'
+        ? `<span class="m-source-error" data-testid="account-mismatch">${item.provider === 'antigravity' ? 'agy is signed in to a different Google account than before · sign it back in on your Mac' : 'Cursor CLI and app are on different accounts · sign both in to the same one on your Mac'}</span>`
         : signedOut(item)
         ? `<span class="m-source-error" data-testid="signed-out">${esc(loginCommand(item.provider) ? `Signed out on your Mac · run ${loginCommand(item.provider)}` : 'Signed out on your Mac · sign in again')}</span>`
         : item.usage_source?.last_error ? `<span class="m-source-error">${esc(item.usage_source.last_error)}</span>` : ''}
@@ -753,7 +767,7 @@ function usageGroups(providers) {
 }
 
 function accountName(item) {
-  const label = String(item.label || '').trim();
+  const label = String(item.label || '').trim() || antigravityPool(item);
   return label || item.id;
 }
 
@@ -941,8 +955,10 @@ function renderFamily(group) {
   const page = index >= 0 ? index + 1 : 0;
   if (index < 0 && selected) accountCarouselPage.set(provider, '');
   const name = providerLabel(provider);
-  const icon = provider === 'claude' || isClaudeCredits(provider) ? '/assets/claude.svg' : provider === 'codex' ? '/assets/codex.svg' : '';
-  const position = page === 0 ? 'Overview · swipe or use › for each account' : `Account ${page} of ${accounts.length}`;
+  const icon = provider === 'duet' || provider === 'claude' || isClaudeCredits(provider) ? '/assets/claude.svg' : provider === 'codex' ? '/assets/codex.svg' : '';
+  // Keep the overview cue compact enough to stay on one line at large text
+  // sizes. The adjacent arrow buttons already expose the non-swipe path.
+  const position = page === 0 ? 'Overview · swipe' : `Account ${page} of ${accounts.length}`;
   const pages = [
     `<div class="m-acct-page" data-page="0" ${page === 0 ? '' : 'hidden'} data-testid="carousel-page-0"
         role="group" aria-roledescription="slide" aria-label="Overview">
@@ -957,7 +973,7 @@ function renderFamily(group) {
   return `<section class="m-provider-card m-acct-carousel" data-family="${esc(provider)}" data-testid="account-carousel"
       aria-roledescription="carousel" aria-label="${esc(name)} accounts">
     <div class="m-acct-head">
-      <span class="m-provider-logo ${esc(provider)}">${icon ? `<img src="${esc(icon)}" alt="" width="18" height="18">` : isAPICredits(provider) ? '<span class="m-provider-fallback" aria-hidden="true">$</span>' : ''}</span>
+      <span class="m-provider-logo ${esc(provider)}">${icon ? `<img src="${esc(icon)}" alt="" width="18" height="18">` : `<span class="m-provider-fallback" aria-hidden="true">${esc(isAPICredits(provider) ? '$' : providerLabel(provider).charAt(0))}</span>`}</span>
       <span class="m-provider-summary">
         <span class="m-provider-name">${esc(name)} · ${esc(familyOverview(accounts))}</span>
       </span>
@@ -1297,6 +1313,54 @@ function renderCandidates(data, providerID) {
   });
 }
 
+// Modal dialogs (run confirm, action sheet): move focus in, keep Tab inside,
+// close on Escape, and hand focus back to whatever opened them.
+let openModal = null; // {el, opener, openerKey, onClose}
+// A live update can re-render the opener; this selector finds its replacement.
+function modalOpenerKey(opener) {
+  const d = opener?.dataset;
+  if (!d?.action || !d.task) return null;
+  return `[data-action="${CSS.escape(d.action)}"][data-task="${CSS.escape(d.task)}"]` +
+    `[data-provider="${CSS.escape(d.provider || '')}"]`;
+}
+function showModal(el, opener, onClose) {
+  opener = opener || document.activeElement;
+  openModal = {el, opener, openerKey: modalOpenerKey(opener), onClose};
+  el.hidden = false;
+  const first = el.querySelector('button:not([disabled])');
+  first?.focus();
+}
+function hideModal(el) {
+  el.hidden = true;
+  if (!openModal || openModal.el !== el) return;
+  let {opener, openerKey} = openModal;
+  openModal = null;
+  if (opener && !opener.isConnected && openerKey) opener = document.querySelector(openerKey);
+  // A tab switch (after a run is admitted) can hide the opener's panel; fall back to the active tab.
+  if (!opener?.isConnected || !opener.getClientRects().length) opener = document.querySelector('.m-tab.active');
+  opener?.focus({preventScroll: true});
+}
+document.addEventListener('keydown', event => {
+  if (!openModal) return;
+  const {el, onClose} = openModal;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    onClose();
+  } else if (event.key === 'Tab') {
+    const items = [...el.querySelectorAll('button:not([disabled])')];
+    if (!items.length) return;
+    const first = items[0], last = items[items.length - 1];
+    if (!el.contains(document.activeElement)) { event.preventDefault(); first.focus(); }
+    else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+  }
+});
+
+function closeRunConfirm() {
+  hideModal($('#m-run-confirm'));
+  confirmPending = null;
+}
+
 function openRunConfirm(event) {
   const btn = event.currentTarget;
   const providerID = btn.dataset.provider;
@@ -1307,7 +1371,7 @@ function openRunConfirm(event) {
   const provider = providerMap.get(providerID);
   $('#m-run-confirm-title').textContent = `Run "${taskName}"?`;
   $('#m-run-confirm-body').textContent = `Provider: ${providerID}`;
-  $('#m-run-confirm').hidden = false;
+  showModal($('#m-run-confirm'), btn, closeRunConfirm);
 }
 
 function openCandidateOverflow(btn) {
@@ -1318,13 +1382,14 @@ function openCandidateOverflow(btn) {
 
   openActionSheet(taskName, [
     eligible ? {label: 'Run now', action: () => {
+      const opener = openModal?.opener;
       closeActionSheet();
       // simulate click via confirmPending
       confirmPending = {providerID, taskID, taskName};
       const body = `Provider: ${providerID}`;
       $('#m-run-confirm-title').textContent = `Run "${taskName}"?`;
       $('#m-run-confirm-body').textContent = body;
-      $('#m-run-confirm').hidden = false;
+      showModal($('#m-run-confirm'), opener, closeRunConfirm);
     }} : null,
     {label: 'Enable', action: async () => { closeActionSheet(); await taskControl(taskID, 'enable'); }},
     {label: 'Disable', action: async () => { closeActionSheet(); await taskControl(taskID, 'disable'); }},
@@ -1358,7 +1423,7 @@ function openActionSheet(label, items) {
   });
   $('#m-action-sheet-buttons').innerHTML = '';
   $('#m-action-sheet-buttons').appendChild(btns);
-  sheet.hidden = false;
+  showModal(sheet, document.activeElement, closeActionSheet);
   actionSheetCloser = closeActionSheet;
   sheet.addEventListener('click', handleActionSheetBackdrop);
 }
@@ -1369,7 +1434,7 @@ function handleActionSheetBackdrop(e) {
 
 function closeActionSheet() {
   const sheet = $('#m-action-sheet');
-  sheet.hidden = true;
+  hideModal(sheet);
   sheet.removeEventListener('click', handleActionSheetBackdrop);
   actionSheetCloser = null;
 }
@@ -1380,7 +1445,7 @@ function renderRuns(runs, unread) {
   const badge = $('#m-runs-badge');
   badge.hidden = unreadRuns === 0;
   badge.textContent = unreadRuns > 99 ? '99+' : String(unreadRuns);
-  badge.setAttribute('aria-label', `${unreadRuns} unread runs`);
+  badge.setAttribute('aria-label', `${unreadRuns} unread ${unreadRuns === 1 ? 'run' : 'runs'}`);
 
   const list = $('#m-runs-list');
   const empty = $('#m-runs-empty');
@@ -1522,7 +1587,27 @@ function switchTab(name) {
 }
 
 // ── Dashboard data render ─────────────────────────────────────────────────────
+$('#m-settings').addEventListener('click', () => $('#m-settings-dialog').showModal());
+$('#m-scheduler').addEventListener('click', event => setScheduling(event.currentTarget, true));
+$('#m-scheduler-stop').addEventListener('click', event => setScheduling(event.currentTarget, false));
+
+async function setScheduling(button, enable) {
+  if (!window.confirm(enable ? 'Enable automatic scheduling for all enabled jobs? Eligible jobs can start immediately.' : 'Disable scheduling for all jobs? Active runs will continue.')) return;
+  if (!enable) $('#m-settings-dialog').close();
+  button.disabled = true;
+  try {
+    await apiFetch('/v1/scheduler/' + (enable ? 'enable' : 'disable'), {method:'POST',body:'{}'});
+    await refreshDashboard();
+  } catch (error) { showError(error.message); }
+  finally { button.disabled = false; }
+}
+
 function render(data) {
+  const enabled = data.scheduler?.enabled;
+  $('#m-settings').hidden = typeof enabled !== 'boolean';
+  $('#m-scheduling-state').textContent = enabled === true ? 'on' : enabled === false ? 'off' : 'unknown';
+  $('#m-scheduler-warning').hidden = enabled !== false;
+  $('#m-scheduler-stop').hidden = enabled !== true;
   dashboard = data;
   taskNames = new Map((data.tasks || []).map(t => [t.id, t.name]));
   providerMap = new Map((data.providers || []).map(p => [p.id, p]));
@@ -1716,19 +1801,14 @@ tabs.forEach((btn, index) => {
 });
 
 // ── Run confirm sheet ─────────────────────────────────────────────────────────
-$('#m-run-confirm-cancel').addEventListener('click', () => {
-  $('#m-run-confirm').hidden = true;
-  confirmPending = null;
-});
+$('#m-run-confirm-cancel').addEventListener('click', closeRunConfirm);
 $('#m-run-confirm').addEventListener('click', e => {
-  if (e.target === $('#m-run-confirm')) {
-    $('#m-run-confirm').hidden = true;
-    confirmPending = null;
-  }
+  if (e.target === $('#m-run-confirm')) closeRunConfirm();
 });
 $('#m-run-confirm-ok').addEventListener('click', async () => {
   if (!confirmPending) return;
-  const {providerID, taskID} = confirmPending;
+  const pending = confirmPending;
+  const {providerID, taskID} = pending;
   const btn = $('#m-run-confirm-ok');
   btn.disabled = true;
   try {
@@ -1745,7 +1825,13 @@ $('#m-run-confirm-ok').addEventListener('click', async () => {
       showError(data.error || `HTTP ${resp.status}`);
     } else if (resp.status === 202) {
       await refreshDashboard();
-      switchTab('runs');
+      if (confirmPending === pending) {
+        switchTab('runs');
+      } else if (!openModal) {
+        // The confirmation was dismissed while dispatch was in flight.
+        switchTab('runs');
+        $('#m-tab-runs').focus({preventScroll: true});
+      }
     } else {
       showError(data.result?.reason || 'Task was not admitted. Refreshing its eligibility.');
       await loadCandidates(providerID);
@@ -1754,8 +1840,8 @@ $('#m-run-confirm-ok').addEventListener('click', async () => {
     showError(`Dispatch failed: ${err.message}`);
   } finally {
     btn.disabled = false;
-    $('#m-run-confirm').hidden = true;
-    confirmPending = null;
+    // A newer confirmation opened after Cancel/Escape is not this dispatch's to close.
+    if (confirmPending === pending) closeRunConfirm();
   }
 });
 
