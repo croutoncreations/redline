@@ -661,10 +661,16 @@ INSERT INTO usage_snapshots (
 	if !bytes.Equal(raw, rawPayload) {
 		t.Fatalf("migrated raw payload = %q, want %q", raw, rawPayload)
 	}
-	if session, ok := got.Allowance("session"); !ok || session.Remaining != 0.25 || !session.ResetsAt.Equal(shortReset) {
+	// Allowance can derive both windows from legacy fields even when
+	// the backfill failed. Check only rows loaded from the allowance table.
+	persisted := make(map[string]decision.AllowanceWindow)
+	for _, window := range got.Allowances {
+		persisted[window.Key] = window
+	}
+	if session, ok := persisted["session"]; !ok || session.Remaining != 0.25 || !session.ResetsAt.Equal(shortReset) {
 		t.Fatalf("migrated session allowance = %#v, found=%t", session, ok)
 	}
-	if weekly, ok := got.Allowance("weekly"); !ok || weekly.Remaining != 0.75 || !weekly.ResetsAt.Equal(weeklyReset) {
+	if weekly, ok := persisted["weekly"]; !ok || weekly.Remaining != 0.75 || !weekly.ResetsAt.Equal(weeklyReset) {
 		t.Fatalf("migrated weekly allowance = %#v, found=%t", weekly, ok)
 	}
 }
