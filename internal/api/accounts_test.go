@@ -16,6 +16,7 @@ import (
 	"github.com/croutoncreations/redline/internal/config"
 	"github.com/croutoncreations/redline/internal/domain"
 	"github.com/croutoncreations/redline/internal/store"
+	"github.com/croutoncreations/redline/internal/store/storetest"
 )
 
 type accountsBody struct {
@@ -37,7 +38,7 @@ type accountsBody struct {
 func accountsServer(t *testing.T, usageURL string) (*httptest.Server, *store.DB, string) {
 	t.Helper()
 	directory := t.TempDir()
-	db, err := store.Open(filepath.Join(directory, "redline.db"))
+	db, err := storetest.Open(filepath.Join(directory, "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +246,7 @@ policies:
 	if _, running := cfg.Providers["claude-old"]; running {
 		t.Fatal("a disabled account must not run")
 	}
-	db, err := store.Open(cfg.Database)
+	db, err := storetest.Open(cfg.Database)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -386,7 +387,7 @@ func TestCardErrorEmailNeverReachesTheDashboard(t *testing.T) {
 	  "errors":[{"providerId":"claude@ab12cd34","message":"Token expired for leak-check@example.invalid; sign in again"}]}`
 	usage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(body)) }))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -434,7 +435,7 @@ func TestProfilesCannotTargetALeavingAccount(t *testing.T) {
 	cfg.ConfigPath = filepath.Join(directory, "redline.yaml")
 	cfg.Providers["claude-a"] = config.ManagedAccount{ID: "claude-a", Provider: "claude", OpenUsageCard: "claude@ab12cd34"}.ProviderConfig()
 	cfg.ManagedAccounts = map[string]bool{"claude-a": true}
-	db, err := store.Open(filepath.Join(directory, "redline.db"))
+	db, err := storetest.Open(filepath.Join(directory, "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

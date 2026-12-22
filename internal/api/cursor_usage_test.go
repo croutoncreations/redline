@@ -14,6 +14,7 @@ import (
 
 	"github.com/croutoncreations/redline/internal/api"
 	"github.com/croutoncreations/redline/internal/store"
+	"github.com/croutoncreations/redline/internal/store/storetest"
 )
 
 // Cursor usage is display-only: it reaches the dashboard but never becomes a
@@ -43,7 +44,7 @@ func TestCursorUsageIsDisplayedButNeverScheduled(t *testing.T) {
 	}))
 	defer openUsage.Close()
 
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +148,7 @@ func TestCursorUsageIsDisplayedButNeverScheduled(t *testing.T) {
 
 func TestCursorUsageIsOmittedWhenNotConfigured(t *testing.T) {
 	t.Parallel()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +171,7 @@ func TestCursorUsageIsOmittedWhenNotConfigured(t *testing.T) {
 
 func TestCursorUsageEndpointKeepsResponseEnvelope(t *testing.T) {
 	t.Parallel()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
