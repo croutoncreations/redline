@@ -877,6 +877,20 @@ CREATE UNIQUE INDEX IF NOT EXISTS manual_firesales_active ON manual_firesales(pr
 	if err := recordMigration(ctx, tx, 48, "usage limit recovery"); err != nil {
 		return err
 	}
+
+	// Migration 49: a task whose run stopped at a usage limit waits for the
+	// reset and then continues that run. Schema-guarded like 41–43.
+	for _, column := range []struct{ name, definition string }{
+		{"resume_run_id", "TEXT NOT NULL DEFAULT ''"},
+		{"resume_fresh", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		if err := addColumnIfMissing(ctx, tx, "tasks", column.name, column.definition); err != nil {
+			return err
+		}
+	}
+	if err := recordMigration(ctx, tx, 49, "usage-limit resume"); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit migration: %w", err)
 	}

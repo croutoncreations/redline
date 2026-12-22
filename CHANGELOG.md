@@ -8,6 +8,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- Claude Code jobs that stop because the account hit its usage limit now resume after the
+  limit resets. Enable **Retry after the usage limit resets** on the profile to opt in.
+  With Git worktree and DevX workspaces, the next
+  run continues the same Claude Code session (`--resume`) in the same worktree, so partial work
+  is neither lost nor redone. Queued retries show as `usage_limit_waiting`. They don't raise
+  "Job needs attention", send a failure notification with a sound, or pause the account. A task
+  is queued again at most three times in a row. See
+  [Runs cut off by a usage limit](docs/profiles-and-tasks.md#runs-cut-off-by-a-usage-limit).
+- Claude Code runs record Claude Code's session id on the run (`external.session_id`), so you
+  can open a run's session yourself with `claude --resume`.
+
 - Redline now recognizes a run that stopped because the account hit its usage limit, for
   Claude Code, Codex CLI, and pi. This includes Claude runs that exit 0 at the limit. Such a
   run is recorded as `usage_limited`, with the harness session ID and reset time, and its

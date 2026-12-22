@@ -2623,7 +2623,7 @@ func (s *Server) dispatchCore(
 		return response, false, err
 	}
 	response.SelectedTask = &task
-	limits := store.AdmissionLimits{Provider: maxConcurrent, Pools: configuredProvider.PoolConcurrency, ProviderFiresale: firesale,
+	limits := store.AdmissionLimits{SelectedTask: &task, OverrideUsageLimitWait: trigger != "automatic" && request.RequestedTaskID == task.ID, Provider: maxConcurrent, Pools: configuredProvider.PoolConcurrency, ProviderFiresale: firesale,
 		MaxActiveForReservation: creditsReservationLimit(configuredProvider, response.Snapshot)}
 	if profile.AgentContextID != "" {
 		agentContext, contextErr := s.store.GetAgentContext(ctx, profile.AgentContextID)
@@ -2658,7 +2658,7 @@ func (s *Server) dispatchCore(
 			response.Result.Firesale = false
 			response.Result.Mode = decision.ModeActive
 			response.Result.Reason = err.Error()
-			response.Result.TaskSelectionReason = "another scheduler request consumed concurrency first"
+			response.Result.TaskSelectionReason = "task or available concurrency changed before admission"
 			return response, false, s.recordSchedulerResponse(ctx, request.ProviderAccountID, response)
 		}
 		return response, false, err
@@ -2977,6 +2977,11 @@ func (s *Server) selectTaskCached(
 	for _, task := range tasks {
 		if requestedTaskID != "" && task.ID != requestedTaskID {
 			continue
+		}
+		if requestedTaskID != "" {
+			// Asking for the task by id overrides a usage-limit wait;
+			// budget checks still apply.
+			task.RetryNotBefore = nil
 		}
 		verdict, err := s.evaluateCandidate(ctx, provider, task, suppliedRevision, snapshot, base, revisions)
 		if err != nil {
