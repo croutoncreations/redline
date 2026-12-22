@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- Push wake-up failures now identify the delivery and suggest what to check without logging credentials.
+
 - The dashboard and menu bar now reuse display data briefly to reduce database reads. Scheduling still uses fresh data.
 
 ### Added
