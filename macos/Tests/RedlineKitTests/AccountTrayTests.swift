@@ -62,7 +62,7 @@ private enum Fixture {
 
 @Test func rowsKeepTheServicesOrderAndNeverAverage() throws {
     let tray = try #require(try Fixture.tray("\(Fixture.client),\(Fixture.personal),\(Fixture.codex),\(Fixture.side)"))
-    // The service's order (by account id), not by usage; Codex excluded.
+    // The service's order, never re-sorted here; Codex excluded.
     #expect(tray.rows.map(\.id) == ["claude-client", "claude-main", "claude-side"])
     // Counts only: no blended percentage anywhere in the overview.
     #expect(tray.overview == "3 accounts · 1 dispatching · 1 needs attention")
@@ -74,7 +74,7 @@ private enum Fixture {
     let personal = tray.rows[1]
     #expect(personal.title == "Personal")
     #expect(personal.plan == "Max 20x")
-    #expect(personal.stateLine == "Dispatching")
+    #expect(personal.stateLine == "Eligible")
     #expect(personal.session == AccountTrayWindow(
         value: "68%", reset: "2h 11m", detail: "68% left · resets in 2h 11m",
         spoken: "5-hour window, 68 percent left, resets in 2 hours 11 minutes",

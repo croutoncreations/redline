@@ -14,6 +14,7 @@ import kotlinx.serialization.json.Json
  */
 @Serializable
 data class UsageView(
+    @SerialName("scheduling_enabled") val schedulingEnabled: Boolean? = null,
     @SerialName("generated_at") val generatedAt: String = "",
     val providers: List<ProviderUsage> = emptyList(),
     /** Whether the scheduler itself is working, shown as a header pill. */
@@ -252,6 +253,10 @@ data class CreditsView(
     @SerialName("expires_at") val expiresAt: String = "",
     /** Promotional credit left of what was granted, 0-100. */
     @SerialName("remaining_percent") val remainingPercent: Int = 0,
+    /** Seconds until [expiresAt], measured by the core; 0 when there is none. */
+    @SerialName("expires_in_seconds") val expiresInSeconds: Long = 0,
+    /** How far through the soonest grant's life now is, 0-100; 0 when unknown or from an older desktop. */
+    @SerialName("elapsed_percent") val elapsedPercent: Int = 0,
     /** "\$62.40 of \$100.00 left". */
     @SerialName("promo_label") val promoLabel: String = "",
     /** When jobs start: the dollar floor and the pacing. */
@@ -436,8 +441,8 @@ fun carouselPositionLabel(page: Int, accounts: Int): String =
 fun accountGroupSummary(provider: String, accounts: List<ProviderUsage>): String {
     // The same rule as each account's own badge, so the header never counts
     // an account as dispatching that says it is paused or out of date.
-    val dispatching = accounts.count { accountDispatchState(it) == "dispatching" }
-    return "${providerDisplayName(provider)} · ${accounts.size} accounts · $dispatching of ${accounts.size} dispatching"
+    val dispatching = accounts.count { accountDispatchState(it) == "eligible" }
+    return "${providerDisplayName(provider)} · ${accounts.size} accounts · $dispatching of ${accounts.size} eligible"
 }
 
 /** What TalkBack announces when an account page comes into view. */
@@ -460,7 +465,7 @@ fun accountDispatchState(account: ProviderUsage): String = when {
     account.weeklyNotReported && !account.dispatching -> "dispatch held, weekly not reported"
     account.credits?.noPromo == true && !account.dispatching -> "dispatch held, no promotional credit"
     account.accountStatus == "no_data" || (account.weekly == null && account.credits == null) -> "no usage yet"
-    account.dispatching -> "dispatching"
+    account.dispatching -> "eligible"
     account.scheduling?.decision.isNullOrEmpty() -> "no scheduler decision yet"
     else -> "dispatch held"
 }
@@ -655,6 +660,7 @@ fun providerDisplayName(provider: String): String = when (provider.lowercase()) 
     "claude" -> "Claude"
     "codex" -> "Codex"
     "cursor" -> "Cursor"
+    "antigravity" -> "Antigravity"
     "openai-api-credits" -> "OpenAI API credits"
     "anthropic-api-credits" -> "Claude API credits"
     else -> provider.replaceFirstChar { it.uppercase() }
@@ -747,7 +753,7 @@ fun schedulingLine(
     formatTime: (String) -> String = { formatResetAt(it) },
 ): String {
     if (scheduling.decision.isEmpty()) return ""
-    if (scheduling.admits) return "Dispatching · ${scheduling.reason}"
+    if (scheduling.admits) return "Eligible · ${scheduling.reason}"
 
     if (scheduling.projectedTriggerAt.isNotEmpty()) {
         val at = formatTime(scheduling.projectedTriggerAt)

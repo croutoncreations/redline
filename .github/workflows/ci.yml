@@ -23,9 +23,9 @@ concurrency:
 
 jobs:
   actionlint:
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - name: Check for tracked Firebase secrets
@@ -48,14 +48,14 @@ jobs:
   green-lane-queue:
     needs: [actionlint, go, homebrew, dashboard, linux-smoke, windows-smoke, macos, macos-intel]
     if: ${{ always() }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       pull-requests: read
       checks: read
       actions: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         if: github.event_name == 'merge_group'
         with:
           ref: ${{ github.event.merge_group.base_sha }}
@@ -86,9 +86,9 @@ jobs:
           echo "green-lane-queue only checks merge_group runs"
 
   go:
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -114,8 +114,8 @@ jobs:
   relay:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -131,10 +131,9 @@ jobs:
   # The same checks gate publishing in release.yml; running them here catches
   # .goreleaser.yaml or cask template regressions before a tag is pushed.
   homebrew:
-    # Stays GitHub-hosted: setup-homebrew hangs on Blacksmith (Linuxbrew .git/config not writable).
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -157,14 +156,24 @@ jobs:
             scripts/update-homebrew-cask.sh dist/cask-check/Redline-0.0.0-universal.dmg \
             > dist/cask-check/Casks/redline.rb
       - uses: Homebrew/actions/setup-homebrew@f9676f1ffe2e1a720f81b2c54c51cfb99915ec14 # main
+      # Homebrew 7.0.20 (Homebrew/brew f4608841) makes `brew audit --os=all`
+      # fetch api/internal/packages.<arch>_macos.jws.json, which
+      # formulae.brew.sh does not publish (404), so every cask audit errors.
+      # Hold 7.0.19 until a later release audits casks again; then delete
+      # this step and the one in release.yml.
+      - name: Pin Homebrew to 7.0.19
+        run: |
+          git -C "$(brew --repository)" fetch --quiet --tags origin
+          git -C "$(brew --repository)" checkout --quiet --force -B stable 7.0.19
+          brew --version
       - name: brew style and brew audit --strict
         run: scripts/brew-lint.sh dist/homebrew/Formula/redline.rb dist/cask-check/Casks/redline.rb
 
   dashboard:
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -177,12 +186,12 @@ jobs:
   android:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
           cache: true
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
@@ -212,9 +221,9 @@ jobs:
         run: ./gradlew --no-daemon --console=plain checkNoTestOnlyDeclarations checkCoreFreshness testDebugUnitTest assembleDebug
 
   linux-smoke:
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -271,7 +280,7 @@ jobs:
   windows-smoke:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -364,13 +373,13 @@ jobs:
   macos:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
           cache: true
       - name: Cache Swift Package Manager dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/Library/Caches/org.swift.swiftpm
           key: spm-${{ runner.os }}-${{ hashFiles('macos/Package.resolved') }}
@@ -396,13 +405,13 @@ jobs:
   macos-intel:
     runs-on: macos-15-intel
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
           cache: true
       - name: Cache Swift Package Manager dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/Library/Caches/org.swift.swiftpm
           key: spm-${{ runner.os }}-${{ hashFiles('macos/Package.resolved') }}
