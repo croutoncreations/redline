@@ -789,6 +789,7 @@ func TestRelayManagerConfigureNeverReusesCredentialAcrossIssuerChangeWithoutKey(
 func TestRelayManagerConfigurePreservesIssuerOnPresentationOnlyReuse(t *testing.T) {
 	var mu sync.Mutex
 	var seenIssuer string
+	issuerSeen := make(chan struct{}, 1)
 	customIssuer := &managerIssuer{entitlement: func(context.Context, string, string, string) (relay.ReceivedEntitlement, error) {
 		return relay.ReceivedEntitlement{}, &relay.IssuerError{Kind: relay.IssuerInvalidKey, Status: http.StatusUnauthorized}
 	}}
@@ -796,6 +797,10 @@ func TestRelayManagerConfigurePreservesIssuerOnPresentationOnlyReuse(t *testing.
 		mu.Lock()
 		seenIssuer = issuerURL
 		mu.Unlock()
+		select {
+		case issuerSeen <- struct{}{}:
+		default:
+		}
 		return customIssuer, nil
 	})
 	const customIssuerURL = "https://custom-issuer.example"
@@ -829,8 +834,22 @@ func TestRelayManagerConfigurePreservesIssuerOnPresentationOnlyReuse(t *testing.
 	if _, err := manager.Configure(ctx, RelayConfigureRequest{Mode: RelayModeHosted, Label: "relabel"}); err != nil {
 		t.Fatal(err)
 	}
+	// Discard anything recorded during setup/Configure so the assertion below
+	// observes the issuer chosen by Run, and wait for that signal instead of
+	// guessing how long the Run goroutine needs to be scheduled.
+	mu.Lock()
+	seenIssuer = ""
+	mu.Unlock()
+	select {
+	case <-issuerSeen:
+	default:
+	}
 	go manager.Run(ctx)
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-issuerSeen:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run never selected an issuer")
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	if seenIssuer != customIssuerURL {
