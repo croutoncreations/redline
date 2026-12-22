@@ -245,8 +245,12 @@ func ScheduledSlots(settings domain.PrimerSettings, from, to time.Time) []Slot {
 		days[day] = true
 	}
 	slots := make([]Slot, 0)
+	// Walk calendar dates in UTC: stepping a local midnight with AddDate
+	// repeats a date when midnight does not exist (a DST change at 00:00).
 	start := from.In(location).AddDate(0, 0, -1)
-	for day := time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, location); !day.After(to.In(location)); day = day.AddDate(0, 0, 1) {
+	last := to.In(location)
+	lastDay := time.Date(last.Year(), last.Month(), last.Day(), 0, 0, 0, 0, time.UTC)
+	for day := time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, time.UTC); !day.After(lastDay); day = day.AddDate(0, 0, 1) {
 		if len(days) > 0 && !days[weekdayNames[day.Weekday()]] {
 			continue
 		}
