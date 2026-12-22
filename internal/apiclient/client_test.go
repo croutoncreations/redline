@@ -86,3 +86,18 @@ func TestClientTransportErrorIncludesMethodAndPath(t *testing.T) {
 		}
 	}
 }
+
+func TestClientDoesNotRepeatStatusCodeWhenErrorBodyIsNotJSON(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.NotFound(w, nil)
+	}))
+	defer server.Close()
+	client := apiclient.Client{BaseURL: server.URL, HTTPClient: server.Client()}
+	err := client.Do(context.Background(), http.MethodGet, "/missing", nil, nil)
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if got, want := err.Error(), "GET /missing: 404 Not Found"; got != want {
+		t.Fatalf("error = %q, want %q", got, want)
+	}
+}

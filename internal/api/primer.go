@@ -4,21 +4,54 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"runtime"
 	"strconv"
 	"strings"
 
+	"github.com/croutoncreations/redline/internal/config"
 	"github.com/croutoncreations/redline/internal/decision"
 	"github.com/croutoncreations/redline/internal/domain"
 	"github.com/croutoncreations/redline/internal/primer"
+	redprocess "github.com/croutoncreations/redline/internal/process"
 )
+
+type accountPingers map[string]primer.Pinger
+
+func (p accountPingers) Ping(ctx context.Context, settings domain.PrimerSettings) (string, error) {
+	driver := p[settings.ProviderAccountID]
+	if driver == nil {
+		return "", primer.ErrUnsupported
+	}
+	return driver.Ping(ctx, settings)
+}
 
 func (s *Server) newPrimerService() *primer.Service {
 	providers := make(map[string]string, len(s.config.Providers))
+	drivers := accountPingers{}
+	logins := map[string]string{}
 	for id, configured := range s.config.Providers {
 		providers[id] = strings.ToLower(configured.Provider)
+		if configured.IsAPICredits() {
+			providers[id] = ""
+			continue
+		}
+		if configured.IsAntigravity() && configured.EffectiveAntigravityPool() == config.AntigravityPoolPartner {
+			providers[id] = primer.Partner
+			drivers[id] = primer.PartnerPinger{Command: configured.AgyBinary()}
+		} else if providers[id] == "claude" {
+			dir := config.NormalizeClaudeConfigDir(configured.ClaudeConfigDir)
+			logins[id] = dir
+			drivers[id] = primer.ClaudePinger{Environ: func() []string {
+				env := redprocess.ServiceEnvironment()
+				if dir != "" {
+					env = append(redprocess.WithoutVariables(runtime.GOOS, env, "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"), "CLAUDE_CONFIG_DIR="+dir)
+				}
+				return env
+			}}
+		}
 	}
 	return &primer.Service{
-		Store: s.store, Pinger: primer.ClaudePinger{}, Providers: providers, Now: s.now,
+		Store: s.store, Pinger: drivers, Login: logins, Paused: s.store.ProviderPaused, Providers: providers, Now: s.now,
 		Latest: s.latestPrimerSnapshot,
 		Refresh: func(ctx context.Context, provider string) (decision.UsageSnapshot, error) {
 			snapshot, _, err := s.fetchAndStore(ctx, provider)
@@ -37,7 +70,7 @@ func (s *Server) latestPrimerSnapshot(ctx context.Context, provider string) (dec
 	if !ok {
 		return decision.UsageSnapshot{}, errors.New("provider is not configured")
 	}
-	snapshot, _, err := s.store.LatestSnapshotFromSource(ctx, configured.Provider, s.usageSources.Status(provider).Active)
+	snapshot, _, err := s.store.LatestSnapshotFromSource(ctx, provider, configured.Provider, s.usageSources.Status(provider).Active)
 	return snapshot, err
 }
 

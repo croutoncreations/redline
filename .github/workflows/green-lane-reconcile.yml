@@ -1,0 +1,132 @@
+name: Green Lane Reconcile
+
+on:
+  # GitHub exposes thread resolve/unresolve as webhooks, not Actions events.
+  # Reconcile from trusted main without ever executing PR code.
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+  checks: write
+  actions: read
+
+concurrency:
+  group: green-lane-reconcile
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: read
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+    steps:
+      - uses: actions/github-script@v7
+        id: plan
+        with:
+          # Reads only; retry GitHub's intermittent 5xx and dropped connections.
+          retries: 3
+          script: |
+            const prs = await github.paginate(github.rest.pulls.list, {...context.repo, state:'open', per_page:100});
+            const numbers = prs.map(pr => pr.number).sort((a,b) => a-b);
+            if (numbers.some(n => !Number.isSafeInteger(n) || n <= 0) || new Set(numbers).size !== numbers.length) throw new Error('Invalid open PR list');
+            const shards = [];
+            for (let i=0; i<numbers.length; i+=5) shards.push(numbers.slice(i,i+5));
+            if (shards.length > 256) throw new Error('More than 256 reconciliation shards; expand the planning strategy');
+            core.setOutput('shards', JSON.stringify(shards));
+  evaluate:
+    needs: plan
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        prs: ${{ fromJSON(needs.plan.outputs.shards) }}
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.plan.outputs.shards != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build trusted evaluator
+        run: go build -o "$RUNNER_TEMP/green-lane-check" ./cmd/green-lane-check
+      - name: Reconcile open PRs
+        uses: actions/github-script@v7
+        env:
+          RECONCILE_PR_NUMBERS: ${{ toJSON(matrix.prs) }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          REPO_NAME: ${{ github.event.repository.name }}
+          # Same policy as the live worker (see green-lane-shadow.yml).
+          REQUIRE_AUTOMATED_REVIEW: 'true'
+          MERGE_QUEUE: ${{ vars.GREEN_LANE_MERGE_QUEUE }}
+        with:
+          # No client retries here: a retried checks.create could publish a
+          # candidate past publish.cjs's five-minute freshness check. The
+          # evaluator retries its own reads.
+          script: |
+            await require('./.github/green-lane/reconcile.cjs')({github, context, core});
+      - name: Upload evaluations
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: green-lane-reconciliation-${{ github.run_id }}-${{ strategy.job-index }}
+          path: evaluation-*.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  invalidate-closed:
+    # A conflicted PR can close without running the pull_request signal.
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: write
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+            const pages = github.paginate.iterator(github.rest.pulls.list, {
+              ...context.repo, state: 'closed', sort: 'updated', direction: 'desc', per_page: 100
+            });
+            for await (const {data} of pages) {
+              for (const pr of data) {
+                if (Date.parse(pr.updated_at) < cutoff) return;
+                if (Date.parse(pr.closed_at) < cutoff) continue;
+                const {data: checks} = await github.rest.checks.listForRef({
+                  ...context.repo, ref: pr.head.sha, check_name: 'green-lane-shadow', filter: 'latest'
+                });
+                const last = checks.check_runs.find(check => check.app?.slug === 'github-actions');
+                if (!last || last.output.title === 'Green Lane Shadow: closed') continue;
+                // A commit can be shared by multiple PRs. Only invalidate a report
+                // that belongs to this one, and recheck for reopen or new commits.
+                let matches;
+                try { matches = JSON.parse(last.output.text)?.pr_number === pr.number; } catch {
+                  matches = last.output.summary?.includes('PR #' + pr.number + ' · head ');
+                }
+                if (!matches) continue;
+                const {data: current} = await github.rest.pulls.get({...context.repo, pull_number: pr.number});
+                if (current.state !== 'closed' || current.head.sha !== pr.head.sha) continue;
+                await github.rest.checks.create({...context.repo,
+                  name: 'green-lane-shadow', head_sha: pr.head.sha,
+                  status: 'completed', conclusion: 'neutral',
+                  output: {title: 'Green Lane Shadow: closed',
+                    summary: 'PR closed. Not an advisory candidate and never merge authorization.',
+                    text: JSON.stringify({pr_number: pr.number, head_sha: pr.head.sha,
+                      verdict: 'would_not_merge', advisory_candidate: false})}
+                });
+              }
+            }

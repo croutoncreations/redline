@@ -14,6 +14,20 @@ session cannot stop the service or an admitted run.
 
 The Redline service (the menu-bar app or `redline serve`) must already be running.
 
+### Claude Code plugin
+
+This repository includes a Claude Code plugin that starts the same stdio server and adds skills
+(`check-capacity`, `queue-job`, `setup`). Prefer it when you want packaged skills; otherwise use
+`claude mcp add` below. The plugin is for local testing and is not submitted to Anthropic’s
+directory from this tree. See [Claude Code plugin](claude-code-plugin.md).
+
+```bash
+claude plugin validate ./plugins/redline
+claude --plugin-dir ./plugins/redline
+```
+
+### Manual MCP registration
+
 Register the server with Claude Code for the current user:
 
 ```bash
@@ -84,6 +98,9 @@ Read-only tools:
 | `redline_run_events` | Bounded lifecycle audit trail |
 | `redline_run_logs` | At most 32 KiB from one supported log stream |
 
+There is no banked-reset redemption tool. Spending a one-time reset from an agent is out of
+scope; use the [manual CLI/API workflow](scheduling.md#redeeming-banked-resets).
+
 State-changing tools:
 
 | Tool | Effect |
@@ -103,11 +120,16 @@ State-changing tools:
 | `redline_provider_control` | Pause or resume provider dispatch |
 | `redline_provider_concurrency` | Set a provider parallel-run override or restore its configured default |
 | `redline_scheduler_evaluate` | Record a fresh decision without launching work |
+| `redline_scheduler_control` | Persistently enable or disable automatic scheduling across all providers with explicit user permission |
 | `redline_scheduler_dispatch` | Evaluate and potentially launch one eligible task |
 
 `redline_scheduler_dispatch` is intentionally separate and annotated as potentially destructive:
 once a task is admitted, its harness is trusted to run to completion. Tool annotations are hints,
 not an authorization boundary; use the approval controls of the MCP host.
+
+`redline_task_create` and `redline_task_update` accept `dispatch_tier: firesale` and optional
+`firesale_min_interval` (a positive duration string, e.g. `10m`). An empty update string clears
+the override; omission preserves it. The interval applies only during provider-level firesale.
 
 `redline_task_create` accepts `enabled: false` to save a task as a disabled draft that the
 scheduler ignores until it is enabled. `redline_task_delete` is annotated destructive; the service

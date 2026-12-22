@@ -57,14 +57,10 @@ func (p ClaudePinger) Ping(ctx context.Context, settings domain.PrimerSettings) 
 	if err != nil && strings.Contains(strings.ToLower(stderr), "unknown option") {
 		// Without --safe-mode the ping would load user hooks, plugins, and
 		// settings that may carry API credentials; fail closed instead.
-		return "", fmt.Errorf("this Claude Code is too old for the window primer (it needs --safe-mode); update Claude Code: %s", tail(stderr, 200))
+		return "", fmt.Errorf("this Claude Code is too old for the window primer (it needs --safe-mode); update Claude Code")
 	}
 	if err != nil {
-		detail := firstNonEmpty(tail(stderr, 400), tail(output, 400))
-		if detail != "" {
-			return tail(output, 500), fmt.Errorf("%w: %s", err, detail)
-		}
-		return tail(output, 500), err
+		return "", err
 	}
 	return tail(output, 500), nil
 }
@@ -76,7 +72,7 @@ func (p ClaudePinger) run(ctx context.Context, directory string, settings domain
 	var stdout, stderr boundedBuffer
 	command := redprocess.Command{
 		Name: firstNonEmpty(p.Command, "claude"), Args: args, Dir: directory,
-		Env: ScrubEnvironment(p.environ()), Stdin: strings.NewReader(settings.Prompt),
+		Env: ScrubEnvironment(redprocess.WithoutServiceOnlyVariables(p.environ())), Stdin: strings.NewReader(settings.Prompt),
 		Stdout: &stdout, Stderr: &stderr,
 		// A ping that will not die must not stall the primer: kill its whole
 		// process group and stop waiting on its pipes shortly after.

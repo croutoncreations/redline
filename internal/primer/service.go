@@ -51,6 +51,8 @@ type Service struct {
 	Pinger Pinger
 	// Providers maps account IDs to provider kinds such as "claude".
 	Providers map[string]string
+	Login     map[string]string
+	Paused    func(context.Context, string) (bool, error)
 	// Latest returns the newest stored snapshot, or store.ErrNotFound.
 	Latest func(context.Context, string) (decision.UsageSnapshot, error)
 	// Refresh fetches and stores a fresh snapshot.
@@ -66,7 +68,9 @@ type Service struct {
 }
 
 // Supported reports whether the primer can drive a provider kind.
-func Supported(kind string) bool { return kind == "claude" }
+const Partner = "antigravity-partner"
+
+func Supported(kind string) bool { return kind == "claude" || kind == Partner }
 
 // ErrBusy means a ping for the provider is already in progress.
 var ErrBusy = errors.New("a ping is already in progress for this provider")
@@ -84,12 +88,15 @@ func (s *Service) supported(provider string) (bool, string) {
 		return false, "the window primer supports Claude accounts only"
 	}
 	count := 0
-	for _, other := range s.Providers {
-		if other == kind {
+	for id, other := range s.Providers {
+		if other == kind && s.Login[id] == s.Login[provider] {
 			count++
 		}
 	}
 	if count > 1 {
+		if kind == Partner {
+			return false, "Several accounts share the same Antigravity partner pool."
+		}
 		return false, "several Claude accounts share this machine's one Claude Code login, so pings cannot be attributed to an account"
 	}
 	return true, ""
@@ -139,7 +146,11 @@ func (s *Service) prune(ctx context.Context) {
 func (s *Service) Settings(ctx context.Context, provider string) (domain.PrimerSettings, bool, error) {
 	settings, err := s.Store.PrimerSettings(ctx, provider)
 	if errors.Is(err, store.ErrNotFound) {
-		return Defaults(provider), false, nil
+		defaults := Defaults(provider)
+		if s.Providers[provider] == Partner {
+			defaults.Model = PartnerModel
+		}
+		return defaults, false, nil
 	}
 	return settings, err == nil, err
 }
@@ -172,6 +183,11 @@ func (s *Service) Update(ctx context.Context, provider string, change func(*doma
 	normalized, err := Normalize(settings)
 	if err != nil {
 		return settings, err
+	}
+	if s.Providers[provider] == Partner && normalized.Enabled {
+		if err := validatePartner(normalized); err != nil {
+			return settings, err
+		}
 	}
 	// The save time also keeps slots that already passed from firing.
 	normalized.UpdatedAt = s.now()
@@ -389,11 +405,9 @@ func (s *Service) attempt(
 		return domain.PrimerAttempt{}, err
 	}
 	attempt.ID = id
-	if !force {
-		if reason, openUntil, skip := s.skipReason(ctx, provider); skip {
-			attempt.Outcome, attempt.Reason, attempt.WindowResetsAt = domain.PrimerSkipped, reason, openUntil
-			return s.finish(ctx, attempt)
-		}
+	if reason, openUntil, skip := s.skipReason(ctx, provider, force); skip {
+		attempt.Outcome, attempt.Reason, attempt.WindowResetsAt = domain.PrimerSkipped, reason, openUntil
+		return s.finish(ctx, attempt)
 	}
 	output, pingErr := s.Pinger.Ping(ctx, settings)
 	attempt.Output = output
@@ -450,12 +464,36 @@ func (s *Service) finish(ctx context.Context, attempt domain.PrimerAttempt) (dom
 
 // skipReason reports why a ping would be wasted: the provider already has an
 // open window, or a Redline run is active and will open the next one itself.
-func (s *Service) skipReason(ctx context.Context, provider string) (string, *time.Time, bool) {
-	if active, err := s.Store.ActiveRunCount(ctx, provider); err == nil && active > 0 {
+func (s *Service) skipReason(ctx context.Context, provider string, force bool) (string, *time.Time, bool) {
+	if s.Paused != nil {
+		paused, err := s.Paused(ctx, provider)
+		if err != nil || paused {
+			return "Account paused or status unavailable.", nil, true
+		}
+	}
+	if active, err := s.Store.ActiveRunCount(ctx, provider); err != nil {
+		return "Cannot check active jobs.", nil, true
+	} else if active > 0 && !force {
 		return "A Redline run is active on this provider; its next message opens the window.", nil, true
 	}
-	snapshot, err := s.fresh(ctx, provider)
-	if err == nil && snapshot.Short != nil && snapshot.Short.ResetsAt.After(s.now()) {
+	var snapshot decision.UsageSnapshot
+	var err error
+	if s.Refresh != nil {
+		snapshot, err = s.Refresh(ctx, provider)
+	} else {
+		snapshot, err = s.latest(ctx, provider)
+	}
+	age := s.now().Sub(snapshot.ObservedAt)
+	if err != nil || age > 5*time.Minute || age < -time.Minute || snapshot.ShortWindowUnavailable || (snapshot.Short == nil && !snapshot.ShortWindowNotStarted) || (snapshot.Short != nil && !snapshot.Short.ResetsAt.After(s.now())) {
+		return "Waiting for fresh five-hour usage.", nil, true
+	}
+	if snapshot.WeeklyUnavailable && s.Providers[provider] != Partner {
+		return "Weekly usage unavailable.", nil, true
+	}
+	if !snapshot.WeeklyUnavailable && snapshot.Weekly.Remaining <= 0 {
+		return "Weekly allowance exhausted.", nil, true
+	}
+	if !force && snapshot.Short != nil {
 		reset := snapshot.Short.ResetsAt
 		return fmt.Sprintf("A window is already open; it resets at %s.", reset.Format(time.RFC3339)), &reset, true
 	}
@@ -585,6 +623,7 @@ func (s *Service) forgetVerification(id int64) {
 // Status summarizes one provider's primer for the API and dashboard.
 type Status struct {
 	Settings   domain.PrimerSettings `json:"settings"`
+	Partner    bool                  `json:"antigravity_partner,omitempty"`
 	Configured bool                  `json:"configured"`
 	Supported  bool                  `json:"supported"`
 	// UnsupportedReason explains Supported=false.
@@ -606,7 +645,7 @@ func (s *Service) Status(ctx context.Context, provider string) (Status, error) {
 	}
 	now := s.now()
 	supported, why := s.supported(provider)
-	status := Status{Settings: settings, Configured: configured, Supported: supported, UnsupportedReason: why,
+	status := Status{Partner: s.Providers[provider] == Partner, Settings: settings, Configured: configured, Supported: supported, UnsupportedReason: why,
 		Timezone: ZoneName(settings), Forecast: []Window{}}
 	snapshot, snapshotErr := s.latest(ctx, provider)
 	if snapshotErr == nil && snapshot.Short != nil && snapshot.Short.ResetsAt.After(now) {

@@ -2,7 +2,30 @@ import AppKit
 
 enum ProviderArtwork {
     static func image(for provider: String, template: Bool, size: CGFloat) -> NSImage {
-        if provider.lowercased() != "claude",
+        if provider.lowercased() == "cursor" {
+            return monogram("C", provider: provider, size: size)
+        }
+        if provider.lowercased() == "grok" {
+            // Same template geometry as Android's ic_provider_grok.xml.
+            let svg = #"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 1024 1024"><path d="M 395.479 633.828 L 735.91 381.105 C 752.599 368.715 776.454 373.548 784.406 392.792 C 826.26 494.285 807.561 616.253 724.288 699.996 C 641.016 783.739 525.151 802.104 419.247 760.277 L 303.556 814.143 C 469.49 928.202 670.987 899.995 796.901 773.282 C 896.776 672.843 927.708 535.937 898.785 412.476 L 899.047 412.739 C 857.105 231.37 909.358 158.874 1016.4 10.6326 C 1018.93 7.11771 1021.47 3.60279 1024 0 L 883.144 141.651 V 141.212 L 395.392 633.916"/><path d="M 325.226 695.251 C 206.128 580.84 226.662 403.776 328.285 301.668 C 403.431 226.097 526.549 195.254 634.026 240.596 L 749.454 186.994 C 728.657 171.88 702.007 155.623 671.424 144.2 C 533.19 86.9942 367.693 115.465 255.323 228.382 C 147.234 337.081 113.244 504.215 171.613 646.833 C 215.216 753.423 143.739 828.818 71.7385 904.916 C 46.2237 931.893 20.6216 958.87 0 987.429 L 325.139 695.339"/></svg>"#
+            if let image = NSImage(data: Data(svg.utf8)) {
+                return configured(image, provider: provider, template: true, size: size)
+            }
+            return monogram("G", provider: provider, size: size)
+        }
+        if provider.lowercased() == "duet" {
+            return monogram("D", provider: provider, size: size)
+        }
+        // No Google artwork is bundled; Antigravity gets a monogram too.
+        if provider.lowercased() == "antigravity" {
+            return monogram("A", provider: provider, size: size)
+        }
+        // A neutral dollar tile: no OpenAI trademark artwork for API credits.
+        if provider.lowercased() == "openai-api-credits" {
+            return monogram("$", provider: provider, size: size)
+        }
+        // Claude API credits wear the Claude artwork.
+        if provider.lowercased() != "claude" && provider.lowercased() != "anthropic-api-credits",
            let data = Data(base64Encoded: chatGPTTemplatePNG),
            let source = NSImage(data: data),
            let image = source.copy() as? NSImage {
@@ -19,6 +42,26 @@ enum ProviderArtwork {
             return NSImage(systemSymbolName: "questionmark.circle", accessibilityDescription: provider) ?? NSImage()
         }
         return configured(image, provider: provider, template: template, size: size)
+    }
+
+    /// A template monogram for providers with no bundled artwork. Cursor's
+    /// mark is not redistributable, and the ChatGPT glyph would mislabel it.
+    private static func monogram(_ letter: String, provider: String, size: CGFloat) -> NSImage {
+        let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
+            let inset = rect.insetBy(dx: 0.5, dy: 0.5)
+            let path = NSBezierPath(roundedRect: inset, xRadius: size * 0.22, yRadius: size * 0.22)
+            NSColor.black.setStroke()
+            path.lineWidth = max(1, size / 14)
+            path.stroke()
+            let font = NSFont.systemFont(ofSize: size * 0.62, weight: .bold)
+            let text = NSAttributedString(string: letter, attributes: [.font: font, .foregroundColor: NSColor.black])
+            let bounds = text.size()
+            text.draw(at: NSPoint(x: rect.midX - bounds.width / 2, y: rect.midY - bounds.height / 2))
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = provider
+        return image
     }
 
     private static func configured(

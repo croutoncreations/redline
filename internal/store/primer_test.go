@@ -28,7 +28,7 @@ func TestPrimerSchemaIsEnsuredEvenOnDatabasesStampedByNewerBranches(t *testing.T
 	// tables; a half-created schema (one table missing) must heal too.
 	for _, statement := range []string{
 		`DROP TABLE primer_settings`,
-		`INSERT INTO schema_migrations(version) VALUES (40)`,
+		`INSERT INTO schema_migrations(version) VALUES (99)`,
 	} {
 		if _, err := raw.Exec(statement); err != nil {
 			t.Fatal(err)

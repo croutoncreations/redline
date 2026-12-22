@@ -289,9 +289,7 @@ func DueScheduled(settings domain.PrimerSettings, now, lastCheck time.Time) (*Sl
 	if !lastCheck.IsZero() && now.Sub(lastCheck) > lookback {
 		lookback = now.Sub(lastCheck) + FireDelay
 	}
-	if lookback > 48*time.Hour {
-		lookback = 48 * time.Hour
-	}
+	lookback = min(lookback, retention)
 	var due *Slot
 	missed := make([]Slot, 0)
 	for _, slot := range ScheduledSlots(settings, now.Add(-lookback), now) {

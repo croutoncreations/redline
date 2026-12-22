@@ -61,14 +61,22 @@ func newHarness(t *testing.T) *harness {
 	}
 	h.service = &primer.Service{
 		Store: db, Pinger: h.pinger, Providers: map[string]string{"claude-main": "claude", "codex-main": "codex"},
-		Latest: latest, Refresh: latest, Now: func() time.Time { return h.now },
+		Latest: latest, Refresh: func(ctx context.Context, id string) (decision.UsageSnapshot, error) {
+			snapshot, err := latest(ctx, id)
+			if errors.Is(err, store.ErrNotFound) || (snapshot.Short != nil && !snapshot.Short.ResetsAt.After(h.now)) {
+				snapshot = decision.UsageSnapshot{ShortWindowNotStarted: true, Weekly: decision.UsageWindow{Remaining: 1}}
+				err = nil
+			}
+			snapshot.ObservedAt = h.now
+			return snapshot, err
+		}, Now: func() time.Time { return h.now },
 		Notify: func(_ context.Context, event domain.NotificationEvent) { h.notified = append(h.notified, event) },
 	}
 	return h
 }
 
 func (h *harness) observe(resetsAt *time.Time) {
-	snapshot := decision.UsageSnapshot{Provider: "claude", ObservedAt: h.now, Source: "native",
+	snapshot := decision.UsageSnapshot{ShortWindowNotStarted: resetsAt == nil, Provider: "claude", ObservedAt: h.now, Source: "native",
 		Weekly: decision.UsageWindow{Remaining: .8, ResetsAt: h.now.Add(72 * time.Hour)}}
 	if resetsAt != nil {
 		snapshot.Short = &decision.UsageWindow{Remaining: 1, ResetsAt: *resetsAt}
@@ -246,6 +254,7 @@ func TestResetModeDoesNotRepingWhileItsSampleStillPredatesThePing(t *testing.T) 
 	// later refresh fails, as while the usage endpoint rate limits.
 	h.observe(nil)
 	stale := *h.snapshot
+	h.service.Tick(context.Background())
 	h.service.Refresh = func(context.Context, string) (decision.UsageSnapshot, error) {
 		return decision.UsageSnapshot{}, errors.New("429")
 	}
@@ -342,7 +351,7 @@ func TestVerificationRefreshesWhenTheStoredSampleShowsNoWindow(t *testing.T) {
 	}
 }
 
-func TestResetModeRetriesAfterAnUnverifiedPingWithoutNewSamples(t *testing.T) {
+func TestResetModeWaitsForFreshUsageAfterAnUnverifiedPing(t *testing.T) {
 	h := newHarness(t)
 	settings := primer.Defaults("claude-main")
 	settings.Enabled, settings.Mode = true, domain.PrimerReset
@@ -363,8 +372,19 @@ func TestResetModeRetriesAfterAnUnverifiedPingWithoutNewSamples(t *testing.T) {
 		h.service.Tick(context.Background())
 		h.now = h.now.Add(primer.TickInterval)
 	}
+	if h.pinger.count() != 1 {
+		t.Fatal("retried without fresh usage")
+	}
+	h.service.Refresh = func(context.Context, string) (decision.UsageSnapshot, error) {
+		stored.ObservedAt = h.now
+		return stored, nil
+	}
+	for range 32 {
+		h.now = h.now.Add(primer.TickInterval)
+		h.service.Tick(context.Background())
+	}
 	if h.pinger.count() < 2 {
-		t.Fatalf("pings=%d; an unverified ping must not suppress retries for five hours", h.pinger.count())
+		t.Fatal("did not retry when fresh usage returned")
 	}
 }
 
@@ -605,7 +625,12 @@ func TestStatusAndTickAgreeOnResetModeTiming(t *testing.T) {
 		!status.Forecast[0].Start.Equal(h.now.Add(primer.WindowLength)) {
 		t.Fatalf("status=%#v", status)
 	}
-	h.now = h.now.Add(primer.WindowLength + primer.FireDelay)
+	reset := h.now.Add(primer.WindowLength)
+	h.now = h.now.Add(2 * time.Minute)
+	h.observe(&reset)
+	h.service.Tick(context.Background())
+	h.now = wantFire
+	h.observe(nil)
 	h.service.Tick(context.Background())
 	if h.pinger.count() != 2 {
 		t.Fatalf("pings=%d, want the chained ping at the time status promised", h.pinger.count())
@@ -738,5 +763,94 @@ func TestClaudePingerUsesSubscriptionLoginAndMinimalSession(t *testing.T) {
 	}
 	if runner.command.Dir == "" || strings.Contains(args, primer.DefaultPrompt) {
 		t.Errorf("prompt must go on stdin from a scratch directory: dir=%q args=%q", runner.command.Dir, args)
+	}
+}
+
+type partnerRunner struct {
+	command redprocess.Command
+	result  string
+}
+
+func (r *partnerRunner) Run(_ context.Context, c redprocess.Command) (int, error) {
+	r.command = c
+	_, err := fmt.Fprintln(c.Stdout, r.result)
+	return 0, err
+}
+
+func TestPrimerPartnerPing(t *testing.T) {
+	t.Setenv("GOOGLE_API_KEY", "fake")
+	t.Setenv("GEMINI_API_KEY", "fake")
+	t.Setenv("REDLINE_OPENAI_SESSION_KEY", "fake")
+	r := &partnerRunner{}
+	p := primer.PartnerPinger{Runner: r, Command: "/custom/agy"}
+	settings := primer.Defaults("partner")
+	for _, model := range []string{"haiku", "gemini-4", "gpt-5"} {
+		settings.Model = model
+		if _, err := p.Ping(context.Background(), settings); err == nil || r.command.Name != "" {
+			t.Fatal("accepted wrong model")
+		}
+	}
+	settings.Model = primer.PartnerModel
+	r.result = `{"event":"init","init":{"model":"` + settings.Model + `"}}` + "\n" + `{"event":"result","result":{"status":"SUCCESS"}}`
+	if _, err := p.Ping(context.Background(), settings); err != nil {
+		t.Fatal(err)
+	}
+	if r.command.Name != "/custom/agy" || !strings.Contains(strings.Join(r.command.Args, " "), "--model "+settings.Model) || !r.command.KillGroup {
+		t.Fatal("incorrect agy invocation")
+	}
+	for _, v := range r.command.Env {
+		if strings.HasPrefix(v, "GOOGLE_API_KEY=") || strings.HasPrefix(v, "GEMINI_API_KEY=") || strings.HasPrefix(v, "REDLINE_OPENAI_SESSION_KEY=") {
+			t.Fatal("unexpected credential variable")
+		}
+	}
+	r.result = strings.ReplaceAll(r.result, settings.Model, "gemini-4")
+	if _, err := p.Ping(context.Background(), settings); err == nil {
+		t.Fatal("accepted mismatched response")
+	}
+}
+
+func TestPrimerPartnerRequiresFreshIdlePool(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.service.Providers["partner"] = primer.Partner
+	h.service.Providers["gemini"] = "antigravity"
+	status, err := h.service.Status(ctx, "partner")
+	if err != nil || !status.Partner || !status.Supported || status.Settings.Enabled || status.Settings.Model != primer.PartnerModel {
+		t.Fatalf("%+v %v", status, err)
+	}
+	if _, err := h.service.PingNow(ctx, "gemini", true); !errors.Is(err, primer.ErrUnsupported) {
+		t.Fatal("Gemini accepted")
+	}
+	snapshot := decision.UsageSnapshot{ShortWindowNotStarted: true, WeeklyUnavailable: true}
+	h.service.Refresh = func(context.Context, string) (decision.UsageSnapshot, error) { return snapshot, nil }
+	check := func(want domain.PrimerOutcome) {
+		t.Helper()
+		h.now = h.now.Add(time.Second)
+		got, err := h.service.PingNow(ctx, "partner", false)
+		if err != nil || got.Outcome != want {
+			t.Fatalf("got %+v %v want %v", got, err, want)
+		}
+	}
+	check(domain.PrimerSkipped)
+	snapshot.ObservedAt = h.now
+	h.service.Paused = func(context.Context, string) (bool, error) { return true, nil }
+	check(domain.PrimerSkipped)
+	h.service.Paused = h.db.ProviderPaused
+	snapshot.ShortWindowUnavailable = true
+	check(domain.PrimerSkipped)
+	snapshot.ShortWindowUnavailable = false
+	check(domain.PrimerFired)
+	if h.pinger.count() != 1 {
+		t.Fatal("unexpected number of pings")
+	}
+}
+
+func TestPrimerMissedSlotsAfterExtendedDowntime(t *testing.T) {
+	s := primer.Defaults("acct")
+	s.Timezone = "UTC"
+	now := time.Date(2026, 10, 10, 12, 0, 0, 0, time.UTC)
+	due, missed := primer.DueScheduled(s, now, now.Add(-7*24*time.Hour))
+	if due != nil || len(missed) != 7 {
+		t.Fatalf("due %v missed %d", due, len(missed))
 	}
 }
