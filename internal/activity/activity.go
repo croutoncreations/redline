@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"os"
 	"regexp"
 	"strings"
 
@@ -118,7 +119,9 @@ func outputDetails(path string) (string, []domain.RunArtifact) {
 	// fragment is not a message, so drop everything up to the first newline.
 	// When the extra byte is itself a newline only that byte is dropped and the
 	// complete first line is kept.
-	if len(data) > maxOutputBytes {
+	// A log exactly one byte over the window is read from offset 0, so nothing
+	// precedes the first line and it is complete.
+	if info, statErr := os.Stat(path); len(data) > maxOutputBytes && (statErr != nil || info.Size() > int64(len(data))) {
 		if newline := bytes.IndexByte(data, '\n'); newline >= 0 {
 			data = data[newline+1:]
 		} else {
@@ -129,7 +132,9 @@ func outputDetails(path string) (string, []domain.RunArtifact) {
 	var artifacts []domain.RunArtifact
 	publishedChange := false
 	scanner := bufio.NewScanner(strings.NewReader(string(data)))
-	scanner.Buffer(make([]byte, 64*1024), maxOutputBytes+1)
+	// One byte above the read size, so a full unterminated read still fits
+	// as a single token.
+	scanner.Buffer(make([]byte, 64*1024), maxOutputBytes+2)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
