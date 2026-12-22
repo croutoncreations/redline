@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -133,7 +134,7 @@ func TestNextRunCompletionReleasesKeptWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.CompleteRun(t.Context(), next.ID, domain.RunCompletion{State: domain.RunCompleted, FinalizeState: "completed"}, after.Add(time.Hour)); err != nil {
+	if err := db.CompleteRun(t.Context(), next.ID, domain.RunCompletion{ContinuedRunID: kept.ID, State: domain.RunCompleted, FinalizeState: "completed"}, after.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	storedKept, _ := db.GetRun(t.Context(), kept.ID)
@@ -179,5 +180,36 @@ func TestServiceRestartRecoveryClearsResumePlan(t *testing.T) {
 	stored, _ = db.GetTask(t.Context(), task.ID)
 	if stored.State != domain.Queued || stored.RetryNotBefore != nil {
 		t.Fatalf("retried task = %#v", stored)
+	}
+}
+
+func TestResumeAdmissionRejectsProfileEditAfterSelection(t *testing.T) {
+	db, task, _, after := usageLimitedTask(t)
+	p, err := db.GetProfile(t.Context(), task.ExecutionProfileID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.BaseBranch = "different"
+	if err := db.UpdateProfile(t.Context(), p); err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.AdmitTaskWithLimits(t.Context(), "next", task.ID, "claude-main", "abc", nil, store.AdmissionLimits{SelectedTask: &task}, after)
+	if !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("stale admission: %v", err)
+	}
+}
+
+func TestResumeWithoutTakeoverPreservesKeptWorkspace(t *testing.T) {
+	db, task, kept, after := usageLimitedTask(t)
+	next, err := db.AdmitTask(t.Context(), "next", task.ID, "claude-main", "abc", after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CompleteRun(t.Context(), next.ID, domain.RunCompletion{State: domain.RunCompleted}, after.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.GetRun(t.Context(), kept.ID)
+	if err != nil || got.FinalizeState != domain.FinalizePreserved {
+		t.Fatalf("state %q err %v", got.FinalizeState, err)
 	}
 }

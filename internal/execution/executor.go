@@ -297,7 +297,7 @@ func (e Executor) Execute(
 		ExternalSessionID: harnessResult.SessionID,
 		// The continued workspace holds the kept run's checkout, so a
 		// require_repo_change task has not yet processed any newer revision.
-		SourceRevision: kept.SourceRevision,
+		SourceRevision: kept.SourceRevision, ContinuedRunID: kept.ID,
 	}
 	if resume != nil {
 		how := "start it again"

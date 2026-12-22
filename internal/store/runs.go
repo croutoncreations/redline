@@ -34,6 +34,9 @@ AND r.state IN ('preparing', 'running')`, providerAccountID, pool).Scan(&active)
 }
 
 type AdmissionLimits struct {
+	// SelectedTask lets admission reject changes to a pending continuation
+	// between choosing a workspace and claiming the task.
+	SelectedTask           *domain.Task
 	OverrideUsageLimitWait bool
 	ProviderFiresale       bool
 	Provider               int
@@ -145,6 +148,9 @@ WHERE t.id = ? AND p.provider_account_id = ?`, taskID, providerAccountID)
 	}
 	if !task.Enabled || task.State != domain.Queued {
 		return domain.Run{}, fmt.Errorf("task %q is not queued and enabled", taskID)
+	}
+	if selected := limits.SelectedTask; selected != nil && (selected.ResumeRunID != task.ResumeRunID || selected.ResumeFresh != task.ResumeFresh || selected.ExecutionProfileID != task.ExecutionProfileID || !selected.UpdatedAt.Equal(task.UpdatedAt)) {
+		return domain.Run{}, fmt.Errorf("%w: task changed after selection", ErrConflict)
 	}
 	interval := task.MinInterval
 	if limits.ProviderFiresale && task.FiresaleMinInterval > 0 {
@@ -296,13 +302,16 @@ WHERE id = ?`,
 	if err != nil {
 		return fmt.Errorf("complete run: %w", err)
 	}
-	// This run either continued or cleaned up any workspace an earlier
-	// usage-limited run kept for it (the executor did that before
-	// completing), so the earlier run no longer holds it.
-	if _, err := tx.ExecContext(ctx, `UPDATE runs SET finalize_state = 'continued'
-WHERE id = (SELECT resume_run_id FROM tasks WHERE id = ?) AND id <> ? AND finalize_state = 'deferred'`,
-		taskID, runID); err != nil {
-		return fmt.Errorf("release kept workspace: %w", err)
+	// Only a confirmed takeover releases a deferred workspace. Preserve
+	// unresolved predecessors, including when the executor could not load one.
+	if completion.ContinuedRunID != "" {
+		if _, err := tx.ExecContext(ctx, `UPDATE runs SET finalize_state = 'continued'
+ WHERE id = (SELECT resume_run_id FROM tasks WHERE id = ?) AND id = ? AND id <> ? AND finalize_state = 'deferred'`, taskID, completion.ContinuedRunID, runID); err != nil {
+			return fmt.Errorf("release kept workspace: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, preserveKeptWorkspace, taskID); err != nil {
+		return fmt.Errorf("preserve unclaimed workspace: %w", err)
 	}
 	switch {
 	case completion.Resume != nil:

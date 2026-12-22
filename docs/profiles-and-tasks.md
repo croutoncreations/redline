@@ -43,9 +43,10 @@ prompt_file: prompts/add-tests.md
 rejects an absolute path, one that traverses upward out of the workspace, and one that resolves
 outside it through a symlink.
 
-Because the file is read when the task runs rather than when it is created, editing it changes
-what the next run receives — useful for prompts kept under version control alongside the code they
-operate on.
+A fresh run reads the file when it starts. A resumed Claude Code session continues with its
+existing instructions. Editing the file alone does not restart the task. Change the task’s
+prompt or prompt-file path to force a fresh run. A handoff to another harness reads the
+configured prompt file from the workspace and skips the handoff if it is unavailable.
 
 ## Dispatch tier and priority
 

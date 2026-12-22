@@ -316,6 +316,8 @@ type RunArtifact struct {
 }
 
 type RunCompletion struct {
+	// ContinuedRunID identifies the workspace actually taken over by this run.
+	ContinuedRunID string
 	State          RunState
 	ExitCode       int
 	OutputFile     string

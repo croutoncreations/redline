@@ -227,3 +227,13 @@ func TestProfileCanResume(t *testing.T) {
 		}
 	}
 }
+
+func TestResumeHandoffKeepsTaskPrompt(t *testing.T) {
+	runner := &scriptedRunner{stdout: claudeUsageLimitedStream, exitCode: 1}
+	req := claudeRequest(t, "resumed")
+	req.ResumeSessionID = "sess-123"
+	result, err := (harness.Adapter{Runner: runner}).Run(t.Context(), req)
+	if err != nil || result.UsageLimit == nil || result.UsageLimit.Prompt != req.Task.Prompt || runner.stdin != harness.ResumePrompt {
+		t.Fatalf("resume must send distinct prompts to Claude and the hook: %v", err)
+	}
+}
