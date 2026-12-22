@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- Claude and Codex token-refresh and credential-file errors now name the endpoint, HTTP status and OAuth error code, the credential file path, and the fix, without quoting response bodies or credential contents.
+
 - GoReleaser now removes local checkout paths from CLI binaries.
 
 - Release builds now report the source commit date as the build date.

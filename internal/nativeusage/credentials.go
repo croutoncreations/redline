@@ -18,6 +18,10 @@ import (
 	"time"
 )
 
+// errInvalidCredentials marks a credential file that parses but cannot be
+// used (or does not parse); callers match it with errors.Is, not by text.
+var errInvalidCredentials = errors.New("credentials are invalid")
+
 var errCredentialsChanged = errors.New("credentials changed concurrently")
 
 // ErrSignedOut means Claude Code has no usable login on this machine: its
@@ -256,8 +260,8 @@ func readClaudeCredentials(ctx context.Context, store secretStore) (claudeCreden
 		return claudeCredentialsFile{}, fmt.Errorf("read Claude credentials: %w", err)
 	}
 	var file claudeCredentialsFile
-	if json.Unmarshal(raw, &file) != nil {
-		return claudeCredentialsFile{}, fmt.Errorf("claude credentials are invalid")
+	if err := json.Unmarshal(raw, &file); err != nil {
+		return claudeCredentialsFile{}, fmt.Errorf("claude credentials are not valid JSON (%s); run `claude auth login` to rewrite them", describeJSONError(err))
 	}
 	if strings.TrimSpace(file.ClaudeAIOAuth.AccessToken) == "" {
 		return claudeCredentialsFile{}, ErrSignedOut
@@ -344,8 +348,11 @@ func (d *DefaultCredentials) claude(ctx context.Context) (Credential, error) {
 			RefreshToken string  `json:"refresh_token"`
 			ExpiresIn    float64 `json:"expires_in"`
 		}
-		if json.Unmarshal(response, &refreshed) != nil || refreshed.AccessToken == "" {
-			return Credential{}, fmt.Errorf("refresh Claude token: invalid response")
+		if err := json.Unmarshal(response, &refreshed); err != nil {
+			return Credential{}, fmt.Errorf("refresh Claude token: %s did not return JSON (%s)", endpointLabel(endpoint), describeJSONError(err))
+		}
+		if refreshed.AccessToken == "" {
+			return Credential{}, fmt.Errorf("refresh Claude token: response from %s has no access_token", endpointLabel(endpoint))
 		}
 		file.ClaudeAIOAuth.AccessToken = refreshed.AccessToken
 		if refreshed.RefreshToken != "" {
@@ -393,8 +400,11 @@ func (d *DefaultCredentials) codex(ctx context.Context, readOnly bool) (Credenti
 		return Credential{}, fmt.Errorf("read Codex credentials: %w", err)
 	}
 	var file codexAuthFile
-	if json.Unmarshal(raw, &file) != nil || file.Tokens.AccessToken == "" {
-		return Credential{}, fmt.Errorf("codex credentials are invalid")
+	if err := json.Unmarshal(raw, &file); err != nil {
+		return Credential{}, fmt.Errorf("codex credentials are not valid JSON (%s); run `codex login` to rewrite them: %w", describeJSONError(err), errInvalidCredentials)
+	}
+	if file.Tokens.AccessToken == "" {
+		return Credential{}, fmt.Errorf("codex credentials have no tokens.access_token; run `codex login`: %w", errInvalidCredentials)
 	}
 	now := d.now()
 	if expiresAt, ok := jwtExpiry(file.Tokens.AccessToken); ok && expiresAt.Sub(now) <= 5*time.Minute {
@@ -422,8 +432,11 @@ func (d *DefaultCredentials) codex(ctx context.Context, readOnly bool) (Credenti
 			RefreshToken string `json:"refresh_token"`
 			IDToken      string `json:"id_token"`
 		}
-		if json.Unmarshal(response, &refreshed) != nil || refreshed.AccessToken == "" {
-			return Credential{}, fmt.Errorf("refresh Codex token: invalid response")
+		if err := json.Unmarshal(response, &refreshed); err != nil {
+			return Credential{}, fmt.Errorf("refresh Codex token: %s did not return JSON (%s)", endpointLabel(endpoint), describeJSONError(err))
+		}
+		if refreshed.AccessToken == "" {
+			return Credential{}, fmt.Errorf("refresh Codex token: response from %s has no access_token", endpointLabel(endpoint))
 		}
 		file.Tokens.AccessToken = refreshed.AccessToken
 		if refreshed.RefreshToken != "" {
@@ -475,9 +488,55 @@ func (d *DefaultCredentials) request(ctx context.Context, method, endpoint, cont
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		detail := ""
+		if code := oauthErrorCode(response); code != "" {
+			detail = " (" + code + ")"
+		}
+		return nil, fmt.Errorf("%s %s returned HTTP %d%s", method, endpointLabel(endpoint), resp.StatusCode, detail)
 	}
 	return response, nil
+}
+
+// endpointLabel names an endpoint by host and path only, so a URL that
+// carries userinfo or a query never reaches an error message.
+func endpointLabel(endpoint string) string {
+	parsed, err := url.Parse(endpoint)
+	if err != nil || parsed.Host == "" {
+		return "the token endpoint"
+	}
+	return parsed.Host + parsed.Path
+}
+
+// oauthErrorCode returns the RFC 6749 "error" code (invalid_grant,
+// invalid_client, ...) from a failed token response when it is a short
+// identifier. Anything else in the body is dropped: it could echo a token.
+func oauthErrorCode(body []byte) string {
+	var parsed struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(body, &parsed) != nil || parsed.Error == "" || len(parsed.Error) > 40 {
+		return ""
+	}
+	for _, r := range parsed.Error {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_') {
+			return ""
+		}
+	}
+	return parsed.Error
+}
+
+// describeJSONError says where decoding failed without quoting the
+// document, which here is a credential.
+func describeJSONError(err error) string {
+	var syntax *json.SyntaxError
+	if errors.As(err, &syntax) {
+		return fmt.Sprintf("syntax error at byte %d", syntax.Offset)
+	}
+	var typed *json.UnmarshalTypeError
+	if errors.As(err, &typed) {
+		return fmt.Sprintf("field %q should be %s but is %s", typed.Field, typed.Type, typed.Value)
+	}
+	return "truncated or unreadable"
 }
 
 func (d *DefaultCredentials) now() time.Time {
@@ -534,7 +593,7 @@ func (s firstFileStore) locate() (string, error) {
 			return "", err
 		}
 	}
-	return "", os.ErrNotExist
+	return "", fmt.Errorf("none of %s exists: %w", strings.Join(s.Paths, ", "), os.ErrNotExist)
 }
 func (s firstFileStore) Read(context.Context) ([]byte, error) {
 	path, err := s.locate()
@@ -553,7 +612,7 @@ func (s firstFileStore) CompareAndSwap(_ context.Context, old, updated []byte) e
 		return err
 	}
 	if !bytes.Equal(current, old) {
-		return errCredentialsChanged
+		return fmt.Errorf("%s changed since it was read (another process refreshed it); the refreshed token was not saved, and the next poll reads the new file: %w", path, errCredentialsChanged)
 	}
 	info, err := os.Stat(path)
 	if err != nil {
