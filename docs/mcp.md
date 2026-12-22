@@ -14,6 +14,20 @@ session cannot stop the service or an admitted run.
 
 The Redline service (the menu-bar app or `redline serve`) must already be running.
 
+### Claude Code plugin
+
+This repository includes a Claude Code plugin that starts the same stdio server and adds skills
+(`check-capacity`, `queue-job`, `setup`). Prefer it when you want packaged skills; otherwise use
+`claude mcp add` below. The plugin is for local testing and is not submitted to Anthropic’s
+directory from this tree. See [Claude Code plugin](claude-code-plugin.md).
+
+```bash
+claude plugin validate ./plugins/redline
+claude --plugin-dir ./plugins/redline
+```
+
+### Manual MCP registration
+
 Register the server with Claude Code for the current user:
 
 ```bash

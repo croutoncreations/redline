@@ -228,6 +228,21 @@ claude mcp add --scope user redline -- redline mcp
 codex mcp add redline -- redline mcp
 ```
 
+### Claude Code plugin (local)
+
+A Claude Code plugin packages the same `redline mcp` server with skills for capacity checks,
+queueing spare-capacity jobs, and setup. It is checked into this repo for local use and is **not**
+submitted to Anthropic’s directory from here.
+
+```bash
+claude plugin validate ./plugins/redline
+claude --plugin-dir ./plugins/redline
+```
+
+In the session: `/mcp`, then `/redline:setup`, `/redline:check-capacity`, or `/redline:queue-job`.
+
+→ [Claude Code plugin](docs/claude-code-plugin.md) · [plugin README](plugins/redline/README.md)
+
 Use `/Applications/Redline.app/Contents/Resources/bin/redline` if the CLI is not on your `PATH`.
 If your `redline.yaml` is not in the [standard location](docs/getting-started.md#where-data-lives),
 as after the headless steps above, register `redline --config /absolute/path/redline.yaml mcp`
@@ -295,7 +310,7 @@ See [docs/green-lane-shadow.md](docs/green-lane-shadow.md) for:
 | [Scheduling and the allowance model](docs/scheduling.md) | [Architecture](docs/architecture.md) |
 | [Runs, logs, and notifications](docs/runs-and-notifications.md) | [Hermes integration](docs/hermes.md) |
 | [Public reset-signal preview](docs/reset-signal-preview.md) | [Scheduling and allowance model](docs/scheduling.md) |
-| [MCP and agent access](docs/mcp.md) | [Native macOS app](docs/native-macos.md) |
+| [MCP and agent access](docs/mcp.md) · [Claude Code plugin](docs/claude-code-plugin.md) | [Native macOS app](docs/native-macos.md) |
 | [Mobile dashboard](docs/mobile.md) · [launchd](docs/launchd.md) | [Outcome metrics](docs/launch-metrics.md) |
 | [Troubleshooting](docs/troubleshooting.md) | [Changelog](CHANGELOG.md) · [Releasing](docs/releasing.md) |
 | [Agent-assisted install](docs/agent-install.md) | [LLM and coding-agent index](llms.txt) |
