@@ -191,6 +191,28 @@ test('banked resets row shows count and expiry, and is absent when unreported', 
   await expect(page.locator('[data-testid="provider-detail-codex-main"] [data-testid="banked-resets"]')).toHaveCount(0);
 });
 
+test('an announced Codex reset is noted on the collapsed card and in its details', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  const [, codex] = dashboard.providers;
+  codex.pending_reset = { kind: 'SCHEDULED', expected_by: '2026-07-20T21:00:00Z', source: 'thsottiaux', announcement_key: 'announcement:1', firesale: false };
+  await loadMobileDashboard(page, { dashboard });
+
+  const card = page.locator('[data-provider-id="codex-main"]');
+  const note = card.locator('[data-testid="pending-reset"]');
+  await expect(note).toBeVisible();
+  await expect(note).toContainText(/^Announced reset by .* \(in 2 hrs\)$/);
+  await expect(note).not.toContainText('firesale');
+  await expect(page.locator('[data-provider-id="claude-main"] [data-testid="pending-reset"]')).toHaveCount(0);
+
+  // Details open by default; the note also shows when they are collapsed.
+  const detail = page.locator('[data-testid="provider-detail-codex-main"] [data-testid="pending-reset-detail"]');
+  await expect(detail).toContainText('Scheduled to land by');
+  await expect(detail).toContainText('Announced by @thsottiaux');
+  await card.locator('[data-provider-toggle="codex-main"]').click();
+  await expect(detail).toBeHidden();
+  await expect(note).toBeVisible();
+});
+
 test('an untouched five hour window reads as full and starting on first use', async ({ page }) => {
   const dashboard = dashboardFixture();
   const [claude] = dashboard.providers;
@@ -555,6 +577,7 @@ test('Runs tab shows runs list with unread badge and marks activity read', async
   const badge = page.locator('#m-runs-badge');
   await expect(badge).toBeVisible();
   await expect(badge).toContainText('1');
+  await expect(badge).toHaveAttribute('aria-label', '1 unread run');
   await page.locator('#m-tab-runs').click();
   await expect.poll(() => state.requests.some(r => r.path === '/v1/runs/read-all')).toBe(true);
 });
@@ -676,6 +699,38 @@ test('tab bar buttons have accessible roles and labels', async ({ page }) => {
   }
 });
 
+test('tab bar uses roving focus and arrow-key navigation', async ({ page }) => {
+  await loadMobileDashboard(page);
+  const usage = page.locator('#m-tab-usage');
+  const queue = page.locator('#m-tab-queue');
+  const runs = page.locator('#m-tab-runs');
+  // Only the selected tab may be a tab stop.
+  const expectTabStop = async selected => {
+    for (const tab of [usage, queue, runs]) {
+      await expect(tab).toHaveAttribute('tabindex', tab === selected ? '0' : '-1');
+    }
+  };
+
+  await expectTabStop(usage);
+
+  await usage.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(queue).toBeFocused();
+  await expect(queue).toHaveAttribute('aria-selected', 'true');
+  await expectTabStop(queue);
+  await expect(page.locator('#m-queue-panel')).toBeVisible();
+
+  await page.keyboard.press('End');
+  await expect(runs).toBeFocused();
+  await expect(runs).toHaveAttribute('aria-selected', 'true');
+  await expectTabStop(runs);
+
+  await page.keyboard.press('ArrowRight');
+  await expect(usage).toBeFocused();
+  await expect(usage).toHaveAttribute('aria-selected', 'true');
+  await expectTabStop(usage);
+});
+
 test('provider card headers are keyboard-focusable buttons', async ({ page }) => {
   await loadMobileDashboard(page);
   const btn = page.locator('[data-provider-toggle="claude-main"]');
@@ -697,6 +752,85 @@ test('run confirm dialog has aria-modal and labelledby', async ({ page }) => {
   const dialog = page.locator('#m-run-confirm');
   await expect(dialog).toHaveAttribute('aria-modal', 'true');
   await expect(dialog).toHaveAttribute('aria-labelledby', 'm-run-confirm-title');
+});
+
+test('run confirm dialog moves focus in, traps Tab, closes on Escape and restores focus', async ({ page }) => {
+  await loadMobileDashboard(page, {
+    candidates: {
+      'codex-main': candidatesFixture('codex-main', { eligible: true, dispatch_available: true }),
+      'claude-main': candidatesFixture('claude-main', { eligible: true }),
+    },
+  });
+  await page.locator('#m-tab-queue').click();
+  const opener = page.locator('[data-testid="next-up"] button[data-action="run-now"]');
+  await opener.focus();
+  await page.keyboard.press('Enter');
+  const dialog = page.locator('#m-run-confirm');
+  await expect(dialog).toBeVisible();
+  await expect(page.locator('#m-run-confirm-cancel')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#m-run-confirm-ok')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#m-run-confirm-cancel')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(opener).toBeFocused();
+});
+
+test('run confirm restores focus to a re-rendered opener and a stale dispatch keeps a newer dialog', async ({ page }) => {
+  await loadMobileDashboard(page, { dispatchOutcome: 409 });
+  await page.locator('#m-tab-queue').click();
+  const run = page.locator('[data-testid="candidate-fix-perf"] [data-action="candidate-run"]');
+  await run.focus();
+  await page.keyboard.press('Enter');
+  await page.evaluate('render(dashboard)'); // a live update replaces the opener node
+  await page.keyboard.press('Escape');
+  await expect(run).toBeFocused();
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route('**/v1/tasks/fix-perf/dispatch', async route => { await held; await route.fallback(); });
+  await run.click();
+  await page.locator('#m-run-confirm-ok').click();
+  await page.keyboard.press('Escape');
+  await run.click();
+  release();
+  await expect(page.locator('#m-error-banner')).toBeVisible();
+  await expect(page.locator('#m-run-confirm')).toBeVisible();
+});
+
+test('a delayed admission focuses Runs after Escape dismisses the confirmation', async ({ page }) => {
+  await loadMobileDashboard(page, { dispatchOutcome: 202 });
+  await page.locator('#m-tab-queue').click();
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route('**/v1/tasks/fix-perf/dispatch', async route => { await held; await route.fallback(); });
+  await page.locator('[data-testid="candidate-fix-perf"] [data-action="candidate-run"]').click();
+  await page.locator('#m-run-confirm-ok').click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#m-run-confirm')).toBeHidden();
+  release();
+  await expect(page.locator('#m-tab-runs')).toBeFocused();
+});
+
+test('admitted run focuses the Runs tab; a stale admission leaves a newer confirm on Queue', async ({ page }) => {
+  const state = await loadMobileDashboard(page, { dispatchOutcome: 202 });
+  await page.locator('#m-tab-queue').click();
+  const run = page.locator('[data-testid="candidate-fix-perf"] [data-action="candidate-run"]');
+  await run.click();
+  await page.locator('#m-run-confirm-ok').click();
+  await expect(page.locator('#m-tab-runs')).toBeFocused();
+  await page.locator('#m-tab-queue').click();
+  let release; const held = new Promise(resolve => { release = resolve; });
+  await page.route('**/v1/tasks/fix-perf/dispatch', async route => { await held; await route.fallback(); });
+  await run.click();
+  await page.locator('#m-run-confirm-ok').click();
+  await page.keyboard.press('Escape');
+  await run.click();
+  release();
+  await expect.poll(() => state.requests.filter(r => r.path === '/v1/tasks/fix-perf/dispatch').length).toBe(2);
+  await page.waitForTimeout(300); // let the stale 202 handler finish
+  await expect(page.locator('#m-queue-panel')).toBeVisible();
+  await expect(page.locator('#m-run-confirm')).toBeVisible();
 });
 
 test('health pill is accessible and reflects health state', async ({ page }) => {
@@ -997,4 +1131,31 @@ test.describe('Cursor usage card in another timezone', () => {
     // Same instant as the Los Angeles test: 04:22 Thursday in London (BST).
     await expect(page.getByTestId('cursor-meter-grokBot').locator('.m-reset')).toContainText('Thu 23 Jul, 05:22 BST');
   });
+});
+
+test('mobile scheduling controls require confirmation', async ({page}) => {
+  const dashboard = dashboardFixture(); dashboard.scheduler.enabled = false;
+  const state = await loadMobileDashboard(page,{dashboard});
+  await page.setViewportSize({ width: 320, height: 640 });
+  const button = page.locator('#m-scheduler');
+  await expect(button).toHaveText('Enable automatic scheduling');
+  await expect(page.locator('#m-scheduler-warning')).toContainText('Queued jobs won’t start automatically');
+  expect(await button.evaluate(el => el.clientWidth >= 250 && el.scrollWidth <= el.clientWidth)).toBe(true);
+  page.once('dialog',dialog => dialog.dismiss());
+  await button.click();
+  expect(state.requests.some(r => r.path === '/v1/scheduler/enable')).toBe(false);
+  page.once('dialog',dialog => dialog.accept());
+  await button.click();
+  await expect(page.locator('#m-scheduler-warning')).toBeHidden();
+  const stop = page.locator('#m-scheduler-stop');
+  await expect(stop).toBeHidden();
+  await page.locator('#m-settings').click();
+  await expect(stop).toBeVisible();
+  page.once('dialog', dialog => dialog.dismiss());
+  await stop.click();
+  expect(state.requests.some(r => r.path === '/v1/scheduler/disable')).toBe(false);
+  page.once('dialog', dialog => dialog.accept());
+  await stop.click();
+  await expect(button).toBeVisible();
+  await expect(page.locator('#m-settings-dialog')).toBeHidden();
 });

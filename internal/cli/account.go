@@ -13,7 +13,7 @@ import (
 	"github.com/croutoncreations/redline/internal/apiclient"
 )
 
-const accountUsage = `usage: redline account <list|add|edit|disable|enable|remove|discover|profiles|add-profile>
+const accountUsage = `usage: redline account <list|add|edit|disable|enable|remove|discover|profiles|add-profile|add-antigravity|add-openai-credits|add-claude-credits|set-session-key|set-api-key|clear-keys>
 
   list                                   accounts, where each comes from, and their status
   discover <claude|codex>                OpenUsage cards on this Mac and which account reads each
@@ -21,10 +21,31 @@ const accountUsage = `usage: redline account <list|add|edit|disable|enable|remov
   add-profile <id> --dir ~/.claude-cc-NAME [--label L] [--dry-run]
                                          watch a Claude Code profile's own login (read-only); runs on this
                                          account start Claude Code with that profile
+  add-antigravity [--prefix antigravity] [--pools gemini,partner] [--label L] [--agy-path PATH] [--dry-run]
+                                         watch Google Antigravity quota through the signed-in agy CLI, one
+                                         account per model group; jobs run on it with the antigravity harness
+  add <id> --provider duet --duet-beta               macOS only. Keep Claude Duet open on Tasks with the Claude Duet usage sheet open.
   add <id> --provider claude [--label L] [--card claude@abcd1234] [--openusage-url URL] [--source openusage|auto|native]
   edit <id> [--label L] [--card C] [--openusage-url URL] [--source S]
   disable <id> | enable <id>             keep an account on file but stop or restart watching it
   remove <id>                            forget a Redline-managed account (refused while profiles use it)
+
+API credits (run on the machine running Redline; keys are read from standard input):
+  add-openai-credits <id> [--org org-…] [--label L] [--min-balance USD] [--pacing firesale|even]
+                                         read and spend the API credits a ChatGPT subscription grants
+  add-claude-credits <id> [--organization-id UUID] [same flags]
+                                         read and spend the API credits a Claude subscription grants
+                                         to a linked Claude Console organization; with the sessionKey
+                                         cookie piped and --session-key-stdin, the organization is found:
+                                         pbpaste | redline account add-claude-credits <id> --session-key-stdin
+  set-session-key <id>                   session key used only to read the balance: platform.openai.com
+                                         (sess-…), or the sessionKey cookie from platform.claude.com (sk-ant-sid…)
+  set-api-key <id>                       API key runs are given: OpenAI sk-… (pi, command), or a Claude
+                                         personal (sk-ant-usr…), service account (sk-ant-svc…) or legacy
+                                         workspace (sk-ant-api…) key from the linked Console org, scoped to
+                                         one workspace (claude-code, pi, command; ideally a dedicated
+                                         redline workspace with a spend limit)
+  clear-keys <id>                        remove both keys
 
 add, edit and add-profile also accept --weekly-policy session_only and --session-reserve 0.50
 (Claude seats without reported weekly usage only; the reserve must be in [0,1)).
@@ -34,21 +55,35 @@ Redline never signs in for you and stores no passwords or tokens. Changes apply
 when the Redline service restarts.`
 
 type cliAccount struct {
-	WeeklyPolicy   string   `json:"weekly_policy,omitempty"`
-	SessionReserve *float64 `json:"session_reserve,omitempty"`
-	ID             string   `json:"id"`
-	Provider       string   `json:"provider"`
-	Label          string   `json:"label"`
-	UsageSource    string   `json:"usage_source"`
-	OpenUsageCard  string   `json:"openusage_card"`
-	ClaudeDir      string   `json:"claude_config_dir"`
-	Origin         string   `json:"origin"`
-	Disabled       bool     `json:"disabled"`
-	Running        bool     `json:"running"`
-	Pending        string   `json:"pending"`
-	Status         string   `json:"status"`
-	LastError      string   `json:"last_error"`
-	SignIn         string   `json:"sign_in"`
+	WeeklyPolicy    string   `json:"weekly_policy,omitempty"`
+	SessionReserve  *float64 `json:"session_reserve,omitempty"`
+	ID              string   `json:"id"`
+	Provider        string   `json:"provider"`
+	Label           string   `json:"label"`
+	UsageSource     string   `json:"usage_source"`
+	OpenUsageCard   string   `json:"openusage_card"`
+	ClaudeDir       string   `json:"claude_config_dir"`
+	AntigravityPool string   `json:"antigravity_pool"`
+	Origin          string   `json:"origin"`
+	Disabled        bool     `json:"disabled"`
+	Running         bool     `json:"running"`
+	Pending         string   `json:"pending"`
+	Status          string   `json:"status"`
+	LastError       string   `json:"last_error"`
+	SignIn          string   `json:"sign_in"`
+}
+
+// Keep the raw error in JSON. A failed connection alone says nothing about login state.
+func (a cliAccount) diagnostic() (string, string) {
+	message := strings.ToLower(a.LastError)
+	if strings.Contains(message, "fetch openusage") && (strings.Contains(message, "connection refused") || strings.Contains(message, "actively refused")) {
+		hint := "Start OpenUsage on the computer running Redline and check its local API address."
+		if a.UsageSource == "auto" && a.OpenUsageCard == "" {
+			hint += " For native usage, check that the provider CLI is installed and signed in on that computer."
+		}
+		return "Could not connect to OpenUsage", hint
+	}
+	return a.LastError, a.SignIn
 }
 
 type cliAccounts struct {
@@ -151,7 +186,8 @@ func runAccount(client apiclient.Client, args []string, stdout, stderr io.Writer
 		id := args[1]
 		flags := flag.NewFlagSet("account "+args[0], flag.ContinueOnError)
 		flags.SetOutput(stderr)
-		provider := flags.String("provider", "", "provider type: claude or codex (add only)")
+		duetBeta := flags.Bool("duet-beta", false, "opt in to the macOS-only Claude Duet beta. Keep Claude Duet running with Tasks and the usage detail open")
+		provider := flags.String("provider", "", "provider type: claude, duet or codex (add only)")
 		label := flags.String("label", "", "display name, e.g. Personal or Client (no email addresses)")
 		card := flags.String("card", "", "OpenUsage card id, e.g. claude@ab12cd34 (see `redline account discover`)")
 		openUsageURL := flags.String("openusage-url", "", "OpenUsage local API URL")
@@ -165,6 +201,14 @@ func runAccount(client apiclient.Client, args []string, stdout, stderr io.Writer
 		set := map[string]bool{}
 		flags.Visit(func(f *flag.Flag) { set[f.Name] = true })
 		body := map[string]any{}
+		isDuet := args[0] == "add" && strings.EqualFold(strings.TrimSpace(*provider), "duet")
+		if *duetBeta != isDuet {
+			fmt.Fprintln(stderr, "To opt in, use account add ID --provider duet --duet-beta. macOS only. Keep Claude Duet running with Tasks and the usage detail open.")
+			return 1
+		}
+		if isDuet {
+			body["duet_beta"] = true
+		}
 		if args[0] == "add" {
 			if *provider == "" {
 				fmt.Fprintln(stderr, "--provider is required")
@@ -245,6 +289,9 @@ func writeAccounts(output io.Writer, response cliAccounts) {
 		if account.ClaudeDir != "" {
 			reads = "profile " + account.ClaudeDir
 		}
+		if account.AntigravityPool != "" {
+			reads = "agy " + account.AntigravityPool + " pool"
+		}
 		if reads == "" {
 			reads = "default login (" + account.UsageSource + ")"
 		}
@@ -262,7 +309,8 @@ func writeAccounts(output io.Writer, response cliAccounts) {
 	_ = table.Flush()
 	for _, account := range response.Accounts {
 		if account.Status == "signed_out" || account.Status == "error" {
-			fmt.Fprintf(output, "\n%s: %s\n  %s\n", account.ID, dash(account.LastError), account.SignIn)
+			message, hint := account.diagnostic()
+			fmt.Fprintf(output, "\n%s: %s\n  %s\n", account.ID, dash(message), hint)
 		}
 	}
 	if response.RestartRequired {

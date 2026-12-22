@@ -34,6 +34,8 @@ Available scenes:
 - `decision-run-near-expiry`: the same task with substantial capacity remaining
   six hours before the weekly reset.
 - `decision-unknown`: the same task held because its synthetic sample is stale.
+- `api-credits`: Claude and Codex plus a synthetic OpenAI API credits account ("Linked org") with $62.40 of a $100 promotional grant left two days before it expires (inside the firesale window), $7.25 of purchased credit that is never scheduled, and a pi job queued against it.
+- `claude-credits`: the same balance on a synthetic Claude API credits account ("Console org", a made-up Console organization UUID), with the $7.25 as a purchased tranche without expiry and a claude-code job queued against it.
 - `multi-account`: three synthetic Claude accounts (Personal on Max 20x with two reset credits, a Team client account, a stale Pro side project) plus Codex, for the accounts carousel.
 
 Decision scenes default to Claude. Use `--provider codex-main` to stage the
@@ -66,6 +68,10 @@ Redline refuses a non-empty state directory and the normal Application Support
 directory. Each launch starts from a known fixture, so use a different empty
 directory for another take.
 This avoids any command that deletes or overwrites an existing database.
+
+To stage scheduling controls, disable scheduling from dashboard Settings before starting
+the first-job guide in the empty scene. Scheduling changes in demo mode apply only to
+the current demo process. They never edit your installed configuration or start a real job.
 
 ## Stage the native macOS app
 
