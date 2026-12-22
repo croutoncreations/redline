@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Start five-hour windows on a schedule or after each reset from the dashboard or CLI. The optional window primer supports Claude Code and Antigravity’s shared Claude and GPT pool.
+
 ### Changed
 
 - GoReleaser now removes local checkout paths from CLI binaries.
@@ -44,6 +48,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   See "When a job hits the usage limit" in `docs/profiles-and-tasks.md`.
 
 ### Fixed
+
+- Window primer schedules no longer list one day twice in time zones that change clocks at midnight, such as America/Havana.
 
 - Run summaries no longer skip the first line of an output log that is exactly one byte larger than the 512 KiB summary window.
 - Usage history now keeps both accounts’ token counts when two accounts share a source ID.

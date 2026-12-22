@@ -46,10 +46,10 @@ the desired reset, firesale and account events in `events` and authorize notific
 When `command` is set, Redline also invokes that trusted local command with a versioned event
 document on stdin. Reset/firesale payloads include an optional, human-readable `title` plus
 `message`; existing consumers can continue using the unchanged data fields. Supported events are `run.started`,
-`run.completed`, `run.failed`, `scheduler.error`, `reset.expiring`, `reset.redeemed`,
+`run.completed`, `run.failed`, `scheduler.error`, `primer.failed`, `reset.expiring`, `reset.redeemed`,
 `reset.redeem_failed`, `reset.announced`, `firesale.started`, `firesale.ended`, `account.needs_login`, and `account.session_key_needed`. When `events` is omitted or
 empty, only `run.started`, `run.completed`, `run.failed`, and `scheduler.error` are sent; list the
-`reset.*`, `firesale.*` and `account.*` events explicitly to receive them. Hooks should ignore event types they
+`primer.failed`, `reset.*`, `firesale.*` and `account.*` events explicitly to receive them. Hooks should ignore event types they
 do not recognize.
 
 ```yaml
