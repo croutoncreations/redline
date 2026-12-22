@@ -213,3 +213,41 @@ func TestResumeWithoutTakeoverPreservesKeptWorkspace(t *testing.T) {
 		t.Fatalf("state %q err %v", got.FinalizeState, err)
 	}
 }
+
+func TestSettleKeptWorkspaceRecordsOutcomeOnlyWhileDeferred(t *testing.T) {
+	db, _, run, _ := usageLimitedTask(t)
+
+	if err := db.SettleKeptWorkspace(t.Context(), run.ID, "removed", ""); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := db.GetRun(t.Context(), run.ID)
+	if err != nil || stored.FinalizeState != "removed" || stored.FinalizeError != "" {
+		t.Fatalf("settled run = %#v err=%v", stored, err)
+	}
+
+	// A workspace that is already settled must keep its recorded outcome: a
+	// late or repeated settle cannot overwrite what really happened to it.
+	if err := db.SettleKeptWorkspace(t.Context(), run.ID, "failed", "boom"); err != nil {
+		t.Fatal(err)
+	}
+	stored, err = db.GetRun(t.Context(), run.ID)
+	if err != nil || stored.FinalizeState != "removed" || stored.FinalizeError != "" {
+		t.Fatalf("settled run was overwritten: %#v err=%v", stored, err)
+	}
+
+	// Settling an unknown run is a no-op, not an error or a stray write.
+	if err := db.SettleKeptWorkspace(t.Context(), "missing-run", "removed", ""); err != nil {
+		t.Fatalf("unknown run: %v", err)
+	}
+}
+
+func TestSettleKeptWorkspaceRecordsFinalizeError(t *testing.T) {
+	db, _, run, _ := usageLimitedTask(t)
+	if err := db.SettleKeptWorkspace(t.Context(), run.ID, "failed", "remove worktree: busy"); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := db.GetRun(t.Context(), run.ID)
+	if err != nil || stored.FinalizeState != "failed" || stored.FinalizeError != "remove worktree: busy" {
+		t.Fatalf("run = %#v err=%v", stored, err)
+	}
+}
