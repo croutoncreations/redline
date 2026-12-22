@@ -9,6 +9,7 @@ import (
 	"log"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/croutoncreations/redline/internal/decision"
@@ -20,7 +21,14 @@ var (
 	ErrConflict = errors.New("record conflicts with current state")
 )
 
-type DB struct{ db *sql.DB }
+type DB struct {
+	db               *sql.DB
+	snapshotRevision atomic.Uint64
+}
+
+// SnapshotRevision changes after this store commits usage history changes.
+// Display caches can invalidate without querying or scanning the history.
+func (d *DB) SnapshotRevision() uint64 { return d.snapshotRevision.Load() }
 
 func Open(path string) (*DB, error) {
 	if path == "" {
@@ -891,6 +899,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS manual_firesales_active ON manual_firesales(pr
 	if err := recordMigration(ctx, tx, 49, "usage-limit resume"); err != nil {
 		return err
 	}
+	if err := ensureStatusIndexes(ctx, tx); err != nil {
+		return err
+	}
+	if err := recordMigration(ctx, tx, 50, "status query indexes"); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit migration: %w", err)
 	}
@@ -1390,6 +1404,9 @@ WHERE provider_account_id = '' AND provider = ?`, accounts[0], strings.ToLower(p
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("commit legacy usage adoption: %w", err)
 	}
+	if adopted > 0 {
+		d.snapshotRevision.Add(1)
+	}
 	return adopted, nil
 }
 
@@ -1519,6 +1536,7 @@ banked_resets_expiries, plan, source_stale, weekly_unavailable, banked_reset_det
 		return fmt.Errorf("count saved usage snapshot: %w", err)
 	}
 	if inserted == 0 {
+		var staleChanged bool
 		// The same observation saved again can only learn that its report
 		// has since expired (a fixed fetchedAt outlives its expiresAt), so
 		// that one fact is carried onto the stored row; nothing else changes.
@@ -1531,7 +1549,12 @@ WHERE provider_account_id = ? AND provider = ? AND observed_at = ? AND source = 
 			}
 			// A summarised reading no longer counts: rebuild on next refresh.
 			// Re-saving one already marked stale changes nothing.
-			if changed, _ := marked.RowsAffected(); changed > 0 {
+			changed, err := marked.RowsAffected()
+			if err != nil {
+				return fmt.Errorf("count stale usage snapshots: %w", err)
+			}
+			staleChanged = changed > 0
+			if staleChanged {
 				if err := markRolloversDirty(ctx, tx, s.Account, s.Provider); err != nil {
 					return err
 				}
@@ -1539,6 +1562,9 @@ WHERE provider_account_id = ? AND provider = ? AND observed_at = ? AND source = 
 		}
 		if err := tx.Commit(); err != nil {
 			return fmt.Errorf("commit duplicate snapshot save: %w", err)
+		}
+		if staleChanged {
+			d.snapshotRevision.Add(1)
 		}
 		return nil
 	}
@@ -1559,6 +1585,7 @@ snapshot_id, pool_key, source_label, scope, role, remaining, resets_at, period_d
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit snapshot save: %w", err)
 	}
+	d.snapshotRevision.Add(1)
 	return nil
 }
 
