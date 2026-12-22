@@ -305,6 +305,10 @@ redline run watch --jsonl
 redline run watch --jsonl --interval 30s --count 1
 ```
 
+`run logs` reads the last `--tail-bytes` bytes (default 32768) of one stream. `--stream` accepts
+`stdout` (default), `stderr`, `prepare_stdout`, `prepare_stderr`, `finalize_stdout`,
+`finalize_stderr`, `usage_limit_stdout`, or `usage_limit_stderr`.
+
 `run watch --jsonl` prints one JSON line per run that finishes after the watch starts:
 `{"task_id", "task", "run_id", "status", "summary", "pr_url", "completed_at"}`. It polls the
 loopback API every 10 seconds by default and pages through completions with a durable sequence
