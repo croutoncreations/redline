@@ -47,3 +47,47 @@ jobs:
           else
             gh issue create --repo "${GITHUB_REPOSITORY}" --title "${title}" --body "${body}"
           fi
+
+  token-expiration:
+    concurrency:
+      group: homebrew-token-expiration
+      cancel-in-progress: false
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Check Homebrew credential lifetime
+        id: lifetime
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$GH_TOKEN" ]] || ! response=$(gh api --include repos/croutoncreations/homebrew-tap); then
+            echo "::error::Cannot authenticate to the tap. Check HOMEBREW_TAP_TOKEN and GitHub availability."
+            exit 1
+          fi
+          expiry=$(awk 'tolower($1) == "github-authentication-token-expiration:" {sub(/^[^:]*: */, ""); sub(/\r$/, ""); print}' <<<"$response")
+          if [[ -z "$expiry" ]] || ! deadline=$(date -u -d "$expiry" +%s); then
+            echo "::error::GitHub did not return a usable tap token expiration."
+            exit 1
+          fi
+          echo "Tap token expires $expiry"
+          if (( deadline <= $(date -u +%s) + 30*86400 )); then
+            echo "::error::Renew HOMEBREW_TAP_TOKEN before $expiry."
+            exit 1
+          fi
+      - name: Open one reminder while the credential needs attention
+        if: failure() && steps.lifetime.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="Check Redline Homebrew release token"
+          existing=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json title |
+            jq --arg title "$title" 'any(.[]; .title == $title)')
+          if [[ "$existing" == false ]]; then
+            gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "The daily check found less than 31 days remaining or could not verify the token. See $RUN_URL. Check GitHub availability, renew the tap-only credential if needed, update HOMEBREW_TAP_TOKEN and close this issue after a successful rerun."
+          fi
