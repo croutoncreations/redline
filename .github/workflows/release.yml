@@ -10,6 +10,7 @@ name: Release
 #      that commit succeeded (waits for an in-progress run), and
 #   2. homebrew-check: a snapshot build's generated formula passes
 #      `brew style` and `brew audit --strict`.
+#   3. homebrew-preflight: the release credential can write to the tap.
 
 on:
   push:
@@ -21,7 +22,7 @@ permissions:
 
 jobs:
   ci-gate:
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
       contents: read
@@ -85,9 +86,42 @@ jobs:
             sleep 30
           done
 
+  homebrew-preflight:
+    needs: ci-gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions: {}
+    steps:
+      - name: Verify Homebrew tap credentials and Contents write access
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::error::Missing HOMEBREW_TAP_TOKEN. Set the repository Actions secret before releasing."
+            exit 1
+          fi
+          repo=repos/croutoncreations/homebrew-tap
+          if ! formula=$(gh api "$repo/contents/Formula/redline.rb?ref=main"); then
+            echo "::error::Cannot read the tap formula. Check HOMEBREW_TAP_TOKEN expiration, repository access and GitHub availability."
+            exit 1
+          fi
+          # Creating a blob requires Contents: write. Reusing the existing bytes
+          # returns the same Git object without creating a commit or changing refs.
+          expected=$(jq -er '.sha | select(length > 0)' <<<"$formula")
+          if ! actual=$(jq -ec '{encoding: "base64", content: (.content | gsub("\\s"; "") | select(length > 0))}' <<<"$formula" |
+            gh api --method POST "$repo/git/blobs" --input - --jq .sha); then
+            echo "::error::Homebrew tap write check failed. Verify HOMEBREW_TAP_TOKEN has Contents: read and write on croutoncreations/homebrew-tap."
+            exit 1
+          fi
+          if [[ "$actual" != "$expected" ]]; then
+            echo "::error::Homebrew tap write check returned an unexpected blob SHA."
+            exit 1
+          fi
+          echo "Verified Contents write access to croutoncreations/homebrew-tap."
+
   homebrew-check:
     needs: ci-gate
-    # Stays GitHub-hosted: setup-homebrew hangs on Blacksmith (Linuxbrew .git/config not writable).
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -117,8 +151,8 @@ jobs:
         run: scripts/brew-lint.sh dist/homebrew/Formula/redline.rb
 
   goreleaser:
-    needs: [ci-gate, homebrew-check]
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    needs: [ci-gate, homebrew-check, homebrew-preflight]
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:

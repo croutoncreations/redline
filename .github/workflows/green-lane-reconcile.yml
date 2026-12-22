@@ -20,7 +20,7 @@ concurrency:
 jobs:
   plan:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     permissions:
       pull-requests: read
     outputs:
@@ -47,10 +47,10 @@ jobs:
       matrix:
         prs: ${{ fromJSON(needs.plan.outputs.shards) }}
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.plan.outputs.shards != '[]'
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -81,3 +81,49 @@ jobs:
           path: evaluation-*.json
           if-no-files-found: ignore
           retention-days: 30
+
+  invalidate-closed:
+    # A conflicted PR can close without running the pull_request signal.
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: write
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+            const pages = github.paginate.iterator(github.rest.pulls.list, {
+              ...context.repo, state: 'closed', sort: 'updated', direction: 'desc', per_page: 100
+            });
+            for await (const {data} of pages) {
+              for (const pr of data) {
+                if (Date.parse(pr.updated_at) < cutoff) return;
+                if (Date.parse(pr.closed_at) < cutoff) continue;
+                const {data: checks} = await github.rest.checks.listForRef({
+                  ...context.repo, ref: pr.head.sha, check_name: 'green-lane-shadow', filter: 'latest'
+                });
+                const last = checks.check_runs.find(check => check.app?.slug === 'github-actions');
+                if (!last || last.output.title === 'Green Lane Shadow: closed') continue;
+                // A commit can be shared by multiple PRs. Only invalidate a report
+                // that belongs to this one, and recheck for reopen or new commits.
+                let matches;
+                try { matches = JSON.parse(last.output.text)?.pr_number === pr.number; } catch {
+                  matches = last.output.summary?.includes('PR #' + pr.number + ' · head ');
+                }
+                if (!matches) continue;
+                const {data: current} = await github.rest.pulls.get({...context.repo, pull_number: pr.number});
+                if (current.state !== 'closed' || current.head.sha !== pr.head.sha) continue;
+                await github.rest.checks.create({...context.repo,
+                  name: 'green-lane-shadow', head_sha: pr.head.sha,
+                  status: 'completed', conclusion: 'neutral',
+                  output: {title: 'Green Lane Shadow: closed',
+                    summary: 'PR closed. Not an advisory candidate and never merge authorization.',
+                    text: JSON.stringify({pr_number: pr.number, head_sha: pr.head.sha,
+                      verdict: 'would_not_merge', advisory_candidate: false})}
+                });
+              }
+            }

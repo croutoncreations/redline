@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   actionlint:
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
         with:
@@ -48,7 +48,7 @@ jobs:
   green-lane-queue:
     needs: [actionlint, go, homebrew, dashboard, linux-smoke, windows-smoke, macos, macos-intel]
     if: ${{ always() }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       pull-requests: read
@@ -86,7 +86,7 @@ jobs:
           echo "green-lane-queue only checks merge_group runs"
 
   go:
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
@@ -131,7 +131,6 @@ jobs:
   # The same checks gate publishing in release.yml; running them here catches
   # .goreleaser.yaml or cask template regressions before a tag is pushed.
   homebrew:
-    # Stays GitHub-hosted: setup-homebrew hangs on Blacksmith (Linuxbrew .git/config not writable).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -171,7 +170,7 @@ jobs:
         run: scripts/brew-lint.sh dist/homebrew/Formula/redline.rb dist/cask-check/Casks/redline.rb
 
   dashboard:
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -222,7 +221,7 @@ jobs:
         run: ./gradlew --no-daemon --console=plain checkNoTestOnlyDeclarations checkCoreFreshness testDebugUnitTest assembleDebug
 
   linux-smoke:
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6

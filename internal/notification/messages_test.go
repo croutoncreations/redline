@@ -18,6 +18,7 @@ func TestReadableMessages(t *testing.T) {
 		{"expiry", domain.EventResetExpiring, "codex", "Codex banked reset expiring", "1 reset expires in 24h (Thu 19:19 UTC).", map[string]string{"count": "1", "expires_at": "2026-07-16T19:19:00Z"}},
 		{"action", domain.EventResetExpiring, "claude", "Claude banked reset expiring", "2 resets expire in 23h (Thu 18:19 UTC). Redeem it now: redline reset redeem --provider codex-main", map[string]string{"count": "2", "expires_at": "2026-07-16T18:19:00Z", "action": "redeem_now"}},
 		{"minutes UTC", domain.EventResetExpiring, "codex", "Codex banked reset expiring", "1 reset expires in 30m (Wed 19:49 UTC).", map[string]string{"count": "1", "expires_at": "2026-07-15T12:49:00-07:00"}},
+		{"minutes round up to an hour", domain.EventResetExpiring, "codex", "Codex banked reset expiring", "1 reset expires in 1h (Wed 20:18 UTC).", map[string]string{"count": "1", "expires_at": "2026-07-15T20:18:30Z"}},
 		{"verified no clears", domain.EventResetRedeemed, "codex", "Codex reset redeemed", "Allowance refilled.", map[string]string{"verified": "true", "weekly_remaining": "1"}},
 		{"verified unknown clears", domain.EventResetRedeemed, "codex", "Codex reset redeemed", "Allowance refilled.", map[string]string{"verified": "true", "cleared": "other"}},
 		{"verified weekly no remaining", domain.EventResetRedeemed, "codex", "Codex reset redeemed", "Weekly allowance refilled.", map[string]string{"verified": "true", "cleared": "weekly"}},

@@ -40,6 +40,7 @@ active device sessions survive restarts, and `last_used_at` updates at most once
 | View data; create/edit/manage jobs and profiles; start runs | Allowed | Allowed |
 | Pause/resume providers; start/stop firesales | Allowed | Allowed |
 | Redeem banked resets (including dry runs) | Allowed | Only with `api.paired_devices.allow_reset_redemption: true` (default false) |
+| Point a runtime connection at a new URL or credential (create, or change `transport`/`url`/`credential_*`/`desktop_config_path`) | Allowed | Forbidden (Hermes Desktop import excepted) |
 | Create pairing tokens (`POST /v1/pairing`) | Allowed | Forbidden |
 | List/revoke devices | Allowed | Forbidden |
 | List push registrations | Allowed | Forbidden |
@@ -197,6 +198,8 @@ POST /v1/scheduler/evaluate
 POST /v1/scheduler/execute
 GET  /v1/scheduler/decisions?provider={account}
 GET  /v1/scheduler/status
+POST /v1/scheduler/enable
+POST /v1/scheduler/disable
 GET  /v1/usage-monitor/status
 GET  /v1/scheduler/attempts?provider={account}
 GET  /v1/metrics/launch?days={n}&provider={account}
@@ -270,7 +273,9 @@ Example result:
 ```
 
 Outcomes are `redeemed`, `nothing_to_reset`, `unavailable`, `cooldown`, `gone`, `failed`, and
-`dry_run_ok`. `cooldown_until` is an optional RFC3339 timestamp; `resets_left` is optional.
+`dry_run_ok`. The redemption history can also show `unknown` if the reset expires before Redline
+can confirm whether the provider honored the request. Check the provider for the result.
+`cooldown_until` is an optional RFC3339 timestamp. `resets_left` is optional.
 Refill verification compares weekly remaining allowance and the reset boundary after a usage
 refresh. Unverified redemption still returns `redeemed` with a note. HTTP errors cover invalid
 requests, unknown providers, transport/storage failures, and **409** for an in-progress redemption
@@ -280,7 +285,8 @@ refuse both real and dry-run redemption with **409**, without reading credential
 
 Attempts include `id`, `provider_account_id`, `reset_id`, `request_id`, `trigger`
 (`manual`, `automatic`, or `dry_run`), `state` (`pending` or `done`), `outcome`, `code`, `reason`,
-`created_at`, and optional `completed_at`. Transport failures remain pending with failure details
+`created_at`, and optional `completed_at`. A new pending attempt starts with an empty
+`outcome` (`""`). A transport failure sets `outcome` to `failed` and leaves `state` as `pending`
 so retries reuse the original key. Provider endpoints are fixed, not user-configurable, to prevent
 sending bearer tokens to another host. See [redemption safety and caveats](scheduling.md#redeeming-banked-resets).
 
@@ -309,7 +315,9 @@ Owner and paired-device principals may use all three routes; unauthenticated cal
   seats can start duration-based firesales, never spend the session reserve, and still
   have a null `weekly_resets_at`. `weekly_resets_at` and
   `reason_unavailable` are nullable. Reasons include `weekly usage not reported`,
-  `weekly allowance used up`, and `provider paused`; these warnings do not prevent a start.
+  `weekly allowance used up`, and `provider paused`; these warnings do not prevent a start,
+  except that a seat whose snapshot marks the weekly cap unavailable (`weekly_unavailable`)
+  and has not opted into `session_only` answers **409** `weekly usage not reported`.
 - `POST /v1/firesales` accepts `{"account":"claude-main","until":"15m"}` or
   `{"account":"claude-main","until":"weekly_reset"}`. Durations must be **5m–168h** (seven days).
   Returns **201** with the sale object shown in `manual`; restarting an active sale replaces its
@@ -366,3 +374,11 @@ persistence, lifecycle, and notification data.
 - [MCP and agent interface](mcp.md)
 - [CLI reference](cli.md)
 - [Architecture](architecture.md)
+
+### Automatic scheduling
+
+Enable and disable persist `scheduler.enabled` in the loaded configuration and return
+scheduler status. Enabling immediately evaluates eligible jobs across providers. Disabling
+leaves active jobs running. The first-job wizard passes `?only_task_id=<id>` when enabling.
+If there is another job, prior run history, or a configuration write conflict, the service
+returns HTTP 409 and keeps scheduling off. Job creation remains a separate operation.
