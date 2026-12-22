@@ -162,6 +162,9 @@ type Server struct {
 	redemptionDisabled  bool
 	redemptionMu        sync.Mutex
 	redemptionsInFlight map[string]bool
+
+	dashboardHealthCache      statusCache[struct{}, domain.OperationalHealth]
+	dashboardCalibrationCache statusCache[string, calibration.Estimate]
 }
 
 // redeemedMemory is how long a spent token stays reportable as redeemed.
@@ -574,11 +577,12 @@ func newServer(
 }
 
 func configuredNotifier(cfg config.Config, database *store.DB, now func() time.Time) notification.Service {
-	var transport push.Transport = push.Disabled{}
+	var transport push.Transport = push.Disabled{Reason: "push.relay_url is empty"}
 	if cfg.Push.RelayURL != "" {
 		token, err := cfg.Push.ReadAuthToken()
 		if err != nil {
-			log.Print("push configuration unavailable")
+			log.Printf("push disabled until restart: %v", err)
+			transport = push.Disabled{Reason: `the push settings failed to load at startup (see "push disabled" in this log)`}
 		} else {
 			transport = &push.RelayTransport{BaseURL: cfg.Push.RelayURL, AuthToken: token}
 		}
@@ -1797,6 +1801,9 @@ type profileUpdateRequest struct {
 	CleanupPolicy     *string   `json:"cleanup_policy"`
 	PrepareCommand    *string   `json:"prepare_command"`
 	FinalizeCommand   *string   `json:"finalize_command"`
+	// OnUsageLimitCommand: an empty string clears it.
+	OnUsageLimitCommand  *string `json:"on_usage_limit_command"`
+	RetryAfterUsageLimit *bool   `json:"retry_after_usage_limit"`
 }
 
 func (s *Server) getProfile(w http.ResponseWriter, r *http.Request) {
@@ -1863,6 +1870,12 @@ func (s *Server) updateProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	if request.FinalizeCommand != nil {
 		profile.FinalizeCommand = *request.FinalizeCommand
+	}
+	if request.OnUsageLimitCommand != nil {
+		profile.OnUsageLimitCommand = *request.OnUsageLimitCommand
+	}
+	if request.RetryAfterUsageLimit != nil {
+		profile.RetryAfterUsageLimit = *request.RetryAfterUsageLimit
 	}
 	if _, ok := s.config.Providers[profile.ProviderAccountID]; !ok {
 		writeJSON(w, http.StatusBadRequest, problem{Error: "provider_account_id is not configured"})
@@ -1942,6 +1955,7 @@ func (s *Server) listProfiles(w http.ResponseWriter, r *http.Request) {
 }
 
 type taskRequest struct {
+	RequireSchedulerOff bool                `json:"require_scheduler_off,omitempty"`
 	ID                  string              `json:"id"`
 	Name                string              `json:"name"`
 	Prompt              string              `json:"prompt"`
@@ -2021,6 +2035,12 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		task.State = domain.Disabled
 	}
 	s.schedulerMu.Lock()
+	// Serialize the user's queue-only precondition with live scheduling changes.
+	if request.RequireSchedulerOff && s.scheduler.Status().Enabled {
+		s.schedulerMu.Unlock()
+		writeJSON(w, http.StatusConflict, problem{Error: "Scheduling was turned on. Job not saved. Review the activation choice before saving."})
+		return
+	}
 	err = s.store.CreateTask(r.Context(), task, s.now())
 	s.schedulerMu.Unlock()
 	if err != nil {
@@ -2607,7 +2627,7 @@ func (s *Server) dispatchCore(
 		return response, false, err
 	}
 	response.SelectedTask = &task
-	limits := store.AdmissionLimits{Provider: maxConcurrent, Pools: configuredProvider.PoolConcurrency, ProviderFiresale: firesale,
+	limits := store.AdmissionLimits{SelectedTask: &task, OverrideUsageLimitWait: trigger != "automatic" && request.RequestedTaskID == task.ID, Provider: maxConcurrent, Pools: configuredProvider.PoolConcurrency, ProviderFiresale: firesale,
 		MaxActiveForReservation: creditsReservationLimit(configuredProvider, response.Snapshot)}
 	if profile.AgentContextID != "" {
 		agentContext, contextErr := s.store.GetAgentContext(ctx, profile.AgentContextID)
@@ -2623,17 +2643,26 @@ func (s *Server) dispatchCore(
 		limits.RuntimeConnectionID = connection.ID
 		limits.RuntimeConnection = connection.MaxConcurrentRuns
 	}
+	// A manual run must not appear between the guarded first-job history
+	// check and activation. Automatic cycles already hold the loop's cycle
+	// lock, which SetEnabled waits for while holding schedulerMu.
+	if trigger != "automatic" {
+		s.schedulerMu.Lock()
+	}
 	run, err := s.store.AdmitTaskWithLimits(
 		ctx, uuid.NewString(), task.ID, request.ProviderAccountID, revision, response.Result.RequiredPools,
 		limits, s.now(),
 	)
+	if trigger != "automatic" {
+		s.schedulerMu.Unlock()
+	}
 	if err != nil {
 		if errors.Is(err, store.ErrConflict) {
 			response.Result.Decision = decision.Wait
 			response.Result.Firesale = false
 			response.Result.Mode = decision.ModeActive
 			response.Result.Reason = err.Error()
-			response.Result.TaskSelectionReason = "another scheduler request consumed concurrency first"
+			response.Result.TaskSelectionReason = "task or available concurrency changed before admission"
 			return response, false, s.recordSchedulerResponse(ctx, request.ProviderAccountID, response)
 		}
 		return response, false, err
@@ -2873,6 +2902,12 @@ func (s *Server) evaluateCandidate(
 			return verdict, nil
 		}
 	}
+	if task.RetryNotBefore != nil && s.now().Before(*task.RetryNotBefore) {
+		stamp := task.RetryNotBefore.UTC()
+		verdict.Reason = "waiting for the usage limit to reset at " + stamp.Format(time.RFC3339)
+		verdict.EligibleAt = &stamp
+		return verdict, nil
+	}
 	profile, err := s.store.GetProfile(ctx, task.ExecutionProfileID)
 	if err != nil {
 		return verdict, err
@@ -2946,6 +2981,11 @@ func (s *Server) selectTaskCached(
 	for _, task := range tasks {
 		if requestedTaskID != "" && task.ID != requestedTaskID {
 			continue
+		}
+		if requestedTaskID != "" {
+			// Asking for the task by id overrides a usage-limit wait;
+			// budget checks still apply.
+			task.RetryNotBefore = nil
 		}
 		verdict, err := s.evaluateCandidate(ctx, provider, task, suppliedRevision, snapshot, base, revisions)
 		if err != nil {
@@ -3412,6 +3452,10 @@ func (s *Server) getRunLogs(w http.ResponseWriter, r *http.Request) {
 		path = workspace.ArtifactPath(s.config.ArtifactsDirectory(), run.ID, "finalize", "stdout")
 	case "finalize_stderr":
 		path = workspace.ArtifactPath(s.config.ArtifactsDirectory(), run.ID, "finalize", "stderr")
+	case "usage_limit_stdout":
+		path = workspace.ArtifactPath(s.config.ArtifactsDirectory(), run.ID, "usage_limit", "stdout")
+	case "usage_limit_stderr":
+		path = workspace.ArtifactPath(s.config.ArtifactsDirectory(), run.ID, "usage_limit", "stderr")
 	default:
 		writeJSON(w, http.StatusBadRequest, problem{Error: "unsupported log stream"})
 		return
@@ -3694,6 +3738,13 @@ func (s *Server) evaluateStoredProvider(
 func (s *Server) providerDecisionInput(
 	ctx context.Context, providerID string, snapshot decision.UsageSnapshot, selection providerPolicySelection,
 ) (decision.Input, error) {
+	return s.providerDecisionInputWithCalibration(ctx, providerID, snapshot, selection, s.calibration)
+}
+
+func (s *Server) providerDecisionInputWithCalibration(
+	ctx context.Context, providerID string, snapshot decision.UsageSnapshot, selection providerPolicySelection,
+	calibrate func(context.Context, string) (calibration.Estimate, error),
+) (decision.Input, error) {
 	thresholds, err := selection.Definition.DecisionThresholds()
 	if err != nil {
 		return decision.Input{}, err
@@ -3706,7 +3757,7 @@ func (s *Server) providerDecisionInput(
 	if err != nil {
 		return decision.Input{}, err
 	}
-	estimate, err := s.calibration(ctx, providerID)
+	estimate, err := calibrate(ctx, providerID)
 	if err != nil {
 		return decision.Input{}, err
 	}

@@ -103,6 +103,10 @@ private fun UsageScreenContent(
     Surface(color = Background, modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             Header(state, onUnpair, onOpenAccounts, onOpenSettings)
+            if (state.schedulingUnconfirmed) {
+                Text("Scheduling change unconfirmed. Check the current setting and the desktop configuration.",
+                    color = Warn, modifier = Modifier.padding(horizontal = 16.dp), fontSize = 14.sp)
+            }
             if (state.view?.schedulingEnabled == false) {
                 var confirm by remember { mutableStateOf(false) }
                 Surface(

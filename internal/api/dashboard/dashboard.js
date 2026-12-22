@@ -251,16 +251,22 @@ async function finishJobCreation(task, start) {
       await apiRequest('/v1/scheduler/enable?only_task_id=' + encodeURIComponent(task.id), {method:'POST'});
     } catch (error) { failure = error.message; }
   }
-  await refresh();
-  if (failure) {
+  const refreshError = await refresh();
+  if (refreshError) {
+    $('#error-banner').textContent = 'Job saved. Scheduling status is unknown. Refresh before making changes.';
+    return false;
+  }
+  if (failure && latestDashboard.scheduler.enabled === false) {
     showSchedulerSetup(true);
     schedulerError('Job saved. Scheduling could not be confirmed. ' + failure);
   }
+  return latestDashboard.scheduler.enabled === false;
 }
 
 function renderOnboardingReview() {
   const schedulerOn = Boolean(latestDashboard?.scheduler?.enabled);
   if (onboardingStep === 4) {
+    $('#onboarding-next').dataset.requireOff = String(!schedulerOn);
     $('#onboarding-next').textContent = schedulerOn ? 'Create enabled job' : firstJob() ? 'Create job & enable scheduling' : 'Queue job & review scheduling';
     $('#onboarding-activation').textContent = schedulerOn
       ? 'This job will be saved enabled and can run when your capacity policy allows.'
@@ -302,6 +308,8 @@ async function saveOnboardingProfile() {
     harness_command:preserveHarnessConfiguration ? existing?.harness_command || '' : '',
     harness_args:preserveHarnessConfiguration ? existing?.harness_args || [] : [], workspace_args:leavingHermes ? [] : existing?.workspace_args || [],
     prepare_command:existing?.prepare_command || '', finalize_command:existing?.finalize_command || '',
+    on_usage_limit_command:existing?.on_usage_limit_command || '',
+    retry_after_usage_limit:existing?.retry_after_usage_limit || false,
   };
   const persistedID = existing?.id || id;
   const saved = await apiRequest(existing ? `/v1/profiles/${encodeURIComponent(persistedID)}` : '/v1/profiles',{
@@ -322,13 +330,13 @@ async function saveOnboardingJob(queueOnly) {
     name, execution_profile_id:onboardingProfileID || $('#onboarding-profile-id').value.trim(), runtime_job_id:'',
     priority:50, type:$('#onboarding-job-type').value, dispatch_tier:$('#onboarding-job-tier').value,
     min_interval:$('#onboarding-job-type').value === 'recurring' ? $('#onboarding-job-interval').value.trim() : '', prompt, prompt_file:'', require_repo_change:false,
-    enabled:true,
+    enabled:true, require_scheduler_off:queueOnly || $('#onboarding-next').dataset.requireOff === 'true',
   })});
   onboardingStorage.set('completed','true');
   onboardingStorage.remove('dismissed');
   $('#onboarding-dialog').close();
-  await finishJobCreation(task,start);
-  if (!start && !queueOnly && latestDashboard?.scheduler?.enabled === false) showSchedulerSetup(true);
+  const waiting = await finishJobCreation(task,start);
+  if (!start && !queueOnly && waiting) showSchedulerSetup(true);
 }
 
 async function advanceOnboarding(event) {
@@ -341,7 +349,10 @@ async function advanceOnboarding(event) {
     if (onboardingStep === 3) { await saveOnboardingProfile(); showOnboardingStep(4); }
     else if (onboardingStep === 4) await saveOnboardingJob(event.currentTarget.id === 'queue-only');
     else showOnboardingStep(onboardingStep + 1);
-  } catch (error) { showOnboardingError(error.message); }
+  } catch (error) {
+    if (onboardingStep === 4 && error.status === 409 && !(await refresh())) showOnboardingStep(4);
+    showOnboardingError(error.message);
+  }
   finally { $('#queue-only').disabled = false; button.disabled = false; back.disabled = false; if (onboardingStep === 2) updateAccountStep(); }
 }
 
@@ -1120,9 +1131,13 @@ function renderTasks(tasks) {
       ? ` · ${duration(task.firesale_min_interval).replace(' minimum','')} in firesale` : '';
     // One-off jobs never re-run after success, so an interval has no effect on them.
     const interval = task.type === 'recurring' ? duration(task.min_interval) : 'Runs once';
-    const recurrence = (schedulerOff ? 'Waiting for global scheduling' : interval) + firesaleInterval;
-    const status = schedulerOff ? 'Ready · scheduler off' : task.state;
-    return `<tr class="task-row" data-task-row="${escapeHTML(task.id)}" tabindex="0"><td><span class="priority">P${task.priority}</span></td><td><span class="job-name">${escapeHTML(task.name)}</span><span class="subtle">${escapeHTML(task.id)}</span></td><td><span class="tier tier-${escapeHTML(task.dispatch_tier || 'behind')}">${escapeHTML(dispatchTierLabel(task.dispatch_tier || 'behind'))}</span></td><td><span class="tag">${escapeHTML(task.provider_account_id)}</span><span class="tag">${escapeHTML(task.model || task.harness_type)}</span></td><td><span class="job-name">${escapeHTML(task.type === 'one_off' ? 'One-off' : title(task.type))}</span><span class="subtle">${escapeHTML(recurrence)}${task.require_repo_change ? ' · repo change required' : ''}</span></td><td><span class="status ${schedulerOff ? 'wait' : escapeHTML(task.state)}">${escapeHTML(status)}</span></td><td><button class="manage-button" type="button" data-task="${escapeHTML(task.id)}" aria-label="Manage ${escapeHTML(task.name)}">Manage</button></td></tr>`;
+    // A run that stopped at the usage limit leaves its task queued until the reset.
+    const retryNotBefore = task.state === 'queued' && task.retry_not_before && new Date(task.retry_not_before) > new Date() ? new Date(task.retry_not_before) : null;
+    const recurrence = (schedulerOff ? 'Waiting for global scheduling'
+      : retryNotBefore ? `Usage limit reached · ${task.resume_run_id ? 'continues' : 'restarts'} after reset` : interval) + firesaleInterval;
+    const status = schedulerOff ? 'Ready · scheduler off' : retryNotBefore ? (task.resume_run_id ? `Resumes ${relative(retryNotBefore)}` : `Retry after ${shortTime(retryNotBefore)}`) : task.state;
+    const statusClass = schedulerOff || retryNotBefore ? 'wait' : task.state;
+    return `<tr class="task-row" data-task-row="${escapeHTML(task.id)}" tabindex="0"><td><span class="priority">P${task.priority}</span></td><td><span class="job-name">${escapeHTML(task.name)}</span><span class="subtle">${escapeHTML(task.id)}</span></td><td><span class="tier tier-${escapeHTML(task.dispatch_tier || 'behind')}">${escapeHTML(dispatchTierLabel(task.dispatch_tier || 'behind'))}</span></td><td><span class="tag">${escapeHTML(task.provider_account_id)}</span><span class="tag">${escapeHTML(task.model || task.harness_type)}</span></td><td><span class="job-name">${escapeHTML(task.type === 'one_off' ? 'One-off' : title(task.type))}</span><span class="subtle">${escapeHTML(recurrence)}${task.require_repo_change ? ' · repo change required' : ''}</span></td><td><span class="status ${escapeHTML(statusClass)}"${retryNotBefore ? ' data-testid="usage-limit-hold"' : ''}>${escapeHTML(status)}</span></td><td><button class="manage-button" type="button" data-task="${escapeHTML(task.id)}" aria-label="Manage ${escapeHTML(task.name)}">Manage</button></td></tr>`;
   }).join('') : '<tr><td colspan="7" class="empty">No jobs are queued yet. Create one to start using spare capacity.</td></tr>';
   document.querySelectorAll('.manage-button').forEach(button => button.addEventListener('click',event => { event.stopPropagation(); openTask(button.dataset.task); }));
   document.querySelectorAll('[data-task-row]').forEach(row => {
@@ -1715,9 +1730,13 @@ async function saveTask(event) {
   const save = $('#save-task'); save.disabled = true;
   try {
     const start = !id && payload.enabled && !$('#task-schedule-field').hidden && $('#task-schedule').checked;
+    if (!id && payload.enabled && !$('#task-schedule-field').hidden) payload.require_scheduler_off = true;
     const saved = await apiRequest(id ? `/v1/tasks/${encodeURIComponent(id)}` : '/v1/tasks',{method:id ? 'PATCH' : 'POST',body:JSON.stringify(payload)});
     $('#task-dialog').close(); await finishJobCreation(saved,start);
-  } catch (error) { showTaskError(error.message); } finally { save.disabled = false; }
+  } catch (error) {
+    if (!id && error.status === 409 && !(await refresh())) syncNewTaskActivation();
+    showTaskError(error.message);
+  } finally { save.disabled = false; }
 }
 
 const lines = (value) => String(value || '').split('\n').map(item => item.trim()).filter(Boolean);
@@ -1830,6 +1849,10 @@ function updateProfileExample() {
 function updateHarnessFields(selectedModelValue) {
   const harness = $('#profile-harness').value, custom = harness === 'command';
   $('#profile-hermes-fields').hidden = harness !== 'hermes';
+  // Usage-limit handling reads CLI transcripts, which Hermes runs do not produce.
+  const hermes = harness === 'hermes';
+  $('#profile-on-usage-limit').disabled = hermes; $('#profile-retry-usage-limit').disabled = hermes;
+  $('#profile-usage-limit-note').textContent = hermes ? 'Hermes runs do not support usage-limit handling.' : 'Leave empty to stop the job at the limit and keep its workspace so it can be resumed.';
   $('#profile-model-field').hidden = custom; $('#profile-command-field').hidden = !custom;
   if (creditsPi(harness)) setModelControl(harness, isCreditsPiModel(selectedModelValue) ? selectedModelValue : preferredModel(harness));
   else setModelControl(harness, selectedModelValue || 'default');
@@ -1863,7 +1886,7 @@ async function editProfile(id) {
     populateRepositoryChoices(profile.repository || '');
     $('#profile-cleanup').value = profile.cleanup_policy || ''; $('#profile-require-clean').checked = !!profile.require_clean;
     $('#profile-harness-command').value = profile.harness_command || ''; $('#profile-harness-args').value = (profile.harness_args || []).join('\n'); $('#profile-workspace-args').value = (profile.workspace_args || []).join('\n');
-    $('#profile-prepare').value = profile.prepare_command || ''; $('#profile-finalize').value = profile.finalize_command || ''; $('#delete-profile').hidden = false; renderProfiles();
+    $('#profile-prepare').value = profile.prepare_command || ''; $('#profile-finalize').value = profile.finalize_command || ''; $('#profile-on-usage-limit').value = profile.on_usage_limit_command || ''; $('#profile-retry-usage-limit').checked = !!profile.retry_after_usage_limit; $('#delete-profile').hidden = false; renderProfiles();
   } catch (error) { showProfileError(error.message,!!error.hermesDiscovery); }
 }
 async function saveProfile(event) {
@@ -1890,7 +1913,7 @@ async function saveProfile(event) {
       if (contextIndex >= 0) agentContexts[contextIndex]=savedContext; else agentContexts.push(savedContext);
       workspaceProvider='runtime-owned';
     }
-    const payload = {id,provider_account_id:$('#profile-provider').value,agent_context_id:agentContextID,harness_type:harness,model:selectedModel(),budget_model_group:$('#profile-budget-group').value,workspace_provider:workspaceProvider,repository,base_branch:$('#profile-base-branch').value.trim(),cleanup_policy:$('#profile-cleanup').value,require_clean:$('#profile-require-clean').checked,harness_command:$('#profile-harness-command').value.trim(),harness_args:lines($('#profile-harness-args').value),workspace_args:lines($('#profile-workspace-args').value),prepare_command:harness === 'hermes' ? '' : $('#profile-prepare').value,finalize_command:harness === 'hermes' ? '' : $('#profile-finalize').value};
+    const payload = {id,provider_account_id:$('#profile-provider').value,agent_context_id:agentContextID,harness_type:harness,model:selectedModel(),budget_model_group:$('#profile-budget-group').value,workspace_provider:workspaceProvider,repository,base_branch:$('#profile-base-branch').value.trim(),cleanup_policy:$('#profile-cleanup').value,require_clean:$('#profile-require-clean').checked,harness_command:$('#profile-harness-command').value.trim(),harness_args:lines($('#profile-harness-args').value),workspace_args:lines($('#profile-workspace-args').value),prepare_command:harness === 'hermes' ? '' : $('#profile-prepare').value,finalize_command:harness === 'hermes' ? '' : $('#profile-finalize').value,on_usage_limit_command:harness === 'hermes' ? '' : $('#profile-on-usage-limit').value,retry_after_usage_limit:harness !== 'hermes' && $('#profile-retry-usage-limit').checked};
     if (editingProfile) delete payload.id;
     const saved = await apiRequest(editingProfile ? `/v1/profiles/${encodeURIComponent(editingProfile)}` : '/v1/profiles',{method:editingProfile ? 'PATCH' : 'POST',body:JSON.stringify(payload)});
     await loadProfiles(true); await editProfile(saved.id); await refresh();

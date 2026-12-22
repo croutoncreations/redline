@@ -45,6 +45,9 @@ type Request struct {
 	Profile           domain.ExecutionProfile
 	Workspace         domain.Workspace
 	OnExternalStarted func(domain.ExternalRun) error
+	// ResumeSessionID continues that earlier Claude Code session, which
+	// stopped at a usage limit, instead of starting the task prompt afresh.
+	ResumeSessionID string
 }
 
 func ResultFilePath(outputDirectory, runID string) string {
@@ -57,6 +60,14 @@ type Result struct {
 	ErrorFile  string         `json:"error_file"`
 	Failure    string         `json:"failure,omitempty"`
 	Metadata   map[string]any `json:"metadata,omitempty"`
+	// SessionID is the agent's own session id, read from its output.
+	SessionID string `json:"session_id,omitempty"`
+	// UsageLimit is set when the run stopped because the provider account
+	// reached its usage limit.
+	UsageLimit *UsageLimit `json:"usage_limit,omitempty"`
+	// ResumeRejected is set when Claude Code refused to reopen the session
+	// passed as ResumeSessionID.
+	ResumeRejected bool `json:"resume_rejected,omitempty"`
 }
 
 func IsAuthenticationFailure(failure string) bool {
@@ -102,9 +113,15 @@ func (a Adapter) Run(ctx context.Context, request Request) (Result, error) {
 		}
 		return a.runHermes(ctx, request, prompt, stdout, result)
 	}
-	prompt, err := loadPrompt(request.Task, request.Workspace.Directory)
-	if err != nil {
-		return Result{}, err
+	if request.ResumeSessionID != "" && request.Profile.HarnessType != "claude-code" {
+		return Result{}, fmt.Errorf("%s runs cannot resume a session", request.Profile.HarnessType)
+	}
+	prompt := ResumePrompt
+	if request.ResumeSessionID == "" {
+		prompt, err = loadPrompt(request.Task, request.Workspace.Directory)
+		if err != nil {
+			return Result{}, err
+		}
 	}
 	if request.Profile.HarnessType == "duet" {
 		cmd, err := duet.Prepare(ctx, request.Profile.DuetIdentity, request.RunID, prompt, request.Now)
@@ -120,14 +137,31 @@ func (a Adapter) Run(ctx context.Context, request Request) (Result, error) {
 	defer cleanup()
 	exitCode, err := a.runner().Run(ctx, command)
 	result.ExitCode = exitCode
+	_ = stdout.Sync()
+	if request.Profile.HarnessType == "claude-code" {
+		result.SessionID = claudeSessionID(result.OutputFile)
+	}
 	if err != nil {
 		return result, fmt.Errorf("launch %s harness: %w", request.Profile.HarnessType, err)
+	}
+	_ = stderr.Sync()
+	// Claude Code can end a limited run as a "success" with is_error set,
+	// so the transcript is checked whatever the exit code.
+	if limit := DetectUsageLimit(request.Profile.HarnessType, result.OutputFile); limit != nil {
+		if request.ResumeSessionID == "" {
+			limit.Prompt = prompt
+		} else {
+			// The handoff needs the task itself. Leave file loading to the
+			// executor, which skips handoff if the file is unavailable.
+			limit.Prompt = request.Task.Prompt
+		}
+		result.UsageLimit = limit
+		result.Failure = UsageLimitFailure(request.Profile.HarnessType, *limit)
+		return result, nil
 	}
 	if request.Profile.HarnessType == HarnessAntigravity {
 		// agy reports a refused action, or a turn that ended in error, with
 		// exit 0; the result event says what happened.
-		_ = stdout.Sync()
-		_ = stderr.Sync()
 		outcome := readAgyOutcome(result.OutputFile, result.ErrorFile)
 		if exitCode != 0 || !outcome.sawResult || !strings.EqualFold(outcome.status, "SUCCESS") {
 			classifyAgyError(&outcome, result.ErrorFile)
@@ -149,8 +183,7 @@ func (a Adapter) Run(ctx context.Context, request Request) (Result, error) {
 		return result, nil
 	}
 	if exitCode != 0 {
-		_ = stdout.Sync()
-		_ = stderr.Sync()
+		result.ResumeRejected = request.ResumeSessionID != "" && claudeResumeRejected(result.OutputFile, result.ErrorFile)
 		result.Failure = diagnoseFailure(request.Profile.HarnessType, result.OutputFile, result.ErrorFile)
 		// A profile run's sign-in is that profile's, not the default one.
 		// The "Claude Code is signed out." prefix stays, so the run still
@@ -622,6 +655,9 @@ func buildHarnessCommand(
 			base.Env = append(base.Env, "CLAUDE_CONFIG_DIR="+dir)
 		}
 		base.Args = []string{"--print", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto"}
+		if request.ResumeSessionID != "" {
+			base.Args = append(base.Args, "--resume", request.ResumeSessionID)
+		}
 		if request.Profile.Model != "" && request.Profile.Model != "default" {
 			base.Args = append(base.Args, "--model", request.Profile.Model)
 		}
@@ -760,6 +796,12 @@ func claudeWorkspaceBoundary(directory string) string {
 			`Do not read or modify a parent checkout or another worktree.`,
 		directory,
 	)
+}
+
+// LoadPrompt returns the task's prompt, reading prompt_file from the
+// workspace with the same confinement the harness uses.
+func LoadPrompt(task domain.Task, workspaceDirectory string) (string, error) {
+	return loadPrompt(task, workspaceDirectory)
 }
 
 func loadPrompt(task domain.Task, workspaceDirectory string) (string, error) {

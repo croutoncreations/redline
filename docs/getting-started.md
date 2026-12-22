@@ -76,7 +76,7 @@ The last guide step creates the first job. Give it a name and bounded prompt, th
 account, harness, model, workspace, cadence, and activation state. Because this is a job you
 explicitly chose to create, it is saved **enabled**. For a first job with no other jobs or run history,
 **Create job & enable scheduling** turns on automatic dispatch immediately. **Queue only**
-keeps it off. If another job appears before the change takes effect, Redline saves your job
+keeps it off. If scheduling turns on while you are editing, review the updated choice before saving. If another job appears before the change takes effect, Redline saves your job
 and asks you to review the queue. If scheduling is already on,
 **Create enabled job** lets the job run as soon as your policy allows.
 
@@ -100,8 +100,11 @@ optionally require the repository to change before another run.
 Review the queue and profiles. Choose **Enable scheduling…** in the dashboard and confirm.
 You can also use the Mac menu, the mobile dashboard, the Android Capacity screen, or
 `redline scheduler enable`. These controls apply immediately to all enabled jobs and save
-the setting in the service configuration. Disable scheduling from the same surface or with
-`redline scheduler disable`. Active runs continue.
+the setting in the service configuration. To turn it off, open **Settings** (under **…** on Mac)
+or run `redline scheduler disable`. Active runs continue.
+
+If you edit `redline.yaml` by hand, quit Redline or stop the service first, then restart it
+after saving. This prevents a simultaneous scheduling change from overwriting your edit.
 
 Start with the **Standard** policy. The provider card
 explains the latest

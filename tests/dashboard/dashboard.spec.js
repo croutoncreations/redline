@@ -733,6 +733,29 @@ test('describes enabled jobs as waiting when the global scheduler is off', async
   await expect(page.locator('#tasks-body')).not.toContainText('Always eligible');
 });
 
+test('shows a usage-limited job as waiting to resume instead of needing attention', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  // The harness clock is 2026-07-20T19:00:00Z.
+  dashboard.tasks = [{ ...dashboard.tasks[0], retry_not_before: '2026-07-20T22:00:00Z', resume_run_id: 'run-limited', usage_limit_retries: 1 }];
+  dashboard.runs = [{ id: 'run-limited', task_id: 'audit-auth', provider_account_id: 'codex-main', state: 'failed',
+    started_at: '2026-07-20T18:00:00Z', completed_at: '2026-07-20T18:55:00Z',
+    error: "Claude Code reached the account's usage limit (five hour).", outcome: 'usage_limit_waiting',
+    summary: 'Stopped at the account\'s usage limit. Redline will continue this session in the same workspace.' }];
+  await loadDashboard(page, { dashboard });
+
+  await expect(page.locator('#tasks-body')).toContainText('Resumes in 3 hrs');
+  await expect(page.locator('#tasks-body')).toContainText('Usage limit reached · continues after reset');
+  await expect(page.locator('#failure-alert')).toBeHidden();
+});
+
+test('shows a usage-limited job waiting for its reset', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  dashboard.tasks[0] = { ...dashboard.tasks[0], state: 'queued', retry_not_before: new Date(Date.now() + 3 * 3600 * 1000).toISOString() };
+  await loadDashboard(page, { dashboard });
+
+  await expect(page.getByTestId('usage-limit-hold')).toContainText('Retry after');
+});
+
 test('gives actionable install and sign-in guidance when account readiness is missing', async ({ page }) => {
   const dashboard = dashboardFixture();
   dashboard.tasks = [];
@@ -1047,7 +1070,7 @@ test('preserves advanced fields when revisiting a resumed profile', async ({ pag
     harness_type: 'command', model: 'private-model', budget_model_group: 'premium',
     workspace_provider: 'command', repository: '/repo/advanced', base_branch: 'develop',
     harness_command: 'agent-run', harness_args: ['--json'], workspace_args: ['--isolated'],
-    prepare_command: './prepare.sh', finalize_command: './finalize.sh', require_clean: true, cleanup_policy: 'always',
+    prepare_command: './prepare.sh', finalize_command: './finalize.sh', on_usage_limit_command: './overflow.sh', require_clean: true, cleanup_policy: 'always',
   };
   const state = await loadDashboard(page, { dashboard, profiles: [advancedProfile], waitForReady: false });
   await page.getByRole('region', { name: 'Getting started' }).getByRole('button', { name: 'Resume setup' }).click();
@@ -1058,7 +1081,7 @@ test('preserves advanced fields when revisiting a resumed profile', async ({ pag
   expect(state.requests.find(item => item.path === '/v1/profiles/advanced-command').body).toMatchObject({
     agent_context_id: 'context-1', harness_type: 'command', model: 'private-model', budget_model_group: 'premium',
     workspace_provider: 'command', harness_command: 'agent-run', harness_args: ['--json'], workspace_args: ['--isolated'],
-    prepare_command: './prepare.sh', finalize_command: './finalize.sh', require_clean: true, cleanup_policy: 'always',
+    prepare_command: './prepare.sh', finalize_command: './finalize.sh', on_usage_limit_command: './overflow.sh', require_clean: true, cleanup_policy: 'always',
   });
 });
 
@@ -1231,9 +1254,12 @@ test('creates a Pi profile and surfaces blocked deletion errors', async ({ page 
   await page.locator('#profile-harness').selectOption('pi');
   await page.locator('#profile-model-choice').selectOption('openai-codex/gpt-5.6-sol');
   await page.locator('#profile-repository').fill('/repo/redline');
+  await page.locator('#profile-advanced-config summary, details:has(#profile-on-usage-limit) > summary').first().click();
+  await page.locator('#profile-on-usage-limit').fill('./overflow.sh');
+  await page.locator('#profile-retry-usage-limit').check();
   await page.getByRole('button', { name: 'Save profile' }).click();
   await expect.poll(() => state.requests.filter(item => item.path === '/v1/profiles').length).toBe(1);
-  expect(state.requests.find(item => item.path === '/v1/profiles').body).toMatchObject({ id: 'pi-codex', provider_account_id: 'codex-main', harness_type: 'pi', model: 'openai-codex/gpt-5.6-sol' });
+  expect(state.requests.find(item => item.path === '/v1/profiles').body).toMatchObject({ id: 'pi-codex', provider_account_id: 'codex-main', harness_type: 'pi', model: 'openai-codex/gpt-5.6-sol', on_usage_limit_command: './overflow.sh', retry_after_usage_limit: true });
 	await page.locator('#profile-base-branch').fill('main');
 	await page.getByRole('button', { name: 'Save profile' }).click();
 	await expect.poll(() => state.requests.some(item => item.method === 'PATCH' && item.path === '/v1/profiles/pi-codex')).toBe(true);
@@ -1268,6 +1294,9 @@ test('imports Hermes Desktop and creates a remote profile from discovered contex
   await page.locator('#profile-provider').selectOption('codex-main');
   await page.locator('#profile-harness').selectOption('hermes');
   await expect(page.locator('#profile-hermes-fields')).toBeVisible();
+  await expect(page.locator('#profile-on-usage-limit')).toBeDisabled();
+  await expect(page.locator('#profile-retry-usage-limit')).toBeDisabled();
+  await expect(page.locator('#profile-usage-limit-note')).toContainText('Hermes runs do not support');
   await page.getByRole('button', { name: 'Import Desktop' }).click();
   await expect(page.locator('#profile-hermes-status')).toContainText('1 profile discovered');
   await expect(page.locator('#profile-runtime-profile')).toHaveValue('default');
@@ -1726,7 +1755,7 @@ test('provider usage tiles report hover-revealed details as expanded', async ({ 
   await expect(claude).toHaveAttribute('aria-expanded', 'false');
 });
 
-for (const choice of ['enable','queue','conflict']) {
+for (const choice of ['enable','queue','conflict','stale','lost','unknown']) {
   test('first job scheduling choice: ' + choice, async ({page}) => {
     const dashboard = dashboardFixture();
     dashboard.tasks = []; dashboard.runs = []; dashboard.scheduler.enabled = false;
@@ -1735,7 +1764,29 @@ for (const choice of ['enable','queue','conflict']) {
     await page.locator('#onboarding-job-name').fill('First job');
     await page.locator('#onboarding-job-prompt').fill('Review one test');
     await expect(page.locator('#onboarding-next')).toHaveText('Create job & enable scheduling');
-    await page.locator(choice === 'queue' ? '#queue-only' : '#onboarding-next').click();
+    if (choice === 'stale') state.dashboard.scheduler.enabled = true;
+    if (choice === 'lost' || choice === 'unknown') {
+      await page.route('**/v1/scheduler/enable?*', route => {
+        state.dashboard.scheduler.enabled = true;
+        state.dashboardError = choice === 'unknown';
+        return route.abort();
+      });
+    }
+    await page.locator(['queue','stale'].includes(choice) ? '#queue-only' : '#onboarding-next').click();
+    if (choice === 'stale') {
+      await expect(page.locator('#onboarding-error')).toContainText('Scheduling was turned on');
+      await expect(page.locator('#onboarding-job-prompt')).toHaveValue('Review one test');
+      await expect(page.locator('#queue-only')).toBeHidden();
+      expect(state.tasks['created-task']).toBeUndefined();
+      return;
+    }
+    if (choice === 'lost' || choice === 'unknown') {
+      if (choice === 'lost') await expect(page.locator('#scheduler-banner')).toBeHidden();
+      else await expect(page.locator('#error-banner')).toContainText('Scheduling status is unknown');
+      await expect(page.locator('#scheduler-setup-dialog')).toBeHidden();
+      expect(state.tasks['created-task']).toBeTruthy();
+      return;
+    }
     await expect(page.locator('#onboarding-dialog')).toBeHidden();
     if (choice === 'enable') await expect(page.locator('#scheduler-banner')).toBeHidden();
     if (choice === 'conflict') await expect(page.locator('#scheduler-error')).toContainText('Queue changed');

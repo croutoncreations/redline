@@ -6,21 +6,80 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
-### Upgrade notes
+### Changed
 
-- Downgrading: older versions reject `provider: openai-api-credits` accounts and the
-  `api_credits` settings. Before running an older binary, run
-  `redline account clear-keys <id>` to delete the account's keys from the Keychain, then
-  `redline account remove <id>` (after removing or reassigning the profiles that use it).
-  `clear-keys` needs the account to exist, so run it first. The database migration only adds
-  a column, so 0.1.13 opens it unchanged.
+- Push wake-up failures now identify the delivery and suggest what to check without logging credentials.
+
+- The dashboard and menu bar now reuse display data briefly to reduce database reads. Scheduling still uses fresh data.
 
 ### Added
 
-- Enable or disable automatic scheduling from the dashboard, Mac menu, mobile web,
-  Android, CLI or MCP. First-job setup offers **Create job & enable scheduling** and
-  **Queue only**. Changes persist without restarting Redline.
+- A local Claude Code plugin packages Redline MCP with setup, capacity checks and job queueing skills. See [the plugin guide](docs/claude-code-plugin.md).
 
+- Claude Code jobs that stop because the account hit its usage limit now resume after the
+  limit resets. Enable **Retry after the usage limit resets** on the profile to opt in.
+  With Git worktree and DevX workspaces, the next
+  run continues the same Claude Code session (`--resume`) in the same worktree, so partial work
+  is neither lost nor redone. Queued retries show as `usage_limit_waiting`. They don't raise
+  "Job needs attention", send a failure notification with a sound, or pause the account. A task
+  is queued again at most three times in a row. See
+  [Runs cut off by a usage limit](docs/profiles-and-tasks.md#runs-cut-off-by-a-usage-limit).
+- Claude Code runs record Claude Code's session id on the run (`external.session_id`), so you
+  can open a run's session yourself with `claude --resume`.
+
+- Redline now recognizes a run that stopped because the account hit its usage limit, for
+  Claude Code, Codex CLI, and pi. This includes Claude runs that exit 0 at the limit. Such a
+  run is recorded as `usage_limited`, with the harness session ID and reset time, and its
+  workspace is kept for a resume whatever the cleanup policy. A new profile setting,
+  `on_usage_limit_command`, can pick the job up from there, for example in another harness
+  or on an OpenAI-compatible endpoint. If it exits 0, the run completes as `handed_off`.
+  The other new setting, `retry_after_usage_limit`, puts a usage-limited job back in the queue,
+  held until the limit resets, with at most three retries in a row.
+  See "When a job hits the usage limit" in `docs/profiles-and-tasks.md`.
+
+### Fixed
+
+- Usage history now keeps both accounts’ token counts when two accounts share a source ID.
+
+## [0.1.14] - 2026-12-21
+
+### Highlights
+
+- **Schedule your first job in one step.** Choose **Create job & enable scheduling** to let
+  Redline start work when capacity allows. **Queue only** leaves scheduling off. If another
+  client switches it on during setup, you can review the change without losing your draft.
+- **See where your allowance went.** The Efficiency view on the dashboard and Android shows
+  how much you used, how much expired unused and how much went to Redline jobs.
+- **See which banked resets you can use.** Android shows reset types, deadlines and reasons
+  a reset is unavailable. Redline lists deadlines per reset and skips
+  paused or future resets when showing which one expires next.
+- **Use more sources of capacity.** Redline supports eligible OpenAI and Claude subscription
+  API credits, Google Antigravity and an opt-in Claude Duet beta on macOS.
+
+### Upgrade notes
+
+- Upgrading preserves your scheduling setting. On a fresh install, automatic scheduling
+  starts off. Enabling it applies to all enabled jobs, including future ones.
+- **Claude Code profile renewal is on by default outside Windows.** For separate Claude Code
+  profiles, Redline first tries `claude auth status`. If needed, it can send up to six
+  one-word Haiku requests per seat per day. These use tokens and can start a five-hour window
+  on an idle seat. Set `usage_monitor.keep_profile_logins_fresh: false` to opt out.
+  This does not affect the default Claude login or Codex.
+- **Source builds require Go 1.26.11 or later.**
+- **Before downgrading to 0.1.13**, restore compatible configuration and account files.
+  Remove new API credits, Antigravity and Duet accounts and any new settings, including
+  `api_credits`, `antigravity_pool`, `agy_path`, `duet_identity` and `keep_profile_logins_fresh`.
+  For a managed API credits account, run `redline account clear-keys <id>` before
+  `redline account remove <id>`. Reassign or remove its profiles first. The database changes
+  add a credits column, rollover summaries and indexes.
+
+### Added
+
+- Manage scheduling from the dashboard, Mac menu, mobile web, Android, CLI or MCP.
+  Changes take effect immediately and persist across restarts. On mobile, a warning
+  explains why queued jobs are waiting and offers **Enable automatic scheduling**.
+  To stop new automatic starts, open **Settings** or run `redline scheduler disable`.
+  Active runs continue.
 - [Claude Duet](docs/profiles-and-tasks.md#claude-duet-on-macos) is an opt-in macOS beta for weekly promotional balances and task dispatch. Keep the native Duet app running with Tasks and usage details open.
 
 - The Mac menu now adapts usage gauges to the account count, with reset countdowns and numeric pace for each window, banked reset expiries and per-account details.
@@ -32,13 +91,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   that came back mid-window by more than 5 points), and
   `jobs.short_limit_failures` (Antigravity runs cut off by the 5-hour limit). Antigravity's Gemini
   and partner pools are reported separately.
-- A **Claude Code plugin** at [`plugins/redline/`](plugins/redline/) packages the existing
-  `redline mcp` stdio server (`.mcp.json`) with skills for capacity checks, safe job queueing, and
-  setup, plus a repo-root [`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json) for
-  optional local marketplace installs. It is not submitted to Anthropic’s plugin directory. The
-  plugin ships the macOS app icon as `.claude-plugin/icon.png` (1024×1024 PNG). Go tests in
-  `internal/claudeplugin` validate the manifests, icon, and skill grounding against registered MCP
-  tools.
 - Google Antigravity accounts (`provider: antigravity`) are monitored through Google's `agy` CLI:
   one account per model group (`antigravity_pool: gemini` or `partner`), each with its own weekly
   and 5-hour windows on the web dashboard and `/m`. Usage is read with `agy usage --json` and held
@@ -148,15 +200,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   scoped to one workspace, because Redline can't send `anthropic-workspace-id` for an unscoped
   key. `set-api-key` names a Console session key, a subscription (OAuth) token or an Admin key
   when given one, and `set-session-key` refuses all three kinds of API key.
+- Config validation errors now include the offending value and a fix hint: a missing or unknown
+  `active_policy`, `database`, or `providers` entry, `weekly_policy`, `session_reserve`,
+  `banked_resets` `on_expiry`, and `reset_signals` `poll_interval`/`firesale` settings.
 
 ### Fixed
 
-- Android now requests scheduling status on refresh and live updates so the warning and Settings action appear. Capacity labels eligible accounts separately from active runs.
-- Mobile web and Android show a prominent warning and a full-width Enable button when scheduling is off. Disable scheduling now lives in Settings across clients.
-- The Mac menu labels accounts with spare capacity as “Eligible” so a scheduling decision no longer looks like an active run.
-- A signed-out starter account with no usage history or queued work no longer raises
-  an automatic dispatch failure. Its sign-in status stays visible on the account.
-
+- The dashboard checks scheduling status after a lost activation response. It keeps the
+  first-job draft open if another client enabled scheduling before a queue-only save.
+- Android keeps the latest scheduling status when refreshes and live updates arrive out of
+  order. It reports an unconfirmed change separately from a connection failure.
+- The Mac menu shows the scheduling confirmation even from account details. Mac and Android
+  label accounts with spare capacity **Eligible** to distinguish them from active runs.
+- An unused, signed-out starter account no longer causes a dispatch error. The account still
+  shows its sign-in status, and Redline still reports errors for accounts with queued work.
 - First-run setup now checks for a supported agent before workspace setup. An unavailable
   account no longer interrupts setup for another provider.
 - The CLI explains how to restore a refused OpenUsage connection. Task action help flags
@@ -333,12 +390,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - MCP runtime-connection and agent-context list tools now honor the documented 20-item default
   and 100-item maximum, report truncation, and accept the same optional `limit` as other list
   tools instead of returning an unbounded inventory.
-- Claude Code profile accounts (team seats) no longer go out of date and hold their work
-  8 hours after the seat was last used. The usage monitor now asks Claude Code to renew each
-  profile's login shortly before it expires: `claude auth status` first, or a one-word haiku
-  request (at most 6 a day per seat) if that doesn't renew it. Redline still never writes a
-  login. A seat that can't be renewed sends a new `account.needs_login` notification once. Turn
-  it off with `usage_monitor.keep_profile_logins_fresh: false`.
+- Claude Code profile accounts can now renew their logins before expiry. Enable the
+  `account.needs_login` notification to hear when a profile needs a new sign-in.
 - Check for Updates no longer opens Sparkle's update prompt behind the Redline dashboard
   window, where it looked as though nothing happened. The app comes forward and the update
   window is raised above the dashboard.
@@ -355,6 +408,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Security
 
+- Updated the relay development and test tools, including Vite 8.4.5 for
+  [GHSA-p4f5-76q4-ffq7](https://github.com/advisories/GHSA-p4f5-76q4-ffq7).
+  The Worker bundle and Redline apps do not include the Vite development server.
 - Builds now use Go 1.26.11, which fixes GO-2026-6859 (a `net/http` HTTP/1 server crash from a
   `MaxBytesReader` header race); `govulncheck` reported it reachable. Building from source
   requires Go 1.26.11 or later.
@@ -378,8 +434,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Documentation
 
-- Documented the local Claude Code plugin under [docs/claude-code-plugin.md](docs/claude-code-plugin.md)
-  and linked it from the README MCP section and `llms.txt`.
 - The notification example now records deliveries without requiring a custom script. The CLI help lists the `--push` option for test notifications.
 - Profiles and tasks now lists the `REDLINE_*` environment variables that prepare and finalize
   hooks and the harness receive.
