@@ -38,6 +38,8 @@ builds:
     goarch:
       - amd64
       - arm64
+    flags:
+      - -trimpath
     ldflags:
       - -s -w
       - -X github.com/croutoncreations/redline/internal/version.Version={{.Version}}

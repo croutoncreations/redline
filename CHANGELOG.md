@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- GoReleaser now removes local checkout paths from CLI binaries.
+
 - Release builds now report the source commit date as the build date.
 
 - Workspace errors identify the affected directory, run and private hook logs.
