@@ -254,3 +254,21 @@ func TestForecastScheduledSkipsTargetsInsideAnEarlierWindow(t *testing.T) {
 		t.Fatalf("09:00 falls inside the 06:00 window and should be skipped: %v", windows)
 	}
 }
+
+// America/Havana springs forward at 00:00, so local midnight does not exist on
+// 2026-03-08; walking days by stepping local midnights repeated a date.
+func TestScheduledSlotsHasNoDuplicatesWhenMidnightIsSkipped(t *testing.T) {
+	settings := domain.PrimerSettings{Mode: domain.PrimerSchedule, Times: []string{"12:00"}, Timezone: "America/Havana"}
+	from := time.Date(2026, 3, 5, 0, 0, 0, 0, time.UTC)
+	slots := primer.ScheduledSlots(settings, from, from.AddDate(0, 0, 8))
+	if len(slots) != 8 {
+		t.Fatalf("got %d slots, want 8: %+v", len(slots), slots)
+	}
+	seen := map[string]bool{}
+	for _, slot := range slots {
+		if seen[slot.Key] {
+			t.Fatalf("duplicate slot %s", slot.Key)
+		}
+		seen[slot.Key] = true
+	}
+}
