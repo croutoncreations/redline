@@ -43,9 +43,10 @@ prompt_file: prompts/add-tests.md
 rejects an absolute path, one that traverses upward out of the workspace, and one that resolves
 outside it through a symlink.
 
-Because the file is read when the task runs rather than when it is created, editing it changes
-what the next run receives — useful for prompts kept under version control alongside the code they
-operate on.
+A fresh run reads the file when it starts. A resumed Claude Code session continues with its
+existing instructions. Editing the file alone does not restart the task. Change the task’s
+prompt or prompt-file path to force a fresh run. A handoff to another harness reads the
+configured prompt file from the workspace and skips the handoff if it is unavailable.
 
 ## Dispatch tier and priority
 
@@ -159,6 +160,40 @@ providers:
     window_weekly_cost: 0.10   # one run's share of a pool; also the pool reserve if larger
 ```
 
+### Claude Duet on macOS
+
+**Opt-in beta. macOS only.** The native Claude Duet Mac app must stay running with
+**Tasks** and **Settings → Usage → Claude Duet usage** open. Closing either window
+blocks fresh readings and new launches. No browser extension is involved. UI changes
+can interrupt monitoring. Jobs can spill into your normal plan or paid usage credits.
+
+1. Install Claude Duet. Standalone CLI builds also require Xcode Command Line Tools (`xcode-select --install`). Sign in to
+   Duet in the same desktop session as the Redline service. Grant the service host access
+   under System Settings → Privacy & Security → Accessibility.
+2. Leave the main window on **Tasks** and open **Settings → Usage → Claude Duet usage**.
+   Keep both open. You can hide the app with ⌘H. The bridge uses English UI labels and
+   interprets the weekly reset in the Mac's local time.
+3. Run `redline account add duet-mac --provider duet --duet-beta`. Setup verifies the running app,
+   permissions, Tasks and a live credit refresh before saving. Restart the Redline service.
+4. Create a profile for `duet-mac` with harness `duet` and model `default`. Start with a
+   self-contained prompt. Duet chooses its model and tools. Only the prompt goes to Duet.
+   Redline's local workspace and files aren't attached.
+
+The default Duet card shows dollars left alongside the weekly percentage. After January 8,
+2027 Pacific time, Redline hides the card and stops polling and launching Duet tasks.
+The account, profile and history remain available. A weekly zero balance does not hide the card.
+
+One Duet account and one run at a time are supported. Setup records a hash of the visible
+account label. Two logins with identical labels cannot be distinguished. Pause dispatch
+before switching accounts and verify the login before resuming. The bridge checks the
+promotional balance again before sending. A job can use more than the remaining credit
+and spill into regular usage. Redline cannot impose a spending cap in the app.
+
+Each task gets an `RLN-` marker. The run log records progress and the row summary when
+Duet reports **Ready for review** or **Done**. Read the full answer in Duet. A task needing
+input, paused or failed requires review. If monitoring stops or a title loses the marker,
+Redline pauses the account after an unconfirmed send. Check Duet before resuming or retrying. Stopping Redline's monitor does not cancel a submitted task.
+
 ### Google Antigravity
 
 A `provider: antigravity` account watches the quota of a Google AI Ultra (or Pro) plan in Google
@@ -200,12 +235,17 @@ than guessing:
 
 - a missing group or fraction;
 - a bucket that reports a count instead of a fraction;
-- a weekly window without a reset time;
+- a partly used weekly window without a reset time;
 - a window other than `weekly` and `5h`;
 - a non-zero exit, or a status other than `SUCCESS`.
 
 A 5-hour window with no reset time counts as not started only when it is full; otherwise it is
 shown as unavailable.
+
+Antigravity starts a group's weekly clock on first use, so right after a reset an untouched group
+reports a full weekly window with no reset time. Redline reads that instead of marking the account
+stale, but with no reset there is no pace to schedule against: the account shows **weekly not
+reported** and holds until a model in that group has been used once.
 
 `agy` holds one Google login at a time. For each `agy` binary, Redline remembers the first account
 it sees (as a SHA-256 digest of the address, never the address). If `agy` is later signed in to a
@@ -305,6 +345,108 @@ service environment):
 
 The harness itself also gets `REDLINE_RUN_ID`, `REDLINE_TASK_ID`, `REDLINE_TASK_NAME`,
 `REDLINE_WORKSPACE_DIR`, `REDLINE_SESSION_ID` and `REDLINE_RESULT_FILE`.
+
+## When a job hits the usage limit
+
+Claude Code, Codex CLI, and pi runs are checked for a usage-limit stop. The check reads the
+CLI's own error events (Claude's rejected `rate_limit_event` or an `is_error` result saying the
+limit was hit, Codex's `error`/`turn.failed` events, pi's `stopReason: "error"`). Tool output in
+the transcript is not checked, so a task that only mentions a limit is not flagged. Claude Code
+can exit 0 when it stops at the limit; that still counts as a stop.
+
+On a usage-limit stop, Redline:
+
+- records a `usage_limit.reached` run event with the harness session ID, the window that ran
+  out, and its reset time when the CLI reported them;
+- marks the run failed with outcome `usage_limited`. It does not pause the provider the way a
+  sign-out does, because the scheduler already reads the limit from usage polling;
+- keeps the workspace, whatever the cleanup policy, so the job can be resumed.
+
+Set `on_usage_limit_command` to hand the job to something else at that point. It runs in the
+kept workspace before finalize and cleanup. The task prompt arrives on stdin, along with this
+environment:
+
+| Variable | Meaning |
+| --- | --- |
+| `REDLINE_HARNESS`, `REDLINE_MODEL` | The harness and model that stopped |
+| `REDLINE_HARNESS_SESSION_ID` | Its session, for `claude --resume`, `codex exec resume`, or `pi --session` |
+| `REDLINE_CLAUDE_CONFIG_DIR` | The Claude Code profile directory a profile-bound account ran with; resume its sessions with `CLAUDE_CONFIG_DIR=$REDLINE_CLAUDE_CONFIG_DIR claude --resume ...`. Empty for the default login. `CLAUDE_CONFIG_DIR` itself is not set, so the hook does not spend the account that ran out. |
+| `REDLINE_USAGE_LIMIT_TYPE`, `REDLINE_USAGE_LIMIT_RESETS_AT`, `REDLINE_USAGE_LIMIT_MESSAGE` | What ran out and when it resets (RFC 3339), when known |
+| `REDLINE_WORKSPACE_DIR`, `REDLINE_WORKSPACE_BRANCH` | The kept workspace |
+| `REDLINE_OUTPUT_FILE`, `REDLINE_ERROR_FILE` | The stopped harness's transcript and stderr |
+| `REDLINE_RUN_ID`, `REDLINE_TASK_ID`, `REDLINE_TASK_NAME`, `REDLINE_PROVIDER_ACCOUNT_ID`, `REDLINE_REPO`, `REDLINE_BASE_BRANCH`, `REDLINE_RESULT_FILE` | Run context |
+
+Exit 0 means the command finished the job. The run then completes with outcome `handed_off`,
+and finalize and cleanup run as for a success. Any other exit leaves the run failed and the
+workspace kept. Output goes to the `usage_limit_stdout` and `usage_limit_stderr` log streams
+(`redline run logs <run-id> --stream usage_limit_stdout`). Finalize hooks also get
+`REDLINE_RUN_OUTCOME` (`completed`, `failed`, `usage_limited`, or `handed_off`).
+
+`examples/on-usage-limit-overflow.sh` continues the job in pi on another model, for example an
+OpenAI-compatible endpoint:
+
+```yaml
+# Copy the example somewhere stable first; the command runs in the job's workspace.
+on_usage_limit_command: OVERFLOW_MODEL=openrouter/qwen/qwen3-coder /path/to/on-usage-limit-overflow.sh
+```
+
+The run stays active until the command exits, and Redline sets no timeout on it. Until then it
+keeps its account's concurrency slot, so give a long-running hook its own timeout (for example
+`timeout 2h ...`). Whatever the other harness or endpoint costs is not counted against any
+Redline account.
+
+### Retrying after the reset
+
+Set `retry_after_usage_limit: true` on the profile (in the dashboard: **Retry after the usage
+limit resets**) to put a usage-limited job back in the queue. It is held until the reset time the
+CLI reported plus two minutes, or for one hour when no reset time was reported. After that it
+goes through the scheduler like any other queued job, so it also waits for usage polling to show
+the allowance is back. While held, the scheduler lists it with "waiting for the usage limit to
+reset at ...".
+
+Claude Code can continue the original session as described below. Other harnesses start a fresh run.
+
+There is no retry when the usage limit command finished the job. After three retries in a row
+that stop at the limit again, the task is marked failed instead. A completed run, or a manual
+`redline task retry`, resets the count. A manual retry of a held job also starts it now instead
+of waiting for the reset.
+
+### Runs cut off by a usage limit
+
+When automatic retries are enabled and Claude Code stops at the limit, a queued continuation has outcome `usage_limit_waiting`. A terminal stop has outcome `usage_limited`.
+
+- With a Git worktree or DevX workspace, the next run reuses the earlier run's workspace and branch
+  and continues the same session with `claude --resume <session>`. It sends a short continuation
+  prompt in place of the task prompt. Finalize and cleanup are deferred to the run that finishes
+  the task, so partial work isn't committed, pushed, or removed in between (the earlier run shows
+  finalize state `deferred`, then `continued`).
+
+The task starts afresh instead (still after the reset) when:
+
+- the workspace is shared (existing directory, runtime-owned, or generic command); that run's
+  finalize and cleanup run as usual
+- the profile passes `--no-session-persistence`
+- the earlier workspace no longer exists
+- you edit the task's prompt, switch its profile, or edit that profile while it waits
+- Claude Code can't reopen the session
+
+Before the fresh run prepares a new workspace, the kept one is finalized (with
+`REDLINE_RUN_STATUS=failed`) and cleaned up under the id of the run that kept it. The exception is
+when Claude Code rejects the resume: the resuming run has already taken the workspace over, so it
+is finalized and cleaned up under that run's id, like any failed run. If the profile changed, the
+kept workspace's own settings (repository, branch, hooks) no longer apply, so Redline leaves it in
+place for manual recovery instead (finalize state `preserved`). It does the same when you disable
+a waiting task or the service restarts mid-run.
+
+A run that continues a kept workspace records the earlier run's source revision, not the
+revision when it was dispatched. A `require_repo_change` task therefore still runs again for
+commits that landed while it waited.
+
+A task is queued again at most three times in a row; a fourth usage-limited run fails it as before.
+Dispatching the task by id skips the wait. **Retry** on a failed task starts afresh.
+
+The `codex-cli`, `pi`, `cursor-agent`, `hermes`, and `command` harnesses are unchanged: a run that
+stops at a limit fails like any other run.
 
 For report-only tasks such as release readiness, choose a profile whose prepare/finalize hooks
 and custom harness commands do not change repository files, commit, push, open pull requests,

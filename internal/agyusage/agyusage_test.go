@@ -2,6 +2,7 @@ package agyusage_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/croutoncreations/redline/internal/agyusage"
 	"github.com/croutoncreations/redline/internal/config"
@@ -124,6 +126,39 @@ func TestShortWindowWithoutResetIsNotStartedOnlyWhenFull(t *testing.T) {
 	}
 	if got.Short != nil || got.ShortWindowNotStarted || !got.ShortWindowUnavailable {
 		t.Fatalf("partly used window without reset = %+v", got)
+	}
+}
+
+// Real output from 2026-12-18, just after the partner pool's weekly reset:
+// both of its buckets are full and carry no reset time until first use.
+func TestUntouchedPoolReadsAsNotStartedAndHolds(t *testing.T) {
+	const fixtureName = "usage-2026-12-18-partner-untouched.json"
+	got, err := snapshot(t, fixtureName, config.AntigravityPoolPartner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.WeeklyUnavailable || got.Weekly != (decision.UsageWindow{}) {
+		t.Fatalf("weekly = %+v, unavailable = %v; want no weekly number and no invented reset", got.Weekly, got.WeeklyUnavailable)
+	}
+	if got.Short != nil || !got.ShortWindowNotStarted || got.ShortWindowUnavailable {
+		t.Fatalf("short = %+v, flags = %+v", got.Short, got)
+	}
+	if len(got.Allowances) != 0 {
+		t.Fatalf("allowances = %+v, want none without a reset", got.Allowances)
+	}
+	// No reset means no pace: the account reads, but work stays held.
+	result := decision.Evaluate(decision.Input{Snapshot: got, Now: observed, MaxSnapshotAge: time.Hour, WindowWeeklyCost: 0.1})
+	if result.Decision != decision.Unknown {
+		t.Fatalf("decision = %+v, want UNKNOWN", result)
+	}
+
+	// The pool that has been used still reads in full.
+	used, err := snapshot(t, fixtureName, config.AntigravityPoolGemini)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if used.WeeklyUnavailable || used.Weekly.ResetsAt.Format(time.RFC3339) != "2026-12-25T20:16:45Z" || used.Short == nil {
+		t.Fatalf("gemini = %+v", used)
 	}
 }
 
@@ -335,3 +370,33 @@ func TestAccountSwitchDuringReadIsNotCached(t *testing.T) {
 }
 
 func usageReason(err error) string { return usage.FailureReason(err) }
+
+// The CLI version stored beside a snapshot is cut to 40 bytes; the cut must
+// not split a multi-byte character into invalid UTF-8.
+func TestLongVersionIsTruncatedOnARuneBoundary(t *testing.T) {
+	usage := fixture(t, "usage-2026-12-11.json")
+	version := "v" + strings.Repeat("é", 30) // byte 40 falls inside a character
+	run := func(_ context.Context, _ string, args ...string) (int, []byte, error) {
+		switch strings.Join(args, " ") {
+		case "login --status":
+			return 0, []byte("Signed in as a@example.com (Google OAuth).\n"), nil
+		case "usage --json":
+			return 0, usage, nil
+		}
+		return 0, []byte(version + "\n"), nil
+	}
+	source := &agyusage.UsageSource{Next: &nextSource{}, Run: run, Now: func() time.Time { return observed }}
+	_, raw, err := source.Fetch(t.Context(), gemini)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored struct {
+		AgyVersion string `json:"agy_version"`
+	}
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		t.Fatal(err)
+	}
+	if strings.ContainsRune(stored.AgyVersion, utf8.RuneError) || !utf8.ValidString(stored.AgyVersion) || stored.AgyVersion == "" {
+		t.Fatalf("version = %q", stored.AgyVersion)
+	}
+}

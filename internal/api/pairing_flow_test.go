@@ -10,11 +10,11 @@ import (
 	"time"
 
 	"github.com/croutoncreations/redline/internal/config"
-	"github.com/croutoncreations/redline/internal/store"
+	"github.com/croutoncreations/redline/internal/store/storetest"
 )
 
 func TestPairingEndpointMintsExactlyOnceAfterPreparation(t *testing.T) {
-	database, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	database, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

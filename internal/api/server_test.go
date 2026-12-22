@@ -35,6 +35,7 @@ import (
 	"github.com/croutoncreations/redline/internal/launchmetrics"
 	"github.com/croutoncreations/redline/internal/scheduler"
 	"github.com/croutoncreations/redline/internal/store"
+	"github.com/croutoncreations/redline/internal/store/storetest"
 	"github.com/croutoncreations/redline/internal/workspace"
 )
 
@@ -156,6 +157,11 @@ func TestDashboardPageAndAssetsAreServed(t *testing.T) {
 		{path: "/", contentType: "text/html", contains: "Recently used repositories"},
 		{path: "/", contentType: "text/html", contains: "Allowance routing override"},
 		{path: "/", contentType: "text/html", contains: `id="failure-alert"`},
+		{path: "/", contentType: "text/html", contains: `id="error-banner" class="error-banner" hidden role="alert"`},
+		{path: "/", contentType: "text/html", contains: `id="onboarding-error" class="form-error onboarding-error" hidden role="alert"`},
+		{path: "/", contentType: "text/html", contains: `id="task-form-error" class="form-error" hidden role="alert"`},
+		{path: "/", contentType: "text/html", contains: `id="profile-form-error" class="form-error" hidden role="alert"`},
+		{path: "/", contentType: "text/html", contains: `id="runtime-form-error" class="form-error" hidden role="alert"`},
 		{path: "/", contentType: "text/html", contains: `href="https://www.croutoncreations.com/?utm_source=redline&amp;utm_medium=product&amp;utm_campaign=redline"`},
 		{path: "/", contentType: "text/html", contains: `href="https://buttondown.com/croutoncreations?utm_source=redline&amp;utm_medium=product&amp;utm_campaign=redline"`},
 		{path: "/assets/dashboard.css", contentType: "text/css", contains: ":root"},
@@ -291,7 +297,7 @@ func TestServerRejectsDNSRebindingAndCrossOriginRequests(t *testing.T) {
 
 func TestServerAcceptsCaseInsensitiveBearerScheme(t *testing.T) {
 	t.Parallel()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,7 +338,7 @@ func TestServerAcceptsCaseInsensitiveBearerScheme(t *testing.T) {
 
 func TestServerAllowsConfiguredTrustedHostWithSameOriginAndAuthentication(t *testing.T) {
 	t.Parallel()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -386,7 +392,7 @@ func TestServerAllowsConfiguredTrustedHostWithSameOriginAndAuthentication(t *tes
 
 func TestServerRejectsProxyThatRewritesRemoteHostToLoopback(t *testing.T) {
 	t.Parallel()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -408,7 +414,7 @@ func TestServerRejectsProxyThatRewritesRemoteHostToLoopback(t *testing.T) {
 
 func TestTrustedHostRejectsMobileBootstrapWithoutExternalHTTPS(t *testing.T) {
 	t.Parallel()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -429,7 +435,7 @@ func TestTrustedHostRejectsMobileBootstrapWithoutExternalHTTPS(t *testing.T) {
 
 func TestTrustedHostBootstrapsSecureMobileDashboardSession(t *testing.T) {
 	t.Parallel()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -518,7 +524,7 @@ func TestTrustedHostBootstrapsSecureMobileDashboardSession(t *testing.T) {
 
 func TestServerRequiresBearerOrDashboardSessionWhenTokenConfigured(t *testing.T) {
 	t.Parallel()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -584,7 +590,7 @@ func TestServerRequiresBearerOrDashboardSessionWhenTokenConfigured(t *testing.T)
 
 func TestDashboardSessionCookieRenewsWhileInUse(t *testing.T) {
 	t.Parallel()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -636,7 +642,7 @@ func TestDashboardSessionCookieRenewsWhileInUse(t *testing.T) {
 
 func TestDashboardSessionRenewalOnlyAppliesToValidCookies(t *testing.T) {
 	t.Parallel()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -909,7 +915,7 @@ func TestDashboardEventsHonourTheFieldsSelector(t *testing.T) {
 
 func TestProfileOptionsExposeDiscoveredHarnessesAndCacheUntilRefresh(t *testing.T) {
 	t.Parallel()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1135,7 +1141,7 @@ func TestCapacityEndpointCorrelatesStoredLogsAndSnapshots(t *testing.T) {
 	t.Parallel()
 	usage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, claudePayload) }))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1196,7 +1202,7 @@ INSERT INTO sessions VALUES ('pi:s1', 'pi', ?, 1784224800000, 1784224810000);`, 
 		t.Fatal(err)
 	}
 	_ = viewer.Close()
-	db, err := store.Open(filepath.Join(directory, "redline.db"))
+	db, err := storetest.Open(filepath.Join(directory, "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1214,7 +1220,7 @@ INSERT INTO sessions VALUES ('pi:s1', 'pi', ?, 1784224800000, 1784224810000);`, 
 
 func TestTokenSyncSkipsGatepostWhenDatabaseNotConfigured(t *testing.T) {
 	directory := t.TempDir()
-	db, err := store.Open(filepath.Join(directory, "redline.db"))
+	db, err := storetest.Open(filepath.Join(directory, "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1233,7 +1239,7 @@ func TestTokenSyncSkipsGatepostWhenDatabaseNotConfigured(t *testing.T) {
 
 func TestTokenSyncSkipsGatepostWhenDatabaseFileMissing(t *testing.T) {
 	directory := t.TempDir()
-	db, err := store.Open(filepath.Join(directory, "redline.db"))
+	db, err := storetest.Open(filepath.Join(directory, "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1265,7 +1271,7 @@ CREATE TABLE messages (session_id TEXT, ordinal INTEGER, role TEXT, ts INTEGER, 
 		t.Fatal(err)
 	}
 	_ = viewer.Close()
-	db, err := store.Open(filepath.Join(directory, "redline.db"))
+	db, err := storetest.Open(filepath.Join(directory, "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1522,7 +1528,7 @@ func TestExecutionProfileCRUDOverServiceAPI(t *testing.T) {
 		"id": "editable-profile", "provider_account_id": "codex-main", "harness_type": "codex-cli", "workspace_provider": "devx",
 	})
 	repo := onboardingRepository(t)
-	request, err := http.NewRequest(http.MethodPatch, server.URL+"/v1/profiles/editable-profile", strings.NewReader(fmt.Sprintf(`{"model":"gpt-5.4-mini", "workspace_provider":"git-worktree", "repository":%q}`, repo)))
+	request, err := http.NewRequest(http.MethodPatch, server.URL+"/v1/profiles/editable-profile", strings.NewReader(fmt.Sprintf(`{"model":"gpt-5.4-mini", "workspace_provider":"git-worktree", "repository":%q, "on_usage_limit_command":"./overflow.sh"}`, repo)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1536,7 +1542,8 @@ func TestExecutionProfileCRUDOverServiceAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = response.Body.Close()
-	if response.StatusCode != http.StatusOK || updated.Model != "gpt-5.4-mini" || updated.WorkspaceProvider != "git-worktree" || updated.Repository != repo {
+	if response.StatusCode != http.StatusOK || updated.Model != "gpt-5.4-mini" || updated.WorkspaceProvider != "git-worktree" || updated.Repository != repo ||
+		updated.OnUsageLimitCommand != "./overflow.sh" {
 		t.Fatalf("status=%d profile=%#v", response.StatusCode, updated)
 	}
 	response, err = http.Get(server.URL + "/v1/profiles/editable-profile")
@@ -1588,7 +1595,7 @@ func TestListAndTaskControlEndpoints(t *testing.T) {
 		t.Fatalf("enabled = %#v", enabled)
 	}
 	requestStatus(t, http.MethodPost, server.URL+"/v1/tasks/missing/disable", `{}`, http.StatusNotFound)
-	requestStatus(t, http.MethodPost, server.URL+"/v1/tasks/controlled-task/archive", `{}`, http.StatusInternalServerError)
+	requestStatus(t, http.MethodPost, server.URL+"/v1/tasks/controlled-task/archive", `{}`, http.StatusNotFound)
 }
 
 func TestProfileAndTaskValidationErrorsOverServiceAPI(t *testing.T) {
@@ -1680,13 +1687,125 @@ func TestSchedulerExplainsRecurringTaskCooldown(t *testing.T) {
 	}
 }
 
+func TestSchedulerWaitsForUsageLimitResetBeforeResumingTask(t *testing.T) {
+	t.Parallel()
+	server, db := newAPIServer(t, codexPayload)
+	if err := db.CreateProfile(t.Context(), domain.ExecutionProfile{
+		ID: "profile", ProviderAccountID: "codex-main", HarnessType: "codex-cli", WorkspaceProvider: "devx",
+	}, apiNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateTask(t.Context(), domain.Task{
+		ID: "limited", Name: "Limited", Prompt: "work", Priority: 100, ExecutionProfileID: "profile", Type: domain.OneOff,
+	}, apiNow); err != nil {
+		t.Fatal(err)
+	}
+	run, err := db.AdmitTask(t.Context(), "limited-run", "limited", "codex-main", "", apiNow.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	retryNotBefore := apiNow.Add(2 * time.Hour)
+	if err := db.CompleteRun(t.Context(), run.ID, domain.RunCompletion{
+		State: domain.RunFailed, ExitCode: 1, Outcome: domain.RunOutcomeUsageLimited,
+		Resume: &domain.ResumePlan{After: retryNotBefore},
+	}, apiNow.Add(-30*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
+	response := postJSON[struct {
+		Result       decision.Result `json:"result"`
+		SelectedTask *domain.Task    `json:"selected_task,omitempty"`
+	}](t, server.URL+"/v1/scheduler/evaluate", map[string]any{"provider_account_id": "codex-main"})
+	if response.SelectedTask != nil {
+		t.Fatalf("task dispatched before its usage limit reset: %#v", response)
+	}
+	if len(response.Result.CandidateRejections) != 1 ||
+		!strings.Contains(response.Result.CandidateRejections[0].Reason, "waiting for the usage limit to reset at "+retryNotBefore.Format(time.RFC3339)) {
+		t.Fatalf("rejections = %#v", response.Result.CandidateRejections)
+	}
+	stored, err := db.GetTask(t.Context(), "limited")
+	if err != nil || stored.State != domain.Queued || stored.RetryNotBefore == nil || !stored.RetryNotBefore.Equal(retryNotBefore) {
+		t.Fatalf("task = %#v err=%v", stored, err)
+	}
+	// The dashboard shows the wait; it reads these fields from /v1/dashboard.
+	var dashboard struct {
+		Tasks []struct {
+			ID             string     `json:"id"`
+			RetryNotBefore *time.Time `json:"retry_not_before"`
+		} `json:"tasks"`
+	}
+	getJSON(t, server.URL+"/v1/dashboard", &dashboard)
+	if len(dashboard.Tasks) != 1 || dashboard.Tasks[0].RetryNotBefore == nil || !dashboard.Tasks[0].RetryNotBefore.Equal(retryNotBefore) {
+		t.Fatalf("dashboard tasks = %#v", dashboard.Tasks)
+	}
+}
+
+func TestDispatchingUsageLimitedTaskByIDOverridesResetWait(t *testing.T) {
+	t.Parallel()
+	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	snapshot := decision.UsageSnapshot{
+		Provider: "codex", Account: "codex-main", ObservedAt: apiNow,
+		Weekly: decision.UsageWindow{Remaining: .6, ResetsAt: apiNow.Add(48 * time.Hour)},
+		Source: "test", Confidence: "high",
+	}
+	if err := db.SaveSnapshot(t.Context(), snapshot, []byte(`{"stored":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateProfile(t.Context(), domain.ExecutionProfile{
+		ID: "profile", ProviderAccountID: "codex-main", HarnessType: "codex-cli", WorkspaceProvider: "devx",
+	}, apiNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateTask(t.Context(), domain.Task{
+		ID: "limited", Name: "Limited", Prompt: "work", Priority: 100, ExecutionProfileID: "profile", Type: domain.OneOff,
+	}, apiNow); err != nil {
+		t.Fatal(err)
+	}
+	run, err := db.AdmitTask(t.Context(), "limited-run", "limited", "codex-main", "", apiNow.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CompleteRun(t.Context(), run.ID, domain.RunCompletion{
+		State: domain.RunFailed, ExitCode: 1, Resume: &domain.ResumePlan{After: apiNow.Add(2 * time.Hour)},
+	}, apiNow.Add(-30*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	executed := make(chan domain.Task, 1)
+	handler := api.NewDemoServer(testConfig("http://usage.invalid"), db, func() time.Time { return apiNow },
+		map[string]decision.UsageSnapshot{"codex-main": snapshot}, &fakeHarnessDiscoverer{}, fakeExecutor{
+			execute: func(_ context.Context, _ domain.Run, task domain.Task, _ domain.ExecutionProfile) error {
+				executed <- task
+				return nil
+			},
+		})
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/v1/tasks/limited/dispatch", nil)
+	request.Host = "localhost"
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusAccepted {
+		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	select {
+	case task := <-executed:
+		if task.ID != "limited" {
+			t.Fatalf("executed %q", task.ID)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("usage-limited task was not dispatched on request: %s", recorder.Body.String())
+	}
+}
+
 func TestSchedulerExplainsRepositoryRevisionFailure(t *testing.T) {
 	t.Parallel()
 	usage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprint(w, codexPayload)
 	}))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1895,7 +2014,7 @@ func TestShippedLatePolicyFillsWeeklyOnlyAccountsNearReset(t *testing.T) {
 				apiNow.Format(time.RFC3339Nano), tt.session, weeklyReset)
 			usage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, payload) }))
 			t.Cleanup(usage.Close)
-			db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+			db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1960,7 +2079,7 @@ func TestExecutionSkipsExhaustedFableAndAdmitsOpus(t *testing.T) {
 		_, _ = fmt.Fprint(w, claudeAllowancePayload(0, 1.0, 23*time.Hour))
 	}))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2000,7 +2119,7 @@ func TestSimulatedSchedulerResolvesTaskRepositoryLikeExecution(t *testing.T) {
 		_, _ = fmt.Fprint(w, codexPayload)
 	}))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2059,6 +2178,69 @@ func TestServiceProviderStatusAndDecision(t *testing.T) {
 	}
 	if status.Provider != "claude" {
 		t.Fatalf("status = %#v", status)
+	}
+}
+
+// A configured account that has never been read must say so, and why. The bare
+// store error ("record not found for provider account") reads like a missing
+// config entry to someone running Redline before signing in to a provider.
+func TestServiceProviderStatusWithoutSnapshotExplainsWhy(t *testing.T) {
+	t.Parallel()
+	server, _ := newAPIServerConfigured(t, "not json", func(cfg *config.Config) {
+		// Pinned so a failed fetch never falls back to this machine's logins.
+		provider := cfg.Providers["codex-main"]
+		provider.UsageSource = "openusage"
+		cfg.Providers["codex-main"] = provider
+	})
+	statusError := func() string {
+		t.Helper()
+		resp, err := http.Get(server.URL + "/v1/providers/codex-main/status")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("status code = %d, want 404", resp.StatusCode)
+		}
+		var body struct {
+			Error string `json:"error"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		return body.Error
+	}
+
+	want := `no usage snapshot yet for provider account "codex-main"; run ` +
+		"`redline usage refresh --provider codex-main` to collect one"
+	if got := statusError(); got != want {
+		t.Fatalf("before any fetch: error = %q, want %q", got, want)
+	}
+
+	resp, err := http.Post(server.URL+"/v1/providers/codex-main/refresh", "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var refresh struct {
+		Error string `json:"error"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&refresh); err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode < 400 || refresh.Error == "" {
+		t.Fatalf("refresh: status=%d error=%q, want a collection failure", resp.StatusCode, refresh.Error)
+	}
+
+	got := statusError()
+	for _, part := range []string{
+		`no usage snapshot yet for provider account "codex-main": `,
+		"decode OpenUsage response",
+		"run `redline account list` for how to connect it",
+	} {
+		if !strings.Contains(got, part) {
+			t.Errorf("after a failed fetch: error %q does not say %q", got, part)
+		}
 	}
 }
 
@@ -2154,7 +2336,7 @@ func TestAutomaticSchedulerResolvesEachTaskRepositoryAndRecordsTrigger(t *testin
 		_, _ = fmt.Fprint(w, codexPayload)
 	}))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2211,7 +2393,7 @@ func TestAutomaticSchedulerFillsConfiguredProviderConcurrency(t *testing.T) {
 		_, _ = fmt.Fprint(w, codexPayload)
 	}))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2277,7 +2459,7 @@ func TestAutomaticSchedulerSkipsActiveProviderWithoutFetchingUsage(t *testing.T)
 		_, _ = fmt.Fprint(w, codexPayload)
 	}))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2336,7 +2518,7 @@ func TestAutomaticSchedulerPersistsUsageFailureAttempt(t *testing.T) {
 		http.Error(w, "unavailable", http.StatusServiceUnavailable)
 	}))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2381,7 +2563,7 @@ func TestAutomaticSchedulerDoesNotPersistShutdownCancellationAsAnError(t *testin
 		<-r.Context().Done()
 	}))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2472,7 +2654,7 @@ func automaticHermesServer(
 		_, _ = fmt.Fprint(w, codexPayload)
 	}))
 	t.Cleanup(usage.Close)
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2627,7 +2809,7 @@ func TestRunLogsRejectArtifactOutsideConfiguredRoot(t *testing.T) {
 		_, _ = fmt.Fprint(w, codexPayload)
 	}))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2941,7 +3123,7 @@ func TestExecuteAdmitsTaskAndStartsExecutor(t *testing.T) {
 		_, _ = fmt.Fprint(w, codexPayload)
 	}))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2984,7 +3166,7 @@ func TestExecuteAdmitsTaskAndStartsExecutor(t *testing.T) {
 
 func TestCandidatePreviewWithoutSnapshotReturnsUnavailableState(t *testing.T) {
 	t.Parallel()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3051,7 +3233,7 @@ func TestCandidatePreviewWithoutSnapshotReturnsUnavailableState(t *testing.T) {
 
 func TestCandidatePreviewResolvesSharedProfileRevisionOnce(t *testing.T) {
 	t.Parallel()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3092,7 +3274,7 @@ func TestCandidatePreviewResolvesSharedProfileRevisionOnce(t *testing.T) {
 
 func TestCandidatePreviewIsReadOnlyAndTargetedDispatchCanSelectLowerPriority(t *testing.T) {
 	t.Parallel()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3264,7 +3446,7 @@ func TestConcurrentExecuteContentionIsWaitNotError(t *testing.T) {
 		_, _ = fmt.Fprint(w, codexPayload)
 	}))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3333,7 +3515,7 @@ func TestConfiguredConcurrencySkipsSaturatedPoolAndAdmitsSharedTask(t *testing.T
 		_, _ = fmt.Fprint(w, claudeAllowancePayload(1, 1, 24*time.Hour))
 	}))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3438,7 +3620,7 @@ func TestHermesContextConcurrencyConstrainsHigherProviderLimit(t *testing.T) {
 		_, _ = fmt.Fprint(w, codexPayload)
 	}))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3497,7 +3679,7 @@ func TestExecuteEndToEndWithRealCommandHarness(t *testing.T) {
 		_, _ = fmt.Fprint(w, codexPayload)
 	}))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3590,7 +3772,7 @@ func TestLifecycleLogStreamUsesManagedArtifact(t *testing.T) {
 		_, _ = fmt.Fprint(w, codexPayload)
 	}))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3640,7 +3822,7 @@ func newAPIServerConfigured(t *testing.T, payload string, configure func(*config
 		_, _ = fmt.Fprint(w, payload)
 	}))
 	t.Cleanup(usage.Close)
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3993,7 +4175,7 @@ const claudePayload = `{
 
 func TestSessionCookieResponsesAreNeverStorable(t *testing.T) {
 	t.Parallel()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4055,8 +4237,8 @@ func TestSessionCookieResponsesAreNeverStorable(t *testing.T) {
 // wantFingerprint below.
 func TestServiceWorkerCacheNameTracksShellAssets(t *testing.T) {
 	t.Parallel()
-	const wantCacheName = "redline-mobile-v32"
-	const wantFingerprint = "86100a198295957c"
+	const wantCacheName = "redline-mobile-v40"
+	const wantFingerprint = "1a2d008df99c01e2"
 
 	worker, err := os.ReadFile(filepath.Join("dashboard", "sw.js"))
 	if err != nil {
@@ -4107,7 +4289,7 @@ func TestServiceWorkerCacheNameTracksShellAssets(t *testing.T) {
 // hardening for future streaming handlers.
 func TestSessionCookieStreamsAreNeverStorable(t *testing.T) {
 	t.Parallel()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4186,7 +4368,7 @@ INSERT INTO sessions VALUES ('pi:s1', 'pi', ?, 1784224800000, 1784224810000);`, 
 				t.Fatal(err)
 			}
 			_ = viewer.Close()
-			db, err := store.Open(filepath.Join(directory, "redline.db"))
+			db, err := storetest.Open(filepath.Join(directory, "redline.db"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -4205,4 +4387,86 @@ INSERT INTO sessions VALUES ('pi:s1', 'pi', ?, 1784224800000, 1784224810000);`, 
 			}
 		})
 	}
+}
+
+func TestSchedulerHoldsUsageLimitedTaskUntilReset(t *testing.T) {
+	t.Parallel()
+	server, db := newAPIServer(t, codexPayload)
+	if err := db.CreateProfile(t.Context(), domain.ExecutionProfile{
+		ID: "profile", ProviderAccountID: "codex-main", HarnessType: "codex-cli", WorkspaceProvider: "devx", RetryAfterUsageLimit: true,
+	}, apiNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateTask(t.Context(), domain.Task{
+		ID: "limited", Name: "Limited", Prompt: "p", Priority: 100, ExecutionProfileID: "profile", Type: domain.OneOff,
+	}, apiNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.AdmitTask(t.Context(), "run", "limited", "codex-main", "", apiNow.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	hold := apiNow.Add(2 * time.Hour)
+	if err := db.CompleteRun(t.Context(), "run", domain.RunCompletion{State: domain.RunFailed, ExitCode: 1, Resume: &domain.ResumePlan{After: hold}}, apiNow.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	response := postJSON[struct {
+		Result       decision.Result `json:"result"`
+		SelectedTask *domain.Task    `json:"selected_task,omitempty"`
+	}](t, server.URL+"/v1/scheduler/evaluate", map[string]any{"provider_account_id": "codex-main"})
+	if response.SelectedTask != nil || len(response.Result.CandidateRejections) != 1 ||
+		!strings.Contains(response.Result.CandidateRejections[0].Reason, "waiting for the usage limit to reset at") {
+		t.Fatalf("response = %#v", response)
+	}
+}
+
+func TestLiveScheduling(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("scheduler:\n  enabled: false # preserve\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	server, _ := newAPIServerConfigured(t, codexPayload, func(c *config.Config) { c.SourcePath = path; c.Scheduler.Enabled = false })
+	postJSON[domain.ExecutionProfile](t, server.URL+"/v1/profiles", map[string]any{"id": "profile", "provider_account_id": "codex-main", "harness_type": "command", "workspace_provider": "existing-directory"})
+	add := func(id string) {
+		postJSON[domain.Task](t, server.URL+"/v1/tasks", map[string]any{"id": id, "name": "job", "prompt": "test", "execution_profile_id": "profile", "type": "one_off"})
+	}
+	add("first")
+	set := func(action string, code int, want bool) {
+		t.Helper()
+		resp, err := http.Post(server.URL+"/v1/scheduler/"+action, "application/json", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var status struct{ Enabled bool }
+		getJSON(t, server.URL+"/v1/scheduler/status", &status)
+		if resp.StatusCode != code || status.Enabled != want {
+			t.Fatalf("%s returned %d, enabled %v", action, resp.StatusCode, status.Enabled)
+		}
+	}
+	set("enable?only_task_id=wrong", 409, false)
+	set("enable?only_task_id=first", 200, true)
+	// A second client switched scheduling on after the wizard offered Queue only.
+	resp, err := http.Post(server.URL+"/v1/tasks", "application/json", strings.NewReader(`{"name":"waiting","prompt":"test","type":"one_off","execution_profile_id":"profile","require_scheduler_off":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("stale queue-only save returned %d, want conflict", resp.StatusCode)
+	}
+	set("enable?only_task_id=first", 409, true)
+	set("enable", 200, true)
+	data, _ := os.ReadFile(path)
+	if !strings.Contains(string(data), "true # preserve") {
+		t.Fatal(string(data))
+	}
+	set("disable", 200, false)
+	add("second")
+	set("enable?only_task_id=first", 409, false)
+	set("enable", 200, true)
+	set("disable", 200, false)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	set("enable", 409, false)
 }

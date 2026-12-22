@@ -566,7 +566,7 @@ func runNotifications(client apiclient.Client, args []string, stdout, stderr io.
 		return runNotificationTest(client, args[1:], stdout, stderr)
 	}
 	if len(args) != 1 || args[0] != "list" {
-		fmt.Fprintln(stderr, "usage: redline notification <list|test [--event TYPE|all] [--provider ID] [--json]>")
+		fmt.Fprintln(stderr, "usage: redline notification <list|test [--event TYPE|all] [--provider ID] [--push] [--json]>")
 		return 1
 	}
 	var deliveries []domain.NotificationDelivery
@@ -927,12 +927,13 @@ func explainNoSnapshot(client apiclient.Client, provider string, stderr io.Write
 			state = "unknown"
 		}
 		fmt.Fprintf(stderr, "%s: no usage snapshot yet (account state: %s", provider, state)
-		if account.LastError != "" {
-			fmt.Fprintf(stderr, " - %s", account.LastError)
+		message, hint := account.diagnostic()
+		if message != "" {
+			fmt.Fprintf(stderr, " - %s", message)
 		}
 		fmt.Fprintln(stderr, ")")
-		if account.SignIn != "" {
-			fmt.Fprintf(stderr, "  %s\n", account.SignIn)
+		if hint != "" {
+			fmt.Fprintf(stderr, "  %s\n", hint)
 		}
 		return true
 	}
@@ -1024,6 +1025,10 @@ func runResource(
 		}
 		return 0
 	case "delete":
+		if resource == "tasks" && len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
+			fmt.Fprintln(stdout, "usage: redline task delete <id>")
+			return 0
+		}
 		if resource != "tasks" || len(args) != 2 || args[1] == "" {
 			fmt.Fprintln(stderr, "usage: redline task delete <id>")
 			return 1
@@ -1039,10 +1044,22 @@ func runResource(
 			fmt.Fprintf(stderr, "usage: redline task %s <id> [--json]\n", args[0])
 			return 1
 		}
+		if args[1] == "--help" || args[1] == "-h" {
+			fmt.Fprintf(stdout, "usage: redline task %s <id> [--json]\n", args[0])
+			return 0
+		}
+		if args[1] == "" || args[1] == "--json" {
+			fmt.Fprintf(stderr, "usage: redline task %s <id> [--json]\n", args[0])
+			return 1
+		}
 		flags := flag.NewFlagSet("task "+args[0], flag.ContinueOnError)
 		flags.SetOutput(stderr)
 		jsonOutput := flags.Bool("json", false, "emit JSON")
 		if err := flags.Parse(args[2:]); err != nil {
+			return 1
+		}
+		if flags.NArg() != 0 {
+			fmt.Fprintf(stderr, "usage: redline task %s <id> [--json]\n", args[0])
 			return 1
 		}
 		var task domain.Task
@@ -1388,8 +1405,21 @@ func runProviderControl(
 
 func runScheduler(client apiclient.Client, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: redline scheduler <evaluate|execute|history|attempts|status>")
+		fmt.Fprintln(stderr, "usage: redline scheduler <enable|disable|evaluate|execute|history|attempts|status>")
 		return 1
+	}
+	if args[0] == "enable" || args[0] == "disable" {
+		if len(args) != 1 {
+			fmt.Fprintln(stderr, "usage: redline scheduler enable|disable (applies to all enabled tasks)")
+			return 1
+		}
+		var status autoscheduler.Status
+		if err := client.Do(context.Background(), http.MethodPost, "/v1/scheduler/"+args[0], nil, &status); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		writeJSON(stdout, status)
+		return 0
 	}
 	if args[0] == "status" {
 		var status autoscheduler.Status
@@ -1518,7 +1548,7 @@ func runRuns(client apiclient.Client, args []string, stdout, stderr io.Writer) i
 		}
 		flags := flag.NewFlagSet("run logs", flag.ContinueOnError)
 		flags.SetOutput(stderr)
-		stream := flags.String("stream", "stdout", "stdout, stderr, prepare_stdout, prepare_stderr, finalize_stdout, or finalize_stderr")
+		stream := flags.String("stream", "stdout", "stdout, stderr, prepare_stdout, prepare_stderr, finalize_stdout, finalize_stderr, usage_limit_stdout, or usage_limit_stderr")
 		tailBytes := flags.Int64("tail-bytes", 32*1024, "maximum bytes from the end of the log")
 		jsonOutput := flags.Bool("json", false, "emit JSON metadata and content")
 		if err := flags.Parse(args[2:]); err != nil || !validRunLogStream(*stream) || *tailBytes <= 0 {
@@ -1551,7 +1581,8 @@ func runRuns(client apiclient.Client, args []string, stdout, stderr io.Writer) i
 
 func validRunLogStream(stream string) bool {
 	switch stream {
-	case "stdout", "stderr", "prepare_stdout", "prepare_stderr", "finalize_stdout", "finalize_stderr":
+	case "stdout", "stderr", "prepare_stdout", "prepare_stderr", "finalize_stdout", "finalize_stderr",
+		"usage_limit_stdout", "usage_limit_stderr":
 		return true
 	default:
 		return false

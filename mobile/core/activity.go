@@ -156,13 +156,20 @@ func (h healthPayload) render() HealthView {
 		parts = append(parts, fmt.Sprintf("%d failed", h.FailedRuns))
 	}
 	if h.DispatchErrors > 0 {
-		parts = append(parts, fmt.Sprintf("%d dispatch errors", h.DispatchErrors))
+		parts = append(parts, fmt.Sprintf("%d dispatch %s", h.DispatchErrors, plural(h.DispatchErrors, "error", "errors")))
 	}
 	if h.NotificationFailures > 0 {
-		parts = append(parts, fmt.Sprintf("%d notification failures", h.NotificationFailures))
+		parts = append(parts, fmt.Sprintf("%d notification %s", h.NotificationFailures, plural(h.NotificationFailures, "failure", "failures")))
 	}
 	view.Detail = strings.Join(parts, " \u00b7 ")
 	return view
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }
 
 // FetchHealth returns the scheduler's operational health.

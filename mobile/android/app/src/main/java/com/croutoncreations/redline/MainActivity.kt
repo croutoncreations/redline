@@ -215,6 +215,8 @@ class MainActivity : ComponentActivity() {
             val display = remember { DisplayPreferences(this) }
             var ringsLayout by remember { mutableStateOf(display.ringsLayout) }
             PushSettings(push, isPaired, settingsOpen,
+                schedulingEnabled = usageState.view?.schedulingEnabled,
+                onDisableScheduling = { usageModel.setScheduling(false) },
                 ringsLayout = ringsLayout,
                 onRingsLayout = { ringsLayout = it; display.ringsLayout = it },
                 host = android.net.Uri.parse(settings.baseUrl).host ?: "Paired Mac (relay-only)",
@@ -312,6 +314,7 @@ class MainActivity : ComponentActivity() {
                                 onOpen = { id -> firesaleModel.selectAccount(id); firesaleSheetOpen = true },
                                 onStop = firesaleModel::stop,
                             ),
+                            onSetScheduling = usageModel::setScheduling,
                             onControlProvider = { id, control ->
                                 usageModel.controlProvider(id, control)
                             },
