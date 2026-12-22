@@ -1,0 +1,15 @@
+name: Green Lane PR
+run-name: Green Lane PR ${{ github.event.pull_request.number }}
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, edited, closed]
+
+# Only a wake-up signal. Shadow uses its own trusted checkout and reads GitHub's
+# current PR state, never code, artifacts or credentials from this run.
+permissions: {}
+jobs:
+  notify:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo "PR state changed"

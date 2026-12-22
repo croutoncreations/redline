@@ -235,8 +235,9 @@ type WeeklyFloor struct {
 
 // UsageView is the whole capacity screen.
 type UsageView struct {
-	GeneratedAt time.Time       `json:"generated_at"`
-	Providers   []ProviderUsage `json:"providers"`
+	SchedulingEnabled *bool           `json:"scheduling_enabled,omitempty"`
+	GeneratedAt       time.Time       `json:"generated_at"`
+	Providers         []ProviderUsage `json:"providers"`
 	// Health rides along because the same payload already carries it and the
 	// header shows a health pill; fetching it separately would ask the desktop
 	// twice for something it already sent.
@@ -316,6 +317,9 @@ func isCanonicalPool(allowance decision.AllowanceWindow) bool {
 // It deliberately does not embed the server's dashboardResponse, which is
 // unexported and carries scheduler and task detail the usage screen ignores.
 type dashboardPayload struct {
+	Scheduler struct {
+		Enabled *bool `json:"enabled"`
+	} `json:"scheduler"`
 	GeneratedAt time.Time      `json:"generated_at"`
 	Health      *healthPayload `json:"health,omitempty"`
 	CursorUsage *cursorReport  `json:"cursor_usage,omitempty"`
@@ -326,10 +330,13 @@ type dashboardPayload struct {
 		Provider       string  `json:"provider"`
 		Label          string  `json:"label"`
 		OpenUsageCard  string  `json:"openusage_card"`
-		AccountStatus  string  `json:"account_status"`
-		Paused         bool    `json:"paused"`
-		SnapshotStale  bool    `json:"snapshot_stale"`
-		Error          string  `json:"error,omitempty"`
+		// AntigravityPool names the Antigravity model group an antigravity
+		// account tracks (gemini or partner); empty for other providers.
+		AntigravityPool string `json:"antigravity_pool"`
+		AccountStatus   string `json:"account_status"`
+		Paused          bool   `json:"paused"`
+		SnapshotStale   bool   `json:"snapshot_stale"`
+		Error           string `json:"error,omitempty"`
 		// usage_source is an object describing the collector in use, not a
 		// bare name: it also records when the collector last changed and how
 		// many times it has failed in a row.
@@ -365,8 +372,9 @@ type dashboardPayload struct {
 // refresh cannot render differently.
 func renderUsage(payload dashboardPayload, now time.Time) UsageView {
 	view := UsageView{
-		GeneratedAt: payload.GeneratedAt,
-		Providers:   make([]ProviderUsage, 0, len(payload.Providers)),
+		SchedulingEnabled: payload.Scheduler.Enabled,
+		GeneratedAt:       payload.GeneratedAt,
+		Providers:         make([]ProviderUsage, 0, len(payload.Providers)),
 	}
 	if payload.Health != nil {
 		health := payload.Health.render()
@@ -390,6 +398,9 @@ func renderUsage(payload dashboardPayload, now time.Time) UsageView {
 			Stale:         item.SnapshotStale,
 			Error:         item.Error,
 			PendingReset:  pendingReset(item.PendingReset, now),
+		}
+		if provider.Label == "" {
+			provider.Label = antigravityPoolLabel(item.AntigravityPool)
 		}
 		if provider.Label == "" {
 			provider.Label = item.ID
@@ -526,11 +537,15 @@ func numberAccounts(providers []ProviderUsage) {
 }
 
 // resetCredits renders the reset-credit balance with its deadlines. A
-// deadline already past is dropped; the count is kept as reported, because
+// deadline already past is dropped; a valid count is kept as reported, because
 // the desktop's collector, not the phone, decides when it is untrustworthy.
 func resetCredits(snapshot *decision.UsageSnapshot, now time.Time) *ResetCredits {
 	if snapshot.BankedResets == nil {
 		return nil
+	}
+	if *snapshot.BankedResets < 0 {
+		// An invalid total cannot validate a breakdown, even one with only held resets.
+		return &ResetCredits{}
 	}
 	credits := &ResetCredits{Available: *snapshot.BankedResets}
 	expiries := snapshot.BankedResetsExpiries
@@ -543,8 +558,8 @@ func resetCredits(snapshot *decision.UsageSnapshot, now time.Time) *ResetCredits
 		}
 	}
 	sort.Slice(credits.Expiries, func(i, j int) bool { return credits.Expiries[i].Before(credits.Expiries[j]) })
-	if len(credits.Expiries) > credits.Available {
-		credits.Expiries = credits.Expiries[:credits.Available]
+	if keep := credits.Available; len(credits.Expiries) > keep {
+		credits.Expiries = credits.Expiries[:keep]
 	}
 	if len(credits.Expiries) > 0 {
 		credits.NextExpiresInSeconds = secondsUntil(credits.Expiries[0], now)
@@ -600,6 +615,11 @@ func resetKindGroups(details []decision.BankedReset, available int, now time.Tim
 		if held {
 			group.Held += detail.ResetsLeft
 		} else {
+			// Fall back to the aggregate if the breakdown is inconsistent
+			// or would expand more deadlines than the service lists.
+			if detail.ResetsLeft > available-spendable || detail.ResetsLeft > 100-spendable {
+				return nil
+			}
 			group.Available += detail.ResetsLeft
 			spendable += detail.ResetsLeft
 			if detail.ExpiresAt != nil {
@@ -635,7 +655,7 @@ func resetKindGroups(details []decision.BankedReset, available int, now time.Tim
 			if total > 1 {
 				group.Notes = append(group.Notes, fmt.Sprintf("%d %s", reasons[kind][text], text))
 			} else {
-				group.Notes = append(group.Notes, strings.ToUpper(text[:1])+text[1:])
+				group.Notes = append(group.Notes, capitalised(text))
 			}
 		}
 		out = append(out, *group)
@@ -670,7 +690,7 @@ func (c *Client) FetchUsage() (string, error) {
 	var payload dashboardPayload
 	// The read model also carries every run, task, and dispatch attempt, which
 	// is roughly 97% of its weight and none of what this screen renders. Asking
-	// for the two members it uses keeps a refresh to a few kilobytes, which
+	// for the members it uses keeps a refresh to a few kilobytes, which
 	// matters on mobile data and matters more through a relay.
 	err := c.get(ctx, "/v1/dashboard?fields="+usageFields, &payload)
 	if isUnknownFieldError(err) {
@@ -695,7 +715,7 @@ func (c *Client) FetchUsage() (string, error) {
 
 // usageFields are the dashboard members the capacity screen renders. Cursor's
 // usage card rides along; it is a few hundred bytes.
-const usageFields = "providers,health,cursor_usage"
+const usageFields = "providers,health,cursor_usage,scheduler"
 
 // legacyUsageFields is what a desktop from before Cursor usage accepts.
 const legacyUsageFields = "providers,health"
@@ -910,6 +930,9 @@ func providesShortWindow(snapshot *decision.UsageSnapshot) bool {
 // Mac, so the line says so: the phone itself has nothing to sign in to.
 func staleReason(provider, reason string) string {
 	if reason == "account_mismatch" {
+		if strings.EqualFold(provider, "antigravity") {
+			return "agy is signed in to a different Google account than before · sign it back in on your Mac"
+		}
 		return "Cursor CLI and app are on different accounts · sign both in to the same one on your Mac"
 	}
 	if reason != "signed_out" {
@@ -922,7 +945,22 @@ func staleReason(provider, reason string) string {
 		return "Codex is signed out · run codex login on your Mac"
 	case "cursor":
 		return "Cursor is signed out · run agent login on your Mac"
+	case "antigravity":
+		return "Antigravity is signed out · run agy login on your Mac"
 	default:
 		return "Signed out on your Mac · sign in again to resume"
+	}
+}
+
+// antigravityPoolLabel names an Antigravity model group for an account that
+// has no label of its own, so two Antigravity accounts are told apart.
+func antigravityPoolLabel(pool string) string {
+	switch strings.ToLower(strings.TrimSpace(pool)) {
+	case "gemini":
+		return "Gemini"
+	case "partner":
+		return "Claude & GPT"
+	default:
+		return ""
 	}
 }

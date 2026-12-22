@@ -119,6 +119,10 @@ type providerConcurrencyInput struct {
 	MaxConcurrentRuns int    `json:"max_concurrent_runs" jsonschema:"provider parallel run limit; use 0 to restore the configured default"`
 }
 
+type schedulingControl struct {
+	Action string `json:"action" jsonschema:"enable or disable automatic scheduling across all providers"`
+}
+
 type schedulerInput struct {
 	ProviderAccountID string `json:"provider_account_id" jsonschema:"configured Redline provider account ID"`
 	CurrentRevision   string `json:"current_revision,omitempty" jsonschema:"current repository commit SHA for repo-change eligibility"`
@@ -332,6 +336,8 @@ func New(client apiclient.Client) *mcp.Server {
 		"Pause or resume automatic dispatch for a configured provider account.", false, true, false), s.providerControl)
 	mcp.AddTool(result, mutationTool("redline_provider_concurrency", "Set provider concurrency",
 		"Set the provider parallel-run limit, or use zero to restore its configured default.", false, true, false), s.providerConcurrency)
+	mcp.AddTool(result, mutationTool("redline_scheduler_control", "Control automatic scheduling",
+		"Persistently enable or disable scheduling for all enabled tasks. Enabling may launch jobs immediately. Use only when the user explicitly requests this change.", true, true, true), s.controlScheduling)
 	mcp.AddTool(result, mutationTool("redline_scheduler_evaluate", "Evaluate scheduler",
 		"Evaluate current usage and task eligibility without launching a task.", false, false, false), s.schedulerEvaluate)
 	mcp.AddTool(result, mutationTool("redline_scheduler_dispatch", "Dispatch scheduler task",
@@ -359,8 +365,10 @@ func (s *server) overview(ctx context.Context, _ *mcp.CallToolRequest, _ noInput
 	if err := s.client.Do(ctx, http.MethodGet, "/v1/dashboard", nil, &dashboard); err != nil {
 		return nil, Output{}, err
 	}
-	providersTruncated := len(dashboard.Providers) > maxOverviewItems
-	tasksTruncated := len(dashboard.Tasks) > maxOverviewItems
+	// Counted before bounding the lists, so the summary reports every item.
+	providerCount, taskCount := len(dashboard.Providers), len(dashboard.Tasks)
+	providersTruncated := providerCount > maxOverviewItems
+	tasksTruncated := taskCount > maxOverviewItems
 	dashboard.Providers = truncate(dashboard.Providers, maxOverviewItems)
 	dashboard.Tasks = truncate(dashboard.Tasks, maxOverviewItems)
 	dashboard.Runs = truncate(dashboard.Runs, 10)
@@ -377,7 +385,7 @@ func (s *server) overview(ctx context.Context, _ *mcp.CallToolRequest, _ noInput
 		"recent_runs": recentRuns, "recent_attempts": dashboard.Attempts,
 	}
 	summary := fmt.Sprintf("Redline is %s with %d provider(s), %d task(s), and %d active run(s).",
-		dashboard.Health.Status, len(dashboard.Providers), len(dashboard.Tasks), dashboard.Health.ActiveRuns)
+		dashboard.Health.Status, providerCount, taskCount, dashboard.Health.ActiveRuns)
 	return nil, Output{Summary: summary, Data: data}, nil
 }
 
@@ -403,8 +411,9 @@ func (s *server) providerCapacity(ctx context.Context, _ *mcp.CallToolRequest, i
 	if err := s.client.Do(ctx, http.MethodGet, providerPath(input.ProviderAccountID, "capacity"), nil, &estimate); err != nil {
 		return nil, Output{}, err
 	}
-	summary := fmt.Sprintf("%s capacity estimate confidence is %s from %d snapshots and %d token observations.",
-		input.ProviderAccountID, estimate.Confidence, estimate.SnapshotCount, estimate.TokenObservationCount)
+	summary := fmt.Sprintf("%s capacity estimate confidence is %s from %s and %s.",
+		input.ProviderAccountID, estimate.Confidence,
+		countNoun(estimate.SnapshotCount, "snapshot"), countNoun(estimate.TokenObservationCount, "token observation"))
 	return nil, Output{Summary: summary, Data: estimate}, nil
 }
 
@@ -733,6 +742,17 @@ func (s *server) providerConcurrency(ctx context.Context, _ *mcp.CallToolRequest
 	}, nil
 }
 
+func (s *server) controlScheduling(ctx context.Context, _ *mcp.CallToolRequest, input schedulingControl) (*mcp.CallToolResult, Output, error) {
+	if input.Action != "enable" && input.Action != "disable" {
+		return nil, Output{}, fmt.Errorf("choose enable or disable")
+	}
+	var response map[string]any
+	if err := s.client.Do(ctx, http.MethodPost, "/v1/scheduler/"+input.Action, nil, &response); err != nil {
+		return nil, Output{}, err
+	}
+	return nil, Output{Summary: "Automatic scheduling " + input.Action + "d.", Data: response}, nil
+}
+
 func (s *server) schedulerEvaluate(ctx context.Context, _ *mcp.CallToolRequest, input schedulerInput) (*mcp.CallToolResult, Output, error) {
 	return s.scheduler(ctx, "/v1/scheduler/evaluate", input, "Evaluated")
 }
@@ -881,4 +901,12 @@ func truncateString(value string, limit int) (string, bool) {
 		limit--
 	}
 	return value[:limit], true
+}
+
+// countNoun words a count with the right singular or plural noun.
+func countNoun(count int, noun string) string {
+	if count == 1 {
+		return fmt.Sprintf("1 %s", noun)
+	}
+	return fmt.Sprintf("%d %ss", count, noun)
 }

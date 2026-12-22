@@ -2,6 +2,7 @@ package com.croutoncreations.redline
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import java.time.Instant
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -34,6 +35,7 @@ enum class LiveState { OFFLINE, CONNECTING, LIVE, RECONNECTING, RELAYED }
 data class UsageUiState(
     val loading: Boolean = false,
     val view: UsageView? = null,
+    val schedulingUnconfirmed: Boolean = false,
     val failure: Failure? = null,
     val live: LiveState = LiveState.OFFLINE,
     /**
@@ -61,6 +63,17 @@ data class UsageUiState(
     enum class Failure { UNAUTHORIZED, UNREACHABLE, ENTITLEMENT_REFUSED, HOST_OFFLINE, TOO_MANY_PHONES }
 
     val hasData: Boolean get() = view != null
+
+    // Polls and live frames can finish in the opposite order from generation.
+    fun newestView(incoming: UsageView): UsageView {
+        val current = view ?: return incoming
+        if (incoming.generatedAt.isBlank() || current.generatedAt.isBlank()) return incoming
+        return try {
+            if (Instant.parse(incoming.generatedAt).isBefore(Instant.parse(current.generatedAt))) current else incoming
+        } catch (_: java.time.format.DateTimeParseException) {
+            incoming
+        }
+    }
 
     /**
      * What the header should say, derived from everything this state knows.
@@ -136,6 +149,7 @@ internal fun liveStateOf(raw: String): LiveState = when (raw) {
 interface UsageSource {
     /** Pauses, resumes, or refreshes a provider. Default keeps tests terse. */
     fun controlProvider(providerAccountId: String, control: String) = Unit
+    fun setScheduling(enabled: Boolean) { error("Scheduling unavailable") }
 
     /**
      * Reports whether the relay declined for lack of a current subscription.
@@ -228,7 +242,7 @@ class UsageViewModel(
                 _state.update {
                     it.copy(
                         loading = false,
-                        view = view,
+                        view = it.newestView(view),
                         failure = null,
                         transport = Transport.Direct,
                     )
@@ -349,10 +363,24 @@ class UsageViewModel(
      * The numbers on screen describe the state before the control was applied,
      * so leaving them would show a paused provider as running.
      */
-    fun controlProvider(providerAccountId: String, control: String) {
+    fun controlProvider(providerAccountId: String, control: String) =
+        applyControl { source.controlProvider(providerAccountId, control) }
+
+    fun setScheduling(enabled: Boolean) {
+        viewModelScope.launch {
+            val result = runCatching { boundedLoad(ioDispatcher) { source.setScheduling(enabled) } }
+            coroutineContext.ensureActive()
+            // A rejected config edit is not a connection outage. Reload to
+            // check the actual state, including after a lost response.
+            _state.update { it.copy(schedulingUnconfirmed = result.isFailure) }
+            refresh(armRecovery = true)
+        }
+    }
+
+    private fun applyControl(change: () -> Unit) {
         viewModelScope.launch {
             val result = runCatching {
-                boundedLoad(ioDispatcher) { source.controlProvider(providerAccountId, control) }
+                boundedLoad(ioDispatcher) { change() }
             }
             coroutineContext.ensureActive()
             result.fold(
@@ -406,7 +434,10 @@ class UsageViewModel(
     private fun UsageUiState.Failure.recoversByWaiting(): Boolean =
         this == UsageUiState.Failure.UNREACHABLE || this == UsageUiState.Failure.HOST_OFFLINE
 
-    fun refresh() = refresh(armRecovery = true)
+    fun refresh() {
+        _state.update { it.copy(schedulingUnconfirmed = false) }
+        refresh(armRecovery = true)
+    }
 
     /**
      * Refreshes, optionally arming the background retry on failure.
@@ -448,7 +479,7 @@ class UsageViewModel(
                             _state.update {
                                 it.copy(
                                     loading = false,
-                                    view = view,
+                                    view = it.newestView(view),
                                     failure = null,
                                     transport = route,
                                 )
