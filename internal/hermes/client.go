@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -358,7 +359,11 @@ func (c Client) RunJob(ctx context.Context, request JobRunRequest) (JobRunResult
 		known[run.ID] = struct{}{}
 	}
 	job, err := c.TriggerJob(ctx, request.Connection, request.JobID)
-	if err != nil {
+	// An oversized 2xx acknowledgement still means the POST was accepted.
+	// Monitor the requested job without trusting the body or repeating the POST.
+	if errors.Is(err, errResponseTooLarge) {
+		job = Job{ID: request.JobID}
+	} else if err != nil {
 		return JobRunResult{}, err
 	}
 	interval := c.PollInterval
@@ -369,6 +374,14 @@ func (c Client) RunJob(ctx context.Context, request JobRunRequest) (JobRunResult
 	for {
 		runs, err := listJobRuns(ctx, httpClient, baseURL, request.JobID)
 		if err != nil {
+			if errors.Is(err, errResponseTooLarge) {
+				if tracked.ID == "" && request.OnExternalStarted != nil {
+					if recordErr := request.OnExternalStarted(domain.ExternalRun{RuntimeConnectionID: request.Connection.ID, RunID: job.ID}); recordErr != nil {
+						err = errors.Join(err, fmt.Errorf("record Hermes job: %w", recordErr))
+					}
+				}
+				return JobRunResult{Job: job, Run: tracked}, fmt.Errorf("Hermes accepted job %q but monitoring stopped; check its status before retrying: %w", job.ID, err)
+			}
 			return JobRunResult{}, fmt.Errorf("monitor Hermes job %q: %w", request.JobID, err)
 		}
 		if tracked.ID == "" {
@@ -878,6 +891,30 @@ func normalizeBaseURL(raw string) (string, error) {
 	return strings.TrimRight(parsed.String(), "/"), nil
 }
 
+// maxGatewayResponseBytes bounds one Gateway HTTP response. The Gateway URL is
+// editable through the API and the Gateway is a remote party, so an unbounded
+// decode would let a hostile or compromised endpoint exhaust the service's
+// memory. The WebSocket side applies the same idea with SetReadLimit.
+const maxGatewayResponseBytes = 16 << 20
+
+var errResponseTooLarge = fmt.Errorf("response exceeds %d bytes", maxGatewayResponseBytes)
+
+func decodeBoundedJSON(body io.Reader, result any) error {
+	limited := &io.LimitedReader{R: body, N: maxGatewayResponseBytes + 1}
+	err := json.NewDecoder(limited).Decode(result)
+	if err == nil {
+		// The decoder can stop after the first JSON value, leaving trailing
+		// bytes unread. Drain them through the same limiter so they count
+		// toward the bound; reading stops at the cap, so memory stays bounded.
+		// A read error here is irrelevant: only the byte count matters.
+		_, _ = io.Copy(io.Discard, limited)
+	}
+	if limited.N <= 0 {
+		return errResponseTooLarge
+	}
+	return err
+}
+
 func getJSON(ctx context.Context, client *http.Client, target string, result any) error {
 	request, _ := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	response, err := client.Do(request)
@@ -888,7 +925,7 @@ func getJSON(ctx context.Context, client *http.Client, target string, result any
 	if response.StatusCode/100 != 2 {
 		return newHTTPStatusError(http.MethodGet, target, response)
 	}
-	if err := json.NewDecoder(response.Body).Decode(result); err != nil {
+	if err := decodeBoundedJSON(response.Body, result); err != nil {
 		return fmt.Errorf("decode response from GET %s: %w", target, err)
 	}
 	return nil
@@ -904,7 +941,7 @@ func postJSON(ctx context.Context, client *http.Client, target string, result an
 	if response.StatusCode/100 != 2 {
 		return newHTTPStatusError(http.MethodPost, target, response)
 	}
-	if err := json.NewDecoder(response.Body).Decode(result); err != nil {
+	if err := decodeBoundedJSON(response.Body, result); err != nil {
 		return fmt.Errorf("decode response from POST %s: %w", target, err)
 	}
 	return nil
@@ -992,7 +1029,7 @@ func dialGateway(
 		var ticket struct {
 			Ticket string `json:"ticket"`
 		}
-		if decodeErr := json.NewDecoder(response.Body).Decode(&ticket); decodeErr != nil {
+		if decodeErr := decodeBoundedJSON(response.Body, &ticket); decodeErr != nil {
 			return nil, fmt.Errorf("decode Hermes WebSocket ticket: %w", decodeErr)
 		}
 		if ticket.Ticket == "" {
@@ -1015,8 +1052,7 @@ func dialGateway(
 	parsed.RawQuery = query.Encode()
 	socket, _, err := websocket.Dial(ctx, parsed.String(), nil)
 	if err != nil {
-		message := strings.ReplaceAll(err.Error(), queryValue, "[REDACTED]")
-		return nil, fmt.Errorf("open Hermes WebSocket: %s", message)
+		return nil, fmt.Errorf("open Hermes WebSocket at %s: %s", parsed.Host, redactDialError(err, queryValue))
 	}
 	socket.SetReadLimit(4 << 20)
 	readCtx, cancel := context.WithCancel(context.Background())
@@ -1026,6 +1062,22 @@ func dialGateway(
 	}
 	go gateway.readLoop()
 	return gateway, nil
+}
+
+// redactDialError describes a failed WebSocket dial without the request URL,
+// whose query carries the session token or ticket. net/http quotes that URL
+// percent-encoded, so replacing the raw credential alone would miss it. The
+// result is flattened to text so no caller can unwrap back to the URL.
+func redactDialError(err error, credential string) string {
+	var requestErr *url.Error
+	if errors.As(err, &requestErr) {
+		err = requestErr.Err
+	}
+	// The underlying cause can still echo what the Gateway sent back.
+	return strings.NewReplacer(
+		credential, "[REDACTED]",
+		url.QueryEscape(credential), "[REDACTED]",
+	).Replace(err.Error())
 }
 
 func (g *gatewayClient) call(ctx context.Context, method string, params any, result any) error {

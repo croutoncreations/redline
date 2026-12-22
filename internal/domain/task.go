@@ -25,24 +25,81 @@ const (
 	DispatchFiresale   DispatchTier = "firesale"
 )
 
+// Rank orders tiers by how much allowance pressure they represent: firesale
+// outranks expiring, which outranks well_behind, which outranks behind. An
+// empty or unrecognized tier ranks 0, below every real tier.
+func (t DispatchTier) Rank() int {
+	switch t {
+	case DispatchFiresale:
+		return 4
+	case DispatchExpiring:
+		return 3
+	case DispatchWellBehind:
+		return 2
+	case DispatchBehind:
+		return 1
+	default:
+		return 0
+	}
+}
+
+// Unlocks reports whether a provider whose unlocked tier is t may run a task
+// that requires the given tier. A task with no required tier defaults to
+// DispatchBehind, the lowest real tier.
+func (t DispatchTier) Unlocks(required DispatchTier) bool {
+	if required == "" {
+		required = DispatchBehind
+	}
+	return t.Rank() >= required.Rank()
+}
+
 type ExecutionProfile struct {
-	ID                string    `json:"id"`
-	ProviderAccountID string    `json:"provider_account_id"`
-	AgentContextID    string    `json:"agent_context_id,omitempty"`
-	HarnessType       string    `json:"harness_type"`
-	Model             string    `json:"model,omitempty"`
-	BudgetModelGroup  string    `json:"budget_model_group,omitempty"`
-	HarnessCommand    string    `json:"harness_command,omitempty"`
-	HarnessArgs       []string  `json:"harness_args,omitempty"`
-	WorkspaceProvider string    `json:"workspace_provider"`
-	WorkspaceArgs     []string  `json:"workspace_args,omitempty"`
-	Repository        string    `json:"repository,omitempty"`
-	BaseBranch        string    `json:"base_branch,omitempty"`
-	RequireClean      bool      `json:"require_clean"`
-	CleanupPolicy     string    `json:"cleanup_policy,omitempty"`
-	PrepareCommand    string    `json:"prepare_command,omitempty"`
-	FinalizeCommand   string    `json:"finalize_command,omitempty"`
-	CreatedAt         time.Time `json:"created_at"`
+	ID                string   `json:"id"`
+	ProviderAccountID string   `json:"provider_account_id"`
+	AgentContextID    string   `json:"agent_context_id,omitempty"`
+	HarnessType       string   `json:"harness_type"`
+	Model             string   `json:"model,omitempty"`
+	BudgetModelGroup  string   `json:"budget_model_group,omitempty"`
+	HarnessCommand    string   `json:"harness_command,omitempty"`
+	HarnessArgs       []string `json:"harness_args,omitempty"`
+	WorkspaceProvider string   `json:"workspace_provider"`
+	WorkspaceArgs     []string `json:"workspace_args,omitempty"`
+	Repository        string   `json:"repository,omitempty"`
+	BaseBranch        string   `json:"base_branch,omitempty"`
+	RequireClean      bool     `json:"require_clean"`
+	CleanupPolicy     string   `json:"cleanup_policy,omitempty"`
+	PrepareCommand    string   `json:"prepare_command,omitempty"`
+	FinalizeCommand   string   `json:"finalize_command,omitempty"`
+	// OnUsageLimitCommand runs in the run's workspace when the harness
+	// stops because its subscription usage limit was reached, before
+	// finalize and cleanup. It can finish the job with another harness,
+	// model, or account. Exit 0 means it finished the job, and the run
+	// then completes as if the harness had succeeded.
+	OnUsageLimitCommand string `json:"on_usage_limit_command,omitempty"`
+	// RetryAfterUsageLimit puts a job that stopped at the usage limit back
+	// in the queue, held until the limit resets, unless the usage limit
+	// command already finished it. Retries in a row are capped at
+	// MaxUsageLimitRetries.
+	RetryAfterUsageLimit bool      `json:"retry_after_usage_limit,omitempty"`
+	CreatedAt            time.Time `json:"created_at"`
+	// ClaudeConfigDir is not part of the stored profile. The service fills
+	// it in for one run from the run's account, so a claude-code run on an
+	// account bound to a Claude Code profile directory uses that login.
+	ClaudeConfigDir string `json:"-"`
+	// APICreditsVendor, APICreditsKey and APICreditsOrganization are not
+	// part of the stored profile either. The service fills them in for one
+	// run on an API credits account ("openai" or "anthropic", as
+	// config.APICreditsVendor names it), so the run bills exactly the
+	// organization whose credit it was scheduled against.
+	APICreditsVendor       string `json:"-"`
+	APICreditsKey          string `json:"-"`
+	APICreditsOrganization string `json:"-"`
+	// DuetIdentity binds this run to the account label seen at setup.
+	DuetIdentity string `json:"-"`
+	// AgyPath is not part of the stored profile. The service fills it in for
+	// one run on an Antigravity account whose agy_path is set, so the run
+	// uses the same CLI the account's usage is read from.
+	AgyPath string `json:"-"`
 }
 
 type RuntimeConnection struct {
@@ -101,9 +158,25 @@ type Task struct {
 	LastStartedAt                *time.Time    `json:"last_started_at,omitempty"`
 	LastCompletedAt              *time.Time    `json:"last_completed_at,omitempty"`
 	LastSuccessfulSourceRevision string        `json:"last_successful_source_revision,omitempty"`
-	CreatedAt                    time.Time     `json:"created_at"`
-	UpdatedAt                    time.Time     `json:"updated_at"`
+	// RetryNotBefore is set when the task's last run stopped at the provider's
+	// usage limit. The task stays queued but is not dispatched before then.
+	RetryNotBefore *time.Time `json:"retry_not_before,omitempty"`
+	// ResumeRunID is the usage-limited run whose workspace was kept for the
+	// next run. That run continues it, or finalizes and cleans it up before
+	// starting afresh. Empty when nothing was kept.
+	ResumeRunID string `json:"resume_run_id,omitempty"`
+	// ResumeFresh says why the next run starts afresh although a workspace
+	// was kept: ResumeFreshPrompt or ResumeFreshProfile. Empty to continue.
+	ResumeFresh string `json:"resume_fresh,omitempty"`
+	// UsageLimitRetries counts consecutive runs that stopped at a usage limit.
+	UsageLimitRetries int       `json:"usage_limit_retries,omitempty"`
+	CreatedAt         time.Time `json:"created_at"`
+	UpdatedAt         time.Time `json:"updated_at"`
 }
+
+// MaxUsageLimitRetries caps automatic retries in a row after usage-limit
+// stops, so a job that hits the limit every time it runs stops retrying.
+const MaxUsageLimitRetries = 3
 
 type SchedulerDecision struct {
 	ID                int64           `json:"id"`
@@ -149,6 +222,13 @@ const (
 	EventResetRedeemFailed = "reset.redeem_failed"
 	EventFiresaleStarted   = "firesale.started"
 	EventFiresaleEnded     = "firesale.ended"
+	// EventAccountNeedsLogin: a Claude Code profile's login can no longer
+	// be renewed in the background; someone has to sign in again.
+	EventAccountNeedsLogin = "account.needs_login"
+	// EventAccountSessionKeyNeeded: an OpenAI API credits account's platform
+	// session key is missing or was rejected; its work holds until a fresh
+	// one is pasted on the machine running Redline.
+	EventAccountSessionKeyNeeded = "account.session_key_needed"
 )
 
 type NotificationEvent struct {
@@ -236,6 +316,8 @@ type RunArtifact struct {
 }
 
 type RunCompletion struct {
+	// ContinuedRunID identifies the workspace actually taken over by this run.
+	ContinuedRunID string
 	State          RunState
 	ExitCode       int
 	OutputFile     string
@@ -249,7 +331,49 @@ type RunCompletion struct {
 	Warnings       []string
 	ActualProvider string
 	ActualModel    string
+	// ExternalSessionID is the agent's own session id when the harness
+	// reported one. Empty leaves any recorded id unchanged.
+	ExternalSessionID string
+	// SourceRevision, when set, replaces the run's source revision: a run
+	// that continued a kept workspace worked on that workspace's checkout,
+	// not the revision resolved when it was admitted.
+	SourceRevision string
+	// Resume, on a failed run, queues the task again for after a usage limit
+	// resets instead of failing it.
+	Resume *ResumePlan
 }
+
+const (
+	// ResumeFreshPrompt: the task's prompt changed while it waited. The kept
+	// workspace is finalized and cleaned up as its profile still describes it.
+	ResumeFreshPrompt = "prompt"
+	// ResumeFreshProfile: the task's execution profile changed, so the kept
+	// workspace's own lifecycle settings are no longer known; it is left in
+	// place for manual recovery.
+	ResumeFreshProfile = "profile"
+)
+
+// ResumePlan is how a task continues after its run stopped at a usage limit.
+type ResumePlan struct {
+	After time.Time
+	// KeepWorkspace defers the run's finalize and cleanup so the next run
+	// can continue its session in the same workspace.
+	KeepWorkspace bool
+}
+
+// Finalize states specific to usage-limit resumes.
+const (
+	// FinalizeDeferred: workspace kept for the run that continues the task.
+	FinalizeDeferred = "deferred"
+	// FinalizeContinued: a later run took the kept workspace over.
+	FinalizeContinued = "continued"
+	// FinalizePreserved: workspace left in place for manual recovery.
+	FinalizePreserved = "preserved"
+)
+
+// RunOutcomeUsageLimited marks a run that stopped because the provider
+// account reached its usage limit.
+const RunOutcomeUsageLimited = "usage_limit_waiting"
 
 type RunEvent struct {
 	ID         int64           `json:"id"`
@@ -271,12 +395,19 @@ const (
 	RunEventProviderPaused    = "provider.paused"
 	RunEventUsageRecorded     = "usage.recorded"
 	RunEventUsageFailed       = "usage.failed"
+	RunEventUsageLimitReached = "usage_limit.reached"
+	RunEventUsageLimitHook    = "usage_limit.hook_started"
+	RunEventUsageLimitHanded  = "usage_limit.handed_off"
+	RunEventUsageLimitFailed  = "usage_limit.hook_failed"
+	RunEventUsageLimitRetry   = "usage_limit.retry"
 	RunEventFinalizeStarted   = "finalize.started"
 	RunEventFinalizeCompleted = "finalize.completed"
 	RunEventFinalizeFailed    = "finalize.failed"
 	RunEventCleanupStarted    = "cleanup.started"
 	RunEventCleanupCompleted  = "cleanup.completed"
 	RunEventCleanupFailed     = "cleanup.failed"
+	RunEventResumeScheduled   = "run.resume_scheduled"
+	RunEventResumeFallback    = "run.resume_fallback"
 	RunEventCompleted         = "run.completed"
 	RunEventFailed            = "run.failed"
 )
