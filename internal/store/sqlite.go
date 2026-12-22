@@ -863,6 +863,20 @@ CREATE UNIQUE INDEX IF NOT EXISTS manual_firesales_active ON manual_firesales(pr
 	if err := recordMigration(ctx, tx, 47, "account token observation identity"); err != nil {
 		return err
 	}
+	// Migration 48 repairs by column existence, like 41–43.
+	for _, column := range []struct{ table, name, definition string }{
+		{"execution_profiles", "on_usage_limit_command", "TEXT NOT NULL DEFAULT ''"},
+		{"execution_profiles", "retry_after_usage_limit", "INTEGER NOT NULL DEFAULT 0"},
+		{"tasks", "retry_not_before", "TEXT"},
+		{"tasks", "usage_limit_retries", "INTEGER NOT NULL DEFAULT 0"},
+	} {
+		if err := addColumnIfMissing(ctx, tx, column.table, column.name, column.definition); err != nil {
+			return err
+		}
+	}
+	if err := recordMigration(ctx, tx, 48, "usage limit recovery"); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit migration: %w", err)
 	}
