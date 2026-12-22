@@ -56,7 +56,7 @@ class AccountsCarouselTest {
     fun opensOnOverviewAndNavigatesEveryWay() {
         show(CarouselFixtures.threeAccounts)
 
-        shown("Claude · 3 accounts · 1 of 3 dispatching")
+        shown("Claude · 3 accounts · 1 of 3 eligible")
         compose.onNodeWithTag(CAROUSEL_POSITION_TAG).assert(hasText("Overview · swipe left for each account"))
         compose.onNodeWithTag(CAROUSEL_PREVIOUS_TAG).assertIsNotEnabled()
         compose.onNodeWithTag(CAROUSEL_NEXT_TAG).assertIsEnabled()
@@ -267,7 +267,7 @@ class AccountsCarouselTest {
         shown("Reset time unknown while out of date")
         shown(OUT_OF_DATE_DISPATCH_LINE)
         // Nothing on screen counts down or claims a fresh value for this account.
-        for (live in listOf("Resets in", "Resets ~", "Resets now", "arms in", "Dispatching", "Waiting ·")) {
+        for (live in listOf("Resets in", "Resets ~", "Resets now", "arms in", "Eligible", "Waiting ·")) {
             val nodes = compose.onAllNodesWithText(live, substring = true, useUnmergedTree = true)
             val visible = (0 until nodes.fetchSemanticsNodes().size).count {
                 runCatching { nodes[it].assertIsDisplayed() }.isSuccess

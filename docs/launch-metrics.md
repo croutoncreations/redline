@@ -20,6 +20,29 @@ The report deliberately separates exact operational counters from empirical allo
 
 `RUN` can be higher than admitted jobs. A RUN decision may find no eligible queued task, which is reported separately as `no_eligible_task`.
 
+## 5-hour window limits
+
+These show how often a provider's 5-hour window, rather than its weekly one, held work back. Each provider account
+is reported separately. Each Antigravity pool (Gemini, partner models) is its own account, so these are per pool.
+
+- **`short_window_blocks`** counts automatic checks that waited because the 5-hour window was down to its protected
+  reserve (reason `current 5-hour reserve protected`, or its session-only form). **`short_window_block_rate`** is
+  that count over `RUN + WAIT + UNKNOWN`. Attempts stored before this metric existed count too, because the reason
+  text is the same.
+- **`short_windows`** (accounts with at least one fresh 5-hour reading in the range) summarizes the stored usage
+  readings. `windows` counts the distinct windows read in the report range. A reading starts a new window when its
+  reset time moves by an hour or more; smaller drift is the same window. `exhausted` counts those
+  read at or under 1% left, and `exhausted_rate` is `exhausted / windows`. `minutes_exhausted` adds up, for each
+  exhausted window, the time from the first such reading until capacity came back: the reset, the first reading of
+  the next window when an early (banked) reset replaced it, a mid-window recovery, or the end of the range.
+- **Mid-window recoveries.** Some providers (Antigravity, so far) occasionally report a little more left with no
+  reset, from noisy readings or an up-front charge settling to a smaller one. `mid_window_recoveries` counts only
+  rises of more than 5 points that hold for two readings in a row, measured from a low that also held for two
+  readings. `recovered_without_reset` adds up those rises (fractions of a window). A recovery also ends
+  `minutes_exhausted`. Smaller or one-reading changes are ignored. `lowest_remaining` is the least left in any reading. Stale readings are skipped.
+- **`jobs.short_limit_failures`** counts failed runs, from automatic admissions like the other job counters, that
+  Antigravity stopped with its 5-hour limit error. A weekly quota error is still a plain failure.
+
 ## Allowance conversion estimate
 
 For each provider, Redline prices the tokens attributed to completed `redline-run` observations using its versioned provider accounting card. It divides that usage by the empirically calibrated weekly bucket range, then divides by the number of seven-day entitlement periods in the report window.

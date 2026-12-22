@@ -42,6 +42,11 @@ public struct RedlineAPIClient: Sendable {
         try await request(endpoint(["v1", "runs", runID]), method: "GET", as: RunSummary.self)
     }
 
+    public func setScheduling(_ enabled: Bool) async throws {
+        let action = enabled ? "enable" : "disable"
+        _ = try await request(endpoint(["v1", "scheduler", action]), method: "POST", as: SchedulerSummary.self)
+    }
+
     public func pauseProvider(_ providerID: String) async throws -> ProviderControlResult {
         try await controlProvider(providerID, action: "pause")
     }
@@ -151,6 +156,26 @@ public struct RedlineAPIClient: Sendable {
             throw Error.invalidResponse
         }
         return url
+    }
+
+    /// Starts "Sign in on this Mac" for the Crouton HQ relay. The service
+    /// keeps the device code and the issued credential; this only ever sees
+    /// the short user code and the approval page to open.
+    public func startRelaySignIn(label: String) async throws -> RelaySignInStatus {
+        try await request(
+            baseURL.appending(path: "v1/relay/signin"),
+            method: "POST",
+            as: RelaySignInStatus.self,
+            body: RelaySignInRequest(label: label)
+        )
+    }
+
+    public func relaySignInStatus() async throws -> RelaySignInStatus {
+        try await request(baseURL.appending(path: "v1/relay/signin"), method: "GET", as: RelaySignInStatus.self)
+    }
+
+    public func cancelRelaySignIn() async throws -> RelaySignInStatus {
+        try await request(baseURL.appending(path: "v1/relay/signin"), method: "DELETE", as: RelaySignInStatus.self)
     }
 
     public func deactivateRelay() async throws -> RelayStatus {
@@ -470,6 +495,60 @@ public struct RelayStatus: Codable, Sendable {
         self.seatsUsed = seatsUsed
         self.maxClients = maxClients
         self.activations = activations
+    }
+}
+
+struct RelaySignInRequest: Encodable, Sendable {
+    let label: String
+}
+
+/// Mirrors `internal/config.RelaySignInStatus`. Never carries the device code
+/// or the credential.
+public struct RelaySignInStatus: Codable, Sendable, Equatable {
+    public enum Phase: String, Codable, Sendable {
+        case idle, waiting, complete, denied, expired, failed
+    }
+
+    public let phase: Phase
+    public let userCode: String?
+    public let verificationURL: String?
+    public let email: String?
+    public let error: String?
+
+    enum CodingKeys: String, CodingKey {
+        case phase, email, error
+        case userCode = "user_code"
+        case verificationURL = "verification_url"
+    }
+
+    public init(phase: Phase, userCode: String? = nil, verificationURL: String? = nil, email: String? = nil, error: String? = nil) {
+        self.phase = phase
+        self.userCode = userCode
+        self.verificationURL = verificationURL
+        self.email = email
+        self.error = error
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        // An unknown phase from a newer service reads as failed: the remedy
+        // (start again) is safe, and it cannot wedge an older window.
+        phase = (try? container.decode(Phase.self, forKey: .phase)) ?? .failed
+        userCode = try container.decodeIfPresent(String.self, forKey: .userCode)
+        verificationURL = try container.decodeIfPresent(String.self, forKey: .verificationURL)
+        email = try container.decodeIfPresent(String.self, forKey: .email)
+        error = try container.decodeIfPresent(String.self, forKey: .error)
+    }
+
+    /// The approval page, only if it is an https URL on the Crouton HQ
+    /// accounts host. Nothing else is ever handed to NSWorkspace.
+    public var safeVerificationURL: URL? {
+        guard let raw = verificationURL, let url = URL(string: raw),
+              url.scheme?.lowercased() == "https",
+              let host = url.host?.lowercased(),
+              host == "account.croutonhq.com" || host == "account.croutonhq.online"
+        else { return nil }
+        return url
     }
 }
 

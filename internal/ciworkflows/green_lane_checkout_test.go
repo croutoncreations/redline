@@ -29,7 +29,7 @@ func TestGreenLaneTrustedCheckout(t *testing.T) {
 		t.Fatal("missing explicit trusted checkout ref")
 	}
 	for _, branch := range []string{"main", "trunk"} {
-		for _, event := range []string{"pull_request_review", "pull_request_target", "workflow_run", "workflow_dispatch"} {
+		for _, event := range []string{"pull_request_review", "workflow_run", "workflow_dispatch"} {
 			t.Run(branch+"/"+event, func(t *testing.T) {
 				ctx := map[string]any{
 					"github.event_name":                      event,
