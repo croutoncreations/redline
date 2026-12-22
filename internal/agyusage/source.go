@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/croutoncreations/redline/internal/config"
 	"github.com/croutoncreations/redline/internal/decision"
@@ -278,7 +279,11 @@ func (s *UsageSource) version(ctx context.Context, binary string) string {
 	}
 	version := sanitize(strings.TrimSpace(string(output)))
 	if len(version) > 40 {
-		version = version[:40]
+		cut := 40
+		for cut > 0 && !utf8.RuneStart(version[cut]) {
+			cut--
+		}
+		version = version[:cut]
 	}
 	s.mu.Lock()
 	if s.versions == nil {

@@ -1,9 +1,12 @@
 package harness
 
 import (
+	"bytes"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -67,5 +70,29 @@ func TestSweepRunScratchRemovesOnlyStaleRunDirectories(t *testing.T) {
 		if _, err := os.Stat(kept); err != nil {
 			t.Errorf("%s removed: %v", kept, err)
 		}
+	}
+}
+
+// The startup log line must agree in number with the count it reports.
+func TestSweepRunScratchLogSaysOneDirectory(t *testing.T) {
+	temp := t.TempDir()
+	t.Setenv("TMPDIR", temp)
+	t.Setenv("TMP", temp)
+	t.Setenv("TEMP", temp)
+	now := time.Now()
+	path := filepath.Join(temp, "redline-claude-credits-1")
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := now.Add(-48 * time.Hour)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	log.SetOutput(&out)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	SweepRunScratch(now)
+	if !strings.Contains(out.String(), "removed 1 stale run scratch directory\n") {
+		t.Errorf("log = %q", out.String())
 	}
 }

@@ -16,6 +16,7 @@ import (
 
 	"github.com/croutoncreations/redline/internal/artifacts"
 	"github.com/croutoncreations/redline/internal/domain"
+	"github.com/croutoncreations/redline/internal/duet"
 	"github.com/croutoncreations/redline/internal/hermes"
 	redprocess "github.com/croutoncreations/redline/internal/process"
 )
@@ -37,12 +38,16 @@ type Adapter struct {
 }
 
 type Request struct {
+	Now               func() time.Time
 	RunID             string
 	OutputDirectory   string
 	Task              domain.Task
 	Profile           domain.ExecutionProfile
 	Workspace         domain.Workspace
 	OnExternalStarted func(domain.ExternalRun) error
+	// ResumeSessionID continues that earlier Claude Code session, which
+	// stopped at a usage limit, instead of starting the task prompt afresh.
+	ResumeSessionID string
 }
 
 func ResultFilePath(outputDirectory, runID string) string {
@@ -55,6 +60,14 @@ type Result struct {
 	ErrorFile  string         `json:"error_file"`
 	Failure    string         `json:"failure,omitempty"`
 	Metadata   map[string]any `json:"metadata,omitempty"`
+	// SessionID is the agent's own session id, read from its output.
+	SessionID string `json:"session_id,omitempty"`
+	// UsageLimit is set when the run stopped because the provider account
+	// reached its usage limit.
+	UsageLimit *UsageLimit `json:"usage_limit,omitempty"`
+	// ResumeRejected is set when Claude Code refused to reopen the session
+	// passed as ResumeSessionID.
+	ResumeRejected bool `json:"resume_rejected,omitempty"`
 }
 
 func IsAuthenticationFailure(failure string) bool {
@@ -100,9 +113,22 @@ func (a Adapter) Run(ctx context.Context, request Request) (Result, error) {
 		}
 		return a.runHermes(ctx, request, prompt, stdout, result)
 	}
-	prompt, err := loadPrompt(request.Task, request.Workspace.Directory)
-	if err != nil {
-		return Result{}, err
+	if request.ResumeSessionID != "" && request.Profile.HarnessType != "claude-code" {
+		return Result{}, fmt.Errorf("%s runs cannot resume a session", request.Profile.HarnessType)
+	}
+	prompt := ResumePrompt
+	if request.ResumeSessionID == "" {
+		prompt, err = loadPrompt(request.Task, request.Workspace.Directory)
+		if err != nil {
+			return Result{}, err
+		}
+	}
+	if request.Profile.HarnessType == "duet" {
+		cmd, err := duet.Prepare(ctx, request.Profile.DuetIdentity, request.RunID, prompt, request.Now)
+		if err != nil {
+			return result, err
+		}
+		return a.runDuet(ctx, cmd, stdout, stderr, result)
 	}
 	command, cleanup, err := buildCommand(request, prompt, stdout, stderr)
 	if err != nil {
@@ -111,14 +137,31 @@ func (a Adapter) Run(ctx context.Context, request Request) (Result, error) {
 	defer cleanup()
 	exitCode, err := a.runner().Run(ctx, command)
 	result.ExitCode = exitCode
+	_ = stdout.Sync()
+	if request.Profile.HarnessType == "claude-code" {
+		result.SessionID = claudeSessionID(result.OutputFile)
+	}
 	if err != nil {
 		return result, fmt.Errorf("launch %s harness: %w", request.Profile.HarnessType, err)
+	}
+	_ = stderr.Sync()
+	// Claude Code can end a limited run as a "success" with is_error set,
+	// so the transcript is checked whatever the exit code.
+	if limit := DetectUsageLimit(request.Profile.HarnessType, result.OutputFile); limit != nil {
+		if request.ResumeSessionID == "" {
+			limit.Prompt = prompt
+		} else {
+			// The handoff needs the task itself. Leave file loading to the
+			// executor, which skips handoff if the file is unavailable.
+			limit.Prompt = request.Task.Prompt
+		}
+		result.UsageLimit = limit
+		result.Failure = UsageLimitFailure(request.Profile.HarnessType, *limit)
+		return result, nil
 	}
 	if request.Profile.HarnessType == HarnessAntigravity {
 		// agy reports a refused action, or a turn that ended in error, with
 		// exit 0; the result event says what happened.
-		_ = stdout.Sync()
-		_ = stderr.Sync()
 		outcome := readAgyOutcome(result.OutputFile, result.ErrorFile)
 		if exitCode != 0 || !outcome.sawResult || !strings.EqualFold(outcome.status, "SUCCESS") {
 			classifyAgyError(&outcome, result.ErrorFile)
@@ -140,8 +183,7 @@ func (a Adapter) Run(ctx context.Context, request Request) (Result, error) {
 		return result, nil
 	}
 	if exitCode != 0 {
-		_ = stdout.Sync()
-		_ = stderr.Sync()
+		result.ResumeRejected = request.ResumeSessionID != "" && claudeResumeRejected(result.OutputFile, result.ErrorFile)
 		result.Failure = diagnoseFailure(request.Profile.HarnessType, result.OutputFile, result.ErrorFile)
 		// A profile run's sign-in is that profile's, not the default one.
 		// The "Claude Code is signed out." prefix stays, so the run still
@@ -177,9 +219,13 @@ func diagnoseFailure(harnessType string, paths ...string) string {
 		paths = paths[1:]
 	}
 	var evidence strings.Builder
-	for _, path := range paths {
+	var stderr string
+	for i, path := range paths {
 		data, err := artifacts.ReadFileTail(path, 64*1024)
 		if err == nil {
+			if harnessType == "claude-code" && i == 1 {
+				stderr = strings.ToLower(string(data))
+			}
 			evidence.Write(data)
 			evidence.WriteByte('\n')
 		}
@@ -187,7 +233,11 @@ func diagnoseFailure(harnessType string, paths ...string) string {
 	normalized := strings.ToLower(evidence.String())
 	switch harnessType {
 	case "claude-code":
-		if strings.Contains(normalized, "not logged in") ||
+		// stdout is the stream-json transcript, which carries the task's own
+		// tool output (`gh auth status` says "not logged in"). Only its
+		// structured error marker, which tool output cannot produce unescaped,
+		// counts there; the free-text phrase is trusted from stderr alone.
+		if strings.Contains(stderr, "not logged in") ||
 			strings.Contains(normalized, `"error":"authentication_failed"`) {
 			return "Claude Code is signed out. Run `claude auth login`, then retry this job."
 		}
@@ -398,7 +448,11 @@ const staleRunScratchAge = 24 * time.Hour
 func SweepRunScratch(now time.Time) {
 	removed, errs := sweepRunScratch(os.TempDir(), now)
 	if removed > 0 {
-		log.Printf("redline: removed %d stale run scratch directories", removed)
+		noun := "directories"
+		if removed == 1 {
+			noun = "directory"
+		}
+		log.Printf("redline: removed %d stale run scratch %s", removed, noun)
 	}
 	for _, err := range errs {
 		log.Printf("redline: could not remove stale run scratch directory: %v", err)
@@ -601,6 +655,9 @@ func buildHarnessCommand(
 			base.Env = append(base.Env, "CLAUDE_CONFIG_DIR="+dir)
 		}
 		base.Args = []string{"--print", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto"}
+		if request.ResumeSessionID != "" {
+			base.Args = append(base.Args, "--resume", request.ResumeSessionID)
+		}
 		if request.Profile.Model != "" && request.Profile.Model != "default" {
 			base.Args = append(base.Args, "--model", request.Profile.Model)
 		}
@@ -741,6 +798,12 @@ func claudeWorkspaceBoundary(directory string) string {
 	)
 }
 
+// LoadPrompt returns the task's prompt, reading prompt_file from the
+// workspace with the same confinement the harness uses.
+func LoadPrompt(task domain.Task, workspaceDirectory string) (string, error) {
+	return loadPrompt(task, workspaceDirectory)
+}
+
 func loadPrompt(task domain.Task, workspaceDirectory string) (string, error) {
 	if task.Prompt != "" {
 		return task.Prompt, nil
@@ -801,4 +864,14 @@ func (a Adapter) runner() redprocess.Runner {
 		return a.Runner
 	}
 	return redprocess.ExecRunner{}
+}
+
+func (a Adapter) runDuet(ctx context.Context, cmd redprocess.Command, stdout, stderr io.Writer, result Result) (Result, error) {
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	var err error
+	result.ExitCode, err = a.runner().Run(ctx, cmd)
+	if err != nil || result.ExitCode != 0 {
+		result.Failure = "Duet completion unconfirmed. Check the task in Duet before resuming the account or retrying."
+	}
+	return result, err
 }

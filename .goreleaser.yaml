@@ -38,11 +38,13 @@ builds:
     goarch:
       - amd64
       - arm64
+    flags:
+      - -trimpath
     ldflags:
       - -s -w
       - -X github.com/croutoncreations/redline/internal/version.Version={{.Version}}
       - -X github.com/croutoncreations/redline/internal/version.Commit={{.ShortCommit}}
-      - -X github.com/croutoncreations/redline/internal/version.Date={{.Date}}
+      - -X github.com/croutoncreations/redline/internal/version.Date={{.CommitDate}}
 
 archives:
   - id: redline
