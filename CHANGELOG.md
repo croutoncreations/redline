@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- GoReleaser now removes local checkout paths from CLI binaries.
+
+- Release builds now report the source commit date as the build date.
+
 - Workspace errors identify the affected directory, run and private hook logs.
 
 - Push wake-up failures now identify the delivery and suggest what to check without logging credentials.
@@ -61,6 +65,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   the webhook acknowledgement returns, a callback-only run keeps waiting after a webhook HTTP 5xx
   or transport error, and an overlapping runtime-connection update returns HTTP 409 instead of
   restoring an older callback destination.
+- Run summaries no longer skip the first line of an output log that is exactly one byte larger than the 512 KiB summary window.
 - Usage history now keeps both accounts’ token counts when two accounts share a source ID.
 
 ### Documentation
