@@ -67,7 +67,7 @@ jobs:
             core.setOutput('number',number);
             core.setOutput('head',pr.head.sha);
             core.setOutput('base',pr.base.sha);
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         if: steps.pr.outputs.number != ''
         with:
           # Review events may name a base predating the evaluator/publisher.
