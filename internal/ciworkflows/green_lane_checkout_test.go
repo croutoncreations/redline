@@ -18,7 +18,7 @@ func TestGreenLaneTrustedCheckout(t *testing.T) {
 	}
 	var ref string
 	for _, step := range config.Steps {
-		if step.Uses == "actions/checkout@v4" {
+		if step.Uses == "actions/checkout@v5" {
 			ref = step.With["ref"]
 			if step.With["persist-credentials"] != "false" {
 				t.Fatal("checkout must not persist credentials")
