@@ -1695,7 +1695,7 @@ test('configures the window primer through its dialog', async ({ page }) => {
   await page.locator('[data-primer-configure="claude-main"]').click();
   await dialog.getByLabel('After every reset (24/7)').check();
   await expect(dialog.locator('#primer-schedule-fields')).toBeHidden();
-  await expect(dialog.locator('#primer-mode-note')).toContainText('one is always open');
+  await expect(dialog.locator('#primer-mode-note')).toContainText('one minute after each reset, including overnight');
   await dialog.getByRole('button', { name: 'Ping now' }).click();
   await expect(dialog.locator('#primer-history')).toContainText('sent, confirming…');
   expect(state.requests.some(request => request.method === 'POST' && request.path.endsWith('/primer/run'))).toBe(true);
