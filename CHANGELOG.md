@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Start five-hour windows on a schedule or after each reset from the dashboard or CLI. The optional window primer supports Claude Code and Antigravity’s shared Claude and GPT pool.
+
 ### Changed
 
 - GoReleaser now removes local checkout paths from CLI binaries.

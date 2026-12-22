@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"runtime"
 	"slices"
@@ -20,6 +21,7 @@ import (
 	"github.com/croutoncreations/redline/internal/decision"
 	"github.com/croutoncreations/redline/internal/domain"
 	"github.com/croutoncreations/redline/internal/duet"
+	"github.com/croutoncreations/redline/internal/primer"
 	"github.com/croutoncreations/redline/internal/resetsignal"
 	"github.com/croutoncreations/redline/internal/scheduler"
 	"github.com/croutoncreations/redline/internal/store"
@@ -93,6 +95,8 @@ type dashboardProvider struct {
 	ActivePoolClaims         map[string]int          `json:"active_pool_claims,omitempty"`
 	LatestDecision           *dashboardDecision      `json:"latest_decision,omitempty"`
 	LatestDecisionAt         *time.Time              `json:"latest_decision_at,omitempty"`
+	Primer                   *primer.Status          `json:"primer,omitempty"`
+	PrimerError              string                  `json:"primer_error,omitempty"`
 	// Scheduling is the effective policy's thresholds, in the shape a meter
 	// draws them: a floor on the 5-hour bar the scheduler never spends past,
 	// and the weekly floors it waits for as the reset nears. The decision
@@ -569,6 +573,16 @@ func (s *Server) dashboardData(ctx context.Context) (dashboardResponse, error) {
 				// updates blocked upstream), however recently we asked.
 				item.SnapshotStale = true
 				item.Error = "OpenUsage reports this account's usage as out of date."
+			}
+		}
+		if primer.Supported(s.primer.Providers[id]) {
+			// The primer is optional; a problem reading it must not blank
+			// the whole dashboard.
+			if status, primerErr := s.primer.Status(ctx, id); primerErr != nil {
+				log.Printf("dashboard: window primer status for %s: %v", id, primerErr)
+				item.PrimerError = primerErr.Error()
+			} else {
+				item.Primer = &status
 			}
 		}
 		attempts, attemptsErr := s.store.ListDispatchAttempts(ctx, id, 8)

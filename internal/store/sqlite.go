@@ -905,6 +905,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS manual_firesales_active ON manual_firesales(pr
 	if err := recordMigration(ctx, tx, 50, "status query indexes"); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, primerSchema); err != nil {
+		return fmt.Errorf("ensure window primer schema: %w", err)
+	}
+	if err := recordMigration(ctx, tx, 51, "window primer"); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit migration: %w", err)
 	}
