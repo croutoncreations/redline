@@ -44,15 +44,15 @@ func TestRunUsageRecorderPersistsOwnedRunExactlyOnce(t *testing.T) {
 	}
 	defer db.Close()
 	recorder := tokenlog.RunUsageRecorder{Store: db}
-	run := domain.Run{ID: "owned-run"}
+	run := domain.Run{ID: "owned-run", ProviderAccountID: "claude-main"}
 	profile := domain.ExecutionProfile{HarnessType: "claude-code", Model: "haiku"}
 	for range 2 {
 		if _, err := recorder.RecordRunUsage(context.Background(), run, profile, path, time.Now()); err != nil {
 			t.Fatal(err)
 		}
 	}
-	got, err := db.ListTokenObservations(t.Context(), "claude", time.Time{}, time.Time{})
-	if err != nil || len(got) != 1 || got[0].Source != "redline-run" || got[0].SourceID != "owned-run" {
+	got, err := db.ListTokenObservations(t.Context(), "claude-main", "claude", time.Time{}, time.Time{})
+	if err != nil || len(got) != 1 || got[0].Source != "redline-run" || got[0].SourceID != "owned-run" || got[0].Account != "claude-main" {
 		t.Fatalf("observations=%#v err=%v", got, err)
 	}
 }
@@ -73,6 +73,40 @@ func TestLoadRunArtifactReadsCodexTurnUsageAndSeparatesCachedInput(t *testing.T)
 	if item.Provider != "codex" || item.SourceID != "run-2" || item.Model != "gpt-5.6-sol" ||
 		item.InputTokens != 60 || item.CacheReadTokens != 40 || item.OutputTokens != 12 {
 		t.Fatalf("observation=%#v", item)
+	}
+}
+
+// TestLoadRunArtifactKeepsLastCodexTotalRatherThanSumming pins the semantics of
+// turn.completed.usage: it is ThreadTokenUsage.total, a running session total,
+// not the individual turn's usage. codex exec discards the per-request .last
+// delta when building its JSONL stream (openai/codex#17539), so the final
+// record already carries the whole run and summing records double-counts.
+//
+// The fixture is a real cumulative series copied from a Codex rollout log
+// rather than invented numbers, because a hand-made fixture with independent
+// per-turn values silently encodes the opposite (wrong) assumption and then
+// passes under either implementation. Note total.input is non-decreasing and
+// 12674 == 6098 + 6576, which is what makes it a total rather than a delta.
+func TestLoadRunArtifactKeepsLastCodexTotalRatherThanSumming(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "codex.jsonl")
+	data := `{"type":"thread.started","thread_id":"abc"}
+{"type":"turn.completed","usage":{"input_tokens":6098,"cached_input_tokens":0,"output_tokens":47}}
+{"type":"turn.completed","usage":{"input_tokens":12674,"cached_input_tokens":0,"output_tokens":94}}
+{"type":"turn.completed","usage":{"input_tokens":19829,"cached_input_tokens":0,"output_tokens":139}}
+{"type":"turn.completed","usage":{"input_tokens":37739,"cached_input_tokens":0,"output_tokens":388}}
+`
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := tokenlog.LoadRunArtifact(path, "codex-cli", "run-cumulative", "gpt-5.6-sol", time.Now())
+	if err != nil || len(got) != 1 {
+		t.Fatalf("observations=%#v err=%v", got, err)
+	}
+	item := got[0]
+	// The final cumulative total, not 6098+12674+19829+37739 = 76340.
+	if item.InputTokens != 37739 || item.OutputTokens != 388 {
+		t.Fatalf("input=%d output=%d, want 37739/388; summing would give 76340/668",
+			item.InputTokens, item.OutputTokens)
 	}
 }
 
@@ -191,5 +225,52 @@ func TestLoadRunArtifactReadsExistingHermesJobUsage(t *testing.T) {
 		item.InputTokens != 120 || item.OutputTokens != 8 ||
 		item.CacheReadTokens != 400 || item.CacheCreationTokens != 5 {
 		t.Fatalf("observation=%#v", item)
+	}
+}
+
+// Recorded agy stream-json run. Only the terminal result counts; the
+// per-step usage on the agent_response step is the same turn.
+func TestLoadRunArtifactReadsAgyResultUsage(t *testing.T) {
+	observations, err := tokenlog.LoadRunArtifact(filepath.Join("testdata", "agy-stream.jsonl"),
+		"antigravity", "run-agy", "gemini-4-hydrogen-low", time.Now())
+	if err != nil || len(observations) != 1 {
+		t.Fatalf("observations = %#v err = %v", observations, err)
+	}
+	got := observations[0]
+	if got.Provider != "antigravity" || got.Model != "gemini-4-hydrogen-low" || got.InputTokens != 12442 ||
+		got.OutputTokens != 32 || got.CacheReadTokens != 0 || got.SourceID != "run-agy" {
+		t.Fatalf("observation = %#v", got)
+	}
+}
+
+// Cache reads are reported apart from input (a live run: 17293 input and
+// 21441 cache reads, total 17711 = input + output), so input is kept whole.
+func TestLoadRunArtifactKeepsAgyInputApartFromCacheReads(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agy.jsonl")
+	if err := os.WriteFile(path, []byte(`{"event":"result","result":{"status":"SUCCESS","usage":{"input_tokens":17293,"output_tokens":418,"thinking_tokens":193,"cache_read_tokens":21441,"total_tokens":17711}}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	observations, err := tokenlog.LoadRunArtifact(path, "antigravity", "run", "gemini-4-hydrogen-low", time.Now())
+	if err != nil || len(observations) != 1 || observations[0].InputTokens != 17293 ||
+		observations[0].OutputTokens != 418 || observations[0].CacheReadTokens != 21441 {
+		t.Fatalf("observations = %#v err = %v", observations, err)
+	}
+}
+
+// Recorded cursor-agent stream-json run (ids and paths replaced). Only the
+// terminal result carries usage; thinking and assistant events do not count.
+func TestLoadRunArtifactReadsCursorAgentResultUsage(t *testing.T) {
+	observations, err := tokenlog.LoadRunArtifact(filepath.Join("testdata", "cursor-agent-stream.jsonl"),
+		"cursor-agent", "run-cursor", "auto", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(observations) != 1 {
+		t.Fatalf("observations = %#v", observations)
+	}
+	got := observations[0]
+	if got.Provider != "cursor" || got.Model != "auto" || got.InputTokens != 15281 || got.OutputTokens != 31 ||
+		got.CacheReadTokens != 3840 || got.CacheCreationTokens != 0 {
+		t.Fatalf("observation = %#v", got)
 	}
 }

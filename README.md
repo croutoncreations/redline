@@ -15,7 +15,15 @@ capacity to spare - with an explanation for every decision.
 </p>
 
 <p align="center">
-  <img src="docs/assets/launch/redline-overview-near-expiry-dark.png" width="900" alt="Redline dashboard showing allowance near expiry, an explained RUN decision, and queued work">
+  <img src="docs/assets/promo/redline-loop.gif" width="900" alt="Redline's weekly allowance bar: 71% of the week has elapsed but only 28% of the allowance is used, so 43% spare capacity triggers RUN and dispatches a queued job">
+</p>
+
+<p align="center">
+  <a href="https://croutonhq.com/redline"><strong>Product page and setup guide</strong></a>
+  ·
+  <a href="https://croutoncreations.com/brand/redline/redline-promo-1080p.mp4"><strong>▶ Watch the 1-minute video</strong></a>
+  ·
+  <a href="https://croutoncreations.com/blog/introducing-redline?utm_source=redline&utm_medium=github&utm_campaign=redline"><strong>Read why I built it</strong></a>
 </p>
 
 You're paying for a Codex or Claude subscription. Every five hours or every week, your quota
@@ -33,6 +41,13 @@ Jobs are called *tasks* in the CLI and API; the dashboard and this page say *job
 - **Safe by default.** Automatic dispatch is off until you turn it on. A configured reserve (a
   slice of your allowance Redline will never spend) is always held back for your interactive
   work, and stale telemetry means *wait*, never *run*.
+- **Use it before you lose it.** Firesale accelerates queued work near a reset, and opt-in
+  redemption uses expiring banked resets before they lapse.
+- **Spends expiring API credits too.** The monthly API credit a ChatGPT Pro/Business or Claude
+  subscription grants to a linked API organization expires unused. Redline shows the balance and
+  its expiry, and starts queued jobs on it before it lapses, only while it is above a floor you
+  set; purchased credit is never counted. A running job isn't stopped, so use a spend-limited
+  project or workspace key as the hard cap. See [API credits](docs/scheduling.md#openai-api-credits).
 - **Works with your agents.** Codex CLI, Claude Code, Pi, Hermes, or any command. Redline does
   not replace your harness; it decides when to launch it.
 - **Isolated by design.** Jobs run in Git worktrees or DevX sessions, and completed runs keep
@@ -63,19 +78,45 @@ Run Redline without the menu-bar app - on a Linux box that dispatches overnight,
 
 ```bash
 brew install croutoncreations/tap/redline          # macOS / Linux
+# or, with Go installed:
 go install github.com/croutoncreations/redline/cmd/redline@latest
 ```
+
+Add the directory printed by `go env GOBIN` to your `PATH`. If it prints nothing,
+`go install` uses `$(go env GOPATH)/bin` by default.
 
 Or grab a prebuilt archive from [Releases](https://github.com/croutoncreations/redline/releases/latest).
 Linux and Windows builds are exercised in CI; Windows is newer and less battle-tested, so please
 [report anything odd](https://github.com/croutoncreations/redline/issues).
 
+Start from the `config.example.yaml` that matches your release. The copy on `main` can contain
+settings that the released binary rejects. The release archives include a matching copy (on
+Windows, copy it from the zip to `redline.yaml`), or download the one for the latest release:
+
 ```bash
-curl -fsSLo redline.yaml https://raw.githubusercontent.com/croutoncreations/redline/main/config.example.yaml
+release=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/croutoncreations/redline/releases/latest)
+curl -fsSLo redline.yaml "https://raw.githubusercontent.com/croutoncreations/redline/${release##*/}/config.example.yaml"
 # edit providers and policy, then:
-redline serve --config redline.yaml   # dashboard at http://127.0.0.1:7436
+redline --config redline.yaml serve   # leave running; in another terminal:
+redline --config redline.yaml dashboard # opens and authenticates your browser
 redline status --provider codex-main
 ```
+
+The dashboard needs the `api-token` that `serve` creates beside `redline.yaml`. Run one of these
+from that directory to sign the browser in once (the bare URL returns `401`):
+
+```bash
+open "http://127.0.0.1:7436/?access_token=$(<api-token)"        # macOS
+xdg-open "http://127.0.0.1:7436/?access_token=$(<api-token)"    # Linux
+```
+
+```powershell
+Start-Process "http://127.0.0.1:7436/?access_token=$((Get-Content api-token -Raw).Trim())"   # Windows
+```
+
+If port `7436` is already taken (for example by the macOS app), start `serve` with
+`--listen 127.0.0.1:17436` and pass `--api http://127.0.0.1:17436` to the other commands.
+Also replace `7436` with `17436` in the browser sign-in commands above.
 
 → [CLI reference](docs/cli.md) · [Run as a launchd service](docs/launchd.md)
 
@@ -111,6 +152,13 @@ configuration/database/logs, and how to pause all providers.
 See [Agent-assisted install](docs/agent-install.md) for what the agent must not do.
 
 </details>
+
+### Claude Duet (opt-in beta, macOS only)
+
+Requires the native Claude Duet Mac app and Accessibility access. Standalone CLI builds also need Xcode Command Line Tools.
+**Keep Duet running with Tasks and the Claude Duet usage detail open.** You can hide it
+with ⌘H. Jobs may use regular plan limits or paid credits when promotional credit runs out.
+[Opt in and configure Duet](docs/profiles-and-tasks.md#claude-duet-on-macos).
 
 ## How it works
 
@@ -180,7 +228,25 @@ claude mcp add --scope user redline -- redline mcp
 codex mcp add redline -- redline mcp
 ```
 
+### Claude Code plugin (local)
+
+A Claude Code plugin packages the same `redline mcp` server with skills for capacity checks,
+queueing spare-capacity jobs, and setup. It is checked into this repo for local use and is **not**
+submitted to Anthropic’s directory from here.
+
+```bash
+claude plugin validate ./plugins/redline
+claude --plugin-dir ./plugins/redline
+```
+
+In the session: `/mcp`, then `/redline:setup`, `/redline:check-capacity`, or `/redline:queue-job`.
+
+→ [Claude Code plugin](docs/claude-code-plugin.md) · [plugin README](plugins/redline/README.md)
+
 Use `/Applications/Redline.app/Contents/Resources/bin/redline` if the CLI is not on your `PATH`.
+If your `redline.yaml` is not in the [standard location](docs/getting-started.md#where-data-lives),
+as after the headless steps above, register `redline --config /absolute/path/redline.yaml mcp`
+after the `--` instead (add `--api` if you changed the port). Otherwise tool calls fail with `401`.
 Read-only tools are the default; the single dispatch tool is annotated as mutating so hosts can
 gate it.
 
@@ -223,6 +289,18 @@ repositories, paths, credentials, or live allowance data.
 
 </details>
 
+## Green Lane Shadow Check
+
+The `green-lane-shadow` check runs on every PR to simulate auto-merge decisions **without actually merging anything**. It evaluates six rules (size, test repro, CI status, cross-vendor review, duplicate detection, denied paths) and posts a clear "would merge" or "would not merge" verdict as a GitHub check run.
+
+**This is shadow mode only.** The check is report-only and will never merge, approve, or modify settings. It helps validate the auto-merge design before the full infrastructure (trusted dispatcher, reviewer Apps, gate App, provenance verification) is built.
+
+See [docs/green-lane-shadow.md](docs/green-lane-shadow.md) for:
+- Complete rule descriptions
+- How to read the output
+- Pre-enable checklist
+- Current limitations
+
 ## Documentation
 
 | Using Redline | Reference |
@@ -231,14 +309,17 @@ repositories, paths, credentials, or live allowance data.
 | [Execution profiles and tasks](docs/profiles-and-tasks.md) | [HTTP API](docs/api.md) |
 | [Scheduling and the allowance model](docs/scheduling.md) | [Architecture](docs/architecture.md) |
 | [Runs, logs, and notifications](docs/runs-and-notifications.md) | [Hermes integration](docs/hermes.md) |
-| [MCP and agent access](docs/mcp.md) | [Native macOS app](docs/native-macos.md) |
+| [Public reset-signal preview](docs/reset-signal-preview.md) | [Scheduling and allowance model](docs/scheduling.md) |
+| [MCP and agent access](docs/mcp.md) · [Claude Code plugin](docs/claude-code-plugin.md) | [Native macOS app](docs/native-macos.md) |
 | [Mobile dashboard](docs/mobile.md) · [launchd](docs/launchd.md) | [Outcome metrics](docs/launch-metrics.md) |
 | [Troubleshooting](docs/troubleshooting.md) | [Changelog](CHANGELOG.md) · [Releasing](docs/releasing.md) |
+| [Agent-assisted install](docs/agent-install.md) | [LLM and coding-agent index](llms.txt) |
 
 ## Contributing
 
 Bug reports and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for building
 from source, running the Go, Playwright, and Swift test suites, and packaging the macOS app.
+Please report security vulnerabilities privately; see [SECURITY.md](SECURITY.md).
 
 ## License
 

@@ -26,11 +26,11 @@ func (d *DB) CreateProfile(ctx context.Context, p domain.ExecutionProfile, now t
 	_, err = d.db.ExecContext(ctx, `INSERT INTO execution_profiles (
 id, provider_account_id, agent_context_id, harness_type, model, harness_command, harness_args_json,
 budget_model_group, workspace_provider, workspace_args_json, repository, base_branch, require_clean, cleanup_policy,
-prepare_command, finalize_command, created_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+prepare_command, finalize_command, on_usage_limit_command, retry_after_usage_limit, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		p.ID, p.ProviderAccountID, p.AgentContextID, p.HarnessType, p.Model, p.HarnessCommand, string(argsJSON),
 		p.BudgetModelGroup, p.WorkspaceProvider, string(workspaceArgsJSON), p.Repository, p.BaseBranch, p.RequireClean, p.CleanupPolicy,
-		p.PrepareCommand, p.FinalizeCommand, formatTime(now),
+		p.PrepareCommand, p.FinalizeCommand, p.OnUsageLimitCommand, p.RetryAfterUsageLimit, formatTime(now),
 	)
 	if err != nil {
 		return fmt.Errorf("create execution profile: %w", err)
@@ -65,12 +65,19 @@ func (d *DB) UpdateProfile(ctx context.Context, p domain.ExecutionProfile) error
 	result, err := tx.ExecContext(ctx, `UPDATE execution_profiles SET
 provider_account_id = ?, agent_context_id = ?, harness_type = ?, model = ?, harness_command = ?, harness_args_json = ?,
 budget_model_group = ?, workspace_provider = ?, workspace_args_json = ?, repository = ?, base_branch = ?,
-require_clean = ?, cleanup_policy = ?, prepare_command = ?, finalize_command = ? WHERE id = ?`,
+require_clean = ?, cleanup_policy = ?, prepare_command = ?, finalize_command = ?, on_usage_limit_command = ?,
+retry_after_usage_limit = ? WHERE id = ?`,
 		p.ProviderAccountID, p.AgentContextID, p.HarnessType, p.Model, p.HarnessCommand, string(argsJSON), p.BudgetModelGroup,
 		p.WorkspaceProvider, string(workspaceArgsJSON), p.Repository, p.BaseBranch, p.RequireClean,
-		p.CleanupPolicy, p.PrepareCommand, p.FinalizeCommand, p.ID)
+		p.CleanupPolicy, p.PrepareCommand, p.FinalizeCommand, p.OnUsageLimitCommand, p.RetryAfterUsageLimit, p.ID)
 	if err != nil {
 		return fmt.Errorf("update execution profile: %w", err)
+	}
+	// A kept workspace was prepared under the old settings (branch, hooks,
+	// repository); continuing it or cleaning it up under new ones is unsafe.
+	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET resume_fresh = 'profile'
+WHERE execution_profile_id = ? AND resume_run_id <> ''`, p.ID); err != nil {
+		return fmt.Errorf("mark waiting tasks fresh: %w", err)
 	}
 	if rows, err := result.RowsAffected(); err != nil {
 		return fmt.Errorf("read execution profile update result: %w", err)
@@ -124,7 +131,7 @@ func validateProfile(p domain.ExecutionProfile) error {
 func (d *DB) ListProfiles(ctx context.Context) ([]domain.ExecutionProfile, error) {
 	rows, err := d.db.QueryContext(ctx, `SELECT id, provider_account_id, agent_context_id, harness_type, model,
 harness_command, harness_args_json, budget_model_group, workspace_provider, workspace_args_json, repository, base_branch,
-require_clean, cleanup_policy, prepare_command, finalize_command, created_at
+require_clean, cleanup_policy, prepare_command, finalize_command, on_usage_limit_command, retry_after_usage_limit, created_at
 FROM execution_profiles ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("list execution profiles: %w", err)
@@ -136,7 +143,8 @@ FROM execution_profiles ORDER BY id`)
 		var created, argsJSON, workspaceArgsJSON string
 		if err := rows.Scan(&p.ID, &p.ProviderAccountID, &p.AgentContextID, &p.HarnessType, &p.Model,
 			&p.HarnessCommand, &argsJSON, &p.BudgetModelGroup, &p.WorkspaceProvider, &workspaceArgsJSON, &p.Repository, &p.BaseBranch,
-			&p.RequireClean, &p.CleanupPolicy, &p.PrepareCommand, &p.FinalizeCommand, &created); err != nil {
+			&p.RequireClean, &p.CleanupPolicy, &p.PrepareCommand, &p.FinalizeCommand, &p.OnUsageLimitCommand,
+			&p.RetryAfterUsageLimit, &created); err != nil {
 			return nil, fmt.Errorf("scan execution profile: %w", err)
 		}
 		if err := json.Unmarshal([]byte(argsJSON), &p.HarnessArgs); err != nil {
@@ -190,11 +198,11 @@ func (d *DB) CreateTask(ctx context.Context, task domain.Task, now time.Time) er
 	enabled := state != domain.Disabled
 	_, err = tx.ExecContext(ctx, `INSERT INTO tasks (
 id, name, prompt, prompt_file, priority, queue_sequence, execution_profile_id,
-runtime_job_id, task_type, min_interval_ns, dispatch_tier, require_repo_change, enabled, state,
+runtime_job_id, task_type, min_interval_ns, firesale_min_interval_ns, dispatch_tier, require_repo_change, enabled, state,
 last_started_at, last_completed_at, last_successful_source_revision, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		task.ID, task.Name, task.Prompt, task.PromptFile, task.Priority, sequence,
-		task.ExecutionProfileID, task.RuntimeJobID, task.Type, int64(task.MinInterval), task.DispatchTier, task.RequireRepoChange,
+		task.ExecutionProfileID, task.RuntimeJobID, task.Type, int64(task.MinInterval), int64(task.FiresaleMinInterval), task.DispatchTier, task.RequireRepoChange,
 		enabled, state, nullableTime(task.LastStartedAt), nullableTime(task.LastCompletedAt),
 		task.LastSuccessfulSourceRevision, formatTime(now), formatTime(now),
 	)
@@ -220,7 +228,9 @@ func (d *DB) UpdateTask(ctx context.Context, task domain.Task, now time.Time) er
 	}
 	defer tx.Rollback()
 	var state domain.TaskState
-	if err := tx.QueryRowContext(ctx, `SELECT state FROM tasks WHERE id = ?`, task.ID).Scan(&state); errors.Is(err, sql.ErrNoRows) {
+	var previous domain.Task
+	if err := tx.QueryRowContext(ctx, `SELECT state, prompt, prompt_file, execution_profile_id FROM tasks WHERE id = ?`, task.ID).
+		Scan(&state, &previous.Prompt, &previous.PromptFile, &previous.ExecutionProfileID); errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("%w: task %q", ErrNotFound, task.ID)
 	} else if err != nil {
 		return fmt.Errorf("read task state: %w", err)
@@ -229,9 +239,9 @@ func (d *DB) UpdateTask(ctx context.Context, task domain.Task, now time.Time) er
 		return fmt.Errorf("%w: running task %q cannot be edited", ErrConflict, task.ID)
 	}
 	result, err := tx.ExecContext(ctx, `UPDATE tasks SET name = ?, prompt = ?, prompt_file = ?, priority = ?,
-execution_profile_id = ?, runtime_job_id = ?, task_type = ?, min_interval_ns = ?, dispatch_tier = ?, require_repo_change = ?, updated_at = ?
+execution_profile_id = ?, runtime_job_id = ?, task_type = ?, min_interval_ns = ?, firesale_min_interval_ns = ?, dispatch_tier = ?, require_repo_change = ?, updated_at = ?
 WHERE id = ?`, task.Name, task.Prompt, task.PromptFile, task.Priority, task.ExecutionProfileID,
-		task.RuntimeJobID, task.Type, int64(task.MinInterval), task.DispatchTier, task.RequireRepoChange, formatTime(now), task.ID)
+		task.RuntimeJobID, task.Type, int64(task.MinInterval), int64(task.FiresaleMinInterval), task.DispatchTier, task.RequireRepoChange, formatTime(now), task.ID)
 	if err != nil {
 		return fmt.Errorf("update task: %w", err)
 	}
@@ -239,6 +249,22 @@ WHERE id = ?`, task.Name, task.Prompt, task.PromptFile, task.Priority, task.Exec
 		return fmt.Errorf("read task update result: %w", err)
 	} else if rows == 0 {
 		return fmt.Errorf("%w: task %q", ErrNotFound, task.ID)
+	}
+	// A kept session belongs to the old prompt and profile; after either
+	// changes, the next run starts afresh. A profile change wins: the kept
+	// workspace's lifecycle settings are then no longer known.
+	fresh := ""
+	switch {
+	case previous.ExecutionProfileID != task.ExecutionProfileID:
+		fresh = domain.ResumeFreshProfile
+	case previous.Prompt != task.Prompt || previous.PromptFile != task.PromptFile:
+		fresh = domain.ResumeFreshPrompt
+	}
+	if fresh != "" {
+		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET resume_fresh = ?
+WHERE id = ? AND resume_run_id <> '' AND resume_fresh <> 'profile'`, fresh, task.ID); err != nil {
+			return fmt.Errorf("mark task resume fresh: %w", err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit task update: %w", err)
@@ -294,8 +320,11 @@ func validateTaskDefinition(task domain.Task) error {
 	if task.MinInterval < 0 {
 		return fmt.Errorf("minimum interval cannot be negative")
 	}
-	if task.DispatchTier != domain.DispatchBehind && task.DispatchTier != domain.DispatchWellBehind && task.DispatchTier != domain.DispatchExpiring {
-		return fmt.Errorf("dispatch tier must be behind, well_behind, or expiring")
+	if task.FiresaleMinInterval < 0 {
+		return fmt.Errorf("firesale minimum interval cannot be negative")
+	}
+	if task.DispatchTier != domain.DispatchBehind && task.DispatchTier != domain.DispatchWellBehind && task.DispatchTier != domain.DispatchExpiring && task.DispatchTier != domain.DispatchFiresale {
+		return fmt.Errorf("dispatch tier must be behind, well_behind, expiring, or firesale")
 	}
 	return nil
 }
@@ -314,17 +343,25 @@ func (d *DB) SetTaskControl(ctx context.Context, id, action string, now time.Tim
 	var result sql.Result
 	switch action {
 	case "disable":
-		result, err = tx.ExecContext(ctx, `UPDATE tasks SET enabled = 0, state = 'disabled', updated_at = ?
+		// A disabled task is not dispatched, so nothing would take over a
+		// kept workspace: leave it for manual recovery.
+		if _, err = tx.ExecContext(ctx, preserveKeptWorkspace+` AND (SELECT state FROM tasks WHERE id = ?) != 'running'`, id, id); err != nil {
+			break
+		}
+		result, err = tx.ExecContext(ctx, `UPDATE tasks SET enabled = 0, state = 'disabled', `+clearResume+`, updated_at = ?
 WHERE id = ? AND state != 'running'`, formatTime(now), id)
 	case "enable":
 		result, err = tx.ExecContext(ctx, `UPDATE tasks SET enabled = 1,
 state = CASE WHEN state = 'disabled' THEN 'queued' ELSE state END, updated_at = ?
 WHERE id = ?`, formatTime(now), id)
 	case "retry":
+		if _, err = tx.ExecContext(ctx, preserveKeptWorkspace, id); err != nil {
+			break
+		}
 		var sequence int64
 		if err = tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(queue_sequence), 0) + 1 FROM tasks`).Scan(&sequence); err == nil {
-			result, err = tx.ExecContext(ctx, `UPDATE tasks SET enabled = 1, state = 'queued',
-queue_sequence = ?, updated_at = ? WHERE id = ? AND state = 'failed'`, sequence, formatTime(now), id)
+			result, err = tx.ExecContext(ctx, `UPDATE tasks SET enabled = 1, state = 'queued', `+clearResume+`,
+queue_sequence = ?, updated_at = ? WHERE id = ? AND (state = 'failed' OR (state = 'queued' AND retry_not_before IS NOT NULL))`, sequence, formatTime(now), id)
 		}
 	default:
 		return fmt.Errorf("unknown task control %q", action)
@@ -345,10 +382,12 @@ queue_sequence = ?, updated_at = ? WHERE id = ? AND state = 'failed'`, sequence,
 	return nil
 }
 
-func (d *DB) SetProviderPaused(ctx context.Context, provider string, paused bool) error {
-	_, err := d.db.ExecContext(ctx, `INSERT INTO provider_controls(provider_account_id, paused, updated_at)
+const setProviderPausedSQL = `INSERT INTO provider_controls(provider_account_id, paused, updated_at)
 VALUES (?, ?, CURRENT_TIMESTAMP)
-ON CONFLICT(provider_account_id) DO UPDATE SET paused = excluded.paused, updated_at = CURRENT_TIMESTAMP`,
+ON CONFLICT(provider_account_id) DO UPDATE SET paused = excluded.paused, updated_at = CURRENT_TIMESTAMP`
+
+func (d *DB) SetProviderPaused(ctx context.Context, provider string, paused bool) error {
+	_, err := d.db.ExecContext(ctx, setProviderPausedSQL,
 		provider, paused)
 	if err != nil {
 		return fmt.Errorf("set provider pause state: %w", err)
@@ -437,46 +476,6 @@ func (d *DB) ListTasks(ctx context.Context) ([]domain.Task, error) {
 	return tasks, rows.Err()
 }
 
-func (d *DB) NextEligibleTask(
-	ctx context.Context,
-	providerAccountID string,
-	now time.Time,
-	currentRevision string,
-) (domain.Task, error) {
-	tasks, err := d.EligibleTasks(ctx, providerAccountID, now)
-	if err != nil {
-		return domain.Task{}, err
-	}
-	for _, task := range tasks {
-		if task.RequireRepoChange &&
-			(currentRevision == "" || currentRevision == task.LastSuccessfulSourceRevision) {
-			continue
-		}
-		return task, nil
-	}
-	return domain.Task{}, fmt.Errorf("%w: no eligible task for provider %q", ErrNotFound, providerAccountID)
-}
-
-func (d *DB) EligibleTasks(
-	ctx context.Context,
-	providerAccountID string,
-	now time.Time,
-) ([]domain.Task, error) {
-	tasks, err := d.DispatchCandidates(ctx, providerAccountID)
-	if err != nil {
-		return nil, err
-	}
-	eligible := make([]domain.Task, 0, len(tasks))
-	for _, task := range tasks {
-		if task.LastCompletedAt != nil && task.MinInterval > 0 &&
-			now.Before(task.LastCompletedAt.Add(task.MinInterval)) {
-			continue
-		}
-		eligible = append(eligible, task)
-	}
-	return eligible, nil
-}
-
 // DispatchCandidates returns queued tasks in selection order before dynamic
 // eligibility gates such as cooldowns and repository revisions are applied.
 // Keeping those candidates visible lets the scheduler explain every skip.
@@ -528,6 +527,38 @@ provider_account_id, decision_json, selected_task_id, created_at
 	return id, nil
 }
 
+// LatestAutomaticFiresale ignores decisions that never evaluated provider usage.
+func (d *DB) LatestAutomaticFiresale(ctx context.Context, provider string) (bool, error) {
+	return d.latestAutomaticFiresale(ctx, provider, false)
+}
+
+// LatestAutomaticPressureFiresale excludes announcement and manual sales, whose
+// lifecycle notifications are claimed separately. A forced decision reads as
+// "not in a pressure firesale" on purpose: when
+// the forced sale ends (with its own firesale.ended) while pace pressure
+// still holds, the next decision announces a pressure firesale.started, so the
+// user is never told a firesale ended while one silently continues.
+func (d *DB) LatestAutomaticPressureFiresale(ctx context.Context, provider string) (bool, error) {
+	return d.latestAutomaticFiresale(ctx, provider, true)
+}
+
+func (d *DB) latestAutomaticFiresale(ctx context.Context, provider string, pressureOnly bool) (bool, error) {
+	var firesale bool
+	err := d.db.QueryRowContext(ctx, `SELECT CASE WHEN ? AND COALESCE(json_extract(decision_json, '$.result.firesale_trigger'), '') IN ('reset_announcement', 'manual') THEN 0 ELSE json_extract(decision_json, '$.provider_firesale') END
+FROM scheduler_decisions WHERE provider_account_id = ?
+AND json_extract(decision_json, '$.trigger') = 'automatic'
+AND COALESCE(json_extract(decision_json, '$.result.decision'), '') != 'UNKNOWN'
+AND json_type(decision_json, '$.provider_firesale') IN ('true', 'false')
+ORDER BY created_at DESC, id DESC LIMIT 1`, pressureOnly, provider).Scan(&firesale)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	if err != nil {
+		return false, fmt.Errorf("read automatic firesale state: %w", err)
+	}
+	return firesale, nil
+}
+
 func (d *DB) ListSchedulerDecisions(
 	ctx context.Context,
 	providerAccountID string,
@@ -562,23 +593,36 @@ WHERE provider_account_id = ? ORDER BY created_at DESC, id DESC LIMIT ?`, provid
 }
 
 const taskSelect = `SELECT t.id, t.name, t.prompt, t.prompt_file, t.priority,
-t.queue_sequence, t.execution_profile_id, t.runtime_job_id, t.task_type, t.min_interval_ns, t.dispatch_tier,
+t.queue_sequence, t.execution_profile_id, t.runtime_job_id, t.task_type, t.min_interval_ns, t.firesale_min_interval_ns, t.dispatch_tier,
 t.require_repo_change, t.enabled, t.state, t.last_started_at, t.last_completed_at,
-t.last_successful_source_revision, t.created_at, t.updated_at FROM tasks t`
+t.last_successful_source_revision, t.retry_not_before, t.resume_run_id, t.resume_fresh, t.usage_limit_retries,
+t.created_at, t.updated_at FROM tasks t`
+
+// clearResume ends a task's usage-limit resume. Use it wherever a task
+// leaves the waiting state other than by being dispatched.
+const clearResume = `retry_not_before = NULL, resume_run_id = '', resume_fresh = '', usage_limit_retries = 0`
+
+// preserveKeptWorkspace marks a usage-limited run's kept workspace as left
+// for manual recovery when its task stops waiting without a run taking it
+// over. Pass the task id.
+const preserveKeptWorkspace = `UPDATE runs SET finalize_state = 'preserved',
+finalize_error = 'usage-limit resume abandoned; workspace preserved for manual recovery'
+WHERE id = (SELECT resume_run_id FROM tasks WHERE id = ?) AND finalize_state = 'deferred'`
 
 type scanner interface{ Scan(...any) error }
 
 func scanTask(row scanner) (domain.Task, error) {
 	var task domain.Task
-	var minInterval int64
+	var minInterval, firesaleInterval int64
 	var requireChange, enabled bool
-	var lastStarted, lastCompleted sql.NullString
+	var lastStarted, lastCompleted, retryNotBefore sql.NullString
 	var created, updated string
 	err := row.Scan(
 		&task.ID, &task.Name, &task.Prompt, &task.PromptFile, &task.Priority,
-		&task.QueueSequence, &task.ExecutionProfileID, &task.RuntimeJobID, &task.Type, &minInterval, &task.DispatchTier,
+		&task.QueueSequence, &task.ExecutionProfileID, &task.RuntimeJobID, &task.Type, &minInterval, &firesaleInterval, &task.DispatchTier,
 		&requireChange, &enabled, &task.State, &lastStarted, &lastCompleted,
-		&task.LastSuccessfulSourceRevision, &created, &updated,
+		&task.LastSuccessfulSourceRevision, &retryNotBefore, &task.ResumeRunID, &task.ResumeFresh, &task.UsageLimitRetries,
+		&created, &updated,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Task{}, ErrNotFound
@@ -587,6 +631,7 @@ func scanTask(row scanner) (domain.Task, error) {
 		return domain.Task{}, fmt.Errorf("scan task: %w", err)
 	}
 	task.MinInterval = time.Duration(minInterval)
+	task.FiresaleMinInterval = time.Duration(firesaleInterval)
 	task.RequireRepoChange = requireChange
 	task.Enabled = enabled
 	var parseErr error
@@ -610,15 +655,53 @@ func scanTask(row scanner) (domain.Task, error) {
 		}
 		task.LastCompletedAt = &value
 	}
+	if retryNotBefore.Valid {
+		value, err := parseStoredTime(retryNotBefore.String)
+		if err != nil {
+			return domain.Task{}, err
+		}
+		task.RetryNotBefore = &value
+	}
 	return task, nil
 }
 
-func formatTime(value time.Time) string { return value.UTC().Format(time.RFC3339Nano) }
+// storedTimeLayout is an RFC3339 layout with a fixed-width nanosecond field.
+//
+// Timestamps are persisted in TEXT columns that SQLite compares byte-wise, so
+// the encoding must make lexicographic order agree with chronological order.
+// time.RFC3339Nano does not: it trims trailing zeros from the fraction and
+// drops the decimal point entirely when the fraction is zero, which breaks
+// both ORDER BY and range (>=, <) comparisons. For example:
+//
+//	"2026-07-16T18:00:00Z"   > "2026-07-16T18:00:00.5Z"   (but is earlier)
+//	"2026-07-16T18:00:00.1Z" > "2026-07-16T18:00:00.12Z"  (but is earlier)
+//
+// Padding the fraction to a constant nine digits makes every encoded
+// timestamp the same length, so byte-wise comparison is chronological.
+//
+// Existing rows are rewritten into this layout by migration 24; keep the two
+// in sync if this layout ever changes.
+const storedTimeLayout = "2006-01-02T15:04:05.000000000Z07:00"
+
+func formatTime(value time.Time) string { return value.UTC().Format(storedTimeLayout) }
 
 func parseStoredTime(value string) (time.Time, error) {
+	return parseStoredTimeField("stored timestamp", value)
+}
+
+// parseStoredTimeField decodes an RFC3339 timestamp column, labeling the error
+// with which field failed. It is the shared decode for every timestamp column
+// in this package.
+//
+// Parsing stays tolerant of any RFC3339 form rather than requiring
+// storedTimeLayout: current writers all normalize through formatTime, but
+// databases predating that still hold trimmed-fraction and numeric-offset
+// values until migration 24 rewrites them, and time.Parse resolves whatever
+// offset the stored string carries.
+func parseStoredTimeField(field, value string) (time.Time, error) {
 	parsed, err := time.Parse(time.RFC3339Nano, value)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("parse stored timestamp: %w", err)
+		return time.Time{}, fmt.Errorf("parse %s: %w", field, err)
 	}
 	return parsed, nil
 }

@@ -57,13 +57,16 @@ func EstimateWindowWeeklyCost(
 		SnapshotCount: len(snapshots), CalculatedAt: now.UTC(),
 	}
 	windows := make(map[windowKey]*windowEvidence)
+	var shortResets, weeklyResets decision.ResetGroups
 	for _, snapshot := range snapshots {
-		if snapshot.Short == nil || snapshot.Provider != provider {
+		// A snapshot without a weekly limit has nothing to calibrate the
+		// 5-hour window against.
+		if snapshot.Short == nil || snapshot.Provider != provider || snapshot.WeeklyUnavailable {
 			continue
 		}
 		key := windowKey{
-			shortReset:  snapshot.Short.ResetsAt.UTC().Round(time.Minute).Unix(),
-			weeklyReset: snapshot.Weekly.ResetsAt.UTC().Round(time.Minute).Unix(),
+			shortReset:  shortResets.Key(snapshot.Short.ResetsAt),
+			weeklyReset: weeklyResets.Key(snapshot.Weekly.ResetsAt),
 		}
 		evidence := windows[key]
 		if evidence == nil {

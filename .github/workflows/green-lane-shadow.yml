@@ -1,0 +1,121 @@
+name: Green Lane Shadow
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request number to evaluate with trusted main tooling
+        required: true
+        type: string
+  pull_request_review:
+    types: [submitted, dismissed]
+  workflow_run:
+    workflows: ["CI", "Green Lane PR"]
+    types: [completed]
+
+permissions:
+  contents: read
+  pull-requests: read
+  checks: write
+  actions: read
+
+# Report only: no merge/approval permission, PR checkout or PR code execution.
+# Never require this shadow check in branch protection.
+jobs:
+  evaluate:
+    if: >-
+      (github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Get current PR
+        id: pr
+        uses: actions/github-script@v7
+        with:
+          script: |
+            let number;
+            const run = context.payload.workflow_run;
+            const signal = run?.path === '.github/workflows/green-lane-pr.yml';
+            if (signal) {
+              // Treat the title only as a hint. Validate against live API data.
+              if (run.event !== 'pull_request') return;
+              number = Number(/^Green Lane PR ([1-9][0-9]*)$/.exec(run.display_title)?.[1]);
+            } else if (context.eventName === 'workflow_run') {
+              const associated = await github.paginate(github.rest.repos.listPullRequestsAssociatedWithCommit, {...context.repo, commit_sha:context.payload.workflow_run.head_sha, per_page:100});
+              const prs = associated.filter(pr => pr.state === 'open' && pr.head.sha === context.payload.workflow_run.head_sha);
+              if (prs.length === 0) return;
+              if (prs.length > 1) throw new Error('Multiple PRs share this head; hourly reconciliation will evaluate each');
+              number = prs[0].number;
+            } else {
+              number = context.eventName === 'workflow_dispatch' ? Number(context.payload.inputs.pr_number) : context.payload.pull_request.number;
+            }
+            if (!Number.isSafeInteger(number) || number <= 0) throw new Error('Invalid PR number');
+            const {data:pr} = await github.rest.pulls.get({...context.repo,pull_number:number});
+            if (signal && pr.head.sha !== run.head_sha && !(pr.merged && pr.merge_commit_sha === run.head_sha)) return;
+            if (pr.state !== 'open') {
+              if (!signal) return;
+              await github.rest.checks.create({...context.repo,
+                name: 'green-lane-shadow', head_sha: pr.head.sha,
+                status: 'completed', conclusion: 'neutral',
+                output: {title: 'Green Lane Shadow: closed',
+                  summary: 'PR closed. Not an advisory candidate and never merge authorization.',
+                  text: JSON.stringify({pr_number: pr.number, head_sha: pr.head.sha,
+                    verdict: 'would_not_merge', advisory_candidate: false})}
+              });
+              return;
+            }
+            core.setOutput('number',number);
+            core.setOutput('head',pr.head.sha);
+            core.setOutput('base',pr.base.sha);
+      - uses: actions/checkout@v5
+        if: steps.pr.outputs.number != ''
+        with:
+          # Review events may name a base predating the evaluator/publisher.
+          # Use the repository's trusted default branch, never PR head/merge code.
+          ref: ${{ github.event_name == 'pull_request_review' && format('refs/heads/{0}', github.event.repository.default_branch) || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        if: steps.pr.outputs.number != ''
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build trusted evaluator
+        if: steps.pr.outputs.number != ''
+        run: go build -o "$RUNNER_TEMP/green-lane-check" ./cmd/green-lane-check
+      - name: Evaluate
+        if: steps.pr.outputs.number != ''
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          REPO_NAME: ${{ github.event.repository.name }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          EXPECTED_HEAD_SHA: ${{ steps.pr.outputs.head }}
+          EXPECTED_BASE_SHA: ${{ steps.pr.outputs.base }}
+          # Same policy as the live worker, so the published verdict matches
+          # what green-lane-live.yml will decide.
+          REQUIRE_AUTOMATED_REVIEW: 'true'
+          MERGE_QUEUE: ${{ vars.GREEN_LANE_MERGE_QUEUE }}
+        run: '"$RUNNER_TEMP/green-lane-check" > result.json'
+      - name: Publish current evaluation
+        if: always() && steps.pr.outputs.number != ''
+        uses: actions/github-script@v7
+        env:
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          EXPECTED_HEAD_SHA: ${{ steps.pr.outputs.head }}
+        with:
+          script: |
+            const fs = require('node:fs');
+            try {
+              const result = JSON.parse(fs.readFileSync('result.json','utf8'));
+              await require('./.github/green-lane/publish.cjs')({github,context,result,expectedHead:process.env.EXPECTED_HEAD_SHA});
+            } catch (error) {
+              await github.rest.checks.create({...context.repo,name:'green-lane-shadow',head_sha:process.env.EXPECTED_HEAD_SHA,status:'completed',conclusion:'neutral',output:{title:'Green Lane Shadow: unavailable',summary:'Evaluation or publication failed. No candidate or merge authorization; rerun required.'}});
+              throw error;
+            }
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.pr.outputs.number != ''
+        with:
+          name: green-lane-evaluation-${{ steps.pr.outputs.number }}-${{ github.run_id }}
+          path: evaluation-result.json
+          if-no-files-found: ignore
+          retention-days: 30

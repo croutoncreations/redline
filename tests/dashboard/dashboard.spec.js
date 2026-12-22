@@ -24,6 +24,178 @@ test('renders operational state and applies live dashboard events', async ({ pag
   await expect(page.getByText('reconnecting')).toBeVisible();
 });
 
+test('an OpenUsage card with no local login says dispatch is held and why', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  const [claude] = dashboard.providers;
+  claude.run_login_unknown = 'OpenUsage card claude@f48a43e1 is not tied to a Claude login on this Mac, so runs would spend the default login; usage is shown but work holds. Bind the account to its Claude Code profile with `redline account add-profile`';
+  claude.latest_decision = { decision: 'RUN', mode: 'pace_threshold', reason: 'stale' };
+  await loadDashboard(page, { dashboard });
+  const card = page.locator('[data-provider-id="claude-main"]');
+  await expect(card.locator('.provider-pressure')).toHaveText('Dispatch held · login unknown');
+  await page.getByRole('button', { name: 'Show Claude usage details' }).click();
+  await expect(card).toContainText('redline account add-profile');
+});
+
+test('an unreadable active five-hour window is unavailable, never unrestricted', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  const [claude] = dashboard.providers;
+  delete claude.snapshot.short;
+  claude.snapshot.short_window_unavailable = true;
+  claude.snapshot.allowances = (claude.snapshot.allowances || []).filter(a => a.key !== 'session');
+  await loadDashboard(page, { dashboard });
+  const card = page.locator('[data-provider-id="claude-main"]');
+  await expect(card.locator('.provider-trigger')).toContainText('5h unavailable · dispatch held');
+  await expect(card).not.toContainText('No 5h limit');
+  await page.getByRole('button', { name: 'Show Claude usage details' }).click();
+  await expect(card.locator('[data-testid="short-window-unavailable"]')).toContainText('dispatch holds until readable');
+});
+
+test('shows banked resets with their expiry, and nothing when the provider does not report them', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  const [claude, codex] = dashboard.providers;
+  claude.snapshot.banked_resets = 1;
+  claude.snapshot.banked_resets_expire_at = '2026-10-22T23:59:59Z';
+  codex.snapshot.banked_resets = 0;
+  await loadDashboard(page, { dashboard });
+
+  await page.getByRole('button', { name: 'Show Claude usage details' }).click();
+  const claudeResets = page.locator('[data-provider-id="claude-main"] .banked-resets');
+  await expect(claudeResets).toContainText('Banked resets');
+  await expect(claudeResets).toContainText('1 available');
+  await expect(claudeResets).toContainText(/Expires in 3 months · Oct 2[23]/);
+  await expect(claudeResets).not.toHaveClass(/soon/);
+
+  await page.getByRole('button', { name: 'Show Codex usage details' }).click();
+  await expect(page.locator('[data-provider-id="codex-main"] .banked-resets')).toContainText('None available right now');
+
+  delete claude.snapshot.banked_resets;
+  delete claude.snapshot.banked_resets_expire_at;
+  await loadDashboard(page, { dashboard });
+  await page.getByRole('button', { name: 'Show Claude usage details' }).click();
+  await expect(page.locator('[data-provider-id="claude-main"] .provider-detail')).toContainText('Fable');
+  await expect(page.locator('[data-provider-id="claude-main"] .banked-resets')).toHaveCount(0);
+});
+
+test('an announced Codex reset is noted on the card and in its details, and a passed one is not', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  const [claude, codex] = dashboard.providers;
+  codex.pending_reset = { kind: 'PROMISED', expected_by: '2026-07-20T21:00:00Z', source: 'thsottiaux', url: 'https://x.com/thsottiaux/status/1', announcement_key: 'announcement:1', firesale: true };
+  await loadDashboard(page, { dashboard });
+
+  const note = page.locator('[data-provider-id="codex-main"] [data-testid="pending-reset"]');
+  await expect(note).toBeVisible();
+  // The deadline is when the reset is due by, not when it happens.
+  await expect(note).toContainText(/^Announced reset by .* \(in 2 hrs\) · firesale running$/);
+  await expect(page.locator('[data-provider-id="claude-main"] [data-testid="pending-reset"]')).toHaveCount(0);
+
+  // Screen readers hear it too: the card's button label carries it.
+  await page.getByRole('button', { name: /Show Codex usage details\. Announced reset by/ }).click();
+  const detail = page.locator('[data-provider-id="codex-main"] [data-testid="pending-reset-detail"]');
+  await expect(detail).toContainText('Announced reset');
+  await expect(detail).toContainText('unconfirmed');
+  await expect(detail).toContainText('Promised to land by');
+  await expect(detail).toContainText('Announced by @thsottiaux');
+  await expect(detail).toContainText('not confirmed for this account');
+  await expect(detail.locator('a')).toHaveAttribute('href', 'https://x.com/thsottiaux/status/1');
+
+  // Feed data is untrusted: a non-https link is never made clickable.
+  codex.pending_reset.url = 'javascript:alert(1)';
+  await loadDashboard(page, { dashboard });
+  await page.getByRole('button', { name: /Show Codex usage details/ }).click();
+  await expect(page.locator('[data-provider-id="codex-main"] [data-testid="pending-reset-detail"]')).toContainText('Announced by @thsottiaux');
+  await expect(page.locator('[data-provider-id="codex-main"] [data-testid="pending-reset-detail"] a')).toHaveCount(0);
+
+  codex.pending_reset.expected_by = '2026-07-20T18:00:00Z';
+  await loadDashboard(page, { dashboard });
+  await expect(page.locator('[data-provider-id="codex-main"] [data-testid="pending-reset"]')).toHaveCount(0);
+  expect(claude.pending_reset).toBeUndefined();
+});
+
+test('an untouched five hour window reads as full and starting on first use', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  const [claude] = dashboard.providers;
+  // The provider starts the window's clock on first use, so an unused one has
+  // no reset time. It is full -- not missing -- and no reset is invented.
+  delete claude.snapshot.short;
+  claude.snapshot.allowances = (claude.snapshot.allowances || []).filter(a => a.key !== 'session');
+  claude.snapshot.short_window_not_started = true;
+  await loadDashboard(page, { dashboard });
+
+  const card = page.locator('[data-provider-id="claude-main"]');
+  await expect(card).not.toContainText('No 5h limit');
+  await expect(card).toContainText('5h 100% · starts on first use');
+  await page.getByRole('button', { name: 'Show Claude usage details' }).click();
+  const window = card.locator('[data-testid="short-window-not-started"]');
+  await expect(window).toContainText('5-hour window');
+  await expect(window).toContainText('100% left');
+  await expect(window).toContainText('Starts on first use · resets 5h after');
+});
+
+test('splits banked resets by kind with each expiry, and falls back when details are incomplete', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  const [claude] = dashboard.providers;
+  // Two full resets with different expiries and three Fable resets sharing one,
+  // as Claude reports them; the fixture clock is 2026-07-20.
+  claude.snapshot.banked_resets = 5;
+  claude.snapshot.banked_resets_expire_at = '2026-07-22T19:00:00Z';
+  claude.snapshot.banked_reset_details = [
+    { id: 'full-a', kind: 'full', expires_at: '2026-07-22T19:00:00Z', resets_left: 1 },
+    { id: 'full-b', kind: 'full', expires_at: '2026-08-16T04:59:00Z', resets_left: 1 },
+    { id: 'fable-a', kind: 'fable', expires_at: '2027-03-09T07:59:00Z', resets_left: 1 },
+    { id: 'fable-b', kind: 'fable', expires_at: '2027-03-09T07:59:00Z', resets_left: 1 },
+    { id: 'fable-c', kind: 'fable', expires_at: '2027-03-09T07:59:00Z', resets_left: 1 },
+  ];
+  await loadDashboard(page, { dashboard });
+  await page.getByRole('button', { name: 'Show Claude usage details' }).click();
+  const resets = page.locator('[data-provider-id="claude-main"] .banked-resets');
+  await expect(resets).toContainText('5 available');
+  const full = resets.locator('[data-reset-kind="full"]');
+  await expect(full).toContainText('Full resets');
+  await expect(full.locator('.reset')).toHaveCount(2);
+  await expect(full.locator('.reset').nth(0)).toContainText(/Expires Jul 22, .* · in 2 days/);
+  await expect(full.locator('.reset').nth(0)).toHaveClass(/soon/);
+  await expect(full.locator('.reset').nth(1)).toContainText(/Expires Aug 1[56], .* · in 4 weeks/);
+  await expect(full.locator('.reset').nth(1)).not.toHaveClass(/soon/);
+  const fable = resets.locator('[data-reset-kind="fable"]');
+  await expect(fable).toContainText('Fable resets');
+  await expect(fable).toContainText(/All expire Mar [89], 2027/);
+  await expect(fable.locator('.reset.soon')).toHaveCount(0);
+  await expect(fable.locator('.help')).toHaveAttribute('data-help', /doesn't reset the whole week/);
+
+  // Details that do not account for the whole count are not trusted.
+  claude.snapshot.banked_reset_details = claude.snapshot.banked_reset_details.slice(0, 2);
+  await loadDashboard(page, { dashboard });
+  await page.getByRole('button', { name: 'Show Claude usage details' }).click();
+  await expect(resets.locator('[data-reset-kind]')).toHaveCount(0);
+  await expect(resets).toContainText('Next expires in 2 days');
+});
+
+test('banked resets show held resets apart from the count and say why a reset is unusable', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  const [claude] = dashboard.providers;
+  // Paused and not-yet-started grants are held but not in the count.
+  claude.snapshot.banked_resets = 2;
+  claude.snapshot.banked_reset_details = [
+    { id: 'full-a', kind: 'full', expires_at: '2026-08-16T04:59:00Z', resets_left: 1 },
+    { id: 'full-paused', kind: 'full', expires_at: '2026-08-20T04:59:00Z', resets_left: 1, paused: true, unavailable_reason: 'paused' },
+    { id: 'fable-a', kind: 'fable', expires_at: '2027-03-09T07:59:00Z', resets_left: 1, unavailable_reason: 'blocked_seven_day' },
+    { id: 'opus-later', kind: 'opus', starts_at: '2026-08-01T00:00:00Z', expires_at: '2026-09-01T00:00:00Z', resets_left: 1, unavailable_reason: 'not_started' },
+  ];
+  await loadDashboard(page, { dashboard });
+  await page.getByRole('button', { name: 'Show Claude usage details' }).click();
+  const resets = page.locator('[data-provider-id="claude-main"] .banked-resets');
+  await expect(resets).toContainText('2 available');
+  const full = resets.locator('[data-reset-kind="full"]');
+  await expect(full.locator('.meter-head b')).toHaveText('1 +1 held');
+  await expect(full.locator('.reset')).toHaveCount(2);
+  await expect(full.locator('.reset.hint')).toHaveText('1 paused');
+  await expect(resets.locator('[data-reset-kind="fable"] .reset.hint')).toHaveText("Can't be used while you're at your weekly limit");
+  const opus = resets.locator('[data-reset-kind="opus"]');
+  await expect(opus.locator('.meter-head span')).toHaveText(/^Opus reset \?/);
+  await expect(opus.locator('.meter-head b')).toHaveText('0 +1 held');
+  await expect(opus.locator('.reset.hint')).toHaveText("Isn't active yet");
+});
+
 test('labels synthetic demo data prominently without affecting production dashboards', async ({ page }) => {
   const dashboard = dashboardFixture();
   dashboard.demo = { scenario: 'overview', synthetic: true };
@@ -84,6 +256,20 @@ test('uses surplus-first wording for pace waits', async ({ page }) => {
   const codex = page.getByRole('button', { name: 'Show Codex usage details' });
   await expect(codex).toContainText('6% capacity surplus');
   await expect(codex).not.toContainText('behind pace');
+});
+
+// "Stale" alone sent people looking in the wrong place. A provider that is
+// stale because its CLI signed out says so, with the fix, without expanding.
+test('a signed-out provider says so and names the fix', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  dashboard.providers[0].snapshot_stale = true;
+  dashboard.providers[0].error = 'Usage data is stale; scheduling is paused until a fresh snapshot is available. Claude Code is signed out on this Mac; run `claude auth login` to sign in again';
+  dashboard.providers[0].usage_source = { active: 'openusage', reason: 'signed_out', last_error: 'native usage source: Claude Code is signed out on this Mac; run `claude auth login` to sign in again', consecutive_failures: 3 };
+  await loadDashboard(page, { dashboard });
+  const claude = page.getByRole('button', { name: 'Show Claude usage details' });
+  await expect(claude).toContainText('Signed out');
+  await expect(claude).toContainText('claude auth login');
+  await expect(claude).not.toContainText('53% weekly');
 });
 
 test('does not present a stale usage percentage as current', async ({ page }) => {
@@ -178,9 +364,9 @@ test('creates a scheduled job with tier and recurrence settings', async ({ page 
   await page.locator('#task-profile').selectOption('codex-devx');
   await page.locator('#task-priority').fill('82');
   await page.locator('#task-tier').selectOption('expiring');
-  await expect(page.locator('#task-interval')).toBeDisabled();
-  await expect(page.locator('#task-interval-note')).toBeVisible();
+  await expect(page.locator('#task-interval-field')).toBeHidden();
   await page.locator('#task-type').selectOption('recurring');
+  await expect(page.locator('#task-interval-field')).toBeVisible();
   await expect(page.locator('#task-interval')).toBeEnabled();
   await page.locator('#task-interval').fill('7d');
   await page.locator('#task-prompt').fill('Inspect one cache invalidation path and report findings.');
@@ -189,6 +375,218 @@ test('creates a scheduled job with tier and recurrence settings', async ({ page 
   await expect(dialog).toBeHidden();
   await expect.poll(() => state.requests.filter(item => item.path === '/v1/tasks').length).toBe(1);
   expect(state.requests.find(item => item.path === '/v1/tasks').body).toMatchObject({ priority: 82, dispatch_tier: 'expiring', type: 'recurring', min_interval: '7d', require_repo_change: true, enabled: true });
+});
+
+test('announces job scheduling help in the keyboard job-creation flow', async ({ page }) => {
+  await loadDashboard(page);
+  await page.getByRole('button', { name: '+ New job' }).click();
+  await expect(page.locator('#task-dialog')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Close' }).focus();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+
+  const help = page.getByRole('note', { name: /^Priority help:/ });
+  await expect(help).toBeFocused();
+  await expect(help).toHaveAccessibleName('Priority help: When several jobs are eligible at the same time, the one with the highest priority is dispatched first.');
+
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#task-priority')).toBeFocused();
+  await expect(page.locator('#task-priority')).toHaveAccessibleName('Priority');
+
+  await page.keyboard.press('Tab');
+  const runWhenHelp = page.getByRole('note', { name: /^Run when help:/ });
+  await expect(runWhenHelp).toBeFocused();
+  await expect(runWhenHelp).toHaveAccessibleName("Run when help: How much capacity surplus must build up before this job runs. Standard surplus runs earliest; Near expiry waits until allowance is close to resetting unused. Firesale runs only when the policy's firesale trigger fires (a large surplus about to expire).");
+
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#task-tier')).toBeFocused();
+  await expect(page.locator('#task-tier')).toHaveAccessibleName('Run when');
+});
+
+test('creates a firesale job with an optional faster interval', async ({ page }) => {
+  const state = await loadDashboard(page);
+  await page.getByRole('button', { name: '+ New job' }).click();
+  await page.locator('#task-name').fill('Use expiring allowance');
+  await page.locator('#task-profile').selectOption('codex-devx');
+  await page.locator('#task-tier').selectOption('firesale');
+  await page.locator('#task-type').selectOption('recurring');
+  await page.locator('#task-interval').fill('7d');
+  await page.locator('#task-firesale-interval').fill('10m');
+  await page.locator('#task-prompt').fill('Find one useful improvement.');
+  await page.getByRole('button', { name: 'Create enabled job' }).click();
+  await expect(page.getByRole('dialog', { name: 'New scheduled job' })).toBeHidden();
+  expect(state.requests.find(item => item.path === '/v1/tasks').body).toMatchObject({ dispatch_tier: 'firesale', min_interval: '7d', firesale_min_interval: '10m' });
+});
+
+test('shows the firesale badge and faster recurring interval in the queue', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  dashboard.tasks[0].dispatch_tier = 'firesale';
+  dashboard.tasks[0].firesale_min_interval = 600000000000;
+  dashboard.providers[1].latest_decision = { decision:'RUN', unlocked_tier:'firesale' };
+  await loadDashboard(page, { dashboard });
+  const badge = page.locator('[data-task-row="audit-auth"] .tier');
+  await expect(badge).toHaveClass('tier tier-firesale');
+  await expect(badge).toHaveText('Firesale (lots expiring)');
+  await expect(badge).toHaveCSS('border-color', 'rgb(138, 58, 31)');
+  await expect(page.locator('[data-task-row="audit-auth"]')).toContainText('1d minimum · 10m in firesale');
+  await page.getByRole('button', { name: 'Show Codex usage details' }).click();
+  await expect(page.locator('[data-provider-id="codex-main"] .provider-detail')).toContainText("All job tiers are eligible; firesale intervals and the provider's firesale concurrency limit are in effect.");
+});
+
+test('shows a recurring interval that is not a whole number of hours exactly', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  dashboard.tasks[0].min_interval = 90 * 60 * 1e9;
+  dashboard.tasks[0].firesale_min_interval = 330 * 60 * 1e9;
+  await loadDashboard(page, { dashboard });
+  await expect(page.locator('[data-task-row="audit-auth"]')).toContainText('90m minimum · 330m in firesale');
+});
+
+test('warns when a firesale job uses a provider policy without a firesale trigger', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  dashboard.policies.standard.firesale_trigger = .45;
+  dashboard.providers[1].policy = 'late';
+  dashboard.providers[1].policy_source = 'override';
+  await loadDashboard(page, { dashboard });
+  await page.getByRole('button', { name: '+ New job' }).click();
+  const warning = page.locator('#task-firesale-warning');
+  await expect(warning).toBeHidden();
+  await page.locator('#task-tier').selectOption('firesale');
+  await expect(warning).toBeVisible();
+  await expect(warning).toContainText('no firesale trigger');
+  await expect(page.locator('#task-tier')).toHaveAccessibleDescription(/no firesale trigger/);
+  await expect(page.locator('#task-tier').locator('..').locator('.help')).toHaveAttribute('data-help', /Firesale runs only when the policy's firesale trigger fires \(a large surplus about to expire\)\./);
+  await page.locator('#task-profile').selectOption('pi-custom');
+  await expect(warning).toBeHidden();
+  await page.locator('#task-profile').selectOption('codex-devx');
+  await expect(warning).toBeVisible();
+  await page.locator('#task-tier').selectOption('behind');
+  await expect(warning).toBeHidden();
+  await expect(page.locator('#task-tier')).not.toHaveAttribute('aria-describedby');
+});
+
+test('hides and clears the firesale interval for one-off jobs', async ({ page }) => {
+  const state = await loadDashboard(page);
+  await page.getByRole('button', { name: '+ New job' }).click();
+  await page.locator('#task-name').fill('Run once');
+  await expect(page.locator('#task-firesale-interval-field')).toBeHidden();
+  await page.locator('#task-type').selectOption('recurring');
+  await expect(page.locator('#task-firesale-interval-field')).toBeVisible();
+  await expect(page.locator('#task-firesale-interval')).toHaveAttribute('aria-describedby', 'task-firesale-interval-note');
+  await expect(page.locator('#task-firesale-interval-field .help')).toHaveText('?');
+  await expect(page.locator('#task-firesale-interval-note')).toHaveText('Optional. Used instead of the minimum interval for recurring jobs while this provider is in a firesale (any tier). Leave blank to keep the normal interval.');
+  await page.locator('#task-firesale-interval').fill('10m');
+  await page.locator('#task-type').selectOption('one_off');
+  await expect(page.locator('#task-firesale-interval-field')).toBeHidden();
+  await page.getByRole('button', { name: 'Create enabled job' }).click();
+  await expect(page.getByRole('dialog', { name: 'New scheduled job' })).toBeHidden();
+  const body = state.requests.find(item => item.path === '/v1/tasks').body;
+  expect(body).toMatchObject({ type:'one_off' });
+  // Omitted so ordinary saves work against daemons that predate the field.
+  expect(body).not.toHaveProperty('firesale_min_interval');
+});
+
+test('one-off jobs hide both interval fields and keep typed values for recurring', async ({ page }) => {
+  const state = await loadDashboard(page);
+  await page.getByRole('button', { name: '+ New job' }).click();
+  await page.locator('#task-name').fill('Toggle type');
+  await expect(page.locator('#task-interval-field')).toBeHidden();
+  await expect(page.locator('#task-firesale-interval-field')).toBeHidden();
+  await page.locator('#task-type').selectOption('recurring');
+  await page.locator('#task-interval').fill('7d');
+  await page.locator('#task-firesale-interval').fill('10m');
+  await page.locator('#task-type').selectOption('one_off');
+  await expect(page.locator('#task-interval-field')).toBeHidden();
+  await expect(page.locator('#task-firesale-interval-field')).toBeHidden();
+  await page.locator('#task-type').selectOption('recurring');
+  await expect(page.locator('#task-interval')).toHaveValue('7d');
+  await expect(page.locator('#task-firesale-interval')).toHaveValue('10m');
+  await page.locator('#task-type').selectOption('one_off');
+  await page.getByRole('button', { name: 'Create enabled job' }).click();
+  await expect(page.getByRole('dialog', { name: 'New scheduled job' })).toBeHidden();
+  const body = state.requests.find(item => item.path === '/v1/tasks').body;
+  expect(body).toMatchObject({ type: 'one_off', min_interval: '' });
+  expect(body).not.toHaveProperty('firesale_min_interval');
+});
+
+test('one-off jobs in the queue never show an interval', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  Object.assign(dashboard.tasks[0], { type: 'one_off', min_interval: 7 * 86400e9, firesale_min_interval: 600e9 });
+  await loadDashboard(page, { dashboard });
+  const row = page.locator('[data-task-row="audit-auth"]');
+  await expect(row).toContainText('One-off');
+  await expect(row).not.toContainText('minimum');
+  await expect(row).not.toContainText('in firesale');
+});
+
+test('aligns the minimum and firesale interval inputs on one row', async ({ page }) => {
+  await loadDashboard(page);
+  await page.getByRole('button', { name: '+ New job' }).click();
+  await page.locator('#task-type').selectOption('recurring');
+  const minimum = await page.locator('#task-interval').boundingBox();
+  const firesale = await page.locator('#task-firesale-interval').boundingBox();
+  expect(Math.abs(minimum.y - firesale.y)).toBeLessThanOrEqual(1);
+  expect(Math.abs(minimum.height - firesale.height)).toBeLessThanOrEqual(1);
+});
+
+test('clears an interval error once the job no longer uses intervals', async ({ page }) => {
+  await loadDashboard(page);
+  await page.getByRole('button', { name: '+ New job' }).click();
+  await page.locator('#task-name').fill('Validate then switch');
+  await page.locator('#task-type').selectOption('recurring');
+  await page.locator('#task-firesale-interval').fill('10x');
+  await page.getByRole('button', { name: 'Create enabled job' }).click();
+  await expect(page.locator('#task-form-error')).toBeVisible();
+  await expect(page.locator('#task-firesale-interval')).toHaveAttribute('aria-invalid', 'true');
+  await page.locator('#task-type').selectOption('one_off');
+  await expect(page.locator('#task-form-error')).toBeHidden();
+  await expect(page.locator('#task-firesale-interval')).not.toHaveAttribute('aria-invalid', 'true');
+});
+
+for (const [field, label] of [['task-interval', 'Minimum interval'], ['task-firesale-interval', 'Firesale interval']]) {
+  test(`validates ${label.toLowerCase()} before saving`, async ({ page }) => {
+    const state = await loadDashboard(page);
+    await page.getByRole('button', { name: '+ New job' }).click();
+    await page.locator('#task-name').fill('Validate duration');
+    await page.locator('#task-type').selectOption('recurring');
+    for (const invalid of ['soon', '-1h', '0', '1h garbage', '1h-2m', '999999999h', '0d']) {
+      await page.locator(`#${field}`).fill(invalid);
+      await page.getByRole('button', { name: 'Create enabled job' }).click();
+      await expect(page.locator('#task-form-error')).toHaveText(`${label} must be a duration like 10m, 2h or 1d, or blank.`);
+      await expect(page.locator(`#${field}`)).toBeFocused();
+    }
+    expect(state.requests.filter(item => item.path === '/v1/tasks')).toHaveLength(0);
+    const valid = ['', '1h30m', '+.5h', '1.h', '1us', '1µs', '1μs', '9223372036854775807ns', '.5d', '1e-2d', '1_0d', '0x1p-1d'];
+    for (const value of valid) {
+      expect(await page.evaluate(value => validTaskDuration(value), value), value).toBe(true);
+    }
+    await page.locator('#task-interval').fill('1h30m');
+    await page.locator('#task-firesale-interval').fill('.5d');
+    await page.getByRole('button', { name: 'Create enabled job' }).click();
+    await expect(page.getByRole('dialog', { name: 'New scheduled job' })).toBeHidden();
+  });
+}
+
+test('edits and clears an existing firesale interval', async ({ page }) => {
+  const state = await loadDashboard(page);
+  state.tasks['audit-auth'].dispatch_tier = 'firesale';
+  state.tasks['audit-auth'].firesale_min_interval = 600000000000;
+  await page.locator('[data-task="audit-auth"]').click();
+  await expect(page.locator('#task-tier')).toHaveValue('firesale');
+  await expect(page.locator('#task-firesale-interval')).toHaveValue('10m');
+  await page.locator('#task-firesale-interval').fill('');
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  expect(state.requests.find(item => item.path === '/v1/tasks/audit-auth' && item.method === 'PATCH').body).toMatchObject({ dispatch_tier: 'firesale', firesale_min_interval: '' });
+});
+
+test('saving an ordinary job omits the firesale interval for older daemons', async ({ page }) => {
+  const state = await loadDashboard(page);
+  await page.locator('[data-task="audit-auth"]').click();
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  const body = state.requests.find(item => item.path === '/v1/tasks/audit-auth' && item.method === 'PATCH').body;
+  expect(body).not.toHaveProperty('firesale_min_interval');
 });
 
 test('allows a user to turn a new job off before creating it', async ({ page }) => {
@@ -295,7 +693,7 @@ test('creates a capability-aware profile and an explicitly enabled first job', a
   await expect(guide).toContainText('Scheduler is off');
   await page.locator('#onboarding-job-name').fill('Review one flaky test');
   await page.locator('#onboarding-job-prompt').fill('Find one reproducible flaky test and report the evidence.');
-  await page.getByRole('button', { name: 'Create enabled job' }).click();
+  await page.getByRole('button', { name: 'Queue job & review scheduling' }).click();
 
   await expect.poll(() => state.requests.some(item => item.method === 'POST' && item.path === '/v1/tasks')).toBe(true);
   expect(state.requests.find(item => item.path === '/v1/tasks').body).toMatchObject({
@@ -303,6 +701,12 @@ test('creates a capability-aware profile and an explicitly enabled first job', a
     enabled: true,
   });
   await expect(guide).toBeHidden();
+  await expect(page.locator('#scheduler-job-queued')).toBeVisible();
+  await expect(page.locator('#scheduler-setup-dialog')).toContainText('scheduler.enabled');
+  await page.locator('#close-scheduler-setup').click();
+  await page.locator('#scheduler-setup').click();
+  await expect(page.locator('#scheduler-job-queued')).toBeHidden();
+  expect(state.requests.some(item => item.method === 'POST' && item.path.includes('scheduler'))).toBe(false);
   await expect.poll(() => page.evaluate(() => localStorage.getItem('redline.onboarding.completed'))).toBe('true');
 });
 
@@ -324,9 +728,32 @@ test('describes enabled jobs as waiting when the global scheduler is off', async
   dashboard.scheduler = { enabled: false };
   await loadDashboard(page, { dashboard });
 
-  await expect(page.locator('#scheduler-banner')).toContainText('nothing will run');
+  await expect(page.locator('#scheduler-banner')).toContainText('Automatic dispatch is off');
   await expect(page.locator('#tasks-body')).toContainText('Ready · scheduler off');
   await expect(page.locator('#tasks-body')).not.toContainText('Always eligible');
+});
+
+test('shows a usage-limited job as waiting to resume instead of needing attention', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  // The harness clock is 2026-07-20T19:00:00Z.
+  dashboard.tasks = [{ ...dashboard.tasks[0], retry_not_before: '2026-07-20T22:00:00Z', resume_run_id: 'run-limited', usage_limit_retries: 1 }];
+  dashboard.runs = [{ id: 'run-limited', task_id: 'audit-auth', provider_account_id: 'codex-main', state: 'failed',
+    started_at: '2026-07-20T18:00:00Z', completed_at: '2026-07-20T18:55:00Z',
+    error: "Claude Code reached the account's usage limit (five hour).", outcome: 'usage_limit_waiting',
+    summary: 'Stopped at the account\'s usage limit. Redline will continue this session in the same workspace.' }];
+  await loadDashboard(page, { dashboard });
+
+  await expect(page.locator('#tasks-body')).toContainText('Resumes in 3 hrs');
+  await expect(page.locator('#tasks-body')).toContainText('Usage limit reached · continues after reset');
+  await expect(page.locator('#failure-alert')).toBeHidden();
+});
+
+test('shows a usage-limited job waiting for its reset', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  dashboard.tasks[0] = { ...dashboard.tasks[0], state: 'queued', retry_not_before: new Date(Date.now() + 3 * 3600 * 1000).toISOString() };
+  await loadDashboard(page, { dashboard });
+
+  await expect(page.getByTestId('usage-limit-hold')).toContainText('Retry after');
 });
 
 test('gives actionable install and sign-in guidance when account readiness is missing', async ({ page }) => {
@@ -367,8 +794,10 @@ test('does not offer Hermes in simple onboarding without a runtime context', asy
   }));
   await loadDashboard(page, { dashboard, profiles: [], profileOptions, waitForReady: false });
   await page.getByRole('button', { name: 'Continue' }).click();
-  await page.getByRole('button', { name: 'Continue' }).click();
-
+  await expect(page.locator('#onboarding-next')).toBeDisabled();
+  await expect(page.locator('#onboarding-next')).toHaveCSS('cursor', 'not-allowed');
+  await expect(page.locator('[data-onboarding-step="2"]')).toBeVisible();
+  await expect(page.locator('#onboarding-install-hint')).toContainText('Refresh detection');
   await expect(page.locator('#onboarding-harness')).toHaveValue('');
   await expect(page.locator('#onboarding-harness')).toContainText('No supported agent CLI found');
   await expect(page.locator('#onboarding-harness')).not.toContainText('Hermes');
@@ -444,6 +873,34 @@ test('refresh detection rechecks subscription usage and reloads account readines
   ]);
 });
 
+test('an unavailable account does not block a verified provider or carry errors into workspace setup', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  dashboard.tasks = [];
+  dashboard.providers.find(item => item.id === 'claude-main').snapshot = null;
+  await loadDashboard(page, { dashboard, profiles: [], waitForReady: false });
+  await page.route('**/v1/providers/claude-main/refresh', route => route.fulfill({ status: 503, json: { error: 'signed out' } }));
+  await page.locator('#onboarding-next').click();
+  await page.locator('#onboarding-refresh-detection').click();
+  await expect(page.locator('#onboarding-refresh-detection')).toBeEnabled();
+  await expect(page.locator('#onboarding-error')).toBeHidden();
+  await expect(page.locator('#onboarding-accounts')).toContainText('Usage check needed');
+  await page.locator('#onboarding-next').click();
+  await expect(page.locator('#onboarding-provider')).toHaveValue('codex-main');
+  await expect(page.locator('#onboarding-error')).toBeHidden();
+});
+
+test('refresh detection reports a dashboard reload failure inside the setup dialog', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  dashboard.tasks = [];
+  const state = await loadDashboard(page, { dashboard, profiles: [], waitForReady: false });
+  await page.getByRole('button', { name: 'Continue' }).click();
+  state.dashboardError = true;
+
+  await page.getByRole('button', { name: 'Refresh detection' }).click();
+
+  await expect(page.getByRole('dialog', { name: 'Set up Redline' }).getByRole('alert')).toHaveText('Detection refresh failed: dashboard unavailable');
+});
+
 test('refresh detection recomputes defaults from newly available capabilities', async ({ page }) => {
   const dashboard = dashboardFixture();
   dashboard.tasks = [];
@@ -465,6 +922,43 @@ test('refresh detection recomputes defaults from newly available capabilities', 
 
   await expect(page.locator('#onboarding-provider')).toHaveValue('codex-main');
   await expect(page.locator('#onboarding-harness')).toHaveValue('codex-cli');
+});
+
+test('refresh detection can be used again after a harness is installed', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  dashboard.tasks = [];
+  const pageErrors = [];
+  const forcedDetections = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (url.pathname === '/v1/profile-options' && url.searchParams.get('refresh') === 'true') forcedDetections.push(url.pathname);
+  });
+  const notInstalled = () => profileOptionsFixture().harnesses.map(harness => ({
+    ...harness, installed: harness.id === 'command',
+  }));
+  const state = await loadDashboard(page, {
+    dashboard, profiles: [], waitForReady: false,
+    profileOptions: { ...profileOptionsFixture(), harnesses: notInstalled() },
+  });
+  await page.getByRole('button', { name: 'Continue' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Set up Redline' });
+  const refreshButton = page.getByRole('button', { name: 'Refresh detection' });
+  await expect(dialog).toContainText('Install Claude Code');
+
+  await refreshButton.click();
+  await expect(refreshButton).toBeEnabled();
+
+  state.profileOptions = profileOptionsFixture();
+  await refreshButton.click();
+
+  await expect(dialog).toContainText('Claude Code · Installed');
+  await expect(refreshButton).toBeEnabled();
+  await expect(page.locator('#onboarding-install-hint')).toBeHidden();
+  await page.locator('#onboarding-next').click();
+  await expect(page.locator('[data-onboarding-step="3"]')).toBeVisible();
+  expect(forcedDetections).toHaveLength(2);
+  expect(pageErrors).toEqual([]);
 });
 
 test('prefers the provider whose compatible harness is installed', async ({ page }) => {
@@ -576,7 +1070,7 @@ test('preserves advanced fields when revisiting a resumed profile', async ({ pag
     harness_type: 'command', model: 'private-model', budget_model_group: 'premium',
     workspace_provider: 'command', repository: '/repo/advanced', base_branch: 'develop',
     harness_command: 'agent-run', harness_args: ['--json'], workspace_args: ['--isolated'],
-    prepare_command: './prepare.sh', finalize_command: './finalize.sh', require_clean: true, cleanup_policy: 'always',
+    prepare_command: './prepare.sh', finalize_command: './finalize.sh', on_usage_limit_command: './overflow.sh', require_clean: true, cleanup_policy: 'always',
   };
   const state = await loadDashboard(page, { dashboard, profiles: [advancedProfile], waitForReady: false });
   await page.getByRole('region', { name: 'Getting started' }).getByRole('button', { name: 'Resume setup' }).click();
@@ -587,7 +1081,7 @@ test('preserves advanced fields when revisiting a resumed profile', async ({ pag
   expect(state.requests.find(item => item.path === '/v1/profiles/advanced-command').body).toMatchObject({
     agent_context_id: 'context-1', harness_type: 'command', model: 'private-model', budget_model_group: 'premium',
     workspace_provider: 'command', harness_command: 'agent-run', harness_args: ['--json'], workspace_args: ['--isolated'],
-    prepare_command: './prepare.sh', finalize_command: './finalize.sh', require_clean: true, cleanup_policy: 'always',
+    prepare_command: './prepare.sh', finalize_command: './finalize.sh', on_usage_limit_command: './overflow.sh', require_clean: true, cleanup_policy: 'always',
   });
 });
 
@@ -613,6 +1107,7 @@ test('locks a persisted onboarding profile name when revisiting workspace setup'
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.locator('#onboarding-repository').fill('/repo/redline');
   await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.locator('[data-onboarding-step="4"]')).toBeVisible();
   await page.getByRole('button', { name: 'Back' }).click();
 
   await expect(page.locator('#onboarding-profile-id')).toBeDisabled();
@@ -759,9 +1254,12 @@ test('creates a Pi profile and surfaces blocked deletion errors', async ({ page 
   await page.locator('#profile-harness').selectOption('pi');
   await page.locator('#profile-model-choice').selectOption('openai-codex/gpt-5.6-sol');
   await page.locator('#profile-repository').fill('/repo/redline');
+  await page.locator('#profile-advanced-config summary, details:has(#profile-on-usage-limit) > summary').first().click();
+  await page.locator('#profile-on-usage-limit').fill('./overflow.sh');
+  await page.locator('#profile-retry-usage-limit').check();
   await page.getByRole('button', { name: 'Save profile' }).click();
   await expect.poll(() => state.requests.filter(item => item.path === '/v1/profiles').length).toBe(1);
-  expect(state.requests.find(item => item.path === '/v1/profiles').body).toMatchObject({ id: 'pi-codex', provider_account_id: 'codex-main', harness_type: 'pi', model: 'openai-codex/gpt-5.6-sol' });
+  expect(state.requests.find(item => item.path === '/v1/profiles').body).toMatchObject({ id: 'pi-codex', provider_account_id: 'codex-main', harness_type: 'pi', model: 'openai-codex/gpt-5.6-sol', on_usage_limit_command: './overflow.sh', retry_after_usage_limit: true });
 	await page.locator('#profile-base-branch').fill('main');
 	await page.getByRole('button', { name: 'Save profile' }).click();
 	await expect.poll(() => state.requests.some(item => item.method === 'PATCH' && item.path === '/v1/profiles/pi-codex')).toBe(true);
@@ -796,6 +1294,9 @@ test('imports Hermes Desktop and creates a remote profile from discovered contex
   await page.locator('#profile-provider').selectOption('codex-main');
   await page.locator('#profile-harness').selectOption('hermes');
   await expect(page.locator('#profile-hermes-fields')).toBeVisible();
+  await expect(page.locator('#profile-on-usage-limit')).toBeDisabled();
+  await expect(page.locator('#profile-retry-usage-limit')).toBeDisabled();
+  await expect(page.locator('#profile-usage-limit-note')).toContainText('Hermes runs do not support');
   await page.getByRole('button', { name: 'Import Desktop' }).click();
   await expect(page.locator('#profile-hermes-status')).toContainText('1 profile discovered');
   await expect(page.locator('#profile-runtime-profile')).toHaveValue('default');
@@ -888,19 +1389,88 @@ test('creates edits and deletes a standalone Hermes runtime connection', async (
   await expect.poll(() => state.requests.some(item => item.method === 'DELETE' && item.path === '/v1/runtime-connections/hermes-remote')).toBe(true);
 });
 
+test('reports a Hermes discovery failure after saving a connection in the profile form', async ({ page }) => {
+  await loadDashboard(page);
+  await page.route('http://redline.test/v1/runtime-connections/*/discover', route => route.fulfill({
+    status: 502, contentType: 'application/json', body: JSON.stringify({ error: 'gateway unreachable' }),
+  }));
+  await page.getByRole('button', { name: 'Profiles' }).click();
+  await page.locator('#profile-harness').selectOption('hermes');
+  await page.getByRole('button', { name: '+ Connection' }).click();
+  await page.locator('#runtime-id').fill('hermes-remote');
+  await page.locator('#runtime-url').fill('https://hermes.example');
+  await page.getByRole('button', { name: 'Save connection' }).click();
+
+  await expect(page.getByRole('dialog', { name: 'New Hermes connection' })).toBeHidden();
+  await expect(page.getByRole('dialog', { name: 'Harness & workspace setup' }).getByRole('alert')).toHaveText('gateway unreachable');
+});
+
+test('clears a Hermes discovery failure once Refresh Hermes succeeds', async ({ page }) => {
+  await loadDashboard(page);
+  let failDiscovery = true;
+  await page.route('http://redline.test/v1/runtime-connections/*/discover', route => failDiscovery ? route.fulfill({
+    status: 502, contentType: 'application/json', body: JSON.stringify({ error: 'gateway unreachable' }),
+  }) : route.fallback());
+  await page.getByRole('button', { name: 'Profiles' }).click();
+  await page.locator('#profile-harness').selectOption('hermes');
+  await page.getByRole('button', { name: '+ Connection' }).click();
+  await page.locator('#runtime-id').fill('hermes-remote');
+  await page.locator('#runtime-url').fill('https://hermes.example');
+  await page.getByRole('button', { name: 'Save connection' }).click();
+  const profileDialog = page.getByRole('dialog', { name: 'Harness & workspace setup' });
+  await expect(profileDialog.getByRole('alert')).toHaveText('gateway unreachable');
+
+  failDiscovery = false;
+  await page.getByRole('button', { name: 'Refresh Hermes' }).click();
+
+  await expect(page.locator('#profile-hermes-status')).toContainText('discovered');
+  await expect(page.locator('#profile-form-error')).toBeHidden();
+});
+
+test('keeps an unrelated profile error when a Hermes import discovery failure is cleared', async ({ page }) => {
+  await loadDashboard(page);
+  await page.route(url => url.pathname === '/v1/profile-options' && url.searchParams.has('refresh'), route => route.fulfill({
+    status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'scan failed' }),
+  }));
+  let failDiscovery = true;
+  await page.route('http://redline.test/v1/runtime-connections/*/discover', route => failDiscovery ? route.fulfill({
+    status: 502, contentType: 'application/json', body: JSON.stringify({ error: 'gateway unreachable' }),
+  }) : route.fallback());
+  await page.getByRole('button', { name: 'Profiles' }).click();
+  await page.locator('#profile-harness').selectOption('hermes');
+  await page.getByRole('button', { name: 'Refresh discovery' }).click();
+  const alert = page.locator('#profile-form-error');
+  await expect(alert).toHaveText('Discovery failed: scan failed');
+  await page.getByRole('button', { name: 'Import Desktop' }).click();
+  await expect(alert).toHaveText('Discovery failed: scan failed Hermes import failed: gateway unreachable');
+
+  failDiscovery = false;
+  await page.getByRole('button', { name: 'Refresh Hermes' }).click();
+
+  await expect(page.locator('#profile-hermes-status')).toContainText('discovered');
+  await expect(alert).toHaveText('Discovery failed: scan failed');
+});
+
 test('loads both run log streams and controls an existing task', async ({ page }) => {
   const state = await loadDashboard(page);
   await page.getByRole('button', { name: 'View details →' }).click();
   await expect(page.locator('#log-content')).toContainText('RESULT');
   await expect(page.locator('#log-content')).toContainText('ok');
   await expect(page.locator('#log-content')).toContainText('9,346 input · 7,040 cached · 28 output');
+  await expect(page.getByRole('button', { name: 'stdout' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Formatted' })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'Raw' }).click();
+  await expect(page.getByRole('button', { name: 'Raw' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Formatted' })).toHaveAttribute('aria-pressed', 'false');
   await expect(page.locator('#log-content')).toContainText('"result":"ok"');
   await page.getByRole('button', { name: 'Formatted' }).click();
   await page.getByRole('button', { name: 'stderr' }).click();
+  await expect(page.getByRole('button', { name: 'stderr' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'stdout' })).toHaveAttribute('aria-pressed', 'false');
   await expect(page.locator('#log-content')).toContainText('warning from stderr');
   await page.getByRole('button', { name: 'Close' }).click();
 
+  await expect(page.getByRole('button', { name: 'Manage Audit authentication' })).toBeVisible();
   await page.getByRole('row').filter({ hasText: 'Audit authentication' }).click();
   await expect(page.getByRole('dialog', { name: 'Manage scheduled job' })).toBeVisible();
 	await page.locator('#task-priority').fill('75');
@@ -910,8 +1480,32 @@ test('loads both run log streams and controls an existing task', async ({ page }
 	page.once('dialog', confirmation => confirmation.accept());
 	await page.getByRole('button', { name: 'Delete' }).click();
 	await expect(page.locator('#task-form-error')).toContainText('task has run history');
-  await page.getByRole('button', { name: 'Disable' }).click();
+  await page.getByRole('button', { name: 'Disable', exact: true }).click();
   await expect.poll(() => state.requests.some(item => item.path === '/v1/tasks/audit-auth/disable')).toBe(true);
+});
+
+test('keeps the selected log stream when an older stream request resolves later', async ({ page }) => {
+  await loadDashboard(page);
+  let releaseStdout;
+  const stdoutHeld = new Promise(resolve => { releaseStdout = resolve; });
+  let stdoutStarted = false;
+  await page.route(/\/v1\/runs\/[^/]+\/logs\?/, async route => {
+    const stream = new URL(route.request().url()).searchParams.get('stream');
+    if (stream !== 'stdout') return route.fallback();
+    stdoutStarted = true;
+    await stdoutHeld;
+    await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'stale stdout failure' }) });
+  });
+  await page.getByRole('button', { name: 'View details →' }).click();
+  await expect.poll(() => stdoutStarted).toBe(true);
+  await page.getByRole('button', { name: 'stderr' }).click();
+  await expect(page.locator('#log-content')).toContainText('warning from stderr');
+  releaseStdout();
+  await page.waitForResponse(response => response.url().includes('stream=stdout'));
+  await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 50)));
+  await expect(page.getByRole('button', { name: 'stderr' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#log-content')).toContainText('warning from stderr');
+  await expect(page.locator('#log-content')).not.toContainText('stale stdout failure');
 });
 
 test('summarizes queue states, previews long run history, and keeps log context', async ({ page }) => {
@@ -976,4 +1570,240 @@ test('shows profile load failures when starting a new job', async ({ page }) => 
   await page.getByRole('button', { name: '+ New job' }).click();
 
   await expect(page.locator('#error-banner')).toContainText('Could not open job: profiles unavailable');
+});
+
+test('renders form dropdowns at the same height as text fields', async ({ page }) => {
+  await loadDashboard(page);
+  const heights = async (dialogSelector, ids) => page.evaluate(([dialog, list]) => Object.fromEntries(
+    list.map(id => [id, Math.round(document.querySelector(`${dialog} #${id}`).getBoundingClientRect().height)])
+  ), [dialogSelector, ids]);
+
+  await page.getByRole('button', { name: '+ New job' }).click();
+  await expect(page.getByRole('dialog', { name: 'New scheduled job' })).toBeVisible();
+  const task = await heights('#task-dialog', ['task-name', 'task-priority', 'task-profile', 'task-tier', 'task-type']);
+  expect(new Set(Object.values(task)).size, JSON.stringify(task)).toBe(1);
+  await page.locator('#cancel-task').click();
+
+  await page.getByRole('button', { name: 'Profiles' }).click();
+  await expect(page.getByRole('dialog', { name: 'Harness & workspace setup' })).toBeVisible();
+  const profile = await heights('#profiles-dialog', ['profile-id', 'profile-provider', 'profile-harness', 'profile-workspace', 'profile-base-branch', 'profile-cleanup', 'profile-repository-recent', 'profile-repository']);
+  expect(new Set(Object.values(profile)).size, JSON.stringify(profile)).toBe(1);
+});
+
+test('profile repository controls have accessible names', async ({ page }) => {
+  await loadDashboard(page);
+  await page.getByRole('button', { name: 'Profiles' }).click();
+  await expect(page.getByRole('dialog', { name: 'Harness & workspace setup' })).toBeVisible();
+  await expect(page.locator('#profile-repository-recent')).toHaveAccessibleName('Recently used repositories');
+  await expect(page.locator('#profile-repository')).toHaveAccessibleName('Repository path');
+});
+
+test('a Team seat with no weekly limit renders "not reported" instead of failing', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  const [claude] = dashboard.providers;
+  // OpenUsage Team seats report no account-wide weekly window.
+  delete claude.snapshot.weekly;
+  claude.snapshot.allowances = (claude.snapshot.allowances || []).filter(a => a.key !== 'weekly');
+  claude.snapshot.weekly_unavailable = true;
+  await loadDashboard(page, { dashboard });
+  const card = page.locator('[data-provider-id="claude-main"]');
+  await page.getByRole('button', { name: 'Show Claude usage details' }).click();
+  await expect(card.locator('[data-testid="weekly-not-reported"]')).toContainText('not reported');
+  await expect(card).not.toContainText('NaN');
+  // The compact row: no weekly bar or weekly percent. The number it has is
+  // the 5-hour window, shown and labelled as such, and it says why dispatch holds.
+  await expect(card).not.toContainText(/\d+% weekly/);
+  await expect(card.getByRole('progressbar', { name: /weekly remaining/ })).toHaveCount(0);
+  await expect(card.locator('.provider-copy-line b')).toHaveText('62% 5h');
+  await expect(card.getByRole('progressbar', { name: '62% 5-hour remaining' })).toHaveCount(1);
+  await expect(card.locator('.provider-trigger')).toContainText('5h 62% · resets');
+  await expect(card.locator('.provider-trigger')).toContainText('Weekly not reported');
+  await expect(card.locator('.provider-pressure')).toHaveText('Dispatch held · weekly not reported');
+});
+
+
+
+test('repository validation feedback keeps onboarding on the workspace step and allows correction', async ({ page }) => {
+  const dashboard = dashboardFixture(); dashboard.tasks = [];
+  const state = await loadDashboard(page, { dashboard, profiles: [], waitForReady: false,
+    profileSaveError: 'repository must be an existing directory on this Redline host; choose a local Git repository: /missing/repo',
+  });
+  const guide = page.getByRole('dialog', { name: 'Set up Redline' });
+  await guide.getByRole('button', { name: 'Continue', exact: true }).click();
+  await guide.getByRole('button', { name: 'Continue', exact: true }).click();
+  await page.locator('#onboarding-repository').fill('/missing/repo');
+  await guide.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(page.locator('#onboarding-error')).toContainText('existing directory');
+  await expect(page.locator('[data-onboarding-step="3"]')).toBeVisible();
+  await expect(page.locator('#onboarding-repository')).toHaveValue('/missing/repo');
+  expect(state.profiles).toHaveLength(0);
+  state.profileSaveError = '';
+  await page.locator('#onboarding-repository').fill('/repo/valid');
+  await guide.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(page.locator('[data-onboarding-step="4"]')).toBeVisible();
+  expect(state.profiles[0].repository).toBe('/repo/valid');
+});
+
+test('scheduler setup shows the actual config and local listener without activating scheduling', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  dashboard.scheduler = { enabled: false };
+  dashboard.config_path = "/Users/tester/My Projects/redline's config.yaml";
+  dashboard.listen_address = '127.0.0.1:17436';
+  dashboard.host_os = 'darwin';
+  const state = await loadDashboard(page, { dashboard });
+  await page.getByRole('button', { name: 'Enable scheduling…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Enable automatic scheduling' });
+  await expect(dialog).toBeVisible();
+  await expect(page.locator('#scheduler-config-path')).toHaveText(dashboard.config_path);
+  await expect(page.locator('#scheduler-restart-command')).toContainText('--listen \'127.0.0.1:17436\'');
+  await expect(dialog).toContainText('subscription allowance');
+  await dialog.getByText('Manual configuration', { exact: true }).click();
+  await expect(dialog).toContainText('Ctrl+C');
+  await expect(dialog.getByRole('link', { name: 'Read the scheduling setup guide' })).toHaveAttribute('href', /docs\/getting-started/);
+  expect(state.requests.filter(item => item.method !== 'GET')).toHaveLength(0);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(dialog).toBeHidden();
+});
+
+test('scheduler instructions safely render unknown paths and support Windows hosts', async ({ page }) => {
+  const dashboard = dashboardFixture(); dashboard.scheduler = { enabled: false };
+  await loadDashboard(page, { dashboard });
+  await page.getByRole('button', { name: 'Enable scheduling…' }).click();
+  await page.getByText('Manual configuration', { exact: true }).click();
+  await expect(page.locator('#scheduler-config-fallback')).toBeVisible();
+  await page.getByRole('dialog', { name: 'Enable automatic scheduling' }).getByRole('button', { name: 'Close', exact: true }).click();
+  dashboard.config_path = "C:\\Users\\tester's <img src=x onerror=alert(1)>\\redline.yaml";
+  dashboard.host_os = 'windows'; dashboard.listen_address = '127.0.0.1:18436';
+  await page.evaluate(next => window.__redlineEventSources[0].emit('dashboard', next), dashboard);
+  await page.getByRole('button', { name: 'Enable scheduling…' }).click();
+  await expect(page.locator('#scheduler-config-path')).toHaveText(dashboard.config_path);
+  await expect(page.locator('#scheduler-config-path img')).toHaveCount(0);
+  await expect(page.locator('#scheduler-restart-command')).toContainText("tester's".replace("'", "''"));
+  await expect(page.locator('#scheduler-config-fallback')).toBeHidden();
+});
+
+// A meter shows how much allowance is left: green while healthy, amber below
+// 35% and red below 15%. Red is for trouble, so a healthy bar is never red.
+test('focusable help icons expose their help text to assistive technology', async ({ page }) => {
+  await loadDashboard(page);
+  await page.getByRole('button', { name: '+ New job' }).click();
+  const icons = page.locator('#task-dialog .help[data-help]');
+  expect(await icons.count()).toBeGreaterThan(0);
+  for (const icon of await icons.all()) {
+    const help = await icon.getAttribute('data-help');
+    await expect(icon).toHaveAttribute('role', 'note');
+    expect(await icon.getAttribute('aria-label')).toContain(help);
+  }
+});
+
+test('help icon text stays out of the names of the controls they label', async ({ page }) => {
+  await loadDashboard(page);
+  await page.getByRole('button', { name: 'Profiles' }).click();
+  await expect(page.getByRole('dialog', { name: 'Harness & workspace setup' })).toBeVisible();
+  await expect(page.locator('#profile-provider')).toHaveAccessibleName('Provider account');
+  await expect(page.locator('#profile-harness')).toHaveAccessibleName('Harness');
+  await expect(page.locator('#profile-model-choice')).toHaveAccessibleName('Model');
+  await expect(page.getByRole('note', { name: /^Provider account help: The subscription allowance/ })).toHaveCount(1);
+  await page.locator('#close-profiles').click();
+  await page.getByRole('button', { name: '+ New job' }).click();
+  await expect(page.locator('#task-firesale-interval')).toHaveAttribute('aria-label', 'Firesale interval');
+  await expect(page.locator('#task-runtime-job')).toHaveAttribute('aria-label', 'Existing Hermes job');
+  await expect(page.locator('#task-priority')).toHaveAccessibleName('Priority');
+});
+
+test('allowance bars are green when healthy, amber when low and red when nearly gone', async ({ page }) => {
+  await loadDashboard(page);
+  const fill = await page.evaluate(() => Object.fromEntries([...document.styleSheets].flatMap(sheet => [...sheet.cssRules])
+    .filter(rule => rule.selectorText && /progress-value/.test(rule.selectorText))
+    .flatMap(rule => rule.selectorText.split(',').map(selector => [selector.trim(), rule.style.background || rule.style.backgroundColor]))));
+  for (const bar of ['.compact-progress', '.meter-progress']) {
+    expect(fill[`${bar}::-webkit-progress-value`]).toBe('var(--green)');
+    expect(fill[`${bar}.warn::-webkit-progress-value`]).toBe('var(--amber)');
+  }
+  expect(fill['.meter-progress.danger::-webkit-progress-value']).toBe('rgb(255, 123, 114)');
+});
+
+test('provider usage tiles expose whether their details are expanded', async ({ page }) => {
+  await loadDashboard(page);
+  const claude = page.getByRole('button', { name: 'Show Claude usage details' });
+  const codex = page.getByRole('button', { name: 'Show Codex usage details' });
+  await expect(claude).toHaveAttribute('aria-expanded', 'false');
+  await expect(codex).toHaveAttribute('aria-expanded', 'false');
+  await claude.click();
+  await expect(claude).toHaveAttribute('aria-expanded', 'true');
+  await expect(codex).toHaveAttribute('aria-expanded', 'false');
+  await page.keyboard.press('Escape');
+  // The pointer is still over the tile, so hover keeps its details showing.
+  await expect(claude.locator('xpath=..').locator('.provider-detail')).toBeVisible();
+  await expect(claude).toHaveAttribute('aria-expanded', 'true');
+  await page.mouse.move(5, 5);
+  await expect(claude).toHaveAttribute('aria-expanded', 'false');
+  await page.mouse.click(5, 5);
+  await codex.focus();
+  await expect(codex).toHaveAttribute('aria-expanded', 'true');
+});
+
+test('provider usage tiles report hover-revealed details as expanded', async ({ page }) => {
+  await loadDashboard(page);
+  const claude = page.getByRole('button', { name: 'Show Claude usage details' });
+  await page.mouse.move(5, 5);
+  await expect(claude).toHaveAttribute('aria-expanded', 'false');
+  await claude.hover();
+  await expect(claude.locator('xpath=..').locator('.provider-detail')).toBeVisible();
+  await expect(claude).toHaveAttribute('aria-expanded', 'true');
+  await page.mouse.move(5, 5);
+  await expect(claude).toHaveAttribute('aria-expanded', 'false');
+});
+
+for (const choice of ['enable','queue','conflict','stale','lost','unknown']) {
+  test('first job scheduling choice: ' + choice, async ({page}) => {
+    const dashboard = dashboardFixture();
+    dashboard.tasks = []; dashboard.runs = []; dashboard.scheduler.enabled = false;
+    const state = await loadDashboard(page,{dashboard,waitForReady:false,schedulerError:choice === 'conflict' ? 'Queue changed' : ''});
+    await page.locator('#resume-onboarding').click();
+    await page.locator('#onboarding-job-name').fill('First job');
+    await page.locator('#onboarding-job-prompt').fill('Review one test');
+    await expect(page.locator('#onboarding-next')).toHaveText('Create job & enable scheduling');
+    if (choice === 'stale') state.dashboard.scheduler.enabled = true;
+    if (choice === 'lost' || choice === 'unknown') {
+      await page.route('**/v1/scheduler/enable?*', route => {
+        state.dashboard.scheduler.enabled = true;
+        state.dashboardError = choice === 'unknown';
+        return route.abort();
+      });
+    }
+    await page.locator(['queue','stale'].includes(choice) ? '#queue-only' : '#onboarding-next').click();
+    if (choice === 'stale') {
+      await expect(page.locator('#onboarding-error')).toContainText('Scheduling was turned on');
+      await expect(page.locator('#onboarding-job-prompt')).toHaveValue('Review one test');
+      await expect(page.locator('#queue-only')).toBeHidden();
+      expect(state.tasks['created-task']).toBeUndefined();
+      return;
+    }
+    if (choice === 'lost' || choice === 'unknown') {
+      if (choice === 'lost') await expect(page.locator('#scheduler-banner')).toBeHidden();
+      else await expect(page.locator('#error-banner')).toContainText('Scheduling status is unknown');
+      await expect(page.locator('#scheduler-setup-dialog')).toBeHidden();
+      expect(state.tasks['created-task']).toBeTruthy();
+      return;
+    }
+    await expect(page.locator('#onboarding-dialog')).toBeHidden();
+    if (choice === 'enable') await expect(page.locator('#scheduler-banner')).toBeHidden();
+    if (choice === 'conflict') await expect(page.locator('#scheduler-error')).toContainText('Queue changed');
+    expect(state.requests.filter(r => r.path === '/v1/tasks' && r.method === 'POST')).toHaveLength(1);
+    expect(state.requests.filter(r => r.path === '/v1/scheduler/enable').map(r => r.onlyTask)).toEqual(choice === 'queue' ? [] : ['created-task']);
+  });
+}
+
+test('scheduler controls enable and disable only after confirmation', async ({page}) => {
+  const dashboard = dashboardFixture(); dashboard.scheduler.enabled = false;
+  await loadDashboard(page,{dashboard});
+  await page.locator('#scheduler-setup').click();
+  await page.locator('#scheduler-enable').click();
+  await expect(page.locator('#scheduler-banner')).toBeHidden();
+  await expect(page.locator('#scheduler-stop')).toBeHidden();
+  await page.locator('#settings').click();
+  await page.locator('#scheduler-stop').click();
+  await page.locator('#scheduler-stop-dialog button[value="disable"]').click();
+  await expect(page.locator('#scheduler-banner')).toBeVisible();
 });

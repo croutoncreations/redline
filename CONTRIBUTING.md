@@ -6,28 +6,59 @@ running the test suites, and packaging the macOS app. End-user installation is c
 
 ## Prerequisites
 
-- Go (version pinned in `go.mod`)
-- Node.js and npm (dashboard tests only)
+- Go with automatic toolchain downloads enabled (`go.mod` declares the required version, and Go
+  downloads a compatible toolchain when the installed one is too old)
+- Node.js 20 or later and npm (dashboard tests only)
 - Xcode command-line tools with a recent Swift toolchain (macOS app only)
+- Network access on the first run so Go, npm, Playwright, and SwiftPM can fetch pinned dependencies
+
+Building the service and running its tests do not require provider credentials or spend provider
+quota. A signed-in Codex or Claude CLI is needed for live subscription usage and to run jobs
+through that CLI's harness; a job run with a signed-out CLI fails with login instructions.
 
 ## Run the service from source
 
-Copy and adjust the example config. Redline reuses OpenUsage when it is running, but can collect
-Codex and Claude subscription windows natively when it is unavailable:
+Copy the example config. It is safe to use unchanged for a local smoke test: automatic dispatch is
+off. Edit its providers and policies only when you want to exercise your own accounts. Redline
+reuses OpenUsage when it is running, but can collect Codex and Claude subscription windows natively
+when it is unavailable:
 
 ```bash
 cp config.example.yaml redline.yaml
 go run ./cmd/redline --config redline.yaml serve
+# In another terminal, open an authenticated dashboard session:
+go run ./cmd/redline --config redline.yaml dashboard
 ```
 
+The copy creates `redline.yaml`; starting the service adds `redline.db` and `api-token`, and task
+runs place their artifacts under `.redline/runs`. These local files are ignored by Git. Treat
+`api-token` as a secret even though the API listens only on loopback.
+
 If you already have the native app or another Redline instance running, port `7436` is taken and
-`serve` exits with `bind: address already in use`. Point the source build at a different port with
-`--listen`, then use a matching `--api` value for CLI commands:
+`serve` exits with `bind: address already in use`. Point the source build at any unused loopback
+port with `--listen`, then use the same port in the matching `--api` value for CLI commands (replace
+`17436` below if it is also in use):
 
 ```bash
 go run ./cmd/redline --config redline.yaml serve --listen 127.0.0.1:17436
-go run ./cmd/redline --api http://127.0.0.1:17436 status --provider codex-main
+go run ./cmd/redline --config redline.yaml --api http://127.0.0.1:17436 dashboard
+go run ./cmd/redline --config redline.yaml --api http://127.0.0.1:17436 status --provider codex-main
 ```
+
+The status command reports live usage only when OpenUsage or the provider's signed-in CLI login
+can supply it. Without provider credentials, the service and dashboard still start and explain the
+unavailable account state: `status` says why there is no usage snapshot yet, and `account list`
+shows how to connect each account.
+
+To open the dashboard from a source build, sign the browser in with the `api-token` that `serve`
+created beside `redline.yaml`. Opening the bare URL in a browser returns an HTTP `401` sign-in
+page; the token exchange sets an HttpOnly session cookie and redirects to the clean URL:
+
+```bash
+open "http://127.0.0.1:17436/?access_token=$(<api-token)"   # macOS; use xdg-open on Linux
+```
+
+Use the port you passed to `--listen` (`7436` by default). This only works for loopback addresses.
 
 Only `redline serve` reads configuration and opens SQLite. Every other CLI command is a client of
 the local HTTP API. See [Architecture](docs/architecture.md) for the full picture and
@@ -41,12 +72,17 @@ go vet ./...
 go test -cover ./...
 ```
 
-CI also checks formatting with `test -z "$(gofmt -l .)"`.
+CI also checks formatting with `test -z "$(gofmt -l .)"`, and tests the Green Lane workflow
+helpers with `node --test .github/green-lane/*.test.cjs`.
+
+On macOS, some Go tests save and delete uniquely named synthetic items in your login Keychain.
+They skip when macOS has no default keychain for the test process, such as under a temporary
+`$HOME`.
 
 ### Dashboard (Playwright)
 
 ```bash
-npm install
+npm ci
 npx playwright install chromium # first run only
 npm run test:dashboard
 ```
@@ -55,6 +91,32 @@ The Playwright suite runs the embedded dashboard in an isolated browser with det
 server-sent-event fixtures. It covers task/profile workflows, dynamic harness and model selection,
 run logs, live updates, responsive layout, and loading/error states without touching a live queue or
 using provider quota.
+
+### Relay
+
+CI also tests the relay Worker under `relay/`. If you change it, use Node.js 22.12+
+on the 22.x line or Node.js 24 or later.
+
+```bash
+cd relay
+npm ci
+npm test
+```
+
+See [the relay README](relay/README.md) before deploying.
+
+### Claude Duet beta checks (macOS only)
+
+With the [Duet windows open](docs/profiles-and-tasks.md#claude-duet-on-macos),
+`REDLINE_TEST_DUET=1 go test ./internal/api -run '^TestDuetNativeSetup$' -count=1`
+checks setup and refresh against the running app using a temporary Redline database.
+
+**The following test sends a real task and spends credit.** Only run it with the
+account owner's permission. Hide Duet with ⌘H first. Never set this variable globally.
+
+```sh
+REDLINE_DUET_LIVE=submit-one go test ./internal/api -run '^TestDuetHiddenLiveDispatch$' -count=1 -v
+```
 
 ## macOS app
 
@@ -94,4 +156,5 @@ DMG and its cask are produced locally. See [Releasing](docs/releasing.md).
 - Keep pull requests focused; one behavior change per PR is easiest to review.
 - Add or update tests for behavior you change.
 - Update `CHANGELOG.md` under `[Unreleased]` for user-visible changes.
-- Run the Go and (if the dashboard changed) Playwright suites before opening a PR.
+- Run the Go suite before opening a PR, plus the Playwright or relay suite if you changed the
+  dashboard or relay.

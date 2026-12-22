@@ -72,6 +72,7 @@ func TestCodexRateCardCoversAllModelTiers(t *testing.T) {
 		// gpt-5.6-sol family — highest 5.6 tier
 		{model: "gpt-5.6-sol", wantInput: 125, wantCached: 12.5, wantOutput: 750},
 		{model: "gpt-5.6-sol-20260601", wantInput: 125, wantCached: 12.5, wantOutput: 750},
+		{model: "openai-codex/gpt-5.6-sol", wantInput: 125, wantCached: 12.5, wantOutput: 750},
 
 		// gpt-5.6-terra
 		{model: "gpt-5.6-terra", wantInput: 62.5, wantCached: 6.25, wantOutput: 375},
@@ -139,9 +140,135 @@ func TestCodexRateCardCoversAllModelTiers(t *testing.T) {
 	}
 }
 
+func TestCodexGPT6RateCard(t *testing.T) {
+	cases := []struct {
+		model                 string
+		input, cached, output float64
+	}{
+		{"gpt-6.3-astra", 200, 10, 1000},
+		{"openai-codex/gpt-6.3-astra", 200, 10, 1000},
+		{"gpt-6.3-astra-20261211", 200, 10, 1000},
+		{"gpt-6.2-astra", 200, 10, 1000},
+		{"gpt-6-astra", 250, 25, 1250},
+		{"gpt-6.2-sol", 50, 2.5, 250},
+		{"gpt-6.1-sol", 50, 2.5, 250},
+		{"gpt-6.1-terra", 25, 1.25, 125},
+		{"gpt-6-sol", 50, 5, 250},
+		{"gpt-6-luna", 2.5, .25, 12.5},
+	}
+	for _, tc := range cases {
+		t.Run(tc.model, func(t *testing.T) {
+			got := accounting.Quote(accounting.Usage{Provider: "codex", Model: tc.model, Source: "gatepost-pi",
+				InputTokens: 1_000_000, CacheReadTokens: 1_000_000, OutputTokens: 1_000_000}, time.Now())
+			want := tc.input + tc.cached + tc.output
+			if !got.Priced || got.RateCardVersion != "openai-codex-2026-12-11" || math.Abs(got.Low-want) > .001 || got.High != got.Low {
+				t.Fatalf("quote = %#v, want %v", got, want)
+			}
+		})
+	}
+	for _, model := range []string{"gpt-6.3-astral", "gpt-6.4-astra", "gpt-6"} {
+		if got := accounting.Quote(accounting.Usage{Provider: "codex", Model: model, InputTokens: 100}, time.Now()); got.Priced {
+			t.Fatalf("%s priced: %#v", model, got)
+		}
+	}
+}
+
+func TestClaudeFiveXRateCard(t *testing.T) {
+	at := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+	cases := []struct {
+		model                                 string
+		input, write5m, write1h, read, output float64
+	}{
+		{"claude-fable-5-2", 8, 10, 16, .2, 40},
+		{"claude-mythos-5-2", 8, 10, 16, .2, 40},
+		{"claude-opus-5-5", 4, 5, 8, .2, 20},
+		{"anthropic-cli/claude-opus-5-5", 4, 5, 8, .2, 20},
+		{"claude-sonnet-5-5", 2, 2.5, 4, .1, 10},
+		{"claude-opus-5", 5, 6.25, 10, .5, 25},
+		{"claude-fable-5-1", 10, 12.5, 20, 1, 50},
+		// A dated base ID must not be read as a 5.2 point release.
+		{"claude-fable-5-20260701", 10, 12.5, 20, 1, 50},
+	}
+	for _, tc := range cases {
+		t.Run(tc.model, func(t *testing.T) {
+			got := accounting.Quote(accounting.Usage{Provider: "claude", Model: tc.model, Source: "gatepost-pi",
+				InputTokens: 1_000_000, CacheReadTokens: 1_000_000, CacheCreationTokens: 1_000_000, OutputTokens: 1_000_000}, at)
+			wantLow := tc.input + tc.write5m + tc.read + tc.output
+			wantHigh := tc.input + tc.write1h + tc.read + tc.output
+			if !got.Priced || math.Abs(got.Low-wantLow) > .001 || math.Abs(got.High-wantHigh) > .001 {
+				t.Fatalf("quote = %#v, want %v..%v", got, wantLow, wantHigh)
+			}
+		})
+	}
+}
+
+func TestClaudeHaikuFiveFiveBoundsLongContextPricing(t *testing.T) {
+	got := accounting.Quote(accounting.Usage{Provider: "claude", Model: "claude-haiku-5-5", Source: "gatepost-pi",
+		InputTokens: 1_000_000, OutputTokens: 1_000_000}, time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC))
+	if !got.Priced || got.Quality != accounting.QualityRange || math.Abs(got.Low-.6) > 1e-9 || math.Abs(got.High-3) > 1e-9 {
+		t.Fatalf("quote = %#v, want 0.6..3 range", got)
+	}
+}
+
 func TestCodexUnknownModelIsUnpriced(t *testing.T) {
 	got := accounting.Quote(accounting.Usage{Provider: "codex", Model: "gpt-4o", InputTokens: 100}, time.Now())
 	if got.Priced || got.Reason != "unknown model" {
 		t.Fatalf("quote = %#v", got)
+	}
+}
+
+func TestCodexLookalikeModelIsUnpriced(t *testing.T) {
+	got := accounting.Quote(accounting.Usage{
+		Provider: "codex", Model: "gpt-5.6-solarium", InputTokens: 1_000_000,
+	}, time.Now())
+	if got.Priced || got.Reason != "unknown model" {
+		t.Fatalf("quote = %#v, want unknown model to remain unpriced", got)
+	}
+}
+
+// Antigravity runs are priced at Gemini Developer API standard rates (and the
+// Anthropic card for Claude models), as an API-dollar proxy for plan quota.
+// agy reports cache reads apart from input.
+func TestAntigravityRateCard(t *testing.T) {
+	at := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
+	quote := func(model string, input, output, cacheRead int64) accounting.QuoteResult {
+		return accounting.Quote(accounting.Usage{Provider: "antigravity", Model: model, Source: "redline-run",
+			InputTokens: input, OutputTokens: output, CacheReadTokens: cacheRead}, at)
+	}
+	const m = 1_000_000
+	for _, tc := range []struct {
+		model     string
+		low, high float64
+	}{
+		// input + output + cache read (5% of input) per million.
+		{"gemini-4-hydrogen-low", 1.5 + 7.5 + .075, 1.5 + 7.5 + .075},
+		{"gemini-4-hydrogen-xhigh", 9.075, 9.075},
+		{"gemini-4-neon-medium", 3 + 15 + .15, 18.15},
+		{"gemini-4-carbon-high", 4 + 20 + .2, 24.2},
+		// Orchestrator: between its Hydrogen executor and its planner.
+		{"gemini-pro-orchestrator", 9.075, 24.2},
+		{"gemini-pro-orchestrator-argon", 9.075, 24.2},
+		{"gemini-pro-orchestrator-neon", 9.075, 18.15},
+		// Partner pool: the Anthropic card.
+		{"claude-opus-5-5-high", 4 + 20 + .2, 24.2},
+		{"claude-sonnet-5-5-medium", 2 + 10 + .1, 12.1},
+	} {
+		got := quote(tc.model, m, m, m)
+		if !got.Priced || got.Unit != accounting.UnitUSDAPIEquivalent ||
+			math.Abs(got.Low-tc.low) > 1e-9 || math.Abs(got.High-tc.high) > 1e-9 {
+			t.Fatalf("%s: quote = %#v, want %v..%v", tc.model, got, tc.low, tc.high)
+		}
+	}
+	if got := quote("gemini-4-neon-high", m, 0, 0); got.RateCardVersion != "antigravity-gemini-api-2026-12-13" || got.Quality != accounting.QualityExact {
+		t.Fatalf("version/quality = %#v", got)
+	}
+	// The live Hydrogen Low smoke run: 17,435 input, 555 output, 21,457 cached.
+	if got := quote("gemini-4-hydrogen-low", 17435, 555, 21457); math.Abs(got.Low-0.031924275) > 1e-9 {
+		t.Fatalf("smoke run = %#v", got)
+	}
+	for _, model := range []string{"gemini-3.8-flash", "gpt-6-sol", "mystery", ""} {
+		if got := quote(model, m, m, 0); got.Priced {
+			t.Fatalf("%q priced: %#v", model, got)
+		}
 	}
 }

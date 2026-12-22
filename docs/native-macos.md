@@ -51,8 +51,9 @@ the app.
 
 - Gauge-style status icon with a red limit segment and a state indicator.
 - A state-colored gauge with a usage-sensitive needle plus compact provider logos and weekly
-  availability; the full `WAIT`, `RUN`, `ATTN`, or `OFFLINE` description remains in accessibility
-  text and the quick panel.
+  availability; the full `WAIT`, `RUN`, or `ATTN` description remains in accessibility text and
+  the quick panel. A separate connectivity check reports when Redline itself is offline or failed
+  to start, outside that state vocabulary.
 - Current weekly and five-hour availability for Codex and Claude.
 - Model-specific allowances such as Fable in a provider submenu.
 - Active-run, scheduler, operational-health, and service-ownership summaries.
@@ -63,8 +64,17 @@ the app.
   tasks, the latest dispatch decision, and a link to the full dashboard.
 - Per-provider pause/resume controls and direct native access to recent stdout/stderr and lifecycle
   hook logs.
-- User-enabled macOS notifications when a run completes or fails. Existing run history is treated
-  as a baseline, so enabling notifications does not replay stale alerts.
+- User-enabled macOS notifications when a run starts, completes, or fails, for banked-reset
+  expiry reminders and redemption successes/failures, announced Codex resets, firesale
+  starts/ends, and accounts that need a new Claude Code sign-in or session key. Reset, firesale
+  and account alerts read recorded API deliveries using the local bearer token every 20 seconds;
+  no external notifier is needed. Enable `notifications.enabled`, list those events,
+  and leave `command` empty for record-only mode. Existing history is seeded silently on first
+  use, with the highest delivery ID saved across restarts. Clicking one of these alerts opens the
+  dashboard. Failed runs, redeem-now reminders, failed redemptions and account alerts play a
+  sound; other alerts are silent.
+  Use `redline notification test` or `redline notification test --event all` to send samples after
+  the app has completed its first refresh. See [notifications](runs-and-notifications.md#notifications).
 - Sparkle-backed automatic update checks in configured release builds, plus a manual
   **Check for Updates…** action.
 - Show Dashboard, update and notification setup, refresh, and quit actions.

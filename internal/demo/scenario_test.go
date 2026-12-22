@@ -3,6 +3,7 @@ package demo_test
 import (
 	"context"
 	"encoding/json"
+	"github.com/croutoncreations/redline/internal/config"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,10 +12,11 @@ import (
 
 	"github.com/croutoncreations/redline/internal/decision"
 	"github.com/croutoncreations/redline/internal/demo"
+	"github.com/croutoncreations/redline/internal/domain"
 )
 
 func TestScenariosAreStableAndDocumented(t *testing.T) {
-	want := []string{"overview", "running", "attention", "empty", "decision-wait", "decision-run", "decision-run-near-expiry", "decision-unknown"}
+	want := []string{"overview", "running", "attention", "empty", "decision-wait", "decision-run", "decision-run-near-expiry", "decision-unknown", "multi-account", "api-credits", "claude-credits"}
 	got := demo.Scenarios()
 	if len(got) != len(want) {
 		t.Fatalf("scenarios = %#v", got)
@@ -169,8 +171,196 @@ func TestScenarioRunStates(t *testing.T) {
 	}
 }
 
+func TestExecutorCompletesDecisionTaskWithBelievableResult(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 8, 28, 18, 0, 0, 0, time.UTC)
+	root := t.TempDir()
+	env, err := demo.CreateForProvider(ctx, "decision-run", "codex-main", root, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer env.Close()
+	task, err := env.Database.GetTask(ctx, "demo-decision-task")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := env.Database.AdmitTask(ctx, "take-01", task.ID, "codex-main", "demo-revision", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	executor := demo.Executor{Store: env.Database, Root: root, Now: func() time.Time { return now }, Delay: time.Millisecond}
+	if err := executor.Execute(ctx, run, task, domain.ExecutionProfile{ProviderAccountID: "codex-main", Model: "gpt-5.6"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := env.Database.GetRun(ctx, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != domain.RunCompleted || !strings.Contains(got.Summary, "draft pull request") ||
+		len(got.Artifacts) != 1 || got.Artifacts[0].Type != "pull_request" {
+		t.Fatalf("run = %#v", got)
+	}
+	if !strings.HasPrefix(got.OutputFile, root) {
+		t.Fatalf("output %q escaped demo root %q", got.OutputFile, root)
+	}
+	body, err := os.ReadFile(got.OutputFile)
+	if err != nil || !strings.Contains(string(body), "regression test") {
+		t.Fatalf("transcript=%q err=%v", body, err)
+	}
+}
+
+// A run on the Claude credits demo profile is labelled a Claude run.
+func TestExecutorLabelsClaudeCreditsRunsAsClaude(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 10, 10, 12, 0, 0, 0, time.UTC)
+	root := t.TempDir()
+	env, err := demo.Create(ctx, "claude-credits", root, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer env.Close()
+	task, err := env.Database.GetTask(ctx, "docs-sweep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := env.Database.AdmitTask(ctx, "take-claude-credits", task.ID, "claude-credits", "demo-revision", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	executor := demo.Executor{Store: env.Database, Root: root, Now: func() time.Time { return now }, Delay: time.Millisecond}
+	profile := domain.ExecutionProfile{ProviderAccountID: "claude-credits", HarnessType: "claude-code", Model: "claude-sonnet-4-6"}
+	if err := executor.Execute(ctx, run, task, profile); err != nil {
+		t.Fatal(err)
+	}
+	got, err := env.Database.GetRun(ctx, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ActualProvider != "claude" || got.ActualModel != "claude-sonnet-4-6" {
+		t.Fatalf("run provider/model = %q/%q", got.ActualProvider, got.ActualModel)
+	}
+}
+
+// The API launches executors with context.Background(), so a long recording
+// delay must also end when the demo process shuts down, or Ctrl-C would hang
+// for up to --run-duration.
+func TestExecutorDelayEndsOnShutdown(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 8, 28, 18, 0, 0, 0, time.UTC)
+	root := t.TempDir()
+	env, err := demo.CreateForProvider(ctx, "decision-run", "codex-main", root, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer env.Close()
+	task, err := env.Database.GetTask(ctx, "demo-decision-task")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := env.Database.AdmitTask(ctx, "take-02", task.ID, "codex-main", "demo-revision", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shutdown := make(chan struct{})
+	executor := demo.Executor{Store: env.Database, Root: root, Now: func() time.Time { return now }, Delay: 10 * time.Minute, Shutdown: shutdown}
+	done := make(chan error, 1)
+	go func() {
+		done <- executor.Execute(ctx, run, task, domain.ExecutionProfile{ProviderAccountID: "codex-main"})
+	}()
+	close(shutdown)
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("Execute returned nil after shutdown; want an interruption error")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Execute ignored shutdown and kept waiting out the recording delay")
+	}
+}
+
 func TestUnknownScenarioIsRejected(t *testing.T) {
 	if _, err := demo.Create(context.Background(), "surprise", t.TempDir(), time.Now()); err == nil {
 		t.Fatal("expected unknown scenario error")
+	}
+}
+
+func TestMultiAccountScenarioKeepsEachAccountsOwnUsage(t *testing.T) {
+	now := time.Date(2026, 10, 10, 12, 0, 0, 0, time.UTC)
+	env, err := demo.Create(context.Background(), "multi-account", t.TempDir(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer env.Close()
+	if err := config.ValidateAccountIdentities(env.Config.Providers); err != nil {
+		t.Fatal(err)
+	}
+	for account, want := range map[string]string{"claude-main": "Max 20x", "claude-client": "Team", "claude-side": "Pro"} {
+		got, _, err := env.Database.LatestSnapshot(context.Background(), account, "claude")
+		if err != nil || got.Plan != want || got.Account != account {
+			t.Fatalf("%s = %+v, %v", account, got, err)
+		}
+	}
+}
+
+// The API credits scene adds a synthetic credits account in its firesale
+// window, with a pi job queued against it.
+func TestAPICreditsScenarioShowsAnExpiringBalance(t *testing.T) {
+	now := time.Date(2026, 10, 10, 12, 0, 0, 0, time.UTC)
+	env, err := demo.Create(context.Background(), "api-credits", t.TempDir(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer env.Close()
+	snapshot, _, err := env.Database.LatestSnapshot(context.Background(), "api-credits", config.ProviderAPICredits)
+	if err != nil || snapshot.Credits == nil || snapshot.Credits.PromoRemaining != 62.4 || snapshot.Credits.PaidAvailable != 7.25 {
+		t.Fatalf("snapshot = %+v, %v", snapshot, err)
+	}
+	if !env.Config.Providers["api-credits"].IsAPICredits() {
+		t.Fatal("api-credits is not a credits account")
+	}
+	profiles, err := env.Database.ListProfiles(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, profile := range profiles {
+		found = found || (profile.ProviderAccountID == "api-credits" && profile.HarnessType == "pi")
+	}
+	if !found {
+		t.Fatal("no pi profile on the credits account")
+	}
+}
+
+// The Claude credits scene is the same expiring balance on a synthetic
+// Claude Console organization, with a claude-code job queued against it.
+func TestClaudeCreditsScenarioShowsAnExpiringBalance(t *testing.T) {
+	now := time.Date(2026, 10, 10, 12, 0, 0, 0, time.UTC)
+	env, err := demo.Create(context.Background(), "claude-credits", t.TempDir(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer env.Close()
+	snapshot, _, err := env.Database.LatestSnapshot(context.Background(), "claude-credits", config.ProviderAnthropicAPICredits)
+	if err != nil || snapshot.Credits == nil || snapshot.Credits.PromoRemaining != 62.4 || snapshot.Credits.PaidAvailable != 7.25 {
+		t.Fatalf("snapshot = %+v, %v", snapshot, err)
+	}
+	account := env.Config.Providers["claude-credits"]
+	if account.APICreditsVendor() != config.APICreditsVendorAnthropic || account.APICredits == nil ||
+		!config.ValidConsoleOrganizationID(account.APICredits.OrganizationID) {
+		t.Fatalf("claude-credits = %+v", account)
+	}
+	if _, ok := env.Config.Providers["api-credits"]; ok {
+		t.Fatal("the Claude scene also shows the OpenAI credits account")
+	}
+	profiles, err := env.Database.ListProfiles(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, profile := range profiles {
+		found = found || (profile.ProviderAccountID == "claude-credits" && profile.HarnessType == "claude-code")
+	}
+	if !found {
+		t.Fatal("no claude-code profile on the Claude credits account")
 	}
 }

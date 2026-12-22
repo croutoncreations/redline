@@ -35,12 +35,20 @@ import (
 	"github.com/croutoncreations/redline/internal/launchmetrics"
 	"github.com/croutoncreations/redline/internal/scheduler"
 	"github.com/croutoncreations/redline/internal/store"
+	"github.com/croutoncreations/redline/internal/store/storetest"
 	"github.com/croutoncreations/redline/internal/workspace"
 )
+
+// asyncWait bounds how long tests wait for background work (scheduler dispatch,
+// notification delivery). Every wait returns as soon as the event happens, so
+// this only matters when a test is already failing; it must be large enough
+// that a loaded machine running -race across packages does not trip it.
+const asyncWait = 30 * time.Second
 
 var apiNow = time.Date(2026, 7, 16, 18, 0, 0, 0, time.UTC)
 
 func TestLaunchMetricsReportsAutomaticWaitRate(t *testing.T) {
+	t.Parallel()
 	server, db := newAPIServer(t, codexPayload)
 	for _, attempt := range []domain.DispatchAttempt{
 		{ProviderAccountID: "codex-main", Trigger: "automatic", Outcome: domain.DispatchWait,
@@ -71,7 +79,69 @@ func TestLaunchMetricsReportsAutomaticWaitRate(t *testing.T) {
 	}
 }
 
+func TestLaunchMetricsReportsProfileUsageInWindow(t *testing.T) {
+	t.Parallel()
+	server, db := newAPIServer(t, codexPayload)
+	ctx := context.Background()
+	for _, profile := range []domain.ExecutionProfile{
+		{ID: "codex-profile", ProviderAccountID: "codex-main", HarnessType: "codex-cli", WorkspaceProvider: "existing-directory"},
+		{ID: "claude-profile", ProviderAccountID: "claude-main", HarnessType: "claude-code", WorkspaceProvider: "existing-directory"},
+	} {
+		if err := db.CreateProfile(ctx, profile, apiNow.Add(-30*24*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	finish := func(runID, profileID, account string, completedAt time.Time, observations ...capacity.TokenObservation) {
+		t.Helper()
+		task := domain.Task{ID: "task-" + runID, Name: runID, Prompt: "p", Priority: 50,
+			ExecutionProfileID: profileID, Type: domain.OneOff}
+		if err := db.CreateTask(ctx, task, completedAt.Add(-time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.AdmitTask(ctx, runID, task.ID, account, "rev", completedAt.Add(-time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.RecordDispatchAttempt(ctx, domain.DispatchAttempt{ProviderAccountID: account, Trigger: "automatic",
+			Outcome: domain.DispatchAdmitted, Decision: "RUN", RunID: runID,
+			StartedAt: completedAt.Add(-time.Minute), CompletedAt: completedAt.Add(-time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.CompleteRun(ctx, runID, domain.RunCompletion{State: domain.RunCompleted}, completedAt); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.SaveTokenObservations(ctx, observations); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recent := apiNow.Add(-time.Hour)
+	finish("codex-recent", "codex-profile", "codex-main", recent, capacity.TokenObservation{
+		Provider: "codex", Source: "redline-run", SourceID: "codex-recent", ObservedAt: recent,
+		InputTokens: 10, OutputTokens: 2, CacheReadTokens: 90})
+	old := apiNow.Add(-10 * 24 * time.Hour)
+	finish("codex-old", "codex-profile", "codex-main", old, capacity.TokenObservation{
+		Provider: "codex", Source: "redline-run", SourceID: "codex-old", ObservedAt: old, InputTokens: 1000})
+	finish("claude-recent", "claude-profile", "claude-main", recent)
+
+	var report launchmetrics.Report
+	getJSON(t, server.URL+"/v1/metrics/launch?provider=codex-main&days=7", &report)
+	if len(report.ProfileUsage) != 1 {
+		t.Fatalf("profile usage = %#v", report.ProfileUsage)
+	}
+	usage := report.ProfileUsage[0]
+	if usage.ProfileID != "codex-profile" || usage.ProviderAccountID != "codex-main" || usage.Automatic.TerminalRuns != 1 ||
+		usage.Automatic.Tokens == nil || usage.Automatic.Tokens.Total != 102 || usage.Automatic.Tokens.CacheRead != 90 {
+		t.Fatalf("codex usage = %#v tokens=%#v", usage, usage.Automatic.Tokens)
+	}
+	var unfiltered launchmetrics.Report
+	getJSON(t, server.URL+"/v1/metrics/launch?days=30", &unfiltered)
+	if len(unfiltered.ProfileUsage) != 2 || unfiltered.ProfileUsage[0].ProfileID != "claude-profile" ||
+		unfiltered.ProfileUsage[0].All.Tokens != nil || unfiltered.ProfileUsage[1].All.Tokens.Total != 1102 {
+		t.Fatalf("unfiltered = %#v", unfiltered.ProfileUsage)
+	}
+}
+
 func TestDashboardPageAndAssetsAreServed(t *testing.T) {
+	t.Parallel()
 	server, _ := newAPIServer(t, codexPayload)
 	for _, test := range []struct {
 		path        string
@@ -87,6 +157,11 @@ func TestDashboardPageAndAssetsAreServed(t *testing.T) {
 		{path: "/", contentType: "text/html", contains: "Recently used repositories"},
 		{path: "/", contentType: "text/html", contains: "Allowance routing override"},
 		{path: "/", contentType: "text/html", contains: `id="failure-alert"`},
+		{path: "/", contentType: "text/html", contains: `id="error-banner" class="error-banner" hidden role="alert"`},
+		{path: "/", contentType: "text/html", contains: `id="onboarding-error" class="form-error onboarding-error" hidden role="alert"`},
+		{path: "/", contentType: "text/html", contains: `id="task-form-error" class="form-error" hidden role="alert"`},
+		{path: "/", contentType: "text/html", contains: `id="profile-form-error" class="form-error" hidden role="alert"`},
+		{path: "/", contentType: "text/html", contains: `id="runtime-form-error" class="form-error" hidden role="alert"`},
 		{path: "/", contentType: "text/html", contains: `href="https://www.croutoncreations.com/?utm_source=redline&amp;utm_medium=product&amp;utm_campaign=redline"`},
 		{path: "/", contentType: "text/html", contains: `href="https://buttondown.com/croutoncreations?utm_source=redline&amp;utm_medium=product&amp;utm_campaign=redline"`},
 		{path: "/assets/dashboard.css", contentType: "text/css", contains: ":root"},
@@ -122,6 +197,7 @@ func TestDashboardPageAndAssetsAreServed(t *testing.T) {
 }
 
 func TestMobileDashboardPageAndAssetsAreServed(t *testing.T) {
+	t.Parallel()
 	server, _ := newAPIServer(t, codexPayload)
 	for _, test := range []struct {
 		path        string
@@ -172,6 +248,7 @@ func TestMobileDashboardPageAndAssetsAreServed(t *testing.T) {
 }
 
 func TestServerRejectsDNSRebindingAndCrossOriginRequests(t *testing.T) {
+	t.Parallel()
 	server, _ := newAPIServer(t, codexPayload)
 	for _, test := range []struct {
 		name   string
@@ -218,8 +295,50 @@ func TestServerRejectsDNSRebindingAndCrossOriginRequests(t *testing.T) {
 	}
 }
 
+func TestServerAcceptsCaseInsensitiveBearerScheme(t *testing.T) {
+	t.Parallel()
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	cfg := testConfig("http://unused")
+	cfg.APIToken = "test-token-that-is-at-least-thirty-two-characters"
+	server := httptest.NewServer(api.NewServer(cfg, db, func() time.Time { return apiNow }))
+	defer server.Close()
+
+	for _, test := range []struct {
+		header     string
+		wantStatus int
+	}{
+		{header: "Bearer " + cfg.APIToken, wantStatus: http.StatusOK},
+		{header: "bearer " + cfg.APIToken, wantStatus: http.StatusOK},
+		{header: "BEARER " + cfg.APIToken, wantStatus: http.StatusOK},
+		{header: "Basic " + cfg.APIToken, wantStatus: http.StatusUnauthorized},
+		{header: "Bearer" + cfg.APIToken, wantStatus: http.StatusUnauthorized},
+		{header: "bearer wrong-token", wantStatus: http.StatusUnauthorized},
+	} {
+		// /v1/devices is owner-only, so a 200 proves the master bearer was recognised as the owner.
+		request, err := http.NewRequest(http.MethodGet, server.URL+"/v1/devices", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Authorization", test.header)
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		scheme, _, _ := strings.Cut(test.header, " ")
+		if response.StatusCode != test.wantStatus {
+			t.Fatalf("Authorization scheme %q: status = %d, want %d", scheme, response.StatusCode, test.wantStatus)
+		}
+	}
+}
+
 func TestServerAllowsConfiguredTrustedHostWithSameOriginAndAuthentication(t *testing.T) {
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	t.Parallel()
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +391,8 @@ func TestServerAllowsConfiguredTrustedHostWithSameOriginAndAuthentication(t *tes
 }
 
 func TestServerRejectsProxyThatRewritesRemoteHostToLoopback(t *testing.T) {
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	t.Parallel()
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +413,8 @@ func TestServerRejectsProxyThatRewritesRemoteHostToLoopback(t *testing.T) {
 }
 
 func TestTrustedHostRejectsMobileBootstrapWithoutExternalHTTPS(t *testing.T) {
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	t.Parallel()
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +434,8 @@ func TestTrustedHostRejectsMobileBootstrapWithoutExternalHTTPS(t *testing.T) {
 }
 
 func TestTrustedHostBootstrapsSecureMobileDashboardSession(t *testing.T) {
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	t.Parallel()
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +486,7 @@ func TestTrustedHostBootstrapsSecureMobileDashboardSession(t *testing.T) {
 	redeemRequest.RemoteAddr = "127.0.0.1:54321"
 	handler.ServeHTTP(redeem, redeemRequest)
 	cookies := redeem.Result().Cookies()
-	if redeem.Code != http.StatusNoContent || len(cookies) != 1 || cookies[0].Name != "redline_api_session" ||
+	if redeem.Code != http.StatusNoContent || len(cookies) != 1 || cookies[0].Name != "redline_api_session" || cookies[0].Value == cfg.APIToken ||
 		!cookies[0].HttpOnly || !cookies[0].Secure || cookies[0].SameSite != http.SameSiteStrictMode {
 		t.Fatalf("redeem status=%d cookies=%#v body=%s", redeem.Code, cookies, redeem.Body.String())
 	}
@@ -401,7 +523,8 @@ func TestTrustedHostBootstrapsSecureMobileDashboardSession(t *testing.T) {
 }
 
 func TestServerRequiresBearerOrDashboardSessionWhenTokenConfigured(t *testing.T) {
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	t.Parallel()
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -446,7 +569,7 @@ func TestServerRequiresBearerOrDashboardSessionWhenTokenConfigured(t *testing.T)
 		t.Fatalf("bootstrap status=%d location=%q", resp.StatusCode, resp.Header.Get("Location"))
 	}
 	cookies := resp.Cookies()
-	if len(cookies) != 1 || cookies[0].Name != "redline_api_session" || !cookies[0].HttpOnly ||
+	if len(cookies) != 1 || cookies[0].Name != "redline_api_session" || cookies[0].Value == cfg.APIToken || !cookies[0].HttpOnly ||
 		cookies[0].SameSite != http.SameSiteStrictMode {
 		t.Fatalf("bootstrap cookies = %#v", cookies)
 	}
@@ -466,7 +589,8 @@ func TestServerRequiresBearerOrDashboardSessionWhenTokenConfigured(t *testing.T)
 }
 
 func TestDashboardSessionCookieRenewsWhileInUse(t *testing.T) {
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	t.Parallel()
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -517,7 +641,8 @@ func TestDashboardSessionCookieRenewsWhileInUse(t *testing.T) {
 }
 
 func TestDashboardSessionRenewalOnlyAppliesToValidCookies(t *testing.T) {
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	t.Parallel()
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -565,6 +690,7 @@ func TestDashboardSessionRenewalOnlyAppliesToValidCookies(t *testing.T) {
 }
 
 func TestTaskTemplatesAreEditableStarters(t *testing.T) {
+	t.Parallel()
 	server, _ := newAPIServer(t, codexPayload)
 	resp, err := http.Get(server.URL + "/v1/task-templates")
 	if err != nil {
@@ -580,16 +706,28 @@ func TestTaskTemplatesAreEditableStarters(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&templates); err != nil {
 		t.Fatal(err)
 	}
-	if resp.StatusCode != http.StatusOK || len(templates) != 6 {
+	if resp.StatusCode != http.StatusOK || len(templates) != 16 {
 		t.Fatalf("status=%d templates=%#v", resp.StatusCode, templates)
 	}
 	if templates[0].ID != "bug-hunt" || templates[0].Prompt == "" ||
 		templates[0].MinInterval != 3*24*time.Hour || templates[0].Type != domain.Recurring {
 		t.Fatalf("first template = %#v", templates[0])
 	}
+	for _, id := range []string{"documentation-drift", "ci-warning-cleanup", "release-readiness", "accessibility-repair", "api-contract-drift", "flaky-test-investigation", "incident-runbook", "build-reproducibility", "migration-compatibility", "performance-regression"} {
+		found := false
+		for _, template := range templates {
+			if template.ID == id && template.Prompt != "" {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("editable starter %q is missing from API response", id)
+		}
+	}
 }
 
 func TestDashboardEventsStreamAnImmediateSnapshot(t *testing.T) {
+	t.Parallel()
 	server, _ := newAPIServer(t, codexPayload)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -617,8 +755,167 @@ func TestDashboardEventsStreamAnImmediateSnapshot(t *testing.T) {
 	}
 }
 
+// The dashboard read model carries every run and task, which is most of its
+// weight. A phone renders only the providers and health, so it can ask for
+// those instead of downloading the rest to discard it.
+// A blocked candidate carries its cooldown as a timestamp, not only inside a
+// sentence. Clients that want to say "cooldown for 4h 20m" should not have to
+// parse English out of the reason and re-derive the time.
+// seedCooldownTask creates a recurring task that is inside its cooldown.
+func seedCooldownTask(t *testing.T, db *store.DB) {
+	t.Helper()
+	if err := db.CreateProfile(t.Context(), domain.ExecutionProfile{
+		ID: "cooldown-profile", ProviderAccountID: "codex-main",
+		HarnessType: "codex-cli", WorkspaceProvider: "devx",
+	}, apiNow); err != nil {
+		t.Fatal(err)
+	}
+	lastCompleted := apiNow.Add(-time.Hour)
+	if err := db.CreateTask(t.Context(), domain.Task{
+		ID: "cooling-down", Name: "Cooling down", Priority: 100,
+		ExecutionProfileID: "cooldown-profile", Type: domain.Recurring,
+		MinInterval: 24 * time.Hour, LastCompletedAt: &lastCompleted,
+	}, apiNow); err != nil {
+		t.Fatal(err)
+	}
+	// Candidates are only evaluated once a snapshot exists; without one the
+	// handler short-circuits and never reaches the cooldown check.
+	if err := db.SaveSnapshot(t.Context(), decision.UsageSnapshot{
+		Provider: "codex", Account: "codex-main", ObservedAt: apiNow, Source: "native",
+		Weekly: decision.UsageWindow{Remaining: 0.8, ResetsAt: apiNow.Add(48 * time.Hour)},
+	}, []byte(codexPayload)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCandidatesExposeCooldownAsATimestamp(t *testing.T) {
+	server, db := newAPIServer(t, codexPayload)
+	seedCooldownTask(t, db)
+
+	var response struct {
+		Candidates []struct {
+			TaskID     string     `json:"task_id"`
+			Eligible   bool       `json:"eligible"`
+			Reason     string     `json:"reason"`
+			EligibleAt *time.Time `json:"eligible_at"`
+		} `json:"candidates"`
+	}
+	getJSON(t, server.URL+"/v1/providers/codex-main/candidates", &response)
+
+	var found bool
+	for _, candidate := range response.Candidates {
+		if candidate.TaskID != "cooling-down" {
+			continue
+		}
+		found = true
+		if candidate.Eligible {
+			t.Fatal("a task inside its cooldown is not eligible")
+		}
+		if candidate.EligibleAt == nil {
+			t.Fatalf("a cooldown must be exposed as a timestamp; reason was %q", candidate.Reason)
+		}
+		// The prose stays for existing readers.
+		if !strings.Contains(candidate.Reason, "cooldown until") {
+			t.Errorf("reason = %q", candidate.Reason)
+		}
+	}
+	if !found {
+		t.Fatal("seeded task missing from the candidate list")
+	}
+}
+
+func TestDashboardFieldsSelectorTrimsTheResponse(t *testing.T) {
+	server, _ := newAPIServer(t, codexPayload)
+
+	full := map[string]any{}
+	getJSON(t, server.URL+"/v1/dashboard", &full)
+	for _, key := range []string{"providers", "runs", "tasks", "attempts", "health"} {
+		if _, ok := full[key]; !ok {
+			t.Fatalf("unfiltered response is missing %q", key)
+		}
+	}
+
+	trimmed := map[string]any{}
+	getJSON(t, server.URL+"/v1/dashboard?fields=providers,health", &trimmed)
+
+	if _, ok := trimmed["providers"]; !ok {
+		t.Error("requested field providers is missing")
+	}
+	if _, ok := trimmed["health"]; !ok {
+		t.Error("requested field health is missing")
+	}
+	for _, omitted := range []string{"runs", "tasks", "attempts"} {
+		if _, ok := trimmed[omitted]; ok {
+			t.Errorf("field %q was not requested but was returned", omitted)
+		}
+	}
+
+	// generated_at identifies which snapshot this is, so it is always present:
+	// a client cannot tell stale data from fresh without it.
+	if _, ok := trimmed["generated_at"]; !ok {
+		t.Error("generated_at must always be present")
+	}
+}
+
+// An unknown field name is a client bug. Silently returning everything would
+// hide it until someone wondered why the phone was slow.
+func TestDashboardFieldsSelectorRejectsUnknownFields(t *testing.T) {
+	server, _ := newAPIServer(t, codexPayload)
+	requestStatus(t, http.MethodGet, server.URL+"/v1/dashboard?fields=providers,nonsense", "", http.StatusBadRequest)
+}
+
+// Without the parameter nothing changes, so the web dashboard keeps working.
+func TestDashboardWithoutFieldsIsUnchanged(t *testing.T) {
+	server, _ := newAPIServer(t, codexPayload)
+	body := map[string]any{}
+	getJSON(t, server.URL+"/v1/dashboard", &body)
+	for _, key := range []string{"providers", "runs", "tasks", "attempts", "health", "scheduler"} {
+		if _, ok := body[key]; !ok {
+			t.Errorf("default response lost %q", key)
+		}
+	}
+}
+
+// The stream is where the saving compounds: it re-sends the whole read model
+// every few seconds, so a phone that only renders providers should not receive
+// every run each time.
+func TestDashboardEventsHonourTheFieldsSelector(t *testing.T) {
+	server, _ := newAPIServer(t, codexPayload)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		server.URL+"/v1/dashboard/events?fields=providers,health", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+
+	buffer := make([]byte, 16384)
+	n, err := resp.Body.Read(buffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+
+	body := string(buffer[:n])
+	if !strings.Contains(body, "event: dashboard\n") {
+		t.Fatalf("not an SSE frame: %q", body)
+	}
+	if !strings.Contains(body, `"providers"`) {
+		t.Error("requested field providers is missing from the stream")
+	}
+	if strings.Contains(body, `"runs"`) || strings.Contains(body, `"tasks"`) {
+		t.Errorf("stream carried fields that were not requested: %q", body)
+	}
+}
+
 func TestProfileOptionsExposeDiscoveredHarnessesAndCacheUntilRefresh(t *testing.T) {
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	t.Parallel()
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -649,12 +946,13 @@ func TestProfileOptionsExposeDiscoveredHarnessesAndCacheUntilRefresh(t *testing.
 }
 
 func TestDashboardReadModelIsUsefulAndDoesNotExposePrompts(t *testing.T) {
+	t.Parallel()
 	server, db := newAPIServer(t, codexPayload)
 	if err := db.SetProviderPaused(t.Context(), "codex-main", true); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.SaveSnapshot(t.Context(), decision.UsageSnapshot{
-		Provider: "codex", ObservedAt: apiNow, Weekly: decision.UsageWindow{Remaining: .86, ResetsAt: apiNow.Add(4 * 24 * time.Hour)}, Source: "test",
+		Provider: "codex", Account: "codex-main", ObservedAt: apiNow, Weekly: decision.UsageWindow{Remaining: .86, ResetsAt: apiNow.Add(4 * 24 * time.Hour)}, Source: "test",
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -734,9 +1032,10 @@ func TestDashboardReadModelIsUsefulAndDoesNotExposePrompts(t *testing.T) {
 }
 
 func TestDashboardMarksStoredUsageOlderThanConfiguredMaximumAsStale(t *testing.T) {
+	t.Parallel()
 	server, db := newAPIServer(t, codexPayload)
 	if err := db.SaveSnapshot(t.Context(), decision.UsageSnapshot{
-		Provider:   "claude",
+		Provider: "claude", Account: "claude-main",
 		ObservedAt: apiNow.Add(-time.Hour),
 		Short: &decision.UsageWindow{
 			Remaining: .75, ResetsAt: apiNow.Add(4 * time.Hour),
@@ -768,6 +1067,7 @@ func TestDashboardMarksStoredUsageOlderThanConfiguredMaximumAsStale(t *testing.T
 }
 
 func TestDashboardReportsStoreFailures(t *testing.T) {
+	t.Parallel()
 	server, db := newAPIServer(t, codexPayload)
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
@@ -783,12 +1083,13 @@ func TestDashboardReportsStoreFailures(t *testing.T) {
 }
 
 func TestRunDetailEndpointReturnsRunAndNotFound(t *testing.T) {
+	t.Parallel()
 	server, db := newAPIServer(t, codexPayload)
 	postJSON[domain.ExecutionProfile](t, server.URL+"/v1/profiles", map[string]any{
 		"id": "run-profile", "provider_account_id": "codex-main", "harness_type": "command", "workspace_provider": "existing-directory",
 	})
 	postJSON[domain.Task](t, server.URL+"/v1/tasks", map[string]any{
-		"id": "run-task", "name": "Run task", "execution_profile_id": "run-profile", "type": "one_off",
+		"id": "run-task", "name": "Run task", "prompt": "test", "execution_profile_id": "run-profile", "type": "one_off",
 	})
 	if _, err := db.AdmitTask(t.Context(), "run-detail", "run-task", "codex-main", "revision", apiNow); err != nil {
 		t.Fatal(err)
@@ -802,12 +1103,13 @@ func TestRunDetailEndpointReturnsRunAndNotFound(t *testing.T) {
 }
 
 func TestRunActivityCanBeMarkedRead(t *testing.T) {
+	t.Parallel()
 	server, db := newAPIServer(t, codexPayload)
 	postJSON[domain.ExecutionProfile](t, server.URL+"/v1/profiles", map[string]any{
 		"id": "activity-profile", "provider_account_id": "codex-main", "harness_type": "command", "workspace_provider": "existing-directory",
 	})
 	postJSON[domain.Task](t, server.URL+"/v1/tasks", map[string]any{
-		"id": "activity-task", "name": "Activity task", "execution_profile_id": "activity-profile", "type": "one_off",
+		"id": "activity-task", "name": "Activity task", "prompt": "test", "execution_profile_id": "activity-profile", "type": "one_off",
 	})
 	run, err := db.AdmitTask(t.Context(), "activity-run", "activity-task", "codex-main", "revision", apiNow)
 	if err != nil {
@@ -836,16 +1138,17 @@ func TestRunActivityCanBeMarkedRead(t *testing.T) {
 }
 
 func TestCapacityEndpointCorrelatesStoredLogsAndSnapshots(t *testing.T) {
+	t.Parallel()
 	usage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, claudePayload) }))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
 	shortReset, weeklyReset := apiNow.Add(5*time.Hour), apiNow.Add(5*24*time.Hour)
 	for index, remaining := range []float64{1, .98, .95} {
-		snapshot := decision.UsageSnapshot{Provider: "claude", ObservedAt: apiNow.Add(time.Duration(index) * time.Minute),
+		snapshot := decision.UsageSnapshot{Provider: "claude", Account: "claude-main", ObservedAt: apiNow.Add(time.Duration(index) * time.Minute),
 			Short:  &decision.UsageWindow{Remaining: remaining, ResetsAt: shortReset},
 			Weekly: decision.UsageWindow{Remaining: .80 - float64(index)*.01, ResetsAt: weeklyReset}, Source: "test"}
 		if err := db.SaveSnapshot(t.Context(), snapshot, nil); err != nil {
@@ -853,8 +1156,8 @@ func TestCapacityEndpointCorrelatesStoredLogsAndSnapshots(t *testing.T) {
 		}
 	}
 	_, err = db.SaveTokenObservations(t.Context(), []capacity.TokenObservation{
-		{Provider: "claude", Source: "gatepost", SourceID: "s:1", ObservedAt: apiNow.Add(30 * time.Second), InputTokens: 1000},
-		{Provider: "claude", Source: "gatepost", SourceID: "s:2", ObservedAt: apiNow.Add(90 * time.Second), InputTokens: 4000},
+		{Provider: "claude", Account: "claude-main", Source: "gatepost", SourceID: "s:1", ObservedAt: apiNow.Add(30 * time.Second), InputTokens: 1000},
+		{Provider: "claude", Account: "claude-main", Source: "gatepost", SourceID: "s:2", ObservedAt: apiNow.Add(90 * time.Second), InputTokens: 4000},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -880,6 +1183,7 @@ func TestCapacityEndpointCorrelatesStoredLogsAndSnapshots(t *testing.T) {
 }
 
 func TestTokenSyncIncludesExplicitPiSubscriptionProvider(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	viewerPath := filepath.Join(directory, "viewer.db")
 	piPath := filepath.Join(directory, "pi.jsonl")
@@ -898,7 +1202,7 @@ INSERT INTO sessions VALUES ('pi:s1', 'pi', ?, 1784224800000, 1784224810000);`, 
 		t.Fatal(err)
 	}
 	_ = viewer.Close()
-	db, err := store.Open(filepath.Join(directory, "redline.db"))
+	db, err := storetest.Open(filepath.Join(directory, "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -908,7 +1212,7 @@ INSERT INTO sessions VALUES ('pi:s1', 'pi', ?, 1784224800000, 1784224810000);`, 
 	server := httptest.NewServer(api.NewServer(cfg, db, func() time.Time { return apiNow }))
 	defer server.Close()
 	postJSON[map[string]any](t, server.URL+"/v1/providers/claude-main/token-sync", map[string]any{})
-	observations, err := db.ListTokenObservations(t.Context(), "claude", time.Time{}, time.Time{})
+	observations, err := db.ListTokenObservations(t.Context(), "claude-main", "claude", time.Time{}, time.Time{})
 	if err != nil || len(observations) != 1 || observations[0].Source != "gatepost-pi" || observations[0].CacheReadTokens != 30 {
 		t.Fatalf("observations=%#v err=%v", observations, err)
 	}
@@ -916,7 +1220,7 @@ INSERT INTO sessions VALUES ('pi:s1', 'pi', ?, 1784224800000, 1784224810000);`, 
 
 func TestTokenSyncSkipsGatepostWhenDatabaseNotConfigured(t *testing.T) {
 	directory := t.TempDir()
-	db, err := store.Open(filepath.Join(directory, "redline.db"))
+	db, err := storetest.Open(filepath.Join(directory, "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -935,7 +1239,7 @@ func TestTokenSyncSkipsGatepostWhenDatabaseNotConfigured(t *testing.T) {
 
 func TestTokenSyncSkipsGatepostWhenDatabaseFileMissing(t *testing.T) {
 	directory := t.TempDir()
-	db, err := store.Open(filepath.Join(directory, "redline.db"))
+	db, err := storetest.Open(filepath.Join(directory, "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -954,6 +1258,7 @@ func TestTokenSyncSkipsGatepostWhenDatabaseFileMissing(t *testing.T) {
 }
 
 func TestTokenSyncBackfillsCompletedOwnedRun(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	viewerPath := filepath.Join(directory, "viewer.db")
 	viewer, err := sql.Open("sqlite", viewerPath)
@@ -966,7 +1271,7 @@ CREATE TABLE messages (session_id TEXT, ordinal INTEGER, role TEXT, ts INTEGER, 
 		t.Fatal(err)
 	}
 	_ = viewer.Close()
-	db, err := store.Open(filepath.Join(directory, "redline.db"))
+	db, err := storetest.Open(filepath.Join(directory, "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1010,13 +1315,14 @@ CREATE TABLE messages (session_id TEXT, ordinal INTEGER, role TEXT, ts INTEGER, 
 		t.Fatalf("owned_runs_inserted = %d", result.OwnedRunsInserted)
 	}
 	postJSON[map[string]any](t, server.URL+"/v1/providers/claude-main/token-sync", map[string]any{})
-	observations, err := db.ListTokenObservations(t.Context(), "claude", time.Time{}, time.Time{})
+	observations, err := db.ListTokenObservations(t.Context(), "claude-main", "claude", time.Time{}, time.Time{})
 	if err != nil || len(observations) != 1 || observations[0].Source != "redline-run" || observations[0].CacheReadTokens != 4 {
 		t.Fatalf("observations=%#v err=%v", observations, err)
 	}
 }
 
 func TestServiceTaskAndSimulatedSchedulerFlow(t *testing.T) {
+	t.Parallel()
 	server, db := newAPIServer(t, codexPayload)
 	profile := postJSON[domain.ExecutionProfile](t, server.URL+"/v1/profiles", map[string]any{
 		"id": "codex-devx", "provider_account_id": "codex-main",
@@ -1026,7 +1332,7 @@ func TestServiceTaskAndSimulatedSchedulerFlow(t *testing.T) {
 		t.Fatalf("profile = %#v", profile)
 	}
 	task := postJSON[domain.Task](t, server.URL+"/v1/tasks", map[string]any{
-		"id": "review", "name": "Review auth", "priority": 80,
+		"id": "review", "name": "Review auth", "prompt": "test", "priority": 80,
 		"execution_profile_id": "codex-devx", "type": "one_off",
 	})
 	if task.State != domain.Queued {
@@ -1068,12 +1374,13 @@ func TestServiceTaskAndSimulatedSchedulerFlow(t *testing.T) {
 }
 
 func TestTaskCRUDOverServiceAPI(t *testing.T) {
+	t.Parallel()
 	server, _ := newAPIServer(t, codexPayload)
 	postJSON[domain.ExecutionProfile](t, server.URL+"/v1/profiles", map[string]any{
 		"id": "codex-devx", "provider_account_id": "codex-main", "harness_type": "codex-cli", "workspace_provider": "devx",
 	})
 	postJSON[domain.Task](t, server.URL+"/v1/tasks", map[string]any{
-		"id": "editable", "name": "Before", "priority": 10, "execution_profile_id": "codex-devx", "type": "one_off",
+		"id": "editable", "name": "Before", "prompt": "test", "priority": 10, "execution_profile_id": "codex-devx", "type": "one_off",
 	})
 
 	request, err := http.NewRequest(http.MethodPatch, server.URL+"/v1/tasks/editable", strings.NewReader(`{
@@ -1130,32 +1437,98 @@ func TestTaskCRUDOverServiceAPI(t *testing.T) {
 }
 
 func TestNewTasksDefaultEnabledAndMayBeExplicitlyDisabled(t *testing.T) {
+	t.Parallel()
 	server, _ := newAPIServer(t, codexPayload)
 	postJSON[domain.ExecutionProfile](t, server.URL+"/v1/profiles", map[string]any{
 		"id": "codex-devx", "provider_account_id": "codex-main", "harness_type": "codex-cli", "workspace_provider": "devx",
 	})
 	defaultOn := postJSON[domain.Task](t, server.URL+"/v1/tasks", map[string]any{
-		"id": "default-on", "name": "Default on", "execution_profile_id": "codex-devx", "type": "one_off",
+		"id": "default-on", "name": "Default on", "prompt": "test", "execution_profile_id": "codex-devx", "type": "one_off",
 	})
 	if !defaultOn.Enabled || defaultOn.State != domain.Queued {
 		t.Fatalf("default task = %#v", defaultOn)
 	}
 	explicitlyOff := postJSON[domain.Task](t, server.URL+"/v1/tasks", map[string]any{
-		"id": "explicitly-off", "name": "Explicitly off", "execution_profile_id": "codex-devx", "type": "one_off", "enabled": false,
+		"id": "explicitly-off", "name": "Explicitly off", "prompt": "test", "execution_profile_id": "codex-devx", "type": "one_off", "enabled": false,
 	})
 	if explicitlyOff.Enabled || explicitlyOff.State != domain.Disabled {
 		t.Fatalf("explicitly disabled task = %#v", explicitlyOff)
 	}
 }
 
+func TestTaskWithoutPromptIsRejectedByServiceAPI(t *testing.T) {
+	t.Parallel()
+	server, db := newAPIServer(t, codexPayload)
+	postJSON[domain.ExecutionProfile](t, server.URL+"/v1/profiles", map[string]any{
+		"id": "codex-devx", "provider_account_id": "codex-main",
+		"harness_type": "codex-cli", "workspace_provider": "devx",
+	})
+	requestStatus(t, http.MethodPost, server.URL+"/v1/tasks", `{
+		"id":"missing-prompt", "name":"Missing prompt",
+		"execution_profile_id":"codex-devx", "type":"one_off"
+	}`, http.StatusBadRequest)
+	requestStatus(t, http.MethodGet, server.URL+"/v1/tasks/missing-prompt", ``, http.StatusNotFound)
+	postJSON[domain.Task](t, server.URL+"/v1/tasks", map[string]any{
+		"id": "valid", "name": "Valid", "prompt": "Do work",
+		"execution_profile_id": "codex-devx", "type": "one_off",
+	})
+	requestStatus(t, http.MethodPatch, server.URL+"/v1/tasks/valid", `{"prompt":""}`, http.StatusBadRequest)
+	for _, input := range []string{`"prompt":" \t"`, `"prompt_file":" \n"`, `"runtime_job_id":"job"`} {
+		requestStatus(t, http.MethodPost, server.URL+"/v1/tasks", `{"id":"blank","name":"Blank","execution_profile_id":"codex-devx","type":"one_off",`+input+`}`, http.StatusBadRequest)
+		requestStatus(t, http.MethodGet, server.URL+"/v1/tasks/blank", ``, http.StatusNotFound)
+	}
+	connection := postJSON[domain.RuntimeConnection](t, server.URL+"/v1/runtime-connections", map[string]any{
+		"id": "hermes", "runtime": "hermes", "transport": "gateway", "url": "https://hermes.example",
+	})
+	agentContext := postJSON[domain.AgentContext](t, server.URL+"/v1/agent-contexts", map[string]any{
+		"id": "hermes", "runtime_connection_id": connection.ID, "session_mode": "isolated",
+	})
+	postJSON[domain.ExecutionProfile](t, server.URL+"/v1/profiles", map[string]any{
+		"id": "hermes", "provider_account_id": "codex-main", "agent_context_id": agentContext.ID,
+		"harness_type": "hermes", "workspace_provider": "runtime-owned", "repository": "/srv/redline",
+	})
+	requestStatus(t, http.MethodPost, server.URL+"/v1/tasks", `{"id":"blank-job","name":"Blank job","execution_profile_id":"hermes","type":"one_off","runtime_job_id":" \t"}`, http.StatusBadRequest)
+	postJSON[domain.Task](t, server.URL+"/v1/tasks", map[string]any{
+		"id": "job", "name": "Job", "execution_profile_id": "hermes", "type": "one_off", "runtime_job_id": "existing-job",
+	})
+	requestStatus(t, http.MethodPatch, server.URL+"/v1/tasks/job", `{"runtime_job_id":" \n"}`, http.StatusBadRequest)
+	fallback := postJSON[domain.Task](t, server.URL+"/v1/tasks", map[string]any{
+		"id": "file-fallback", "name": "File fallback", "execution_profile_id": "codex-devx", "type": "one_off", "prompt": " \t", "prompt_file": "task.md",
+	})
+	if fallback.Prompt != "" || fallback.PromptFile != "task.md" {
+		t.Fatalf("blank prompt hides file fallback: %#v", fallback)
+	}
+	fallback = postJSON[domain.Task](t, server.URL+"/v1/tasks", map[string]any{
+		"id": "prompt-fallback", "name": "Prompt fallback", "execution_profile_id": "hermes", "type": "one_off", "prompt": "Do work", "runtime_job_id": " \n",
+	})
+	if fallback.RuntimeJobID != "" || fallback.Prompt != "Do work" {
+		t.Fatalf("blank job hides prompt fallback: %#v", fallback)
+	}
+	requestStatus(t, http.MethodPatch, server.URL+"/v1/tasks/valid", `{"prompt":" \t","prompt_file":"task.md"}`, http.StatusOK)
+	fallback = domain.Task{}
+	getJSON(t, server.URL+"/v1/tasks/valid", &fallback)
+	if fallback.Prompt != "" || fallback.PromptFile != "task.md" {
+		t.Fatalf("PATCH did not normalize blank override: %#v", fallback)
+	}
+	var unchanged domain.Task
+	getJSON(t, server.URL+"/v1/tasks/job", &unchanged)
+	if unchanged.RuntimeJobID != "existing-job" {
+		t.Fatalf("rejected PATCH changed task: %#v", unchanged)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	requestStatus(t, http.MethodPost, server.URL+"/v1/tasks", `{"id":"unavailable","name":"Unavailable","execution_profile_id":"codex-devx","type":"one_off","prompt":"Do work"}`, http.StatusInternalServerError)
+}
+
 func TestExecutionProfileCRUDOverServiceAPI(t *testing.T) {
+	t.Parallel()
 	server, _ := newAPIServer(t, codexPayload)
 	postJSON[domain.ExecutionProfile](t, server.URL+"/v1/profiles", map[string]any{
 		"id": "editable-profile", "provider_account_id": "codex-main", "harness_type": "codex-cli", "workspace_provider": "devx",
 	})
-	request, err := http.NewRequest(http.MethodPatch, server.URL+"/v1/profiles/editable-profile", strings.NewReader(`{
-		"model":"gpt-5.4-mini", "workspace_provider":"git-worktree", "repository":"/repo"
-	}`))
+	repo := onboardingRepository(t)
+	request, err := http.NewRequest(http.MethodPatch, server.URL+"/v1/profiles/editable-profile", strings.NewReader(fmt.Sprintf(`{"model":"gpt-5.4-mini", "workspace_provider":"git-worktree", "repository":%q, "on_usage_limit_command":"./overflow.sh"}`, repo)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1169,7 +1542,8 @@ func TestExecutionProfileCRUDOverServiceAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = response.Body.Close()
-	if response.StatusCode != http.StatusOK || updated.Model != "gpt-5.4-mini" || updated.WorkspaceProvider != "git-worktree" || updated.Repository != "/repo" {
+	if response.StatusCode != http.StatusOK || updated.Model != "gpt-5.4-mini" || updated.WorkspaceProvider != "git-worktree" || updated.Repository != repo ||
+		updated.OnUsageLimitCommand != "./overflow.sh" {
 		t.Fatalf("status=%d profile=%#v", response.StatusCode, updated)
 	}
 	response, err = http.Get(server.URL + "/v1/profiles/editable-profile")
@@ -1192,12 +1566,13 @@ func TestExecutionProfileCRUDOverServiceAPI(t *testing.T) {
 }
 
 func TestListAndTaskControlEndpoints(t *testing.T) {
+	t.Parallel()
 	server, _ := newAPIServer(t, codexPayload)
 	postJSON[domain.ExecutionProfile](t, server.URL+"/v1/profiles", map[string]any{
 		"id": "listed-profile", "provider_account_id": "codex-main", "harness_type": "pi", "model": "openai-codex/gpt-5.6-sol", "workspace_provider": "devx",
 	})
 	postJSON[domain.Task](t, server.URL+"/v1/tasks", map[string]any{
-		"id": "controlled-task", "name": "Controlled", "priority": 42, "execution_profile_id": "listed-profile", "type": "one_off",
+		"id": "controlled-task", "name": "Controlled", "prompt": "test", "priority": 42, "execution_profile_id": "listed-profile", "type": "one_off",
 	})
 
 	var profiles []domain.ExecutionProfile
@@ -1220,10 +1595,11 @@ func TestListAndTaskControlEndpoints(t *testing.T) {
 		t.Fatalf("enabled = %#v", enabled)
 	}
 	requestStatus(t, http.MethodPost, server.URL+"/v1/tasks/missing/disable", `{}`, http.StatusNotFound)
-	requestStatus(t, http.MethodPost, server.URL+"/v1/tasks/controlled-task/archive", `{}`, http.StatusInternalServerError)
+	requestStatus(t, http.MethodPost, server.URL+"/v1/tasks/controlled-task/archive", `{}`, http.StatusNotFound)
 }
 
 func TestProfileAndTaskValidationErrorsOverServiceAPI(t *testing.T) {
+	t.Parallel()
 	server, _ := newAPIServer(t, codexPayload)
 	requestStatus(t, http.MethodPost, server.URL+"/v1/profiles", `{`, http.StatusBadRequest)
 	requestStatus(t, http.MethodPost, server.URL+"/v1/profiles", `{"id":"bad","provider_account_id":"missing","harness_type":"pi","workspace_provider":"devx"}`, http.StatusBadRequest)
@@ -1233,8 +1609,9 @@ func TestProfileAndTaskValidationErrorsOverServiceAPI(t *testing.T) {
 	requestStatus(t, http.MethodPatch, server.URL+"/v1/profiles/valid", `{"provider_account_id":"missing"}`, http.StatusBadRequest)
 	requestStatus(t, http.MethodPost, server.URL+"/v1/tasks", `{`, http.StatusBadRequest)
 	requestStatus(t, http.MethodPost, server.URL+"/v1/tasks", `{"id":"bad-duration","name":"Bad","execution_profile_id":"valid","type":"recurring","min_interval":"never"}`, http.StatusBadRequest)
+	requestStatus(t, http.MethodPost, server.URL+"/v1/tasks", `{"id":"overflow-duration","name":"Bad","execution_profile_id":"valid","type":"recurring","min_interval":"1e100d"}`, http.StatusBadRequest)
 	postJSON[domain.Task](t, server.URL+"/v1/tasks", map[string]any{
-		"id": "valid-task", "name": "Valid", "execution_profile_id": "valid", "type": "one_off",
+		"id": "valid-task", "name": "Valid", "prompt": "test", "execution_profile_id": "valid", "type": "one_off",
 	})
 	requestStatus(t, http.MethodPatch, server.URL+"/v1/tasks/valid-task", `{"min_interval":"never"}`, http.StatusBadRequest)
 	requestStatus(t, http.MethodPatch, server.URL+"/v1/tasks/valid-task", `{"execution_profile_id":"missing"}`, http.StatusBadRequest)
@@ -1242,12 +1619,13 @@ func TestProfileAndTaskValidationErrorsOverServiceAPI(t *testing.T) {
 }
 
 func TestTaskAPIRoundTripsDispatchTier(t *testing.T) {
+	t.Parallel()
 	server, _ := newAPIServer(t, codexPayload)
 	postJSON[domain.ExecutionProfile](t, server.URL+"/v1/profiles", map[string]any{
 		"id": "profile", "provider_account_id": "codex-main", "harness_type": "codex-cli", "workspace_provider": "devx",
 	})
 	task := postJSON[domain.Task](t, server.URL+"/v1/tasks", map[string]any{
-		"id": "filler", "name": "Filler", "execution_profile_id": "profile", "type": "one_off", "dispatch_tier": "expiring",
+		"id": "filler", "name": "Filler", "prompt": "test", "execution_profile_id": "profile", "type": "one_off", "dispatch_tier": "expiring",
 	})
 	if task.DispatchTier != domain.DispatchExpiring {
 		t.Fatalf("task = %#v", task)
@@ -1255,16 +1633,17 @@ func TestTaskAPIRoundTripsDispatchTier(t *testing.T) {
 }
 
 func TestSchedulerUnlocksJobsByDispatchTierBeforeApplyingPriority(t *testing.T) {
+	t.Parallel()
 	payload := `{"providerId":"codex","fetchedAt":"2026-07-16T18:00:00Z","lines":[{"type":"progress","label":"Weekly","used":50,"limit":100,"resetsAt":"2026-07-18T18:00:00Z"}]}`
 	server, _ := newAPIServer(t, payload)
 	postJSON[domain.ExecutionProfile](t, server.URL+"/v1/profiles", map[string]any{
 		"id": "profile", "provider_account_id": "codex-main", "harness_type": "codex-cli", "workspace_provider": "devx",
 	})
 	postJSON[domain.Task](t, server.URL+"/v1/tasks", map[string]any{
-		"id": "deep-filler", "name": "Deep filler", "priority": 100, "execution_profile_id": "profile", "type": "one_off", "dispatch_tier": "expiring",
+		"id": "deep-filler", "name": "Deep filler", "prompt": "test", "priority": 100, "execution_profile_id": "profile", "type": "one_off", "dispatch_tier": "expiring",
 	})
 	postJSON[domain.Task](t, server.URL+"/v1/tasks", map[string]any{
-		"id": "useful-work", "name": "Useful work", "priority": 20, "execution_profile_id": "profile", "type": "one_off", "dispatch_tier": "behind",
+		"id": "useful-work", "name": "Useful work", "prompt": "test", "priority": 20, "execution_profile_id": "profile", "type": "one_off", "dispatch_tier": "behind",
 	})
 	response := postJSON[struct {
 		Result       decision.Result `json:"result"`
@@ -1279,6 +1658,7 @@ func TestSchedulerUnlocksJobsByDispatchTierBeforeApplyingPriority(t *testing.T) 
 }
 
 func TestSchedulerExplainsRecurringTaskCooldown(t *testing.T) {
+	t.Parallel()
 	server, db := newAPIServer(t, codexPayload)
 	if err := db.CreateProfile(t.Context(), domain.ExecutionProfile{
 		ID: "profile", ProviderAccountID: "codex-main", HarnessType: "codex-cli", WorkspaceProvider: "devx",
@@ -1307,12 +1687,125 @@ func TestSchedulerExplainsRecurringTaskCooldown(t *testing.T) {
 	}
 }
 
+func TestSchedulerWaitsForUsageLimitResetBeforeResumingTask(t *testing.T) {
+	t.Parallel()
+	server, db := newAPIServer(t, codexPayload)
+	if err := db.CreateProfile(t.Context(), domain.ExecutionProfile{
+		ID: "profile", ProviderAccountID: "codex-main", HarnessType: "codex-cli", WorkspaceProvider: "devx",
+	}, apiNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateTask(t.Context(), domain.Task{
+		ID: "limited", Name: "Limited", Prompt: "work", Priority: 100, ExecutionProfileID: "profile", Type: domain.OneOff,
+	}, apiNow); err != nil {
+		t.Fatal(err)
+	}
+	run, err := db.AdmitTask(t.Context(), "limited-run", "limited", "codex-main", "", apiNow.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	retryNotBefore := apiNow.Add(2 * time.Hour)
+	if err := db.CompleteRun(t.Context(), run.ID, domain.RunCompletion{
+		State: domain.RunFailed, ExitCode: 1, Outcome: domain.RunOutcomeUsageLimited,
+		Resume: &domain.ResumePlan{After: retryNotBefore},
+	}, apiNow.Add(-30*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
+	response := postJSON[struct {
+		Result       decision.Result `json:"result"`
+		SelectedTask *domain.Task    `json:"selected_task,omitempty"`
+	}](t, server.URL+"/v1/scheduler/evaluate", map[string]any{"provider_account_id": "codex-main"})
+	if response.SelectedTask != nil {
+		t.Fatalf("task dispatched before its usage limit reset: %#v", response)
+	}
+	if len(response.Result.CandidateRejections) != 1 ||
+		!strings.Contains(response.Result.CandidateRejections[0].Reason, "waiting for the usage limit to reset at "+retryNotBefore.Format(time.RFC3339)) {
+		t.Fatalf("rejections = %#v", response.Result.CandidateRejections)
+	}
+	stored, err := db.GetTask(t.Context(), "limited")
+	if err != nil || stored.State != domain.Queued || stored.RetryNotBefore == nil || !stored.RetryNotBefore.Equal(retryNotBefore) {
+		t.Fatalf("task = %#v err=%v", stored, err)
+	}
+	// The dashboard shows the wait; it reads these fields from /v1/dashboard.
+	var dashboard struct {
+		Tasks []struct {
+			ID             string     `json:"id"`
+			RetryNotBefore *time.Time `json:"retry_not_before"`
+		} `json:"tasks"`
+	}
+	getJSON(t, server.URL+"/v1/dashboard", &dashboard)
+	if len(dashboard.Tasks) != 1 || dashboard.Tasks[0].RetryNotBefore == nil || !dashboard.Tasks[0].RetryNotBefore.Equal(retryNotBefore) {
+		t.Fatalf("dashboard tasks = %#v", dashboard.Tasks)
+	}
+}
+
+func TestDispatchingUsageLimitedTaskByIDOverridesResetWait(t *testing.T) {
+	t.Parallel()
+	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	snapshot := decision.UsageSnapshot{
+		Provider: "codex", Account: "codex-main", ObservedAt: apiNow,
+		Weekly: decision.UsageWindow{Remaining: .6, ResetsAt: apiNow.Add(48 * time.Hour)},
+		Source: "test", Confidence: "high",
+	}
+	if err := db.SaveSnapshot(t.Context(), snapshot, []byte(`{"stored":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateProfile(t.Context(), domain.ExecutionProfile{
+		ID: "profile", ProviderAccountID: "codex-main", HarnessType: "codex-cli", WorkspaceProvider: "devx",
+	}, apiNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateTask(t.Context(), domain.Task{
+		ID: "limited", Name: "Limited", Prompt: "work", Priority: 100, ExecutionProfileID: "profile", Type: domain.OneOff,
+	}, apiNow); err != nil {
+		t.Fatal(err)
+	}
+	run, err := db.AdmitTask(t.Context(), "limited-run", "limited", "codex-main", "", apiNow.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CompleteRun(t.Context(), run.ID, domain.RunCompletion{
+		State: domain.RunFailed, ExitCode: 1, Resume: &domain.ResumePlan{After: apiNow.Add(2 * time.Hour)},
+	}, apiNow.Add(-30*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	executed := make(chan domain.Task, 1)
+	handler := api.NewDemoServer(testConfig("http://usage.invalid"), db, func() time.Time { return apiNow },
+		map[string]decision.UsageSnapshot{"codex-main": snapshot}, &fakeHarnessDiscoverer{}, fakeExecutor{
+			execute: func(_ context.Context, _ domain.Run, task domain.Task, _ domain.ExecutionProfile) error {
+				executed <- task
+				return nil
+			},
+		})
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/v1/tasks/limited/dispatch", nil)
+	request.Host = "localhost"
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusAccepted {
+		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	select {
+	case task := <-executed:
+		if task.ID != "limited" {
+			t.Fatalf("executed %q", task.ID)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("usage-limited task was not dispatched on request: %s", recorder.Body.String())
+	}
+}
+
 func TestSchedulerExplainsRepositoryRevisionFailure(t *testing.T) {
+	t.Parallel()
 	usage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprint(w, codexPayload)
 	}))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1347,6 +1840,7 @@ func TestSchedulerExplainsRepositoryRevisionFailure(t *testing.T) {
 }
 
 func TestSchedulerSkipsExhaustedFableAndSelectsOpus(t *testing.T) {
+	t.Parallel()
 	server, db := newAPIServer(t, claudeAllowancePayload(0, 1.0, 23*time.Hour))
 	createClaudeCandidate(t, db, "fable-profile", "fable", "fable", "fable-task", 100)
 	createClaudeCandidate(t, db, "opus-profile", "opus", "", "opus-task", 50)
@@ -1368,7 +1862,183 @@ func TestSchedulerSkipsExhaustedFableAndSelectsOpus(t *testing.T) {
 	}
 }
 
+// A Spark task consumes Spark's own pair of allowances. Its short window is
+// not Codex's account short window, but the configured rolling reserve means
+// the same thing there: background work must leave that fraction for the
+// person using Spark interactively.
+func TestSparkTaskWaitsAtItsModelShortReserve(t *testing.T) {
+	server, db := newAPIServer(t, codexSparkAllowancePayload(.25, .80, .80))
+	createCodexCandidate(t, db, "spark-profile", "gpt-5.3-codex-spark", "spark-task")
+
+	result := postJSON[struct {
+		Result       decision.Result `json:"result"`
+		SelectedTask *domain.Task    `json:"selected_task,omitempty"`
+	}](t, server.URL+"/v1/scheduler/evaluate", map[string]any{"provider_account_id": "codex-main"})
+
+	if result.SelectedTask != nil {
+		t.Fatalf("selected Spark task inside reserve: %#v", result.SelectedTask)
+	}
+	if len(result.Result.CandidateRejections) != 1 ||
+		!strings.Contains(result.Result.CandidateRejections[0].Reason, "model:spark:short reserve is protected") {
+		t.Fatalf("rejections = %#v", result.Result.CandidateRejections)
+	}
+}
+
+func TestSparkTaskFailsClosedWhenItsShortAllowanceIsMissing(t *testing.T) {
+	payload := fmt.Sprintf(`{
+  "providerId":"codex", "fetchedAt":%q,
+  "lines":[
+    {"type":"progress","label":"Weekly","used":20,"limit":100,"periodDurationMs":604800000,"resetsAt":%q},
+    {"type":"progress","label":"Spark Weekly","used":20,"limit":100,"periodDurationMs":604800000,"resetsAt":%q}
+  ]}`,
+		apiNow.Format(time.RFC3339Nano), apiNow.Add(48*time.Hour).Format(time.RFC3339Nano),
+		apiNow.Add(48*time.Hour).Format(time.RFC3339Nano))
+	server, db := newAPIServer(t, payload)
+	createCodexCandidate(t, db, "spark-profile", "gpt-5.3-codex-spark", "spark-task")
+
+	result := postJSON[struct {
+		Result       decision.Result `json:"result"`
+		SelectedTask *domain.Task    `json:"selected_task,omitempty"`
+	}](t, server.URL+"/v1/scheduler/evaluate", map[string]any{"provider_account_id": "codex-main"})
+
+	if result.SelectedTask != nil || len(result.Result.CandidateRejections) != 1 ||
+		!strings.Contains(result.Result.CandidateRejections[0].Reason, "model:spark:short allowance is missing") {
+		t.Fatalf("selected=%#v rejections=%#v", result.SelectedTask, result.Result.CandidateRejections)
+	}
+}
+
+func TestModelGroupWithOnlyShortRoleDoesNotInventAWeeklyRequirement(t *testing.T) {
+	server, db := newAPIServerConfigured(t, codexSparkAllowancePayload(.80, .80, .80), func(cfg *config.Config) {
+		provider := cfg.Providers["codex-main"]
+		provider.ModelGroups = map[string]config.ModelGroup{
+			"spark": {Aliases: []string{"spark"}, RequiredAllowanceRoles: []string{" Short "}},
+		}
+		cfg.Providers["codex-main"] = provider
+	})
+	createCodexCandidate(t, db, "spark-profile", "spark", "spark-task")
+
+	result := postJSON[struct {
+		Result       decision.Result `json:"result"`
+		SelectedTask *domain.Task    `json:"selected_task,omitempty"`
+	}](t, server.URL+"/v1/scheduler/evaluate", map[string]any{"provider_account_id": "codex-main"})
+
+	if result.SelectedTask == nil || strings.Join(result.Result.RequiredPools, ",") != "weekly,model:spark:short" {
+		t.Fatalf("selected=%#v required=%#v", result.SelectedTask, result.Result.RequiredPools)
+	}
+}
+
+func TestSparkTaskRequiresBothSparkAllowancesAboveReserve(t *testing.T) {
+	server, db := newAPIServer(t, codexSparkAllowancePayload(.26, .80, .80))
+	createCodexCandidate(t, db, "spark-profile", "gpt-5.3-codex-spark", "spark-task")
+
+	result := postJSON[struct {
+		Result       decision.Result `json:"result"`
+		SelectedTask *domain.Task    `json:"selected_task,omitempty"`
+	}](t, server.URL+"/v1/scheduler/evaluate", map[string]any{"provider_account_id": "codex-main"})
+
+	if result.SelectedTask == nil || result.SelectedTask.ID != "spark-task" {
+		t.Fatalf("selected=%#v result=%#v", result.SelectedTask, result.Result)
+	}
+	if strings.Join(result.Result.RequiredPools, ",") != "weekly,model:spark:short,model:spark:weekly" {
+		t.Fatalf("required pools = %#v", result.Result.RequiredPools)
+	}
+}
+
+// Verified Claude Ultra (formerly Max 20x) reports no 5-hour window from
+// 2026-10-30; Max (formerly Max 5x) still does. The scheduler must budget the
+// former on the weekly window alone and keep protecting the latter's session.
+func TestClaudeSchedulingFollowsReportedWindowsAcrossPlans(t *testing.T) {
+	t.Parallel()
+	weeklyReset := apiNow.Add(48 * time.Hour).Format(time.RFC3339Nano)
+	shortReset := apiNow.Add(2 * time.Hour).Format(time.RFC3339Nano)
+	for _, tt := range []struct {
+		name, plan, session, wantPools string
+		wantRun                        bool
+	}{
+		{"ultra weekly only", "Ultra", ``, "weekly", true},
+		{"ultra unlimited session", "Ultra", `{"type":"progress","label":"Session","used":0,"limit":0,"resetsAt":""},`, "weekly", true},
+		{"max with session room", "Max", `{"type":"progress","label":"Session","used":10,"limit":100,"resetsAt":"` + shortReset + `"},`, "session,weekly", true},
+		{"max session exhausted", "Max", `{"type":"progress","label":"Session","used":100,"limit":100,"resetsAt":"` + shortReset + `"},`, "", false},
+		{"unknown plan weekly only", "Galaxy", ``, "weekly", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			payload := fmt.Sprintf(`{"providerId":"claude","plan":%q,"fetchedAt":%q,"lines":[%s
+              {"type":"progress","label":"Weekly","used":30,"limit":100,"resetsAt":%q}]}`,
+				tt.plan, apiNow.Format(time.RFC3339Nano), tt.session, weeklyReset)
+			server, db := newAPIServer(t, payload)
+			createClaudeCandidate(t, db, "opus-profile", "opus", "", "backlog", 50)
+			result := postJSON[schedulerResponseForTest](t, server.URL+"/v1/scheduler/evaluate",
+				map[string]any{"provider_account_id": "claude-main"})
+			if ran := result.SelectedTask != nil && result.SelectedTask.ID == "backlog"; ran != tt.wantRun {
+				t.Fatalf("selected=%#v result=%#v, want run=%v", result.SelectedTask, result.Result, tt.wantRun)
+			}
+			if !tt.wantRun {
+				if result.Result.Decision != decision.Wait || result.Result.Reason != "current 5-hour reserve protected" {
+					t.Fatalf("exhausted session should wait on its reserve: %#v", result.Result)
+				}
+				return
+			}
+			if got := strings.Join(result.Result.RequiredPools, ","); got != tt.wantPools {
+				t.Fatalf("required pools = %q, want %q (result %#v)", got, tt.wantPools, result.Result)
+			}
+		})
+	}
+}
+
+// The shipped late policy fills leftover weekly quota on a weekly-only account
+// near its reset, and leaves a five-hour account's decision unchanged.
+func TestShippedLatePolicyFillsWeeklyOnlyAccountsNearReset(t *testing.T) {
+	t.Parallel()
+	example, err := config.Load(filepath.Join("..", "..", "config.example.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	weeklyReset := apiNow.Add(30 * time.Hour).Format(time.RFC3339Nano)
+	shortReset := apiNow.Add(2 * time.Hour).Format(time.RFC3339Nano)
+	for _, tt := range []struct {
+		name, session string
+		wantRun       bool
+		wantMode      decision.Mode
+	}{
+		// 45% left with 30h to go: the late base threshold (24h, 50%) does
+		// not match, but the weekly-only 48h/40% row does. A Max account with
+		// a session window in the same spot keeps its slot decision (WAIT).
+		{"ultra weekly only", ``, true, decision.ModePace},
+		{"max with session", `{"type":"progress","label":"Session","used":10,"limit":100,"resetsAt":"` + shortReset + `"},`, false, decision.ModeSlots},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			payload := fmt.Sprintf(`{"providerId":"claude","fetchedAt":%q,"lines":[%s
+              {"type":"progress","label":"Weekly","used":55,"limit":100,"resetsAt":%q}]}`,
+				apiNow.Format(time.RFC3339Nano), tt.session, weeklyReset)
+			usage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, payload) }))
+			t.Cleanup(usage.Close)
+			db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = db.Close() })
+			cfg := testConfig(usage.URL)
+			cfg.Policies = example.Policies
+			cfg.ActivePolicy = "late"
+			server := httptest.NewServer(api.NewServer(cfg, db, func() time.Time { return apiNow }))
+			t.Cleanup(server.Close)
+			createClaudeCandidate(t, db, "opus-profile", "opus", "", "backlog", 50)
+			result := postJSON[schedulerResponseForTest](t, server.URL+"/v1/scheduler/evaluate",
+				map[string]any{"provider_account_id": "claude-main"})
+			if result.Result.Mode != tt.wantMode || result.Result.Policy != "late" {
+				t.Fatalf("mode/policy = %s/%s, want %s/late: %#v", result.Result.Mode, result.Result.Policy, tt.wantMode, result.Result)
+			}
+			if ran := result.SelectedTask != nil && result.SelectedTask.ID == "backlog"; ran != tt.wantRun {
+				t.Fatalf("selected=%#v result=%#v, want run=%v", result.SelectedTask, result.Result, tt.wantRun)
+			}
+		})
+	}
+}
+
 func TestFablePaceSignalSelectsOnlyFableTask(t *testing.T) {
+	t.Parallel()
 	server, db := newAPIServer(t, claudeAllowancePayload(.60, .40, 48*time.Hour))
 	createClaudeCandidate(t, db, "opus-profile", "opus", "", "opus-task", 100)
 	createClaudeCandidate(t, db, "fable-profile", "claude-fable-5", "", "fable-task", 50)
@@ -1390,6 +2060,7 @@ func TestFablePaceSignalSelectsOnlyFableTask(t *testing.T) {
 }
 
 func TestFableSignalDoesNotReleaseOpusTask(t *testing.T) {
+	t.Parallel()
 	server, db := newAPIServer(t, claudeAllowancePayload(.60, .40, 48*time.Hour))
 	createClaudeCandidate(t, db, "opus-profile", "opus", "", "opus-task", 100)
 
@@ -1403,11 +2074,12 @@ func TestFableSignalDoesNotReleaseOpusTask(t *testing.T) {
 }
 
 func TestExecutionSkipsExhaustedFableAndAdmitsOpus(t *testing.T) {
+	t.Parallel()
 	usage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprint(w, claudeAllowancePayload(0, 1.0, 23*time.Hour))
 	}))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1436,17 +2108,18 @@ func TestExecutionSkipsExhaustedFableAndAdmitsOpus(t *testing.T) {
 		if task.ID != "opus-task" {
 			t.Fatalf("executed task = %#v", task)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(asyncWait):
 		t.Fatal("executor was not called")
 	}
 }
 
 func TestSimulatedSchedulerResolvesTaskRepositoryLikeExecution(t *testing.T) {
+	t.Parallel()
 	usage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprint(w, codexPayload)
 	}))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1482,6 +2155,7 @@ func TestSimulatedSchedulerResolvesTaskRepositoryLikeExecution(t *testing.T) {
 }
 
 func TestServiceProviderStatusAndDecision(t *testing.T) {
+	t.Parallel()
 	server, _ := newAPIServer(t, claudePayload)
 	refresh := postJSON[decision.UsageSnapshot](
 		t, server.URL+"/v1/providers/claude-main/refresh", map[string]any{},
@@ -1507,7 +2181,71 @@ func TestServiceProviderStatusAndDecision(t *testing.T) {
 	}
 }
 
+// A configured account that has never been read must say so, and why. The bare
+// store error ("record not found for provider account") reads like a missing
+// config entry to someone running Redline before signing in to a provider.
+func TestServiceProviderStatusWithoutSnapshotExplainsWhy(t *testing.T) {
+	t.Parallel()
+	server, _ := newAPIServerConfigured(t, "not json", func(cfg *config.Config) {
+		// Pinned so a failed fetch never falls back to this machine's logins.
+		provider := cfg.Providers["codex-main"]
+		provider.UsageSource = "openusage"
+		cfg.Providers["codex-main"] = provider
+	})
+	statusError := func() string {
+		t.Helper()
+		resp, err := http.Get(server.URL + "/v1/providers/codex-main/status")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("status code = %d, want 404", resp.StatusCode)
+		}
+		var body struct {
+			Error string `json:"error"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		return body.Error
+	}
+
+	want := `no usage snapshot yet for provider account "codex-main"; run ` +
+		"`redline usage refresh --provider codex-main` to collect one"
+	if got := statusError(); got != want {
+		t.Fatalf("before any fetch: error = %q, want %q", got, want)
+	}
+
+	resp, err := http.Post(server.URL+"/v1/providers/codex-main/refresh", "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var refresh struct {
+		Error string `json:"error"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&refresh); err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode < 400 || refresh.Error == "" {
+		t.Fatalf("refresh: status=%d error=%q, want a collection failure", resp.StatusCode, refresh.Error)
+	}
+
+	got := statusError()
+	for _, part := range []string{
+		`no usage snapshot yet for provider account "codex-main": `,
+		"decode OpenUsage response",
+		"run `redline account list` for how to connect it",
+	} {
+		if !strings.Contains(got, part) {
+			t.Errorf("after a failed fetch: error %q does not say %q", got, part)
+		}
+	}
+}
+
 func TestServiceHealth(t *testing.T) {
+	t.Parallel()
 	server, _ := newAPIServer(t, claudePayload)
 	resp, err := http.Get(server.URL + "/v1/health")
 	if err != nil {
@@ -1520,6 +2258,7 @@ func TestServiceHealth(t *testing.T) {
 }
 
 func TestDetailedHealthStartsHealthy(t *testing.T) {
+	t.Parallel()
 	server, _ := newAPIServer(t, claudePayload)
 	resp, err := http.Get(server.URL + "/v1/health/details?window=12h")
 	if err != nil {
@@ -1536,6 +2275,7 @@ func TestDetailedHealthStartsHealthy(t *testing.T) {
 }
 
 func TestDetailedHealthRejectsInvalidWindow(t *testing.T) {
+	t.Parallel()
 	server, _ := newAPIServer(t, claudePayload)
 	for _, configured := range []string{"invalid", "0s", "-1h"} {
 		resp, err := http.Get(server.URL + "/v1/health/details?window=" + url.QueryEscape(configured))
@@ -1550,6 +2290,7 @@ func TestDetailedHealthRejectsInvalidWindow(t *testing.T) {
 }
 
 func TestNotificationDeliveryHistoryEndpoint(t *testing.T) {
+	t.Parallel()
 	server, db := newAPIServer(t, claudePayload)
 	id, err := db.CreateNotificationDelivery(t.Context(), domain.EventRunFailed, json.RawMessage(`{"type":"run.failed"}`), apiNow)
 	if err != nil {
@@ -1573,6 +2314,7 @@ func TestNotificationDeliveryHistoryEndpoint(t *testing.T) {
 }
 
 func TestSchedulerStatusIsExposedWhenDisabled(t *testing.T) {
+	t.Parallel()
 	server, _ := newAPIServer(t, claudePayload)
 	resp, err := http.Get(server.URL + "/v1/scheduler/status")
 	if err != nil {
@@ -1589,11 +2331,12 @@ func TestSchedulerStatusIsExposedWhenDisabled(t *testing.T) {
 }
 
 func TestAutomaticSchedulerResolvesEachTaskRepositoryAndRecordsTrigger(t *testing.T) {
+	t.Parallel()
 	usage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprint(w, codexPayload)
 	}))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1630,7 +2373,7 @@ func TestAutomaticSchedulerResolvesEachTaskRepositoryAndRecordsTrigger(t *testin
 		if task.ID != "run" {
 			t.Fatalf("executed task = %#v", task)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(asyncWait):
 		t.Fatal("automatic scheduler did not dispatch")
 	}
 	cancel()
@@ -1645,11 +2388,12 @@ func TestAutomaticSchedulerResolvesEachTaskRepositoryAndRecordsTrigger(t *testin
 }
 
 func TestAutomaticSchedulerFillsConfiguredProviderConcurrency(t *testing.T) {
+	t.Parallel()
 	usage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprint(w, codexPayload)
 	}))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1690,7 +2434,7 @@ func TestAutomaticSchedulerFillsConfiguredProviderConcurrency(t *testing.T) {
 		select {
 		case taskID := <-started:
 			got = append(got, taskID)
-		case <-time.After(time.Second):
+		case <-time.After(asyncWait):
 			t.Fatalf("started = %v; automatic scheduler did not fill concurrency", got)
 		}
 	}
@@ -1708,13 +2452,14 @@ func TestAutomaticSchedulerFillsConfiguredProviderConcurrency(t *testing.T) {
 }
 
 func TestAutomaticSchedulerSkipsActiveProviderWithoutFetchingUsage(t *testing.T) {
+	t.Parallel()
 	var requests atomic.Int32
 	usage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
 		_, _ = fmt.Fprint(w, codexPayload)
 	}))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1741,7 +2486,7 @@ func TestAutomaticSchedulerSkipsActiveProviderWithoutFetchingUsage(t *testing.T)
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	handler.StartScheduler(ctx)
-	deadline := time.Now().Add(time.Second)
+	deadline := time.Now().Add(asyncWait)
 	found := false
 	for time.Now().Before(deadline) {
 		decisions, err := db.ListSchedulerDecisions(t.Context(), "codex-main", 10)
@@ -1768,11 +2513,12 @@ func TestAutomaticSchedulerSkipsActiveProviderWithoutFetchingUsage(t *testing.T)
 }
 
 func TestAutomaticSchedulerPersistsUsageFailureAttempt(t *testing.T) {
+	t.Parallel()
 	usage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "unavailable", http.StatusServiceUnavailable)
 	}))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1784,7 +2530,7 @@ func TestAutomaticSchedulerPersistsUsageFailureAttempt(t *testing.T) {
 	handler := api.NewServer(cfg, db, func() time.Time { return apiNow })
 	ctx, cancel := context.WithCancel(context.Background())
 	handler.StartScheduler(ctx)
-	deadline := time.Now().Add(time.Second)
+	deadline := time.Now().Add(asyncWait)
 	var attempts []domain.DispatchAttempt
 	for time.Now().Before(deadline) {
 		attempts, err = db.ListDispatchAttempts(t.Context(), "codex-main", 10)
@@ -1810,13 +2556,14 @@ func TestAutomaticSchedulerPersistsUsageFailureAttempt(t *testing.T) {
 }
 
 func TestAutomaticSchedulerDoesNotPersistShutdownCancellationAsAnError(t *testing.T) {
+	t.Parallel()
 	requestStarted := make(chan struct{})
 	usage := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		close(requestStarted)
 		<-r.Context().Done()
 	}))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1829,7 +2576,7 @@ func TestAutomaticSchedulerDoesNotPersistShutdownCancellationAsAnError(t *testin
 	handler.StartScheduler(ctx)
 	select {
 	case <-requestStarted:
-	case <-time.After(time.Second):
+	case <-time.After(asyncWait):
 		t.Fatal("usage request did not start")
 	}
 	cancel()
@@ -1863,7 +2610,7 @@ func TestAutomaticSchedulerCompletesHermesRemoteRunAndRecordsUsage(t *testing.T)
 	if err != nil || task.State != domain.Completed {
 		t.Fatalf("task=%#v err=%v", task, err)
 	}
-	observations, err := db.ListTokenObservations(t.Context(), "codex", time.Time{}, time.Time{})
+	observations, err := db.ListTokenObservations(t.Context(), "codex-main", "codex", time.Time{}, time.Time{})
 	if err != nil || len(observations) != 1 || observations[0].SourceID != run.ID ||
 		observations[0].InputTokens != 12 || observations[0].OutputTokens != 2 {
 		t.Fatalf("observations=%#v err=%v", observations, err)
@@ -1876,6 +2623,7 @@ func TestAutomaticSchedulerCompletesHermesRemoteRunAndRecordsUsage(t *testing.T)
 }
 
 func TestAutomaticHermesCredentialFailureLeavesAuditableFailedRun(t *testing.T) {
+	t.Parallel()
 	handler, db := automaticHermesServer(t, "https://gateway.invalid", "REDLINE_MISSING_HERMES_CREDENTIAL")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1906,7 +2654,7 @@ func automaticHermesServer(
 		_, _ = fmt.Fprint(w, codexPayload)
 	}))
 	t.Cleanup(usage.Close)
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1949,7 +2697,7 @@ func automaticHermesServer(
 
 func waitForTaskRun(t *testing.T, db *store.DB, taskID string, state domain.RunState) domain.Run {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(asyncWait)
 	for time.Now().Before(deadline) {
 		runs, err := db.ListRuns(t.Context(), 100)
 		if err != nil {
@@ -2016,6 +2764,7 @@ func hermesSchedulerGateway(t *testing.T, token string) *httptest.Server {
 }
 
 func TestManualExecutePersistsNoTaskAttemptAndListsIt(t *testing.T) {
+	t.Parallel()
 	server, _ := newAPIServer(t, codexPayload)
 	postJSON[map[string]any](t, server.URL+"/v1/scheduler/execute", map[string]any{
 		"provider_account_id": "codex-main",
@@ -2036,6 +2785,7 @@ func TestManualExecutePersistsNoTaskAttemptAndListsIt(t *testing.T) {
 }
 
 func TestPausedManualExecuteIsPersistedBeforeConflictResponse(t *testing.T) {
+	t.Parallel()
 	server, db := newAPIServer(t, codexPayload)
 	postJSON[map[string]any](t, server.URL+"/v1/providers/codex-main/pause", map[string]any{})
 	data, _ := json.Marshal(map[string]string{"provider_account_id": "codex-main"})
@@ -2054,11 +2804,12 @@ func TestPausedManualExecuteIsPersistedBeforeConflictResponse(t *testing.T) {
 }
 
 func TestRunLogsRejectArtifactOutsideConfiguredRoot(t *testing.T) {
+	t.Parallel()
 	usage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprint(w, codexPayload)
 	}))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2099,12 +2850,13 @@ func TestRunLogsRejectArtifactOutsideConfiguredRoot(t *testing.T) {
 }
 
 func TestMissingOptionalLifecycleLogIsAnEmptySuccessfulTail(t *testing.T) {
+	t.Parallel()
 	server, db := newAPIServer(t, codexPayload)
 	postJSON[domain.ExecutionProfile](t, server.URL+"/v1/profiles", map[string]any{
 		"id": "logs-profile", "provider_account_id": "codex-main", "harness_type": "command", "workspace_provider": "existing-directory",
 	})
 	postJSON[domain.Task](t, server.URL+"/v1/tasks", map[string]any{
-		"id": "logs-task", "name": "Logs task", "execution_profile_id": "logs-profile", "type": "one_off",
+		"id": "logs-task", "name": "Logs task", "prompt": "test", "execution_profile_id": "logs-profile", "type": "one_off",
 	})
 	if _, err := db.AdmitTask(t.Context(), "logs-run", "logs-task", "codex-main", "revision", apiNow); err != nil {
 		t.Fatal(err)
@@ -2124,6 +2876,7 @@ func TestMissingOptionalLifecycleLogIsAnEmptySuccessfulTail(t *testing.T) {
 }
 
 func TestEmptyRunListIsJSONArray(t *testing.T) {
+	t.Parallel()
 	server, _ := newAPIServer(t, claudePayload)
 	resp, err := http.Get(server.URL + "/v1/runs")
 	if err != nil {
@@ -2138,6 +2891,7 @@ func TestEmptyRunListIsJSONArray(t *testing.T) {
 }
 
 func TestRunEventsEndpointReturnsTimeline(t *testing.T) {
+	t.Parallel()
 	server, db := newAPIServer(t, codexPayload)
 	now := apiNow
 	profile := domain.ExecutionProfile{ID: "events-profile", ProviderAccountID: "codex-main", HarnessType: "command", WorkspaceProvider: "existing-directory"}
@@ -2172,6 +2926,7 @@ func TestRunEventsEndpointReturnsTimeline(t *testing.T) {
 }
 
 func TestPausedProviderDoesNotSelectTask(t *testing.T) {
+	t.Parallel()
 	server, _ := newAPIServer(t, codexPayload)
 	postJSON[map[string]any](t, server.URL+"/v1/providers/codex-main/pause", map[string]any{})
 	result := postJSON[struct {
@@ -2186,6 +2941,7 @@ func TestPausedProviderDoesNotSelectTask(t *testing.T) {
 }
 
 func TestProviderPolicyOverrideChangesDecisionAndPersistsInDashboard(t *testing.T) {
+	t.Parallel()
 	server, db := newAPIServer(t, codexPayload)
 	initial := postJSON[decisionResponseForTest](t, server.URL+"/v1/providers/codex-main/decision", map[string]any{})
 	if initial.Result.Policy != "standard" || initial.Result.Decision != decision.Admit {
@@ -2267,6 +3023,7 @@ func TestProviderPolicyOverrideChangesDecisionAndPersistsInDashboard(t *testing.
 }
 
 func TestProviderConcurrencyOverridePersistsInDashboardAndCanBeCleared(t *testing.T) {
+	t.Parallel()
 	server, _ := newAPIServer(t, codexPayload)
 	var updated struct {
 		MaxConcurrentRuns int    `json:"max_concurrent_runs"`
@@ -2314,6 +3071,7 @@ func TestProviderConcurrencyOverridePersistsInDashboardAndCanBeCleared(t *testin
 }
 
 func TestCalibrationEndpointAndDecisionUseObservedWindowCost(t *testing.T) {
+	t.Parallel()
 	server, db := newAPIServer(t, claudePayload)
 	weeklyReset := time.Date(2026, 7, 17, 17, 0, 0, 0, time.UTC)
 	for _, snapshot := range []decision.UsageSnapshot{
@@ -2352,7 +3110,7 @@ func TestCalibrationEndpointAndDecisionUseObservedWindowCost(t *testing.T) {
 
 func calibrationSnapshot(observed time.Time, shortRemaining, weeklyRemaining float64, shortReset, weeklyReset time.Time) decision.UsageSnapshot {
 	return decision.UsageSnapshot{
-		Provider: "claude", ObservedAt: observed,
+		Provider: "claude", Account: "claude-main", ObservedAt: observed,
 		Short:  &decision.UsageWindow{Remaining: shortRemaining, ResetsAt: shortReset},
 		Weekly: decision.UsageWindow{Remaining: weeklyRemaining, ResetsAt: weeklyReset},
 		Source: "test", Confidence: "high",
@@ -2360,11 +3118,12 @@ func calibrationSnapshot(observed time.Time, shortRemaining, weeklyRemaining flo
 }
 
 func TestExecuteAdmitsTaskAndStartsExecutor(t *testing.T) {
+	t.Parallel()
 	usage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprint(w, codexPayload)
 	}))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2400,13 +3159,14 @@ func TestExecuteAdmitsTaskAndStartsExecutor(t *testing.T) {
 		if got.ID != response.Run.ID {
 			t.Fatalf("executed run %q, want %q", got.ID, response.Run.ID)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(asyncWait):
 		t.Fatal("executor was not started")
 	}
 }
 
 func TestCandidatePreviewWithoutSnapshotReturnsUnavailableState(t *testing.T) {
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	t.Parallel()
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2445,7 +3205,7 @@ func TestCandidatePreviewWithoutSnapshotReturnsUnavailableState(t *testing.T) {
 	}
 
 	stale := decision.UsageSnapshot{
-		Provider: "codex", ObservedAt: apiNow.Add(-time.Hour),
+		Provider: "codex", Account: "codex-main", ObservedAt: apiNow.Add(-time.Hour),
 		Weekly: decision.UsageWindow{Remaining: .6, ResetsAt: apiNow.Add(48 * time.Hour)},
 		Source: "test", Confidence: "high",
 	}
@@ -2472,14 +3232,15 @@ func TestCandidatePreviewWithoutSnapshotReturnsUnavailableState(t *testing.T) {
 }
 
 func TestCandidatePreviewResolvesSharedProfileRevisionOnce(t *testing.T) {
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	t.Parallel()
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
 	cfg := testConfig("http://usage.invalid")
 	snapshot := decision.UsageSnapshot{
-		Provider: "codex", ObservedAt: apiNow,
+		Provider: "codex", Account: "codex-main", ObservedAt: apiNow,
 		Weekly: decision.UsageWindow{Remaining: .6, ResetsAt: apiNow.Add(48 * time.Hour)},
 		Source: "test", Confidence: "high",
 	}
@@ -2512,14 +3273,15 @@ func TestCandidatePreviewResolvesSharedProfileRevisionOnce(t *testing.T) {
 }
 
 func TestCandidatePreviewIsReadOnlyAndTargetedDispatchCanSelectLowerPriority(t *testing.T) {
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	t.Parallel()
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
 	cfg := testConfig("http://usage.invalid")
 	snapshot := decision.UsageSnapshot{
-		Provider: "codex", ObservedAt: apiNow,
+		Provider: "codex", Account: "codex-main", ObservedAt: apiNow,
 		Weekly: decision.UsageWindow{Remaining: .6, ResetsAt: apiNow.Add(48 * time.Hour)},
 		Source: "test", Confidence: "high",
 	}
@@ -2647,7 +3409,7 @@ func TestCandidatePreviewIsReadOnlyAndTargetedDispatchCanSelectLowerPriority(t *
 		if task.ID != "low" {
 			t.Fatalf("executed task=%q", task.ID)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(asyncWait):
 		t.Fatal("targeted executor was not started")
 	}
 	concurrencyPreview := httptest.NewRecorder()
@@ -2669,6 +3431,7 @@ func TestCandidatePreviewIsReadOnlyAndTargetedDispatchCanSelectLowerPriority(t *
 }
 
 func TestConcurrentExecuteContentionIsWaitNotError(t *testing.T) {
+	t.Parallel()
 	var usageRequests atomic.Int32
 	usageBarrier := make(chan struct{})
 	usage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -2677,13 +3440,13 @@ func TestConcurrentExecuteContentionIsWaitNotError(t *testing.T) {
 		}
 		select {
 		case <-usageBarrier:
-		case <-time.After(time.Second):
+		case <-time.After(asyncWait):
 			t.Error("concurrent usage requests did not reach barrier")
 		}
 		_, _ = fmt.Fprint(w, codexPayload)
 	}))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2703,7 +3466,7 @@ func TestConcurrentExecuteContentionIsWaitNotError(t *testing.T) {
 	})
 	for _, id := range []string{"first", "second"} {
 		postJSON[domain.Task](t, server.URL+"/v1/tasks", map[string]any{
-			"id": id, "name": id, "priority": 50,
+			"id": id, "name": id, "prompt": "test", "priority": 50,
 			"execution_profile_id": "profile", "type": "one_off",
 		})
 	}
@@ -2747,11 +3510,12 @@ func TestConcurrentExecuteContentionIsWaitNotError(t *testing.T) {
 }
 
 func TestConfiguredConcurrencySkipsSaturatedPoolAndAdmitsSharedTask(t *testing.T) {
+	t.Parallel()
 	usage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprint(w, claudeAllowancePayload(1, 1, 24*time.Hour))
 	}))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2782,9 +3546,9 @@ func TestConfiguredConcurrencySkipsSaturatedPoolAndAdmitsSharedTask(t *testing.T
 		postJSON[domain.ExecutionProfile](t, server.URL+"/v1/profiles", profile)
 	}
 	for _, task := range []map[string]any{
-		{"id": "fable-one", "name": "Fable one", "priority": 100, "execution_profile_id": "fable-profile", "type": "one_off"},
-		{"id": "fable-two", "name": "Fable two", "priority": 90, "execution_profile_id": "fable-profile", "type": "one_off"},
-		{"id": "opus", "name": "Opus", "priority": 50, "execution_profile_id": "opus-profile", "type": "one_off"},
+		{"id": "fable-one", "name": "Fable one", "prompt": "test", "priority": 100, "execution_profile_id": "fable-profile", "type": "one_off"},
+		{"id": "fable-two", "name": "Fable two", "prompt": "test", "priority": 90, "execution_profile_id": "fable-profile", "type": "one_off"},
+		{"id": "opus", "name": "Opus", "prompt": "test", "priority": 50, "execution_profile_id": "opus-profile", "type": "one_off"},
 	} {
 		postJSON[domain.Task](t, server.URL+"/v1/tasks", task)
 	}
@@ -2851,11 +3615,12 @@ func TestConfiguredConcurrencySkipsSaturatedPoolAndAdmitsSharedTask(t *testing.T
 }
 
 func TestHermesContextConcurrencyConstrainsHigherProviderLimit(t *testing.T) {
+	t.Parallel()
 	usage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprint(w, codexPayload)
 	}))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2889,7 +3654,7 @@ func TestHermesContextConcurrencyConstrainsHigherProviderLimit(t *testing.T) {
 	})
 	for _, taskID := range []string{"hermes-one", "hermes-two"} {
 		postJSON[domain.Task](t, server.URL+"/v1/tasks", map[string]any{
-			"id": taskID, "name": taskID, "priority": 50,
+			"id": taskID, "name": taskID, "prompt": "test", "priority": 50,
 			"execution_profile_id": profile.ID, "type": "one_off",
 		})
 	}
@@ -2909,11 +3674,12 @@ func TestHermesContextConcurrencyConstrainsHigherProviderLimit(t *testing.T) {
 }
 
 func TestExecuteEndToEndWithRealCommandHarness(t *testing.T) {
+	t.Parallel()
 	usage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprint(w, codexPayload)
 	}))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2943,7 +3709,7 @@ func TestExecuteEndToEndWithRealCommandHarness(t *testing.T) {
 	if response.Run == nil {
 		t.Fatal("expected admitted run")
 	}
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(asyncWait)
 	for time.Now().Before(deadline) {
 		run, err := db.GetRun(t.Context(), response.Run.ID)
 		if err != nil {
@@ -3001,11 +3767,12 @@ func TestExecuteEndToEndWithRealCommandHarness(t *testing.T) {
 }
 
 func TestLifecycleLogStreamUsesManagedArtifact(t *testing.T) {
+	t.Parallel()
 	usage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprint(w, codexPayload)
 	}))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3046,16 +3813,24 @@ func TestLifecycleLogStreamUsesManagedArtifact(t *testing.T) {
 
 func newAPIServer(t *testing.T, payload string) (*httptest.Server, *store.DB) {
 	t.Helper()
+	return newAPIServerConfigured(t, payload, nil)
+}
+
+func newAPIServerConfigured(t *testing.T, payload string, configure func(*config.Config)) (*httptest.Server, *store.DB) {
+	t.Helper()
 	usage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprint(w, payload)
 	}))
 	t.Cleanup(usage.Close)
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	cfg := testConfig(usage.URL)
+	if configure != nil {
+		configure(&cfg)
+	}
 	handler := api.NewServer(cfg, db, func() time.Time { return apiNow })
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
@@ -3063,6 +3838,7 @@ func newAPIServer(t *testing.T, payload string) (*httptest.Server, *store.DB) {
 }
 
 func TestRuntimeConnectionAndAgentContextConfigurationAPI(t *testing.T) {
+	t.Parallel()
 	server, _ := newAPIServer(t, codexPayload)
 	connection := postJSON[domain.RuntimeConnection](t, server.URL+"/v1/runtime-connections", map[string]any{
 		"id": "hermes-pi", "runtime": "hermes", "transport": "gateway",
@@ -3121,6 +3897,7 @@ func TestRuntimeConnectionAndAgentContextConfigurationAPI(t *testing.T) {
 }
 
 func TestRuntimeJobsCanBeDiscoveredAndTriggered(t *testing.T) {
+	t.Parallel()
 	triggered := atomic.Bool{}
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -3157,6 +3934,7 @@ func TestRuntimeJobsCanBeDiscoveredAndTriggered(t *testing.T) {
 }
 
 func TestRuntimeConfigurationAPIUsesEmptyArraysAndRejectsIncompleteHermesProfile(t *testing.T) {
+	t.Parallel()
 	server, _ := newAPIServer(t, codexPayload)
 	var connections []domain.RuntimeConnection
 	getJSON(t, server.URL+"/v1/runtime-connections", &connections)
@@ -3222,6 +4000,34 @@ func createClaudeCandidate(
 	}, apiNow); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func createCodexCandidate(t *testing.T, db *store.DB, profileID, model, taskID string) {
+	t.Helper()
+	if err := db.CreateProfile(t.Context(), domain.ExecutionProfile{
+		ID: profileID, ProviderAccountID: "codex-main", HarnessType: "codex-cli",
+		Model: model, WorkspaceProvider: "devx",
+	}, apiNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateTask(t.Context(), domain.Task{
+		ID: taskID, Name: taskID, Priority: 100, ExecutionProfileID: profileID, Type: domain.OneOff,
+	}, apiNow); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func codexSparkAllowancePayload(short, sparkWeekly, accountWeekly float64) string {
+	return fmt.Sprintf(`{
+  "providerId":"codex", "fetchedAt":%q,
+  "lines":[
+    {"type":"progress","label":"Weekly","used":%f,"limit":100,"periodDurationMs":604800000,"resetsAt":%q},
+    {"type":"progress","label":"Spark","used":%f,"limit":100,"periodDurationMs":18000000,"resetsAt":%q},
+    {"type":"progress","label":"Spark Weekly","used":%f,"limit":100,"periodDurationMs":604800000,"resetsAt":%q}
+  ]}`,
+		apiNow.Format(time.RFC3339Nano), (1-accountWeekly)*100, apiNow.Add(48*time.Hour).Format(time.RFC3339Nano),
+		(1-short)*100, apiNow.Add(4*time.Hour).Format(time.RFC3339Nano),
+		(1-sparkWeekly)*100, apiNow.Add(48*time.Hour).Format(time.RFC3339Nano))
 }
 
 func claudeAllowancePayload(fableRemaining, sharedRemaining float64, untilReset time.Duration) string {
@@ -3368,7 +4174,8 @@ const claudePayload = `{
   ]}`
 
 func TestSessionCookieResponsesAreNeverStorable(t *testing.T) {
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	t.Parallel()
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3429,8 +4236,9 @@ func TestSessionCookieResponsesAreNeverStorable(t *testing.T) {
 // When this fails: bump CACHE in sw.js, then update wantCacheName and
 // wantFingerprint below.
 func TestServiceWorkerCacheNameTracksShellAssets(t *testing.T) {
-	const wantCacheName = "redline-mobile-v3"
-	const wantFingerprint = "2b834f1c2377fc40"
+	t.Parallel()
+	const wantCacheName = "redline-mobile-v40"
+	const wantFingerprint = "1a2d008df99c01e2"
 
 	worker, err := os.ReadFile(filepath.Join("dashboard", "sw.js"))
 	if err != nil {
@@ -3480,7 +4288,8 @@ func TestServiceWorkerCacheNameTracksShellAssets(t *testing.T) {
 // is not reachable from any current handler and is not covered here; it is
 // hardening for future streaming handlers.
 func TestSessionCookieStreamsAreNeverStorable(t *testing.T) {
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	t.Parallel()
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3514,4 +4323,150 @@ func TestSessionCookieStreamsAreNeverStorable(t *testing.T) {
 	if !strings.Contains(recorder.Body.String(), "event: dashboard") {
 		t.Fatal("event stream produced no events through the wrapper")
 	}
+}
+
+// Gatepost logs which provider spent tokens, not which login. Only the
+// provider's single account on the default login takes them: a profile or
+// OpenUsage-card account, or one beside a switched-off sibling, must not
+// absorb tokens another login may have spent.
+func TestTokenSyncAttributesGatepostOnlyToTheDefaultLogin(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*config.Config)
+		want   int
+	}{
+		{"default login", nil, 1},
+		{"profile account", func(cfg *config.Config) {
+			p := cfg.Providers["claude-main"]
+			p.UsageSource, p.ClaudeConfigDir = "native", "/p/.claude-cc-frank"
+			cfg.Providers["claude-main"] = p
+		}, 0},
+		{"card account", func(cfg *config.Config) {
+			p := cfg.Providers["claude-main"]
+			p.UsageSource, p.OpenUsageCard = "openusage", "claude@ab12cd34"
+			cfg.Providers["claude-main"] = p
+		}, 0},
+		{"disabled sibling", func(cfg *config.Config) {
+			cfg.DisabledAccounts = map[string]config.ManagedAccount{"claude-old": {ID: "claude-old", Provider: "claude", Disabled: true}}
+		}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			directory := t.TempDir()
+			viewerPath := filepath.Join(directory, "viewer.db")
+			piPath := filepath.Join(directory, "pi.jsonl")
+			if err := os.WriteFile(piPath, []byte(`{"type":"message","id":"m1","timestamp":"2026-07-16T18:00:01Z","message":{"role":"assistant","provider":"anthropic-cli","model":"claude-opus","usage":{"input":10,"output":2,"cacheRead":30,"cacheWrite":4}}}
+`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			viewer, err := sql.Open("sqlite", viewerPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := viewer.Exec(`CREATE TABLE sessions (id TEXT PRIMARY KEY, agent TEXT NOT NULL, source_path TEXT, started_at INTEGER, ended_at INTEGER);
+CREATE TABLE messages (session_id TEXT, ordinal INTEGER, role TEXT, ts INTEGER, model TEXT, context_tokens INTEGER, output_tokens INTEGER);
+INSERT INTO sessions VALUES ('pi:s1', 'pi', ?, 1784224800000, 1784224810000);`, piPath); err != nil {
+				t.Fatal(err)
+			}
+			_ = viewer.Close()
+			db, err := storetest.Open(filepath.Join(directory, "redline.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			cfg := testConfig("http://127.0.0.1:1")
+			cfg.UsageMonitor.GatepostDatabase = viewerPath
+			if tc.change != nil {
+				tc.change(&cfg)
+			}
+			server := httptest.NewServer(api.NewServer(cfg, db, func() time.Time { return apiNow }))
+			defer server.Close()
+			postJSON[map[string]any](t, server.URL+"/v1/providers/claude-main/token-sync", map[string]any{})
+			observations, err := db.ListTokenObservations(t.Context(), "claude-main", "claude", time.Time{}, time.Time{})
+			if err != nil || len(observations) != tc.want {
+				t.Fatalf("observations=%d want %d err=%v", len(observations), tc.want, err)
+			}
+		})
+	}
+}
+
+func TestSchedulerHoldsUsageLimitedTaskUntilReset(t *testing.T) {
+	t.Parallel()
+	server, db := newAPIServer(t, codexPayload)
+	if err := db.CreateProfile(t.Context(), domain.ExecutionProfile{
+		ID: "profile", ProviderAccountID: "codex-main", HarnessType: "codex-cli", WorkspaceProvider: "devx", RetryAfterUsageLimit: true,
+	}, apiNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateTask(t.Context(), domain.Task{
+		ID: "limited", Name: "Limited", Prompt: "p", Priority: 100, ExecutionProfileID: "profile", Type: domain.OneOff,
+	}, apiNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.AdmitTask(t.Context(), "run", "limited", "codex-main", "", apiNow.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	hold := apiNow.Add(2 * time.Hour)
+	if err := db.CompleteRun(t.Context(), "run", domain.RunCompletion{State: domain.RunFailed, ExitCode: 1, Resume: &domain.ResumePlan{After: hold}}, apiNow.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	response := postJSON[struct {
+		Result       decision.Result `json:"result"`
+		SelectedTask *domain.Task    `json:"selected_task,omitempty"`
+	}](t, server.URL+"/v1/scheduler/evaluate", map[string]any{"provider_account_id": "codex-main"})
+	if response.SelectedTask != nil || len(response.Result.CandidateRejections) != 1 ||
+		!strings.Contains(response.Result.CandidateRejections[0].Reason, "waiting for the usage limit to reset at") {
+		t.Fatalf("response = %#v", response)
+	}
+}
+
+func TestLiveScheduling(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("scheduler:\n  enabled: false # preserve\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	server, _ := newAPIServerConfigured(t, codexPayload, func(c *config.Config) { c.SourcePath = path; c.Scheduler.Enabled = false })
+	postJSON[domain.ExecutionProfile](t, server.URL+"/v1/profiles", map[string]any{"id": "profile", "provider_account_id": "codex-main", "harness_type": "command", "workspace_provider": "existing-directory"})
+	add := func(id string) {
+		postJSON[domain.Task](t, server.URL+"/v1/tasks", map[string]any{"id": id, "name": "job", "prompt": "test", "execution_profile_id": "profile", "type": "one_off"})
+	}
+	add("first")
+	set := func(action string, code int, want bool) {
+		t.Helper()
+		resp, err := http.Post(server.URL+"/v1/scheduler/"+action, "application/json", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var status struct{ Enabled bool }
+		getJSON(t, server.URL+"/v1/scheduler/status", &status)
+		if resp.StatusCode != code || status.Enabled != want {
+			t.Fatalf("%s returned %d, enabled %v", action, resp.StatusCode, status.Enabled)
+		}
+	}
+	set("enable?only_task_id=wrong", 409, false)
+	set("enable?only_task_id=first", 200, true)
+	// A second client switched scheduling on after the wizard offered Queue only.
+	resp, err := http.Post(server.URL+"/v1/tasks", "application/json", strings.NewReader(`{"name":"waiting","prompt":"test","type":"one_off","execution_profile_id":"profile","require_scheduler_off":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("stale queue-only save returned %d, want conflict", resp.StatusCode)
+	}
+	set("enable?only_task_id=first", 409, true)
+	set("enable", 200, true)
+	data, _ := os.ReadFile(path)
+	if !strings.Contains(string(data), "true # preserve") {
+		t.Fatal(string(data))
+	}
+	set("disable", 200, false)
+	add("second")
+	set("enable?only_task_id=first", 409, false)
+	set("enable", 200, true)
+	set("disable", 200, false)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	set("enable", 409, false)
 }

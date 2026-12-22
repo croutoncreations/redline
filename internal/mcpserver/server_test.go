@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -65,6 +66,7 @@ func TestServerExposesAgentToolsWithSafetyAnnotations(t *testing.T) {
 		"redline_task_create",
 		"redline_task_update",
 		"redline_task_control",
+		"redline_task_delete",
 		"redline_profile_create",
 		"redline_profile_update",
 		"redline_profile_delete",
@@ -77,6 +79,7 @@ func TestServerExposesAgentToolsWithSafetyAnnotations(t *testing.T) {
 		"redline_agent_context_delete",
 		"redline_provider_control",
 		"redline_provider_concurrency",
+		"redline_scheduler_control",
 		"redline_scheduler_evaluate",
 		"redline_scheduler_dispatch",
 	}
@@ -132,6 +135,14 @@ func TestServerExposesAgentToolsWithSafetyAnnotations(t *testing.T) {
 	}
 	if tools["redline_profile_delete"].Annotations.IdempotentHint {
 		t.Fatal("profile delete should not be annotated idempotent because a repeated delete returns not found")
+	}
+	if tools["redline_task_delete"].Annotations == nil || tools["redline_task_delete"].Annotations.ReadOnlyHint ||
+		tools["redline_task_delete"].Annotations.DestructiveHint == nil ||
+		!*tools["redline_task_delete"].Annotations.DestructiveHint {
+		t.Fatal("task delete should be annotated as mutating and destructive")
+	}
+	if tools["redline_task_delete"].Annotations.IdempotentHint {
+		t.Fatal("task delete should not be annotated idempotent because a repeated delete returns not found")
 	}
 	if tools["redline_runtime_connection_delete"].Annotations == nil ||
 		tools["redline_runtime_connection_delete"].Annotations.DestructiveHint == nil ||
@@ -195,6 +206,63 @@ func TestHermesRuntimeAndContextToolsUseServiceAPI(t *testing.T) {
 	})
 	if contextResult.IsError || !createdContext {
 		t.Fatalf("context=%s called=%t", contentText(contextResult), createdContext)
+	}
+}
+
+func TestRuntimeInventoryListsHonorDocumentedBounds(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/runtime-connections", func(w http.ResponseWriter, _ *http.Request) {
+		items := make([]map[string]any, 105)
+		for index := range items {
+			items[index] = map[string]any{
+				"id": fmt.Sprintf("runtime-%03d", index), "runtime": "hermes",
+				"transport": "local", "max_concurrent_runs": 1,
+			}
+		}
+		_ = json.NewEncoder(w).Encode(items)
+	})
+	mux.HandleFunc("GET /v1/agent-contexts", func(w http.ResponseWriter, _ *http.Request) {
+		items := make([]map[string]any, 105)
+		for index := range items {
+			items[index] = map[string]any{
+				"id":                    fmt.Sprintf("context-%03d", index),
+				"runtime_connection_id": "runtime-000", "session_mode": "isolated",
+				"max_concurrent_runs": 1,
+			}
+		}
+		_ = json.NewEncoder(w).Encode(items)
+	})
+	session := connect(t, mux)
+
+	for _, tool := range []string{"redline_runtime_connections_list", "redline_agent_contexts_list"} {
+		t.Run(tool+" default", func(t *testing.T) {
+			result := callTool(t, session, tool, map[string]any{})
+			if result.IsError {
+				t.Fatalf("list error: %s", contentText(result))
+			}
+			var output struct {
+				Count     int  `json:"count"`
+				Truncated bool `json:"truncated"`
+			}
+			decodeStructured(t, result, &output)
+			if output.Count != 20 || !output.Truncated {
+				t.Fatalf("output = %#v, want the documented default limit with truncation", output)
+			}
+		})
+		t.Run(tool+" cap", func(t *testing.T) {
+			result := callTool(t, session, tool, map[string]any{"limit": 200})
+			if result.IsError {
+				t.Fatalf("list error: %s", contentText(result))
+			}
+			var output struct {
+				Count     int  `json:"count"`
+				Truncated bool `json:"truncated"`
+			}
+			decodeStructured(t, result, &output)
+			if output.Count != 100 || !output.Truncated {
+				t.Fatalf("output = %#v, want the documented maximum limit with truncation", output)
+			}
+		})
 	}
 }
 
@@ -294,6 +362,132 @@ func TestRunEventsBoundLargePayloads(t *testing.T) {
 	}
 }
 
+// store.ListRunEvents selects the newest `limit` rows (ORDER BY id DESC) and
+// re-sorts them ascending, so the terminal event is last. Trimming the tail
+// dropped exactly the event an agent polling for completion waits on.
+func TestRunEventsKeepsMostRecentWhenTruncated(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/runs/run-1/events", func(w http.ResponseWriter, r *http.Request) {
+		// Mirror the real endpoint: honor `limit`, return oldest-first.
+		all := []map[string]any{
+			{"id": 1, "run_id": "run-1", "type": "run.started", "occurred_at": "2026-07-24T12:00:00Z", "payload": map[string]any{}},
+			{"id": 2, "run_id": "run-1", "type": "workspace.prepared", "occurred_at": "2026-07-24T12:00:01Z", "payload": map[string]any{}},
+			{"id": 3, "run_id": "run-1", "type": "run.completed", "occurred_at": "2026-07-24T12:00:02Z", "payload": map[string]any{}},
+		}
+		if raw := r.URL.Query().Get("limit"); raw != "" {
+			limit, err := strconv.Atoi(raw)
+			if err != nil {
+				t.Errorf("limit = %q, want an integer", raw)
+			} else if limit < len(all) {
+				all = all[len(all)-limit:]
+			}
+		}
+		_ = json.NewEncoder(w).Encode(all)
+	})
+	session := connect(t, mux)
+	result := callTool(t, session, "redline_run_events", map[string]any{
+		"run_id": "run-1", "limit": 2,
+	})
+	if result.IsError {
+		t.Fatalf("events error: %s", contentText(result))
+	}
+	encoded, err := json.Marshal(result.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encoded), `"type":"run.completed"`) {
+		t.Fatalf("truncation dropped the newest event: %s", encoded)
+	}
+	if strings.Contains(string(encoded), `"type":"run.started"`) {
+		t.Fatalf("truncation should drop the oldest event, got: %s", encoded)
+	}
+}
+
+// /v1/runs defaults to 50 rows when no limit is sent, so a request for more
+// silently returned 50 and reported them as untruncated.
+func TestRunsListForwardsRequestedLimit(t *testing.T) {
+	const available = 200
+	var sawQuery string
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/runs", func(w http.ResponseWriter, r *http.Request) {
+		sawQuery = r.URL.RawQuery
+		// Mirror internal/api.listRuns -> store.ListRuns: absent or
+		// non-positive limit falls back to 50.
+		limit := 50
+		if raw := r.URL.Query().Get("limit"); raw != "" {
+			parsed, err := strconv.Atoi(raw)
+			if err != nil {
+				t.Errorf("limit = %q, want an integer", raw)
+			} else if parsed > 0 {
+				limit = parsed
+			}
+		}
+		limit = min(limit, available)
+		runs := make([]map[string]any, 0, limit)
+		for i := range limit {
+			runs = append(runs, map[string]any{
+				"id": fmt.Sprintf("run-%d", i), "task_id": "task-1",
+				"state": "completed", "started_at": "2026-07-24T12:00:00Z",
+			})
+		}
+		_ = json.NewEncoder(w).Encode(runs)
+	})
+	session := connect(t, mux)
+
+	result := callTool(t, session, "redline_runs_list", map[string]any{"limit": 100})
+	if result.IsError {
+		t.Fatalf("runs error: %s", contentText(result))
+	}
+	if sawQuery == "" {
+		t.Fatal("runs_list did not forward a limit to /v1/runs")
+	}
+	var output struct {
+		Count     int  `json:"count"`
+		Truncated bool `json:"truncated"`
+	}
+	decodeStructured(t, result, &output)
+	if output.Count != 100 {
+		t.Fatalf("count = %d, want the 100 requested runs (query was %q)", output.Count, sawQuery)
+	}
+	if !output.Truncated {
+		t.Fatal("truncated = false, want true since more runs remain available")
+	}
+}
+
+// The default limit must still be respected when the caller omits one.
+func TestRunsListUsesDefaultLimitWhenUnspecified(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/runs", func(w http.ResponseWriter, r *http.Request) {
+		limit, err := strconv.Atoi(r.URL.Query().Get("limit"))
+		if err != nil {
+			t.Errorf("limit = %q, want an integer", r.URL.Query().Get("limit"))
+			limit = 1
+		}
+		runs := make([]map[string]any, 0, limit)
+		for i := range limit {
+			runs = append(runs, map[string]any{
+				"id": fmt.Sprintf("run-%d", i), "task_id": "task-1",
+				"state": "completed", "started_at": "2026-07-24T12:00:00Z",
+			})
+		}
+		_ = json.NewEncoder(w).Encode(runs)
+	})
+	session := connect(t, mux)
+
+	result := callTool(t, session, "redline_runs_list", map[string]any{})
+	if result.IsError {
+		t.Fatalf("runs error: %s", contentText(result))
+	}
+	var output struct {
+		Count     int  `json:"count"`
+		Truncated bool `json:"truncated"`
+	}
+	decodeStructured(t, result, &output)
+	if output.Count != 20 {
+		t.Fatalf("count = %d, want the default list limit of 20", output.Count)
+	}
+}
+
 func TestMutationToolsUseExistingAPIValidation(t *testing.T) {
 	var created map[string]any
 	var dispatched map[string]any
@@ -336,6 +530,21 @@ func TestMutationToolsUseExistingAPIValidation(t *testing.T) {
 	}
 	if created["min_interval"] != "1h" || created["execution_profile_id"] != "codex-devx" {
 		t.Fatalf("created body = %#v", created)
+	}
+	if _, present := created["enabled"]; present {
+		t.Fatalf("enabled should be omitted when not requested so the API default applies: %#v", created)
+	}
+
+	draftResult := callTool(t, session, "redline_task_create", map[string]any{
+		"id": "draft-task", "name": "Draft task", "prompt": "Later.", "priority": 50,
+		"execution_profile_id": "codex-devx", "type": "one_off", "dispatch_tier": "behind",
+		"enabled": false,
+	})
+	if draftResult.IsError {
+		t.Fatalf("draft create error: %s", contentText(draftResult))
+	}
+	if enabled, ok := created["enabled"].(bool); !ok || enabled {
+		t.Fatalf("draft create should forward enabled=false, body = %#v", created)
 	}
 
 	dispatchResult := callTool(t, session, "redline_scheduler_dispatch", map[string]any{
@@ -438,6 +647,49 @@ func TestProfileCRUDToolsUseExistingAPIValidation(t *testing.T) {
 	}
 }
 
+func TestTaskDeleteToolCallsDeleteEndpoint(t *testing.T) {
+	var deletedPath string
+	mux := http.NewServeMux()
+	mux.HandleFunc("DELETE /v1/tasks/{task}", func(w http.ResponseWriter, r *http.Request) {
+		deletedPath = r.URL.EscapedPath()
+		w.WriteHeader(http.StatusNoContent)
+	})
+	session := connect(t, mux)
+	result := callTool(t, session, "redline_task_delete", map[string]any{"id": "later/parser"})
+	if result.IsError {
+		t.Fatalf("delete error: %s", contentText(result))
+	}
+	if deletedPath != "/v1/tasks/later%2Fparser" {
+		t.Fatalf("delete path = %q", deletedPath)
+	}
+	var output struct {
+		Data struct {
+			ID      string `json:"id"`
+			Deleted bool   `json:"deleted"`
+		} `json:"data"`
+	}
+	decodeStructured(t, result, &output)
+	if output.Data.ID != "later/parser" || !output.Data.Deleted {
+		t.Fatalf("structured output = %#v", output)
+	}
+
+	empty := callTool(t, session, "redline_task_delete", map[string]any{"id": ""})
+	if !empty.IsError {
+		t.Fatal("empty id should be rejected before calling the API")
+	}
+}
+
+func TestTaskDeleteConflictBecomesVisibleToolError(t *testing.T) {
+	session := connect(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+		fmt.Fprint(w, `{"error":"conflict: task \"ran\" has run or scheduler history; disable it instead"}`)
+	}))
+	result := callTool(t, session, "redline_task_delete", map[string]any{"id": "ran"})
+	if !result.IsError || !strings.Contains(contentText(result), "disable it instead") {
+		t.Fatalf("expected visible conflict, got error=%v content=%s", result.IsError, contentText(result))
+	}
+}
+
 func TestAPIErrorsBecomeVisibleToolErrors(t *testing.T) {
 	session := connect(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
@@ -469,6 +721,51 @@ func TestProfileDeleteConflictBecomesVisibleToolError(t *testing.T) {
 	}
 	if text := contentText(result); !strings.Contains(text, "referenced by a task") {
 		t.Fatalf("error content = %s", text)
+	}
+}
+
+// The overview bounds the lists it returns, but its summary must still count
+// everything: an agent repeats those numbers to the user.
+func TestOverviewSummaryCountsItemsBeyondTheListBound(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/dashboard", func(w http.ResponseWriter, _ *http.Request) {
+		providers := make([]map[string]any, 23)
+		for index := range providers {
+			providers[index] = map[string]any{"id": fmt.Sprintf("provider-%02d", index)}
+		}
+		tasks := make([]map[string]any, 35)
+		for index := range tasks {
+			tasks[index] = map[string]any{"id": fmt.Sprintf("task-%02d", index)}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"health":    map[string]any{"status": "healthy", "active_runs": 2},
+			"providers": providers, "tasks": tasks,
+		})
+	})
+	session := connect(t, mux)
+
+	result := callTool(t, session, "redline_overview", map[string]any{})
+	if result.IsError {
+		t.Fatalf("overview error: %s", contentText(result))
+	}
+	var output struct {
+		Summary string `json:"summary"`
+		Data    struct {
+			Providers          []json.RawMessage `json:"providers"`
+			ProvidersTruncated bool              `json:"providers_truncated"`
+			Tasks              []json.RawMessage `json:"tasks"`
+			TasksTruncated     bool              `json:"tasks_truncated"`
+		} `json:"data"`
+	}
+	decodeStructured(t, result, &output)
+	if len(output.Data.Providers) != 20 || !output.Data.ProvidersTruncated ||
+		len(output.Data.Tasks) != 20 || !output.Data.TasksTruncated {
+		t.Fatalf("lists = %d providers, %d tasks; want both bounded to 20 and marked truncated",
+			len(output.Data.Providers), len(output.Data.Tasks))
+	}
+	want := "Redline is healthy with 23 provider(s), 35 task(s), and 2 active run(s)."
+	if output.Summary != want {
+		t.Fatalf("summary = %q, want %q", output.Summary, want)
 	}
 }
 
@@ -511,4 +808,33 @@ func queryInt(t *testing.T, values url.Values, key string) int {
 		t.Fatalf("%s = %q: %v", key, values.Get(key), err)
 	}
 	return value
+}
+
+func TestProviderCapacitySummaryUsesSingularCounts(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/providers/codex/capacity", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"confidence":"low","snapshot_count":1,"token_observation_count":1}`)
+	})
+	session := connect(t, mux)
+	result := callTool(t, session, "redline_provider_capacity", map[string]any{"provider_account_id": "codex"})
+	if result.IsError {
+		t.Fatalf("capacity error: %s", contentText(result))
+	}
+	text := contentText(result)
+	if !strings.Contains(text, "from 1 snapshot and 1 token observation.") {
+		t.Fatalf("summary = %s, want singular counts", text)
+	}
+}
+
+func TestSchedulingControl(t *testing.T) {
+	session := connect(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.Path != "/v1/scheduler/enable" {
+			t.Errorf("%s %s", r.Method, r.URL.Path)
+		}
+		fmt.Fprint(w, `{"enabled":true}`)
+	}))
+	result := callTool(t, session, "redline_scheduler_control", map[string]any{"action": "enable"})
+	if result.IsError {
+		t.Fatal(result)
+	}
 }

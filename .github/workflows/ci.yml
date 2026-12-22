@@ -1,24 +1,102 @@
 name: CI
 
 on:
+  workflow_dispatch: # Post-merge CI for the live pilot (GITHUB_TOKEN suppresses push events).
   pull_request:
+  # Merge queue: GitHub tests each queued PR combined with the latest main
+  # (and any PRs ahead of it) on a temporary gh-readonly-queue/main/* branch
+  # and only merges when the required checks pass there.
+  merge_group:
+    types: [checks_requested]
   push:
     branches: [main]
 
 permissions:
   contents: read
 
+# Cancel superseded runs for the same pull request only. Every other event
+# (push to main, tags, workflow_dispatch, schedule) gets a run-unique group and
+# is never cancelled. The pr-/run- prefixes keep PR 123 and run ID 123 apart.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  go:
-    runs-on: ubuntu-latest
+  actionlint:
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Check for tracked Firebase secrets
+        run: bash scripts/check-no-firebase-secrets.sh
+      - name: Download actionlint
+        run: |
+          bash <(curl -s https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
+          echo "$PWD" >> "$GITHUB_PATH"
+      - name: Run actionlint
+        run: actionlint
+
+  # Green Lane merge-queue gate (required once the merge queue is on). On
+  # merge_group runs it re-decides whether the queued PR may land: full Green
+  # Lane evaluation of the PR head, Main Drift against the exact landing
+  # commit, and a check that the merge commit is this PR's queue entry. It is
+  # built from the merge group's base (trusted main), never from the merge
+  # group, so a queued PR can't change the code that judges it. It waits for
+  # the other required jobs so its verdict is as late as possible, and runs
+  # even if they fail (a skipped required check would count as passing).
+  green-lane-queue:
+    needs: [actionlint, go, homebrew, dashboard, linux-smoke, windows-smoke, macos, macos-intel]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+        if: github.event_name == 'merge_group'
+        with:
+          ref: ${{ github.event.merge_group.base_sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        if: github.event_name == 'merge_group'
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build the gate from main
+        if: github.event_name == 'merge_group'
+        run: go build -o "$RUNNER_TEMP/green-lane-check" ./cmd/green-lane-check
+      - name: Re-decide the queued PR
+        if: github.event_name == 'merge_group'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          REPO_NAME: ${{ github.event.repository.name }}
+          QUEUE_GATE: 'true'
+        run: '"$RUNNER_TEMP/green-lane-check"'
+      - name: Not a merge-queue run
+        if: github.event_name != 'merge_group'
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          # A manual run on a queue branch must not post a passing check.
+          case "$REF" in refs/heads/gh-readonly-queue/*) echo "::error::green-lane-queue only passes on merge_group events"; exit 1;; esac
+          echo "green-lane-queue only checks merge_group runs"
+
+  go:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
           cache: true
       - name: Check formatting
         run: test -z "$(gofmt -l .)"
+      - name: Test green-lane workflow helpers
+        run: node --test .github/green-lane/*.test.cjs
       - name: Vet
         run: go vet ./...
       - name: Test with race detector
@@ -33,22 +111,119 @@ jobs:
             done
           done
 
-  dashboard:
+  relay:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: relay/package-lock.json
+      - run: npm ci
+        working-directory: relay
+      # The relay is the untrusted part of the system. These tests assert that
+      # it forwards frames it cannot read and that its entitlement check cannot
+      # be talked out of by the caller, so a regression here is a security
+      # regression rather than a broken feature.
+      - run: npm test
+        working-directory: relay
+  # The same checks gate publishing in release.yml; running them here catches
+  # .goreleaser.yaml or cask template regressions before a tag is pushed.
+  homebrew:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Snapshot build (no publish)
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --snapshot --clean --skip=publish,before
+      - name: Render cask from a placeholder DMG
+        run: |
+          set -euo pipefail
+          mkdir -p dist/cask-check/Casks
+          head -c 1024 /dev/urandom > dist/cask-check/Redline-0.0.0-universal.dmg
+          REDLINE_VERSION=0.0.0 REDLINE_CASK_DRY_RUN=1 \
+            scripts/update-homebrew-cask.sh dist/cask-check/Redline-0.0.0-universal.dmg \
+            > dist/cask-check/Casks/redline.rb
+      - uses: Homebrew/actions/setup-homebrew@f9676f1ffe2e1a720f81b2c54c51cfb99915ec14 # main
+      # Homebrew 7.0.20 (Homebrew/brew f4608841) makes `brew audit --os=all`
+      # fetch api/internal/packages.<arch>_macos.jws.json, which
+      # formulae.brew.sh does not publish (404), so every cask audit errors.
+      # Hold 7.0.19 until a later release audits casks again; then delete
+      # this step and the one in release.yml.
+      - name: Pin Homebrew to 7.0.19
+        run: |
+          git -C "$(brew --repository)" fetch --quiet --tags origin
+          git -C "$(brew --repository)" checkout --quiet --force -B stable 7.0.19
+          brew --version
+      - name: brew style and brew audit --strict
+        run: scripts/brew-lint.sh dist/homebrew/Formula/redline.rb dist/cask-check/Casks/redline.rb
+
+  dashboard:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - name: Test shadow publisher boundaries
+        run: node --test .github/green-lane/*.test.cjs
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run test:dashboard
 
-  linux-smoke:
+  android:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+      # The Go core is compiled into the app through gomobile, and this is the
+      # only place the two are built together. Four bugs on the mobile branch
+      # shipped with every Go test green because the fault lived in the
+      # binding: a file gomobile silently skipped, a type it proxied narrower
+      # than declared, a stale AAR beside newer Go. Two Gradle guards exist for
+      # exactly that -- checkCoreFreshness and checkNoTestOnlyDeclarations --
+      # and until this job they ran only on a developer's machine, only when
+      # that developer happened to build the APK.
+      - name: Test Android release versioning
+        run: tests/android/release-version.sh
+      - name: Install gomobile at the version go.mod pins
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Build the Go core for Android
+        run: |
+          gomobile init
+          ./scripts/build-mobile-core.sh android
+          mkdir -p mobile/android/app/libs
+          cp mobile/build/redlinecore.aar mobile/android/app/libs/redlinecore.aar
+      - name: Guards, unit tests, and a debug build
+        working-directory: mobile/android
+        run: ./gradlew --no-daemon --console=plain checkNoTestOnlyDeclarations checkCoreFreshness testDebugUnitTest assembleDebug
+
+  linux-smoke:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -81,7 +256,7 @@ jobs:
           echo $! > serve.pid
       - name: Wait for health
         run: |
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             if ./redline --config smoke-config.yaml --api http://127.0.0.1:7436 health; then
               exit 0
             fi
@@ -105,7 +280,7 @@ jobs:
   windows-smoke:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -198,13 +373,13 @@ jobs:
   macos:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
           cache: true
       - name: Cache Swift Package Manager dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/Library/Caches/org.swift.swiftpm
           key: spm-${{ runner.os }}-${{ hashFiles('macos/Package.resolved') }}
@@ -218,6 +393,10 @@ jobs:
         run: ./scripts/build-macos-app.sh
       - name: Verify ARM64 slices and signatures
         run: REDLINE_ARM64_SKIP_BUILD=1 REDLINE_ARM64_APP_PATH=dist/Redline.app tests/macos/arm64-build.sh
+      - name: Check appcast enclosure URLs
+        run: tests/macos/appcast-enclosure-urls.sh
+      - name: Test hdiutil verify retry
+        run: tests/macos/dmg-verify-retry.sh
       - name: Exercise release packaging and update feed
         run: tests/macos/release-packaging.sh
       - name: Validate Tart release rehearsal commands
@@ -226,13 +405,13 @@ jobs:
   macos-intel:
     runs-on: macos-15-intel
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
           cache: true
       - name: Cache Swift Package Manager dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/Library/Caches/org.swift.swiftpm
           key: spm-${{ runner.os }}-${{ hashFiles('macos/Package.resolved') }}

@@ -5,7 +5,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -357,7 +359,11 @@ func (c Client) RunJob(ctx context.Context, request JobRunRequest) (JobRunResult
 		known[run.ID] = struct{}{}
 	}
 	job, err := c.TriggerJob(ctx, request.Connection, request.JobID)
-	if err != nil {
+	// An oversized 2xx acknowledgement still means the POST was accepted.
+	// Monitor the requested job without trusting the body or repeating the POST.
+	if errors.Is(err, errResponseTooLarge) {
+		job = Job{ID: request.JobID}
+	} else if err != nil {
 		return JobRunResult{}, err
 	}
 	interval := c.PollInterval
@@ -368,6 +374,14 @@ func (c Client) RunJob(ctx context.Context, request JobRunRequest) (JobRunResult
 	for {
 		runs, err := listJobRuns(ctx, httpClient, baseURL, request.JobID)
 		if err != nil {
+			if errors.Is(err, errResponseTooLarge) {
+				if tracked.ID == "" && request.OnExternalStarted != nil {
+					if recordErr := request.OnExternalStarted(domain.ExternalRun{RuntimeConnectionID: request.Connection.ID, RunID: job.ID}); recordErr != nil {
+						err = errors.Join(err, fmt.Errorf("record Hermes job: %w", recordErr))
+					}
+				}
+				return JobRunResult{Job: job, Run: tracked}, fmt.Errorf("Hermes accepted job %q but monitoring stopped; check its status before retrying: %w", job.ID, err)
+			}
 			return JobRunResult{}, fmt.Errorf("monitor Hermes job %q: %w", request.JobID, err)
 		}
 		if tracked.ID == "" {
@@ -861,47 +875,104 @@ WHERE host_key = ? AND name IN ('hermes_session_at', 'hermes_session_rt')`, pars
 }
 
 func normalizeBaseURL(raw string) (string, error) {
-	parsed, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-		return "", fmt.Errorf("invalid Hermes Gateway URL")
+	trimmed := strings.TrimSpace(raw)
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return "", fmt.Errorf("invalid Hermes Gateway URL %q: %w", trimmed, err)
+	}
+	if parsed.Host == "" {
+		return "", fmt.Errorf("invalid Hermes Gateway URL %q: missing host", trimmed)
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return "", fmt.Errorf("invalid Hermes Gateway URL %q: scheme must be http or https, got %q", trimmed, parsed.Scheme)
 	}
 	parsed.RawQuery, parsed.Fragment = "", ""
 	parsed.Path = strings.TrimRight(parsed.Path, "/")
 	return strings.TrimRight(parsed.String(), "/"), nil
 }
 
+// maxGatewayResponseBytes bounds one Gateway HTTP response. The Gateway URL is
+// editable through the API and the Gateway is a remote party, so an unbounded
+// decode would let a hostile or compromised endpoint exhaust the service's
+// memory. The WebSocket side applies the same idea with SetReadLimit.
+const maxGatewayResponseBytes = 16 << 20
+
+var errResponseTooLarge = fmt.Errorf("response exceeds %d bytes", maxGatewayResponseBytes)
+
+func decodeBoundedJSON(body io.Reader, result any) error {
+	limited := &io.LimitedReader{R: body, N: maxGatewayResponseBytes + 1}
+	err := json.NewDecoder(limited).Decode(result)
+	if err == nil {
+		// The decoder can stop after the first JSON value, leaving trailing
+		// bytes unread. Drain them through the same limiter so they count
+		// toward the bound; reading stops at the cap, so memory stays bounded.
+		// A read error here is irrelevant: only the byte count matters.
+		_, _ = io.Copy(io.Discard, limited)
+	}
+	if limited.N <= 0 {
+		return errResponseTooLarge
+	}
+	return err
+}
+
 func getJSON(ctx context.Context, client *http.Client, target string, result any) error {
 	request, _ := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	response, err := client.Do(request)
 	if err != nil {
-		return err
+		return fmt.Errorf("GET %s: %w", target, err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode/100 != 2 {
-		return httpStatusError{code: response.StatusCode}
+		return newHTTPStatusError(http.MethodGet, target, response)
 	}
-	return json.NewDecoder(response.Body).Decode(result)
+	if err := decodeBoundedJSON(response.Body, result); err != nil {
+		return fmt.Errorf("decode response from GET %s: %w", target, err)
+	}
+	return nil
 }
 
 func postJSON(ctx context.Context, client *http.Client, target string, result any) error {
 	request, _ := http.NewRequestWithContext(ctx, http.MethodPost, target, nil)
 	response, err := client.Do(request)
 	if err != nil {
-		return err
+		return fmt.Errorf("POST %s: %w", target, err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode/100 != 2 {
-		return httpStatusError{code: response.StatusCode}
+		return newHTTPStatusError(http.MethodPost, target, response)
 	}
-	return json.NewDecoder(response.Body).Decode(result)
+	if err := decodeBoundedJSON(response.Body, result); err != nil {
+		return fmt.Errorf("decode response from POST %s: %w", target, err)
+	}
+	return nil
 }
 
+// httpStatusError carries enough detail to act on a non-2xx Gateway response:
+// which request failed and what the Gateway said about it. isHTTPStatus type-asserts
+// on it directly, so it must keep being returned unwrapped by getJSON/postJSON.
 type httpStatusError struct {
-	code int
+	method string
+	target string
+	code   int
+	body   string
+}
+
+func newHTTPStatusError(method, target string, response *http.Response) httpStatusError {
+	const maxBody = 2048
+	body, _ := io.ReadAll(io.LimitReader(response.Body, maxBody))
+	return httpStatusError{
+		method: method,
+		target: target,
+		code:   response.StatusCode,
+		body:   strings.TrimSpace(string(body)),
+	}
 }
 
 func (e httpStatusError) Error() string {
-	return fmt.Sprintf("HTTP %d", e.code)
+	if e.body == "" {
+		return fmt.Sprintf("%s %s: HTTP %d", e.method, e.target, e.code)
+	}
+	return fmt.Sprintf("%s %s: HTTP %d: %s", e.method, e.target, e.code, e.body)
 }
 
 func isHTTPStatus(err error, code int) bool {
@@ -958,8 +1029,11 @@ func dialGateway(
 		var ticket struct {
 			Ticket string `json:"ticket"`
 		}
-		if decodeErr := json.NewDecoder(response.Body).Decode(&ticket); decodeErr != nil || ticket.Ticket == "" {
-			return nil, fmt.Errorf("decode Hermes WebSocket ticket")
+		if decodeErr := decodeBoundedJSON(response.Body, &ticket); decodeErr != nil {
+			return nil, fmt.Errorf("decode Hermes WebSocket ticket: %w", decodeErr)
+		}
+		if ticket.Ticket == "" {
+			return nil, fmt.Errorf("hermes WebSocket ticket response was missing the ticket field")
 		}
 		queryValue = ticket.Ticket
 	}
@@ -978,8 +1052,7 @@ func dialGateway(
 	parsed.RawQuery = query.Encode()
 	socket, _, err := websocket.Dial(ctx, parsed.String(), nil)
 	if err != nil {
-		message := strings.ReplaceAll(err.Error(), queryValue, "[REDACTED]")
-		return nil, fmt.Errorf("open Hermes WebSocket: %s", message)
+		return nil, fmt.Errorf("open Hermes WebSocket at %s: %s", parsed.Host, redactDialError(err, queryValue))
 	}
 	socket.SetReadLimit(4 << 20)
 	readCtx, cancel := context.WithCancel(context.Background())
@@ -989,6 +1062,22 @@ func dialGateway(
 	}
 	go gateway.readLoop()
 	return gateway, nil
+}
+
+// redactDialError describes a failed WebSocket dial without the request URL,
+// whose query carries the session token or ticket. net/http quotes that URL
+// percent-encoded, so replacing the raw credential alone would miss it. The
+// result is flattened to text so no caller can unwrap back to the URL.
+func redactDialError(err error, credential string) string {
+	var requestErr *url.Error
+	if errors.As(err, &requestErr) {
+		err = requestErr.Err
+	}
+	// The underlying cause can still echo what the Gateway sent back.
+	return strings.NewReplacer(
+		credential, "[REDACTED]",
+		url.QueryEscape(credential), "[REDACTED]",
+	).Replace(err.Error())
 }
 
 func (g *gatewayClient) call(ctx context.Context, method string, params any, result any) error {
@@ -1006,7 +1095,7 @@ func (g *gatewayClient) call(ctx context.Context, method string, params any, res
 	if err := wsjson.Write(ctx, g.socket, map[string]any{
 		"jsonrpc": "2.0", "id": id, "method": method, "params": params,
 	}); err != nil {
-		return err
+		return fmt.Errorf("send Hermes RPC %s: %w", method, err)
 	}
 	select {
 	case frame := <-response:
