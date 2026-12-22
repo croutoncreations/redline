@@ -219,3 +219,28 @@ func TestBuildKeepsCompleteFirstLineWhenTailWindowStartsAtLineBoundary(t *testin
 		t.Fatalf("summary = %.80q, want the complete first line of the tail window", got.Summary)
 	}
 }
+
+// A log exactly one byte longer than the tail window is read from its very
+// start, so its first line is complete and must still be read as a message.
+func TestBuildKeepsFirstLineWhenLogIsOneByteLargerThanTailWindow(t *testing.T) {
+	output := filepath.Join(t.TempDir(), "run.stdout.jsonl")
+	progress := func(size int) string {
+		const prefix, suffix = `{"type":"system","subtype":"progress","note":"`, `"}` + "\n"
+		return prefix + strings.Repeat("x", size-len(prefix)-len(suffix)) + suffix
+	}
+	log := `{"type":"assistant","message":{"content":[{"type":"text","text":"first summary"}]}}` + "\n"
+	for len(log)+2000 <= 512*1024+1 {
+		log += progress(1000)
+	}
+	log += progress(512*1024 + 1 - len(log))
+	if len(log) != 512*1024+1 {
+		t.Fatalf("log is %d bytes, want 512 KiB + 1", len(log))
+	}
+	if err := os.WriteFile(output, []byte(log), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := activity.Build(activity.Input{State: domain.RunCompleted, OutputFile: output})
+	if got.Summary != "first summary" {
+		t.Fatalf("summary = %.80q, want the complete first line of the log", got.Summary)
+	}
+}
