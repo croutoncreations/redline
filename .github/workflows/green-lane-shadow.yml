@@ -67,7 +67,7 @@ jobs:
             core.setOutput('number',number);
             core.setOutput('head',pr.head.sha);
             core.setOutput('base',pr.base.sha);
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         if: steps.pr.outputs.number != ''
         with:
           # Review events may name a base predating the evaluator/publisher.
@@ -91,6 +91,10 @@ jobs:
           PR_NUMBER: ${{ steps.pr.outputs.number }}
           EXPECTED_HEAD_SHA: ${{ steps.pr.outputs.head }}
           EXPECTED_BASE_SHA: ${{ steps.pr.outputs.base }}
+          # Same policy as the live worker, so the published verdict matches
+          # what green-lane-live.yml will decide.
+          REQUIRE_AUTOMATED_REVIEW: 'true'
+          MERGE_QUEUE: ${{ vars.GREEN_LANE_MERGE_QUEUE }}
         run: '"$RUNNER_TEMP/green-lane-check" > result.json'
       - name: Publish current evaluation
         if: always() && steps.pr.outputs.number != ''
