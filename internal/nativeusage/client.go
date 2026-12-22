@@ -508,7 +508,7 @@ func claudeBankedResets(status *claudeResetStatus, now time.Time) *decision.Bank
 	if status == nil || !status.Eligible {
 		return nil
 	}
-	resets := decision.BankedResets{}
+	resets := decision.BankedResets{ObservedAt: now}
 	for _, grant := range status.Grants {
 		if grant.ResetsLeft == nil || *grant.ResetsLeft < 0 {
 			return nil
@@ -706,6 +706,13 @@ func parseCodex(body []byte, now time.Time) (decision.UsageSnapshot, error) {
 		reset := time.Unix(int64(window.ResetAt), 0).UTC()
 		if window.ResetAt == 0 && window.ResetAfterSeconds > 0 {
 			reset = now.Add(time.Duration(window.ResetAfterSeconds * float64(time.Second)))
+		}
+		recognized := window.LimitWindowSeconds == int64((5*time.Hour)/time.Second) ||
+			window.LimitWindowSeconds == int64((7*24*time.Hour)/time.Second)
+		// No reset time at all would otherwise read as the Unix epoch, a window
+		// that looks already over instead of a response that is incomplete.
+		if recognized && window.ResetAt <= 0 && window.ResetAfterSeconds <= 0 {
+			return decision.UsageSnapshot{}, fmt.Errorf("native codex usage window is missing its reset time")
 		}
 		if window.LimitWindowSeconds == int64((5*time.Hour)/time.Second) {
 			remaining, err := remaining(window.UsedPercent)

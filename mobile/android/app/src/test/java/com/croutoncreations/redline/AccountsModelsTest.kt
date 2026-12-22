@@ -43,10 +43,10 @@ class AccountsModelsTest {
     @Test
     fun headerCountsAccountsAndDispatchingWithoutCombiningUsage() {
         val accounts = listOf(claude("a", decision = "RUN"), claude("b", decision = "WAIT"), claude("c", index = 3, count = 3))
-        assertEquals("Claude · 3 accounts · 1 of 3 dispatching", accountGroupSummary("claude", accounts))
+        assertEquals("Claude · 3 accounts · 1 of 3 eligible", accountGroupSummary("claude", accounts))
         // A paused account whose last decision was RUN is not dispatching.
         val paused = accounts.map { if (it.id == "a") it.copy(paused = true) else it }
-        assertEquals("Claude · 3 accounts · 0 of 3 dispatching", accountGroupSummary("claude", paused))
+        assertEquals("Claude · 3 accounts · 0 of 3 eligible", accountGroupSummary("claude", paused))
     }
 
     @Test
@@ -63,7 +63,7 @@ class AccountsModelsTest {
     fun theDesktopsRunDecisionCountsAsDispatching() {
         // decision.Admit is "RUN" on the wire.
         assertTrue(claude("a", decision = "RUN").dispatching)
-        assertEquals("Dispatching · surplus", schedulingLine(Scheduling(decision = "RUN", reason = "surplus")))
+        assertEquals("Eligible · surplus", schedulingLine(Scheduling(decision = "RUN", reason = "surplus")))
     }
 
     @Test
@@ -77,7 +77,7 @@ class AccountsModelsTest {
         assertEquals("paused", accountDispatchState(claude("a").copy(paused = true)))
         assertEquals("out of date, dispatch held", accountDispatchState(claude("a").copy(stale = true)))
         assertEquals("no usage yet", accountDispatchState(claude("a").copy(weekly = null)))
-        assertEquals("dispatching", accountDispatchState(claude("a", decision = "RUN")))
+        assertEquals("eligible", accountDispatchState(claude("a", decision = "RUN")))
         assertEquals("no scheduler decision yet", accountDispatchState(claude("a")))
         assertEquals("usage unavailable, dispatch held", accountDispatchState(claude("a").copy(accountStatus = "error")))
     }

@@ -30,6 +30,7 @@ Agent safety contract:
 
 - [Agent-assisted install](https://github.com/croutoncreations/redline/blob/main/docs/agent-install.md): Copyable install prompt and what an agent must not do.
 - [MCP and agent access](https://github.com/croutoncreations/redline/blob/main/docs/mcp.md): Server setup for Claude Code, Codex CLI, and Pi bridges, the read-only and state-changing tool reference, and a suggested agent instruction.
+- [Claude Code plugin](https://github.com/croutoncreations/redline/blob/main/docs/claude-code-plugin.md): Local plugin packaging for `redline mcp` plus skills; not submitted to Anthropic’s directory from this repository.
 - [CLI reference](https://github.com/croutoncreations/redline/blob/main/docs/cli.md): Commands for status, queueing tasks, and run inspection.
 - [HTTP API](https://github.com/croutoncreations/redline/blob/main/docs/api.md): The authenticated loopback API used by the dashboard, CLI, and MCP server.
 

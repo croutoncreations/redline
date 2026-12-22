@@ -134,12 +134,12 @@ func TestRelayStateStoreUpdateIsReadModifyWrite(t *testing.T) {
 }
 
 func TestRelayStateLoadFailsClosed(t *testing.T) {
-	valid := `{"mode":"hosted","url":"https://redline-relay.croutoncreations.com","issuer_url":"https://redline.croutoncreations.com/api","label":"","session_id":"session-abcdefghij0123"}`
+	valid := `{"mode":"hosted","url":"https://redline-relay.croutonhq.com","issuer_url":"https://account.croutonhq.com/api/redline","label":"","session_id":"session-abcdefghij0123"}`
 	for name, contents := range map[string]string{
 		"corrupt":       `{`,
 		"unknown field": strings.TrimSuffix(valid, "}") + `,"license_key":"never"}`,
 		"bad mode":      strings.Replace(valid, `"hosted"`, `"sometimes"`, 1),
-		"unsafe relay":  strings.Replace(valid, `https://redline-relay.croutoncreations.com`, `http://relay.example.com`, 1),
+		"unsafe relay":  strings.Replace(valid, `https://redline-relay.croutonhq.com`, `http://relay.example.com`, 1),
 		"bad session":   strings.Replace(valid, `session-abcdefghij0123`, `short`, 1),
 		"trailing json": valid + `{}`,
 	} {
@@ -178,7 +178,7 @@ func TestRelayBootstrapValidationAgreesWithServiceResolution(t *testing.T) {
 		{name: "custom URL and issuer contradict", relayYAML: "  enabled: true\n  url: https://relay.example.com\n  issuer_url: https://issuer.example.com/api", wantError: "issuer_url"},
 		{name: "unsafe custom URL", relayYAML: "  enabled: true\n  url: http://relay.example.com", wantError: "relay url"},
 		{name: "custom URL query", relayYAML: "  enabled: true\n  url: https://relay.example.com?tenant=one", wantError: "query or fragment"},
-		{name: "custom URL fragment", relayYAML: "  enabled: true\n  url: https://relay.example.com/#section", wantError: "query or fragment"},
+		{name: "custom URL fragment", relayYAML: "  enabled: true\n  url: https://relay.example.com/#section", wantError: "must not contain a fragment"},
 		// The hosted address can't become a self-hosted (license-free) relay;
 		// spelled out in YAML it resolves to hosted mode, license and all.
 		{name: "hosted URL resolves to hosted, not custom", relayYAML: "  enabled: true\n  url: " + config.DefaultHostedRelayURL, wantMode: config.RelayModeHosted, wantURL: config.DefaultHostedRelayURL},
@@ -223,7 +223,7 @@ func TestResolveRelayBootstrapUsesManagedStatePersistencePredicate(t *testing.T)
 		{name: "hosted", bootstrap: config.RelayBootstrap{Enabled: true}, managed: config.RelayManagedState{Mode: config.RelayModeHosted, URL: config.DefaultHostedRelayURL, IssuerURL: config.DefaultIssuerURL}},
 		{name: "self hosted", bootstrap: config.RelayBootstrap{Enabled: true, URL: "https://relay.example.com"}, managed: config.RelayManagedState{Mode: config.RelayModeSelfHosted, URL: "https://relay.example.com"}},
 		{name: "self hosted query", bootstrap: config.RelayBootstrap{Enabled: true, URL: "https://relay.example.com?tenant=one"}, managed: config.RelayManagedState{Mode: config.RelayModeSelfHosted, URL: "https://relay.example.com?tenant=one"}, wantError: "query or fragment"},
-		{name: "self hosted fragment", bootstrap: config.RelayBootstrap{Enabled: true, URL: "https://relay.example.com/#section"}, managed: config.RelayManagedState{Mode: config.RelayModeSelfHosted, URL: "https://relay.example.com/#section"}, wantError: "query or fragment"},
+		{name: "self hosted fragment", bootstrap: config.RelayBootstrap{Enabled: true, URL: "https://relay.example.com/#section"}, managed: config.RelayManagedState{Mode: config.RelayModeSelfHosted, URL: "https://relay.example.com/#section"}, wantError: "must not contain a fragment"},
 		// Earlier builds wrote the hosted address as `url:`; it means hosted,
 		// not a self-hosted relay that happens to share the hosted address.
 		{name: "hosted URL spelled out", bootstrap: config.RelayBootstrap{Enabled: true, URL: config.DefaultHostedRelayURL}, managed: config.RelayManagedState{Mode: config.RelayModeHosted, URL: config.DefaultHostedRelayURL, IssuerURL: config.DefaultIssuerURL}},
@@ -645,5 +645,43 @@ func TestLicenseStoreReplacementAndClearAreExplicit(t *testing.T) {
 	}
 	if _, err := store.Load(ctx); !errors.Is(err, config.ErrLicenseNotFound) {
 		t.Fatalf("load after clear error = %v", err)
+	}
+}
+
+func TestHostedRelayEndpointsOnlySwitchBetweenCroutonHQHosts(t *testing.T) {
+	relayURL, issuerURL := config.HostedRelayEndpointsForTest("")
+	if relayURL != "https://redline-relay.croutonhq.com" || issuerURL != "https://account.croutonhq.com/api/redline" {
+		t.Fatalf("production = %s %s", relayURL, issuerURL)
+	}
+	relayURL, issuerURL = config.HostedRelayEndpointsForTest("staging")
+	if relayURL != "https://redline-relay.croutonhq.online" || issuerURL != "https://account.croutonhq.online/api/redline" {
+		t.Fatalf("staging = %s %s", relayURL, issuerURL)
+	}
+	for _, other := range []string{"https://evil.example", "STAGING", "dev"} {
+		if relayURL, _ := config.HostedRelayEndpointsForTest(other); relayURL != "https://redline-relay.croutonhq.com" {
+			t.Fatalf("%q selected %s", other, relayURL)
+		}
+	}
+}
+
+func TestRelayStateAcceptsLegacyHostedRelayURLForUpgradeCompatibility(t *testing.T) {
+	store := config.NewRelayStateStore(filepath.Join(t.TempDir(), "relay-state.json"))
+	legacy := `{"mode":"hosted","url":"https://redline-relay.croutoncreations.com","issuer_url":"https://issuer.example/v1","label":"Old Mac","session_id":"session-abcdefghij0123"}`
+	if err := os.WriteFile(store.Path(), []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state, exists, err := store.Load()
+	if err != nil || !exists {
+		t.Fatalf("Load legacy state = (%#v, %v, %v)", state, exists, err)
+	}
+	if state.URL != "https://redline-relay.croutoncreations.com" || state.IssuerURL != "https://issuer.example/v1" {
+		t.Fatalf("unexpected legacy state = %#v", state)
+	}
+	resolved, err := config.NewRelayResolver(store, &fakeLicenseStore{value: "legacy-key"}).Resolve(context.Background(), config.RelayBootstrap{})
+	if err != nil {
+		t.Fatalf("Resolve legacy state = %v", err)
+	}
+	if resolved.Readiness != config.RelayReadinessHostedConfigured || resolved.URL != "https://redline-relay.croutoncreations.com" || resolved.IssuerURL != "https://issuer.example/v1" {
+		t.Fatalf("resolved = %#v", resolved)
 	}
 }
