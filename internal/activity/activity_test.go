@@ -254,7 +254,7 @@ func TestBuildKeepsUnterminatedLogOneByteLargerThanTailWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := activity.Build(activity.Input{State: domain.RunCompleted, OutputFile: output})
-	if !strings.HasPrefix(got.Summary, "only line ") {
-		t.Fatalf("summary = %.80q, want the log's only line", got.Summary)
+	if got.Summary != log {
+		t.Fatalf("summary = %.80q (%d bytes), want the log's complete only line (%d bytes)", got.Summary, len(got.Summary), len(log))
 	}
 }
