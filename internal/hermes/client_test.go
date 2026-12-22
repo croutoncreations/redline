@@ -8,11 +8,13 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime/pprof"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -741,6 +743,52 @@ func TestWebSocketFailureDoesNotExposeSessionToken(t *testing.T) {
 	}
 }
 
+// A dial that dies in transport makes net/http quote the request URL, with the
+// credential percent-encoded in its query. Hermes errors are stored on the run
+// and shown to clients, so neither form of the credential may appear in them.
+func TestWebSocketTransportErrorDoesNotExposeQueryCredential(t *testing.T) {
+	// Characters that query encoding rewrites, as in standard base64.
+	const secret = "fake+credential/with =="
+	for name, credential := range map[string]string{
+		"session token":    `{"session_token":"` + secret + `"}`,
+		"websocket ticket": `{"username":"redline","password":"fake-password"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			const variable = "REDLINE_TEST_HERMES_TRANSPORT_REDACT"
+			t.Setenv(variable, credential)
+			mux := http.NewServeMux()
+			mux.HandleFunc("POST /auth/password-login", func(w http.ResponseWriter, _ *http.Request) {
+				writeJSON(w, map[string]any{"ok": true})
+			})
+			mux.HandleFunc("POST /api/auth/ws-ticket", func(w http.ResponseWriter, _ *http.Request) {
+				writeJSON(w, map[string]any{"ticket": secret})
+			})
+			mux.HandleFunc("/api/ws", func(http.ResponseWriter, *http.Request) {
+				panic(http.ErrAbortHandler) // drop the connection without replying
+			})
+			server := httptest.NewServer(mux)
+			defer server.Close()
+
+			_, err := (hermes.Client{}).Run(t.Context(), hermes.RunRequest{
+				RunID: "run-redact", Prompt: "Reply with exactly OK.",
+				Connection: domain.RuntimeConnection{
+					ID: "redact", Runtime: "hermes", Transport: "gateway", URL: server.URL,
+					CredentialSource: "environment", CredentialRef: variable,
+				},
+				Context: domain.AgentContext{Profile: "default"},
+			})
+			if err == nil || !strings.Contains(err.Error(), "open Hermes WebSocket at "+strings.TrimPrefix(server.URL, "http://")) {
+				t.Fatalf("error = %v, want a WebSocket dial failure", err)
+			}
+			for _, leaked := range []string{secret, url.QueryEscape(secret)} {
+				if strings.Contains(err.Error(), leaked) {
+					t.Fatalf("error exposes the credential: %v", err)
+				}
+			}
+		})
+	}
+}
+
 func authenticatedClient(baseURL string) hermes.HTTPClientFactory {
 	return func(context.Context, domain.RuntimeConnection) (*http.Client, string, error) {
 		jar, _ := cookiejar.New(nil)
@@ -962,4 +1010,101 @@ func projectByName(p hermes.ProfileOptions, name string) hermes.Project {
 		}
 	}
 	return hermes.Project{}
+}
+
+// A Gateway URL can be edited through the API and the Gateway is a remote
+// party, so a response must not be able to make the service buffer an
+// unbounded JSON document.
+func TestListJobsRejectsOversizedGatewayResponse(t *testing.T) {
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"jobs":[`))
+		chunk := []byte(strings.Repeat(`{"id":"x","name":"padding"},`, 4096))
+		// Far past any bound; the client must stop reading well before the
+		// server finishes (a write error ends the loop once it disconnects).
+		for written := 0; written < 256<<20; written += len(chunk) {
+			if _, err := w.Write(chunk); err != nil {
+				return
+			}
+		}
+	}))
+	defer gateway.Close()
+	client := hermes.Client{HTTPClient: func(_ context.Context, _ domain.RuntimeConnection) (*http.Client, string, error) {
+		return gateway.Client(), gateway.URL, nil
+	}}
+
+	_, err := client.ListJobs(t.Context(), domain.RuntimeConnection{ID: "remote", Runtime: "hermes", Transport: "gateway"})
+	if err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("err = %v, want an oversized-response error", err)
+	}
+}
+
+// The JSON decoder can finish after a small leading value, so trailing bytes
+// past the bound must still count toward it rather than being ignored.
+func TestListJobsRejectsOversizedTrailingWhitespace(t *testing.T) {
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"jobs":[]}`))
+		chunk := []byte(strings.Repeat(" ", 64<<10))
+		for written := 0; written < 32<<20; written += len(chunk) {
+			if _, err := w.Write(chunk); err != nil {
+				return
+			}
+		}
+	}))
+	defer gateway.Close()
+	client := hermes.Client{HTTPClient: func(_ context.Context, _ domain.RuntimeConnection) (*http.Client, string, error) {
+		return gateway.Client(), gateway.URL, nil
+	}}
+
+	_, err := client.ListJobs(t.Context(), domain.RuntimeConnection{ID: "remote", Runtime: "hermes", Transport: "gateway"})
+	if err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("err = %v, want an oversized-response error", err)
+	}
+}
+
+// Draining trailing bytes must not reject an ordinary response that ends with
+// a little whitespace.
+func TestListJobsAcceptsResponseWithSmallTrailingWhitespace(t *testing.T) {
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"jobs":[{"id":"job-1","name":"nightly"}]}` + "\n\n  "))
+	}))
+	defer gateway.Close()
+	client := hermes.Client{HTTPClient: func(_ context.Context, _ domain.RuntimeConnection) (*http.Client, string, error) {
+		return gateway.Client(), gateway.URL, nil
+	}}
+
+	jobs, err := client.ListJobs(t.Context(), domain.RuntimeConnection{ID: "remote", Runtime: "hermes", Transport: "gateway"})
+	if err != nil {
+		t.Fatalf("ListJobs: %v", err)
+	}
+	if len(jobs) != 1 || jobs[0].ID != "job-1" {
+		t.Fatalf("jobs = %+v, want one job-1", jobs)
+	}
+}
+
+func TestRunJobTracksAcceptedJobAcrossOversizedResponses(t *testing.T) {
+	var posts, reads atomic.Int32
+	padding := strings.Repeat(" ", 16<<20)
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" {
+			posts.Add(1)
+			fmt.Fprint(w, `{"job":{"id":"demo"}}`, padding)
+			return
+		}
+		fmt.Fprint(w, `{"runs":[]}`)
+		if reads.Add(1) > 1 {
+			fmt.Fprint(w, padding)
+		}
+	}))
+	defer gateway.Close()
+	client := hermes.Client{HTTPClient: func(context.Context, domain.RuntimeConnection) (*http.Client, string, error) {
+		return gateway.Client(), gateway.URL, nil
+	}}
+	var recorded domain.ExternalRun
+	result, err := client.RunJob(t.Context(), hermes.JobRunRequest{Connection: domain.RuntimeConnection{ID: "remote"}, JobID: "demo", OnExternalStarted: func(v domain.ExternalRun) error { recorded = v; return nil }})
+	if err == nil || !strings.Contains(err.Error(), "before retrying") || !strings.Contains(err.Error(), "exceeds") || posts.Load() != 1 || result.Job.ID != "demo" || recorded.RunID != "demo" || recorded.RuntimeConnectionID != "remote" {
+		t.Fatalf("posts=%d recorded=%+v result=%+v err=%v", posts.Load(), recorded, result, err)
+	}
 }

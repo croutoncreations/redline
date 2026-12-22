@@ -34,13 +34,20 @@ AND r.state IN ('preparing', 'running')`, providerAccountID, pool).Scan(&active)
 }
 
 type AdmissionLimits struct {
-	ProviderFiresale    bool
-	Provider            int
-	Pools               map[string]int
-	RuntimeConnectionID string
-	RuntimeConnection   int
-	AgentContextID      string
-	AgentContext        int
+	OverrideUsageLimitWait bool
+	ProviderFiresale       bool
+	Provider               int
+	Pools                  map[string]int
+	RuntimeConnectionID    string
+	RuntimeConnection      int
+	AgentContextID         string
+	AgentContext           int
+	// MaxActiveForReservation, when positive, is how many runs an API
+	// credits account may have in flight before this one starts (its promo
+	// balance minus run_cost_estimate per run stays above the floor). It is
+	// re-checked here, inside the admission transaction, so two dispatches
+	// that decided to run at once can't both start.
+	MaxActiveForReservation int
 }
 
 func (d *DB) AdmitTask(
@@ -79,6 +86,10 @@ WHERE provider_account_id = ? AND state IN ('preparing', 'running')`, providerAc
 	if active >= limits.Provider {
 		return domain.Run{}, fmt.Errorf("%w: provider concurrency limit %d reached for %q",
 			ErrConflict, limits.Provider, providerAccountID)
+	}
+	if limits.MaxActiveForReservation > 0 && active >= limits.MaxActiveForReservation {
+		return domain.Run{}, fmt.Errorf("%w: promotional credit is reserved for %d run(s) in flight on %q",
+			ErrConflict, active, providerAccountID)
 	}
 	if limits.RuntimeConnectionID != "" {
 		if limits.RuntimeConnection <= 0 {
@@ -141,6 +152,9 @@ WHERE t.id = ? AND p.provider_account_id = ?`, taskID, providerAccountID)
 	}
 	if task.LastCompletedAt != nil && interval > 0 && now.Before(task.LastCompletedAt.Add(interval)) {
 		return domain.Run{}, fmt.Errorf("task %q minimum interval has not elapsed", taskID)
+	}
+	if !limits.OverrideUsageLimitWait && task.RetryNotBefore != nil && now.Before(*task.RetryNotBefore) {
+		return domain.Run{}, fmt.Errorf("task %q is held until its usage limit resets", taskID)
 	}
 	if task.RequireRepoChange &&
 		(sourceRevision == "" || sourceRevision == task.LastSuccessfulSourceRevision) {
@@ -293,14 +307,14 @@ WHERE id = (SELECT resume_run_id FROM tasks WHERE id = ?) AND id <> ? AND finali
 	switch {
 	case completion.Resume != nil:
 		// The task keeps its queue position and waits for the reset; the
-		// scheduler will not pick it before resume_after. (A running task
+		// scheduler will not pick it before retry_not_before. (A running task
 		// cannot be disabled, so it is still enabled here.)
 		keptBy := ""
 		if completion.Resume.KeepWorkspace {
 			keptBy = runID
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE tasks SET state = 'queued', resume_after = ?,
-resume_run_id = ?, resume_fresh = '', resume_attempts = resume_attempts + 1, updated_at = ? WHERE id = ?`,
+		_, err = tx.ExecContext(ctx, `UPDATE tasks SET state = 'queued', retry_not_before = ?,
+resume_run_id = ?, resume_fresh = '', usage_limit_retries = usage_limit_retries + 1, updated_at = ? WHERE id = ?`,
 			formatTime(completion.Resume.After.UTC()), keptBy, formatTime(now), taskID)
 	case completion.State == domain.RunCompleted:
 		state := domain.Completed
@@ -407,7 +421,14 @@ func (d *DB) ListCompletedRuns(ctx context.Context, after int64, limit int) ([]d
 	if after < 0 {
 		return nil, after, fmt.Errorf("completion cursor must not be negative")
 	}
-	rows, err := d.db.QueryContext(ctx, `SELECT completion_sequence FROM runs
+	// Both queries must see the same snapshot: a run completing between them
+	// would otherwise make the page longer than the cursors read.
+	tx, err := d.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, after, fmt.Errorf("begin completed run page: %w", err)
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, `SELECT completion_sequence FROM runs
 WHERE completion_sequence > ? ORDER BY completion_sequence ASC LIMIT ?`, after, limit)
 	if err != nil {
 		return nil, after, fmt.Errorf("list completed run cursors: %w", err)
@@ -431,7 +452,7 @@ WHERE completion_sequence > ? ORDER BY completion_sequence ASC LIMIT ?`, after, 
 	}
 	// Fetch full run details with the sequence in one ordered query. The
 	// sequence is immutable after completion.
-	rows, err = d.db.QueryContext(ctx, runSelect+`
+	rows, err = tx.QueryContext(ctx, runSelect+`
  WHERE completion_sequence > ? ORDER BY completion_sequence ASC LIMIT ?`, after, limit)
 	if err != nil {
 		return nil, after, fmt.Errorf("list completed runs: %w", err)
@@ -464,18 +485,23 @@ func (d *DB) RecoverInterruptedRuns(ctx context.Context, now time.Time) error {
 		return fmt.Errorf("begin interrupted-run recovery: %w", err)
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, `SELECT id, task_id, workspace_directory
-FROM runs WHERE state IN ('preparing', 'running')`)
+	rows, err := tx.QueryContext(ctx, `SELECT r.id, r.task_id, r.workspace_directory, r.provider_account_id,
+    r.state = 'running' AND COALESCE(p.harness_type, '') = 'duet'
+FROM runs r
+LEFT JOIN tasks t ON t.id = r.task_id
+LEFT JOIN execution_profiles p ON p.id = t.execution_profile_id
+WHERE r.state IN ('preparing', 'running')`)
 	if err != nil {
 		return fmt.Errorf("find interrupted runs: %w", err)
 	}
 	type interrupted struct {
-		runID, taskID, workspaceDirectory string
+		runID, taskID, workspaceDirectory, account string
+		pauseDuet                                  bool
 	}
 	var items []interrupted
 	for rows.Next() {
 		var item interrupted
-		if err := rows.Scan(&item.runID, &item.taskID, &item.workspaceDirectory); err != nil {
+		if err := rows.Scan(&item.runID, &item.taskID, &item.workspaceDirectory, &item.account, &item.pauseDuet); err != nil {
 			rows.Close()
 			return fmt.Errorf("scan interrupted run: %w", err)
 		}
@@ -487,6 +513,21 @@ FROM runs WHERE state IN ('preparing', 'running')`)
 	}
 	rows.Close()
 	for _, item := range items {
+		// A Duet task can outlive its monitor. Pause in the recovery transaction
+		// so a new run cannot submit another copy before the owner checks Duet.
+		if item.pauseDuet {
+			if _, err := tx.ExecContext(ctx, setProviderPausedSQL, item.account, true); err != nil {
+				return fmt.Errorf("pause interrupted Duet account: %w", err)
+			}
+			payload, err := json.Marshal(map[string]string{"provider_account_id": item.account, "reason": "Duet completion unconfirmed after restart"})
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO run_events(run_id,event_type,occurred_at,payload_json) VALUES (?,?,?,?)`, item.runID, domain.RunEventProviderPaused, formatTime(now), payload); err != nil {
+				return fmt.Errorf("record Duet recovery pause: %w", err)
+			}
+		}
+
 		if _, err := tx.ExecContext(ctx, `UPDATE runs SET state = 'failed', completed_at = ?,
 exit_code = -1, error = 'service restarted while run was active',
 finalize_state = CASE WHEN workspace_directory <> '' THEN 'preserved' ELSE 'skipped' END,

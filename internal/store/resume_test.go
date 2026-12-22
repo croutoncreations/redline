@@ -41,8 +41,8 @@ func usageLimitedTask(t *testing.T) (*store.DB, domain.Task, domain.Run, time.Ti
 
 func TestUsageLimitedCompletionKeepsTaskQueuedWithResumePlan(t *testing.T) {
 	db, task, run, after := usageLimitedTask(t)
-	if task.State != domain.Queued || task.ResumeAfter == nil || !task.ResumeAfter.Equal(after) ||
-		task.ResumeRunID != run.ID || task.ResumeAttempts != 1 {
+	if task.State != domain.Queued || task.RetryNotBefore == nil || !task.RetryNotBefore.Equal(after) ||
+		task.ResumeRunID != run.ID || task.UsageLimitRetries != 1 {
 		t.Fatalf("task = %#v", task)
 	}
 	storedRun, err := db.GetRun(t.Context(), run.ID)
@@ -89,7 +89,7 @@ func TestEditingPromptOrProfileMarksResumeFresh(t *testing.T) {
 			}
 			stored, _ := db.GetTask(t.Context(), task.ID)
 			// The kept run stays linked so the next run can clean it up.
-			if stored.ResumeFresh != domain.ResumeFreshPrompt || stored.ResumeRunID != run.ID || stored.ResumeAfter == nil || stored.State != domain.Queued {
+			if stored.ResumeFresh != domain.ResumeFreshPrompt || stored.ResumeRunID != run.ID || stored.RetryNotBefore == nil || stored.State != domain.Queued {
 				t.Fatalf("task = %#v", stored)
 			}
 		})
@@ -149,7 +149,7 @@ func TestDisablingWaitingTaskPreservesKeptWorkspace(t *testing.T) {
 	}
 	stored, _ := db.GetTask(t.Context(), task.ID)
 	storedKept, _ := db.GetRun(t.Context(), kept.ID)
-	if stored.State != domain.Disabled || stored.ResumeRunID != "" || stored.ResumeAfter != nil {
+	if stored.State != domain.Disabled || stored.ResumeRunID != "" || stored.RetryNotBefore != nil {
 		t.Fatalf("task = %#v", stored)
 	}
 	if storedKept.FinalizeState != domain.FinalizePreserved || storedKept.FinalizeError == "" {
@@ -166,7 +166,7 @@ func TestServiceRestartRecoveryClearsResumePlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	stored, _ := db.GetTask(t.Context(), task.ID)
-	if stored.State != domain.Failed || stored.ResumeAfter != nil || stored.ResumeRunID != "" || stored.ResumeAttempts != 0 {
+	if stored.State != domain.Failed || stored.RetryNotBefore != nil || stored.ResumeRunID != "" || stored.UsageLimitRetries != 0 {
 		t.Fatalf("task = %#v", stored)
 	}
 	// The interrupted run may have been mid-way through the kept workspace.
@@ -177,7 +177,7 @@ func TestServiceRestartRecoveryClearsResumePlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	stored, _ = db.GetTask(t.Context(), task.ID)
-	if stored.State != domain.Queued || stored.ResumeAfter != nil {
+	if stored.State != domain.Queued || stored.RetryNotBefore != nil {
 		t.Fatalf("retried task = %#v", stored)
 	}
 }

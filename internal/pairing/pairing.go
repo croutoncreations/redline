@@ -148,10 +148,7 @@ func PlanRoutes(trustedHosts []string, runtime config.ResolvedRelay, options Opt
 	plan := Plan{Notice: notice, RelayRefusal: refusal, host: host, port: port}
 	if host != "" {
 		plan.Routes = append(plan.Routes, RouteDirect)
-		plan.Endpoint = host
-		if port != 443 {
-			plan.Endpoint = net.JoinHostPort(host, strconv.Itoa(port))
-		}
+		plan.Endpoint = endpoint(host, port)
 	} else {
 		plan.host = RelayOnlyHost
 		plan.port = 443
@@ -233,11 +230,21 @@ func chooseDirect(trustedHosts []string, options Options, hasRelay bool) (host s
 	}
 	if options.Host != "" {
 		wanted := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(options.Host), "."))
+		wantedPort := 0
+		if hostPart, portText, splitErr := net.SplitHostPort(wanted); splitErr == nil {
+			// A fully qualified name keeps its root dot before the port too.
+			wanted = net.JoinHostPort(strings.TrimSuffix(hostPart, "."), portText)
+			parsed, convErr := strconv.Atoi(portText)
+			if convErr != nil || parsed < 1 || parsed > 65535 {
+				return "", 0, "", &CallerError{Err: errors.New("pairing host port must be between 1 and 65535")}
+			}
+			wantedPort = parsed
+		}
 		trustedHost, trustedPort, ok := trusted(trustedHosts, wanted)
 		if !ok {
 			return "", 0, "", &CallerError{Err: errors.New("host " + strconv.Quote(wanted) + " is not listed in api.trusted_hosts")}
 		}
-		return trustedHost, portOr(trustedPort, port), "", nil
+		return trustedHost, portOr(trustedPort, portOr(wantedPort, port)), "", nil
 	}
 	if options.DetectHost != nil {
 		detected, detectErr := options.DetectHost()
@@ -303,6 +310,18 @@ func splitHostPort(entry string) (string, int) {
 	return host, port
 }
 
+// endpoint writes host[:port], omitting the default port 443. An IPv6 literal
+// is bracketed either way: "https://fd7a::1/pair" does not parse.
+func endpoint(host string, port int) string {
+	if port != 443 {
+		return net.JoinHostPort(host, strconv.Itoa(port))
+	}
+	if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
+		return "[" + host + "]"
+	}
+	return host
+}
+
 // URL builds the URL encoded into the pairing QR from already-chosen parts.
 //
 // Relay, key and session travel together or not at all: without the key the
@@ -314,11 +333,7 @@ func splitHostPort(entry string) (string, int) {
 // relay-less desktop byte-identical to the one this has always produced, so
 // an older phone and a newer one read it the same way.
 func URL(host string, port int, token, relayURL, desktopKey, sessionID string) string {
-	endpoint := host
-	if port != 443 {
-		endpoint = net.JoinHostPort(host, strconv.Itoa(port))
-	}
-	pairingURL := url.URL{Scheme: "https", Host: endpoint, Path: "/pair"}
+	pairingURL := url.URL{Scheme: "https", Host: endpoint(host, port), Path: "/pair"}
 	fragment := url.Values{}
 	fragment.Set("pairing_token", token)
 	if relayURL != "" && desktopKey != "" && sessionID != "" {

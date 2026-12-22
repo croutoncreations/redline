@@ -79,6 +79,7 @@ func TestServerExposesAgentToolsWithSafetyAnnotations(t *testing.T) {
 		"redline_agent_context_delete",
 		"redline_provider_control",
 		"redline_provider_concurrency",
+		"redline_scheduler_control",
 		"redline_scheduler_evaluate",
 		"redline_scheduler_dispatch",
 	}
@@ -205,6 +206,63 @@ func TestHermesRuntimeAndContextToolsUseServiceAPI(t *testing.T) {
 	})
 	if contextResult.IsError || !createdContext {
 		t.Fatalf("context=%s called=%t", contentText(contextResult), createdContext)
+	}
+}
+
+func TestRuntimeInventoryListsHonorDocumentedBounds(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/runtime-connections", func(w http.ResponseWriter, _ *http.Request) {
+		items := make([]map[string]any, 105)
+		for index := range items {
+			items[index] = map[string]any{
+				"id": fmt.Sprintf("runtime-%03d", index), "runtime": "hermes",
+				"transport": "local", "max_concurrent_runs": 1,
+			}
+		}
+		_ = json.NewEncoder(w).Encode(items)
+	})
+	mux.HandleFunc("GET /v1/agent-contexts", func(w http.ResponseWriter, _ *http.Request) {
+		items := make([]map[string]any, 105)
+		for index := range items {
+			items[index] = map[string]any{
+				"id":                    fmt.Sprintf("context-%03d", index),
+				"runtime_connection_id": "runtime-000", "session_mode": "isolated",
+				"max_concurrent_runs": 1,
+			}
+		}
+		_ = json.NewEncoder(w).Encode(items)
+	})
+	session := connect(t, mux)
+
+	for _, tool := range []string{"redline_runtime_connections_list", "redline_agent_contexts_list"} {
+		t.Run(tool+" default", func(t *testing.T) {
+			result := callTool(t, session, tool, map[string]any{})
+			if result.IsError {
+				t.Fatalf("list error: %s", contentText(result))
+			}
+			var output struct {
+				Count     int  `json:"count"`
+				Truncated bool `json:"truncated"`
+			}
+			decodeStructured(t, result, &output)
+			if output.Count != 20 || !output.Truncated {
+				t.Fatalf("output = %#v, want the documented default limit with truncation", output)
+			}
+		})
+		t.Run(tool+" cap", func(t *testing.T) {
+			result := callTool(t, session, tool, map[string]any{"limit": 200})
+			if result.IsError {
+				t.Fatalf("list error: %s", contentText(result))
+			}
+			var output struct {
+				Count     int  `json:"count"`
+				Truncated bool `json:"truncated"`
+			}
+			decodeStructured(t, result, &output)
+			if output.Count != 100 || !output.Truncated {
+				t.Fatalf("output = %#v, want the documented maximum limit with truncation", output)
+			}
+		})
 	}
 }
 
@@ -666,6 +724,51 @@ func TestProfileDeleteConflictBecomesVisibleToolError(t *testing.T) {
 	}
 }
 
+// The overview bounds the lists it returns, but its summary must still count
+// everything: an agent repeats those numbers to the user.
+func TestOverviewSummaryCountsItemsBeyondTheListBound(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/dashboard", func(w http.ResponseWriter, _ *http.Request) {
+		providers := make([]map[string]any, 23)
+		for index := range providers {
+			providers[index] = map[string]any{"id": fmt.Sprintf("provider-%02d", index)}
+		}
+		tasks := make([]map[string]any, 35)
+		for index := range tasks {
+			tasks[index] = map[string]any{"id": fmt.Sprintf("task-%02d", index)}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"health":    map[string]any{"status": "healthy", "active_runs": 2},
+			"providers": providers, "tasks": tasks,
+		})
+	})
+	session := connect(t, mux)
+
+	result := callTool(t, session, "redline_overview", map[string]any{})
+	if result.IsError {
+		t.Fatalf("overview error: %s", contentText(result))
+	}
+	var output struct {
+		Summary string `json:"summary"`
+		Data    struct {
+			Providers          []json.RawMessage `json:"providers"`
+			ProvidersTruncated bool              `json:"providers_truncated"`
+			Tasks              []json.RawMessage `json:"tasks"`
+			TasksTruncated     bool              `json:"tasks_truncated"`
+		} `json:"data"`
+	}
+	decodeStructured(t, result, &output)
+	if len(output.Data.Providers) != 20 || !output.Data.ProvidersTruncated ||
+		len(output.Data.Tasks) != 20 || !output.Data.TasksTruncated {
+		t.Fatalf("lists = %d providers, %d tasks; want both bounded to 20 and marked truncated",
+			len(output.Data.Providers), len(output.Data.Tasks))
+	}
+	want := "Redline is healthy with 23 provider(s), 35 task(s), and 2 active run(s)."
+	if output.Summary != want {
+		t.Fatalf("summary = %q, want %q", output.Summary, want)
+	}
+}
+
 func contentText(result *mcp.CallToolResult) string {
 	var parts []string
 	for _, content := range result.Content {
@@ -705,4 +808,33 @@ func queryInt(t *testing.T, values url.Values, key string) int {
 		t.Fatalf("%s = %q: %v", key, values.Get(key), err)
 	}
 	return value
+}
+
+func TestProviderCapacitySummaryUsesSingularCounts(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/providers/codex/capacity", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"confidence":"low","snapshot_count":1,"token_observation_count":1}`)
+	})
+	session := connect(t, mux)
+	result := callTool(t, session, "redline_provider_capacity", map[string]any{"provider_account_id": "codex"})
+	if result.IsError {
+		t.Fatalf("capacity error: %s", contentText(result))
+	}
+	text := contentText(result)
+	if !strings.Contains(text, "from 1 snapshot and 1 token observation.") {
+		t.Fatalf("summary = %s, want singular counts", text)
+	}
+}
+
+func TestSchedulingControl(t *testing.T) {
+	session := connect(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.Path != "/v1/scheduler/enable" {
+			t.Errorf("%s %s", r.Method, r.URL.Path)
+		}
+		fmt.Fprint(w, `{"enabled":true}`)
+	}))
+	result := callTool(t, session, "redline_scheduler_control", map[string]any{"action": "enable"})
+	if result.IsError {
+		t.Fatal(result)
+	}
 }

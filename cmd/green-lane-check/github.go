@@ -88,11 +88,17 @@ func (c *GitHubClient) GetPR(ctx context.Context, n int) (greenlane.PRInfo, erro
 	if err != nil {
 		return pr, err
 	}
+	var drift []string
+	driftKnown := false
+	if c.config.MergeQueue {
+		drift, driftKnown = c.mainDrift(ctx, before.Base.Ref, before.Head.SHA)
+	}
 	after, err := c.metadata(ctx, n)
 	if err != nil {
 		return pr, err
 	}
 	pr = greenlane.PRInfo{
+		MainDrift: drift, MainDriftKnown: driftKnown,
 		CheckEvidence: checkEvidence, AutomatedReviews: automated,
 		Repository: c.owner + "/" + c.repo, Number: before.Number, Title: before.Title, Body: before.Body,
 		State: before.State, UpdatedAt: before.UpdatedAt, HeadSHA: before.Head.SHA, BaseSHA: before.Base.SHA,
@@ -140,11 +146,60 @@ func (c *GitHubClient) files(ctx context.Context, n, expected int) ([]greenlane.
 	return nil, fmt.Errorf("PR file pagination reached API cap")
 }
 
+type workflowJob struct {
+	ID         int64  `json:"id"`
+	RunID      int64  `json:"run_id"`
+	CheckURL   string `json:"check_run_url"`
+	Head       string `json:"head_sha"`
+	Name       string `json:"name"`
+	Status     string `json:"status"`
+	Conclusion string `json:"conclusion"`
+}
+
+// List all attempts: a partial rerun can leave valid checks from an older attempt.
+// Reject incomplete or changing pages instead of trusting a partial job index.
+func (c *GitHubClient) workflowJobs(ctx context.Context, runID int64) (map[int64]workflowJob, error) {
+	jobs := make(map[int64]workflowJob)
+	total := -1
+	for page := 1; page <= 100; page++ {
+		raw, err := c.doRequest(ctx, "GET", fmt.Sprintf("%s/repos/%s/%s/actions/runs/%d/jobs?filter=all&per_page=100&page=%d", c.apiBase, c.owner, c.repo, runID, page))
+		if err != nil {
+			return nil, err
+		}
+		var response struct {
+			Total *int          `json:"total_count"`
+			Jobs  []workflowJob `json:"jobs"`
+		}
+		if err := json.Unmarshal(raw, &response); err != nil {
+			return nil, err
+		}
+		if response.Total == nil || *response.Total < 0 || response.Jobs == nil || (total >= 0 && *response.Total != total) {
+			return nil, fmt.Errorf("invalid or changed job count for run %d", runID)
+		}
+		total = *response.Total
+		for _, job := range response.Jobs {
+			if _, seen := jobs[job.ID]; seen || job.ID <= 0 || job.RunID != runID {
+				return nil, fmt.Errorf("invalid or duplicate job for run %d", runID)
+			}
+			jobs[job.ID] = job
+		}
+		if len(jobs) == total {
+			return jobs, nil
+		}
+		if len(jobs) > total || len(response.Jobs) < 100 {
+			break
+		}
+	}
+	return nil, fmt.Errorf("incomplete job pagination for run %d", runID)
+}
+
 func (c *GitHubClient) checks(ctx context.Context, head string, evidence *[]greenlane.CheckEvidence) ([]greenlane.CheckRun, []greenlane.SignedReceipt, string, error) {
 	var all []greenlane.CheckRun
 	var receipts []greenlane.SignedReceipt
 	var evidenceError string
 	workflows := map[int64]int64{}
+	// Reuse only within this snapshot. A later evaluation must read fresh evidence.
+	byRun := make(map[int64]map[int64]workflowJob)
 	fetched := 0
 	for page := 1; page <= 100; page++ {
 		data, err := c.doRequest(ctx, "GET", fmt.Sprintf("%s/repos/%s/%s/commits/%s/check-runs?per_page=100&page=%d", c.apiBase, c.owner, c.repo, head, page))
@@ -219,20 +274,25 @@ func (c *GitHubClient) checks(ctx context.Context, head string, evidence *[]gree
 					runID, err := strconv.ParseInt(parts[0], 10, 64)
 					jobID, jobErr := strconv.ParseInt(parts[2], 10, 64)
 					if err == nil && jobErr == nil && runID > 0 && jobID > 0 {
-						rawJob, err := c.doRequest(ctx, "GET", fmt.Sprintf("%s/repos/%s/%s/actions/jobs/%d", c.apiBase, c.owner, c.repo, jobID))
-						if err != nil {
-							return nil, nil, "", err
+						jobs, loaded := byRun[runID]
+						if !loaded {
+							// A failed list must never supply partial evidence. Cache
+							// the miss and use the original exact lookup for this run.
+							jobs, _ = c.workflowJobs(ctx, runID)
+							byRun[runID] = jobs
 						}
-						var job struct {
-							RunID      int64  `json:"run_id"`
-							CheckURL   string `json:"check_run_url"`
-							Head       string `json:"head_sha"`
-							Name       string `json:"name"`
-							Status     string `json:"status"`
-							Conclusion string `json:"conclusion"`
-						}
-						if err := json.Unmarshal(rawJob, &job); err != nil {
-							return nil, nil, "", err
+						job, found := jobs[jobID]
+						if !found {
+							raw, err := c.doRequest(ctx, "GET", fmt.Sprintf("%s/repos/%s/%s/actions/jobs/%d", c.apiBase, c.owner, c.repo, jobID))
+							if err != nil {
+								return nil, nil, "", err
+							}
+							if err := json.Unmarshal(raw, &job); err != nil {
+								return nil, nil, "", err
+							}
+							if job.ID != jobID {
+								return nil, nil, "", fmt.Errorf("unexpected job ID for %d", jobID)
+							}
 						}
 						expectedURL := fmt.Sprintf("%s/repos/%s/%s/check-runs/%d", c.apiBase, c.owner, c.repo, row.ID)
 						if row.ID <= 0 || job.RunID != runID || job.CheckURL != expectedURL || job.Head != head || job.Name != row.Name || job.Status != row.Status || job.Conclusion != row.Conclusion {
@@ -288,13 +348,15 @@ func (c *GitHubClient) reviews(ctx context.Context, n int) ([]greenlane.Review, 
 			Submitted time.Time `json:"submitted_at"`
 			User      struct {
 				Login string `json:"login"`
+				ID    int64  `json:"id"`
+				Type  string `json:"type"`
 			} `json:"user"`
 		}
 		if err := json.Unmarshal(data, &rows); err != nil {
 			return nil, err
 		}
 		for _, r := range rows {
-			all = append(all, greenlane.Review{ID: r.ID, User: r.User.Login, State: r.State, Body: r.Body, CommitID: r.Commit, SubmittedAt: r.Submitted})
+			all = append(all, greenlane.Review{ID: r.ID, User: r.User.Login, UserID: r.User.ID, UserType: r.User.Type, State: r.State, Body: r.Body, CommitID: r.Commit, SubmittedAt: r.Submitted})
 		}
 		if len(rows) < 100 {
 			return all, nil
@@ -452,10 +514,37 @@ func sameEvidence(a, b greenlane.PRInfo) bool {
 func (c *GitHubClient) doRequest(ctx context.Context, method, u string) ([]byte, error) {
 	return c.request(ctx, method, u, nil)
 }
+
+// retryBackoff is the wait before each retry of a transient GitHub failure.
+// Every request this client makes is a read (REST GET or GraphQL query), so a
+// retry cannot duplicate a side effect. Tests shorten it.
+var retryBackoff = []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second}
+
+// transientStatus reports GitHub responses that are worth retrying: server
+// errors and gateway timeouts, which GitHub returns intermittently under load.
+func transientStatus(code int) bool {
+	return code == http.StatusInternalServerError || code == http.StatusBadGateway ||
+		code == http.StatusServiceUnavailable || code == http.StatusGatewayTimeout
+}
+
 func (c *GitHubClient) request(ctx context.Context, method, u string, body []byte) ([]byte, error) {
+	for attempt := 0; ; attempt++ {
+		data, retryable, err := c.requestOnce(ctx, method, u, body)
+		if err == nil || !retryable || attempt >= len(retryBackoff) {
+			return data, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(retryBackoff[attempt]):
+		}
+	}
+}
+
+func (c *GitHubClient) requestOnce(ctx context.Context, method, u string, body []byte) ([]byte, bool, error) {
 	req, err := http.NewRequestWithContext(ctx, method, u, bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Accept", "application/vnd.github+json")
@@ -463,13 +552,16 @@ func (c *GitHubClient) request(ctx context.Context, method, u string, body []byt
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return nil, err
+		// Transport failures (resets, HTTP/2 stream cancels, client timeouts)
+		// are retryable unless the caller's context is done.
+		return nil, ctx.Err() == nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("GitHub API error %d", resp.StatusCode)
+		return nil, transientStatus(resp.StatusCode), fmt.Errorf("GitHub API error %d", resp.StatusCode)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, 10<<20))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
+	return data, err != nil && ctx.Err() == nil, err
 }
 
 func (c *GitHubClient) reviewComments(ctx context.Context, n int) ([]greenlane.ReviewComment, error) {

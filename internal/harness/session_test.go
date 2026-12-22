@@ -67,7 +67,7 @@ func TestClaudeAdapterRecognisesUsageLimitAndRecordsSession(t *testing.T) {
 		result.UsageLimit.LimitType != "five_hour" {
 		t.Fatalf("usage limit = %#v", result.UsageLimit)
 	}
-	if !strings.HasPrefix(result.Failure, "Claude Code reached the account's usage limit (five hour)") ||
+	if !strings.HasPrefix(result.Failure, "Claude Code stopped at its usage limit.") ||
 		!strings.Contains(result.Failure, "2027-01-15T08:00:00Z") {
 		t.Fatalf("failure = %q", result.Failure)
 	}
@@ -121,13 +121,13 @@ func TestClaudeAdapterDoesNotTreatOrdinaryFailuresAsUsageLimits(t *testing.T) {
 	}
 }
 
-func TestUsageLimitIsOnlyReadFromFailedRuns(t *testing.T) {
+func TestUsageLimitIsReadEvenOnExitZero(t *testing.T) {
 	runner := &scriptedRunner{stdout: claudeUsageLimitedStream, exitCode: 0}
 	result, err := (harness.Adapter{Runner: runner}).Run(t.Context(), claudeRequest(t, "run-ok"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.UsageLimit != nil || result.Failure != "" || result.SessionID != "sess-123" {
+	if result.UsageLimit == nil || result.Failure == "" || result.SessionID != "sess-123" {
 		t.Fatalf("result = %#v", result)
 	}
 }

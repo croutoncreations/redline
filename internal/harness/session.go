@@ -8,20 +8,9 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/croutoncreations/redline/internal/domain"
 )
-
-// UsageLimit reports that a harness stopped because the provider account
-// reached its usage limit, as opposed to the task itself failing.
-type UsageLimit struct {
-	// ResetsAt is when the provider said the limit resets; zero when the
-	// harness did not say.
-	ResetsAt time.Time `json:"resets_at,omitzero"`
-	// LimitType is the provider's name for the limit, e.g. five_hour.
-	LimitType string `json:"limit_type,omitempty"`
-}
 
 // ProfileCanResume reports whether runs of this profile leave a session that
 // Redline can continue: only Claude Code is resumed, and not when the
@@ -48,7 +37,7 @@ func claudeResumeRejected(stdoutPath, stderrPath string) bool {
 			return false
 		}
 	}
-	data, err := readTail(stderrPath, 64*1024)
+	data, err := readHead(stderrPath, 64*1024)
 	if err != nil {
 		return false
 	}
@@ -65,7 +54,6 @@ const ResumePrompt = "Your previous turn in this session stopped because the acc
 
 const (
 	sessionHeadBytes = 64 * 1024
-	limitTailBytes   = 256 * 1024
 )
 
 // claudeSessionID reads Claude Code's session id from its stream-json
@@ -83,69 +71,6 @@ func claudeSessionID(path string) string {
 	return found
 }
 
-type rateLimitInfo struct {
-	Status        string `json:"status"`
-	ResetsAt      int64  `json:"resetsAt"`
-	RateLimitType string `json:"rateLimitType"`
-}
-
-// claudeUsageLimit finds Claude Code's own report that the account's usage
-// limit refused the request that ended the run. Only top-level stream events
-// are read, never message content, so tool output that mentions a limit
-// cannot trigger it.
-//
-// Claude Code (checked against 2.1.318) reports a refused request as an
-// assistant event with error "rate_limit"; when the account's plan limit was
-// the cause it adds api_error "usage_limit_reached" with the limit's
-// rate_limit_info. A rate_limit_event whose status is "rejected" says the
-// same thing. A later ordinary assistant turn means Claude Code got past the
-// refusal (for example on another model), so the run did not stop there.
-func claudeUsageLimit(path string) *UsageLimit {
-	data, err := readTail(path, limitTailBytes)
-	if err != nil {
-		return nil
-	}
-	var limit *UsageLimit
-	eachJSONLine(data, func(line map[string]json.RawMessage) bool {
-		switch jsonString(line["type"]) {
-		case "rate_limit_event":
-			var info rateLimitInfo
-			if json.Unmarshal(line["rate_limit_info"], &info) == nil && info.Status == "rejected" {
-				limit = mergeLimit(limit, info)
-			}
-		case "assistant":
-			if jsonString(line["api_error"]) != "usage_limit_reached" {
-				if jsonString(line["error"]) == "" {
-					limit = nil
-				}
-				return true
-			}
-			var params struct {
-				RateLimitInfo rateLimitInfo `json:"rate_limit_info"`
-			}
-			_ = json.Unmarshal(line["api_error_params"], &params)
-			limit = mergeLimit(limit, params.RateLimitInfo)
-		}
-		return true
-	})
-	return limit
-}
-
-func mergeLimit(current *UsageLimit, info rateLimitInfo) *UsageLimit {
-	if current == nil {
-		current = &UsageLimit{}
-	}
-	if info.ResetsAt > 0 {
-		current.ResetsAt = time.Unix(info.ResetsAt, 0).UTC()
-	}
-	if info.RateLimitType != "" {
-		current.LimitType = info.RateLimitType
-	}
-	return current
-}
-
-// eachJSONLine calls fn for every line that is a JSON object until fn
-// returns false. A partial first line from a tail read is skipped.
 func eachJSONLine(data []byte, fn func(map[string]json.RawMessage) bool) {
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	scanner.Buffer(make([]byte, 64*1024), len(data)+1)

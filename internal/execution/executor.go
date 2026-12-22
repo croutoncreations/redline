@@ -28,6 +28,23 @@ type WorkspaceManager interface {
 	Cleanup(context.Context, workspace.CleanupRequest) error
 }
 
+// UsageLimitHookRunner runs a profile's on_usage_limit_command. The
+// workspace manager implements it; it is optional so other managers keep
+// working without one.
+type UsageLimitHookRunner interface {
+	RunUsageLimitHook(context.Context, workspace.UsageLimitRequest) error
+}
+
+const (
+	// usageLimitRetryMargin is added to a reported reset time so the retry
+	// does not start on the edge of the window.
+	usageLimitRetryMargin = 2 * time.Minute
+	// usageLimitRetryFallback holds a retry when the harness did not say
+	// when its limit resets. The scheduler's usage check still gates the
+	// retry after that.
+	usageLimitRetryFallback = time.Hour
+)
+
 type Harness interface {
 	Run(context.Context, harness.Request) (harness.Result, error)
 }
@@ -155,6 +172,7 @@ func (e Executor) Execute(
 		"working_directory": prepared.Directory,
 	})
 	harnessResult, harnessErr := e.Harness.Run(ctx, harness.Request{
+		Now:   e.now,
 		RunID: run.ID, OutputDirectory: e.OutputDirectory,
 		Task: task, Profile: profile, Workspace: prepared,
 		ResumeSessionID: kept.External.SessionID,
@@ -179,11 +197,27 @@ func (e Executor) Execute(
 			e.recordEvent(ctx, run.ID, domain.RunEventUsageRecorded, map[string]any{"inserted": inserted})
 		}
 	}
-	agentSucceeded := harnessErr == nil && harnessResult.ExitCode == 0
+	usageLimit := harnessErr == nil && harnessResult.UsageLimit != nil
+	// A harness can report a failure with exit code 0: agy does when
+	// headless mode refused an action the job needed.
+	agentSucceeded := harnessErr == nil && harnessResult.ExitCode == 0 && harnessResult.Failure == "" && !usageLimit
+	// Pause before releasing the concurrency slot. A later run uses a new
+	// marker and cannot know whether Duet accepted an earlier send.
+	if profile.HarnessType == "duet" && !agentSucceeded && harnessResult.Failure != "" {
+		e.pauseProvider(context.WithoutCancel(ctx), run, "Duet completion unconfirmed")
+	}
 	state := domain.RunCompleted
 	agentError := ""
-	resume := e.resumePlan(task, profile, harnessResult, agentSucceeded)
-	if !agentSucceeded {
+	handedOff := false
+	if usageLimit {
+		agentError = harnessResult.Failure
+		handedOff = e.handleUsageLimit(ctx, run, task, profile, prepared, harnessResult)
+		if handedOff {
+			agentSucceeded = true
+		} else {
+			state = domain.RunFailed
+		}
+	} else if !agentSucceeded {
 		state = domain.RunFailed
 		if harnessErr != nil {
 			agentError = harnessErr.Error()
@@ -195,6 +229,8 @@ func (e Executor) Execute(
 		e.recordEvent(ctx, run.ID, domain.RunEventHarnessFailed, map[string]any{
 			"exit_code": harnessResult.ExitCode, "error": agentError,
 			"stdout": harnessResult.OutputFile, "stderr": harnessResult.ErrorFile,
+			// A failed agy run's conversation can still be resumed.
+			"metadata": harnessResult.Metadata,
 		})
 	} else {
 		e.recordEvent(ctx, run.ID, domain.RunEventHarnessCompleted, map[string]any{
@@ -204,9 +240,17 @@ func (e Executor) Execute(
 		})
 	}
 
+	var resume *domain.ResumePlan
+	if !agentSucceeded && profile.RetryAfterUsageLimit && task.UsageLimitRetries < domain.MaxUsageLimitRetries && harnessResult.ResumeRejected {
+		resume = &domain.ResumePlan{After: e.now().UTC()}
+	} else if usageLimit && !handedOff {
+		if at := e.usageLimitRetry(ctx, run, task, profile, harnessResult.UsageLimit); at != nil {
+			resume = &domain.ResumePlan{After: *at, KeepWorkspace: harness.ProfileCanResume(profile) && keepsWorkspace(profile) && harnessResult.SessionID != ""}
+		}
+	}
 	if resume != nil {
 		e.recordEvent(ctx, run.ID, domain.RunEventResumeScheduled, map[string]any{
-			"resume_after": resume.After, "keep_workspace": resume.KeepWorkspace,
+			"retry_not_before": resume.After, "keep_workspace": resume.KeepWorkspace,
 			"session": harnessResult.SessionID, "usage_limit": harnessResult.UsageLimit,
 			"resume_rejected": harnessResult.ResumeRejected,
 		})
@@ -230,6 +274,18 @@ func (e Executor) Execute(
 		Workspace:  prepared, Metadata: harnessResult.Metadata,
 		Provider: profile.HarnessType, Model: profile.Model,
 	})
+	if usageLimit {
+		if handedOff {
+			activityResult.Outcome = "handed_off"
+			activityResult.Summary = "Usage limit reached; on_usage_limit_command took over the job."
+			activityResult.Warnings = append(activityResult.Warnings, agentError)
+			// The run itself did not fail, so its error is cleared.
+			agentError = ""
+		} else {
+			activityResult.Outcome = "usage_limited"
+			activityResult.Summary = agentError
+		}
+	}
 	completion := domain.RunCompletion{
 		State: state, ExitCode: harnessResult.ExitCode,
 		OutputFile: harnessResult.OutputFile, ErrorFile: harnessResult.ErrorFile,
@@ -271,7 +327,16 @@ func (e Executor) finalizeAndClean(
 		"configured": profile.FinalizeCommand != "", "artifacts": e.lifecycleArtifacts(runID, "finalize"),
 		"workspace": prepared.Directory,
 	})
-	if err := e.Workspaces.Finalize(ctx, workspace.FinalizeRequest{
+	outcome := status
+	if result.UsageLimit != nil {
+		if success {
+			outcome = "handed_off"
+		} else {
+			outcome = "usage_limited"
+			profile.CleanupPolicy = "never"
+		}
+	}
+	if err := e.Workspaces.Finalize(ctx, workspace.FinalizeRequest{Outcome: outcome,
 		RunID: runID, TaskID: taskID, Status: status, ExitCode: result.ExitCode,
 		OutputFile: result.OutputFile,
 		ResultFile: harness.ResultFilePath(e.OutputDirectory, runID),
@@ -301,17 +366,6 @@ func (e Executor) finalizeAndClean(
 	}
 	return finalizeState, lifecycleErrors
 }
-
-// MaxUsageLimitResumes bounds how many consecutive runs of one task may stop
-// at a usage limit and be queued again before the task fails instead.
-const MaxUsageLimitResumes = 3
-
-// usageLimitResumeFallback is how long to wait when the harness did not say
-// when the limit resets. The scheduler's own usage checks still apply.
-const usageLimitResumeFallback = 30 * time.Minute
-
-// usageLimitResumeMargin keeps the next run clear of the reset boundary.
-const usageLimitResumeMargin = time.Minute
 
 type runReader interface {
 	GetRun(context.Context, string) (domain.Run, error)
@@ -404,31 +458,109 @@ func valueOr(value *int, fallback int) int {
 	return *value
 }
 
-// resumePlan decides whether a failed run stopped only because the account
-// reached its usage limit, and if so when and how the task continues.
-func (e Executor) resumePlan(task domain.Task, profile domain.ExecutionProfile, result harness.Result, agentSucceeded bool) *domain.ResumePlan {
-	if agentSucceeded || task.ResumeAttempts >= MaxUsageLimitResumes {
+// usageLimitRetry decides whether a usage-limited run's task goes back in
+// the queue, and until when it is held.
+func (e Executor) usageLimitRetry(
+	ctx context.Context,
+	run domain.Run,
+	task domain.Task,
+	profile domain.ExecutionProfile,
+	limit *harness.UsageLimit,
+) *time.Time {
+	if !profile.RetryAfterUsageLimit {
+		return nil
+	}
+	if task.UsageLimitRetries >= domain.MaxUsageLimitRetries {
+		e.recordEvent(ctx, run.ID, domain.RunEventUsageLimitRetry, map[string]any{
+			"scheduled": false, "retries": task.UsageLimitRetries,
+			"reason": fmt.Sprintf("stopped at the usage limit %d times in a row", task.UsageLimitRetries),
+		})
 		return nil
 	}
 	now := e.now().UTC()
-	if result.ResumeRejected {
-		// The earlier session could not be reopened; start afresh now.
-		return &domain.ResumePlan{After: now}
-	}
-	if result.UsageLimit == nil {
-		return nil
-	}
-	after := now.Add(usageLimitResumeFallback)
-	if !result.UsageLimit.ResetsAt.IsZero() {
-		after = result.UsageLimit.ResetsAt.UTC().Add(usageLimitResumeMargin)
-		if after.Before(now) {
-			after = now
+	retryAt := now.Add(usageLimitRetryFallback)
+	if limit != nil && limit.ResetsAt != nil {
+		// Compared after the margin: a reset that passed while the hook or
+		// finalize ran still holds the retry until reset plus margin.
+		if deadline := limit.ResetsAt.UTC().Add(usageLimitRetryMargin); deadline.After(now) {
+			retryAt = deadline
+		} else {
+			// The reported window is already over; retry on the next pass.
+			retryAt = now
 		}
 	}
-	return &domain.ResumePlan{
-		After:         after,
-		KeepWorkspace: harness.ProfileCanResume(profile) && keepsWorkspace(profile) && result.SessionID != "",
+	e.recordEvent(ctx, run.ID, domain.RunEventUsageLimitRetry, map[string]any{
+		"scheduled": true, "retry_at": retryAt.Format(time.RFC3339),
+		"retry": task.UsageLimitRetries + 1, "max_retries": domain.MaxUsageLimitRetries,
+	})
+	return &retryAt
+}
+
+// handleUsageLimit records a usage-limit stop and runs the profile's
+// on_usage_limit_command. It reports whether the command took over.
+func (e Executor) handleUsageLimit(
+	ctx context.Context,
+	run domain.Run,
+	task domain.Task,
+	profile domain.ExecutionProfile,
+	prepared domain.Workspace,
+	result harness.Result,
+) bool {
+	limit := *result.UsageLimit
+	resetsAt := ""
+	if limit.ResetsAt != nil {
+		resetsAt = limit.ResetsAt.UTC().Format(time.RFC3339)
 	}
+	e.recordEvent(ctx, run.ID, domain.RunEventUsageLimitReached, map[string]any{
+		"exit_code": result.ExitCode, "error": result.Failure,
+		"limit_type": limit.LimitType, "message": limit.Message, "resets_at": resetsAt,
+		"harness_session_id": limit.SessionID, "workspace": prepared,
+		"configured": profile.OnUsageLimitCommand != "",
+		"stdout":     result.OutputFile, "stderr": result.ErrorFile,
+	})
+	if profile.OnUsageLimitCommand == "" {
+		return false
+	}
+	hooks, ok := e.Workspaces.(UsageLimitHookRunner)
+	if !ok {
+		e.recordEvent(ctx, run.ID, domain.RunEventUsageLimitFailed, map[string]any{
+			"error": "this workspace manager cannot run on_usage_limit_command",
+		})
+		return false
+	}
+	prompt := limit.Prompt
+	if prompt == "" {
+		// The prompt the harness ran with; read again only when the
+		// harness result did not carry it.
+		loaded, err := harness.LoadPrompt(task, prepared.Directory)
+		if err != nil || strings.TrimSpace(loaded) == "" {
+			reason := "the task prompt is unavailable, so the job was not handed off"
+			if err != nil {
+				reason += ": " + err.Error()
+			}
+			e.recordEvent(ctx, run.ID, domain.RunEventUsageLimitFailed, map[string]any{"error": reason})
+			return false
+		}
+		prompt = loaded
+	}
+	artifacts := e.lifecycleArtifacts(run.ID, "usage_limit")
+	e.recordEvent(ctx, run.ID, domain.RunEventUsageLimitHook, map[string]any{"artifacts": artifacts})
+	if err := hooks.RunUsageLimitHook(ctx, workspace.UsageLimitRequest{
+		RunID: run.ID, TaskID: task.ID, TaskName: task.Name,
+		ProviderAccountID: run.ProviderAccountID, Prompt: prompt,
+		OutputFile: result.OutputFile, ErrorFile: result.ErrorFile,
+		ResultFile:       harness.ResultFilePath(e.OutputDirectory, run.ID),
+		HarnessSessionID: limit.SessionID, LimitType: limit.LimitType,
+		LimitMessage: limit.Message, ResetsAt: resetsAt,
+		Profile: profile, Workspace: prepared,
+	}); err != nil {
+		e.recordEvent(ctx, run.ID, domain.RunEventUsageLimitFailed, map[string]any{
+			"error": err.Error(), "artifacts": artifacts,
+		})
+		return false
+	}
+	e.recordEvent(ctx, run.ID, domain.RunEventUsageLimitHanded, map[string]any{"artifacts": artifacts})
+	return true
 }
 
 func (e Executor) complete(
@@ -442,18 +574,7 @@ func (e Executor) complete(
 		return err
 	}
 	if completion.State == domain.RunFailed && harness.IsAuthenticationFailure(completion.Error) {
-		if controls, ok := e.Store.(interface {
-			SetProviderPaused(context.Context, string, bool) error
-		}); ok {
-			if err := controls.SetProviderPaused(ctx, run.ProviderAccountID, true); err != nil {
-				log.Printf("redline run %s pause provider after authentication failure: %v", run.ID, err)
-			} else {
-				e.recordEvent(ctx, run.ID, domain.RunEventProviderPaused, map[string]any{
-					"provider_account_id": run.ProviderAccountID,
-					"reason":              "harness authentication failed",
-				})
-			}
-		}
+		e.pauseProvider(ctx, run, "harness authentication failed")
 	}
 	terminalEvent := domain.RunEventCompleted
 	if completion.State == domain.RunFailed {
@@ -466,7 +587,7 @@ func (e Executor) complete(
 	}
 	if completion.Resume != nil {
 		terminalPayload["outcome"] = domain.RunOutcomeUsageLimited
-		terminalPayload["resume_after"] = completion.Resume.After
+		terminalPayload["retry_not_before"] = completion.Resume.After
 	}
 	e.recordEvent(ctx, run.ID, terminalEvent, terminalPayload)
 	if e.Notifier == nil {
@@ -479,18 +600,22 @@ func (e Executor) complete(
 		message = "Redline run failed"
 	}
 	data := map[string]string{
-		"state": string(completion.State), "exit_code": strconv.Itoa(completion.ExitCode),
+		"outcome": completion.Outcome,
+		"state":   string(completion.State), "exit_code": strconv.Itoa(completion.ExitCode),
 		"finalize_state": completion.FinalizeState, "error": completion.Error,
 	}
 	if completion.Resume != nil {
 		message = "Redline run stopped at the usage limit and will resume"
 		data["outcome"] = domain.RunOutcomeUsageLimited
-		data["resume_after"] = completion.Resume.After.UTC().Format(time.RFC3339)
+		data["retry_not_before"] = completion.Resume.After.UTC().Format(time.RFC3339)
 	}
 	event := domain.NotificationEvent{
 		Version: 1, Type: eventType, OccurredAt: completedAt,
 		ProviderAccountID: run.ProviderAccountID, TaskID: task.ID, RunID: run.ID,
 		Message: message, Data: data,
+	}
+	if completion.Resume != nil {
+		event.Data["retry_at"] = completion.Resume.After.UTC().Format(time.RFC3339)
 	}
 	if err := e.Notifier.Notify(ctx, event); err != nil {
 		log.Printf("redline run %s notification failed: %v", run.ID, err)
@@ -538,5 +663,21 @@ func auditProfile(profile domain.ExecutionProfile) map[string]any {
 		"repository": profile.Repository, "base_branch": profile.BaseBranch,
 		"require_clean": profile.RequireClean, "cleanup_policy": profile.CleanupPolicy,
 		"prepare_command": profile.PrepareCommand, "finalize_command": profile.FinalizeCommand,
+		"on_usage_limit_command": profile.OnUsageLimitCommand, "retry_after_usage_limit": profile.RetryAfterUsageLimit,
+	}
+}
+
+func (e Executor) pauseProvider(ctx context.Context, run domain.Run, reason string) {
+	if controls, ok := e.Store.(interface {
+		SetProviderPaused(context.Context, string, bool) error
+	}); ok {
+		if err := controls.SetProviderPaused(ctx, run.ProviderAccountID, true); err != nil {
+			log.Printf("redline run %s pause provider: %v", run.ID, err)
+		} else {
+			e.recordEvent(ctx, run.ID, domain.RunEventProviderPaused, map[string]any{
+				"provider_account_id": run.ProviderAccountID,
+				"reason":              reason,
+			})
+		}
 	}
 }

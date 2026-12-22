@@ -21,7 +21,7 @@ func usageLimited(sessionID string) harness.Result {
 	return harness.Result{
 		ExitCode: 1, SessionID: sessionID,
 		Failure:    "Claude Code reached the account's usage limit (five hour); it resets at 2026-07-16T22:00:00Z.",
-		UsageLimit: &harness.UsageLimit{ResetsAt: resetsAt, LimitType: "five_hour"},
+		UsageLimit: &harness.UsageLimit{ResetsAt: &resetsAt, LimitType: "five_hour"},
 	}
 }
 
@@ -33,7 +33,7 @@ func claudeRun(t *testing.T) (*store.DB, domain.Run, domain.Task, domain.Executi
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	now := time.Date(2026, 7, 16, 18, 0, 0, 0, time.UTC)
-	profile := domain.ExecutionProfile{
+	profile := domain.ExecutionProfile{RetryAfterUsageLimit: true,
 		ID: "profile", ProviderAccountID: "claude-main", HarnessType: "claude-code",
 		WorkspaceProvider: "git-worktree", CleanupPolicy: "always", Repository: t.TempDir(),
 	}
@@ -131,9 +131,9 @@ func TestUsageLimitedRunQueuesTaskToContinueAfterReset(t *testing.T) {
 		!strings.Contains(storedRun.Summary, "continue this session") {
 		t.Fatalf("run = %#v", storedRun)
 	}
-	wantAfter := resetsAt.Add(time.Minute)
-	if storedTask.State != domain.Queued || storedTask.ResumeAfter == nil || !storedTask.ResumeAfter.Equal(wantAfter) ||
-		storedTask.ResumeRunID != run.ID || storedTask.ResumeAttempts != 1 {
+	wantAfter := resetsAt.Add(2 * time.Minute)
+	if storedTask.State != domain.Queued || storedTask.RetryNotBefore == nil || !storedTask.RetryNotBefore.Equal(wantAfter) ||
+		storedTask.ResumeRunID != run.ID || storedTask.UsageLimitRetries != 1 {
 		t.Fatalf("task = %#v", storedTask)
 	}
 	// The partial work stays for the next run: no finalize hook, no cleanup.
@@ -145,7 +145,7 @@ func TestUsageLimitedRunQueuesTaskToContinueAfterReset(t *testing.T) {
 		t.Fatal("a usage limit must not pause the provider")
 	}
 	last := notifier.events[len(notifier.events)-1]
-	if last.Data["outcome"] != domain.RunOutcomeUsageLimited || last.Data["resume_after"] != wantAfter.Format(time.RFC3339) {
+	if last.Data["outcome"] != domain.RunOutcomeUsageLimited || last.Data["retry_not_before"] != wantAfter.Format(time.RFC3339) {
 		t.Fatalf("notification = %#v", last)
 	}
 }
@@ -184,7 +184,7 @@ func TestResumedRunContinuesSessionInSameWorkspaceThenFinishesTask(t *testing.T)
 	if first, _ := db.GetRun(t.Context(), run.ID); first.FinalizeState != domain.FinalizeContinued {
 		t.Fatalf("kept run = %#v", first)
 	}
-	if storedTask.State != domain.Completed || storedTask.ResumeAfter != nil || storedTask.ResumeRunID != "" || storedTask.ResumeAttempts != 0 {
+	if storedTask.State != domain.Completed || storedTask.RetryNotBefore != nil || storedTask.ResumeRunID != "" || storedTask.UsageLimitRetries != 0 {
 		t.Fatalf("task = %#v", storedTask)
 	}
 }
@@ -375,7 +375,7 @@ func TestRejectedResumeRequeuesFreshInsteadOfFailing(t *testing.T) {
 		t.Fatal(err)
 	}
 	stored, _ := db.GetTask(t.Context(), task.ID)
-	if stored.State != domain.Queued || stored.ResumeRunID != "" || stored.ResumeAfter == nil {
+	if stored.State != domain.Queued || stored.ResumeRunID != "" || stored.RetryNotBefore == nil {
 		t.Fatalf("task = %#v", stored)
 	}
 	// The shared workspace finished its lifecycle on the rejected run.
@@ -398,7 +398,7 @@ func TestUsageLimitWithoutSessionRequeuesFreshAndCleansUp(t *testing.T) {
 	}
 	storedTask, _ := db.GetTask(t.Context(), task.ID)
 	storedRun, _ := db.GetRun(t.Context(), run.ID)
-	if storedTask.State != domain.Queued || storedTask.ResumeRunID != "" || storedTask.ResumeAfter == nil {
+	if storedTask.State != domain.Queued || storedTask.ResumeRunID != "" || storedTask.RetryNotBefore == nil {
 		t.Fatalf("task = %#v", storedTask)
 	}
 	if storedRun.Outcome != domain.RunOutcomeUsageLimited || !strings.Contains(storedRun.Summary, "start it again") {
@@ -412,8 +412,8 @@ func TestUsageLimitWithoutSessionRequeuesFreshAndCleansUp(t *testing.T) {
 
 func TestRepeatedUsageLimitsEventuallyFailTask(t *testing.T) {
 	db, run, task, profile := claudeRun(t)
-	results := make([]harness.Result, 0, execution.MaxUsageLimitResumes+1)
-	for range execution.MaxUsageLimitResumes + 1 {
+	results := make([]harness.Result, 0, domain.MaxUsageLimitRetries+1)
+	for range domain.MaxUsageLimitRetries + 1 {
 		results = append(results, usageLimited("sess-1"))
 	}
 	executor := execution.Executor{
@@ -427,13 +427,13 @@ func TestRepeatedUsageLimitsEventuallyFailTask(t *testing.T) {
 			t.Fatal(err)
 		}
 		stored, _ := db.GetTask(t.Context(), task.ID)
-		if attempt == execution.MaxUsageLimitResumes {
-			if stored.State != domain.Failed || stored.ResumeAttempts != 0 {
+		if attempt == domain.MaxUsageLimitRetries {
+			if stored.State != domain.Failed || stored.UsageLimitRetries != 0 {
 				t.Fatalf("task after %d limits = %#v", attempt+1, stored)
 			}
 			return
 		}
-		if stored.State != domain.Queued || stored.ResumeAttempts != attempt+1 {
+		if stored.State != domain.Queued || stored.UsageLimitRetries != attempt+1 {
 			t.Fatalf("task after %d limits = %#v", attempt+1, stored)
 		}
 		at = at.Add(time.Hour)
@@ -444,7 +444,7 @@ func TestRepeatedUsageLimitsEventuallyFailTask(t *testing.T) {
 func TestUsageLimitWithoutResetTimeWaitsFallbackInterval(t *testing.T) {
 	db, run, task, profile := claudeRun(t)
 	result := usageLimited("sess-1")
-	result.UsageLimit.ResetsAt = time.Time{}
+	result.UsageLimit.ResetsAt = nil
 	clock := steppedClock(run.StartedAt)
 	executor := execution.Executor{
 		Store: db, Workspaces: &fakeWorkspaces{workspace: domain.Workspace{Directory: t.TempDir()}},
@@ -455,9 +455,9 @@ func TestUsageLimitWithoutResetTimeWaitsFallbackInterval(t *testing.T) {
 		t.Fatal(err)
 	}
 	stored, _ := db.GetTask(t.Context(), task.ID)
-	if stored.ResumeAfter == nil || !stored.ResumeAfter.After(run.StartedAt.Add(29*time.Minute)) ||
-		stored.ResumeAfter.After(run.StartedAt.Add(time.Hour)) {
-		t.Fatalf("resume after = %v", stored.ResumeAfter)
+	if stored.RetryNotBefore == nil || !stored.RetryNotBefore.After(run.StartedAt.Add(59*time.Minute)) ||
+		stored.RetryNotBefore.After(run.StartedAt.Add(70*time.Minute)) {
+		t.Fatalf("resume after = %v", stored.RetryNotBefore)
 	}
 }
 
@@ -476,7 +476,7 @@ func TestOrdinaryFailureAfterUsageLimitFailsTaskAndClearsResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	stored, _ := db.GetTask(t.Context(), task.ID)
-	if stored.State != domain.Failed || stored.ResumeRunID != "" || stored.ResumeAfter != nil {
+	if stored.State != domain.Failed || stored.ResumeRunID != "" || stored.RetryNotBefore != nil {
 		t.Fatalf("task = %#v", stored)
 	}
 }

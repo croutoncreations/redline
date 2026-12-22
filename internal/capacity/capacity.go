@@ -158,6 +158,7 @@ type point struct {
 
 func estimateWindow(kind, provider string, snapshots []decision.UsageSnapshot, observations []TokenObservation) *WindowEstimate {
 	groups := make(map[int64][]point)
+	var resets decision.ResetGroups
 	for _, snapshot := range snapshots {
 		if snapshot.Provider != provider {
 			continue
@@ -175,7 +176,7 @@ func estimateWindow(kind, provider string, snapshots []decision.UsageSnapshot, o
 			}
 			remaining, reset = snapshot.Weekly.Remaining, snapshot.Weekly.ResetsAt
 		}
-		key := reset.UTC().Round(time.Minute).Unix()
+		key := resets.Key(reset)
 		groups[key] = append(groups[key], point{at: snapshot.ObservedAt, remaining: remaining, reset: reset})
 	}
 
@@ -350,7 +351,7 @@ func (e weightedEvidence) estimate(usage float64) *AccountingEstimate {
 		EstimatedCapacityLow: e.low / usage, EstimatedCapacityHigh: e.high / usage,
 		PricingCoverage: coverage, PricedObservations: e.priced, UnpricedObservations: e.unpriced,
 		UnpricedModels: unpriced, RateCardVersions: versions,
-		Caveat: "Codex uses official subscription credits; Claude uses API-dollar-equivalent pricing as a proxy. Ranges reflect collapsed cache classes or unknown cache-write duration.",
+		Caveat: "Codex uses official subscription credits; Claude and Antigravity use API-dollar-equivalent pricing as a proxy. Ranges reflect collapsed cache classes or unknown cache-write duration.",
 	}
 }
 
