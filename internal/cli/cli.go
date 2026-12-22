@@ -182,6 +182,9 @@ func RunWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer, now 
 		if len(remaining) > 1 && remaining[1] == "add-profile" {
 			return runAccountAddProfile(remaining[2:], *configPath, stdout, stderr)
 		}
+		if len(remaining) > 1 && remaining[1] == "add-antigravity" {
+			return runAccountAddAntigravity(remaining[2:], *configPath, stdout, stderr)
+		}
 		// API credits accounts and their keys are set up locally: keys never
 		// pass through the HTTP API.
 		if len(remaining) > 1 {
@@ -563,7 +566,7 @@ func runNotifications(client apiclient.Client, args []string, stdout, stderr io.
 		return runNotificationTest(client, args[1:], stdout, stderr)
 	}
 	if len(args) != 1 || args[0] != "list" {
-		fmt.Fprintln(stderr, "usage: redline notification <list|test [--event TYPE|all] [--provider ID] [--json]>")
+		fmt.Fprintln(stderr, "usage: redline notification <list|test [--event TYPE|all] [--provider ID] [--push] [--json]>")
 		return 1
 	}
 	var deliveries []domain.NotificationDelivery
@@ -924,12 +927,13 @@ func explainNoSnapshot(client apiclient.Client, provider string, stderr io.Write
 			state = "unknown"
 		}
 		fmt.Fprintf(stderr, "%s: no usage snapshot yet (account state: %s", provider, state)
-		if account.LastError != "" {
-			fmt.Fprintf(stderr, " - %s", account.LastError)
+		message, hint := account.diagnostic()
+		if message != "" {
+			fmt.Fprintf(stderr, " - %s", message)
 		}
 		fmt.Fprintln(stderr, ")")
-		if account.SignIn != "" {
-			fmt.Fprintf(stderr, "  %s\n", account.SignIn)
+		if hint != "" {
+			fmt.Fprintf(stderr, "  %s\n", hint)
 		}
 		return true
 	}
@@ -1021,6 +1025,10 @@ func runResource(
 		}
 		return 0
 	case "delete":
+		if resource == "tasks" && len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
+			fmt.Fprintln(stdout, "usage: redline task delete <id>")
+			return 0
+		}
 		if resource != "tasks" || len(args) != 2 || args[1] == "" {
 			fmt.Fprintln(stderr, "usage: redline task delete <id>")
 			return 1
@@ -1036,10 +1044,22 @@ func runResource(
 			fmt.Fprintf(stderr, "usage: redline task %s <id> [--json]\n", args[0])
 			return 1
 		}
+		if args[1] == "--help" || args[1] == "-h" {
+			fmt.Fprintf(stdout, "usage: redline task %s <id> [--json]\n", args[0])
+			return 0
+		}
+		if args[1] == "" || args[1] == "--json" {
+			fmt.Fprintf(stderr, "usage: redline task %s <id> [--json]\n", args[0])
+			return 1
+		}
 		flags := flag.NewFlagSet("task "+args[0], flag.ContinueOnError)
 		flags.SetOutput(stderr)
 		jsonOutput := flags.Bool("json", false, "emit JSON")
 		if err := flags.Parse(args[2:]); err != nil {
+			return 1
+		}
+		if flags.NArg() != 0 {
+			fmt.Fprintf(stderr, "usage: redline task %s <id> [--json]\n", args[0])
 			return 1
 		}
 		var task domain.Task
@@ -1100,7 +1120,7 @@ func runCandidates(client apiclient.Client, args []string, stdout, stderr io.Wri
 
 func runRelay(client apiclient.Client, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: redline relay <status|activate|devices|device deactivate|setup|off|deactivate>")
+		fmt.Fprintln(stderr, "usage: redline relay <status|signin|activate|devices|device deactivate|setup|off|deactivate>")
 		return 1
 	}
 	requestStatus := func(method, path string, body any) int {
@@ -1119,6 +1139,15 @@ func runRelay(client apiclient.Client, args []string, stdout, stderr io.Writer) 
 			return 1
 		}
 		return requestStatus(http.MethodGet, "/v1/relay/status", nil)
+	case "signin":
+		flags := flag.NewFlagSet("relay signin", flag.ContinueOnError)
+		flags.SetOutput(stderr)
+		label := flags.String("label", "", "name shown for this Mac on your Crouton HQ account")
+		noBrowser := flags.Bool("no-browser", false, "print the sign-in link instead of opening it")
+		if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
+			return 1
+		}
+		return runRelaySignIn(client, *label, !*noBrowser, stdout, stderr, relaySignInPollInterval)
 	case "activate":
 		if len(args) < 2 || args[1] == "" {
 			fmt.Fprintln(stderr, "usage: redline relay activate <key> [--label LABEL]")
@@ -1195,6 +1224,47 @@ func runRelay(client apiclient.Client, args []string, stdout, stderr io.Writer) 
 		fmt.Fprintf(stderr, "unknown relay command %q\n", args[0])
 		return 1
 	}
+}
+
+var relaySignInPollInterval = 2 * time.Second
+
+// runRelaySignIn asks the service to start "Sign in on this Mac", opens the
+// Crouton HQ approval page, and waits while the service finishes in the
+// background. The CLI never sees the device code or the issued credential.
+func runRelaySignIn(client apiclient.Client, label string, openBrowser bool, stdout, stderr io.Writer, interval time.Duration) int {
+	var status config.RelaySignInStatus
+	if err := client.Do(context.Background(), http.MethodPost, "/v1/relay/signin", map[string]string{"label": label}, &status); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "Confirm this code in your browser: %s\n%s\n", status.UserCode, status.VerificationURL)
+	if openBrowser && status.VerificationURL != "" {
+		if err := openInBrowser(status.VerificationURL); err != nil {
+			fmt.Fprintln(stderr, "Couldn't open a browser; open the link above.")
+		}
+	}
+	for status.Phase == config.RelaySignInWaiting {
+		time.Sleep(interval)
+		if err := client.Do(context.Background(), http.MethodGet, "/v1/relay/signin", nil, &status); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+	}
+	if status.Phase != config.RelaySignInComplete {
+		message := status.Error
+		if message == "" {
+			message = "sign-in did not finish"
+		}
+		fmt.Fprintln(stderr, message)
+		return 1
+	}
+	if status.Email != "" {
+		fmt.Fprintf(stdout, "Signed in as %s.\n", status.Email)
+	}
+	if status.Relay != nil {
+		writeJSON(stdout, *status.Relay)
+	}
+	return 0
 }
 
 func validCLIActivationID(id string) bool {
@@ -1335,8 +1405,21 @@ func runProviderControl(
 
 func runScheduler(client apiclient.Client, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: redline scheduler <evaluate|execute|history|attempts|status>")
+		fmt.Fprintln(stderr, "usage: redline scheduler <enable|disable|evaluate|execute|history|attempts|status>")
 		return 1
+	}
+	if args[0] == "enable" || args[0] == "disable" {
+		if len(args) != 1 {
+			fmt.Fprintln(stderr, "usage: redline scheduler enable|disable (applies to all enabled tasks)")
+			return 1
+		}
+		var status autoscheduler.Status
+		if err := client.Do(context.Background(), http.MethodPost, "/v1/scheduler/"+args[0], nil, &status); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		writeJSON(stdout, status)
+		return 0
 	}
 	if args[0] == "status" {
 		var status autoscheduler.Status

@@ -693,7 +693,7 @@ test('creates a capability-aware profile and an explicitly enabled first job', a
   await expect(guide).toContainText('Scheduler is off');
   await page.locator('#onboarding-job-name').fill('Review one flaky test');
   await page.locator('#onboarding-job-prompt').fill('Find one reproducible flaky test and report the evidence.');
-  await page.getByRole('button', { name: 'Create enabled job' }).click();
+  await page.getByRole('button', { name: 'Queue job & review scheduling' }).click();
 
   await expect.poll(() => state.requests.some(item => item.method === 'POST' && item.path === '/v1/tasks')).toBe(true);
   expect(state.requests.find(item => item.path === '/v1/tasks').body).toMatchObject({
@@ -701,6 +701,12 @@ test('creates a capability-aware profile and an explicitly enabled first job', a
     enabled: true,
   });
   await expect(guide).toBeHidden();
+  await expect(page.locator('#scheduler-job-queued')).toBeVisible();
+  await expect(page.locator('#scheduler-setup-dialog')).toContainText('scheduler.enabled');
+  await page.locator('#close-scheduler-setup').click();
+  await page.locator('#scheduler-setup').click();
+  await expect(page.locator('#scheduler-job-queued')).toBeHidden();
+  expect(state.requests.some(item => item.method === 'POST' && item.path.includes('scheduler'))).toBe(false);
   await expect.poll(() => page.evaluate(() => localStorage.getItem('redline.onboarding.completed'))).toBe('true');
 });
 
@@ -765,8 +771,10 @@ test('does not offer Hermes in simple onboarding without a runtime context', asy
   }));
   await loadDashboard(page, { dashboard, profiles: [], profileOptions, waitForReady: false });
   await page.getByRole('button', { name: 'Continue' }).click();
-  await page.getByRole('button', { name: 'Continue' }).click();
-
+  await expect(page.locator('#onboarding-next')).toBeDisabled();
+  await expect(page.locator('#onboarding-next')).toHaveCSS('cursor', 'not-allowed');
+  await expect(page.locator('[data-onboarding-step="2"]')).toBeVisible();
+  await expect(page.locator('#onboarding-install-hint')).toContainText('Refresh detection');
   await expect(page.locator('#onboarding-harness')).toHaveValue('');
   await expect(page.locator('#onboarding-harness')).toContainText('No supported agent CLI found');
   await expect(page.locator('#onboarding-harness')).not.toContainText('Hermes');
@@ -842,6 +850,34 @@ test('refresh detection rechecks subscription usage and reloads account readines
   ]);
 });
 
+test('an unavailable account does not block a verified provider or carry errors into workspace setup', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  dashboard.tasks = [];
+  dashboard.providers.find(item => item.id === 'claude-main').snapshot = null;
+  await loadDashboard(page, { dashboard, profiles: [], waitForReady: false });
+  await page.route('**/v1/providers/claude-main/refresh', route => route.fulfill({ status: 503, json: { error: 'signed out' } }));
+  await page.locator('#onboarding-next').click();
+  await page.locator('#onboarding-refresh-detection').click();
+  await expect(page.locator('#onboarding-refresh-detection')).toBeEnabled();
+  await expect(page.locator('#onboarding-error')).toBeHidden();
+  await expect(page.locator('#onboarding-accounts')).toContainText('Usage check needed');
+  await page.locator('#onboarding-next').click();
+  await expect(page.locator('#onboarding-provider')).toHaveValue('codex-main');
+  await expect(page.locator('#onboarding-error')).toBeHidden();
+});
+
+test('refresh detection reports a dashboard reload failure inside the setup dialog', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  dashboard.tasks = [];
+  const state = await loadDashboard(page, { dashboard, profiles: [], waitForReady: false });
+  await page.getByRole('button', { name: 'Continue' }).click();
+  state.dashboardError = true;
+
+  await page.getByRole('button', { name: 'Refresh detection' }).click();
+
+  await expect(page.getByRole('dialog', { name: 'Set up Redline' }).getByRole('alert')).toHaveText('Detection refresh failed: dashboard unavailable');
+});
+
 test('refresh detection recomputes defaults from newly available capabilities', async ({ page }) => {
   const dashboard = dashboardFixture();
   dashboard.tasks = [];
@@ -895,6 +931,9 @@ test('refresh detection can be used again after a harness is installed', async (
 
   await expect(dialog).toContainText('Claude Code · Installed');
   await expect(refreshButton).toBeEnabled();
+  await expect(page.locator('#onboarding-install-hint')).toBeHidden();
+  await page.locator('#onboarding-next').click();
+  await expect(page.locator('[data-onboarding-step="3"]')).toBeVisible();
   expect(forcedDetections).toHaveLength(2);
   expect(pageErrors).toEqual([]);
 });
@@ -1321,19 +1360,88 @@ test('creates edits and deletes a standalone Hermes runtime connection', async (
   await expect.poll(() => state.requests.some(item => item.method === 'DELETE' && item.path === '/v1/runtime-connections/hermes-remote')).toBe(true);
 });
 
+test('reports a Hermes discovery failure after saving a connection in the profile form', async ({ page }) => {
+  await loadDashboard(page);
+  await page.route('http://redline.test/v1/runtime-connections/*/discover', route => route.fulfill({
+    status: 502, contentType: 'application/json', body: JSON.stringify({ error: 'gateway unreachable' }),
+  }));
+  await page.getByRole('button', { name: 'Profiles' }).click();
+  await page.locator('#profile-harness').selectOption('hermes');
+  await page.getByRole('button', { name: '+ Connection' }).click();
+  await page.locator('#runtime-id').fill('hermes-remote');
+  await page.locator('#runtime-url').fill('https://hermes.example');
+  await page.getByRole('button', { name: 'Save connection' }).click();
+
+  await expect(page.getByRole('dialog', { name: 'New Hermes connection' })).toBeHidden();
+  await expect(page.getByRole('dialog', { name: 'Harness & workspace setup' }).getByRole('alert')).toHaveText('gateway unreachable');
+});
+
+test('clears a Hermes discovery failure once Refresh Hermes succeeds', async ({ page }) => {
+  await loadDashboard(page);
+  let failDiscovery = true;
+  await page.route('http://redline.test/v1/runtime-connections/*/discover', route => failDiscovery ? route.fulfill({
+    status: 502, contentType: 'application/json', body: JSON.stringify({ error: 'gateway unreachable' }),
+  }) : route.fallback());
+  await page.getByRole('button', { name: 'Profiles' }).click();
+  await page.locator('#profile-harness').selectOption('hermes');
+  await page.getByRole('button', { name: '+ Connection' }).click();
+  await page.locator('#runtime-id').fill('hermes-remote');
+  await page.locator('#runtime-url').fill('https://hermes.example');
+  await page.getByRole('button', { name: 'Save connection' }).click();
+  const profileDialog = page.getByRole('dialog', { name: 'Harness & workspace setup' });
+  await expect(profileDialog.getByRole('alert')).toHaveText('gateway unreachable');
+
+  failDiscovery = false;
+  await page.getByRole('button', { name: 'Refresh Hermes' }).click();
+
+  await expect(page.locator('#profile-hermes-status')).toContainText('discovered');
+  await expect(page.locator('#profile-form-error')).toBeHidden();
+});
+
+test('keeps an unrelated profile error when a Hermes import discovery failure is cleared', async ({ page }) => {
+  await loadDashboard(page);
+  await page.route(url => url.pathname === '/v1/profile-options' && url.searchParams.has('refresh'), route => route.fulfill({
+    status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'scan failed' }),
+  }));
+  let failDiscovery = true;
+  await page.route('http://redline.test/v1/runtime-connections/*/discover', route => failDiscovery ? route.fulfill({
+    status: 502, contentType: 'application/json', body: JSON.stringify({ error: 'gateway unreachable' }),
+  }) : route.fallback());
+  await page.getByRole('button', { name: 'Profiles' }).click();
+  await page.locator('#profile-harness').selectOption('hermes');
+  await page.getByRole('button', { name: 'Refresh discovery' }).click();
+  const alert = page.locator('#profile-form-error');
+  await expect(alert).toHaveText('Discovery failed: scan failed');
+  await page.getByRole('button', { name: 'Import Desktop' }).click();
+  await expect(alert).toHaveText('Discovery failed: scan failed Hermes import failed: gateway unreachable');
+
+  failDiscovery = false;
+  await page.getByRole('button', { name: 'Refresh Hermes' }).click();
+
+  await expect(page.locator('#profile-hermes-status')).toContainText('discovered');
+  await expect(alert).toHaveText('Discovery failed: scan failed');
+});
+
 test('loads both run log streams and controls an existing task', async ({ page }) => {
   const state = await loadDashboard(page);
   await page.getByRole('button', { name: 'View details →' }).click();
   await expect(page.locator('#log-content')).toContainText('RESULT');
   await expect(page.locator('#log-content')).toContainText('ok');
   await expect(page.locator('#log-content')).toContainText('9,346 input · 7,040 cached · 28 output');
+  await expect(page.getByRole('button', { name: 'stdout' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Formatted' })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'Raw' }).click();
+  await expect(page.getByRole('button', { name: 'Raw' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Formatted' })).toHaveAttribute('aria-pressed', 'false');
   await expect(page.locator('#log-content')).toContainText('"result":"ok"');
   await page.getByRole('button', { name: 'Formatted' }).click();
   await page.getByRole('button', { name: 'stderr' }).click();
+  await expect(page.getByRole('button', { name: 'stderr' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'stdout' })).toHaveAttribute('aria-pressed', 'false');
   await expect(page.locator('#log-content')).toContainText('warning from stderr');
   await page.getByRole('button', { name: 'Close' }).click();
 
+  await expect(page.getByRole('button', { name: 'Manage Audit authentication' })).toBeVisible();
   await page.getByRole('row').filter({ hasText: 'Audit authentication' }).click();
   await expect(page.getByRole('dialog', { name: 'Manage scheduled job' })).toBeVisible();
 	await page.locator('#task-priority').fill('75');
@@ -1343,8 +1451,32 @@ test('loads both run log streams and controls an existing task', async ({ page }
 	page.once('dialog', confirmation => confirmation.accept());
 	await page.getByRole('button', { name: 'Delete' }).click();
 	await expect(page.locator('#task-form-error')).toContainText('task has run history');
-  await page.getByRole('button', { name: 'Disable' }).click();
+  await page.getByRole('button', { name: 'Disable', exact: true }).click();
   await expect.poll(() => state.requests.some(item => item.path === '/v1/tasks/audit-auth/disable')).toBe(true);
+});
+
+test('keeps the selected log stream when an older stream request resolves later', async ({ page }) => {
+  await loadDashboard(page);
+  let releaseStdout;
+  const stdoutHeld = new Promise(resolve => { releaseStdout = resolve; });
+  let stdoutStarted = false;
+  await page.route(/\/v1\/runs\/[^/]+\/logs\?/, async route => {
+    const stream = new URL(route.request().url()).searchParams.get('stream');
+    if (stream !== 'stdout') return route.fallback();
+    stdoutStarted = true;
+    await stdoutHeld;
+    await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'stale stdout failure' }) });
+  });
+  await page.getByRole('button', { name: 'View details →' }).click();
+  await expect.poll(() => stdoutStarted).toBe(true);
+  await page.getByRole('button', { name: 'stderr' }).click();
+  await expect(page.locator('#log-content')).toContainText('warning from stderr');
+  releaseStdout();
+  await page.waitForResponse(response => response.url().includes('stream=stdout'));
+  await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 50)));
+  await expect(page.getByRole('button', { name: 'stderr' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#log-content')).toContainText('warning from stderr');
+  await expect(page.locator('#log-content')).not.toContainText('stale stdout failure');
 });
 
 test('summarizes queue states, previews long run history, and keeps log context', async ({ page }) => {
@@ -1429,6 +1561,14 @@ test('renders form dropdowns at the same height as text fields', async ({ page }
   expect(new Set(Object.values(profile)).size, JSON.stringify(profile)).toBe(1);
 });
 
+test('profile repository controls have accessible names', async ({ page }) => {
+  await loadDashboard(page);
+  await page.getByRole('button', { name: 'Profiles' }).click();
+  await expect(page.getByRole('dialog', { name: 'Harness & workspace setup' })).toBeVisible();
+  await expect(page.locator('#profile-repository-recent')).toHaveAccessibleName('Recently used repositories');
+  await expect(page.locator('#profile-repository')).toHaveAccessibleName('Repository path');
+});
+
 test('a Team seat with no weekly limit renders "not reported" instead of failing', async ({ page }) => {
   const dashboard = dashboardFixture();
   const [claude] = dashboard.providers;
@@ -1488,6 +1628,7 @@ test('scheduler setup shows the actual config and local listener without activat
   await expect(page.locator('#scheduler-config-path')).toHaveText(dashboard.config_path);
   await expect(page.locator('#scheduler-restart-command')).toContainText('--listen \'127.0.0.1:17436\'');
   await expect(dialog).toContainText('subscription allowance');
+  await dialog.getByText('Manual configuration', { exact: true }).click();
   await expect(dialog).toContainText('Ctrl+C');
   await expect(dialog.getByRole('link', { name: 'Read the scheduling setup guide' })).toHaveAttribute('href', /docs\/getting-started/);
   expect(state.requests.filter(item => item.method !== 'GET')).toHaveLength(0);
@@ -1499,6 +1640,7 @@ test('scheduler instructions safely render unknown paths and support Windows hos
   const dashboard = dashboardFixture(); dashboard.scheduler = { enabled: false };
   await loadDashboard(page, { dashboard });
   await page.getByRole('button', { name: 'Enable scheduling…' }).click();
+  await page.getByText('Manual configuration', { exact: true }).click();
   await expect(page.locator('#scheduler-config-fallback')).toBeVisible();
   await page.getByRole('dialog', { name: 'Enable automatic scheduling' }).getByRole('button', { name: 'Close', exact: true }).click();
   dashboard.config_path = "C:\\Users\\tester's <img src=x onerror=alert(1)>\\redline.yaml";
@@ -1513,6 +1655,33 @@ test('scheduler instructions safely render unknown paths and support Windows hos
 
 // A meter shows how much allowance is left: green while healthy, amber below
 // 35% and red below 15%. Red is for trouble, so a healthy bar is never red.
+test('focusable help icons expose their help text to assistive technology', async ({ page }) => {
+  await loadDashboard(page);
+  await page.getByRole('button', { name: '+ New job' }).click();
+  const icons = page.locator('#task-dialog .help[data-help]');
+  expect(await icons.count()).toBeGreaterThan(0);
+  for (const icon of await icons.all()) {
+    const help = await icon.getAttribute('data-help');
+    await expect(icon).toHaveAttribute('role', 'note');
+    expect(await icon.getAttribute('aria-label')).toContain(help);
+  }
+});
+
+test('help icon text stays out of the names of the controls they label', async ({ page }) => {
+  await loadDashboard(page);
+  await page.getByRole('button', { name: 'Profiles' }).click();
+  await expect(page.getByRole('dialog', { name: 'Harness & workspace setup' })).toBeVisible();
+  await expect(page.locator('#profile-provider')).toHaveAccessibleName('Provider account');
+  await expect(page.locator('#profile-harness')).toHaveAccessibleName('Harness');
+  await expect(page.locator('#profile-model-choice')).toHaveAccessibleName('Model');
+  await expect(page.getByRole('note', { name: /^Provider account help: The subscription allowance/ })).toHaveCount(1);
+  await page.locator('#close-profiles').click();
+  await page.getByRole('button', { name: '+ New job' }).click();
+  await expect(page.locator('#task-firesale-interval')).toHaveAttribute('aria-label', 'Firesale interval');
+  await expect(page.locator('#task-runtime-job')).toHaveAttribute('aria-label', 'Existing Hermes job');
+  await expect(page.locator('#task-priority')).toHaveAccessibleName('Priority');
+});
+
 test('allowance bars are green when healthy, amber when low and red when nearly gone', async ({ page }) => {
   await loadDashboard(page);
   const fill = await page.evaluate(() => Object.fromEntries([...document.styleSheets].flatMap(sheet => [...sheet.cssRules])
@@ -1523,4 +1692,89 @@ test('allowance bars are green when healthy, amber when low and red when nearly 
     expect(fill[`${bar}.warn::-webkit-progress-value`]).toBe('var(--amber)');
   }
   expect(fill['.meter-progress.danger::-webkit-progress-value']).toBe('rgb(255, 123, 114)');
+});
+
+test('provider usage tiles expose whether their details are expanded', async ({ page }) => {
+  await loadDashboard(page);
+  const claude = page.getByRole('button', { name: 'Show Claude usage details' });
+  const codex = page.getByRole('button', { name: 'Show Codex usage details' });
+  await expect(claude).toHaveAttribute('aria-expanded', 'false');
+  await expect(codex).toHaveAttribute('aria-expanded', 'false');
+  await claude.click();
+  await expect(claude).toHaveAttribute('aria-expanded', 'true');
+  await expect(codex).toHaveAttribute('aria-expanded', 'false');
+  await page.keyboard.press('Escape');
+  // The pointer is still over the tile, so hover keeps its details showing.
+  await expect(claude.locator('xpath=..').locator('.provider-detail')).toBeVisible();
+  await expect(claude).toHaveAttribute('aria-expanded', 'true');
+  await page.mouse.move(5, 5);
+  await expect(claude).toHaveAttribute('aria-expanded', 'false');
+  await page.mouse.click(5, 5);
+  await codex.focus();
+  await expect(codex).toHaveAttribute('aria-expanded', 'true');
+});
+
+test('provider usage tiles report hover-revealed details as expanded', async ({ page }) => {
+  await loadDashboard(page);
+  const claude = page.getByRole('button', { name: 'Show Claude usage details' });
+  await page.mouse.move(5, 5);
+  await expect(claude).toHaveAttribute('aria-expanded', 'false');
+  await claude.hover();
+  await expect(claude.locator('xpath=..').locator('.provider-detail')).toBeVisible();
+  await expect(claude).toHaveAttribute('aria-expanded', 'true');
+  await page.mouse.move(5, 5);
+  await expect(claude).toHaveAttribute('aria-expanded', 'false');
+});
+
+for (const choice of ['enable','queue','conflict','stale','lost','unknown']) {
+  test('first job scheduling choice: ' + choice, async ({page}) => {
+    const dashboard = dashboardFixture();
+    dashboard.tasks = []; dashboard.runs = []; dashboard.scheduler.enabled = false;
+    const state = await loadDashboard(page,{dashboard,waitForReady:false,schedulerError:choice === 'conflict' ? 'Queue changed' : ''});
+    await page.locator('#resume-onboarding').click();
+    await page.locator('#onboarding-job-name').fill('First job');
+    await page.locator('#onboarding-job-prompt').fill('Review one test');
+    await expect(page.locator('#onboarding-next')).toHaveText('Create job & enable scheduling');
+    if (choice === 'stale') state.dashboard.scheduler.enabled = true;
+    if (choice === 'lost' || choice === 'unknown') {
+      await page.route('**/v1/scheduler/enable?*', route => {
+        state.dashboard.scheduler.enabled = true;
+        state.dashboardError = choice === 'unknown';
+        return route.abort();
+      });
+    }
+    await page.locator(['queue','stale'].includes(choice) ? '#queue-only' : '#onboarding-next').click();
+    if (choice === 'stale') {
+      await expect(page.locator('#onboarding-error')).toContainText('Scheduling was turned on');
+      await expect(page.locator('#onboarding-job-prompt')).toHaveValue('Review one test');
+      await expect(page.locator('#queue-only')).toBeHidden();
+      expect(state.tasks['created-task']).toBeUndefined();
+      return;
+    }
+    if (choice === 'lost' || choice === 'unknown') {
+      if (choice === 'lost') await expect(page.locator('#scheduler-banner')).toBeHidden();
+      else await expect(page.locator('#error-banner')).toContainText('Scheduling status is unknown');
+      await expect(page.locator('#scheduler-setup-dialog')).toBeHidden();
+      expect(state.tasks['created-task']).toBeTruthy();
+      return;
+    }
+    await expect(page.locator('#onboarding-dialog')).toBeHidden();
+    if (choice === 'enable') await expect(page.locator('#scheduler-banner')).toBeHidden();
+    if (choice === 'conflict') await expect(page.locator('#scheduler-error')).toContainText('Queue changed');
+    expect(state.requests.filter(r => r.path === '/v1/tasks' && r.method === 'POST')).toHaveLength(1);
+    expect(state.requests.filter(r => r.path === '/v1/scheduler/enable').map(r => r.onlyTask)).toEqual(choice === 'queue' ? [] : ['created-task']);
+  });
+}
+
+test('scheduler controls enable and disable only after confirmation', async ({page}) => {
+  const dashboard = dashboardFixture(); dashboard.scheduler.enabled = false;
+  await loadDashboard(page,{dashboard});
+  await page.locator('#scheduler-setup').click();
+  await page.locator('#scheduler-enable').click();
+  await expect(page.locator('#scheduler-banner')).toBeHidden();
+  await expect(page.locator('#scheduler-stop')).toBeHidden();
+  await page.locator('#settings').click();
+  await page.locator('#scheduler-stop').click();
+  await page.locator('#scheduler-stop-dialog button[value="disable"]').click();
+  await expect(page.locator('#scheduler-banner')).toBeVisible();
 });

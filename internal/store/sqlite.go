@@ -234,8 +234,7 @@ CREATE TABLE token_observations (
     cache_creation_tokens INTEGER NOT NULL DEFAULT 0 CHECK(cache_creation_tokens >= 0),
     confidence TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    provider_account_id TEXT NOT NULL DEFAULT '',
-    UNIQUE(provider, source, source_id, provider_account_id)
+    UNIQUE(provider, source, source_id)
 );
 CREATE INDEX idx_token_observations_provider_observed
 ON token_observations(provider, observed_at, id);`); err != nil {

@@ -29,6 +29,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PushSettings(push: PushClient, newlyPaired: Boolean, open: Boolean, host: String, connection: String,
+                 schedulingEnabled: Boolean?, onDisableScheduling: () -> Unit,
                  onUnpair: () -> Unit, onClose: () -> Unit,
                  ringsLayout: Boolean = false, onRingsLayout: ((Boolean) -> Unit)? = null) {
     val scope = rememberCoroutineScope()
@@ -88,6 +89,20 @@ fun PushSettings(push: PushClient, newlyPaired: Boolean, open: Boolean, host: St
         ModalBottomSheet(onDismissRequest = onClose, containerColor = Panel, contentColor = TextPrimary) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Settings", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                if (schedulingEnabled == true) {
+                    var confirmDisable by remember { mutableStateOf(false) }
+                    TextButton(onClick = { confirmDisable = true }) { Text("Disable automatic scheduling…", color = TextPrimary) }
+                    if (confirmDisable) AlertDialog(
+                        onDismissRequest = { confirmDisable = false },
+                        title = { Text("Disable automatic scheduling?") },
+                        text = { Text("Queued jobs will wait. Active runs will continue.") },
+                        confirmButton = {
+                            TextButton(onClick = { confirmDisable = false; onClose(); onDisableScheduling() }) { Text("Disable") }
+                        },
+                        dismissButton = { TextButton(onClick = { confirmDisable = false }) { Text("Cancel") } },
+                    )
+                    HorizontalDivider(color = Line)
+                }
                 onRingsLayout?.let { set ->
                     Text("Display", color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     ListItem(
