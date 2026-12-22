@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- Release builds now report the source commit date as the build date.
+
 - Workspace errors identify the affected directory, run and private hook logs.
 
 - Push wake-up failures now identify the delivery and suggest what to check without logging credentials.
