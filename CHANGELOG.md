@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- The dashboard and menu bar now reuse display data briefly to reduce database reads. Scheduling still uses fresh data.
+
 ### Added
 
 - **Grok Bot** is a first-class harness (`harness_type: grok-bot`) that dispatches async jobs to
