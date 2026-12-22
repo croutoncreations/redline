@@ -27,6 +27,15 @@ type runUsage struct {
 	CacheWrite               int64 `json:"cache_write"`
 }
 
+// hasNegative reports whether any raw counter is negative. It must run before
+// subtraction, clamping or alias selection, which would otherwise hide a
+// malformed counter from nonzeroObservations.
+func (u runUsage) hasNegative() bool {
+	return u.InputTokens < 0 || u.CachedInputTokens < 0 || u.OutputTokens < 0 ||
+		u.CacheReadInputTokens < 0 || u.CacheCreationInputTokens < 0 ||
+		u.Input < 0 || u.Output < 0 || u.CacheRead < 0 || u.CacheWrite < 0
+}
+
 type claudeModelUsage struct {
 	InputTokens              int64 `json:"inputTokens"`
 	OutputTokens             int64 `json:"outputTokens"`
@@ -69,6 +78,10 @@ func LoadRunArtifact(path, harnessType, runID, configuredModel string, observedA
 			continue
 		}
 		switch harnessType {
+		case "antigravity":
+			if observation, ok := agyRunObservation(scanner.Bytes(), runID, configuredModel, observedAt); ok {
+				result = []capacity.TokenObservation{observation}
+			}
 		case "cursor-agent":
 			if record.Type != "result" {
 				continue
@@ -94,7 +107,7 @@ func LoadRunArtifact(path, harnessType, runID, configuredModel string, observedA
 			}
 			result = claudeRunObservations(record, runID, configuredModel, observedAt)
 		case "codex-cli":
-			if record.Type != "turn.completed" {
+			if record.Type != "turn.completed" || record.Usage.hasNegative() {
 				continue
 			}
 			// Overwrite rather than accumulate. turn.completed.usage is
@@ -119,7 +132,7 @@ func LoadRunArtifact(path, harnessType, runID, configuredModel string, observedA
 				Confidence: "high",
 			}}
 		case "hermes":
-			if record.Type != "hermes.result" {
+			if record.Type != "hermes.result" || record.Usage.hasNegative() {
 				continue
 			}
 			model := record.Model
@@ -158,6 +171,37 @@ func LoadRunArtifact(path, harnessType, runID, configuredModel string, observedA
 		return nil, fmt.Errorf("read run artifact: %w", err)
 	}
 	return nonzeroObservations(result), nil
+}
+
+// agyRunObservation reads agy's terminal result event. Its usage is the run
+// total: total_tokens = input_tokens + output_tokens, with thinking counted
+// inside output. cache_read_tokens is reported apart from input_tokens, as
+// Cursor does (a live run reported 17293 input and 21441 cache reads), so
+// both are recorded as they are.
+func agyRunObservation(line []byte, runID, model string, observedAt time.Time) (capacity.TokenObservation, bool) {
+	var event struct {
+		Event  string `json:"event"`
+		Result *struct {
+			Usage struct {
+				InputTokens     int64 `json:"input_tokens"`
+				OutputTokens    int64 `json:"output_tokens"`
+				CacheReadTokens int64 `json:"cache_read_tokens"`
+			} `json:"usage"`
+		} `json:"result"`
+	}
+	if json.Unmarshal(line, &event) != nil || event.Event != "result" || event.Result == nil {
+		return capacity.TokenObservation{}, false
+	}
+	usage := event.Result.Usage
+	if usage.InputTokens < 0 || usage.OutputTokens < 0 || usage.CacheReadTokens < 0 {
+		return capacity.TokenObservation{}, false
+	}
+	return capacity.TokenObservation{
+		Provider: "antigravity", Source: "redline-run", SourceID: runID,
+		ObservedAt: observedAt.UTC(), Model: model, InputTokens: usage.InputTokens,
+		OutputTokens: usage.OutputTokens, CacheReadTokens: usage.CacheReadTokens,
+		Confidence: "high",
+	}, true
 }
 
 func normalizeHermesProvider(provider, model string) string {
@@ -210,7 +254,10 @@ func claudeRunObservations(record runRecord, runID, configuredModel string, obse
 func nonzeroObservations(items []capacity.TokenObservation) []capacity.TokenObservation {
 	result := items[:0]
 	for _, item := range items {
-		if item.InputTokens+item.OutputTokens+item.CacheReadTokens+item.CacheCreationTokens > 0 {
+		if item.InputTokens < 0 || item.OutputTokens < 0 || item.CacheReadTokens < 0 || item.CacheCreationTokens < 0 {
+			continue
+		}
+		if item.InputTokens > 0 || item.OutputTokens > 0 || item.CacheReadTokens > 0 || item.CacheCreationTokens > 0 {
 			result = append(result, item)
 		}
 	}
@@ -228,7 +275,8 @@ func (r RunUsageRecorder) RecordRunUsage(
 ) (int, error) {
 	if r.Store == nil || outputFile == "" ||
 		(profile.HarnessType != "claude-code" && profile.HarnessType != "codex-cli" &&
-			profile.HarnessType != "cursor-agent" && profile.HarnessType != "hermes") {
+			profile.HarnessType != "cursor-agent" && profile.HarnessType != "hermes" &&
+			profile.HarnessType != "antigravity") {
 		return 0, nil
 	}
 	observations, err := LoadRunArtifact(outputFile, profile.HarnessType, run.ID, profile.Model, observedAt)

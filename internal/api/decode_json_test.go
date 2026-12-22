@@ -33,8 +33,15 @@ func TestDecodeJSONAcceptsContentAtSizeLimit(t *testing.T) {
 }
 
 func TestDecodePairingJSONPreservesCustomLimitErrors(t *testing.T) {
-	t.Run("too large", func(t *testing.T) {
-		body := `{}` + strings.Repeat(" ", 16<<10)
+	atLimit := `{}` + strings.Repeat(" ", (16<<10)-2)
+	t.Run("exact limit", func(t *testing.T) {
+		request := httptest.NewRequest("POST", "/", strings.NewReader(atLimit))
+		if err := decodePairingJSON(request, &struct{}{}); err != nil {
+			t.Fatalf("pairing request at the limit: %v", err)
+		}
+	})
+	t.Run("one byte over", func(t *testing.T) {
+		body := atLimit + " "
 		request := httptest.NewRequest("POST", "/", strings.NewReader(body))
 
 		var target struct{}

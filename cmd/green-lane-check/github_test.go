@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,6 +19,7 @@ type apiFixture struct {
 	metadataReads int
 	threadPages   int
 	runReads      int
+	jobLists      int
 }
 
 func apiClient(t *testing.T, mode string) (*GitHubClient, *apiFixture) {
@@ -91,7 +94,12 @@ func apiClient(t *testing.T, mode string) (*GitHubClient, *apiFixture) {
 			send([]any{map[string]any{"filename": name, "previous_filename": previous, "status": "modified", "additions": 1}})
 		case strings.HasSuffix(r.URL.Path, "/reviews"):
 			if mode == "review page error" {
+				w.Header().Set("X-GitHub-Request-Id", "REQ-2AM-403")
 				w.WriteHeader(403)
+				send(map[string]any{
+					"message":           "API rate limit exceeded",
+					"documentation_url": "https://docs.github.com/rest/using-the-rest-api/rate-limits-for-the-rest-api",
+				})
 				return
 			}
 			send([]any{map[string]any{"id": 1, "state": "APPROVED", "commit_id": "head", "submitted_at": "2026-10-21T00:00:00Z", "user": map[string]any{"login": "reviewer"}}})
@@ -110,13 +118,49 @@ func apiClient(t *testing.T, mode string) (*GitHubClient, *apiFixture) {
 			if mode == "check count mismatch" {
 				total = 2
 			}
-			send(map[string]any{"total_count": total, "check_runs": []any{map[string]any{"id": 7, "name": "go", "status": "completed", "conclusion": "success", "head_sha": head, "details_url": "https://github.com/owner/repo/actions/runs/99/job/7", "app": map[string]any{"id": app}}}})
+			runs := []any{map[string]any{"id": 7, "name": "go", "status": "completed", "conclusion": "success", "head_sha": head, "details_url": "https://github.com/owner/repo/actions/runs/99/job/7", "app": map[string]any{"id": app}}}
+			if mode == "two checks" {
+				total = 2
+				runs = append(runs, map[string]any{"id": 8, "name": "dashboard", "status": "completed", "conclusion": "success", "head_sha": head, "details_url": "https://github.com/owner/repo/actions/runs/99/job/8", "app": map[string]any{"id": app}})
+			}
+			send(map[string]any{"total_count": total, "check_runs": runs})
 		case r.URL.Path == "/repos/owner/repo/actions/jobs/7":
+			if mode != "recover" && mode != "bad fallback" {
+				w.WriteHeader(404)
+				return
+			}
+			id := 7
+			if mode == "bad fallback" {
+				id = 8
+			}
+			send(map[string]any{"id": id, "run_id": 99, "check_run_url": "http://" + r.Host + "/repos/owner/repo/check-runs/7", "head_sha": "head", "name": "go", "status": "completed", "conclusion": "success"})
+		case r.URL.Path == "/repos/owner/repo/actions/runs/99/jobs":
+			f.jobLists++
+			if r.URL.Query().Get("filter") != "all" || r.URL.Query().Get("per_page") != "100" {
+				t.Error("expected all attempts")
+			}
 			checkURL := "http://" + r.Host + "/repos/owner/repo/check-runs/7"
 			if mode == "forged details URL" {
 				checkURL = "http://" + r.Host + "/repos/owner/repo/check-runs/999"
 			}
-			send(map[string]any{"run_id": 99, "check_run_url": checkURL, "head_sha": "head", "name": "go", "status": "completed", "conclusion": "success"})
+			job := map[string]any{"id": 7, "run_id": 99, "check_run_url": checkURL, "head_sha": "head", "name": "go", "status": "completed", "conclusion": "success"}
+			jobs := []any{job}
+			total := 1
+			switch mode {
+			case "missing job":
+				job["id"] = 8
+			case "wrong job run":
+				job["run_id"] = 101
+			case "partial jobs", "recover", "bad fallback":
+				total = 2
+			case "duplicate job":
+				jobs = append(jobs, job)
+				total = 2
+			case "two checks":
+				jobs = append(jobs, map[string]any{"id": 8, "run_id": 99, "check_run_url": "http://" + r.Host + "/repos/owner/repo/check-runs/8", "head_sha": "head", "name": "dashboard", "status": "completed", "conclusion": "success"})
+				total = 2
+			}
+			send(map[string]any{"total_count": total, "jobs": jobs})
 		case r.URL.Path == "/repos/owner/repo/actions/runs/99":
 			f.runReads++
 			workflow := 321038296
@@ -159,15 +203,86 @@ func TestGitHubSnapshotPaginationAndCIIdentity(t *testing.T) {
 	}
 }
 func TestGitHubCollectionFailsClosed(t *testing.T) {
-	for _, mode := range []string{"graphql partial error", "graphql null", "graphql stale", "missing cursor", "repeated cursor", "thread count mismatch", "missing file page", "review page error", "check count mismatch"} {
+	for _, mode := range []string{"graphql partial error", "graphql null", "graphql stale", "missing cursor", "repeated cursor", "thread count mismatch", "missing file page", "review page error", "check count mismatch", "missing job", "partial jobs", "wrong job run", "duplicate job", "bad fallback"} {
 		t.Run(mode, func(t *testing.T) {
 			c, _ := apiClient(t, mode)
-			if _, err := c.GetPR(context.Background(), 1); err == nil {
+			_, err := c.GetPR(context.Background(), 1)
+			if err == nil {
 				t.Fatal("partial or stale API data admitted")
+			}
+			if mode == "review page error" {
+				for _, want := range []string{
+					"GitHub API GET " + c.apiBase + "/repos/owner/repo/pulls/1/reviews?per_page=100&page=1 returned 403 Forbidden",
+					"API rate limit exceeded",
+					"request ID REQ-2AM-403",
+					"check GITHUB_TOKEN permissions and GitHub API rate limits",
+					"https://docs.github.com/rest/using-the-rest-api/rate-limits-for-the-rest-api",
+				} {
+					if !strings.Contains(err.Error(), want) {
+						t.Fatalf("error %q does not contain %q", err, want)
+					}
+				}
+				if strings.Contains(err.Error(), c.token) {
+					t.Fatalf("error leaked bearer token: %q", err)
+				}
 			}
 		})
 	}
 }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestGitHubTransportErrorNamesOperationAndEndpoint(t *testing.T) {
+	const token = "secret-token-that-must-not-appear"
+	c := &GitHubClient{
+		token: token,
+		client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return nil, errors.New("dial tcp: connection refused")
+		})},
+	}
+	_, err := c.doRequest(context.Background(), "GET", "https://api.github.test/repos/owner/repo/pulls/42")
+	if err == nil {
+		t.Fatal("transport failure returned no error")
+	}
+	want := "GitHub API GET https://api.github.test/repos/owner/repo/pulls/42 failed: dial tcp: connection refused; check network connectivity and GitHub availability"
+	if err.Error() != want {
+		t.Fatalf("error = %q, want %q", err, want)
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Fatalf("error leaked bearer token: %q", err)
+	}
+}
+
+func TestGitHubAPIErrorValuesAreSafeForLogs(t *testing.T) {
+	got := githubAPIErrorValue("first line\nsecond\tline "+strings.Repeat("x", 20), 24)
+	if got != "first line second line x..." {
+		t.Fatalf("sanitized error value = %q", got)
+	}
+}
+
+func TestGitHubAPIRecoveryHints(t *testing.T) {
+	tests := map[int]string{
+		http.StatusUnauthorized:        "check that GITHUB_TOKEN is valid and can access the repository",
+		http.StatusForbidden:           "check GITHUB_TOKEN permissions and GitHub API rate limits",
+		http.StatusNotFound:            "check REPO_OWNER, REPO_NAME, and GITHUB_TOKEN repository access",
+		http.StatusTooManyRequests:     "retry after the GitHub API rate limit resets",
+		http.StatusInternalServerError: "retry the request or check https://www.githubstatus.com",
+		http.StatusBadGateway:          "retry the request or check https://www.githubstatus.com",
+		http.StatusServiceUnavailable:  "retry the request or check https://www.githubstatus.com",
+		http.StatusGatewayTimeout:      "retry the request or check https://www.githubstatus.com",
+		http.StatusUnprocessableEntity: "",
+	}
+	for status, want := range tests {
+		if got := githubAPIRecovery(status); got != want {
+			t.Errorf("githubAPIRecovery(%d) = %q, want %q", status, got, want)
+		}
+	}
+}
+
 func TestGitHubChangedSnapshotAndWrongSourcesCannotBeCandidates(t *testing.T) {
 	for _, mode := range []string{"head changes during fetch", "wrong check app", "wrong check head", "wrong workflow", "forged details URL"} {
 		t.Run(mode, func(t *testing.T) {
@@ -282,5 +397,101 @@ func TestAutomatedReviewEditorJoin(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestGitHubAPIErrorEscapesControlCharacters(t *testing.T) {
+	got := githubAPIErrorValue("bad\x1b[31mred\x7f", 100)
+	if got != `bad\x1b[31mred\x7f` {
+		t.Fatalf("escaped error value = %q", got)
+	}
+}
+
+func TestGitHubAPIResponseErrorRedactsToken(t *testing.T) {
+	const token = "secret-token-that-must-not-appear"
+	req, err := http.NewRequest("GET", "https://api.github.test/repos/o/r", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp := &http.Response{
+		Status:     "401 Unauthorized",
+		StatusCode: http.StatusUnauthorized,
+		Header:     http.Header{"X-Github-Request-Id": []string{"id-" + token}},
+		Body:       io.NopCloser(strings.NewReader(`{"message":"bad ` + token + `","documentation_url":"https://docs.test/` + token + `"}`)),
+	}
+	got := githubAPIResponseError(req, resp).Error()
+	if strings.Contains(got, token) || !strings.Contains(got, "[redacted]") {
+		t.Fatalf("error = %q, want token redacted", got)
+	}
+}
+
+func TestJobListSharedOnlyWithinOneSnapshot(t *testing.T) {
+	c, f := apiClient(t, "two checks")
+	for n := 1; n <= 2; n++ {
+		pr, err := c.GetPR(context.Background(), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(pr.CheckRuns) != 2 || f.jobLists != n || f.runReads != n {
+			t.Fatalf("snapshot %d: %+v %+v", n, pr.CheckRuns, f)
+		}
+		for _, run := range pr.CheckRuns {
+			if run.WorkflowID != 321038296 {
+				t.Fatalf("unverified job: %+v", run)
+			}
+		}
+	}
+}
+
+func TestWorkflowJobsAcrossPages(t *testing.T) {
+	for _, mode := range []string{"complete", "count changes", "overlap"} {
+		t.Run(mode, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				total := 101
+				var jobs []workflowJob
+				switch r.URL.Query().Get("page") {
+				case "1":
+					for id := int64(1); id <= 100; id++ {
+						jobs = append(jobs, workflowJob{ID: id, RunID: 99})
+					}
+				case "2":
+					var id int64 = 101
+					if mode == "count changes" {
+						total = 102
+					}
+					if mode == "overlap" {
+						id = 100
+					}
+					jobs = []workflowJob{{ID: id, RunID: 99}}
+				default:
+					t.Errorf("unexpected page %s", r.URL)
+				}
+				if err := json.NewEncoder(w).Encode(map[string]any{"total_count": total, "jobs": jobs}); err != nil {
+					t.Error(err)
+				}
+			}))
+			defer server.Close()
+			c := GitHubClient{token: "test", apiBase: server.URL, client: server.Client(), owner: "owner", repo: "repo"}
+			jobs, err := c.workflowJobs(context.Background(), 99)
+			if mode == "complete" {
+				if err != nil || len(jobs) != 101 || jobs[101].ID != 101 {
+					t.Fatalf("unexpected job list: %d jobs, %v", len(jobs), err)
+				}
+			} else if err == nil {
+				t.Fatal("inconsistent pagination was accepted")
+			}
+		})
+	}
+}
+
+func TestJobListFallback(t *testing.T) {
+	c, f := apiClient(t, "recover")
+	pr, err := c.GetPR(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.jobLists != 1 || len(pr.CheckRuns) != 1 || pr.CheckRuns[0].WorkflowID != 321038296 {
+		t.Fatal("missing verified job")
 	}
 }

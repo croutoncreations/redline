@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -283,9 +284,13 @@ func parseRetryAfter(value string, now time.Time) time.Duration {
 	if value == "" {
 		return 0
 	}
-	if seconds, err := strconv.Atoi(value); err == nil {
-		if seconds <= 0 {
-			return 0
+	// ParseUint can report ErrRange as soon as a digit prefix overflows, before it
+	// looks at the rest. Only an all-digit value above uint64 is still a valid
+	// delay-seconds, and it saturates like any other oversized one.
+	if seconds, err := strconv.ParseUint(value, 10, 64); err == nil || (errors.Is(err, strconv.ErrRange) && allASCIIDigits(value)) {
+		const maxRetryAfter = time.Duration(1<<63 - 1)
+		if err != nil || seconds > uint64(maxRetryAfter/time.Second) {
+			return maxRetryAfter
 		}
 		return time.Duration(seconds) * time.Second
 	}
@@ -293,6 +298,15 @@ func parseRetryAfter(value string, now time.Time) time.Duration {
 		return at.Sub(now)
 	}
 	return 0
+}
+
+func allASCIIDigits(value string) bool {
+	for i := 0; i < len(value); i++ {
+		if value[i] < '0' || value[i] > '9' {
+			return false
+		}
+	}
+	return value != ""
 }
 
 type claudeWindow struct {
@@ -494,7 +508,7 @@ func claudeBankedResets(status *claudeResetStatus, now time.Time) *decision.Bank
 	if status == nil || !status.Eligible {
 		return nil
 	}
-	resets := decision.BankedResets{}
+	resets := decision.BankedResets{ObservedAt: now}
 	for _, grant := range status.Grants {
 		if grant.ResetsLeft == nil || *grant.ResetsLeft < 0 {
 			return nil
@@ -692,6 +706,13 @@ func parseCodex(body []byte, now time.Time) (decision.UsageSnapshot, error) {
 		reset := time.Unix(int64(window.ResetAt), 0).UTC()
 		if window.ResetAt == 0 && window.ResetAfterSeconds > 0 {
 			reset = now.Add(time.Duration(window.ResetAfterSeconds * float64(time.Second)))
+		}
+		recognized := window.LimitWindowSeconds == int64((5*time.Hour)/time.Second) ||
+			window.LimitWindowSeconds == int64((7*24*time.Hour)/time.Second)
+		// No reset time at all would otherwise read as the Unix epoch, a window
+		// that looks already over instead of a response that is incomplete.
+		if recognized && window.ResetAt <= 0 && window.ResetAfterSeconds <= 0 {
+			return decision.UsageSnapshot{}, fmt.Errorf("native codex usage window is missing its reset time")
 		}
 		if window.LimitWindowSeconds == int64((5*time.Hour)/time.Second) {
 			remaining, err := remaining(window.UsedPercent)

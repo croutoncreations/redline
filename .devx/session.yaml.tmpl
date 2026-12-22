@@ -15,15 +15,30 @@ window_options:
   window-status-format: ' #{window_index}:#{window_name} '
   window-status-current-format: ' #[reverse]#{window_index}:#{window_name}#[default] '
 windows:
-  - window_name: agent
+  # Agent pane: runs the agent picked at session creation (devx session create
+  # --agent / the New Session form; default_agent in config; Pi by default).
+  # Keep shell_command_before to cd + SESSION_NAME: container targets run devx pi
+  # as a host wrapper and refuse any other prelude. Port/host vars are in the
+  # session's .envrc (source it, or use direnv).
+  - window_name: {{.AgentName}}
+    layout: tiled
+    shell_command_before:
+      - cd {{.Path}}
+      - export SESSION_NAME={{.Name}}
+    panes:
+      - {{yamlQuote .AgentCommand}}
+
+  - window_name: shell
     layout: tiled
     shell_command_before:
       - cd {{.Path}}{{range $name, $port := .Ports}}
       - export {{$name}}={{$port}}{{end}}
       - export SESSION_NAME={{.Name}}
     panes:
-      - pi -c
+      - exec bash -i
 
+  # Extra Codex window, skipped when Codex is already the session agent.
+  {{- if ne .AgentName "codex"}}
   - window_name: codex
     layout: tiled
     shell_command_before:
@@ -32,6 +47,7 @@ windows:
       - export SESSION_NAME={{.Name}}
     panes:
       - codex resume --last || codex
+  {{- end}}
 
   - window_name: service
     layout: main-horizontal

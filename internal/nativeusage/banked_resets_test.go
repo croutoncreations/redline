@@ -131,10 +131,15 @@ func TestNativeUsageErrorsCarryRetryAfter(t *testing.T) {
 		header string
 		want   time.Duration
 	}{
-		"seconds":   {"988", 988 * time.Second},
-		"http date": {bankedNow.Add(time.Hour).Format(http.TimeFormat), time.Hour},
-		"zero":      {"0", 0},
-		"past date": {bankedNow.Add(-time.Hour).Format(http.TimeFormat), 0},
+		"seconds":                       {"988", 988 * time.Second},
+		"http date":                     {bankedNow.Add(time.Hour).Format(http.TimeFormat), time.Hour},
+		"zero":                          {"0", 0},
+		"past date":                     {bankedNow.Add(-time.Hour).Format(http.TimeFormat), 0},
+		"seconds beyond duration range": {"9223372036854775807", time.Duration(1<<63 - 1)},
+		"seconds beyond uint64 range":   {"18446744073709551616", time.Duration(1<<63 - 1)},
+		"malformed seconds":             {"12abc", 0},
+		"malformed overflowing prefix":  {"18446744073709551616abc", 0},
+		"malformed overflowing word":    {"99999999999999999999nine", 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -259,6 +264,10 @@ func TestClaudeNativeDoesNotCountPausedOrFutureGrants(t *testing.T) {
 	want := time.Date(2026, 10, 22, 0, 0, 0, 0, time.UTC)
 	if got.BankedResets == nil || *got.BankedResets != 1 || got.BankedResetsExpireAt == nil || !got.BankedResetsExpireAt.Equal(want) {
 		t.Fatalf("resets=%v expiry=%v, want 1 expiring %v", got.BankedResets, got.BankedResetsExpireAt, want)
+	}
+	// Clients show this list ahead of the single expiry, so it must agree.
+	if len(got.BankedResetsExpiries) != 1 || !got.BankedResetsExpiries[0].Equal(want) {
+		t.Fatalf("expiries=%v, want [%v]", got.BankedResetsExpiries, want)
 	}
 	reasons := map[string]string{}
 	for _, d := range got.BankedResetDetails {

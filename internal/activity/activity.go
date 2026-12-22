@@ -2,12 +2,12 @@ package activity
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
-	"io"
-	"os"
 	"regexp"
 	"strings"
 
+	"github.com/croutoncreations/redline/internal/artifacts"
 	"github.com/croutoncreations/redline/internal/domain"
 )
 
@@ -49,7 +49,7 @@ type manifest struct {
 func Build(input Input) Result {
 	result := Result{}
 	if input.ResultFile != "" {
-		if data, err := readTail(input.ResultFile, maxOutputBytes); err == nil {
+		if data, err := artifacts.ReadFileTail(input.ResultFile, maxOutputBytes); err == nil {
 			var value manifest
 			if json.Unmarshal(data, &value) == nil {
 				result = Result(value)
@@ -108,9 +108,22 @@ func Build(input Input) Result {
 }
 
 func outputDetails(path string) (string, []domain.RunArtifact) {
-	data, err := readTail(path, maxOutputBytes)
+	// Read one byte more than the window so the byte before it shows whether
+	// the window starts on a line boundary or in the middle of a line.
+	data, err := artifacts.ReadFileTail(path, maxOutputBytes+1)
 	if err != nil {
 		return "", nil
+	}
+	// A log longer than the window may be read from mid-line; that leading
+	// fragment is not a message, so drop everything up to the first newline.
+	// When the extra byte is itself a newline only that byte is dropped and the
+	// complete first line is kept.
+	if len(data) > maxOutputBytes {
+		if newline := bytes.IndexByte(data, '\n'); newline >= 0 {
+			data = data[newline+1:]
+		} else {
+			data = nil
+		}
 	}
 	var last string
 	var artifacts []domain.RunArtifact
@@ -178,6 +191,15 @@ func summaryFromJSON(value any) string {
 		if text, ok := object[key].(string); ok && strings.TrimSpace(text) != "" {
 			return strings.TrimSpace(text)
 		}
+	}
+	// agy's terminal event: {"event":"result","result":{"response":"…"}}.
+	if object["event"] == "result" {
+		if result, ok := object["result"].(map[string]any); ok {
+			if text, ok := result["response"].(string); ok && strings.TrimSpace(text) != "" {
+				return strings.TrimSpace(text)
+			}
+		}
+		return ""
 	}
 	if item, ok := object["item"]; ok {
 		if text := summaryFromJSON(item); text != "" {
@@ -247,7 +269,7 @@ func trimLinkPunctuation(raw string) string {
 	}
 	url := raw
 	for {
-		url = strings.TrimRight(url, ".,;:!?*_`")
+		url = strings.TrimRight(url, ".,;:!?*_`”’…")
 		if url == "" {
 			return url
 		}
@@ -258,25 +280,6 @@ func trimLinkPunctuation(raw string) string {
 		closes[k]--
 		url = url[:len(url)-1]
 	}
-}
-
-func readTail(path string, limit int64) ([]byte, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return nil, err
-	}
-	offset := max(int64(0), info.Size()-limit)
-	data := make([]byte, info.Size()-offset)
-	_, err = file.ReadAt(data, offset)
-	if err != nil && err != io.EOF {
-		return nil, err
-	}
-	return data, nil
 }
 
 func appendUnique(values []string, value string) []string {

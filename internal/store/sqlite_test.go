@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
@@ -598,6 +599,82 @@ func TestSQLiteRoundTripsSupplementalAllowancePools(t *testing.T) {
 	}
 }
 
+func TestOpenMigratesVersionOneSnapshotWithoutLosingData(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "redline.db")
+	legacy, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	observedAt := time.Date(2026, 7, 16, 18, 2, 3, 456000000, time.UTC)
+	shortReset := observedAt.Add(4 * time.Hour)
+	weeklyReset := observedAt.Add(7 * 24 * time.Hour)
+	rawPayload := []byte(`{"legacy":true,"sequence":7}`)
+	if _, err := legacy.Exec(`CREATE TABLE schema_migrations (
+version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+INSERT INTO schema_migrations(version) VALUES (1);
+CREATE TABLE usage_snapshots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    provider TEXT NOT NULL,
+    observed_at TEXT NOT NULL,
+    short_remaining REAL NOT NULL,
+    short_resets_at TEXT NOT NULL,
+    weekly_remaining REAL NOT NULL,
+    weekly_resets_at TEXT NOT NULL,
+    source TEXT NOT NULL,
+    confidence TEXT NOT NULL DEFAULT '',
+    raw_payload BLOB,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+INSERT INTO usage_snapshots (
+    id, provider, observed_at, short_remaining, short_resets_at,
+    weekly_remaining, weekly_resets_at, source, confidence, raw_payload, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		7, "claude", observedAt.Format(time.RFC3339Nano), 0.25, shortReset.Format(time.RFC3339Nano),
+		0.75, weeklyReset.Format(time.RFC3339Nano), "openusage", "high", rawPayload,
+		observedAt.Add(time.Second).Format(time.RFC3339Nano)); err != nil {
+		legacy.Close()
+		t.Fatal(err)
+	}
+	if err := legacy.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err := store.Open(path)
+	if err != nil {
+		t.Fatalf("migrate v1 database: %v", err)
+	}
+	defer db.Close()
+
+	got, raw, err := db.LatestSnapshot(t.Context(), "", "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.ObservedAt.Equal(observedAt) || got.Source != "openusage" || got.Confidence != "high" {
+		t.Fatalf("migrated snapshot metadata = %#v", got)
+	}
+	if got.Short == nil || got.Short.Remaining != 0.25 || !got.Short.ResetsAt.Equal(shortReset) {
+		t.Fatalf("migrated short window = %#v", got.Short)
+	}
+	if got.Weekly.Remaining != 0.75 || !got.Weekly.ResetsAt.Equal(weeklyReset) {
+		t.Fatalf("migrated weekly window = %#v", got.Weekly)
+	}
+	if !bytes.Equal(raw, rawPayload) {
+		t.Fatalf("migrated raw payload = %q, want %q", raw, rawPayload)
+	}
+	// Allowance can derive both windows from legacy fields even when
+	// the backfill failed. Check only rows loaded from the allowance table.
+	persisted := make(map[string]decision.AllowanceWindow)
+	for _, window := range got.Allowances {
+		persisted[window.Key] = window
+	}
+	if session, ok := persisted["session"]; !ok || session.Remaining != 0.25 || !session.ResetsAt.Equal(shortReset) {
+		t.Fatalf("migrated session allowance = %#v, found=%t", session, ok)
+	}
+	if weekly, ok := persisted["weekly"]; !ok || weekly.Remaining != 0.75 || !weekly.ResetsAt.Equal(weeklyReset) {
+		t.Fatalf("migrated weekly allowance = %#v, found=%t", weekly, ok)
+	}
+}
+
 func TestOpenMigratesExistingVersionTwoDatabase(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "redline.db")
@@ -865,6 +942,9 @@ func TestEverySnapshotFieldSurvivesTheStore(t *testing.T) {
 		BankedResetDetails:     []decision.BankedReset{{ID: "credit", ResetsLeft: 1, ExpiresAt: &resetsExpire}},
 		Plan:                   "Pro",
 		SourceStale:            true,
+		Credits: &decision.CreditsBalance{PromoRemaining: 40, PromoGranted: 100, NextExpiring: 40,
+			ExpiresAt: &resetsExpire, PaidAvailable: 2.5, MinPromoBalance: 5, Pacing: "even",
+			Grants: []decision.CreditGrant{{Kind: "promo", Amount: 100, Remaining: 40, ExpiresAt: &resetsExpire}}},
 	}
 	// ShortWindowNotStarted cannot be valid beside a timed or unavailable
 	// window (UsageSnapshot.Validate), so it rides a second snapshot. Between

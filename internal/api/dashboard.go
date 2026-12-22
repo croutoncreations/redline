@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/croutoncreations/redline/internal/cursorusage"
 	"github.com/croutoncreations/redline/internal/decision"
 	"github.com/croutoncreations/redline/internal/domain"
+	"github.com/croutoncreations/redline/internal/duet"
 	"github.com/croutoncreations/redline/internal/resetsignal"
 	"github.com/croutoncreations/redline/internal/scheduler"
 	"github.com/croutoncreations/redline/internal/store"
@@ -55,6 +57,7 @@ type dashboardDemo struct {
 }
 
 type dashboardProvider struct {
+	DisplayBalance string  `json:"display_balance,omitempty"`
 	WeeklyPolicy   string  `json:"weekly_policy,omitempty"`
 	SessionReserve float64 `json:"session_reserve,omitempty"`
 	ID             string  `json:"id"`
@@ -65,6 +68,9 @@ type dashboardProvider struct {
 	// OpenUsageCard is the OpenUsage card this account reads, when bound
 	// to one. It is an opaque ID ("claude@ab12cd34"), not an identity.
 	OpenUsageCard string `json:"openusage_card,omitempty"`
+	// AntigravityPool is the Antigravity model group the account tracks:
+	// gemini, or partner (Claude and GPT models). Empty for other providers.
+	AntigravityPool string `json:"antigravity_pool,omitempty"`
 	// RunLoginUnknown explains why work never dispatches to this account:
 	// its runs would start as another login. Usage is still shown.
 	RunLoginUnknown string `json:"run_login_unknown,omitempty"`
@@ -92,6 +98,39 @@ type dashboardProvider struct {
 	// and the weekly floors it waits for as the reset nears. The decision
 	// alone said "waiting" and not where the line was.
 	Scheduling *dashboardScheduling `json:"scheduling,omitempty"`
+	// PendingReset is a publicly announced Codex reset with a deadline that
+	// has not landed yet. It is tracker evidence about a global reset, not
+	// proof this account will refill; usage telemetry stays the authority.
+	PendingReset *dashboardPendingReset `json:"pending_reset,omitempty"`
+}
+
+// dashboardPendingReset is the anticipated reset an account card notes.
+type dashboardPendingReset struct {
+	// Kind is PROMISED or SCHEDULED; predictions and odds never appear here.
+	Kind            string    `json:"kind"`
+	ExpectedBy      time.Time `json:"expected_by"`
+	WindowCertainty string    `json:"window_certainty,omitempty"`
+	// Source is the announcing account's handle ("thsottiaux"), when known.
+	Source          string `json:"source,omitempty"`
+	URL             string `json:"url,omitempty"`
+	AnnouncementKey string `json:"announcement_key"`
+	// Firesale is true while this account runs a firesale for this reset.
+	Firesale bool `json:"firesale"`
+}
+
+// pendingResetFor returns the timed, not-yet-landed announcement that applies
+// to a provider account, or nil. Only Codex resets are announced this way.
+func pendingResetFor(state *resetsignal.State, id, provider string, now time.Time) *dashboardPendingReset {
+	if state == nil || !strings.EqualFold(strings.TrimSpace(provider), "codex") || !usableFiresaleAnnouncement(state.Announcement, now) {
+		return nil
+	}
+	a := state.Announcement
+	pending := &dashboardPendingReset{
+		Kind: string(a.Kind), ExpectedBy: a.WindowEnd.UTC(), WindowCertainty: string(a.WindowCertainty),
+		Source: a.Account, URL: a.URL, AnnouncementKey: a.Key,
+	}
+	pending.Firesale = state.Firesale.Active && state.Firesale.AnnouncementKey == a.Key && slices.Contains(state.Firesale.Providers, id)
+	return pending
 }
 
 // accountStatus condenses one account's collection state into a word every
@@ -158,6 +197,18 @@ type dashboardTask struct {
 	DispatchTier        domain.DispatchTier `json:"dispatch_tier"`
 	LastStartedAt       *time.Time          `json:"last_started_at,omitempty"`
 	LastCompletedAt     *time.Time          `json:"last_completed_at,omitempty"`
+	// RetryNotBefore and ResumeRunID describe a task waiting out a usage limit.
+	RetryNotBefore *time.Time `json:"retry_not_before,omitempty"`
+	ResumeRunID    string     `json:"resume_run_id,omitempty"`
+}
+
+// resumeRunForDisplay is the kept run the next run will continue, or empty
+// when it will start afresh.
+func resumeRunForDisplay(task domain.Task) string {
+	if task.ResumeFresh != "" {
+		return ""
+	}
+	return task.ResumeRunID
 }
 
 func (s *Server) dashboardPage(w http.ResponseWriter, r *http.Request) {
@@ -174,6 +225,10 @@ func (s *Server) dashboardAsset(w http.ResponseWriter, r *http.Request) {
 		s.serveDashboardFile(w, "dashboard/dashboard.css", "text/css; charset=utf-8")
 	case "dashboard.js":
 		s.serveDashboardFile(w, "dashboard/dashboard.js", "text/javascript; charset=utf-8")
+	case "efficiency.css":
+		s.serveDashboardFile(w, "dashboard/efficiency.css", "text/css; charset=utf-8")
+	case "efficiency.js":
+		s.serveDashboardFile(w, "dashboard/efficiency.js", "text/javascript; charset=utf-8")
 	case "claude.svg":
 		s.serveDashboardFile(w, "dashboard/claude.svg", "image/svg+xml")
 	case "codex.svg":
@@ -420,7 +475,7 @@ func (s *Server) dashboardData(ctx context.Context) (dashboardResponse, error) {
 			result.Scheduler.NextCycleAt = &next
 		}
 	}
-	result.Health, err = s.store.OperationalHealth(ctx, s.now(), 24*time.Hour)
+	result.Health, err = s.cachedDashboardHealth(ctx)
 	if err != nil {
 		return dashboardResponse{}, err
 	}
@@ -432,9 +487,13 @@ func (s *Server) dashboardData(ctx context.Context) (dashboardResponse, error) {
 	sort.Strings(providerIDs)
 	for _, id := range providerIDs {
 		configured := s.config.Providers[id]
+		if configured.IsDuet() && duet.Expired(s.now()) {
+			continue
+		}
 		item := dashboardProvider{ID: id, Provider: configured.Provider, UsageSource: s.usageSources.Status(id),
 			Label: configured.Label, OpenUsageCard: configured.OpenUsageCard, RunLoginUnknown: config.RunLoginUnknown(configured),
-			WeeklyPolicy: configured.WeeklyPolicy, SessionReserve: configured.EffectiveSessionReserve()}
+			WeeklyPolicy: configured.WeeklyPolicy, SessionReserve: configured.EffectiveSessionReserve(),
+			AntigravityPool: configured.EffectiveAntigravityPool()}
 		selection, selectionErr := s.effectiveProviderPolicy(ctx, id)
 		if selectionErr != nil {
 			return dashboardResponse{}, selectionErr
@@ -540,9 +599,18 @@ func (s *Server) dashboardData(ctx context.Context) (dashboardResponse, error) {
 				item.LatestDecisionAt = &createdAt
 			}
 		}
+		item.PendingReset = pendingResetFor(result.ResetSignal, id, configured.Provider, s.now())
 		item.AccountStatus = accountStatus(item)
+		if configured.IsDuet() && item.Snapshot != nil && !item.SnapshotStale {
+			item.DisplayBalance = duet.Balance(*item.Snapshot)
+			// Preserve custom labels. Existing Android builds only show the label.
+			if item.DisplayBalance != "" && (item.Label == "" || item.Label == "Claude Duet") {
+				item.Label = "Duet " + item.DisplayBalance
+			}
+		}
 		result.Providers = append(result.Providers, item)
 	}
+	orderDashboardProviders(result.Providers, s.now())
 	sort.Slice(result.Attempts, func(i, j int) bool { return result.Attempts[i].CompletedAt.After(result.Attempts[j].CompletedAt) })
 
 	tasks, err := s.store.ListTasks(ctx)
@@ -561,6 +629,7 @@ func (s *Server) dashboardData(ctx context.Context) (dashboardResponse, error) {
 			MinInterval: task.MinInterval, FiresaleMinInterval: task.FiresaleMinInterval, RequireRepoChange: task.RequireRepoChange,
 			DispatchTier:  task.DispatchTier,
 			LastStartedAt: task.LastStartedAt, LastCompletedAt: task.LastCompletedAt,
+			RetryNotBefore: task.RetryNotBefore, ResumeRunID: resumeRunForDisplay(task),
 		})
 	}
 	result.Runs, err = s.store.ListRuns(ctx, 20)
@@ -581,7 +650,7 @@ func (s *Server) projectedTrigger(
 	snapshot decision.UsageSnapshot,
 	selection providerPolicySelection,
 ) (*time.Time, error) {
-	input, err := s.providerDecisionInput(ctx, providerID, snapshot, selection)
+	input, err := s.providerDecisionInputWithCalibration(ctx, providerID, snapshot, selection, s.cachedDashboardCalibration)
 	if err != nil {
 		return nil, err
 	}
