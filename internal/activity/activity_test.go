@@ -244,3 +244,17 @@ func TestBuildKeepsFirstLineWhenLogIsOneByteLargerThanTailWindow(t *testing.T) {
 		t.Fatalf("summary = %.80q, want the complete first line of the log", got.Summary)
 	}
 }
+
+// A log exactly one byte longer than the tail window with no newline at all is
+// one complete line; the scanner must hold all of it rather than give up.
+func TestBuildKeepsUnterminatedLogOneByteLargerThanTailWindow(t *testing.T) {
+	output := filepath.Join(t.TempDir(), "run.stdout.log")
+	log := "only line " + strings.Repeat("x", 512*1024+1-len("only line "))
+	if err := os.WriteFile(output, []byte(log), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := activity.Build(activity.Input{State: domain.RunCompleted, OutputFile: output})
+	if !strings.HasPrefix(got.Summary, "only line ") {
+		t.Fatalf("summary = %.80q, want the log's only line", got.Summary)
+	}
+}

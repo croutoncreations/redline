@@ -132,7 +132,9 @@ func outputDetails(path string) (string, []domain.RunArtifact) {
 	var artifacts []domain.RunArtifact
 	publishedChange := false
 	scanner := bufio.NewScanner(strings.NewReader(string(data)))
-	scanner.Buffer(make([]byte, 64*1024), maxOutputBytes+1)
+	// One byte above the read size, so a full unterminated read still fits
+	// as a single token.
+	scanner.Buffer(make([]byte, 64*1024), maxOutputBytes+2)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
