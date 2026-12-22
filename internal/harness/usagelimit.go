@@ -163,6 +163,21 @@ func detectClaudeLimit(transcript io.Reader) *UsageLimit {
 	sawResult := false
 	eachEvent(transcript, func(eventType string, line []byte) {
 		switch eventType {
+		case "assistant":
+			rejection = nil
+			var event struct {
+				Error  string `json:"api_error"`
+				Params struct {
+					Info struct {
+						ResetsAt      int64  `json:"resetsAt"`
+						RateLimitType string `json:"rateLimitType"`
+					} `json:"rate_limit_info"`
+				} `json:"api_error_params"`
+			}
+			if json.Unmarshal(line, &event) == nil && event.Error == "usage_limit_reached" {
+				info := event.Params.Info
+				rejection = &UsageLimit{LimitType: info.RateLimitType, ResetsAt: unixTime(info.ResetsAt)}
+			}
 		case "rate_limit_event":
 			var event struct {
 				Info struct {

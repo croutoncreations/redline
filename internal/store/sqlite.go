@@ -877,7 +877,20 @@ CREATE UNIQUE INDEX IF NOT EXISTS manual_firesales_active ON manual_firesales(pr
 	if err := recordMigration(ctx, tx, 48, "usage limit recovery"); err != nil {
 		return err
 	}
-	// Migration 49: grok-bot webhook runtime connections carry a public
+	// Migration 49: a task whose run stopped at a usage limit waits for the
+	// reset and then continues that run. Schema-guarded like 41–43.
+	for _, column := range []struct{ name, definition string }{
+		{"resume_run_id", "TEXT NOT NULL DEFAULT ''"},
+		{"resume_fresh", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		if err := addColumnIfMissing(ctx, tx, "tasks", column.name, column.definition); err != nil {
+			return err
+		}
+	}
+	if err := recordMigration(ctx, tx, 49, "usage-limit resume"); err != nil {
+		return err
+	}
+	// Migration 50: grok-bot webhook runtime connections carry a public
 	// callback origin, wait timeout, and opaque callback_store JSON.
 	if err := addColumnIfMissing(ctx, tx, "runtime_connections", "callback_base_url", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
@@ -888,7 +901,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS manual_firesales_active ON manual_firesales(pr
 	if err := addColumnIfMissing(ctx, tx, "runtime_connections", "callback_store", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
-	if err := recordMigration(ctx, tx, 49, "grok-bot runtime callback fields"); err != nil {
+	if err := recordMigration(ctx, tx, 50, "grok-bot runtime callback fields"); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

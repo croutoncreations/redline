@@ -1054,7 +1054,7 @@ func TestUsageLimitHoldIsClearedByManualRetryAndSuccess(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	complete("r1", domain.RunCompletion{State: domain.RunFailed, ExitCode: 1, RetryAt: &hold})
+	complete("r1", domain.RunCompletion{State: domain.RunFailed, ExitCode: 1, Resume: &domain.ResumePlan{After: hold}})
 	task, _ := db.GetTask(t.Context(), "t")
 	if task.State != domain.Queued || task.RetryNotBefore == nil || !task.RetryNotBefore.Equal(hold) || task.UsageLimitRetries != 1 {
 		t.Fatalf("held task = %#v", task)
@@ -1070,7 +1070,7 @@ func TestUsageLimitHoldIsClearedByManualRetryAndSuccess(t *testing.T) {
 	if task.RetryNotBefore != nil || task.UsageLimitRetries != 0 {
 		t.Fatalf("manual retry kept the hold: %#v", task)
 	}
-	complete("r2", domain.RunCompletion{State: domain.RunFailed, ExitCode: 1, RetryAt: &hold})
+	complete("r2", domain.RunCompletion{State: domain.RunFailed, ExitCode: 1, Resume: &domain.ResumePlan{After: hold}})
 	if err := db.SetTaskControl(t.Context(), "t", "retry", now); err != nil {
 		t.Fatal(err)
 	}
