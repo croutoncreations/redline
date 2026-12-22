@@ -353,10 +353,12 @@ WHERE id = ? AND (state = 'failed' OR (state = 'queued' AND retry_not_before IS 
 	return nil
 }
 
-func (d *DB) SetProviderPaused(ctx context.Context, provider string, paused bool) error {
-	_, err := d.db.ExecContext(ctx, `INSERT INTO provider_controls(provider_account_id, paused, updated_at)
+const setProviderPausedSQL = `INSERT INTO provider_controls(provider_account_id, paused, updated_at)
 VALUES (?, ?, CURRENT_TIMESTAMP)
-ON CONFLICT(provider_account_id) DO UPDATE SET paused = excluded.paused, updated_at = CURRENT_TIMESTAMP`,
+ON CONFLICT(provider_account_id) DO UPDATE SET paused = excluded.paused, updated_at = CURRENT_TIMESTAMP`
+
+func (d *DB) SetProviderPaused(ctx context.Context, provider string, paused bool) error {
+	_, err := d.db.ExecContext(ctx, setProviderPausedSQL,
 		provider, paused)
 	if err != nil {
 		return fmt.Errorf("set provider pause state: %w", err)

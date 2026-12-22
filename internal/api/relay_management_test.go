@@ -16,7 +16,7 @@ import (
 	"github.com/croutoncreations/redline/internal/api"
 	"github.com/croutoncreations/redline/internal/config"
 	"github.com/croutoncreations/redline/internal/relay"
-	"github.com/croutoncreations/redline/internal/store"
+	"github.com/croutoncreations/redline/internal/store/storetest"
 )
 
 type apiRelayLicenses struct {
@@ -109,7 +109,7 @@ func relayManagementHandler(t *testing.T, initial config.ResolvedRelay, licenses
 	cfg := testConfig("http://unused")
 	cfg.APIToken = "test-token-that-is-at-least-thirty-two-characters"
 	cfg.Database = filepath.Join(t.TempDir(), "redline.db")
-	db, err := store.Open(cfg.Database)
+	db, err := storetest.Open(cfg.Database)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -22,8 +22,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
+	"github.com/croutoncreations/redline/internal/agyusage"
+	"github.com/croutoncreations/redline/internal/apicredits"
 	"github.com/croutoncreations/redline/internal/artifacts"
 	"github.com/croutoncreations/redline/internal/calibration"
 	"github.com/croutoncreations/redline/internal/capacity"
@@ -32,6 +35,7 @@ import (
 	"github.com/croutoncreations/redline/internal/decision"
 	"github.com/croutoncreations/redline/internal/discovery"
 	"github.com/croutoncreations/redline/internal/domain"
+	"github.com/croutoncreations/redline/internal/duet"
 	"github.com/croutoncreations/redline/internal/execution"
 	"github.com/croutoncreations/redline/internal/harness"
 	"github.com/croutoncreations/redline/internal/hermes"
@@ -73,6 +77,9 @@ type relayManagement interface {
 	DeactivateDevice(context.Context, string) error
 	Portal(context.Context) (*url.URL, error)
 	Deactivate(context.Context) (config.RelayStatus, error)
+	StartSignIn(context.Context, string) (config.RelaySignInStatus, error)
+	SignInStatus() config.RelaySignInStatus
+	CancelSignIn() config.RelaySignInStatus
 }
 
 type HermesDiscoverer interface {
@@ -82,6 +89,7 @@ type HermesDiscoverer interface {
 }
 
 type Server struct {
+	efficiencyCapacity efficiencyCapacityCache
 	config             config.Config
 	store              *store.DB
 	now                func() time.Time
@@ -90,9 +98,11 @@ type Server struct {
 	push               *push.Dispatcher
 	revision           workspace.RevisionResolver
 	artifacts          artifacts.Reader
+	schedulerMu        sync.Mutex
 	scheduler          *autoscheduler.Loop
 	usageMonitor       *autoscheduler.Loop
 	profileLogins      *profileLogins
+	creditsSessions    creditsSessionAlerts
 	resetSignalLoop    *autoscheduler.Loop
 	resetSignalFetcher resetsignal.Fetcher
 	resetSignalSleep   func(context.Context, time.Duration) error
@@ -115,21 +125,28 @@ type Server struct {
 	// cursorAccounts confirms the Cursor CLI and app share one account
 	// before a Cursor account's usage is read.
 	cursorAccounts cursorusage.AccountCheck
-	hermes         HermesDiscoverer
-	usageSources   *usage.Manager
+	// antigravity reads provider: antigravity accounts through the agy CLI.
+	antigravity  *agyusage.UsageSource
+	hermes       HermesDiscoverer
+	usageSources *usage.Manager
 	// cursorUsage is display-only Cursor and Grok Bot tracking. It is kept
 	// apart from usageSources so it can never reach scheduling decisions.
 	cursorUsage *cursorusage.Tracker
-	catalogMu   sync.Mutex
-	catalog     discovery.Catalog
-	catalogAt   time.Time
-	mux         *http.ServeMux
-	workers     sync.WaitGroup
-	loopWorkers sync.WaitGroup
-	startMu     sync.Mutex
-	started     bool
-	pairingMu   sync.Mutex
-	pairing     map[string]time.Time
+	// apiCredits reads API credit balances for openai- and anthropic-api-credits
+	// accounts; apiCreditSecrets holds their session and API keys, which
+	// never leave this machine.
+	apiCredits       *apicredits.UsageSource
+	apiCreditSecrets apicredits.SecretStore
+	catalogMu        sync.Mutex
+	catalog          discovery.Catalog
+	catalogAt        time.Time
+	mux              *http.ServeMux
+	workers          sync.WaitGroup
+	loopWorkers      sync.WaitGroup
+	startMu          sync.Mutex
+	started          bool
+	pairingMu        sync.Mutex
+	pairing          map[string]time.Time
 	// redeemed remembers a spent token for a short while after the fact, so
 	// the surface that showed the code can learn the phone got in. Without
 	// this a redeem was a deletion and nothing more: the sheet kept showing
@@ -212,6 +229,26 @@ func (c cursorAccountCheck) Verify(ctx context.Context) error {
 // Cursor app are signed in to the same account. Tests use it to avoid
 // depending on this machine's Cursor sign-ins.
 func (s *Server) SetCursorAccountCheck(check cursorusage.AccountCheck) { s.cursorAccounts = check }
+
+// SetAgyRunner replaces how the agy CLI is run when reading Antigravity
+// usage. Tests use it to avoid depending on this machine's agy sign-in.
+func (s *Server) SetAgyRunner(run agyusage.Runner) {
+	if s.antigravity != nil {
+		s.antigravity.Run = run
+	}
+}
+
+// SetAPICredits replaces the credit grants client and secret store (tests).
+func (s *Server) SetAPICredits(client apicredits.Client, secrets apicredits.SecretStore) {
+	s.apiCredits.Client = client
+	s.apiCredits.Secrets = secrets
+	s.apiCreditSecrets = secrets
+}
+
+// SetConsoleCredits replaces the Claude Console credits client (tests).
+func (s *Server) SetConsoleCredits(client apicredits.ConsoleClient) {
+	s.apiCredits.Console = client
+}
 
 func NewServerWithHarnessDiscoverer(cfg config.Config, database *store.DB, now func() time.Time, discoverer HarnessDiscoverer) *Server {
 	server := NewServer(cfg, database, now)
@@ -335,7 +372,7 @@ func newServer(
 		}),
 		mintPairingToken: randomPairingToken,
 		artifacts:        artifacts.Reader{Root: cfg.ArtifactsDirectory()},
-		discovery:        discovery.Service{Now: now},
+		discovery:        discovery.Service{Now: now, AgyPath: configuredAgyPath(cfg)},
 		hermes:           hermes.Client{},
 	}
 	if service, ok := notifier.(notification.Service); ok {
@@ -352,7 +389,23 @@ func newServer(
 	server.cursorAccounts = cursorusage.NewLocalAccountCheck(now)
 	openUsageWithCursor, nativeWithCursor := cursorusage.NewUsageSources(openusage.Source{}, nativeSource, now,
 		cursorAccountCheck{server})
-	server.usageSources = usage.NewManager(openUsageWithCursor, nativeWithCursor, now)
+	// API credits accounts read the OpenAI platform or the Claude Console.
+	// They are pinned to the native source, so only it needs the wrapper;
+	// the pointer lets tests swap the clients after construction.
+	apicredits.CaptureSessionKeyEnv()
+	server.apiCreditSecrets = apicredits.DefaultSecretStore(cfg.ConfigPath)
+	if hasAPICreditsAccount(cfg) {
+		if problem := apicredits.KeychainProblem(); problem != "" {
+			log.Printf("redline api credits: %s", problem)
+		}
+	}
+	// provider: antigravity accounts read Google Antigravity's quota through
+	// the signed-in agy CLI; every other provider passes straight through.
+	nativeWithAntigravity := agyusage.NewUsageSource(nativeWithCursor, now)
+	server.antigravity = nativeWithAntigravity
+	server.apiCredits = &apicredits.UsageSource{Next: duet.Source{Next: nativeWithAntigravity, Now: now}, Client: apicredits.Client{Now: now},
+		Console: apicredits.ConsoleClient{Now: now}, Secrets: server.apiCreditSecrets}
+	server.usageSources = usage.NewManager(openUsageWithCursor, apiCreditsSource{server}, now)
 	// Wrapping hides the native source's banked-reset lookup; keep it.
 	server.usageSources.BankedResets = nativeSource
 	server.profileLogins = newProfileLogins(cfg, credentials, profilelogin.ClaudeRenewer{}, func(ctx context.Context, account string) bool {
@@ -438,6 +491,9 @@ func newServer(
 	mux.HandleFunc("DELETE /v1/relay/devices/{id}", ownerOnly(server.deactivateRelayDevice))
 	mux.HandleFunc("POST /v1/relay/portal", ownerOnly(server.relayPortal))
 	mux.HandleFunc("POST /v1/relay/deactivate", ownerOnly(server.deactivateRelay))
+	mux.HandleFunc("POST /v1/relay/signin", ownerOnly(server.startRelaySignIn))
+	mux.HandleFunc("GET /v1/relay/signin", ownerOnly(server.relaySignInStatus))
+	mux.HandleFunc("DELETE /v1/relay/signin", ownerOnly(server.cancelRelaySignIn))
 	mux.HandleFunc("GET /v1/devices", server.listDevices)
 	mux.HandleFunc("POST /v1/devices/session", server.exchangeDeviceSession)
 	mux.HandleFunc("DELETE /v1/devices/{id}", server.revokeDevice)
@@ -485,10 +541,14 @@ func newServer(
 	mux.HandleFunc("POST /v1/scheduler/evaluate", server.evaluateScheduler)
 	mux.HandleFunc("POST /v1/scheduler/execute", server.executeScheduler)
 	mux.HandleFunc("GET /v1/scheduler/status", server.schedulerStatus)
+	mux.HandleFunc("POST /v1/scheduler/enable", server.setScheduling)
+	mux.HandleFunc("POST /v1/scheduler/disable", server.setScheduling)
 	mux.HandleFunc("GET /v1/usage-monitor/status", server.usageMonitorStatus)
 	mux.HandleFunc("GET /v1/scheduler/decisions", server.listDecisions)
 	mux.HandleFunc("GET /v1/scheduler/attempts", server.listAttempts)
 	mux.HandleFunc("GET /v1/metrics/launch", server.launchMetrics)
+	mux.HandleFunc("GET /v1/metrics/rollovers", server.rolloverMetrics)
+	mux.HandleFunc("GET /v1/metrics/efficiency", server.efficiencyMetrics)
 	mux.HandleFunc("GET /v1/runs", server.listRuns)
 	mux.HandleFunc("GET /v1/runs/completions", server.listRunCompletions)
 	mux.HandleFunc("GET /v1/runs/{run}/events", server.listRunEvents)
@@ -503,6 +563,7 @@ func newServer(
 	mux.HandleFunc("POST /v1/notifications/test", server.testNotification)
 	mux.HandleFunc("GET /{$}", server.dashboardPage)
 	mux.HandleFunc("GET /dashboard", server.dashboardPage)
+	mux.HandleFunc("GET /efficiency", server.dashboardPage)
 	mux.HandleFunc("GET /m", server.dashboardPage)
 	mux.HandleFunc("GET /pair", server.pairingPage)
 	mux.HandleFunc("GET /sw.js", server.mobileServiceWorker)
@@ -721,6 +782,44 @@ func (s *Server) deactivateRelay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, status)
+}
+
+func (s *Server) startRelaySignIn(w http.ResponseWriter, r *http.Request) {
+	if s.relayManager == nil {
+		writeJSON(w, http.StatusServiceUnavailable, problem{Code: "management_unavailable", Error: "relay management is unavailable"})
+		return
+	}
+	var request struct {
+		Label string `json:"label"`
+	}
+	if err := decodeJSON(r, &request); err != nil {
+		writeJSON(w, http.StatusBadRequest, problem{Code: "invalid_request", Error: err.Error()})
+		return
+	}
+	status, err := s.relayManager.StartSignIn(r.Context(), request.Label)
+	if err != nil {
+		writeRelayManagementError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, status)
+}
+
+func (s *Server) relaySignInStatus(w http.ResponseWriter, _ *http.Request) {
+	if s.relayManager == nil {
+		writeJSON(w, http.StatusServiceUnavailable, problem{Code: "management_unavailable", Error: "relay management is unavailable"})
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, s.relayManager.SignInStatus())
+}
+
+func (s *Server) cancelRelaySignIn(w http.ResponseWriter, _ *http.Request) {
+	if s.relayManager == nil {
+		writeJSON(w, http.StatusServiceUnavailable, problem{Code: "management_unavailable", Error: "relay management is unavailable"})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.relayManager.CancelSignIn())
 }
 
 func writeRelayManagementError(w http.ResponseWriter, err error) {
@@ -1126,7 +1225,7 @@ func (s *Server) StartScheduler(ctx context.Context) {
 	s.loopWorkers.Add(1)
 	go func() {
 		defer s.loopWorkers.Done()
-		s.scheduler.Run(ctx)
+		s.scheduler.RunControllable(ctx)
 	}()
 	s.loopWorkers.Add(1)
 	go func() {
@@ -1190,8 +1289,8 @@ func (s *Server) listNotifications(w http.ResponseWriter, r *http.Request) {
 	var err error
 	if r.URL.Query().Has("after_id") {
 		afterID, parseErr := strconv.ParseInt(r.URL.Query().Get("after_id"), 10, 64)
-		if parseErr != nil {
-			writeJSON(w, http.StatusBadRequest, problem{Error: "after_id must be an int64"})
+		if parseErr != nil || afterID < 0 {
+			writeJSON(w, http.StatusBadRequest, problem{Error: "after_id must be a nonnegative int64"})
 			return
 		}
 		deliveries, err = s.store.ListNotificationDeliveriesAfter(r.Context(), afterID, limit)
@@ -1215,17 +1314,33 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {
-	configured, ok := s.config.Providers[r.PathValue("provider")]
+	providerID := r.PathValue("provider")
+	configured, ok := s.config.Providers[providerID]
 	if !ok {
 		writeJSON(w, http.StatusNotFound, problem{Error: "provider is not configured"})
 		return
 	}
-	snapshot, _, err := s.store.LatestSnapshotFromSource(r.Context(), r.PathValue("provider"), configured.Provider, s.usageSources.Status(r.PathValue("provider")).Active)
+	source := s.usageSources.Status(providerID)
+	snapshot, _, err := s.store.LatestSnapshotFromSource(r.Context(), providerID, configured.Provider, source.Active)
+	if errors.Is(err, store.ErrNotFound) {
+		writeJSON(w, http.StatusNotFound, problem{Error: noSnapshotMessage(providerID, source.LastError)})
+		return
+	}
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, snapshot)
+}
+
+// noSnapshotMessage explains a configured account that has nothing to report
+// yet, including why when collecting it has already failed.
+func noSnapshotMessage(providerID, lastError string) string {
+	message := fmt.Sprintf("no usage snapshot yet for provider account %q", providerID)
+	if lastError == "" {
+		return message + fmt.Sprintf("; run `redline usage refresh --provider %s` to collect one", providerID)
+	}
+	return message + ": " + openusage.RedactEmails(lastError) + "; run `redline account list` for how to connect it"
 }
 
 func (s *Server) providerCalibration(w http.ResponseWriter, r *http.Request) {
@@ -1440,6 +1555,9 @@ func (s *Server) accountsOfProvider(provider string) int {
 }
 
 func (s *Server) monitorProvider(ctx context.Context, providerID string) error {
+	if s.config.Providers[providerID].IsDuet() && duet.Expired(s.now()) {
+		return nil
+	}
 	// Renew a Claude Code profile's login before it lapses, so the fetch
 	// below never finds it expired.
 	s.keepProfileLoginFresh(ctx, providerID, false)
@@ -1447,6 +1565,7 @@ func (s *Server) monitorProvider(ctx context.Context, providerID string) error {
 	if usageErr != nil && s.renewIfExpired(ctx, providerID, usageErr) {
 		snapshot, configured, usageErr = s.fetchAndStore(ctx, providerID)
 	}
+	s.noteCreditsSession(ctx, providerID, s.config.Providers[providerID], usageErr)
 	if usageErr == nil {
 		// Redeem mode only suppresses redeem-now for resets automatic redemption
 		// will actually attempt; on error, every reset falls back to notify.
@@ -1832,6 +1951,7 @@ func (s *Server) listProfiles(w http.ResponseWriter, r *http.Request) {
 }
 
 type taskRequest struct {
+	RequireSchedulerOff bool                `json:"require_scheduler_off,omitempty"`
 	ID                  string              `json:"id"`
 	Name                string              `json:"name"`
 	Prompt              string              `json:"prompt"`
@@ -1910,7 +2030,16 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	if request.Enabled != nil && !*request.Enabled {
 		task.State = domain.Disabled
 	}
-	if err := s.store.CreateTask(r.Context(), task, s.now()); err != nil {
+	s.schedulerMu.Lock()
+	// Serialize the user's queue-only precondition with live scheduling changes.
+	if request.RequireSchedulerOff && s.scheduler.Status().Enabled {
+		s.schedulerMu.Unlock()
+		writeJSON(w, http.StatusConflict, problem{Error: "Scheduling was turned on. Job not saved. Review the activation choice before saving."})
+		return
+	}
+	err = s.store.CreateTask(r.Context(), task, s.now())
+	s.schedulerMu.Unlock()
+	if err != nil {
 		writeError(w, err)
 		return
 	}
@@ -2048,6 +2177,10 @@ func (s *Server) deleteTask(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) taskControl(w http.ResponseWriter, r *http.Request) {
 	control := r.PathValue("control")
+	if control != "enable" && control != "disable" && control != "retry" {
+		writeJSON(w, http.StatusNotFound, problem{Error: "unknown task control"})
+		return
+	}
 	if err := s.store.SetTaskControl(r.Context(), r.PathValue("task"), control, s.now()); err != nil {
 		writeError(w, err)
 		return
@@ -2194,6 +2327,9 @@ func (s *Server) providerCandidates(w http.ResponseWriter, r *http.Request) {
 	} else if cap := providerDispatchCap(s.config.Providers[providerID], concurrency.MaxConcurrentRuns, base); active >= cap {
 		response.DispatchAvailable = false
 		response.ProviderReason = fmt.Sprintf("provider concurrency limit %d reached", cap)
+	} else if hold := creditsInFlightHold(s.config.Providers[providerID], snapshot, active); hold != "" && base.Decision == decision.Admit {
+		response.DispatchAvailable = false
+		response.ProviderReason = hold
 	}
 	revisions := make(map[string]profileRevision)
 	for _, task := range tasks {
@@ -2270,6 +2406,9 @@ func (s *Server) dispatchTask(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) dispatchAutomatic(ctx context.Context, provider string) error {
+	if s.config.Providers[provider].IsDuet() && duet.Expired(s.now()) {
+		return nil
+	}
 	if err := s.reconcileManualFiresales(ctx); err != nil {
 		log.Printf("redline manual firesale reconciliation: %v", err)
 	}
@@ -2367,12 +2506,35 @@ func isContextCancellation(err error) bool {
 		strings.HasSuffix(message, ": "+context.Canceled.Error())
 }
 
+// An unused starter account is still monitored so signing in works without
+// restarting. Its initial login state is not a failed job dispatch.
+func (s *Server) unusedStarterAccount(ctx context.Context, id string, provider config.Provider, err error) bool {
+	if id != provider.Provider+"-main" || (provider.Provider != "claude" && provider.Provider != "codex") ||
+		provider.ClaudeConfigDir != "" || provider.OpenUsageCard != "" {
+		return false
+	}
+	// Auto mode probes OpenUsage before falling back to the native login.
+	probeUnavailable := provider.EffectiveUsageSource() == "auto" && errors.Is(err, syscall.ECONNREFUSED)
+	if !probeUnavailable && usage.FailureReason(err) != usage.ReasonSignedOut {
+		return false
+	}
+	if _, _, previous := s.store.LatestSnapshot(ctx, id, provider.Provider); !errors.Is(previous, store.ErrNotFound) {
+		return false
+	}
+	candidates, queryErr := s.store.DispatchCandidates(ctx, id)
+	return queryErr == nil && len(candidates) == 0
+}
+
 func (s *Server) dispatchCore(
 	ctx context.Context,
 	request schedulerRequest,
 	trigger string,
 ) (schedulerResponse, bool, error) {
 	response := schedulerResponse{Trigger: trigger}
+	if s.config.Providers[request.ProviderAccountID].IsDuet() && duet.Expired(s.now()) {
+		response.Result = decision.Result{Decision: decision.Wait, Reason: "Claude Duet promotion has ended"}
+		return response, false, nil
+	}
 	paused, err := s.store.ProviderPaused(ctx, request.ProviderAccountID)
 	if err != nil {
 		return response, false, err
@@ -2392,6 +2554,18 @@ func (s *Server) dispatchCore(
 		response.Result = decision.Result{Decision: decision.Wait, Mode: decision.ModeLoginUnknown, Reason: reason}
 		return response, false, s.recordSchedulerResponse(ctx, request.ProviderAccountID, response)
 	}
+	// An API credits run is given its account's own API key; without one
+	// it would inherit whatever key the service has and bill an unknown
+	// organization. Checked before usage is read, like the login above.
+	var runAPIKey string
+	if configuredProvider.IsAPICredits() {
+		key, reason := s.apiCreditsRunKey(ctx, request.ProviderAccountID, configuredProvider)
+		if reason != "" {
+			response.Result = decision.Result{Decision: decision.Wait, Mode: decision.ModeLoginUnknown, Reason: reason}
+			return response, false, s.recordSchedulerResponse(ctx, request.ProviderAccountID, response)
+		}
+		runAPIKey = key
+	}
 	active, err := s.store.ActiveRunCount(ctx, request.ProviderAccountID)
 	if err != nil {
 		return response, false, err
@@ -2408,6 +2582,10 @@ func (s *Server) dispatchCore(
 	}
 	response.Snapshot, response.Result, err = s.evaluateProvider(ctx, request.ProviderAccountID)
 	if err != nil {
+		if trigger == "automatic" && active == 0 && s.unusedStarterAccount(ctx, request.ProviderAccountID, configuredProvider, err) {
+			response.Result = decision.Result{Decision: decision.Wait, Reason: "No queued jobs for this unconnected account"}
+			return response, false, s.recordSchedulerResponse(ctx, request.ProviderAccountID, response)
+		}
 		return response, false, err
 	}
 	firesale := response.Result.Firesale
@@ -2415,6 +2593,12 @@ func (s *Server) dispatchCore(
 		response.ProviderFiresale = &firesale
 	}
 	maxConcurrent = providerDispatchCap(configuredProvider, maxConcurrent, response.Result)
+	if reason := creditsInFlightHold(configuredProvider, response.Snapshot, active); reason != "" && response.Result.Decision == decision.Admit {
+		response.Result.Decision = decision.Wait
+		response.Result.Reason = reason
+		response.Result.Firesale = false
+		return response, false, s.recordSchedulerResponse(ctx, request.ProviderAccountID, response)
+	}
 	if active >= maxConcurrent {
 		response.Result.Decision = decision.Wait
 		response.Result.Mode = decision.ModeActive
@@ -2439,7 +2623,8 @@ func (s *Server) dispatchCore(
 		return response, false, err
 	}
 	response.SelectedTask = &task
-	limits := store.AdmissionLimits{Provider: maxConcurrent, Pools: configuredProvider.PoolConcurrency, ProviderFiresale: firesale}
+	limits := store.AdmissionLimits{Provider: maxConcurrent, Pools: configuredProvider.PoolConcurrency, ProviderFiresale: firesale,
+		MaxActiveForReservation: creditsReservationLimit(configuredProvider, response.Snapshot)}
 	if profile.AgentContextID != "" {
 		agentContext, contextErr := s.store.GetAgentContext(ctx, profile.AgentContextID)
 		if contextErr != nil {
@@ -2454,10 +2639,19 @@ func (s *Server) dispatchCore(
 		limits.RuntimeConnectionID = connection.ID
 		limits.RuntimeConnection = connection.MaxConcurrentRuns
 	}
+	// A manual run must not appear between the guarded first-job history
+	// check and activation. Automatic cycles already hold the loop's cycle
+	// lock, which SetEnabled waits for while holding schedulerMu.
+	if trigger != "automatic" {
+		s.schedulerMu.Lock()
+	}
 	run, err := s.store.AdmitTaskWithLimits(
 		ctx, uuid.NewString(), task.ID, request.ProviderAccountID, revision, response.Result.RequiredPools,
 		limits, s.now(),
 	)
+	if trigger != "automatic" {
+		s.schedulerMu.Unlock()
+	}
 	if err != nil {
 		if errors.Is(err, store.ErrConflict) {
 			response.Result.Decision = decision.Wait
@@ -2477,6 +2671,11 @@ func (s *Server) dispatchCore(
 	// that login, or it would spend the default account's allowance while
 	// being scheduled against this one's.
 	profile = profileForAccount(profile, s.config.Providers[request.ProviderAccountID])
+	if runAPIKey != "" {
+		profile.APICreditsVendor = configuredProvider.APICreditsVendor()
+		profile.APICreditsKey = runAPIKey
+		profile.APICreditsOrganization = configuredProvider.EffectiveAPICredits().OrganizationID
+	}
 	s.workers.Add(1)
 	go func() {
 		defer s.workers.Done()
@@ -2494,6 +2693,70 @@ func (s *Server) dispatchCore(
 // default login (or whichever one the service inherited) while being
 // scheduled against this account.
 func profileHarnessFitsAccount(profile domain.ExecutionProfile, account config.Provider) error {
+	// An Antigravity account's quota is spent only by the agy CLI, and each
+	// account is one model group: the profile's model must draw on it.
+	// Every other harness bills a different provider, and the agy harness
+	// on any other account would spend quota that account cannot see.
+	if account.IsDuet() != (profile.HarnessType == "duet") {
+		return fmt.Errorf("Duet accounts and the duet harness must be used together")
+	}
+	if account.IsDuet() && ((profile.Model != "" && profile.Model != "default") || len(profile.HarnessArgs) > 0 || profile.HarnessCommand != "") {
+		return fmt.Errorf("Duet uses the app's model and accepts no harness arguments or command")
+	}
+	if account.IsAntigravity() != (profile.HarnessType == harness.HarnessAntigravity) {
+		if account.IsAntigravity() {
+			return fmt.Errorf("account %q is Google Antigravity: its harness must be antigravity, because only agy spends its quota; %q bills elsewhere",
+				profile.ProviderAccountID, profile.HarnessType)
+		}
+		return fmt.Errorf("the antigravity harness spends Google Antigravity quota, so its account must be an antigravity account; %q runs only on an antigravity account, and it is not one", profile.ProviderAccountID)
+	}
+	if account.IsAntigravity() {
+		pool := account.EffectiveAntigravityPool()
+		switch config.AntigravityModelPool(profile.Model) {
+		case pool:
+			return nil
+		case "":
+			return fmt.Errorf("account %q is the Antigravity %s pool: the profile must name an agy model from it (see `agy models`), and its model must be a gemini-… model on the Gemini pool or a claude-… or gpt-… model on the Claude and GPT pool, for example %s; %q is neither",
+				profile.ProviderAccountID, pool, antigravityExampleModel(pool), profile.Model)
+		default:
+			return fmt.Errorf("account %q is the Antigravity %s pool, but model %q draws on the other pool: the model must be from this pool, such as %s, or the profile must use the account for that pool",
+				profile.ProviderAccountID, pool, profile.Model, antigravityExampleModel(pool))
+		}
+	}
+	// API credits pay only for direct API calls made with the account's
+	// key, which Redline injects into pi and command runs (and, on a Claude
+	// account, claude-code runs). Anything else would be scheduled against
+	// money it never spends.
+	anthropic := account.APICreditsVendor() == config.APICreditsVendorAnthropic
+	if account.IsAPICredits() && !account.HarnessSpendsAPICredits(profile.HarnessType) {
+		if anthropic {
+			return fmt.Errorf("account %q is Claude API credits: its harness must be claude-code, pi or command, because only those runs are given its API key; %q bills elsewhere",
+				profile.ProviderAccountID, profile.HarnessType)
+		}
+		return fmt.Errorf("account %q is OpenAI API credits: its harness must be pi or command, because only those runs are given its API key; %q bills elsewhere "+
+			"(Codex usage through API keys is not covered by the benefit)", profile.ProviderAccountID, profile.HarnessType)
+	}
+	// pi bills whichever provider its model names, and only openai/* (or
+	// anthropic/* on a Claude account) uses the injected key; its default
+	// model and subscription routes such as openai-codex/* or anthropic-cli/*
+	// would never touch the credits.
+	// A bare provider prefix ("anthropic/") names no model.
+	if account.IsAPICredits() && profile.HarnessType == "pi" {
+		model := strings.TrimSpace(profile.Model)
+		if anthropic && !piModelUnder(model, "anthropic/") {
+			return fmt.Errorf("account %q is Claude API credits: a pi profile model on it must be an anthropic/… model (for example anthropic/claude-sonnet-4-6), "+
+				"because only those calls bill its API key; %q would bill something else", profile.ProviderAccountID, profile.Model)
+		}
+		if !anthropic && !piModelUnder(model, "openai/") {
+			return fmt.Errorf("account %q is OpenAI API credits: a pi profile model on it must be an openai/… model (for example openai/gpt-5.6-sol), "+
+				"because only those calls bill its API key; %q would bill something else", profile.ProviderAccountID, profile.Model)
+		}
+	}
+	if account.IsAPICredits() {
+		if err := harness.ValidateCreditsHarnessArgs(profile.HarnessType, account.APICreditsVendor(), profile.HarnessArgs); err != nil {
+			return fmt.Errorf("account %q: %w", profile.ProviderAccountID, err)
+		}
+	}
 	if strings.TrimSpace(account.ClaudeConfigDir) == "" || profile.HarnessType == "claude-code" {
 		return nil
 	}
@@ -2501,15 +2764,85 @@ func profileHarnessFitsAccount(profile domain.ExecutionProfile, account config.P
 		profile.ProviderAccountID, config.DisplayClaudeConfigDir(account.ClaudeConfigDir), profile.HarnessType)
 }
 
+// configuredAgyPath is the agy_path the Antigravity accounts use, for
+// discovery, or "" when none sets one. Accounts are added together by
+// `redline account add-antigravity`, so they share a path; the first by id
+// is used if they differ.
+func configuredAgyPath(cfg config.Config) string {
+	ids := make([]string, 0, len(cfg.Providers))
+	for id, provider := range cfg.Providers {
+		if provider.IsAntigravity() && provider.AgyBinary() != "" {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return ""
+	}
+	sort.Strings(ids)
+	return cfg.Providers[ids[0]].AgyBinary()
+}
+
+func antigravityExampleModel(pool string) string {
+	if pool == config.AntigravityPoolPartner {
+		return "claude-sonnet-5-5-medium"
+	}
+	return "gemini-4-neon-medium"
+}
+
+// piModelUnder reports whether model is provider-prefixed with a non-empty
+// model id after the prefix.
+func piModelUnder(model, prefix string) bool {
+	id, ok := strings.CutPrefix(model, prefix)
+	return ok && strings.TrimSpace(id) != ""
+}
+
 // profileForAccount is the profile a run starts with: the stored profile
 // plus the run's account login. Only claude-code runs read the profile
 // directory; the field is ignored by every other harness.
 func profileForAccount(profile domain.ExecutionProfile, account config.Provider) domain.ExecutionProfile {
 	profile.ClaudeConfigDir = ""
+	profile.APICreditsVendor, profile.APICreditsKey, profile.APICreditsOrganization = "", "", ""
+	profile.DuetIdentity = account.DuetIdentity
+	profile.AgyPath = ""
 	if strings.EqualFold(strings.TrimSpace(account.Provider), "claude") {
 		profile.ClaudeConfigDir = config.NormalizeClaudeConfigDir(account.ClaudeConfigDir)
 	}
+	if account.IsAntigravity() {
+		profile.AgyPath = account.AgyBinary()
+	}
 	return profile
+}
+
+// apiCreditsRunKey is the API key an API credits account's runs use, or a
+// reason work must hold. It never comes from the service's environment.
+func (s *Server) apiCreditsRunKey(ctx context.Context, accountID string, account config.Provider) (string, string) {
+	key, err := apicredits.ResolveSecret(ctx, s.apiCreditSecrets, account.APICreditsVendor(), accountID, apicredits.SecretAPIKey,
+		account.EffectiveAPICredits().APIKeyFile)
+	claude := account.APICreditsVendor() == config.APICreditsVendorAnthropic
+	what, prefix, looksRight := "OpenAI API key", "sk-…", strings.HasPrefix(key, "sk-")
+	if claude {
+		what, prefix, looksRight = "Claude API key", apicredits.ClaudeAPIKeyPrefixesText(), apicredits.IsClaudeAPIKey(key)
+	}
+	switch {
+	case errors.Is(err, apicredits.ErrSecretNotFound):
+		return "", fmt.Sprintf("no %s is saved for runs on this account; run `redline account set-api-key %s`", what, accountID)
+	case err != nil:
+		return "", "the " + what + " for runs could not be read: " + err.Error()
+	case !looksRight:
+		return "", "the saved " + what + " does not look like an API key (" + prefix + ")"
+	case !claude && strings.HasPrefix(key, "sk-ant-"):
+		return "", "the saved OpenAI API key is a Claude (Anthropic) key; save an OpenAI sk-… key with `redline account set-api-key " + accountID + "`"
+	}
+	return key, ""
+}
+
+// apiCreditsSource routes native usage reads through the server's API
+// credits source, read at call time so tests can replace its client.
+type apiCreditsSource struct{ server *Server }
+
+func (a apiCreditsSource) Name() string { return a.server.apiCredits.Name() }
+func (a apiCreditsSource) Fetch(ctx context.Context, provider config.Provider) (decision.UsageSnapshot, []byte, error) {
+	return a.server.apiCredits.Fetch(ctx, provider)
 }
 
 func (s *Server) triggerAfterRun(run domain.Run) {
@@ -2576,6 +2909,14 @@ func (s *Server) evaluateCandidate(
 		return verdict, err
 	}
 	verdict.Profile = profile
+	// A profile whose harness cannot run on this account (saved before the
+	// account was bound to a profile directory, or a codex profile on an
+	// API credits account) is passed over with its reason, so the rest of
+	// the queue still runs.
+	if err := profileHarnessFitsAccount(profile, s.config.Providers[provider]); err != nil {
+		verdict.Reason = err.Error()
+		return verdict, nil
+	}
 	verdict.Revision = suppliedRevision
 	if verdict.Revision == "" && profile.Repository != "" {
 		cached, ok := revisions[profile.ID]
@@ -2615,7 +2956,7 @@ func (s *Server) evaluateCandidate(
 		verdict.Reason = reason
 		return verdict, nil
 	}
-	if !dispatchTierEligible(task.DispatchTier, result.UnlockedTier) {
+	if !result.UnlockedTier.Unlocks(task.DispatchTier) {
 		verdict.Reason = fmt.Sprintf("requires %s pressure; %s is currently unlocked", task.DispatchTier, result.UnlockedTier)
 		return verdict, nil
 	}
@@ -2883,11 +3224,57 @@ func (s *Server) evaluateCandidateBudget(
 		result.Reason = "model-specific allowance meets pace threshold"
 	}
 	for _, pool := range poolResults {
-		if !sessionOnly && dispatchTierRank(pool.UnlockedTier) > dispatchTierRank(result.UnlockedTier) {
+		if !sessionOnly && pool.UnlockedTier.Rank() > result.UnlockedTier.Rank() {
 			result.UnlockedTier = pool.UnlockedTier
 		}
 	}
 	return decorateBudgetResult(result, profile.Model, routing, required, triggering, poolResults), true, ""
+}
+
+func hasAPICreditsAccount(cfg config.Config) bool {
+	for _, provider := range cfg.Providers {
+		if provider.IsAPICredits() {
+			return true
+		}
+	}
+	return false
+}
+
+// creditsInFlightHold is why an API credits account must not start another
+// run, or "". The floor is checked when a run starts, so runs already in
+// flight could each still spend; each reserves run_cost_estimate, and a new
+// run starts only while the balance after those reservations stays above the
+// floor. With nothing in flight this changes nothing.
+func creditsInFlightHold(provider config.Provider, snapshot decision.UsageSnapshot, active int) string {
+	if !provider.IsAPICredits() || active <= 0 || snapshot.Credits == nil {
+		return ""
+	}
+	settings := provider.EffectiveAPICredits()
+	reserved := float64(active) * settings.RunCostEstimate
+	left := snapshot.Credits.PromoRemaining - reserved
+	if left > settings.MinPromoBalance {
+		return ""
+	}
+	return fmt.Sprintf("$%.2f of promotional credit is reserved for %d run(s) in flight; waiting for one to finish before starting another",
+		reserved, active)
+}
+
+// creditsReservationLimit is how many runs an API credits account may have in
+// flight when another is admitted (the admission re-checks it atomically), or
+// 0 for no limit: any account that isn't credits, or no reservation.
+func creditsReservationLimit(provider config.Provider, snapshot decision.UsageSnapshot) int {
+	if !provider.IsAPICredits() || snapshot.Credits == nil {
+		return 0
+	}
+	settings := provider.EffectiveAPICredits()
+	if settings.RunCostEstimate <= 0 {
+		return 0
+	}
+	// Runs in flight n may start another only while
+	// promo - n*estimate > floor, i.e. n < (promo-floor)/estimate.
+	headroom := (snapshot.Credits.PromoRemaining - settings.MinPromoBalance) / settings.RunCostEstimate
+	limit := int(math.Ceil(headroom))
+	return max(limit, 1)
 }
 
 func providerDispatchCap(provider config.Provider, effective int, base decision.Result) int {
@@ -2895,28 +3282,6 @@ func providerDispatchCap(provider config.Provider, effective int, base decision.
 		return max(effective, provider.FiresaleMaxConcurrentRuns)
 	}
 	return effective
-}
-
-func dispatchTierEligible(required, unlocked domain.DispatchTier) bool {
-	if required == "" {
-		required = domain.DispatchBehind
-	}
-	return dispatchTierRank(unlocked) >= dispatchTierRank(required)
-}
-
-func dispatchTierRank(tier domain.DispatchTier) int {
-	switch tier {
-	case domain.DispatchFiresale:
-		return 4
-	case domain.DispatchExpiring:
-		return 3
-	case domain.DispatchWellBehind:
-		return 2
-	case domain.DispatchBehind:
-		return 1
-	default:
-		return 0
-	}
 }
 
 func decorateBudgetResult(
@@ -3308,9 +3673,21 @@ func (s *Server) launchMetrics(w http.ResponseWriter, r *http.Request) {
 		}
 		capacities[providerID] = providerCapacity
 	}
+	shortWindows := make(map[string][]store.ShortWindowReading)
+	for _, providerID := range providerIDs {
+		readings, err := s.store.ListShortWindowReadings(r.Context(), providerID, s.config.Providers[providerID].Provider, since, until)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		if len(readings) > 0 {
+			shortWindows[providerID] = readings
+		}
+	}
 	report := launchmetrics.Build(launchmetrics.Input{
 		Since: since, Until: until, Providers: providerIDs, Attempts: filtered,
 		Runs: runs, RunObservations: observationsByRun, Capacity: capacities,
+		ShortWindows: shortWindows,
 	})
 	runUsage, err := s.store.ListRunUsage(r.Context(), since, until)
 	if err != nil {
@@ -3416,7 +3793,7 @@ func (s *Server) fetchAndStore(
 	if !ok {
 		return decision.UsageSnapshot{}, config.Provider{}, fmt.Errorf("provider %q is not configured", providerID)
 	}
-	snapshot, raw, err := s.usageSources.Fetch(ctx, providerID, configured)
+	snapshot, raw, err := s.usageSources.Fetch(apicredits.WithAccount(ctx, providerID), providerID, configured)
 	if err != nil {
 		return decision.UsageSnapshot{}, config.Provider{}, err
 	}
@@ -3501,7 +3878,11 @@ func parseDuration(value string) (time.Duration, error) {
 			days > float64(math.MaxInt64)/float64(24*time.Hour) {
 			return 0, fmt.Errorf("invalid duration")
 		}
-		return time.Duration(days * float64(24*time.Hour)), nil
+		duration := time.Duration(days * float64(24*time.Hour))
+		if duration <= 0 {
+			return 0, fmt.Errorf("invalid duration")
+		}
+		return duration, nil
 	}
 	duration, err := time.ParseDuration(value)
 	if err != nil || duration <= 0 {

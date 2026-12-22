@@ -1,7 +1,13 @@
 # CLI reference
 
-Every `redline` command except `version`, `serve`, `demo`, `token rotate`, and the
-standalone read-only `reset preview` is a client of the local HTTP API.
+Most commands use the local HTTP API. `version`, `serve`, `demo`, `token rotate` and
+`reset preview` run locally. Run these account commands on the machine running Redline
+because they read profiles or manage accounts and credentials directly:
+
+- `account profiles`, `account add-profile` and `account add-antigravity`
+- `account add-openai-credits` and `account add-claude-credits`
+- `account set-session-key`, `account set-api-key` and `account clear-keys`
+
 The default API is `http://127.0.0.1:7436`; override it with `--api` before the subcommand:
 
 ```bash
@@ -19,6 +25,7 @@ redline --config redline.yaml serve --listen 127.0.0.1:17436
 redline dashboard                                         # open the authenticated local dashboard
 redline --config redline.yaml --api http://127.0.0.1:17436 dashboard
 redline mcp                                               # stdio MCP server (see mcp.md)
+redline demo list                                         # list available demo scenarios
 redline health
 redline health --window 24h
 ```
@@ -32,6 +39,23 @@ instructions; API requests continue to require authentication.
 
 ## Managed accounts
 
+```bash
+redline account list [--json]                          # accounts, where each comes from, and status
+redline account discover <claude|codex> [--json]       # OpenUsage cards on this Mac and who reads each
+redline account profiles [--prefix .claude-cc-] [--json]   # Claude Code profile dirs in your home folder
+redline account add-antigravity [--prefix antigravity] [--pools gemini,partner] [--label L] [--agy-path PATH] [--dry-run] [--json]
+redline account add work --provider claude --label Work
+redline account edit work --label "Work seat"
+redline account disable <id>                           # keep on file, stop watching
+redline account enable <id>
+redline account remove <id>                            # refused while profiles use it
+```
+
+`disable`, `enable` and `remove` only apply to Redline-managed accounts; main-config accounts
+are listed but changed by editing YAML. `add-antigravity` creates `<prefix>-gemini` and
+`<prefix>-partner` accounts (see [Google Antigravity](profiles-and-tasks.md#google-antigravity)). Run
+`redline account` with no subcommand for the full usage text.
+
 `redline account add <id> --provider claude`, `redline account add-profile <id> --dir <path>`,
 and `redline account edit <id>` accept
 `--weekly-policy session_only` and `--session-reserve 0.50` for Claude seats without
@@ -39,8 +63,40 @@ a reported weekly cap. The reserve protects that fraction of every 5-hour window
 (`[0,1)`, default 0.50); it requires `session_only`. Other policy values are rejected;
 `--weekly-policy ''` restores the default hold and clears a saved session reserve.
 Changes require a service restart. Main-config accounts must be edited in YAML.
+
+To read a specific OpenUsage card, run `redline account discover <claude|codex>` to list the
+cards on this Mac and which account reads each, then
+`redline account add <id> --provider claude --card claude@ab12cd34`. `add` and `edit` also take
+`--openusage-url URL` and `--source openusage|auto|native`; `add --card` defaults the source to
+`openusage` unless `--source` is given. See
+[OpenUsage cards and run logins](scheduling.md#openusage-cards-and-run-logins).
 See [session-only scheduling](scheduling.md#claude-team-seats-without-a-reported-weekly-cap)
 for the hidden-weekly-cap risk and model-budget gates.
+
+OpenAI API credits accounts are added and keyed only on the machine running Redline:
+`redline account add-openai-credits <id> [--org org-…] [--label L] [--min-balance USD]
+[--pacing firesale|even] [--firesale-window 72h] [--session-key-file PATH] [--api-key-file PATH]
+[--session-key-stdin]`, then `set-session-key <id>` and `set-api-key <id>` read a key from
+standard input; `clear-keys <id>` removes both. Keys are never printed and never pass through
+the HTTP API. See [OpenAI API credits](scheduling.md#openai-api-credits).
+
+Claude API credits accounts (subscription credit in a linked Claude Console organization) are
+added in one command from the login's `sessionKey` cookie:
+`pbpaste | redline account add-claude-credits <id> --session-key-stdin [--label L]`. Redline
+looks up the one Console organization with API access on that login, saves it as the account's
+organization and the key in the secret store, and prints the organization's UUID and name; a
+rejected key, a login with no API organization, or one with several (listed by UUID and name)
+is refused with what to do, and nothing is saved. The command takes the same flags as
+`add-openai-credits`: `[--organization-id UUID] [--min-balance USD] [--pacing firesale|even]
+[--firesale-window 72h] [--session-key-file PATH] [--api-key-file PATH]`; with
+`--organization-id` there is no lookup. `set-session-key`, `set-api-key` and `clear-keys`
+work for both vendors: the Claude session key is the `sessionKey` cookie (`sk-ant-sid…`) from
+platform.claude.com, and the API key is a personal (`sk-ant-usr…`) or service account
+(`sk-ant-svc…`) key, or a legacy workspace key (`sk-ant-api…`), from the linked Console
+organization. It must be scoped to one workspace, ideally a dedicated `redline` workspace with a
+spend limit. A key of the
+wrong kind or vendor is refused. See
+[Claude (Anthropic) API credits](scheduling.md#claude-anthropic-api-credits).
 
 ## Device sessions (owner only)
 
@@ -75,7 +131,9 @@ redline calibration --provider claude-main
 redline token sync --provider claude-main
 redline --config redline.yaml token rotate --yes          # replaces the master token; after a restart every device session and legacy pairing is signed out
 redline capacity --provider claude-main
-redline metrics launch --days 21
+redline metrics launch --days 21 --provider claude-main
+redline metrics rollovers --days 56 --provider claude-main   # weekly allowance left at each rollover
+redline metrics rollovers --exclude-early                 # hide early (redeemed or provider-issued) rollovers
 ```
 
 ### Public reset-signal preview
@@ -216,6 +274,10 @@ prints the created task object directly.
 
 ## Scheduler
 
+Use `redline scheduler enable` to start automatic dispatch for all eligible tasks and
+`redline scheduler disable` to stop future automatic dispatch. Both persist the change
+in the service configuration and return scheduling status. Active runs continue.
+
 ```bash
 redline scheduler evaluate --provider codex-main --json
 redline scheduler evaluate --provider codex-main --revision "$(git rev-parse HEAD)"
@@ -252,9 +314,9 @@ in memory, so restarting a watcher begins at the latest completion, not the prev
 ## Machine-readable output
 
 `task list`, `profile list`, `run list`, `run show`, `run events`, `health`, `candidates`,
-`calibration`, `capacity`, `metrics launch`, `token sync`, `notification list`, `reset preview`,
+`calibration`, `capacity`, `metrics launch`, `metrics rollovers`, `token sync`, `notification list`, `reset preview`,
 `reset signals`, `reset firesale start|stop`, and the
-`scheduler status|history|attempts` commands print JSON on success. `status`, `decision`,
+`scheduler enable|disable|status|history|attempts` commands print JSON on success. `status`, `decision`,
 `usage refresh`, `task add`, `later`, `reset redeem`, `notification test`, `scheduler evaluate|execute`, and `run logs` print JSON with
 `--json`. Usage, validation, and API errors print a plain-text error to stderr and exit non-zero.
 Some results are reported as JSON instead: `decision --json` exits 2 when the decision is unknown,
@@ -265,14 +327,16 @@ Some results are reported as JSON instead: `decision --json` exits 2 when the de
 
 ```bash
 redline notification list
-redline notification test [--event TYPE] [--provider ID] [--push] [--json]
+redline notification test [--event TYPE|all] [--provider ID] [--push] [--json]
 redline notification test --event all
 ```
 
 The test command sends synthetic data only; it never contacts providers or redeems a reset.
 Defaults: `reset.expiring`, first Codex account or otherwise first configured account (sorted by
 ID). Supported types: `run.started`, `run.completed`, `run.failed`, `scheduler.error`,
-`reset.expiring`, `reset.redeemed`, `reset.redeem_failed`, `firesale.started`, `firesale.ended`, `account.needs_login`.
+`reset.expiring`, `reset.redeemed`, `reset.redeem_failed`, `reset.announced`, `firesale.started`, `firesale.ended`, `account.needs_login`, `account.session_key_needed`.
+An explicit `--provider` turns the `reset.announced` sample into an offer to start a 15-minute
+firesale on that account.
 `all` sends one of each about a second apart. Output includes the title/message and delivery
 status; `--json` returns the delivery record (an array for `all`). Failed deliveries exit 1.
 Explicit tests bypass `notifications.events`, but require `notifications.enabled: true` and the
@@ -289,12 +353,26 @@ The desktop has no built-in push provider. See [push notifications](push-notific
 ```bash
 redline --config redline.yaml pair --qr
 redline --config redline.yaml pair --qr --host macbook-pro.example.ts.net --port 8443
+redline --config redline.yaml pair --qr --relay-only
 ```
 
-`--qr` is required. Without `--host`, the Tailscale MagicDNS name is discovered automatically; either
-way the host must be listed in `api.trusted_hosts`. `--port` defaults to 443.
+`--qr` is required. Without `--host`, the running service uses the first entry in
+`api.trusted_hosts` (it does not auto-detect the Tailscale name); an explicit `--host` must be listed
+in `api.trusted_hosts` or the command fails. `--port` defaults to 443 and is overridden by a port
+written on the matching `trusted_hosts` entry. `--relay-only` omits the direct tailnet route and
+fails if the relay route is not currently usable; `--host` and `--port` then do not affect the
+code and are not checked against `api.trusted_hosts`, though `--port` must still be 1–65535. The code includes a relay route whenever the relay
+is connected, and the command prints the relay status before the QR code.
 
-See [Mobile dashboard setup](mobile.md).
+The relay is managed with `redline relay status|signin [--label LABEL] [--no-browser]|activate <key>
+[--label LABEL]|devices|device deactivate <id>|setup --url URL|off|deactivate`.
+
+`relay signin` signs this Mac into your Crouton HQ account for the hosted relay. It prints a
+confirmation code and link, opens the link in your browser unless `--no-browser` is given, waits
+for you to approve it, then prints `Signed in as <email>.` and the relay status. `--label` names
+this Mac on your account. Use `activate <key>` instead if you have a license key.
+
+See [Mobile dashboard setup](mobile.md) for the full pairing and relay flow.
 
 ## Related
 

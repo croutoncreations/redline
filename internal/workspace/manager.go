@@ -230,6 +230,7 @@ func (m Manager) Cleanup(ctx context.Context, request CleanupRequest) error {
 		}
 		command = redprocess.Command{
 			Name: "git", Args: []string{"-C", request.Profile.Repository, "worktree", "remove", "--force", request.Workspace.Directory},
+			Env:    withoutGitEnvironment(),
 			Stdout: io.Discard, Stderr: &stderr,
 		}
 	case "existing-directory", "command", "runtime-owned":
@@ -263,7 +264,7 @@ func (m Manager) runSetupHook(
 	shellName, shellArgs := redprocess.ShellCommand(profile.PrepareCommand)
 	exitCode, err := m.runner().Run(ctx, redprocess.Command{
 		Name: shellName, Args: shellArgs, Dir: prepared.Directory,
-		Env: append(os.Environ(),
+		Env: append(redprocess.ServiceEnvironment(),
 			"REDLINE_RUN_ID="+runID,
 			"REDLINE_TASK_NAME="+taskName,
 			"REDLINE_REPO="+profile.Repository,
@@ -314,6 +315,7 @@ func (m Manager) prepareGitWorktree(
 	var stderr bytes.Buffer
 	exitCode, err := m.runner().Run(ctx, redprocess.Command{
 		Name: "git", Args: []string{"-C", profile.Repository, "worktree", "add", "-b", branch, directory, base},
+		Env:    withoutGitEnvironment(),
 		Stdout: io.Discard, Stderr: &stderr,
 	})
 	if err != nil {
@@ -399,7 +401,7 @@ func (m Manager) prepareCommand(
 	shellName, shellArgs := redprocess.ShellCommand(profile.PrepareCommand)
 	exitCode, err := m.runner().Run(ctx, redprocess.Command{
 		Name: shellName, Args: shellArgs, Dir: profile.Repository,
-		Env: append(os.Environ(),
+		Env: append(redprocess.ServiceEnvironment(),
 			"REDLINE_RUN_ID="+runID,
 			"REDLINE_TASK_NAME="+taskName,
 			"REDLINE_REPO="+profile.Repository,
@@ -435,6 +437,7 @@ func (m Manager) requireClean(ctx context.Context, repository string) error {
 	var stdout, stderr bytes.Buffer
 	exitCode, err := m.runner().Run(ctx, redprocess.Command{
 		Name: "git", Args: []string{"-C", repository, "status", "--porcelain"},
+		Env:    withoutGitEnvironment(),
 		Stdout: &stdout, Stderr: &stderr,
 	})
 	if err != nil {
@@ -483,7 +486,7 @@ func (m Manager) artifactWriters(runID, phase string) (io.Writer, io.Writer, fun
 }
 
 func hookEnvironment(request FinalizeRequest) []string {
-	return append(os.Environ(),
+	return append(redprocess.ServiceEnvironment(),
 		"REDLINE_RUN_ID="+request.RunID,
 		"REDLINE_TASK_ID="+request.TaskID,
 		"REDLINE_RUN_STATUS="+request.Status,
