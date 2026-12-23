@@ -838,7 +838,9 @@ func (t sessionTokenTransport) RoundTrip(request *http.Request) (*http.Response,
 }
 
 func seedDesktopCookies(path, baseURL string, jar http.CookieJar) error {
-	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	// Escape the path: "#", "?" and "%" in a directory name are URI syntax.
+	dsn := (&url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}).String()
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return fmt.Errorf("open Hermes Desktop session: %w", err)
 	}
