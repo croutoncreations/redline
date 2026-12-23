@@ -16,7 +16,7 @@ private func delivery(_ id: Int64, _ type: String, title: String? = "Codex reset
     #expect(tracker.pending([try delivery(8, "firesale.started")]).isEmpty)
     let events = tracker.pending([try delivery(12, "firesale.ended"), try delivery(10, "reset.redeemed"), try delivery(11, "run.completed"), try delivery(12, "firesale.ended")])
     #expect(events.map(\.id) == [10, 11, 12])
-    #expect(events.filter(\.shouldNotify).map(\.id) == [10, 12])
+    #expect(events.filter { $0.category != nil }.map(\.id) == [10, 12])
     #expect(tracker.highestID == 9) // Fetching does not acknowledge enqueue.
     let allHandled = tracker.record(events.map { (id: $0.id, handled: true) })
     #expect(allHandled)
@@ -41,7 +41,7 @@ private func delivery(_ id: Int64, _ type: String, title: String? = "Codex reset
 @Test func deliveryTrackerNonAlertEventsAdvanceCursor() throws {
     var tracker = DeliveryNotificationTracker(highestID: 0)
     let events = tracker.pending([try delivery(1, "run.completed"), try delivery(2, "unknown.event")])
-    #expect(events.allSatisfy { !$0.shouldNotify })
+    #expect(events.allSatisfy { $0.category == nil })
     let allHandled = tracker.record(events.map { (id: $0.id, handled: true) })
     #expect(allHandled)
     #expect(tracker.highestID == 2)
@@ -88,12 +88,12 @@ private func delivery(_ id: Int64, _ type: String, title: String? = "Codex reset
 
 @Test func aCreditsAccountThatNeedsASessionKeyIsShownWithSound() throws {
     let event = try delivery(4, "account.session_key_needed", title: "Linked org needs a fresh OpenAI session key")
-    #expect(event.shouldNotify)
+    #expect(event.category == .accounts)
     #expect(event.hasSound)
 }
 
 @Test func aSeatThatNeedsSigningInIsShownWithSound() throws {
     let event = try delivery(3, "account.needs_login", title: "Frank needs to sign in to Claude Code")
-    #expect(event.shouldNotify)
+    #expect(event.category == .accounts)
     #expect(event.hasSound)
 }

@@ -19,9 +19,7 @@ public struct NotificationDelivery: Decodable, Sendable {
     public var title: String { payload.title.flatMap { $0.isEmpty ? nil : $0 } ?? eventType }
     public var message: String { payload.message.flatMap { $0.isEmpty ? nil : $0 } ?? eventType }
     public var identifier: String { "redline-event-\(id)" }
-    public var shouldNotify: Bool {
-        eventType.hasPrefix("reset.") || eventType.hasPrefix("firesale.") || eventType.hasPrefix("account.")
-    }
+    public var category: NotificationCategory? { NotificationCategory(deliveryEventType: eventType) }
     public var hasSound: Bool {
         // A seat that needs signing in, or a credits account that needs a
         // fresh session key, holds its work until someone acts.

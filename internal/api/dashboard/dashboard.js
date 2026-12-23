@@ -1326,6 +1326,7 @@ function render(data) {
     const name = antigravity_partner ? 'Antigravity · Claude and GPT' : 'Claude Code';
     return `<button type="button" class="quiet-button" data-primer-account="${escapeHTML(item.id)}"><span>${name}<small>${escapeHTML(item.label || item.id)}</small></span><b>${escapeHTML(state)} ›</b></button>`;
   }).join('');
+  renderResetAccounts(data.providers);
   $('#scheduling-state').textContent = data.scheduler.enabled ? 'on' : 'off';
   $('#scheduler-stop').hidden = !data.scheduler.enabled;
   $('#scheduler-banner').hidden = data.scheduler.enabled;
@@ -1596,6 +1597,98 @@ async function deleteRuntimeConnection() {
     $('#profile-runtime-profile').innerHTML=''; $('#profile-runtime-project').innerHTML='';
     $('#profile-hermes-status').textContent='Choose or import a connection to discover profiles, projects, and models.';
   } catch(error) { showRuntimeError(error.message); }
+}
+const RESET_ACTIONS = { redeem:'Use automatically', notify:'Remind me', off:'Do nothing' };
+const resetAction = values => `${RESET_ACTIONS[values.on_expiry] || values.on_expiry}${values.on_expiry === 'off' ? '' : ` ${values.redeem_lead} before`}`;
+let editingReset = '', resetLoadSeq = 0, resetSettings = null, savingReset = false;
+function renderResetAccounts(providers) {
+  const accounts = providers.filter(item => item.banked_reset_settings);
+  $('#reset-settings').hidden = !accounts.length;
+  $('#reset-accounts').innerHTML = accounts.map(item => {
+    const settings = item.banked_reset_settings;
+    const blocked = settings.on_expiry === 'redeem' && !settings.automatic_available;
+    return `<button type="button" class="quiet-button" data-reset-account="${escapeHTML(item.id)}"><span>${escapeHTML(title(item.provider))}<small>${escapeHTML(item.label || item.id)}</small></span><b>${escapeHTML(blocked ? 'Automatic use unavailable' : resetAction(settings))} ›</b></button>`;
+  }).join('');
+}
+function showResetError(message) {
+  $('#reset-form-error').hidden = !message; $('#reset-form-error').textContent = message || '';
+}
+const selectedResetAction = () => document.querySelector('[name="reset-action"]:checked')?.value || '';
+function syncResetAction() {
+  const action = selectedResetAction();
+  $('#reset-lead-field').hidden = action === 'off';
+  $('#reset-lead-label').textContent = action === 'redeem' ? 'Use it this long before expiry' : 'Remind me this long before expiry';
+  $('#reset-action-note').textContent = {
+    redeem:'Redline uses the reset even if you have plenty of allowance left, and even if the account is paused. A reset already this close to expiry is used at the next usage check. Redline also plans around the earlier refill, so jobs may run sooner.',
+    notify:'Redline tells you to use the reset yourself. It never uses it for you.',
+    off:'The reset expires unless you use it. Early reminders are still sent.',
+  }[action] || '';
+}
+function lockResetForm(locked) {
+  document.querySelectorAll('#reset-form input, #save-reset, #clear-reset').forEach(control => { control.disabled = locked; });
+}
+function unlockResetForm() {
+  lockResetForm(!resetSettings.editable);
+  if (!resetSettings.automatic_available) document.querySelector('[name="reset-action"][value="redeem"]').disabled = true;
+}
+function fillResetForm(settings) {
+  resetSettings = settings;
+  const from = { override:'Saved here. This replaces the config file for this account.', config:'Set in the config file.', default:'Using the default.' };
+  $('#reset-source').textContent = from[settings.source] || '';
+  const choice = [...document.querySelectorAll('[name="reset-action"]')].find(input => input.value === settings.on_expiry);
+  if (choice) choice.checked = true;
+  $('#reset-lead').value = settings.redeem_lead;
+  $('#reset-remind').value = settings.remind_before.join(', ');
+  $('#reset-notifications-note').hidden = settings.reminders_enabled;
+  $('#clear-reset').hidden = settings.source !== 'override';
+  $('#clear-reset').textContent = `Go back to ${settings.configured.source === 'config' ? 'config file' : 'default'} (${resetAction(settings.configured)})`;
+  unlockResetForm();
+  $('#reset-unavailable').hidden = settings.automatic_available;
+  $('#reset-unavailable').textContent = settings.automatic_available ? '' : `Automatic use is unavailable. ${settings.automatic_unavailable_reason}`;
+  if (!settings.editable) showResetError('View only. To change this, open the dashboard on the computer running Redline from the Mac app or with "redline dashboard". If this is that computer, reopen it that way once.');
+  syncResetAction();
+}
+const resetSettingsPath = id => `/v1/providers/${encodeURIComponent(id)}/banked-resets/settings`;
+async function openResetSettings(providerID) {
+  // As with the primer, nothing can be saved until this account has loaded.
+  const token = ++resetLoadSeq;
+  editingReset = providerID; showResetError(''); lockResetForm(true);
+  $('#reset-form').reset();
+  $('#reset-source').textContent = 'Loading…';
+  $('#clear-reset').hidden = true; $('#reset-unavailable').hidden = true; $('#reset-notifications-note').hidden = true;
+  syncResetAction();
+  const account = latestDashboard?.providers.find(item => item.id === providerID);
+  $('#reset-dialog-title').textContent = `Before a reset expires · ${account?.label || providerID}`;
+  $('#reset-dialog').showModal();
+  try {
+    const settings = await apiRequest(resetSettingsPath(providerID));
+    if (token === resetLoadSeq) fillResetForm(settings);
+  } catch (error) {
+    if (token !== resetLoadSeq) return;
+    $('#reset-source').textContent = '';
+    showResetError(`Could not load banked reset settings: ${error.message}`);
+  }
+}
+async function changeResetSettings(options) {
+  // A sent change can't be taken back, so Cancel waits for its result.
+  const setSaving = saving => { savingReset = saving; $('#cancel-reset').disabled = saving; $('#close-reset').disabled = saving; };
+  showResetError(''); lockResetForm(true); setSaving(true);
+  try {
+    await apiRequest(resetSettingsPath(editingReset), options);
+  } catch (error) { showResetError(error.message); unlockResetForm(); return; }
+  finally { setSaving(false); }
+  $('#reset-dialog').close();
+  await refresh();
+}
+function saveResetSettings(event) {
+  event.preventDefault();
+  // "Do nothing" hides this field, so keep the loaded value.
+  const lead = selectedResetAction() === 'off' ? resetSettings.redeem_lead : $('#reset-lead').value.trim();
+  if (!lead) { showResetError('Enter how long before expiry, for example 1h.'); return; }
+  changeResetSettings({method:'PUT', body:JSON.stringify({
+    on_expiry:selectedResetAction(), redeem_lead:lead,
+    remind_before:$('#reset-remind').value.split(',').map(value => value.trim()).filter(Boolean),
+  })});
 }
 let editingPrimer = '', editingPrimerZone = '', primerLoadSeq = 0;
 const PRIMER_DAYS = ['mon','tue','wed','thu','fri','sat','sun'];
@@ -2246,6 +2339,16 @@ $('#primer-accounts').addEventListener('click', event => {
   const button = event.target.closest('[data-primer-account]');
   if (button) openPrimer(button.dataset.primerAccount);
 });
+$('#reset-accounts').addEventListener('click', event => {
+  const button = event.target.closest('[data-reset-account]');
+  if (button) openResetSettings(button.dataset.resetAccount);
+});
+$('#reset-form').addEventListener('submit', saveResetSettings);
+$('#clear-reset').addEventListener('click',() => changeResetSettings({method:'DELETE'}));
+$('#close-reset').addEventListener('click',() => $('#reset-dialog').close());
+$('#cancel-reset').addEventListener('click',() => $('#reset-dialog').close());
+$('#reset-dialog').addEventListener('cancel', event => { if (savingReset) event.preventDefault(); });
+document.querySelectorAll('[name="reset-action"]').forEach(input => input.addEventListener('change', syncResetAction));
 $('#settings').addEventListener('click', () => $('#settings-dialog').showModal());
 $('#scheduler-stop').addEventListener('click',() => {
   $('#settings-dialog').close();

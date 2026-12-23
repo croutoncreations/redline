@@ -910,8 +910,23 @@ CREATE UNIQUE INDEX IF NOT EXISTS manual_firesales_active ON manual_firesales(pr
 	if err := recordMigration(ctx, tx, 51, "window primer"); err != nil {
 		return err
 	}
-	// Migration 52: grok-bot webhook runtime connections carry a public
+	// The table is ensured on every start, not only when 52 is unrecorded, so
+	// a database another branch already stamped 52 still gets it.
+	if _, err := tx.ExecContext(ctx, bankedResetSettingsSchema); err != nil {
+		return fmt.Errorf("ensure banked reset settings schema: %w", err)
+	}
+	// Existing sessions stay unmarked: nothing records how they were opened.
+	if err := addColumnIfMissing(ctx, tx, "device_sessions", "local_dashboard", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	if err := recordMigration(ctx, tx, 52, "banked reset settings"); err != nil {
+		return err
+	}
+	// Migration 53: grok-bot webhook runtime connections carry a public
 	// callback origin, wait timeout, and opaque callback_store JSON.
+	// Columns are ensured on every start so a database that previously
+	// recorded these fields as 52 still has them after 52 became banked
+	// reset settings.
 	if err := addColumnIfMissing(ctx, tx, "runtime_connections", "callback_base_url", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
@@ -921,7 +936,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS manual_firesales_active ON manual_firesales(pr
 	if err := addColumnIfMissing(ctx, tx, "runtime_connections", "callback_store", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
-	if err := recordMigration(ctx, tx, 52, "grok-bot runtime callback fields"); err != nil {
+	if err := recordMigration(ctx, tx, 53, "grok-bot runtime callback fields"); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
