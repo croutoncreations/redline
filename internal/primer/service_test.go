@@ -854,3 +854,16 @@ func TestPrimerMissedSlotsAfterExtendedDowntime(t *testing.T) {
 		t.Fatalf("due %v missed %d", due, len(missed))
 	}
 }
+
+func TestPrimerPartnerPingSurvivesLongStream(t *testing.T) {
+	r := &partnerRunner{}
+	p := primer.PartnerPinger{Runner: r}
+	settings := primer.Defaults("partner")
+	settings.Model = primer.PartnerModel
+	filler := `{"event":"text","text":"` + strings.Repeat("x", 1000) + `"}` + "\n"
+	r.result = `{"event":"init","init":{"model":"` + settings.Model + `"}}` + "\n" +
+		strings.Repeat(filler, 40) + `{"event":"result","result":{"status":"SUCCESS"}}`
+	if _, err := p.Ping(context.Background(), settings); err != nil {
+		t.Fatalf("a successful ping with a long event stream was rejected: %v", err)
+	}
+}
