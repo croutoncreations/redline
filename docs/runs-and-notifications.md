@@ -144,7 +144,9 @@ Disabled or filtered notifications do not claim it. See
 
 The usage monitor checks banked reset deadlines independently of `scheduler.enabled`.
 Per-provider `banked_resets` defaults are `remind_before: [24h]`, `on_expiry: notify`, and
-`redeem_lead: 1h`. Durations must be positive. `remind_before: []` disables ordinary reminders;
+`redeem_lead: 1h`. Values saved in dashboard Settings
+([how](scheduling.md#redeeming-banked-resets)) replace the config file's for that account.
+Durations must be positive. `remind_before: []` disables ordinary reminders;
 `on_expiry: off` disables the expiry action. `notify` asks the user to redeem at the action
 deadline; opt-in `redeem` automatically attempts redemption instead, without a `redeem_now`
 notification when automatic redemption is enabled. `redeem` is rejected at config load unless
