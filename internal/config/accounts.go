@@ -464,6 +464,7 @@ func LockAccounts(path string) (func(), error) {
 	if path == "" {
 		return nil, fmt.Errorf("accounts file location is unknown")
 	}
+	path = resolveLink(path)
 	directory := filepath.Dir(path)
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		return nil, fmt.Errorf("create accounts directory: %w", err)
@@ -525,8 +526,18 @@ func WriteManagedAccounts(path string, accounts []ManagedAccount) error {
 	return nil
 }
 
+// resolveLink follows a symlink to an existing file, so writing replaces the
+// file it points to rather than the link.
+func resolveLink(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	return path
+}
+
 // replaceFile swaps in new contents atomically and flushes them to disk.
 func replaceFile(path string, data []byte, mode os.FileMode) error {
+	path = resolveLink(path)
 	directory := filepath.Dir(path)
 	temporary, err := os.CreateTemp(directory, ".redline-*.tmp")
 	if err != nil {
@@ -569,9 +580,10 @@ func (a ManagedAccount) ProviderConfig() Provider {
 		cost = 0.10
 	}
 	openUsageURL := a.OpenUsageURL
-	if strings.TrimSpace(openUsageURL) == "" && (strings.EqualFold(strings.TrimSpace(a.UsageSource), "openusage") || a.OpenUsageCard != "") {
-		// The conventional local OpenUsage address, which is also what an
-		// empty URL means everywhere else.
+	if strings.TrimSpace(openUsageURL) == "" && strings.EqualFold(strings.TrimSpace(a.UsageSource), "openusage") {
+		// Validation wants a URL for this source. Elsewhere an empty URL
+		// already means this address, and filling it in would make
+		// CursorOpenUsageURL pick it over another account's custom one.
 		openUsageURL = DefaultOpenUsageURL
 	}
 	return Provider{

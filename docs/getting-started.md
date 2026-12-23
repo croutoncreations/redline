@@ -148,7 +148,8 @@ service log says why. Common reasons are two accounts reading the same login, or
 this version doesn't know.
 
 If several config files share a folder, give each its own `accounts_file:`. Otherwise they share one
-list of accounts.
+list of accounts. If `redline.yaml` is a link to a file in another folder, set `accounts_file:` to an
+absolute path; until you do, Redline leaves its accounts where they are.
 
 To go back to a version of Redline that keeps accounts in `redline.yaml`, stop the service and
 restore both backups from the same time. If there is no `accounts.yaml` backup from then, delete

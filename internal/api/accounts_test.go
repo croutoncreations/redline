@@ -296,6 +296,21 @@ policies:
 	}
 }
 
+// Cursor accounts share one identity and load together, so they must not
+// block changes to other accounts.
+func TestTwoCursorAccountsDoNotBlockAccountEdits(t *testing.T) {
+	server, _, path := accountsServer(t, "http://127.0.0.1:1")
+	if err := config.WriteManagedAccounts(path, []config.ManagedAccount{
+		{ID: "cursor-a", Provider: "cursor"}, {ID: "cursor-b", Provider: "cursor"},
+		{ID: "claude-x", Provider: "claude", OpenUsageCard: "claude@ab12cd34"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if status, _, raw := accountRequest(t, http.MethodPatch, server.URL+"/v1/accounts/claude-x", map[string]any{"label": "X"}); status != http.StatusOK {
+		t.Fatalf("rename = %d %s", status, raw)
+	}
+}
+
 func TestDiscoverListsCardsWithoutIdentityAndMarksLinks(t *testing.T) {
 	usage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(twoClaudeCards))

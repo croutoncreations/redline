@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -73,6 +74,15 @@ func MoveConfigAccounts(path string, now time.Time) (AccountsMove, error) {
 	configPath, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return move, fmt.Errorf("resolve config file: %w", err)
+	}
+	// Through a link, accounts.yaml goes beside the link. Loading the real
+	// file directly would then find no accounts at all.
+	direct := cfg
+	direct.ConfigPath = configPath
+	here, hereErr := filepath.EvalSymlinks(filepath.Dir(accountsPath))
+	there, thereErr := filepath.EvalSymlinks(filepath.Dir(direct.AccountsFilePath()))
+	if hereErr != nil || thereErr != nil || here != there {
+		return move, fmt.Errorf("the config file is a link to %s in another folder; set accounts_file to an absolute path in it so both locations use the same accounts", configPath)
 	}
 	info, err := os.Stat(configPath)
 	if err != nil {
@@ -233,9 +243,13 @@ func removeProviders(data []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	var doc yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil {
+	var doc, second yaml.Node
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	if err := decoder.Decode(&doc); err != nil {
 		return nil, err
+	}
+	if err := decoder.Decode(&second); !errors.Is(err, io.EOF) {
+		return refuse("it holds more than one YAML document")
 	}
 	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode || doc.Content[0].Style&yaml.FlowStyle != 0 {
 		return refuse("it is not a plain block of settings")

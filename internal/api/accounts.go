@@ -571,6 +571,10 @@ func disabledDuplicates(cfg config.Config, accounts []config.ManagedAccount) err
 		}
 	}
 	for _, account := range accounts {
+		// Cursor accounts all share one identity and are allowed to.
+		if strings.EqualFold(strings.TrimSpace(account.Provider), "cursor") {
+			continue
+		}
 		identity := config.MeteringIdentity(account.ProviderConfig())
 		if other, taken := owners[identity]; taken && other != account.ID {
 			return accountConflict("accounts %q and %q would read the same usage when both are on", other, account.ID)

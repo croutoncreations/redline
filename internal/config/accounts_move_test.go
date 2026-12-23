@@ -294,6 +294,65 @@ func TestMoveConfigAccountsKeepsAnEditMadeMeanwhile(t *testing.T) {
 	}
 }
 
+func TestRemoveProvidersRefusesSecondDocument(t *testing.T) {
+	in := "database: a\nproviders:\n  a: {provider: codex, window_weekly_cost: 0.1}\n---\nnotes:\n  keep: me\n"
+	if out, err := removeProviders([]byte(in)); err == nil {
+		t.Fatalf("accepted a second document:\n%s", out)
+	}
+}
+
+func TestMoveConfigAccountsFollowsSymlinks(t *testing.T) {
+	path, accounts := moveFixture(t, moveProviders, ManagedAccount{ID: "gemini", Provider: "antigravity", AntigravityPool: "gemini"})
+	target := filepath.Join(t.TempDir(), "real.yaml")
+	if err := os.Rename(accounts, target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, accounts); err != nil {
+		t.Skip(err)
+	}
+	if _, err := MoveConfigAccounts(path, moveTime); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Lstat(accounts); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("the link was replaced: %v, %v", info, err)
+	}
+	if saved, err := ReadManagedAccounts(target); err != nil || len(saved) != 4 {
+		t.Fatalf("saved = %v, %v", saved, err)
+	}
+}
+
+// A link's own folder decides where accounts.yaml goes, so loading the target
+// directly would lose the accounts.
+func TestMoveConfigAccountsRefusesConfigLinkedFromAnotherFolder(t *testing.T) {
+	target, _ := moveFixture(t, moveProviders)
+	link := filepath.Join(t.TempDir(), "redline.yaml")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skip(err)
+	}
+	original := readText(t, target)
+	if _, err := MoveConfigAccounts(link, moveTime); err == nil || !strings.Contains(err.Error(), "accounts_file") {
+		t.Fatalf("err = %v", err)
+	}
+	if readText(t, target) != original {
+		t.Fatal("the config changed")
+	}
+}
+
+func TestMoveConfigAccountsKeepsCursorUsageSource(t *testing.T) {
+	path, _ := moveFixture(t, `cursor_usage: {source: openusage}
+providers:
+  a: {provider: claude, openusage_card: claude@ab12cd34, window_weekly_cost: 0.1}
+  b: {provider: codex, openusage_url: "http://127.0.0.1:7777", window_weekly_cost: 0.1}
+`)
+	before := mustLoad(t, path).CursorOpenUsageURL()
+	if _, err := MoveConfigAccounts(path, moveTime); err != nil {
+		t.Fatal(err)
+	}
+	if after := mustLoad(t, path).CursorOpenUsageURL(); after != before {
+		t.Fatalf("Cursor usage moved from %q to %q", before, after)
+	}
+}
+
 func TestSameAccountInBothFilesNeedsIdenticalSettings(t *testing.T) {
 	path, _ := moveFixture(t, moveProviders, ManagedAccount{ID: "codex-main", Provider: "codex", Label: "Other"})
 	if _, err := LoadForService(path); !errors.Is(err, ErrAccountConflict) || !strings.Contains(err.Error(), "delete it from one") {
