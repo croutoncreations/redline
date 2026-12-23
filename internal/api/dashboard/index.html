@@ -130,6 +130,11 @@
         <p>Start a five-hour window with a small message. Uses allowance even when job scheduling is off.</p>
         <div id="primer-accounts"></div>
       </section>
+      <section id="reset-settings" hidden>
+        <h3>Banked resets</h3>
+        <p>What Redline does when a banked reset is about to expire.</p>
+        <div id="reset-accounts"></div>
+      </section>
     </form>
   </dialog>
   <dialog id="scheduler-stop-dialog" class="onboarding-dialog" aria-labelledby="scheduler-stop-title">
@@ -318,6 +323,27 @@
         <div class="field field-wide"><span>Recent pings</span><ul id="primer-history" class="primer-history"></ul></div>
       </div>
       <div class="form-footer"><div><button id="run-primer" class="quiet-button" type="button" title="Uses saved settings and spends allowance even if the primer is off">Ping now</button></div><div><button id="cancel-primer" class="quiet-button" type="button">Cancel</button><button id="save-primer" class="primary-button" type="submit">Save</button></div></div>
+    </form>
+  </dialog>
+
+  <dialog id="reset-dialog" class="task-dialog primer-dialog" aria-labelledby="reset-dialog-title">
+    <form id="reset-form" novalidate>
+      <div class="dialog-head"><div><p class="eyebrow">BANKED RESETS</p><h2 id="reset-dialog-title">Before a reset expires</h2></div><button id="close-reset" type="button" aria-label="Close">×</button></div>
+      <div class="form-body">
+        <div id="reset-form-error" class="form-error" role="alert" hidden></div>
+        <p id="reset-source" class="field-wide primer-intro"></p>
+        <fieldset id="reset-actions" class="field field-wide primer-modes"><legend>When a banked reset is about to expire</legend>
+          <label class="check-field"><input type="radio" name="reset-action" value="redeem"><span>Use it automatically</span></label>
+          <label class="check-field"><input type="radio" name="reset-action" value="notify"><span>Remind me</span></label>
+          <label class="check-field"><input type="radio" name="reset-action" value="off"><span>Do nothing</span></label>
+          <small id="reset-unavailable" class="field-note" hidden></small>
+          <small id="reset-action-note" class="field-note"></small>
+        </fieldset>
+        <label id="reset-lead-field" class="field"><span id="reset-lead-label">Time before expiry</span><input id="reset-lead" autocomplete="off" placeholder="1h" aria-describedby="reset-lead-note"><small id="reset-lead-note" class="field-note">For example 1h, 90m or 2d.</small></label>
+        <label class="field"><span>Early reminders</span><input id="reset-remind" autocomplete="off" placeholder="None" aria-describedby="reset-remind-note"><small id="reset-remind-note" class="field-note">Time before expiry, separated by commas, such as 3d, 24h. Leave blank for none.</small></label>
+        <small id="reset-notifications-note" class="field-note field-wide" hidden>Reminders won't be sent: notifications are off, or <code>reset.expiring</code> isn't in <code>notifications.events</code> in the config file.</small>
+      </div>
+      <div class="form-footer"><div><button id="clear-reset" class="quiet-button" type="button" hidden>Undo override</button></div><div><button id="cancel-reset" class="quiet-button" type="button">Cancel</button><button id="save-reset" class="primary-button" type="submit">Save</button></div></div>
     </form>
   </dialog>
 
