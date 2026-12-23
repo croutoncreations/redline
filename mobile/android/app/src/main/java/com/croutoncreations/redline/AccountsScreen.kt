@@ -68,6 +68,7 @@ fun AccountsScreen(
     BackHandler(onBack = onClose)
     var renaming by remember { mutableStateOf<AccountEntry?>(null) }
     var removing by remember { mutableStateOf<AccountEntry?>(null) }
+    var turningOff by remember { mutableStateOf<AccountEntry?>(null) }
     var linking by remember { mutableStateOf<DiscoveredCard?>(null) }
 
     Surface(color = Background, modifier = Modifier.fillMaxSize()) {
@@ -84,6 +85,16 @@ fun AccountsScreen(
                     fontSize = 16.sp,
                     modifier = Modifier.semantics { heading() },
                 )
+            }
+            // Above the list, not in it: a list keeps its place when an item is
+            // added at the top, which would leave the notice out of view.
+            if (state.view != null && state.message.isNotEmpty()) {
+                Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp)) { Notice(state.message, Danger, onDismissMessage) }
+            }
+            if (state.view?.restartRequired == true) {
+                Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp)) {
+                    Notice("Saved. Restart Redline on your Mac to apply account changes.", Warn, null)
+                }
             }
             when {
                 state.view == null && state.failure != null -> Box(Modifier.fillMaxSize().padding(24.dp), Alignment.Center) {
@@ -107,19 +118,11 @@ fun AccountsScreen(
                     contentPadding = PaddingValues(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (state.message.isNotEmpty()) {
-                        item(key = "message") { Notice(state.message, Danger, onDismissMessage) }
-                    }
-                    if (state.view.restartRequired) {
-                        item(key = "restart") {
-                            Notice("Saved. Restart Redline on your Mac to apply account changes.", Warn, null)
-                        }
-                    }
                     items(state.view.accounts, key = { it.id }) { account ->
                         AccountCard(
                             account,
                             onRename = { renaming = account },
-                            onToggle = { onSetDisabled(account.id, !account.disabled) },
+                            onToggle = { if (account.disabled) onSetDisabled(account.id, false) else turningOff = account },
                             onRemove = { removing = account },
                         )
                     }
@@ -170,6 +173,28 @@ fun AccountsScreen(
             },
         )
     }
+    turningOff?.let { account ->
+        AlertDialog(
+            onDismissRequest = { turningOff = null },
+            containerColor = PanelRaised,
+            title = { Text("Turn off ${account.label}?", color = TextPrimary) },
+            text = {
+                Text(
+                    "Redline stops checking usage, starting jobs and using banked resets automatically on this " +
+                        "account. Banked resets can expire unused. Running jobs finish, and you can turn it back " +
+                        "on at any time.",
+                    color = TextMuted, fontSize = 13.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    turningOff = null
+                    onSetDisabled(account.id, true)
+                }) { Text("Turn off", color = Danger) }
+            },
+            dismissButton = { TextButton(onClick = { turningOff = null }) { Text("Cancel", color = TextMuted) } },
+        )
+    }
     removing?.let { account ->
         AlertDialog(
             onDismissRequest = { removing = null },
@@ -177,8 +202,9 @@ fun AccountsScreen(
             title = { Text("Remove ${account.label}?", color = TextPrimary) },
             text = {
                 Text(
-                    "Redline stops watching this account and forgets its name. Its usage history stays on the " +
-                        "Mac. Nothing is signed out. Accounts that task profiles use can only be switched off.",
+                    "Redline stops watching this account and forgets its name. Banked resets can expire unused. " +
+                        "Its usage history stays on the Mac. Nothing is signed out. Accounts that task profiles " +
+                        "use can only be switched off.",
                     color = TextMuted, fontSize = 13.sp,
                 )
             },
