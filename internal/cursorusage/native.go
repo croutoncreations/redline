@@ -258,7 +258,8 @@ func firstNumberOK(values map[string]any, keys ...string) (float64, bool) {
 func onDemandSpentCents(spend map[string]any, limit, remaining float64, hasRemaining bool) float64 {
 	var reported []float64
 	for _, key := range []string{"individualUsed", "pooledUsed", "totalSpend"} {
-		if value, ok := number(spend[key]); ok {
+		// A negative spend is invalid, not a report of zero spend.
+		if value, ok := number(spend[key]); ok && value >= 0 {
 			reported = append(reported, value)
 		}
 	}
@@ -274,7 +275,7 @@ func onDemandSpentCents(spend map[string]any, limit, remaining float64, hasRemai
 		return inferred
 	}
 	if len(reported) > 0 {
-		return max(0, reported[0])
+		return reported[0]
 	}
 	return 0
 }
