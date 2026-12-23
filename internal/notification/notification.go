@@ -66,6 +66,9 @@ func (s Service) deliver(ctx context.Context, event domain.NotificationEvent, te
 	if event.OccurredAt.IsZero() {
 		event.OccurredAt = s.now()
 	}
+	if event.Title == "" {
+		event.Title = defaultTitle(event)
+	}
 	payload, err := json.Marshal(event)
 	if err != nil {
 		return record, fmt.Errorf("encode notification event: %w", err)

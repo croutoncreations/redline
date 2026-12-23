@@ -11,6 +11,19 @@ data class PushAction(
     val until: String = "15m",
 )
 
+/**
+ * Android notification channels, in settings order. Android remembers each
+ * person's choices by [id], so an id must never be renamed or reused.
+ */
+enum class PushChannel(val id: String, val label: String, val description: String, val urgent: Boolean) {
+    RESETS("resets", "Banked resets", "Expiring, redeemed or not redeemed", true),
+    ANNOUNCEMENTS("reset_announcements", "Reset announcements", "Codex resets announced or withdrawn", true),
+    ACCOUNTS("accounts", "Accounts", "Accounts that need signing in", false),
+    ERRORS("errors", "Errors", "Failed jobs, scheduler and primer errors", false),
+    FIRESALE("firesale", "Firesale", "Firesales starting and ending", true),
+    JOBS("jobs", "Jobs", "Jobs starting, completing or paused at a limit", false),
+}
+
 @Serializable
 data class PushDelivery(
     val id: Long,
@@ -20,10 +33,15 @@ data class PushDelivery(
     val data: Map<String, String> = emptyMap(),
 ) {
     val channel: String get() = when {
-        eventType.startsWith("reset.") -> "resets"
-        eventType.startsWith("firesale.") -> "firesale"
-        else -> "jobs"
-    }
+        eventType == "reset.announced" -> PushChannel.ANNOUNCEMENTS
+        eventType.startsWith("reset.") -> PushChannel.RESETS
+        eventType.startsWith("firesale.") -> PushChannel.FIRESALE
+        eventType.startsWith("account.") -> PushChannel.ACCOUNTS
+        // Paused at a usage limit: recorded as failed, but resumes by itself.
+        eventType == "run.failed" && data["outcome"] == "usage_limit_waiting" -> PushChannel.JOBS
+        eventType in listOf("run.failed", "scheduler.error", "primer.failed") -> PushChannel.ERRORS
+        else -> PushChannel.JOBS
+    }.id
 
     val displayTitle: String get() =
         if (data["test"] == "true" && !title.startsWith("Test", ignoreCase = true)) "Test: $title" else title

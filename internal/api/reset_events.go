@@ -175,7 +175,7 @@ func automaticResetUsable(provider string, reset decision.BankedReset, at time.T
 
 func (s *Server) automaticRedemptionEnabled(provider config.Provider) bool {
 	return provider.BankedResetOnExpiry() == "redeem" && !s.redemptionDisabled &&
-		s.config.UsageMonitor.Enabled && s.redemptionAccountError(provider) == nil
+		s.automaticRedemptionUnavailable(provider) == ""
 }
 
 func (s *Server) providerResetEvents(ctx context.Context, providerID string, snapshot decision.UsageSnapshot) ([]decision.ResetEvent, error) {
@@ -200,6 +200,10 @@ func (s *Server) providerResetEvents(ctx context.Context, providerID string, sna
 				events = append(events, decision.ResetEvent{Source: decision.ResetPredictedGlobal, At: sale.Deadline, Clears: []string{"weekly"}, Confidence: "announced", Detail: sale.AnnouncementKey})
 			}
 		}
+	}
+	provider, _, err = s.effectiveBankedResets(ctx, providerID, provider)
+	if err != nil {
+		return nil, err
 	}
 	if !s.automaticRedemptionEnabled(provider) {
 		return events, nil

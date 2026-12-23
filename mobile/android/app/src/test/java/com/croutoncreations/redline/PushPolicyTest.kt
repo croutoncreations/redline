@@ -5,7 +5,10 @@ import org.junit.Test
 
 class PushPolicyTest {
     @Test fun channelsFollowEventEvenForTests() {
-        for ((event, channel) in listOf("reset.expiring" to "resets", "firesale.ended" to "firesale", "run.failed" to "jobs", "other" to "jobs")) {
+        for ((event, channel) in listOf("reset.expiring" to "resets", "reset.redeemed" to "resets",
+            "reset.redeem_failed" to "resets", "reset.announced" to "reset_announcements", "firesale.ended" to "firesale", "other" to "jobs",
+            "run.started" to "jobs", "run.completed" to "jobs", "run.failed" to "errors", "scheduler.error" to "errors", "primer.failed" to "errors",
+            "account.needs_login" to "accounts", "account.session_key_needed" to "accounts")) {
             val delivery = PushDelivery(1, event, "Title", "Message", mapOf("test" to "true"))
             assertEquals(channel, delivery.channel)
             assertEquals("Test: Title", delivery.displayTitle)
@@ -13,6 +16,11 @@ class PushPolicyTest {
         }
         assertEquals("Test reset", PushDelivery(1, "reset.expiring", "Test reset", "", mapOf("test" to "true")).displayTitle)
         assertEquals("Title", PushDelivery(1, "run.failed", "Title", "").displayTitle)
+    }
+
+    @Test fun aRunWaitingForItsUsageLimitIsJobProgressNotAnError() {
+        assertEquals("jobs", PushDelivery(1, "run.failed", "", "", mapOf("outcome" to "usage_limit_waiting")).channel)
+        assertEquals("errors", PushDelivery(1, "run.failed", "", "", mapOf("outcome" to "")).channel)
     }
 
     @Test fun startOnlyForActivePromisedOrScheduledAnnouncements() {

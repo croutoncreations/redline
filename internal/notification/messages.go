@@ -11,6 +11,33 @@ import (
 	"github.com/croutoncreations/redline/internal/domain"
 )
 
+// defaultTitle names events whose senders set only a message, so phones and
+// the Mac app never show a blank heading or a raw event type.
+func defaultTitle(event domain.NotificationEvent) string {
+	title := ""
+	switch event.Type {
+	case domain.EventRunStarted:
+		title = "Redline job started"
+	case domain.EventRunCompleted:
+		title = "Redline job completed"
+	case domain.EventRunFailed:
+		title = "Redline job failed"
+		if event.Data["outcome"] == domain.RunOutcomeUsageLimited {
+			title = "Redline job paused at usage limit"
+		}
+	case domain.EventSchedulerError:
+		title = "Redline scheduler error"
+	case domain.EventPrimerFailed:
+		title = "Redline window primer failing"
+	default:
+		return ""
+	}
+	if event.ProviderAccountID != "" {
+		title += " · " + event.ProviderAccountID
+	}
+	return title
+}
+
 // WithMessage renders reset and firesale events without changing their data.
 func WithMessage(event domain.NotificationEvent, provider string) domain.NotificationEvent {
 	name := event.ProviderAccountID
