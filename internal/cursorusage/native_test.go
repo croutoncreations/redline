@@ -154,6 +154,7 @@ func TestNativeClientOnDemandBoundedAndSpendOnly(t *testing.T) {
 	}{
 		"bounded":                         {`{"individualLimit":5000,"individualRemaining":1000}`, 40, floatPointer(50)},
 		"used zero, remaining unreported": {`{"individualLimit":5000,"individualUsed":0}`, 0, floatPointer(50)},
+		"limit only, spend unknown":       {`{"individualLimit":5000}`, 50, floatPointer(50)},
 		"spend only":                      {`{"individualUsed":16474,"limitType":"user","totalSpend":16474}`, 164.74, nil},
 	} {
 		t.Run(name, func(t *testing.T) {

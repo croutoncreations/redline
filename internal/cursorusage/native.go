@@ -267,7 +267,10 @@ func onDemandSpentCents(spend map[string]any, limit, remaining float64, hasRemai
 			return value
 		}
 	}
-	if inferred := limit - remaining; hasRemaining && limit > 0 && inferred > 0 {
+	// Infer spend from the limit only when Cursor reported a remaining
+	// amount, or reported no spend at all: unknown spend must never read as
+	// available quota.
+	if inferred := limit - remaining; (hasRemaining || len(reported) == 0) && limit > 0 && inferred > 0 {
 		return inferred
 	}
 	if len(reported) > 0 {
