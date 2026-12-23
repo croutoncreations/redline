@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,15 +27,30 @@ func (s *Server) cfg() config.Config {
 }
 
 // applyAccounts puts next, already validated, into effect without a restart.
-// Running jobs and reset requests already sent carry on. Callers hold
+// Running jobs and reset requests already sent carry on. save, if set, writes
+// the change to disk; if it or a check fails, nothing changes. Callers hold
 // accountsMu.
-func (s *Server) applyAccounts(next config.Config) {
+func (s *Server) applyAccounts(next config.Config, save func() error) error {
 	before := s.cfg()
 	next.Warnings = before.Warnings // startup messages; don't pile up more
-	// Waits for any admission or redemption that has passed its last check.
+	leaving := leavingLogins(before, next)
+	// Waits for any admission or redemption that has passed its last check,
+	// so a reset request recorded just before this is seen here.
 	s.accountGate.Lock()
-	s.live.Store(&next)
+	err := s.checkLeaving(leaving)
+	if err == nil && save != nil {
+		err = save()
+	}
+	if err == nil {
+		s.live.Store(&next)
+	}
 	s.accountGate.Unlock()
+	if err != nil {
+		return err
+	}
+	for _, id := range leaving {
+		s.closeOldLogin(id)
+	}
 
 	for id, old := range before.Providers {
 		if now, ok := next.Providers[id]; !ok || !sameLogin(old, now) {
@@ -67,6 +84,47 @@ func (s *Server) applyAccounts(next config.Config) {
 			s.checkAccountSoon(id)
 		}
 	}
+	return nil
+}
+
+// leavingLogins lists accounts, on or off, that next removes or points at
+// another login. Switching an account off keeps its login.
+func leavingLogins(before, next config.Config) []string {
+	all := func(cfg config.Config) map[string]config.Provider {
+		accounts := maps.Clone(cfg.Providers)
+		if accounts == nil {
+			accounts = map[string]config.Provider{}
+		}
+		for id, account := range cfg.DisabledAccounts {
+			accounts[id] = account.ProviderConfig()
+		}
+		return accounts
+	}
+	after := all(next)
+	var ids []string
+	for id, old := range all(before) {
+		if now, ok := after[id]; !ok || !sameLogin(old, now) {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// checkLeaving refuses to drop a login while a reset request sent with it has
+// no confirmed result. Requests are stored by account ID, so a retry would
+// otherwise go out with whichever login the ID has next.
+func (s *Server) checkLeaving(ids []string) error {
+	for _, id := range ids {
+		unresolved, err := s.unresolvedRedemption(context.Background(), id)
+		if err != nil {
+			return fmt.Errorf("%w: %v", errStore, err)
+		}
+		if unresolved {
+			return accountConflict("account %q sent a banked reset request in the last 24 hours and its result isn't known yet; try again later", id)
+		}
+	}
+	return nil
 }
 
 // sameLogin reports whether an account still reads usage from the same place.
@@ -158,8 +216,8 @@ func skipBankedResets(cfg config.Config) map[string]bool {
 }
 
 // abandonedRedemption is how long a reset request with no confirmed result
-// keeps its account from being removed: the same limit automatic redemption
-// puts on retrying one without an expiry.
+// keeps its account's login from being dropped: the same limit automatic
+// redemption puts on retrying one without an expiry.
 const abandonedRedemption = 24 * time.Hour
 
 // unresolvedRedemption reports a recent reset request with no confirmed
@@ -172,16 +230,17 @@ func (s *Server) unresolvedRedemption(ctx context.Context, id string) (bool, err
 	return err == nil && s.now().Before(pending.CreatedAt.Add(abandonedRedemption)), err
 }
 
-// closeRemovedAccount ends what would otherwise outlive a removed account and
-// be inherited by a later one with the same ID.
-func (s *Server) closeRemovedAccount(ctx context.Context, id string) {
-	ctx = context.WithoutCancel(ctx)
+// closeOldLogin ends what belonged to an account's dropped login and would
+// otherwise be inherited by the next one with the same ID.
+func (s *Server) closeOldLogin(id string) {
+	ctx := context.Background()
 	pending, err := s.store.PendingBankedResetRedemption(ctx, id)
+	// A newer request was sent with the new login: leave it.
 	if err == nil && !s.now().Before(pending.CreatedAt.Add(abandonedRedemption)) {
-		err = s.store.CompleteBankedResetRedemption(ctx, pending.ID, "unknown", pending.Code, "account removed before the result was known", s.now())
+		err = s.store.CompleteBankedResetRedemption(ctx, pending.ID, "unknown", pending.Code, "account removed or given another login before the result was known", s.now())
 	}
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		log.Printf("redline %s: close reset request of removed account: %v", id, err)
+		log.Printf("redline %s: close reset request of old login: %v", id, err)
 	}
 	s.manualFiresaleMu.Lock()
 	defer s.manualFiresaleMu.Unlock()
@@ -190,7 +249,7 @@ func (s *Server) closeRemovedAccount(ctx context.Context, id string) {
 		_, err = s.store.EndManualFiresale(ctx, sale.ID, "stopped", s.now())
 	}
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		log.Printf("redline %s: end firesale of removed account: %v", id, err)
+		log.Printf("redline %s: end firesale of old login: %v", id, err)
 	}
 }
 
@@ -214,7 +273,13 @@ func (s *Server) reloadAccounts(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusConflict, problem{Code: "invalid_account", Error: err.Error()})
 		return
 	}
-	s.applyAccounts(next)
+	if err := s.applyAccounts(next, nil); errors.Is(err, config.ErrAccountConflict) {
+		writeJSON(w, http.StatusConflict, problem{Code: "account_conflict", Error: err.Error()})
+		return
+	} else if err != nil {
+		writeError(w, err)
+		return
+	}
 	response, err := s.accountsSnapshot()
 	if err != nil {
 		writeError(w, err)

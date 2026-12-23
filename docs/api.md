@@ -343,8 +343,9 @@ Both fields persist in `accounts.yaml` and appear in account responses.
 Setting `weekly_policy` to `""` clears a saved reserve.
 
 Account changes made through the API apply immediately. `DELETE /v1/accounts/{account}` returns
-**409** while an execution profile uses the account, a job is running on it, or a banked reset
-request sent in the last 24 hours has no confirmed result.
+**409** while an execution profile uses the account or a job is running on it. Removing an account
+or changing which login it reads returns **409** while a banked reset request it sent in the last 24
+hours has no confirmed result.
 `POST /v1/accounts/reload` applies changes made directly to `accounts.yaml`; if the file is invalid
 it returns an error and the current accounts keep running.
 Accounts have `origin: managed` and can be changed through this API. `origin: config` marks one the

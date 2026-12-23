@@ -251,12 +251,16 @@ func TestAddingACardAccountKeepsAutomaticResets(t *testing.T) {
 		next := s.cfg()
 		next.Providers = map[string]config.Provider{"main": main,
 			"work": {Provider: provider, UsageSource: "openusage", OpenUsageCard: provider + "@ab12cd34"}}
-		s.applyAccounts(next)
+		if err := s.applyAccounts(next, nil); err != nil {
+			t.Fatal(err)
+		}
 		if !s.automaticRedemptionEnabled(main) {
 			t.Errorf("%s: a card account stopped automatic resets: %s", provider, s.automaticRedemptionUnavailable(main))
 		}
 		next.Providers = map[string]config.Provider{"main": main, "twin": {Provider: provider, UsageSource: "native"}}
-		s.applyAccounts(next)
+		if err := s.applyAccounts(next, nil); err != nil {
+			t.Fatal(err)
+		}
 		if s.automaticRedemptionEnabled(main) {
 			t.Errorf("%s: two accounts on one login may spend its resets", provider)
 		}
@@ -285,7 +289,9 @@ func TestAutomaticResetUsesTheLoginAndPermissionThatChoseIt(t *testing.T) {
 					edited := was
 					tc.edit(&edited)
 					next.Providers["main"] = edited
-					s.applyAccounts(next)
+					if err := s.applyAccounts(next, nil); err != nil {
+						t.Error(err)
+					}
 				}
 				spent := false
 				s.redeemer = testRedeemer{
@@ -352,6 +358,81 @@ func TestRemovingAnAccountSettlesWhatItLeavesBehind(t *testing.T) {
 	}
 	if _, err := db.ActiveManualFiresaleFor(t.Context(), "main"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("the firesale outlived its account: %v", err)
+	}
+}
+
+// A retry of an unresolved request must never go out with another login, by
+// whichever route the login would change. Switching off keeps the login.
+func TestUnresolvedResetKeepsTheAccountsLogin(t *testing.T) {
+	s, db, path := liveServer(t)
+	if _, err := db.BeginBankedResetRedemption(t.Context(), store.BankedResetRedemption{ProviderAccountID: "main",
+		ResetID: "reset", RequestID: "request", Trigger: "automatic", CreatedAt: s.now()}); err != nil {
+		t.Fatal(err)
+	}
+	refused := func(step string, response *httptest.ResponseRecorder) {
+		t.Helper()
+		if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "result isn't known") {
+			t.Fatalf("%s = %d %s", step, response.Code, response.Body)
+		}
+	}
+	original, err := config.ReadManagedAccounts(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	card := `{"openusage_card":"claude@ab12cd34","usage_source":"auto"}`
+	refused("edit", send(t, s, http.MethodPatch, "/v1/accounts/main", card))
+	if saved, err := config.ReadManagedAccounts(path); err != nil || saved[0].OpenUsageCard != "" {
+		t.Fatalf("a refused edit was saved: %+v, %v", saved, err)
+	}
+	if response := send(t, s, http.MethodPatch, "/v1/accounts/main", `{"disabled":true}`); response.Code != http.StatusOK {
+		t.Fatalf("switch off = %d %s", response.Code, response.Body)
+	}
+	refused("edit while off", send(t, s, http.MethodPatch, "/v1/accounts/main", card))
+	if response := send(t, s, http.MethodPatch, "/v1/accounts/main", `{"disabled":false}`); response.Code != http.StatusOK {
+		t.Fatalf("switch on = %d %s", response.Code, response.Body)
+	}
+	moved := slices.Clone(original)
+	moved[0].ClaudeConfigDir = "/profiles/other"
+	for step, accounts := range map[string][]config.ManagedAccount{"reload with another login": moved, "reload without it": original[1:]} {
+		if err := config.WriteManagedAccounts(path, accounts); err != nil {
+			t.Fatal(err)
+		}
+		refused(step, send(t, s, http.MethodPost, "/v1/accounts/reload", ""))
+	}
+	if got := s.cfg().Providers["main"]; got.ClaudeConfigDir != "" || got.Provider != "claude" {
+		t.Fatalf("a refused reload took effect: %+v", got)
+	}
+}
+
+type notifyFunc func()
+
+func (f notifyFunc) Notify(context.Context, domain.NotificationEvent) error { f(); return nil }
+
+// Starting a firesale runs notification hooks for ones that just ended. An
+// account removed during a hook must not be left with a new firesale.
+func TestFiresaleDoesNotStartOnAnAccountRemovedMeanwhile(t *testing.T) {
+	s, db, _ := liveServer(t)
+	if _, _, err := db.StartManualFiresale(t.Context(), "other", s.now().Add(-time.Hour), s.now(), "test", nil); err != nil {
+		t.Fatal(err)
+	}
+	removed := false
+	s.notifier = notifyFunc(func() {
+		if !removed {
+			removed = true
+			if response := send(t, s, http.MethodDelete, "/v1/accounts/main", ""); response.Code != http.StatusOK {
+				t.Errorf("remove = %d %s", response.Code, response.Body)
+			}
+		}
+	})
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/", strings.NewReader(`{"account":"main","until":"24h"}`))
+	request.Header.Set("Content-Type", "application/json")
+	s.startManualFiresale(recorder, request)
+	if !removed || recorder.Code != http.StatusNotFound {
+		t.Fatalf("removed=%v, start = %d %s", removed, recorder.Code, recorder.Body)
+	}
+	if _, err := db.ActiveManualFiresaleFor(t.Context(), "main"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("a firesale was left behind: %v", err)
 	}
 }
 

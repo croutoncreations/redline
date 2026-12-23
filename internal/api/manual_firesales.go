@@ -230,6 +230,13 @@ func (s *Server) startManualFiresale(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.manualFiresaleMu.Lock()
+	// Notification hooks above can take a while. Removing an account ends its
+	// firesale under this lock, so one started after that would be left over.
+	if err := s.firesaleAccountUsable(body.Account); err != nil {
+		s.manualFiresaleMu.Unlock()
+		writeError(w, err)
+		return
+	}
 	snapshot, _, err := s.store.LatestSnapshot(r.Context(), body.Account, s.cfg().Providers[body.Account].Provider)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		s.manualFiresaleMu.Unlock()
