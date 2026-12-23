@@ -292,7 +292,7 @@ func (s *Server) createAccount(w http.ResponseWriter, r *http.Request) {
 		}
 		account.DuetIdentity = identity
 	}
-	s.mutateAccounts(w, http.StatusCreated, func(saved []config.ManagedAccount) ([]config.ManagedAccount, error) {
+	s.mutateAccounts(w, http.StatusCreated, nil, func(saved []config.ManagedAccount) ([]config.ManagedAccount, error) {
 		if s.cfg().ConfigFileAccount(account.ID) {
 			return nil, accountConflict("account %q is defined in the config file", account.ID)
 		}
@@ -353,7 +353,7 @@ func (s *Server) updateAccount(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, problem{Code: "invalid_account", Error: errProfileOverHTTP})
 		return
 	}
-	s.mutateAccounts(w, http.StatusOK, func(saved []config.ManagedAccount) ([]config.ManagedAccount, error) {
+	s.mutateAccounts(w, http.StatusOK, nil, func(saved []config.ManagedAccount) ([]config.ManagedAccount, error) {
 		if s.cfg().ConfigFileAccount(id) {
 			return nil, accountConflict("account %q is still in the config file; the service log says why it was not moved. Fix that and restart Redline to change it here", id)
 		}
@@ -369,7 +369,7 @@ func (s *Server) updateAccount(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) deleteAccount(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("account")
-	s.mutateAccounts(w, http.StatusOK, func(saved []config.ManagedAccount) ([]config.ManagedAccount, error) {
+	s.mutateAccounts(w, http.StatusOK, func() { s.closeRemovedAccount(r.Context(), id) }, func(saved []config.ManagedAccount) ([]config.ManagedAccount, error) {
 		if s.cfg().ConfigFileAccount(id) {
 			return nil, accountConflict("account %q is still in the config file; the service log says why it was not moved. Fix that and restart Redline to remove it here", id)
 		}
@@ -397,6 +397,13 @@ func (s *Server) deleteAccount(w http.ResponseWriter, r *http.Request) {
 		if active > 0 {
 			return nil, accountConflict("account %q has a job running; wait for it to finish, or disable the account instead", id)
 		}
+		unresolved, err := s.unresolvedRedemption(r.Context(), id)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", errStore, err)
+		}
+		if unresolved {
+			return nil, accountConflict("account %q sent a banked reset request in the last 24 hours and its result isn't known yet; try again later", id)
+		}
 		for index := range saved {
 			if saved[index].ID == id {
 				return append(saved[:index], saved[index+1:]...), nil
@@ -415,7 +422,8 @@ func accountConflict(format string, args ...any) error {
 // mutateAccounts applies change to the saved accounts, validates the whole
 // resulting configuration exactly as the next start would load it, and only
 // then writes the file. A change the next start would refuse is never saved.
-func (s *Server) mutateAccounts(w http.ResponseWriter, status int,
+// onApplied, if set, runs once the change is in effect.
+func (s *Server) mutateAccounts(w http.ResponseWriter, status int, onApplied func(),
 	change func([]config.ManagedAccount) ([]config.ManagedAccount, error),
 ) {
 	accountsMu.Lock()
@@ -464,6 +472,9 @@ func (s *Server) mutateAccounts(w http.ResponseWriter, status int,
 		return
 	}
 	s.applyAccounts(applied)
+	if onApplied != nil {
+		onApplied()
+	}
 	response, err := s.accountsSnapshot()
 	if err != nil {
 		writeError(w, err)

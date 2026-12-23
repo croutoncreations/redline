@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -50,6 +52,7 @@ func (s *Server) applyAccounts(next config.Config) {
 		service.AgyPath = configuredAgyPath(next)
 		s.discovery = service
 		s.catalogAt = time.Time{} // look again on the next request
+		s.catalogGeneration++
 	}
 	s.catalogMu.Unlock()
 
@@ -117,24 +120,78 @@ func (s *Server) holdAccount(id string, was config.Provider) (release func(), er
 	return s.accountGate.RUnlock, nil
 }
 
-// skipBankedResets names provider types whose one local login is ambiguous.
-// The banked-reset lookup reads that login. With several accounts on it, a
-// count shown on the wrong account is worse than none. Claude accounts bound
-// to a profile directory or another OpenUsage card never use the lookup, so
-// only default-login Claude accounts count.
-func skipBankedResets(cfg config.Config) map[string]bool {
-	claude, codex := 0, 0
-	for _, provider := range cfg.Providers {
-		switch strings.ToLower(strings.TrimSpace(provider.Provider)) {
-		case "claude":
-			if config.MeteringIdentity(provider) == "default:claude" {
-				claude++
-			}
-		case "codex":
-			codex++
+// holdForRedemption is holdAccount for spending a reset. Only what makes the
+// reset this account's to spend must be unchanged, so editing another setting
+// can't delay a reset that is about to expire. was may carry a saved override
+// of banked_resets, which is read again here.
+func (s *Server) holdForRedemption(ctx context.Context, id string, was config.Provider, trigger string) (release func(), err error) {
+	s.accountGate.RLock()
+	now, ok := s.cfg().Providers[id]
+	if !ok || !sameLogin(was, now) || was.EffectiveUsageSource() != now.EffectiveUsageSource() {
+		s.accountGate.RUnlock()
+		return nil, fmt.Errorf("%w: account %q was changed or switched off meanwhile", store.ErrConflict, id)
+	}
+	if trigger == "automatic" && was.BankedResetOnExpiry() == "redeem" {
+		effective, _, err := s.effectiveBankedResets(ctx, id, now)
+		if err == nil && effective.BankedResetOnExpiry() != "redeem" {
+			err = fmt.Errorf("%w: automatic banked resets were turned off for account %q meanwhile", store.ErrConflict, id)
+		}
+		if err != nil {
+			s.accountGate.RUnlock()
+			return nil, err
 		}
 	}
-	return map[string]bool{"claude": claude > 1, "codex": codex > 1}
+	return s.accountGate.RUnlock, nil
+}
+
+// skipBankedResets names provider types whose one local login is ambiguous.
+// The banked-reset lookup reads that login. With several accounts on it, a
+// count shown on the wrong account is worse than none. Accounts bound to a
+// profile directory or another OpenUsage card never use the lookup, so only
+// default-login accounts count.
+func skipBankedResets(cfg config.Config) map[string]bool {
+	logins := map[string]int{}
+	for _, provider := range cfg.Providers {
+		logins[config.MeteringIdentity(provider)]++
+	}
+	return map[string]bool{"claude": logins["default:claude"] > 1, "codex": logins["default:codex"] > 1}
+}
+
+// abandonedRedemption is how long a reset request with no confirmed result
+// keeps its account from being removed: the same limit automatic redemption
+// puts on retrying one without an expiry.
+const abandonedRedemption = 24 * time.Hour
+
+// unresolvedRedemption reports a recent reset request with no confirmed
+// result, whose saved key a retry still needs.
+func (s *Server) unresolvedRedemption(ctx context.Context, id string) (bool, error) {
+	pending, err := s.store.PendingBankedResetRedemption(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil && s.now().Before(pending.CreatedAt.Add(abandonedRedemption)), err
+}
+
+// closeRemovedAccount ends what would otherwise outlive a removed account and
+// be inherited by a later one with the same ID.
+func (s *Server) closeRemovedAccount(ctx context.Context, id string) {
+	ctx = context.WithoutCancel(ctx)
+	pending, err := s.store.PendingBankedResetRedemption(ctx, id)
+	if err == nil && !s.now().Before(pending.CreatedAt.Add(abandonedRedemption)) {
+		err = s.store.CompleteBankedResetRedemption(ctx, pending.ID, "unknown", pending.Code, "account removed before the result was known", s.now())
+	}
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		log.Printf("redline %s: close reset request of removed account: %v", id, err)
+	}
+	s.manualFiresaleMu.Lock()
+	defer s.manualFiresaleMu.Unlock()
+	sale, err := s.store.ActiveManualFiresaleFor(ctx, id)
+	if err == nil {
+		_, err = s.store.EndManualFiresale(ctx, sale.ID, "stopped", s.now())
+	}
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		log.Printf("redline %s: end firesale of removed account: %v", id, err)
+	}
 }
 
 // reloadAccounts applies the accounts file after a command on this computer

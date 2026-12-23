@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/croutoncreations/redline/internal/config"
 	"github.com/croutoncreations/redline/internal/decision"
+	"github.com/croutoncreations/redline/internal/discovery"
 	"github.com/croutoncreations/redline/internal/domain"
 	"github.com/croutoncreations/redline/internal/nativeusage"
 	"github.com/croutoncreations/redline/internal/store"
@@ -236,6 +239,175 @@ func TestAccountChangesWhileTheServiceIsBusy(t *testing.T) {
 	cancel()
 	readers.Wait()
 	s.Wait()
+}
+
+// Only accounts on the default login make that login ambiguous, so adding one
+// that reads another card must not stop automatic resets on the first.
+func TestAddingACardAccountKeepsAutomaticResets(t *testing.T) {
+	for _, provider := range []string{"claude", "codex"} {
+		main := config.Provider{Provider: provider, UsageSource: "native", BankedResets: config.BankedResets{OnExpiry: "redeem"}}
+		s, _, _ := redemptionServer(t, provider)
+		s.config.UsageMonitor.Enabled = true
+		next := s.cfg()
+		next.Providers = map[string]config.Provider{"main": main,
+			"work": {Provider: provider, UsageSource: "openusage", OpenUsageCard: provider + "@ab12cd34"}}
+		s.applyAccounts(next)
+		if !s.automaticRedemptionEnabled(main) {
+			t.Errorf("%s: a card account stopped automatic resets: %s", provider, s.automaticRedemptionUnavailable(main))
+		}
+		next.Providers = map[string]config.Provider{"main": main, "twin": {Provider: provider, UsageSource: "native"}}
+		s.applyAccounts(next)
+		if s.automaticRedemptionEnabled(main) {
+			t.Errorf("%s: two accounts on one login may spend its resets", provider)
+		}
+	}
+}
+
+// A reset chosen for one login, with that account's permission, must not be
+// sent after the ID moves to another login or the permission is withdrawn.
+// Other edits must not hold it up.
+func TestAutomaticResetUsesTheLoginAndPermissionThatChoseIt(t *testing.T) {
+	for name, tc := range map[string]struct {
+		edit  func(*config.Provider)
+		spent bool
+	}{
+		"other login":       {func(p *config.Provider) { p.ClaudeConfigDir = "/profiles/other" }, false},
+		"permission off":    {func(p *config.Provider) { p.BankedResets.OnExpiry = "off" }, false},
+		"unrelated setting": {func(p *config.Provider) { p.MaxConcurrentRuns = 3 }, true},
+	} {
+		for _, when := range []string{"before", "during"} {
+			t.Run(name+" "+when, func(t *testing.T) {
+				s, _, _ := liveServer(t)
+				was := s.cfg().Providers["main"]
+				change := func() {
+					next := s.cfg()
+					next.Providers = maps.Clone(next.Providers)
+					edited := was
+					tc.edit(&edited)
+					next.Providers["main"] = edited
+					s.applyAccounts(next)
+				}
+				spent := false
+				s.redeemer = testRedeemer{
+					prepare: func() nativeusage.RedeemRequest {
+						if when == "during" {
+							change()
+						}
+						return nativeusage.RedeemRequest{ResetID: "reset", RequestID: "request"}
+					},
+					redeem: func(nativeusage.RedeemRequest) (nativeusage.RedeemResult, error) {
+						spent = true
+						return nativeusage.RedeemResult{Outcome: "redeemed"}, nil
+					},
+				}
+				if when == "before" {
+					change()
+				}
+				_, err := s.redeemBankedResetAs(t.Context(), "main", was, "automatic", false, "reset", "")
+				if spent != tc.spent || (err == nil) != tc.spent {
+					t.Fatalf("spent = %v, err = %v", spent, err)
+				}
+			})
+		}
+	}
+}
+
+// Turning off automatic resets in Settings, saved as an override, also counts.
+func TestSavedOverrideStopsAResetAboutToBeSpent(t *testing.T) {
+	s, db, _ := liveServer(t)
+	was := s.cfg().Providers["main"]
+	if err := db.SaveBankedResetSettings(t.Context(), store.BankedResetSettings{ProviderAccountID: "main",
+		Login: config.MeteringIdentity(was), OnExpiry: "off", RedeemLead: "1h", UpdatedAt: s.now()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.holdForRedemption(t.Context(), "main", was, "automatic"); err == nil {
+		t.Fatal("spent a reset after automatic use was turned off")
+	}
+	release, err := s.holdForRedemption(t.Context(), "main", was, "manual")
+	if err != nil {
+		t.Fatalf("a manual reset needs no such permission: %v", err)
+	}
+	release()
+}
+
+func TestRemovingAnAccountSettlesWhatItLeavesBehind(t *testing.T) {
+	s, db, _ := liveServer(t)
+	if _, _, err := db.StartManualFiresale(t.Context(), "main", s.now(), s.now().Add(time.Hour), "test", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.BeginBankedResetRedemption(t.Context(), store.BankedResetRedemption{ProviderAccountID: "main",
+		ResetID: "reset", RequestID: "request", Trigger: "automatic", CreatedAt: s.now()}); err != nil {
+		t.Fatal(err)
+	}
+	if response := send(t, s, http.MethodDelete, "/v1/accounts/main", ""); response.Code != http.StatusConflict {
+		t.Fatalf("removed an account with an unresolved reset: %d %s", response.Code, response.Body)
+	}
+	later := s.now().Add(abandonedRedemption)
+	s.now = func() time.Time { return later }
+	if response := send(t, s, http.MethodDelete, "/v1/accounts/main", ""); response.Code != http.StatusOK {
+		t.Fatalf("remove = %d %s", response.Code, response.Body)
+	}
+	if _, err := db.PendingBankedResetRedemption(t.Context(), "main"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("a new account with this ID would inherit the request: %v", err)
+	}
+	if _, err := db.ActiveManualFiresaleFor(t.Context(), "main"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("the firesale outlived its account: %v", err)
+	}
+}
+
+type usageFunc func() (decision.UsageSnapshot, error)
+
+func (usageFunc) Name() string { return "test" }
+func (f usageFunc) Fetch(context.Context, config.Provider) (decision.UsageSnapshot, []byte, error) {
+	snapshot, err := f()
+	return snapshot, nil, err
+}
+
+// Switching an account off while its usage is read is not a scheduler failure.
+func TestDisablingDuringACheckIsNotAnError(t *testing.T) {
+	s, _, _ := liveServer(t)
+	notifier := &redemptionNotifier{}
+	s.notifier = notifier
+	source := usageFunc(func() (decision.UsageSnapshot, error) {
+		send(t, s, http.MethodPatch, "/v1/accounts/main", `{"disabled":true}`)
+		return decision.UsageSnapshot{Provider: "claude", Source: "native", ObservedAt: s.now(),
+			Weekly: decision.UsageWindow{Remaining: .5, ResetsAt: s.now().Add(time.Hour)}}, nil
+	})
+	s.usageSources = usage.NewManager(source, source, s.now)
+	response, admitted, err := s.dispatch(t.Context(), schedulerRequest{ProviderAccountID: "main"}, "automatic")
+	if err != nil || admitted || response.Result.Decision != decision.Wait || len(notifier.events) != 0 {
+		t.Fatalf("result=%+v admitted=%v err=%v events=%v", response.Result, admitted, err, notifier.events)
+	}
+}
+
+type blockingDiscoverer struct{ started, release chan struct{} }
+
+func (d blockingDiscoverer) Discover(context.Context) discovery.Catalog {
+	close(d.started)
+	<-d.release
+	return discovery.Catalog{}
+}
+
+func TestAccountChangeDoesNotWaitForDiscovery(t *testing.T) {
+	s, _, _ := liveServer(t)
+	d := blockingDiscoverer{make(chan struct{}), make(chan struct{})}
+	s.discovery = d
+	finished := make(chan struct{})
+	go func() { defer close(finished); send(t, s, http.MethodGet, "/v1/profile-options", "") }()
+	<-d.started
+	changed := make(chan struct{})
+	go func() {
+		defer close(changed)
+		send(t, s, http.MethodPatch, "/v1/accounts/main", `{"label":"New"}`)
+	}()
+	select {
+	case <-changed:
+	case <-time.After(5 * time.Second):
+		t.Error("an account change waited for harness discovery")
+	}
+	close(d.release)
+	<-finished
+	<-changed
 }
 
 type revisionFunc func()

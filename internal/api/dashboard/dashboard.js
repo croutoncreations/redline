@@ -1691,7 +1691,7 @@ function saveResetSettings(event) {
   })});
 }
 const ACCOUNT_STATES = { ok:'On', stale:'Out of date', signed_out:'Signed out', error:"Can't read usage", no_data:'Waiting for first reading' };
-let accountsView = { accounts:[] }, accountsLoadSeq = 0, editingAccount = null, savingAccount = false, cardLoadSeq = 0, confirmedChange = null;
+let accountsView = { accounts:[] }, accountsLoadSeq = 0, editingAccount = null, savingAccount = false, cardLoadSeq = 0, confirmedChange = null, confirmOpener = null;
 const accountName = account => account.label || account.id;
 function accountState(account) {
   if (account.pending) return 'Restart needed';
@@ -1764,14 +1764,23 @@ async function changeAccount(path, options) {
   // A sent change can't be taken back, so closing waits for its result.
   const controls = document.querySelectorAll('#account-form button, #account-form input, #account-form select');
   const setSaving = saving => { savingAccount = saving; controls.forEach(control => { control.disabled = saving; }); };
+  const account = editingAccount, focused = confirmedChange ? confirmOpener : document.activeElement;
   showAccountError(''); setSaving(true);
   let view;
   try { view = await apiRequest(path, options); }
   catch (error) { showAccountError(error.message); return; }
-  finally { setSaving(false); closeAccountConfirm(); }
+  finally {
+    setSaving(false); closeAccountConfirm();
+    if (!view) focused?.focus();
+  }
   accountsLoadSeq++; // an older list must not replace this one
   renderAccountList(view);
-  $('#account-dialog').close();
+  if (editingAccount === account) $('#account-dialog').close();
+  // The list was rebuilt, so the button that opened the dialog is gone.
+  if ($('#settings-dialog').open && !$('#account-dialog').open) {
+    const id = account ? account.id : JSON.parse(options.body).id;
+    (document.querySelector(`[data-account="${CSS.escape(id)}"]`) || $('#add-account')).focus();
+  }
   await refresh();
 }
 const accountPath = () => `/v1/accounts/${encodeURIComponent(editingAccount.id)}`;
@@ -1785,21 +1794,23 @@ function saveAccount(event) {
     id, provider:$('#account-provider').value, ...(label && {label}), ...(card && {openusage_card:card, usage_source:'openusage'}),
   })});
 }
-function confirmAccountChange(text, action, change) {
-  confirmedChange = change;
+function confirmAccountChange(opener, text, action, change) {
+  confirmedChange = change; confirmOpener = opener;
   $('#account-confirm-text').textContent = text; $('#account-confirm-yes').textContent = action;
   $('#account-confirm').hidden = false; $('#account-confirm-no').focus();
+}
+function lostResetsWarning() {
+  const resets = latestDashboard?.providers.find(item => item.id === editingAccount.id)?.banked_reset_settings;
+  return resets?.on_expiry === 'redeem' ? ' Banked resets on this account will expire unused unless you use them yourself.' : '';
 }
 function toggleAccount() {
   const path = accountPath(), send = disabled => changeAccount(path, {method:'PATCH', body:JSON.stringify({disabled})});
   if (editingAccount.disabled) { send(false); return; }
-  const resets = latestDashboard?.providers.find(item => item.id === editingAccount.id)?.banked_reset_settings;
-  const lost = resets?.on_expiry === 'redeem' ? ' Banked resets on this account will expire unused unless you use them yourself.' : '';
-  confirmAccountChange(`Redline will stop checking usage and starting jobs on this account.${lost} Running jobs finish. You can turn it back on at any time.`, 'Turn off', () => send(true));
+  confirmAccountChange($('#toggle-account'), `Redline will stop checking usage and starting jobs on this account.${lostResetsWarning()} Running jobs finish. You can turn it back on at any time.`, 'Turn off', () => send(true));
 }
 function removeAccount() {
   const path = accountPath();
-  confirmAccountChange('Redline will forget this account and its settings here. Past jobs and usage history are kept, and you stay signed in to the provider.', 'Remove account', () => changeAccount(path, {method:'DELETE'}));
+  confirmAccountChange($('#remove-account'), `Redline will forget this account and its settings here.${lostResetsWarning()} Past jobs and usage history are kept, and you stay signed in to the provider.`, 'Remove account', () => changeAccount(path, {method:'DELETE'}));
 }
 let editingPrimer = '', editingPrimerZone = '', primerLoadSeq = 0;
 const PRIMER_DAYS = ['mon','tue','wed','thu','fri','sat','sun'];
@@ -2472,7 +2483,7 @@ $('#account-provider').addEventListener('change', loadAccountCards);
 $('#toggle-account').addEventListener('click', toggleAccount);
 $('#remove-account').addEventListener('click', removeAccount);
 $('#account-confirm-yes').addEventListener('click',() => confirmedChange?.());
-$('#account-confirm-no').addEventListener('click', closeAccountConfirm);
+$('#account-confirm-no').addEventListener('click',() => { closeAccountConfirm(); confirmOpener?.focus(); });
 $('#close-account').addEventListener('click',() => $('#account-dialog').close());
 $('#cancel-account').addEventListener('click',() => $('#account-dialog').close());
 $('#account-dialog').addEventListener('cancel', event => { if (savingAccount) event.preventDefault(); });

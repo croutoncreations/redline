@@ -148,16 +148,20 @@ type Server struct {
 	// never leave this machine.
 	apiCredits       *apicredits.UsageSource
 	apiCreditSecrets apicredits.SecretStore
-	catalogMu        sync.Mutex
-	catalog          discovery.Catalog
-	catalogAt        time.Time
-	mux              *http.ServeMux
-	workers          sync.WaitGroup
-	loopWorkers      sync.WaitGroup
-	startMu          sync.Mutex
-	started          bool
-	pairingMu        sync.Mutex
-	pairing          map[string]time.Time
+	// discoverMu is taken before catalogMu, which guards discovery and the
+	// catalog fields. catalogGeneration counts changes to discovery.
+	discoverMu        sync.Mutex
+	catalogGeneration int
+	catalogMu         sync.Mutex
+	catalog           discovery.Catalog
+	catalogAt         time.Time
+	mux               *http.ServeMux
+	workers           sync.WaitGroup
+	loopWorkers       sync.WaitGroup
+	startMu           sync.Mutex
+	started           bool
+	pairingMu         sync.Mutex
+	pairing           map[string]time.Time
 	// redeemed remembers a spent token for a short while after the fact, so
 	// the surface that showed the code can learn the phone got in. Without
 	// this a redeem was a deletion and nothing more: the sheet kept showing
@@ -1621,8 +1625,13 @@ func (s *Server) handleExpiringBankedResets(ctx context.Context, providerID stri
 		log.Printf("redline %s banked reset reminders failed: %v", providerID, err)
 	}
 	// Notification hooks can take a while. Read the settings again so a
-	// change saved meanwhile, such as turning this off, is respected.
-	effective, _, err = s.effectiveBankedResets(ctx, providerID, configured)
+	// change saved meanwhile, such as turning this off, is respected. The
+	// snapshot describes the old login, so a changed one waits for its own.
+	now, ok := s.cfg().Providers[providerID]
+	if !ok || !sameLogin(configured, now) {
+		return
+	}
+	effective, _, err = s.effectiveBankedResets(ctx, providerID, now)
 	if err != nil {
 		log.Printf("redline %s banked reset settings failed: %v", providerID, err)
 		return
@@ -2484,6 +2493,7 @@ func (s *Server) dispatch(
 	trigger string,
 ) (response schedulerResponse, admitted bool, dispatchErr error) {
 	startedAt := s.now().UTC()
+	before, existed := s.cfg().Providers[request.ProviderAccountID]
 	response, admitted, dispatchErr = s.dispatchCore(ctx, request, trigger)
 	// Service or request shutdown can cancel an in-flight usage fetch or database
 	// read. Some SQLite paths return only the driver's error text rather than
@@ -2491,6 +2501,11 @@ func (s *Server) dispatch(
 	// Cancellation is a lifecycle event, not a failed dispatch.
 	if isContextCancellation(dispatchErr) {
 		return response, false, dispatchErr
+	}
+	// Nor is an account switched off or given another login part way through.
+	if now, ok := s.cfg().Providers[request.ProviderAccountID]; dispatchErr != nil && existed && (!ok || !sameLogin(before, now)) {
+		response.Result = decision.Result{Decision: decision.Wait, Reason: "The account was changed or switched off during this check"}
+		dispatchErr = nil
 	}
 	attempt := domain.DispatchAttempt{
 		ProviderAccountID: request.ProviderAccountID, Trigger: trigger,
@@ -3866,7 +3881,7 @@ func (s *Server) fetchAndStore(
 	// The account may have been switched off, or pointed at another login,
 	// while this was being read.
 	if now, ok := s.cfg().Providers[providerID]; !ok || !sameLogin(configured, now) {
-		return decision.UsageSnapshot{}, config.Provider{}, fmt.Errorf("account %q was changed while its usage was being read", providerID)
+		return decision.UsageSnapshot{}, config.Provider{}, fmt.Errorf("%w: account %q was changed while its usage was being read", store.ErrConflict, providerID)
 	}
 	if err := s.store.SaveSnapshot(ctx, snapshot, raw); err != nil {
 		return decision.UsageSnapshot{}, config.Provider{}, err

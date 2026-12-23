@@ -55,10 +55,15 @@ test('warns before switching off an account that uses resets automatically', asy
   await expect(dialog.locator('#account-confirm')).toContainText('will expire unused');
   await dialog.getByRole('button', { name: 'Keep it' }).click();
   await expect(dialog.locator('#account-confirm')).toBeHidden();
+  await expect(dialog.getByRole('button', { name: 'Turn off…' })).toBeFocused();
   expect(changes(state)).toHaveLength(0);
+  await dialog.getByRole('button', { name: 'Remove…' }).click();
+  await expect(dialog.locator('#account-confirm')).toContainText('will expire unused');
+  await dialog.getByRole('button', { name: 'Keep it' }).click();
   await dialog.getByRole('button', { name: 'Turn off…' }).click();
   await dialog.locator('#account-confirm-yes').click();
   await expect(row(page, 'claude-main')).toContainText('Off');
+  await expect(row(page, 'claude-main')).toBeFocused();
   expect(changes(state).at(-1).body).toEqual({ disabled: true });
 
   await row(page, 'claude-main').click();
@@ -74,11 +79,13 @@ test('removes an account after confirming, and shows a refusal', async ({ page }
   await dialog.getByRole('button', { name: 'Remove…' }).click();
   await dialog.getByRole('button', { name: 'Remove account' }).click();
   await expect(dialog.locator('#account-form-error')).toContainText('used by execution profiles');
+  await expect(dialog.getByRole('button', { name: 'Remove…' })).toBeFocused();
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await row(page, 'claude-old').click();
   await dialog.getByRole('button', { name: 'Remove…' }).click();
   await dialog.getByRole('button', { name: 'Remove account' }).click();
   await expect(row(page, 'claude-old')).toHaveCount(0);
+  await expect(page.locator('#add-account')).toBeFocused();
   expect(changes(state).at(-1)).toEqual({ method: 'DELETE', path: '/v1/accounts/claude-old' });
 });
 

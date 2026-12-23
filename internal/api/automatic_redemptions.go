@@ -94,7 +94,7 @@ func (s *Server) redeemExpiringBankedReset(ctx context.Context, providerID strin
 	if err := s.store.SaveAutomaticBankedResetRedemption(ctx, a); err != nil {
 		return err
 	}
-	result, redeemErr := s.redeemBankedResetExpected(ctx, providerID, "automatic", false, selected.ID)
+	result, redeemErr := s.redeemBankedResetAs(ctx, providerID, provider, "automatic", false, selected.ID, "")
 	a.Outcome = result.Outcome
 	if redeemErr != nil {
 		a.Outcome = "failed"
