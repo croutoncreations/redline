@@ -1999,10 +1999,17 @@ test('Settings changes and clears what happens to an expiring banked reset', asy
   await expect(account).toContainText('Remind me 1h before');
 
   await account.click();
+  await dialog.locator('#reset-lead').fill('');
   await dialog.getByLabel('Do nothing').check();
   await expect(dialog.locator('#reset-lead-field')).toBeHidden();
   await dialog.locator('#reset-remind').fill('');
+  let release;
+  state.resetSaveGate = new Promise(resolve => { release = resolve; });
   await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeVisible();
+  release();
   await expect(dialog).toBeHidden();
   expect(state.requests.at(-1).body).toEqual({ on_expiry: 'off', redeem_lead: '1h', remind_before: [] });
 });

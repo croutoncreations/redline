@@ -141,9 +141,29 @@ func TestBankedResetSettingsPermissions(t *testing.T) {
 		t.Fatalf("dashboard open: %d %s", opened.Code, opened.Body)
 	}
 	dashboard := opened.Result().Cookies()[0].Value
-	paired, _, err := s.newDeviceSession(httptest.NewRequest("GET", "http://localhost", nil), "Phone", "browser")
-	if err != nil {
+	post := func(path, body, token string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "http://localhost"+path, strings.NewReader(body))
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		return w
+	}
+	var minted struct {
+		PairingToken string `json:"pairing_token"`
+		Token        string `json:"token"`
+	}
+	if err := json.Unmarshal(post("/v1/pairing", "", "secret").Body.Bytes(), &minted); err != nil {
 		t.Fatal(err)
+	}
+	redeemed := post("/v1/pairing/redeem", `{"pairing_token":"`+minted.PairingToken+`"}`, "")
+	if len(redeemed.Result().Cookies()) != 1 {
+		t.Fatalf("pairing: %d %s", redeemed.Code, redeemed.Body)
+	}
+	paired := redeemed.Result().Cookies()[0].Value
+	if err := json.Unmarshal(post("/v1/devices/session", `{"name":"Phone"}`, "secret").Body.Bytes(), &minted); err != nil || minted.Token == "" {
+		t.Fatalf("exchange: %v", err)
 	}
 	for _, tc := range []struct {
 		name, url, token   string
@@ -153,6 +173,7 @@ func TestBankedResetSettingsPermissions(t *testing.T) {
 		{"local dashboard session used remotely", remote, dashboard, true, false, false},
 		{"paired cookie", local, paired, true, false, false},
 		{"paired bearer", remote, paired, false, false, false},
+		{"exchanged phone", local, minted.Token, false, false, false},
 		{"legacy cookie", local, "secret", true, false, false},
 		{"paired with permission", remote, paired, false, true, true},
 		{"owner", local, "secret", false, false, true},
@@ -212,7 +233,7 @@ func TestBankedResetOverrideReachesEveryUser(t *testing.T) {
 			expires := snapshot.ObservedAt.Add(3 * time.Hour)
 			snapshot.BankedResetDetails[0].ExpiresAt = &expires
 			if err := db.SaveBankedResetSettings(t.Context(), store.BankedResetSettings{
-				ProviderAccountID: "main", OnExpiry: tc.override, RedeemLead: "4h", UpdatedAt: s.now(),
+				ProviderAccountID: "main", Login: config.MeteringIdentity(p), OnExpiry: tc.override, RedeemLead: "4h", UpdatedAt: s.now(),
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -227,5 +248,53 @@ func TestBankedResetOverrideReachesEveryUser(t *testing.T) {
 				t.Fatalf("shortened=%v spent=%d notifications=%+v", shortened, spent, notifier.events)
 			}
 		})
+	}
+}
+
+// An account ID can be removed and later given to a different login, through
+// the API, the CLI or the config file. Permission to spend must not follow it.
+func TestBankedResetOverrideDoesNotFollowAReusedID(t *testing.T) {
+	s, _, snapshot := redemptionServer(t, "claude")
+	s.config.UsageMonitor.Enabled = true
+	if code, _, raw := ownerResetSettings(t, s, "PUT", `{"on_expiry":"redeem","redeem_lead":"4h","remind_before":[]}`); code != 200 {
+		t.Fatalf("save: %d %s", code, raw)
+	}
+	original := s.config.Providers["main"]
+	other := original
+	other.ClaudeConfigDir = t.TempDir()
+	s.config.Providers["main"] = other
+	if _, got, raw := ownerResetSettings(t, s, "GET", ""); got.Source != "default" || got.OnExpiry != "notify" {
+		t.Fatalf("other login inherited the override: %s", raw)
+	}
+	if events, err := s.providerResetEvents(t.Context(), "main", snapshot); err != nil || len(events) != 1 {
+		t.Fatalf("events=%+v err=%v", events, err)
+	}
+	// The same login keeps its choice, for example after moving between files.
+	original.Label = "Renamed"
+	s.config.Providers["main"] = original
+	if _, got, raw := ownerResetSettings(t, s, "GET", ""); got.Source != "override" || got.OnExpiry != "redeem" {
+		t.Fatalf("same login lost the override: %s", raw)
+	}
+}
+
+func TestBankedResetOverrideChangesEarlyReminders(t *testing.T) {
+	s, _, snapshot := redemptionServer(t, "claude")
+	s.config.UsageMonitor.Enabled = true
+	s.config.Notifications = config.Notifications{Enabled: true, Events: []string{domain.EventResetExpiring}}
+	notifier := &redemptionNotifier{}
+	s.notifier = notifier
+	expires := snapshot.ObservedAt.Add(30 * time.Hour)
+	snapshot.BankedResetDetails[0].ExpiresAt = &expires
+	p := s.config.Providers["main"]
+	s.handleExpiringBankedResets(t.Context(), "main", p, snapshot)
+	if len(notifier.events) != 0 {
+		t.Fatalf("default 24h reminder sent early: %+v", notifier.events)
+	}
+	if code, _, raw := ownerResetSettings(t, s, "PUT", `{"on_expiry":"off","redeem_lead":"1h","remind_before":["2d"]}`); code != 200 {
+		t.Fatalf("save: %d %s", code, raw)
+	}
+	s.handleExpiringBankedResets(t.Context(), "main", p, snapshot)
+	if len(notifier.events) != 1 || notifier.events[0].Data["action"] != "remind" || notifier.events[0].Data["lead"] != "48h" {
+		t.Fatalf("events=%+v", notifier.events)
 	}
 }

@@ -22,8 +22,8 @@ func TestBankedResetSettingsSurviveReopenAndClear(t *testing.T) {
 	}
 	at := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	for _, saved := range []store.BankedResetSettings{
-		{ProviderAccountID: "main", OnExpiry: "redeem", RedeemLead: "1h", RemindBefore: []string{"24h"}, UpdatedAt: at},
-		{ProviderAccountID: "main", OnExpiry: "off", RedeemLead: "2h", UpdatedAt: at.Add(time.Minute)},
+		{ProviderAccountID: "main", Login: "default:claude", OnExpiry: "redeem", RedeemLead: "1h", RemindBefore: []string{"24h"}, UpdatedAt: at},
+		{ProviderAccountID: "main", Login: "default:claude", OnExpiry: "off", RedeemLead: "2h", UpdatedAt: at.Add(time.Minute)},
 	} {
 		if err := db.SaveBankedResetSettings(t.Context(), saved); err != nil {
 			t.Fatal(err)
@@ -38,7 +38,7 @@ func TestBankedResetSettingsSurviveReopenAndClear(t *testing.T) {
 	defer db.Close()
 	got, err := db.BankedResetSettings(t.Context(), "main")
 	// No reminders must read back as none, not as unset (the 24h default).
-	if err != nil || got.OnExpiry != "off" || got.RedeemLead != "2h" || got.RemindBefore == nil || !slices.Equal(got.RemindBefore, []string{}) || !got.UpdatedAt.Equal(at.Add(time.Minute)) {
+	if err != nil || got.Login != "default:claude" || got.OnExpiry != "off" || got.RedeemLead != "2h" || got.RemindBefore == nil || !slices.Equal(got.RemindBefore, []string{}) || !got.UpdatedAt.Equal(at.Add(time.Minute)) {
 		t.Fatalf("settings=%+v err=%v", got, err)
 	}
 	for range 2 {
@@ -83,7 +83,7 @@ func TestBankedResetSettingsMigrationUpgrades(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer db.Close()
-		if err := db.SaveBankedResetSettings(t.Context(), store.BankedResetSettings{ProviderAccountID: "main", OnExpiry: "notify", RedeemLead: "1h", UpdatedAt: at}); err != nil {
+		if err := db.SaveBankedResetSettings(t.Context(), store.BankedResetSettings{ProviderAccountID: "main", Login: "default:claude", OnExpiry: "notify", RedeemLead: "1h", UpdatedAt: at}); err != nil {
 			t.Fatal(err)
 		}
 		if local, err := db.IsLocalDashboardSession(t.Context(), "old"); err != nil || local {

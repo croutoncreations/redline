@@ -268,12 +268,12 @@ notifications are on, and `editable` whether the caller may change the settings.
 It applies immediately, survives restarts, and replaces the account's whole `banked_resets` block.
 Durations also accept days (`2d`). `remind_before: []` means no early reminders. Invalid values
 return **400**, and `redeem` returns **409** with the reason where automatic use is unavailable.
-`DELETE` removes the override, so the config file or the defaults apply again. Removing a managed
-account also removes its override.
+`DELETE` removes the override, so the config file or the defaults apply again. An override belongs to
+the login it was saved for: a different login that later reuses the account ID doesn't get it.
 
 `PUT` and `DELETE` need the owner token, a device when `api.paired_devices.allow_reset_redemption`
 is `true`, or the local dashboard: a browser session opened with the owner token on the computer
-running Redline (the Mac app or `redline dashboard`) and used over a loopback address. Such sessions
+running Redline (the Mac app or `redline dashboard`). It can't be used through a trusted host. Such sessions
 show `local_dashboard: true` in `GET /v1/devices`. They still cannot redeem a reset directly.
 Sessions opened before this was added must be reopened that way once.
 

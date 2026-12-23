@@ -12,6 +12,7 @@ import (
 const bankedResetSettingsSchema = `
 CREATE TABLE IF NOT EXISTS banked_reset_settings (
     provider_account_id TEXT PRIMARY KEY,
+    login TEXT NOT NULL,
     on_expiry TEXT NOT NULL CHECK(on_expiry IN ('off', 'notify', 'redeem')),
     redeem_lead TEXT NOT NULL,
     remind_before_json TEXT NOT NULL,
@@ -24,10 +25,13 @@ CREATE TABLE IF NOT EXISTS banked_reset_settings (
 // edit cannot change part of what was saved. Durations are Go duration text.
 type BankedResetSettings struct {
 	ProviderAccountID string
-	OnExpiry          string
-	RedeemLead        string
-	RemindBefore      []string
-	UpdatedAt         time.Time
+	// Login is the login these settings were saved for
+	// (config.MeteringIdentity). Account IDs can be reused.
+	Login        string
+	OnExpiry     string
+	RedeemLead   string
+	RemindBefore []string
+	UpdatedAt    time.Time
 }
 
 // BankedResetSettings returns an account's override, or ErrNotFound when the
@@ -35,9 +39,9 @@ type BankedResetSettings struct {
 func (d *DB) BankedResetSettings(ctx context.Context, provider string) (BankedResetSettings, error) {
 	settings := BankedResetSettings{ProviderAccountID: provider}
 	var remindBefore, updatedAt string
-	err := d.db.QueryRowContext(ctx, `SELECT on_expiry, redeem_lead, remind_before_json, updated_at
+	err := d.db.QueryRowContext(ctx, `SELECT login, on_expiry, redeem_lead, remind_before_json, updated_at
 FROM banked_reset_settings WHERE provider_account_id = ?`, provider).
-		Scan(&settings.OnExpiry, &settings.RedeemLead, &remindBefore, &updatedAt)
+		Scan(&settings.Login, &settings.OnExpiry, &settings.RedeemLead, &remindBefore, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return BankedResetSettings{}, ErrNotFound
 	}
@@ -55,8 +59,8 @@ FROM banked_reset_settings WHERE provider_account_id = ?`, provider).
 
 // SaveBankedResetSettings stores or replaces an account's override.
 func (d *DB) SaveBankedResetSettings(ctx context.Context, settings BankedResetSettings) error {
-	if settings.ProviderAccountID == "" || settings.RedeemLead == "" || settings.UpdatedAt.IsZero() {
-		return fmt.Errorf("banked reset settings account, redeem lead, and update time are required")
+	if settings.ProviderAccountID == "" || settings.Login == "" || settings.RedeemLead == "" || settings.UpdatedAt.IsZero() {
+		return fmt.Errorf("banked reset settings account, login, redeem lead, and update time are required")
 	}
 	remindBefore := settings.RemindBefore
 	if remindBefore == nil {
@@ -67,12 +71,12 @@ func (d *DB) SaveBankedResetSettings(ctx context.Context, settings BankedResetSe
 		return fmt.Errorf("encode banked reset reminders: %w", err)
 	}
 	if _, err := d.db.ExecContext(ctx, `INSERT INTO banked_reset_settings (
-provider_account_id, on_expiry, redeem_lead, remind_before_json, updated_at
-) VALUES (?, ?, ?, ?, ?)
-ON CONFLICT(provider_account_id) DO UPDATE SET on_expiry = excluded.on_expiry,
+provider_account_id, login, on_expiry, redeem_lead, remind_before_json, updated_at
+) VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT(provider_account_id) DO UPDATE SET login = excluded.login, on_expiry = excluded.on_expiry,
 redeem_lead = excluded.redeem_lead, remind_before_json = excluded.remind_before_json,
 updated_at = excluded.updated_at`,
-		settings.ProviderAccountID, settings.OnExpiry, settings.RedeemLead, string(encoded), formatTime(settings.UpdatedAt)); err != nil {
+		settings.ProviderAccountID, settings.Login, settings.OnExpiry, settings.RedeemLead, string(encoded), formatTime(settings.UpdatedAt)); err != nil {
 		return fmt.Errorf("save banked reset settings: %w", err)
 	}
 	return nil

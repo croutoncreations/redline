@@ -419,6 +419,7 @@ async function loadDashboard(page, options = {}) {
       }
       if (method === 'PUT') {
         const body = request.postDataJSON(); state.requests.push({ method, path: url.pathname, body });
+        if (state.resetSaveGate) { await state.resetSaveGate; state.resetSaveGate = null; }
         if (!/^\d+[dhm]$/.test(body.redeem_lead)) return json(400, { error: `banked_resets redeem_lead "${body.redeem_lead}" is not a valid duration` });
         Object.assign(settings, body, { source: 'override' });
       }

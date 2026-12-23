@@ -48,9 +48,11 @@ func supportsBankedResets(provider config.Provider) bool {
 // effectiveBankedResets returns provider with the account's saved override, if
 // any, in place of the config file's banked_resets, and where the values came
 // from. Redemption, reminders and scheduling must all read them through here.
+// An override saved for another login is ignored: an account that reuses an ID
+// must not inherit permission to spend resets.
 func (s *Server) effectiveBankedResets(ctx context.Context, providerID string, provider config.Provider) (config.Provider, string, error) {
 	saved, err := s.store.BankedResetSettings(ctx, providerID)
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, store.ErrNotFound) || (err == nil && saved.Login != config.MeteringIdentity(provider)) {
 		configured := provider.BankedResets
 		if configured.OnExpiry == "" && configured.RedeemLead == "" && configured.RemindBefore == nil {
 			return provider, bankedResetsFromDefault, nil
@@ -119,7 +121,9 @@ func (s *Server) bankedResetSettingsStatus(ctx context.Context, providerID strin
 // mayChangeBankedResetSettings guards the settings as strictly as redemption
 // itself, since turning on automatic use spends resets later. The dashboard
 // opened on this machine holds a device session, but one made with the owner
-// token, so it counts; a paired device needs allow_reset_redemption.
+// token, so it counts; a paired device needs allow_reset_redemption. The
+// marked session is the credential. The loopback check only keeps it from
+// being used through a trusted host; relayed requests also arrive on loopback.
 func (s *Server) mayChangeBankedResetSettings(r *http.Request) (bool, error) {
 	// Demo mode has no API token and never redeems.
 	if s.redemptionDisabled {
@@ -237,7 +241,7 @@ func (s *Server) updateBankedResetSettings(w http.ResponseWriter, r *http.Reques
 	}
 	values := describeBankedResets(provider, bankedResetsFromOverride)
 	if err := s.store.SaveBankedResetSettings(r.Context(), store.BankedResetSettings{
-		ProviderAccountID: id, OnExpiry: values.OnExpiry, RedeemLead: values.RedeemLead,
+		ProviderAccountID: id, Login: config.MeteringIdentity(provider), OnExpiry: values.OnExpiry, RedeemLead: values.RedeemLead,
 		RemindBefore: values.RemindBefore, UpdatedAt: s.now(),
 	}); err != nil {
 		writeError(w, err)

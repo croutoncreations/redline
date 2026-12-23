@@ -1600,7 +1600,7 @@ async function deleteRuntimeConnection() {
 }
 const RESET_ACTIONS = { redeem:'Use automatically', notify:'Remind me', off:'Do nothing' };
 const resetAction = values => `${RESET_ACTIONS[values.on_expiry] || values.on_expiry}${values.on_expiry === 'off' ? '' : ` ${values.redeem_lead} before`}`;
-let editingReset = '', resetLoadSeq = 0;
+let editingReset = '', resetLoadSeq = 0, resetSettings = null, savingReset = false;
 function renderResetAccounts(providers) {
   const accounts = providers.filter(item => item.banked_reset_settings);
   $('#reset-settings').hidden = !accounts.length;
@@ -1627,7 +1627,12 @@ function syncResetAction() {
 function lockResetForm(locked) {
   document.querySelectorAll('#reset-form input, #save-reset, #clear-reset').forEach(control => { control.disabled = locked; });
 }
+function unlockResetForm() {
+  lockResetForm(!resetSettings.editable);
+  if (!resetSettings.automatic_available) document.querySelector('[name="reset-action"][value="redeem"]').disabled = true;
+}
 function fillResetForm(settings) {
+  resetSettings = settings;
   const from = { override:'Saved here. This replaces the config file for this account.', config:'Set in the config file.', default:'Using the default.' };
   $('#reset-source').textContent = from[settings.source] || '';
   const choice = [...document.querySelectorAll('[name="reset-action"]')].find(input => input.value === settings.on_expiry);
@@ -1637,10 +1642,9 @@ function fillResetForm(settings) {
   $('#reset-notifications-note').hidden = settings.reminders_enabled;
   $('#clear-reset').hidden = settings.source !== 'override';
   $('#clear-reset').textContent = `Go back to ${settings.configured.source === 'config' ? 'config file' : 'default'} (${resetAction(settings.configured)})`;
-  lockResetForm(!settings.editable);
+  unlockResetForm();
   $('#reset-unavailable').hidden = settings.automatic_available;
   $('#reset-unavailable').textContent = settings.automatic_available ? '' : `Automatic use is unavailable. ${settings.automatic_unavailable_reason}`;
-  if (!settings.automatic_available) document.querySelector('[name="reset-action"][value="redeem"]').disabled = true;
   if (!settings.editable) showResetError('View only. To change this, open the dashboard on the computer running Redline from the Mac app or with "redline dashboard". If this is that computer, reopen it that way once.');
   syncResetAction();
 }
@@ -1666,18 +1670,20 @@ async function openResetSettings(providerID) {
   }
 }
 async function changeResetSettings(options) {
-  const token = resetLoadSeq;
-  showResetError(''); $('#save-reset').disabled = true; $('#clear-reset').disabled = true;
+  // A sent change can't be taken back, so Cancel waits for its result.
+  const setSaving = saving => { savingReset = saving; $('#cancel-reset').disabled = saving; $('#close-reset').disabled = saving; };
+  showResetError(''); lockResetForm(true); setSaving(true);
   try {
     await apiRequest(resetSettingsPath(editingReset), options);
-    if (token === resetLoadSeq) $('#reset-dialog').close();
-    await refresh();
-  } catch (error) { if (token === resetLoadSeq) showResetError(error.message); }
-  finally { if (token === resetLoadSeq) { $('#save-reset').disabled = false; $('#clear-reset').disabled = false; } }
+  } catch (error) { showResetError(error.message); unlockResetForm(); return; }
+  finally { setSaving(false); }
+  $('#reset-dialog').close();
+  await refresh();
 }
 function saveResetSettings(event) {
   event.preventDefault();
-  const lead = $('#reset-lead').value.trim();
+  // "Do nothing" hides this field, so keep the loaded value.
+  const lead = selectedResetAction() === 'off' ? resetSettings.redeem_lead : $('#reset-lead').value.trim();
   if (!lead) { showResetError('Enter how long before expiry, for example 1h.'); return; }
   changeResetSettings({method:'PUT', body:JSON.stringify({
     on_expiry:selectedResetAction(), redeem_lead:lead,
@@ -2341,6 +2347,7 @@ $('#reset-form').addEventListener('submit', saveResetSettings);
 $('#clear-reset').addEventListener('click',() => changeResetSettings({method:'DELETE'}));
 $('#close-reset').addEventListener('click',() => $('#reset-dialog').close());
 $('#cancel-reset').addEventListener('click',() => $('#reset-dialog').close());
+$('#reset-dialog').addEventListener('cancel', event => { if (savingReset) event.preventDefault(); });
 document.querySelectorAll('[name="reset-action"]').forEach(input => input.addEventListener('change', syncResetAction));
 $('#settings').addEventListener('click', () => $('#settings-dialog').showModal());
 $('#scheduler-stop').addEventListener('click',() => {

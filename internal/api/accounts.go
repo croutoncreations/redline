@@ -404,10 +404,6 @@ func (s *Server) deleteAccount(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		return nil, errAccountNotFound
-	}, func() error {
-		// A later account that reuses this ID must not inherit permission to
-		// spend resets. Only after the write, so a refused removal keeps it.
-		return s.store.ClearBankedResetSettings(r.Context(), id)
 	})
 }
 
@@ -420,10 +416,8 @@ func accountConflict(format string, args ...any) error {
 // mutateAccounts applies change to the saved accounts, validates the whole
 // resulting configuration exactly as the next start would load it, and only
 // then writes the file. A change the next start would refuse is never saved.
-// Each afterWrite func runs once the file is written.
 func (s *Server) mutateAccounts(w http.ResponseWriter, status int,
 	change func([]config.ManagedAccount) ([]config.ManagedAccount, error),
-	afterWrite ...func() error,
 ) {
 	accountsMu.Lock()
 	defer accountsMu.Unlock()
@@ -461,12 +455,6 @@ func (s *Server) mutateAccounts(w http.ResponseWriter, status int,
 	if err := config.WriteManagedAccounts(path, next); err != nil {
 		writeError(w, err)
 		return
-	}
-	for _, step := range afterWrite {
-		if err := step(); err != nil {
-			writeError(w, err)
-			return
-		}
 	}
 	response, err := s.accountsSnapshot()
 	if err != nil {
