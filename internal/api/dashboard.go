@@ -97,6 +97,9 @@ type dashboardProvider struct {
 	LatestDecisionAt         *time.Time              `json:"latest_decision_at,omitempty"`
 	Primer                   *primer.Status          `json:"primer,omitempty"`
 	PrimerError              string                  `json:"primer_error,omitempty"`
+	// BankedResetSettings says what happens when a banked reset is about to
+	// expire. Only on accounts that can hold banked resets.
+	BankedResetSettings *bankedResetSettingsStatus `json:"banked_reset_settings,omitempty"`
 	// Scheduling is the effective policy's thresholds, in the shape a meter
 	// draws them: a floor on the 5-hour bar the scheduler never spends past,
 	// and the weekly floors it waits for as the reset nears. The decision
@@ -584,6 +587,13 @@ func (s *Server) dashboardData(ctx context.Context) (dashboardResponse, error) {
 			} else {
 				item.Primer = &status
 			}
+		}
+		if supportsBankedResets(configured) {
+			settings, settingsErr := s.bankedResetSettingsStatus(ctx, id)
+			if settingsErr != nil {
+				return dashboardResponse{}, settingsErr
+			}
+			item.BankedResetSettings = &settings
 		}
 		attempts, attemptsErr := s.store.ListDispatchAttempts(ctx, id, 8)
 		if attemptsErr != nil {

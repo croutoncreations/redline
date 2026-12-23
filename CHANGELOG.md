@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- Choose what happens when a banked reset is about to expire, per account, in dashboard Settings: use it automatically, get a reminder, or do nothing. Changes apply without a restart and take priority over `banked_resets` in the config file. If Settings shows them as view only on your own computer, reopen the dashboard from the Mac app or with `redline dashboard`.
+
 - Choose which notifications you get. **Notifications…** in the macOS menu bar now has a switch for
   each kind: banked resets, reset announcements, accounts needing attention, job failures, scheduler
   and primer errors (new on the Mac, off by default), firesales, jobs starting and jobs completing.
@@ -59,6 +61,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   See "When a job hits the usage limit" in `docs/profiles-and-tasks.md`.
 
 ### Fixed
+
+- Cursor on-demand spend no longer shows as fully used when Cursor reports a limit and zero spend but no remaining amount.
 
 - Window primer schedules no longer list one day twice in time zones that change clocks at midnight, such as America/Havana.
 

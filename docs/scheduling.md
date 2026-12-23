@@ -359,7 +359,18 @@ only when weekly remaining increases or the weekly reset moves later. `verified:
 warning; do not rely on new capacity until usage confirms it. Provider telemetry is still stored,
 never replaced with an invented refill.
 
-After dry runs and a manual first redemption, opt in per provider:
+After dry runs and a manual first redemption, opt in per account. In the dashboard on the computer
+running Redline, open **Settings**, then choose the account under **Banked resets**:
+
+- **Use it automatically** (`redeem`), **Remind me** (`notify`) or **Do nothing** (`off`).
+- How long before expiry to do it, and when to send early reminders.
+
+Changes apply immediately and survive restarts. They are stored by the service, not written to the
+config file, and win over it until you choose **Go back to config file** (or **default**).
+Automatic use spends the reset even if you have plenty of allowance left. A paired phone or browser
+can view these settings but needs `api.paired_devices.allow_reset_redemption: true` to change them.
+
+You can also set them in the config file, which is read at startup:
 
 ```yaml
 banked_resets:

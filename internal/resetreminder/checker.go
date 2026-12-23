@@ -102,7 +102,7 @@ func (r Checker) Check(ctx context.Context, providerID string, provider config.P
 			}
 		}
 		if lead != 0 {
-			if err := r.send(ctx, providerID, provider, reset, now, lead, kindReminderPrefix+resetDuration(lead), actionRemind); err != nil {
+			if err := r.send(ctx, providerID, provider, reset, now, lead, kindReminderPrefix+FormatDuration(lead), actionRemind); err != nil {
 				errs = append(errs, err)
 			}
 		}
@@ -117,11 +117,12 @@ func (r Checker) send(ctx context.Context, providerID string, provider config.Pr
 	}
 	return r.Notifier.Notify(ctx, notification.WithMessage(domain.NotificationEvent{
 		Version: 1, Type: domain.EventResetExpiring, OccurredAt: now.UTC(), ProviderAccountID: providerID,
-		Data: map[string]string{"reset_id": reset.ID, "expires_at": reset.ExpiresAt.UTC().Format(time.RFC3339), "lead": resetDuration(lead), "action": action, "count": strconv.Itoa(reset.ResetsLeft)},
+		Data: map[string]string{"reset_id": reset.ID, "expires_at": reset.ExpiresAt.UTC().Format(time.RFC3339), "lead": FormatDuration(lead), "action": action, "count": strconv.Itoa(reset.ResetsLeft)},
 	}, provider.Provider))
 }
 
-func resetDuration(d time.Duration) string {
+// FormatDuration writes a duration without zero units: "1h", not "1h0m0s".
+func FormatDuration(d time.Duration) string {
 	value := d.String()
 	// Trim seconds before minutes so an exact hour becomes "1h", not "1h0m".
 	if strings.HasSuffix(value, "m0s") {
