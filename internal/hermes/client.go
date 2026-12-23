@@ -839,7 +839,16 @@ func (t sessionTokenTransport) RoundTrip(request *http.Request) (*http.Response,
 
 func seedDesktopCookies(path, baseURL string, jar http.CookieJar) error {
 	// Escape the path: "#", "?" and "%" in a directory name are URI syntax.
-	dsn := (&url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}).String()
+	// Make it absolute first: a relative path would become the URI authority.
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return fmt.Errorf("open Hermes Desktop session: %w", err)
+	}
+	uriPath := filepath.ToSlash(absolute)
+	if !strings.HasPrefix(uriPath, "/") {
+		uriPath = "/" + uriPath
+	}
+	dsn := (&url.URL{Scheme: "file", Path: uriPath, RawQuery: "mode=ro"}).String()
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return fmt.Errorf("open Hermes Desktop session: %w", err)

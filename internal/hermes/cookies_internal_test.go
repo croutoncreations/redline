@@ -18,6 +18,24 @@ func TestSeedDesktopCookiesHandlesURISpecialCharactersInPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "Cookies")
+	writeCookiesDB(t, path)
+	assertSeedsSessionCookie(t, path)
+}
+
+// A relative desktop_config_path yields a relative Cookies path, which must
+// still open relative to the working directory.
+func TestSeedDesktopCookiesHandlesRelativePath(t *testing.T) {
+	t.Chdir(t.TempDir())
+	path := filepath.Join("Partitions", "hermes-remote-oauth", "Cookies")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeCookiesDB(t, path)
+	assertSeedsSessionCookie(t, path)
+}
+
+func writeCookiesDB(t *testing.T, path string) {
+	t.Helper()
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
@@ -33,6 +51,10 @@ func TestSeedDesktopCookiesHandlesURISpecialCharactersInPath(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func assertSeedsSessionCookie(t *testing.T, path string) {
+	t.Helper()
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatal(err)
