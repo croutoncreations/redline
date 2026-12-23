@@ -269,12 +269,16 @@ It applies immediately, survives restarts, and replaces the account's whole `ban
 Durations also accept days (`2d`). `remind_before: []` means no early reminders. Invalid values
 return **400**, and `redeem` returns **409** with the reason where automatic use is unavailable.
 `DELETE` removes the override, so the config file or the defaults apply again. An override belongs to
-the login it was saved for: a different login that later reuses the account ID doesn't get it.
+where the account signs in: the provider's default login, a Claude Code profile directory, or an
+OpenUsage card. An account that later reuses the ID with a different one doesn't get the override. One
+with the same one does, even after the account was removed. As with the config file, Redline doesn't
+notice a different vendor account signing in at the same place, so review the setting if you do that.
 
 `PUT` and `DELETE` need the owner token, a device when `api.paired_devices.allow_reset_redemption`
 is `true`, or the local dashboard: a browser session opened with the owner token on the computer
-running Redline (the Mac app or `redline dashboard`). It can't be used through a trusted host. Such sessions
-show `local_dashboard: true` in `GET /v1/devices`. They still cannot redeem a reset directly.
+running Redline (the Mac app or `redline dashboard`). Such sessions
+show `local_dashboard: true` in `GET /v1/devices`. Unless `allow_reset_redemption` is `true`, they
+can't change these settings through a trusted host or redeem a reset directly.
 Sessions opened before this was added must be reopened that way once.
 
 ## Banked reset redemption

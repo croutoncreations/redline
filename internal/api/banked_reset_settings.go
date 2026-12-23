@@ -48,7 +48,7 @@ func supportsBankedResets(provider config.Provider) bool {
 // effectiveBankedResets returns provider with the account's saved override, if
 // any, in place of the config file's banked_resets, and where the values came
 // from. Redemption, reminders and scheduling must all read them through here.
-// An override saved for another login is ignored: an account that reuses an ID
+// An override saved for another login location is ignored: an account that reuses an ID
 // must not inherit permission to spend resets.
 func (s *Server) effectiveBankedResets(ctx context.Context, providerID string, provider config.Provider) (config.Provider, string, error) {
 	saved, err := s.store.BankedResetSettings(ctx, providerID)

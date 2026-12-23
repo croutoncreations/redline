@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS banked_reset_settings (
 // edit cannot change part of what was saved. Durations are Go duration text.
 type BankedResetSettings struct {
 	ProviderAccountID string
-	// Login is the login these settings were saved for
+	// Login is where the account signed in when these were saved
 	// (config.MeteringIdentity). Account IDs can be reused.
 	Login        string
 	OnExpiry     string
