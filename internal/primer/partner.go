@@ -57,7 +57,7 @@ func (p PartnerPinger) Ping(ctx context.Context, settings domain.PrimerSettings)
 	if err != nil || code != 0 {
 		return "", errors.New("Antigravity ping failed. Check agy login and agy models.")
 	}
-	events.line(events.pending)
+	events.flush()
 	if !events.matched || !events.success {
 		return "", errors.New("Antigravity did not confirm a successful ping with the selected Claude model")
 	}
@@ -67,25 +67,49 @@ func (p PartnerPinger) Ping(ctx context.Context, settings domain.PrimerSettings)
 // partnerEvents reads the agy stream as it arrives. The init event comes first
 // and the result last, so a tail-bounded buffer would drop init on long runs.
 type partnerEvents struct {
-	model            string
-	matched, success bool
-	pending          []byte
+	model                        string
+	matched, success, discarding bool
+	pending                      []byte
 }
 
+const partnerLineLimit = 1 << 20
+
 func (e *partnerEvents) Write(p []byte) (int, error) {
-	e.pending = append(e.pending, p...)
-	for {
-		i := bytes.IndexByte(e.pending, '\n')
+	n := len(p)
+	for len(p) > 0 {
+		i := bytes.IndexByte(p, '\n')
 		if i < 0 {
+			e.add(p)
 			break
 		}
-		e.line(e.pending[:i])
-		e.pending = e.pending[i+1:]
+		e.add(p[:i])
+		if !e.discarding {
+			e.line(e.pending)
+		}
+		e.pending, e.discarding = e.pending[:0], false
+		p = p[i+1:]
 	}
-	if len(e.pending) > 1<<20 {
-		e.pending = nil
+	return n, nil
+}
+
+// add buffers part of the current line. A line over partnerLineLimit is
+// dropped whole, through its newline, so no fragment of it is parsed.
+func (e *partnerEvents) add(p []byte) {
+	if e.discarding {
+		return
 	}
-	return len(p), nil
+	if len(e.pending)+len(p) > partnerLineLimit {
+		e.pending, e.discarding = nil, true
+		return
+	}
+	e.pending = append(e.pending, p...)
+}
+
+// flush parses a final line that had no trailing newline.
+func (e *partnerEvents) flush() {
+	if !e.discarding {
+		e.line(e.pending)
+	}
 }
 
 func (e *partnerEvents) line(line []byte) {
