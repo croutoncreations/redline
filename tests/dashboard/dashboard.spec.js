@@ -1957,3 +1957,97 @@ test('Settings offers a per-account primer for the Antigravity partner pool', as
   await page.locator('#save-primer').click();
   await expect(page.locator('[data-primer-account="partner"]')).toContainText('After every reset');
 });
+
+function withResetSettings(dashboard, overrides = {}) {
+  dashboard.providers[0].banked_reset_settings = {
+    provider_account_id: 'claude-main', on_expiry: 'notify', redeem_lead: '1h', remind_before: ['24h'], source: 'default',
+    configured: { on_expiry: 'notify', redeem_lead: '1h', remind_before: ['24h'], source: 'default' },
+    automatic_available: true, reminders_enabled: true, ...overrides,
+  };
+  return dashboard;
+}
+
+test('Settings changes and clears what happens to an expiring banked reset', async ({ page }) => {
+  const state = await loadDashboard(page, { dashboard: withResetSettings(dashboardFixture()) });
+  await page.locator('#settings').click();
+  await expect(page.locator('[data-reset-account]')).toHaveCount(1);
+  const account = page.locator('[data-reset-account="claude-main"]'), dialog = page.locator('#reset-dialog');
+  await expect(account).toContainText('Remind me 1h before');
+  await account.click();
+  await expect(dialog.getByLabel('Remind me', { exact: true })).toBeChecked();
+  await expect(dialog.locator('#reset-source')).toHaveText('Using the default.');
+  await expect(dialog.locator('#clear-reset')).toBeHidden();
+  await dialog.getByLabel('Use it automatically').check();
+  await expect(dialog.locator('#reset-action-note')).toContainText('even if you have plenty of allowance left');
+  await expect(dialog.locator('#reset-action-note')).toContainText('jobs may run sooner');
+
+  await dialog.locator('#reset-lead').fill('soon');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog.locator('#reset-form-error')).toContainText('not a valid duration');
+  await dialog.locator('#reset-lead').fill('2h');
+  await dialog.locator('#reset-remind').fill('3d, 24h,');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toBeHidden();
+  expect(state.requests.filter(request => request.method === 'PUT').at(-1).body)
+    .toEqual({ on_expiry: 'redeem', redeem_lead: '2h', remind_before: ['3d', '24h'] });
+  await expect(account).toContainText('Use automatically 2h before');
+
+  await account.click();
+  await expect(dialog.locator('#reset-source')).toContainText('Saved here');
+  await dialog.getByRole('button', { name: 'Go back to default (Remind me 1h before)' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(account).toContainText('Remind me 1h before');
+
+  await account.click();
+  await dialog.locator('#reset-lead').fill('');
+  await dialog.getByLabel('Do nothing').check();
+  await expect(dialog.locator('#reset-lead-field')).toBeHidden();
+  await dialog.locator('#reset-remind').fill('');
+  let release;
+  state.resetSaveGate = new Promise(resolve => { release = resolve; });
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeVisible();
+  release();
+  await expect(dialog).toBeHidden();
+  expect(state.requests.at(-1).body).toEqual({ on_expiry: 'off', redeem_lead: '1h', remind_before: [] });
+});
+
+test('explains why automatic use of a banked reset is unavailable', async ({ page }) => {
+  await loadDashboard(page, { dashboard: withResetSettings(dashboardFixture(), {
+    automatic_available: false, automatic_unavailable_reason: 'The usage monitor is off.', reminders_enabled: false,
+  }) });
+  await page.locator('#settings').click();
+  await page.locator('[data-reset-account="claude-main"]').click();
+  const dialog = page.locator('#reset-dialog');
+  await expect(dialog.locator('#reset-unavailable')).toContainText('The usage monitor is off.');
+  await expect(dialog.getByLabel('Use it automatically')).toBeDisabled();
+  await expect(dialog.getByLabel('Do nothing')).toBeEnabled();
+  await expect(dialog.locator('#reset-notifications-note')).toBeVisible();
+});
+
+test('locks banked reset settings while loading, after a failed load, and for a paired browser', async ({ page }) => {
+  const state = await loadDashboard(page, { dashboard: withResetSettings(dashboardFixture()) });
+  let release;
+  state.resetSettingsGate = new Promise(resolve => { release = resolve; });
+  await page.locator('#settings').click();
+  const account = page.locator('[data-reset-account="claude-main"]'), dialog = page.locator('#reset-dialog');
+  await account.click();
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+  release();
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeEnabled();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+  state.resetSettingsError = true;
+  await account.click();
+  await expect(dialog.locator('#reset-form-error')).toContainText('Could not load banked reset settings');
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+  state.resetSettingsError = false; state.resetSettingsEditable = false;
+  await account.click();
+  await expect(dialog.locator('#reset-form-error')).toContainText('View only');
+  await expect(dialog.getByLabel('Use it automatically')).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+});

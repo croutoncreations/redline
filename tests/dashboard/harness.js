@@ -408,6 +408,27 @@ async function loadDashboard(page, options = {}) {
       provider.policy_source = body.policy ? 'override' : 'global';
       return json(200, { policy: provider.policy, source: provider.policy_source });
     }
+    const resetSettingsMatch = url.pathname.match(/^\/v1\/providers\/([^/]+)\/banked-resets\/settings$/);
+    if (resetSettingsMatch) {
+      const provider = state.dashboard.providers.find(item => item.id === decodeURIComponent(resetSettingsMatch[1]));
+      const settings = provider?.banked_reset_settings;
+      if (!settings) return json(404, { error: 'provider is not configured' });
+      if (method === 'GET') {
+        if (state.resetSettingsGate) { await state.resetSettingsGate; state.resetSettingsGate = null; }
+        if (state.resetSettingsError) return json(500, { error: 'database is locked' });
+      }
+      if (method === 'PUT') {
+        const body = request.postDataJSON(); state.requests.push({ method, path: url.pathname, body });
+        if (state.resetSaveGate) { await state.resetSaveGate; state.resetSaveGate = null; }
+        if (!/^\d+[dhm]$/.test(body.redeem_lead)) return json(400, { error: `banked_resets redeem_lead "${body.redeem_lead}" is not a valid duration` });
+        Object.assign(settings, body, { source: 'override' });
+      }
+      if (method === 'DELETE') {
+        state.requests.push({ method, path: url.pathname });
+        Object.assign(settings, settings.configured);
+      }
+      return json(200, { ...settings, editable: state.resetSettingsEditable !== false });
+    }
     const primerMatch = url.pathname.match(/^\/v1\/providers\/([^/]+)\/primer(\/run|\/history)?$/);
     if (primerMatch) {
       const id = decodeURIComponent(primerMatch[1]);
