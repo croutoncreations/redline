@@ -440,6 +440,9 @@ policies:
 	if _, err := os.Stat(filepath.Join(root, "relay-state.json")); !os.IsNotExist(err) {
 		t.Fatalf("managed relay state was touched before listener ownership was established: %v", err)
 	}
+	if data, err := os.ReadFile(configPath); err != nil || string(data) != config {
+		t.Fatalf("accounts were moved before listener ownership was established: %v", err)
+	}
 }
 
 func TestDecisionCommandConsumesServiceAPI(t *testing.T) {
@@ -1315,6 +1318,13 @@ policies:
 	want := "redline serve: open database " + database + " (from config " + configPath + ")"
 	if exit != 1 || !strings.Contains(stderr.String(), want) {
 		t.Fatalf("exit=%d stderr=%s want %q", exit, stderr.String(), want)
+	}
+	// By then serve has moved the account to the accounts file.
+	if !strings.Contains(stderr.String(), "moved accounts codex-main from "+configPath) {
+		t.Fatalf("stderr does not report the move: %s", stderr.String())
+	}
+	if saved, err := os.ReadFile(filepath.Join(root, "accounts.yaml")); err != nil || !strings.Contains(string(saved), "id: codex-main") {
+		t.Fatalf("accounts file = %s, %v", saved, err)
 	}
 }
 

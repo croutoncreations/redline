@@ -217,7 +217,7 @@ func runAccountAddProfile(args []string, configPath string, stdout, stderr io.Wr
 	result := map[string]any{"id": id, "label": account.Label, "claude_config_dir": config.DisplayClaudeConfigDir(account.ClaudeConfigDir),
 		"plan": profile.Plan, "login_stored": profile.LoginStored, "accounts_file": path, "saved": !*dryRun}
 	if !*dryRun {
-		if err := config.WriteManagedAccounts(path, next); err != nil {
+		if err := config.SaveManagedAccounts(path, saved, next); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}

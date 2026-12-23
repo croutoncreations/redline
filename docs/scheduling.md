@@ -19,7 +19,8 @@ redline decision --provider claude-main --json
 ## Claude Team seats without a reported weekly cap
 
 Such seats display weekly usage as **Not reported** and hold dispatch by default.
-Opt in per account in the main config's provider entry or managed `accounts.yaml`:
+Opt in per account with `redline account edit <id> --weekly-policy session_only`, or in its entry in
+[`accounts.yaml`](getting-started.md#where-accounts-live):
 
 ```yaml
 weekly_policy: session_only
@@ -370,7 +371,8 @@ config file, and win over it until you choose **Go back to config file** (or **d
 Automatic use spends the reset even if you have plenty of allowance left. A paired phone or browser
 can view these settings but needs `api.paired_devices.allow_reset_redemption: true` to change them.
 
-You can also set them in the config file, which is read at startup:
+You can also set them in the account's entry in
+[`accounts.yaml`](getting-started.md#where-accounts-live), which is read at startup:
 
 ```yaml
 banked_resets:

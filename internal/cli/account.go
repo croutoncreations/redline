@@ -50,7 +50,8 @@ API credits (run on the machine running Redline; keys are read from standard inp
 add, edit and add-profile also accept --weekly-policy session_only and --session-reserve 0.50
 (Claude seats without reported weekly usage only; the reserve must be in [0,1)).
 
-Accounts in the main config file are listed but are changed by editing that file.
+Accounts added to the main config file move to the accounts file when the service
+starts, and can then be changed here.
 Redline never signs in for you and stores no passwords or tokens. Changes apply
 when the Redline service restarts.`
 

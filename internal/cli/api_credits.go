@@ -152,7 +152,7 @@ func runAccountAddCredits(vendor string, args []string, configPath string, stdin
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	if err := config.WriteManagedAccounts(path, next); err != nil {
+	if err := config.SaveManagedAccounts(path, saved, next); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}

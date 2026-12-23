@@ -137,7 +137,7 @@ func runAccountAddAntigravity(args []string, configPath string, stdout, stderr i
 		return 1
 	}
 	if !*dryRun {
-		if err := config.WriteManagedAccounts(path, next); err != nil {
+		if err := config.SaveManagedAccounts(path, saved, next); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}

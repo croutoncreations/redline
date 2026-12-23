@@ -132,4 +132,27 @@ under:
 The HTTP API listens only on `127.0.0.1` and requires a local credential. Redline does not proxy it
 to the network.
 
+### Where accounts live
+
+General settings are in `redline.yaml`. Accounts are in `accounts.yaml` beside it, which Redline
+edits for you (`accounts_file:` in `redline.yaml` chooses another path).
+
+You can still add an account under `providers:` in `redline.yaml`. When the service next starts, it
+moves accounts from there to `accounts.yaml` with all their settings, and removes the `providers:`
+section. Everything else in `redline.yaml` stays as written, but comments inside that section are
+kept only in the backup. Backups of both files are saved beside them, named
+`redline.yaml.backup-<time>` and `accounts.yaml.backup-<time>`.
+
+If the accounts can't be moved safely, neither file changes, Redline starts as before, and the
+service log says why. Common reasons are two accounts reading the same login, or an account setting
+this version doesn't know.
+
+If several config files share a folder, give each its own `accounts_file:`. Otherwise they share one
+list of accounts.
+
+To go back to a version of Redline that keeps accounts in `redline.yaml`, stop the service and
+restore both backups from the same time. If there is no `accounts.yaml` backup from then, delete
+`accounts.yaml`. Account changes made since the move are lost. Without this, an older version stops
+with an error if it can't read every account setting.
+
 Next: [Troubleshooting](troubleshooting.md) · [MCP and agent access](mcp.md)

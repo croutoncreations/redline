@@ -30,7 +30,8 @@ go run ./cmd/redline --config redline.yaml serve
 go run ./cmd/redline --config redline.yaml dashboard
 ```
 
-The copy creates `redline.yaml`; starting the service adds `redline.db` and `api-token`, and task
+The copy creates `redline.yaml`; starting the service moves its accounts to `accounts.yaml` (keeping a
+backup of `redline.yaml`) and adds `redline.db` and `api-token`, and task
 runs place their artifacts under `.redline/runs`. These local files are ignored by Git. Treat
 `api-token` as a secret even though the API listens only on loopback.
 
