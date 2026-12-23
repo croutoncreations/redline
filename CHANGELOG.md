@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- Choose what happens when a banked reset is about to expire, per account, in dashboard Settings: use it automatically, get a reminder, or do nothing. Changes apply without a restart and take priority over `banked_resets` in the config file. If Settings shows them as view only on your own computer, reopen the dashboard from the Mac app or with `redline dashboard`.
+
 - Choose which notifications you get. **Notifications…** in the macOS menu bar now has a switch for
   each kind: banked resets, reset announcements, accounts needing attention, job failures, scheduler
   and primer errors (new on the Mac, off by default), firesales, jobs starting and jobs completing.

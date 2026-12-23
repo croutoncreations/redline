@@ -284,15 +284,16 @@ button:focus-visible,select:focus-visible,summary:focus-visible{outline:2px soli
 .settings-dialog p { font-size: 15px; margin: 20px 0 14px; }
 .settings-close { float: right; background: transparent; border: none; color: inherit; font-size: 24px; padding: 8px 12px; margin: -10px; cursor: pointer; }
 
-#primer-settings{margin-top:18px;padding-top:14px;border-top:1px solid var(--line)}
-#primer-settings h3{margin:0;font-size:14px}
-#primer-settings p{line-height:1.5;color:var(--muted)}
-#primer-accounts{display:grid;gap:8px}
-#primer-accounts button{display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left;white-space:normal;overflow-wrap:anywhere;padding:12px}
-#primer-accounts small{display:block;margin-top:4px;color:var(--muted)}
-#primer-accounts b{font-weight:500;text-align:right}
+#primer-settings,#reset-settings{margin-top:18px;padding-top:14px;border-top:1px solid var(--line)}
+#primer-settings h3,#reset-settings h3{margin:0;font-size:14px}
+#primer-settings p,#reset-settings p{line-height:1.5;color:var(--muted)}
+#primer-accounts,#reset-accounts{display:grid;gap:8px}
+#primer-accounts button,#reset-accounts button{display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left;white-space:normal;overflow-wrap:anywhere;padding:12px}
+#primer-accounts small,#reset-accounts small{display:block;margin-top:4px;color:var(--muted)}
+#primer-accounts b,#reset-accounts b{font-weight:500;text-align:right}
 .primer-dialog .primer-intro,.primer-dialog .field-note{font-size:12px;line-height:1.5}
 .primer-dialog{height:fit-content}
+#reset-form .field{align-content:start}
 .primer-dialog .check-field,.primer-dialog .field>span,.primer-dialog legend{font-size:12px}
 .primer-dialog .primer-days label{padding:8px 9px;font-size:12px}
 .primer-dialog .primer-days{grid-column:1/-1;grid-row:2;min-width:0}
