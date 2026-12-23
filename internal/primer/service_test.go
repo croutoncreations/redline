@@ -891,6 +891,8 @@ func TestPrimerPartnerPingDropsOversizedLinesWhole(t *testing.T) {
 		"split": {start, huge, success + "\n"},
 		// A complete oversized line is dropped the same way.
 		"whole": {start, `{"event":"result","pad":"` + huge + `","result":{"status":"SUCCESS"}}` + "\n"},
+		// An unreadable line after a result may be a later failure.
+		"after": {start, success + "\n", huge + "\n"},
 	} {
 		p := primer.PartnerPinger{Runner: &chunkedRunner{chunks: chunks}}
 		if _, err := p.Ping(context.Background(), settings); err == nil {

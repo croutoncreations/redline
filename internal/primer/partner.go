@@ -99,7 +99,7 @@ func (e *partnerEvents) add(p []byte) {
 		return
 	}
 	if len(e.pending)+len(p) > partnerLineLimit {
-		e.pending, e.discarding = nil, true
+		e.pending, e.discarding, e.success = nil, true, false
 		return
 	}
 	e.pending = append(e.pending, p...)
