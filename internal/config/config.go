@@ -318,6 +318,37 @@ func (p Provider) BankedResetOnExpiry() string {
 	return p.BankedResets.OnExpiry
 }
 
+// ValidateBankedResets checks the banked_resets values. Settings saved from
+// the dashboard use it too, so both routes accept the same values.
+func (p Provider) ValidateBankedResets(usageMonitorEnabled bool) error {
+	for i, raw := range p.BankedResets.RemindBefore {
+		if _, err := positiveDuration(fmt.Sprintf("banked_resets remind_before[%d]", i), raw); err != nil {
+			return err
+		}
+	}
+	if raw := p.BankedResets.RedeemLead; raw != "" {
+		if _, err := positiveDuration("banked_resets redeem_lead", raw); err != nil {
+			return err
+		}
+	}
+	switch p.BankedResetOnExpiry() {
+	case "off", "notify", "redeem":
+	default:
+		return fmt.Errorf("banked_resets on_expiry %q must be off, notify, or redeem", p.BankedResetOnExpiry())
+	}
+	// Redeem mode replaces the redeem-now notification, so reject it where
+	// automatic redemption could never run instead of silently missing expiry.
+	if p.BankedResetOnExpiry() == "redeem" {
+		if !usageMonitorEnabled {
+			return fmt.Errorf("banked_resets on_expiry: redeem requires usage_monitor.enabled: true; use on_expiry: notify otherwise")
+		}
+		if p.EffectiveUsageSource() == "openusage" {
+			return fmt.Errorf("banked_resets on_expiry: redeem needs native reset telemetry and is unavailable with usage_source: openusage; use on_expiry: notify")
+		}
+	}
+	return nil
+}
+
 func (p Provider) BankedResetRedeemLead() time.Duration {
 	if p.BankedResets.RedeemLead == "" {
 		return time.Hour
@@ -805,30 +836,8 @@ func (cfg *Config) validate(validateBootstrapRelay bool) error {
 				return fmt.Errorf("provider %q: policy %q is not defined under policies", name, provider.Policy)
 			}
 		}
-		for i, raw := range provider.BankedResets.RemindBefore {
-			if _, err := positiveDuration(fmt.Sprintf("banked_resets remind_before[%d]", i), raw); err != nil {
-				return fmt.Errorf("provider %q: %w", name, err)
-			}
-		}
-		if raw := provider.BankedResets.RedeemLead; raw != "" {
-			if _, err := positiveDuration("banked_resets redeem_lead", raw); err != nil {
-				return fmt.Errorf("provider %q: %w", name, err)
-			}
-		}
-		switch provider.BankedResetOnExpiry() {
-		case "off", "notify", "redeem":
-		default:
-			return fmt.Errorf("provider %q: banked_resets on_expiry %q must be off, notify, or redeem", name, provider.BankedResetOnExpiry())
-		}
-		// Redeem mode replaces the redeem-now notification, so reject it where
-		// automatic redemption could never run instead of silently missing expiry.
-		if provider.BankedResetOnExpiry() == "redeem" {
-			if !cfg.UsageMonitor.Enabled {
-				return fmt.Errorf("provider %q: banked_resets on_expiry: redeem requires usage_monitor.enabled: true; use on_expiry: notify otherwise", name)
-			}
-			if provider.EffectiveUsageSource() == "openusage" {
-				return fmt.Errorf("provider %q: banked_resets on_expiry: redeem needs native reset telemetry and is unavailable with usage_source: openusage; use on_expiry: notify", name)
-			}
+		if err := provider.ValidateBankedResets(cfg.UsageMonitor.Enabled); err != nil {
+			return fmt.Errorf("provider %q: %w", name, err)
 		}
 		if provider.FiresaleMaxConcurrentRuns < 0 {
 			return fmt.Errorf("provider %q: firesale_max_concurrent_runs must not be negative", name)

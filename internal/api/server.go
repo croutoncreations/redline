@@ -514,6 +514,9 @@ func newServer(
 	mux.HandleFunc("POST /v1/providers/{provider}/banked-resets/redeem", server.redeemBankedReset)
 	mux.HandleFunc("GET /v1/providers/{provider}/banked-resets/redemptions", server.bankedResetRedemptions)
 	mux.HandleFunc("GET /v1/providers/{provider}/banked-resets/choice", server.bankedResetChoice)
+	mux.HandleFunc("GET /v1/providers/{provider}/banked-resets/settings", server.bankedResetSettings)
+	mux.HandleFunc("PUT /v1/providers/{provider}/banked-resets/settings", server.updateBankedResetSettings)
+	mux.HandleFunc("DELETE /v1/providers/{provider}/banked-resets/settings", server.clearBankedResetSettings)
 	mux.HandleFunc("GET /v1/providers/{provider}/status", server.status)
 	mux.HandleFunc("GET /v1/providers/{provider}/candidates", server.providerCandidates)
 	mux.HandleFunc("GET /v1/providers/{provider}/calibration", server.providerCalibration)
@@ -1144,7 +1147,8 @@ func (s *Server) bootstrapDashboardSession(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusUnauthorized, problem{Error: "invalid Redline dashboard token"})
 		return true
 	}
-	token, _, err := s.newDeviceSession(r, "Browser", "browser")
+	// Opened on this machine with the owner token, unlike a paired device.
+	token, _, err := s.createDeviceSession(r, store.DeviceSession{Name: "Browser", Kind: "browser", LocalDashboard: true})
 	if err != nil {
 		writeError(w, err)
 		return true
@@ -1597,26 +1601,45 @@ func (s *Server) monitorProvider(ctx context.Context, providerID string) error {
 	}
 	s.noteCreditsSession(ctx, providerID, s.config.Providers[providerID], usageErr)
 	if usageErr == nil {
-		// Redeem mode only suppresses redeem-now for resets automatic redemption
-		// will actually attempt; on error, every reset falls back to notify.
-		handled, err := s.automaticallyRedeemable(ctx, providerID, configured, snapshot)
-		if err != nil {
-			log.Printf("redline %s automatic banked reset selection failed: %v", providerID, err)
-		}
-		reminders := resetreminder.Checker{
-			Enabled: s.config.Notifications.Enabled && s.config.NotificationEvents()[domain.EventResetExpiring],
-			Store:   s.store, Notifier: s.notifier,
-			AutoRedeems: func(reset decision.BankedReset) bool { return handled[reset.ID] },
-		}
-		if err := reminders.Check(ctx, providerID, configured, snapshot, s.now()); err != nil {
-			log.Printf("redline %s banked reset reminders failed: %v", providerID, err)
-		}
-		if err := s.redeemExpiringBankedReset(ctx, providerID, configured, snapshot); err != nil {
-			log.Printf("redline %s automatic banked reset redemption failed: %v", providerID, err)
-		}
+		s.handleExpiringBankedResets(ctx, providerID, configured, snapshot)
 	}
 	_, tokenErr := s.syncTokens(ctx, providerID)
 	return errors.Join(usageErr, tokenErr, s.reconcileManualFiresales(ctx))
+}
+
+// handleExpiringBankedResets sends due reminders, then spends a due reset if
+// the account's settings say so. If the settings cannot be read it does
+// neither, and the next monitor cycle tries again.
+func (s *Server) handleExpiringBankedResets(ctx context.Context, providerID string, configured config.Provider, snapshot decision.UsageSnapshot) {
+	effective, _, err := s.effectiveBankedResets(ctx, providerID, configured)
+	if err != nil {
+		log.Printf("redline %s banked reset settings failed: %v", providerID, err)
+		return
+	}
+	// Redeem mode only suppresses redeem-now for resets automatic redemption
+	// will actually attempt; on error, every reset falls back to notify.
+	handled, err := s.automaticallyRedeemable(ctx, providerID, effective, snapshot)
+	if err != nil {
+		log.Printf("redline %s automatic banked reset selection failed: %v", providerID, err)
+	}
+	reminders := resetreminder.Checker{
+		Enabled: s.resetRemindersEnabled(),
+		Store:   s.store, Notifier: s.notifier,
+		AutoRedeems: func(reset decision.BankedReset) bool { return handled[reset.ID] },
+	}
+	if err := reminders.Check(ctx, providerID, effective, snapshot, s.now()); err != nil {
+		log.Printf("redline %s banked reset reminders failed: %v", providerID, err)
+	}
+	// Notification hooks can take a while. Read the settings again so a
+	// change saved meanwhile, such as turning this off, is respected.
+	effective, _, err = s.effectiveBankedResets(ctx, providerID, configured)
+	if err != nil {
+		log.Printf("redline %s banked reset settings failed: %v", providerID, err)
+		return
+	}
+	if err := s.redeemExpiringBankedReset(ctx, providerID, effective, snapshot); err != nil {
+		log.Printf("redline %s automatic banked reset redemption failed: %v", providerID, err)
+	}
 }
 
 func (s *Server) providerDecision(w http.ResponseWriter, r *http.Request) {
