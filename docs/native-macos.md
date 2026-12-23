@@ -66,7 +66,8 @@ the app.
   hook logs.
 - User-enabled macOS notifications when a run starts, completes, or fails, for banked-reset
   expiry reminders and redemption successes/failures, announced Codex resets, firesale
-  starts/ends, and accounts that need a new Claude Code sign-in or session key. Reset, firesale
+  starts/ends, and accounts that need a new Claude Code sign-in or session key.
+  **Notifications…** switches each kind on or off. Reset, firesale
   and account alerts read recorded API deliveries using the local bearer token every 20 seconds;
   no external notifier is needed. Enable `notifications.enabled`, list those events,
   and leave `command` empty for record-only mode. Existing history is seeded silently on first
