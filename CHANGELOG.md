@@ -15,7 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   **Errors** channel, account sign-in alerts to **Accounts**, and Codex reset announcements from
   **Resets** (now **Banked resets**) to **Reset announcements**, so each can be turned off without
   missing the others. The new channels start on, even if you had turned **Jobs** or **Resets** off.
-  Job, scheduler and primer alerts on phones now have a title.
+  Job, scheduler and primer alerts now have a `title`, on phones and in hook payloads.
 
 - Start five-hour windows on a schedule or after each reset from the dashboard or CLI. The optional window primer supports Claude Code and Antigravity’s shared Claude and GPT pool.
 
