@@ -95,6 +95,23 @@ struct AccountTraySnapshotTests {
         try data.write(to: URL(fileURLWithPath: directory).appendingPathComponent("\(name).png"))
     }
 
+    @Test func notificationSettingsSwitchesPersistAndRender() throws {
+        let defaults = UserDefaults(suiteName: "redline-notification-settings-\(UUID().uuidString)")!
+        let preferences = NotificationPreferences(defaults: defaults)
+        let model = NotificationSettingsModel(preferences: preferences)
+        model.binding(for: .jobStarted).wrappedValue = false
+        model.binding(for: .jobCompleted).wrappedValue = false
+        #expect(!model.binding(for: .jobStarted).wrappedValue)
+        #expect(!preferences.isEnabled(.jobStarted))
+        #expect(preferences.isEnabled(.jobFailed))
+        let view = NotificationSettingsView(model: model).background(Color(nsColor: .windowBackgroundColor))
+        try render(view, name: "notification-settings")
+        let allowed = size(view).height
+        model.permission = .denied
+        #expect(size(view).height > allowed, "the blocked-by-macOS row is missing")
+        try render(view, name: "notification-settings-denied", appearance: .aqua)
+    }
+
     @Test func sixTilesFitTwoRows() throws {
         let snapshot = try Self.fiveAccounts()
         let tiles = TrayItem.items(snapshot)

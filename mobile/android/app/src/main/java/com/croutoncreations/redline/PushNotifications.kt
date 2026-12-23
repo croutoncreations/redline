@@ -13,11 +13,10 @@ class PushNotifications(private val context: Context) {
     private val manager = context.getSystemService(NotificationManager::class.java)
 
     fun channels() {
-        manager.createNotificationChannels(listOf(
-            NotificationChannel("resets", "Resets", NotificationManager.IMPORTANCE_HIGH),
-            NotificationChannel("firesale", "Firesale", NotificationManager.IMPORTANCE_HIGH),
-            NotificationChannel("jobs", "Jobs", NotificationManager.IMPORTANCE_DEFAULT),
-        ))
+        manager.createNotificationChannels(PushChannel.entries.map {
+            NotificationChannel(it.id, it.label, if (it.urgent) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_DEFAULT)
+                .apply { description = it.description }
+        })
     }
 
     fun post(delivery: PushDelivery, pairingIdentity: String) {

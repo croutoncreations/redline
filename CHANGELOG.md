@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- Choose which notifications you get. **Notifications…** in the macOS menu bar now has a switch for
+  each kind: banked resets, reset announcements, accounts needing attention, job failures, scheduler
+  and primer errors (new on the Mac, off by default), firesales, jobs starting and jobs completing.
+  On Android, failed jobs and scheduler and primer errors move from the **Jobs** channel to a new
+  **Errors** channel, account sign-in alerts to **Accounts**, and Codex reset announcements from
+  **Resets** (now **Banked resets**) to **Reset announcements**, so each can be turned off without
+  missing the others. The new channels start on, even if you had turned **Jobs** or **Resets** off.
+  Job, scheduler and primer alerts on phones now have a title.
+
 - Start five-hour windows on a schedule or after each reset from the dashboard or CLI. The optional window primer supports Claude Code and Antigravity’s shared Claude and GPT pool.
 
 ### Changed

@@ -39,6 +39,15 @@ history silently on first use and persists its highest delivery ID across restar
 reset, firesale or account alert opens the dashboard. Only failed runs, redeem-now reminders,
 failed redemptions and account alerts play a sound (subject to macOS notification settings).
 
+Choose **Notifications…** in the menu-bar app to switch each kind of alert on or off on that Mac:
+banked resets, reset announcements, accounts needing attention, job failures, scheduler and primer
+errors, firesales, jobs starting, and jobs completing (including runs paused at a usage limit). All
+are on except scheduler and primer errors, because scheduler errors can repeat on every pass until
+fixed. Job alerts come from run history, so these switches, not `notifications.events`, control
+them; the other kinds need both the switch and their events listed. Alerts muted here are not
+replayed when switched back on. The switches do not affect the notification hook or phones, which
+have [their own channels](mobile-push.md#behaviour).
+
 Notifications are disabled by default. Set `notifications.enabled: true` to record deliveries.
 An empty or omitted `command` enables **record-only mode**: deliveries are marked `delivered`
 without running an external hook, ready for the native Mac app to display. You must still list
@@ -184,7 +193,7 @@ the twelve supported event types about one second apart. Titles start with `Test
 It returns the delivery record, including `id`, `status`, and `last_error` on failure. Human CLI
 output includes the sent title/message and delivery status; `--json` prints the record (an array
 for `all`). A failed delivery exits non-zero. Native run alerts still use real run transitions;
-only reset, firesale and account test deliveries are displayed by the app. The `reset.announced`
+other test deliveries are displayed by the app if their kind is switched on. The `reset.announced`
 sample is a fake post with a placeholder link. Without `--provider` it reports a completed reset;
 with `--provider ID` it instead offers a [15-minute manual firesale on that account](api.md#manual-firesales-any-provider).
 
