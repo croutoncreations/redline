@@ -275,22 +275,26 @@ run_artifacts_dir: *name
 }
 
 func TestMoveConfigAccountsKeepsAnEditMadeMeanwhile(t *testing.T) {
-	path, accounts := moveFixture(t, moveProviders)
-	edited := readText(t, path) + "# just typed\n"
-	setMoveCheckpoint(t, func(at string) error {
-		if at == "accounts written" {
-			return os.WriteFile(path, []byte(edited), 0o600)
-		}
-		return nil
-	})
-	if _, err := MoveConfigAccounts(path, moveTime); err == nil {
-		t.Fatal("overwrote an edit")
-	}
-	if readText(t, path) != edited {
-		t.Fatal("the edit was lost")
-	}
-	if _, err := os.Stat(accounts); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("accounts file left behind: %v", err)
+	for _, step := range []string{"config read", "backed up", "accounts written"} {
+		t.Run(step, func(t *testing.T) {
+			path, accounts := moveFixture(t, moveProviders)
+			edited := strings.Replace(readText(t, path), "redeem_lead: 1h", "redeem_lead: 3h", 1)
+			setMoveCheckpoint(t, func(at string) error {
+				if at == step {
+					return os.WriteFile(path, []byte(edited), 0o600)
+				}
+				return nil
+			})
+			if _, err := MoveConfigAccounts(path, moveTime); err == nil {
+				t.Fatal("overwrote an edit")
+			}
+			if readText(t, path) != edited {
+				t.Fatal("the edit was lost")
+			}
+			if _, err := os.Stat(accounts); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("accounts file left behind: %v", err)
+			}
+		})
 	}
 }
 

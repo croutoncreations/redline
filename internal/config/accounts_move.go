@@ -56,7 +56,16 @@ func MoveConfigAccounts(path string, now time.Time) (AccountsMove, error) {
 	defer unlock()
 
 	// Another process may have changed either file before the lock was ours.
-	if cfg, err = LoadForService(path); err != nil {
+	// The accounts must come from the same bytes that are rewritten below, or
+	// an edit saved between two reads would be removed without being moved.
+	oldConfig, err := os.ReadFile(path)
+	if err != nil {
+		return move, fmt.Errorf("read config file: %w", err)
+	}
+	if err := moveCheckpoint("config read"); err != nil {
+		return move, err
+	}
+	if cfg, err = loadData(path, oldConfig, false); err != nil {
 		return move, err
 	}
 	if !cfg.hasConfigFileAccounts() {
@@ -90,10 +99,6 @@ func MoveConfigAccounts(path string, now time.Time) (AccountsMove, error) {
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0o222 == 0 {
 		return move, fmt.Errorf("config file %s is not writable", configPath)
-	}
-	oldConfig, err := os.ReadFile(configPath)
-	if err != nil {
-		return move, fmt.Errorf("read config file: %w", err)
 	}
 	oldAccounts, err := os.ReadFile(accountsPath)
 	hadAccounts := err == nil

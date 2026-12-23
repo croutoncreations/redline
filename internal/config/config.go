@@ -629,6 +629,11 @@ func load(path string, validateBootstrapRelay bool) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("read config: %w", err)
 	}
+	return loadData(path, data, validateBootstrapRelay)
+}
+
+// loadData is load for contents already read from path.
+func loadData(path string, data []byte, validateBootstrapRelay bool) (Config, error) {
 	cfg, warnings, err := decode(data)
 	if err != nil {
 		return Config{}, fmt.Errorf("decode config %s: %w", path, err)
