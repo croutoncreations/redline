@@ -60,6 +60,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- The usage-limit hook and notification command no longer inherit Redline's service-only variables (`REDLINE_OPENAI_SESSION_KEY` and the API-credit run markers), matching every other hook Redline starts.
+
 - Cursor on-demand spend no longer shows as fully used when Cursor reports a limit and zero spend but no remaining amount.
 
 - Window primer schedules no longer list one day twice in time zones that change clocks at midnight, such as America/Havana.
