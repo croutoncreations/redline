@@ -147,7 +147,7 @@ func (m *Manager) supplementBankedResets(ctx context.Context, accountID string, 
 	// Native Claude snapshots already asked for grants. OpenUsage carries only
 	// a count and the soonest expiry for both providers, so the per-reset
 	// details (kind, each expiry) come from the native lookup.
-	if m.BankedResets == nil || m.SkipBankedResetProviders[providerKey(snapshot.Provider)] || provider.EffectiveUsageSource() == "openusage" {
+	if m.BankedResets == nil || m.SkipsBankedResets(snapshot.Provider) || provider.EffectiveUsageSource() == "openusage" {
 		return
 	}
 	// The native lookup reads the default login on this Mac. An account bound
@@ -429,6 +429,31 @@ func (m *Manager) Status(accountID string) Status {
 		status.BankedResetsError = state.lastError
 	}
 	return status
+}
+
+// SetSkipBankedResetProviders replaces SkipBankedResetProviders while fetches
+// may be running.
+func (m *Manager) SetSkipBankedResetProviders(skip map[string]bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.SkipBankedResetProviders = skip
+}
+
+// SkipsBankedResets reports whether reset lookups are off for a provider type.
+func (m *Manager) SkipsBankedResets(provider string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.SkipBankedResetProviders[providerKey(provider)]
+}
+
+// ForgetAccount drops an account's collection status, for one that was
+// removed or now reads another login. Rate-limit lockouts belong to the
+// login, not the account, and stay.
+func (m *Manager) ForgetAccount(accountID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.states, accountID)
+	delete(m.accountProviders, accountID)
 }
 
 // fetchNative calls the native source unless the provider is still inside a

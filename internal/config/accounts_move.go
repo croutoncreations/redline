@@ -197,7 +197,7 @@ func (c Config) combinedAccounts(saved []byte, path string) ([]byte, []string, e
 		}
 		moved = append(moved, id)
 		if !present[id] {
-			accounts = append(accounts, managedAccount(id, provider))
+			accounts = append(accounts, ManagedAccountFrom(id, provider))
 		}
 	}
 	sort.Strings(moved)

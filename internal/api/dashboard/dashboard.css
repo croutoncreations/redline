@@ -284,13 +284,21 @@ button:focus-visible,select:focus-visible,summary:focus-visible{outline:2px soli
 .settings-dialog p { font-size: 15px; margin: 20px 0 14px; }
 .settings-close { float: right; background: transparent; border: none; color: inherit; font-size: 24px; padding: 8px 12px; margin: -10px; cursor: pointer; }
 
-#primer-settings,#reset-settings{margin-top:18px;padding-top:14px;border-top:1px solid var(--line)}
-#primer-settings h3,#reset-settings h3{margin:0;font-size:14px}
-#primer-settings p,#reset-settings p{line-height:1.5;color:var(--muted)}
-#primer-accounts,#reset-accounts{display:grid;gap:8px}
-#primer-accounts button,#reset-accounts button{display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left;white-space:normal;overflow-wrap:anywhere;padding:12px}
-#primer-accounts small,#reset-accounts small{display:block;margin-top:4px;color:var(--muted)}
-#primer-accounts b,#reset-accounts b{font-weight:500;text-align:right}
+#account-settings,#primer-settings,#reset-settings{margin-top:18px;padding-top:14px;border-top:1px solid var(--line)}
+#account-settings h3,#primer-settings h3,#reset-settings h3{margin:0;font-size:14px}
+#account-settings p,#primer-settings p,#reset-settings p{line-height:1.5;color:var(--muted)}
+#account-list,#primer-accounts,#reset-accounts{display:grid;gap:8px}
+#account-list button,#primer-accounts button,#reset-accounts button{display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left;white-space:normal;overflow-wrap:anywhere;padding:12px}
+#account-list small,#primer-accounts small,#reset-accounts small{display:block;margin-top:4px;color:var(--muted)}
+#account-list b,#primer-accounts b,#reset-accounts b{font-weight:500;text-align:right}
+#account-list b.problem{color:#ff8f89}
+#account-list{margin-top:14px}
+#add-account{margin-top:8px;padding:10px 12px}
+#account-form .field{align-content:start}
+#account-form p{margin:0;overflow-wrap:anywhere}
+#account-form [hidden]{display:none}
+.account-confirm{border:1px solid #71383a;border-radius:7px;padding:12px;font-size:12px;line-height:1.5}
+.account-confirm button{margin:10px 6px 0 0}
 .primer-dialog .primer-intro,.primer-dialog .field-note{font-size:12px;line-height:1.5}
 .primer-dialog{height:fit-content}
 #reset-form .field{align-content:start}

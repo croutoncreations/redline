@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -65,6 +66,53 @@ func (l *Loop) SetEnabled(enabled bool) {
 	}
 }
 
+// SetProviders replaces the accounts later cycles cover. It does not wait for
+// a running cycle, so dispatch must cope with an account that has just gone.
+func (l *Loop) SetProviders(providers []string) {
+	ordered := append([]string(nil), providers...)
+	sort.Strings(ordered)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.providers = ordered
+	l.status.Providers = l.covered(l.status.Providers)
+}
+
+// covered drops results for accounts no longer in the loop. Callers hold mu.
+func (l *Loop) covered(results []ProviderStatus) []ProviderStatus {
+	kept := make([]ProviderStatus, 0, len(results))
+	for _, result := range results {
+		if slices.Contains(l.providers, result.ProviderAccountID) {
+			kept = append(kept, result)
+		}
+	}
+	return kept
+}
+
+// RunProvider checks one account now, between cycles, leaving the others to
+// their usual schedule.
+func (l *Loop) RunProvider(ctx context.Context, provider string, now time.Time) {
+	l.cycleMu.Lock()
+	defer l.cycleMu.Unlock()
+	l.mu.RLock()
+	run := l.status.Enabled && slices.Contains(l.providers, provider)
+	l.mu.RUnlock()
+	if !run || ctx.Err() != nil {
+		return
+	}
+	result := ProviderStatus{ProviderAccountID: provider, CheckedAt: now}
+	if err := l.dispatch(ctx, provider); err != nil {
+		result.Error = err.Error()
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	results := slices.DeleteFunc(slices.Clone(l.status.Providers), func(other ProviderStatus) bool {
+		return other.ProviderAccountID == provider
+	})
+	results = append(results, result)
+	sort.Slice(results, func(i, j int) bool { return results[i].ProviderAccountID < results[j].ProviderAccountID })
+	l.status.Providers = l.covered(results)
+}
+
 func (l *Loop) isEnabled() bool {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
@@ -117,10 +165,11 @@ func (l *Loop) RunCycle(ctx context.Context, now time.Time) {
 	}
 	l.mu.Lock()
 	l.status.Running = true
+	providers := l.providers
 	l.mu.Unlock()
 
-	results := make([]ProviderStatus, 0, len(l.providers))
-	for _, provider := range l.providers {
+	results := make([]ProviderStatus, 0, len(providers))
+	for _, provider := range providers {
 		if ctx.Err() != nil {
 			break
 		}
@@ -135,7 +184,7 @@ func (l *Loop) RunCycle(ctx context.Context, now time.Time) {
 	l.status.Running = false
 	l.status.LastCycleAt = timePointer(now)
 	l.status.NextCycleAt = timePointer(next)
-	l.status.Providers = results
+	l.status.Providers = l.covered(results)
 	l.mu.Unlock()
 }
 

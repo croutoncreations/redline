@@ -598,9 +598,9 @@ func (a ManagedAccount) ProviderConfig() Provider {
 	}
 }
 
-// managedAccount is the inverse of ProviderConfig. Every Provider field must
+// ManagedAccountFrom is the inverse of ProviderConfig. Every Provider field must
 // be carried here; TestManagedAccountHoldsEveryProviderField checks that.
-func managedAccount(id string, p Provider) ManagedAccount {
+func ManagedAccountFrom(id string, p Provider) ManagedAccount {
 	return ManagedAccount{
 		ID: id, DuetIdentity: p.DuetIdentity, Provider: p.Provider, UsageSource: p.UsageSource,
 		OpenUsageURL: p.OpenUsageURL, OpenUsageCard: p.OpenUsageCard, ClaudeConfigDir: p.ClaudeConfigDir, Label: p.Label,
@@ -618,11 +618,11 @@ func managedAccount(id string, p Provider) ManagedAccount {
 // covers every field and treats an absent list like the empty one it means.
 func SameAccountSettings(a, b Provider) bool {
 	encode := func(p Provider) ([]byte, error) {
-		p = managedAccount("", p).ProviderConfig()
+		p = ManagedAccountFrom("", p).ProviderConfig()
 		p.ClaudeConfigDir = NormalizeClaudeConfigDir(p.ClaudeConfigDir)
 		reserve := p.EffectiveSessionReserve()
 		p.SessionReserve = &reserve
-		return yaml.Marshal(managedAccount("", p))
+		return yaml.Marshal(ManagedAccountFrom("", p))
 	}
 	first, err := encode(a)
 	if err != nil {

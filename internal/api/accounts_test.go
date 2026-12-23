@@ -79,13 +79,13 @@ func TestAccountLifecycleWritesOnlyTheAccountsFile(t *testing.T) {
 		"id": "claude-client", "provider": "claude", "label": "Client", "usage_source": "openusage",
 		"openusage_url": "http://127.0.0.1:6736", "openusage_card": "claude@ab12cd34",
 	})
-	if status != http.StatusCreated || !body.RestartRequired {
+	if status != http.StatusCreated || body.RestartRequired {
 		t.Fatalf("create = %d %s", status, raw)
 	}
 	var added bool
 	for _, account := range body.Accounts {
 		if account.ID == "claude-client" {
-			added = account.Pending == "add" && account.Origin == "managed" && !account.Running &&
+			added = account.Pending == "" && account.Origin == "managed" && account.Running &&
 				strings.Contains(account.SignIn, "OpenUsage") && strings.Contains(account.SignIn, "never asks for a password")
 		}
 		if account.ID == "claude-main" && account.Origin != "config" {
@@ -93,7 +93,7 @@ func TestAccountLifecycleWritesOnlyTheAccountsFile(t *testing.T) {
 		}
 	}
 	if !added {
-		t.Fatalf("new account not listed as pending add: %s", raw)
+		t.Fatalf("new account not listed as running: %s", raw)
 	}
 	info, err := os.Stat(accountsPath)
 	if err != nil || info.Mode().Perm() != 0o600 {
@@ -268,9 +268,7 @@ policies:
 		t.Fatalf("states = %v", states)
 	}
 
-	// Switching a running account off is pending until restart, and the list
-	// says it is off, so a client's toggle offers to turn it back on, which
-	// cancels the pending change.
+	// Switching a running account off and on applies at once.
 	find := func(body accountsBody) (disabled bool, pending string) {
 		for _, account := range body.Accounts {
 			if account.ID == "claude-client" {
@@ -284,7 +282,7 @@ policies:
 		t.Fatalf("disable = %d %s", status, raw)
 	}
 	_, body, _ = accountRequest(t, http.MethodGet, server.URL+"/v1/accounts", nil)
-	if disabled, pending := find(body); !disabled || pending != "disable" || !body.RestartRequired {
+	if disabled, pending := find(body); !disabled || pending != "" || body.RestartRequired {
 		t.Fatalf("after disable: disabled=%v pending=%q restart=%v", disabled, pending, body.RestartRequired)
 	}
 	if status, _, raw := accountRequest(t, http.MethodPatch, server.URL+"/v1/accounts/claude-client", map[string]any{"disabled": false}); status != http.StatusOK {
@@ -437,8 +435,7 @@ func TestCardErrorEmailNeverReachesTheDashboard(t *testing.T) {
 	}
 }
 
-// A removed or switched-off managed account cannot gain a profile before the
-// restart that applies the change.
+// A removed or switched-off managed account cannot gain a profile.
 func TestProfilesCannotTargetALeavingAccount(t *testing.T) {
 	directory := t.TempDir()
 	if err := config.WriteManagedAccounts(filepath.Join(directory, "accounts.yaml"), []config.ManagedAccount{
@@ -468,7 +465,7 @@ func TestProfilesCannotTargetALeavingAccount(t *testing.T) {
 	}
 	raw, _ := io.ReadAll(response.Body)
 	response.Body.Close()
-	if response.StatusCode != http.StatusConflict || !strings.Contains(string(raw), "removed") {
+	if response.StatusCode != http.StatusBadRequest || !strings.Contains(string(raw), "not configured") {
 		t.Fatalf("profile on removed account = %d %s", response.StatusCode, raw)
 	}
 }
@@ -480,7 +477,7 @@ func TestDuetNativeSetup(t *testing.T) {
 	}
 	server, db, path := accountsServer(t, "http://127.0.0.1:1")
 	code, body, raw := accountRequest(t, http.MethodPost, server.URL+"/v1/accounts", map[string]any{"id": "duet-mac", "provider": "duet", "duet_beta": true})
-	if code != http.StatusCreated || !body.RestartRequired || !strings.Contains(raw, "Keep Duet running") {
+	if code != http.StatusCreated || body.RestartRequired || !strings.Contains(raw, "Keep Duet running") {
 		t.Fatalf("setup: %d %s", code, raw)
 	}
 	saved, err := config.ReadManagedAccounts(path)

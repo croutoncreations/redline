@@ -481,7 +481,7 @@ func TestManagedAccountHoldsEveryProviderField(t *testing.T) {
 	var provider Provider
 	fill(t, reflect.ValueOf(&provider).Elem())
 	path := filepath.Join(t.TempDir(), "accounts.yaml")
-	if err := WriteManagedAccounts(path, []ManagedAccount{managedAccount("a", provider)}); err != nil {
+	if err := WriteManagedAccounts(path, []ManagedAccount{ManagedAccountFrom("a", provider)}); err != nil {
 		t.Fatal(err)
 	}
 	saved, err := ReadManagedAccounts(path)
@@ -489,7 +489,7 @@ func TestManagedAccountHoldsEveryProviderField(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := saved[0].ProviderConfig(); !reflect.DeepEqual(got, provider) {
-		t.Fatalf("lost a setting; add it to ManagedAccount, ProviderConfig and managedAccount\n got %#v\nwant %#v", got, provider)
+		t.Fatalf("lost a setting; add it to ManagedAccount, ProviderConfig and ManagedAccountFrom\n got %#v\nwant %#v", got, provider)
 	}
 	// Each setting on its own must count as a difference.
 	for i := range reflect.TypeFor[Provider]().NumField() {

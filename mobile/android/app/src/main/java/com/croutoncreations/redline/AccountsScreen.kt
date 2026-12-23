@@ -257,7 +257,7 @@ private fun AccountCard(account: AccountEntry, onRename: () -> Unit, onToggle: (
                     ActionChip("Remove", danger = true, onClick = onRemove)
                 }
             } else {
-                Text("Set in the Mac's Redline config file; change it there.", color = TextMuted, fontSize = 11.sp)
+                Text("Still in the Mac's Redline config file. The Redline log there says why.", color = TextMuted, fontSize = 11.sp)
             }
         }
     }

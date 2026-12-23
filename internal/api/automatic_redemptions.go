@@ -131,7 +131,7 @@ func (s *Server) expiredBankedReset(ctx context.Context, a store.AutomaticBanked
 			}
 		}
 	}
-	if s.notifier == nil || !s.config.Notifications.Enabled || !s.config.NotificationEvents()[domain.EventResetRedeemFailed] {
+	if s.notifier == nil || !s.cfg().Notifications.Enabled || !s.cfg().NotificationEvents()[domain.EventResetRedeemFailed] {
 		return nil
 	}
 	noticeAt := a.ExpiresAt
@@ -152,5 +152,5 @@ func (s *Server) expiredBankedReset(ctx context.Context, a store.AutomaticBanked
 	if !a.ExpiresAt.IsZero() {
 		data["expires_at"] = a.ExpiresAt.UTC().Format(time.RFC3339)
 	}
-	return s.notifier.Notify(ctx, notification.WithMessage(domain.NotificationEvent{Version: 1, Type: domain.EventResetRedeemFailed, OccurredAt: now.UTC(), ProviderAccountID: a.ProviderAccountID, Data: data}, s.config.Providers[a.ProviderAccountID].Provider))
+	return s.notifier.Notify(ctx, notification.WithMessage(domain.NotificationEvent{Version: 1, Type: domain.EventResetRedeemFailed, OccurredAt: now.UTC(), ProviderAccountID: a.ProviderAccountID, Data: data}, s.cfg().Providers[a.ProviderAccountID].Provider))
 }

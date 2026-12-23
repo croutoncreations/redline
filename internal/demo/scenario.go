@@ -195,6 +195,13 @@ func CreateForProvider(ctx context.Context, scenario, provider, root string, now
 	}
 	now = now.UTC()
 	cfg := fixtureConfig(root, scenario, provider)
+	accounts := make([]config.ManagedAccount, 0, len(cfg.Providers))
+	for id, account := range cfg.Providers {
+		accounts = append(accounts, config.ManagedAccountFrom(id, account))
+	}
+	if err := config.WriteManagedAccounts(cfg.AccountsFilePath(), accounts); err != nil {
+		return nil, err
+	}
 	database, err := store.Open(cfg.Database)
 	if err != nil {
 		return nil, err
@@ -264,7 +271,13 @@ func fixtureConfig(root, scenario, provider string) config.Config {
 			WindowWeeklyCost: .05, Policy: "standard",
 			APICredits: &config.APICredits{OrganizationID: "00000000-0000-4000-8000-00000000c1a0"}}
 	}
+	managed := make(map[string]bool, len(providers))
+	for id := range providers {
+		managed[id] = true
+	}
 	return config.Config{
+		// Never read: it places the demo's accounts file in its own folder.
+		ConfigPath: filepath.Join(root, "redline.yaml"), ManagedAccounts: managed,
 		Database: filepath.Join(root, "redline-demo.db"), RunArtifactsDir: filepath.Join(root, "runs"),
 		ActivePolicy: "standard", MaxSnapshotAge: "15m", DemoScenario: label,
 		Scheduler:    config.Scheduler{Enabled: true, PollInterval: "5m"},

@@ -24,7 +24,7 @@ func (s *Server) profileOptions(w http.ResponseWriter, r *http.Request) {
 	catalog := s.catalog
 	s.catalogMu.Unlock()
 	// Discovery must not interact with the app or refresh its usage.
-	for id, p := range s.config.Providers {
+	for id, p := range s.cfg().Providers {
 		if !p.IsDuet() || duet.Expired(s.now()) {
 			continue
 		}
