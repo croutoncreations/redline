@@ -369,7 +369,8 @@ func validateDemoListen(address string) error {
 	if ip == nil || !ip.IsLoopback() {
 		return fmt.Errorf("demo mode only listens on an explicit loopback IP")
 	}
-	if port == "7436" {
+	// Compare numerically: "07436" binds the same port as "7436".
+	if number, err := strconv.Atoi(port); err == nil && number == 7436 {
 		return fmt.Errorf("demo mode refuses Redline's production port 7436")
 	}
 	return nil
