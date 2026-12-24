@@ -360,9 +360,9 @@ func (w claudeWindow) normalized(key, label, role string, period time.Duration) 
 }
 
 type claudeLimit struct {
-	Kind     string  `json:"kind"`
-	Percent  float64 `json:"percent"`
-	ResetsAt string  `json:"resets_at"`
+	Kind     string   `json:"kind"`
+	Percent  *float64 `json:"percent"`
+	ResetsAt string   `json:"resets_at"`
 	Scope    struct {
 		Model struct {
 			DisplayName string `json:"display_name"`
@@ -618,6 +618,9 @@ func parseClaude(body []byte, now time.Time) (decision.UsageSnapshot, error) {
 		if limit.Kind != "weekly_scoped" || !strings.EqualFold(limit.Scope.Model.DisplayName, "Fable") {
 			continue
 		}
+		if limit.Percent == nil {
+			return decision.UsageSnapshot{}, fmt.Errorf("native claude Fable limit percent is missing")
+		}
 		resetText := limit.ResetsAt
 		resetInferred := false
 		if strings.TrimSpace(resetText) == "" {
@@ -628,7 +631,7 @@ func parseClaude(body []byte, now time.Time) (decision.UsageSnapshot, error) {
 			resetInferred = true
 			snapshot.Confidence = "medium"
 		}
-		_, fable, err := normalizedWindow("model:fable:weekly", "Fable", "weekly", limit.Percent, resetText, 7*24*time.Hour)
+		_, fable, err := normalizedWindow("model:fable:weekly", "Fable", "weekly", *limit.Percent, resetText, 7*24*time.Hour)
 		if err != nil {
 			return decision.UsageSnapshot{}, err
 		}
