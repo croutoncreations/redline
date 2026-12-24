@@ -1163,11 +1163,87 @@ func rewriteTimestampColumn(ctx context.Context, tx *sql.Tx, table, column strin
 		if normalized == row.value {
 			continue
 		}
+		if table == "usage_snapshots" && column == "observed_at" {
+			// Spellings of one instant ("…Z", "…+05:00", with or without
+			// fractional seconds) were distinct to the identity index but
+			// collapse here. Keep the newest, as migration 15 did.
+			skip, err := dropSupersededSnapshot(ctx, tx, row.rowID, normalized)
+			if err != nil {
+				return err
+			}
+			if skip {
+				continue
+			}
+		}
 		if _, err := update.ExecContext(ctx, normalized, row.rowID); err != nil {
 			return fmt.Errorf("normalize %s.%s timestamps: %w", table, column, err)
 		}
 	}
 	return nil
+}
+
+// dropSupersededSnapshot resolves a collision on the snapshot identity index
+// before snapshot rowID is rewritten to observed_at = normalized. It deletes
+// older snapshots that would collide and reports true when rowID itself is the
+// older one and was deleted, so the caller must not update it.
+func dropSupersededSnapshot(ctx context.Context, tx *sql.Tx, rowID int64, normalized string) (bool, error) {
+	columns, err := tx.QueryContext(ctx, `SELECT name FROM pragma_index_info('idx_usage_snapshots_identity') WHERE name <> 'observed_at'`)
+	if err != nil {
+		return false, fmt.Errorf("read snapshot identity index: %w", err)
+	}
+	var match strings.Builder
+	for columns.Next() {
+		var name string
+		if err := columns.Scan(&name); err != nil {
+			columns.Close()
+			return false, fmt.Errorf("read snapshot identity index: %w", err)
+		}
+		fmt.Fprintf(&match, ` AND o.%[1]s IS (SELECT %[1]s FROM usage_snapshots WHERE id = ?)`, name)
+	}
+	if err := columns.Err(); err != nil {
+		columns.Close()
+		return false, fmt.Errorf("read snapshot identity index: %w", err)
+	}
+	columns.Close()
+	if match.Len() == 0 {
+		return false, nil
+	}
+	args := []any{normalized, rowID}
+	for range strings.Count(match.String(), "(SELECT") {
+		args = append(args, rowID)
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT o.id FROM usage_snapshots o WHERE o.observed_at = ? AND o.id <> ?`+match.String(), args...)
+	if err != nil {
+		return false, fmt.Errorf("find duplicate snapshots: %w", err)
+	}
+	var others []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return false, fmt.Errorf("find duplicate snapshots: %w", err)
+		}
+		others = append(others, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return false, fmt.Errorf("find duplicate snapshots: %w", err)
+	}
+	rows.Close()
+	for _, id := range others {
+		loser := id
+		if id > rowID {
+			loser = rowID
+		}
+		// Allowance windows go with it through ON DELETE CASCADE.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM usage_snapshots WHERE id = ?`, loser); err != nil {
+			return false, fmt.Errorf("drop superseded duplicate snapshot: %w", err)
+		}
+		if loser == rowID {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func migrateOperationsV3(ctx context.Context, tx *sql.Tx) error {
