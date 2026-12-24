@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +17,20 @@ import (
 // A Gatepost database under a directory whose name contains URI characters
 // ("?" starts SQLite's query string) must still be read from that path.
 func TestLoadGatepostReadsDatabaseWhosePathHasQuestionMark(t *testing.T) {
-	directory := filepath.Join(t.TempDir(), "what? data")
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not allow ? in directory names")
+	}
+	assertLoadsGatepostFromDirectory(t, "what? data")
+}
+
+// "#", "%" and spaces are URI characters that Windows also allows in names.
+func TestLoadGatepostReadsDatabaseWhosePathHasFragmentAndPercent(t *testing.T) {
+	assertLoadsGatepostFromDirectory(t, "100% #1 data")
+}
+
+func assertLoadsGatepostFromDirectory(t *testing.T, name string) {
+	t.Helper()
+	directory := filepath.Join(t.TempDir(), name)
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		t.Fatal(err)
 	}
