@@ -86,7 +86,16 @@ func ExpandHome(path string) (string, error) {
 // openReadOnly opens another tool's database by file URI so a "?" or "#" in
 // its path is not read as the start of a query string, which would open (and
 // create) a different, empty database. Read-only also keeps Redline from ever
-// writing to Gatepost's file.
+// writing to Gatepost's file. The path is made absolute first: a relative
+// path would otherwise become the URI's authority.
 func openReadOnly(path string) (*sql.DB, error) {
-	return sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}).String())
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	uriPath := filepath.ToSlash(absolute)
+	if !strings.HasPrefix(uriPath, "/") {
+		uriPath = "/" + uriPath
+	}
+	return sql.Open("sqlite", (&url.URL{Scheme: "file", Path: uriPath, RawQuery: "mode=ro"}).String())
 }

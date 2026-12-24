@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,7 +21,34 @@ func TestLoadGatepostReadsDatabaseWhosePathHasQuestionMark(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(directory, "viewer.db")
-	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path}).String())
+	writeGatepostDatabase(t, path)
+	assertLoadsGatepostObservation(t, path)
+}
+
+// A relative gatepost_database path must open relative to the working
+// directory, not become the authority of the file URI.
+func TestLoadGatepostReadsDatabaseAtRelativePath(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, path := range []string{"viewer.db", filepath.Join(".", "nested", "viewer.db")} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeGatepostDatabase(t, path)
+		assertLoadsGatepostObservation(t, path)
+	}
+}
+
+func writeGatepostDatabase(t *testing.T, path string) {
+	t.Helper()
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uriPath := filepath.ToSlash(absolute)
+	if !strings.HasPrefix(uriPath, "/") {
+		uriPath = "/" + uriPath
+	}
+	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: uriPath}).String())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +60,10 @@ INSERT INTO messages VALUES ('s1', 2, 'assistant', 1784300001000, 'opus', 120, 3
 		t.Fatal(err)
 	}
 	_ = db.Close()
+}
 
+func assertLoadsGatepostObservation(t *testing.T, path string) {
+	t.Helper()
 	got, err := tokenlog.LoadGatepost(context.Background(), path, "claude", time.Time{})
 	if err != nil {
 		t.Fatal(err)
