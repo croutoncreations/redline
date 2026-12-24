@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,7 +28,7 @@ func LoadGatepost(ctx context.Context, path, provider string, after time.Time) (
 	if _, err := os.Stat(resolved); err != nil {
 		return nil, fmt.Errorf("open Gatepost token log: %w", err)
 	}
-	db, err := sql.Open("sqlite", resolved)
+	db, err := openReadOnly(resolved)
 	if err != nil {
 		return nil, fmt.Errorf("open Gatepost token log: %w", err)
 	}
@@ -80,4 +81,12 @@ func ExpandHome(path string) (string, error) {
 		return filepath.Join(home, strings.TrimPrefix(path, "~/")), nil
 	}
 	return path, nil
+}
+
+// openReadOnly opens another tool's database by file URI so a "?" or "#" in
+// its path is not read as the start of a query string, which would open (and
+// create) a different, empty database. Read-only also keeps Redline from ever
+// writing to Gatepost's file.
+func openReadOnly(path string) (*sql.DB, error) {
+	return sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}).String())
 }
