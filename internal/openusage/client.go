@@ -211,6 +211,11 @@ func Parse(data []byte, provider string) (decision.UsageSnapshot, error) {
 			}
 			continue
 		}
+		if line.Used == nil {
+			// An absent used field is not zero use; reading it that way would
+			// publish a full allowance from an incomplete response.
+			return decision.UsageSnapshot{}, fmt.Errorf("line %q: used is missing", line.Label)
+		}
 		resetInferred := false
 		var reset time.Time
 		if strings.TrimSpace(line.ResetsAt) == "" && scope == "model" && role == "weekly" && !accountWeeklyReset.IsZero() {
