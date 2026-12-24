@@ -1825,6 +1825,15 @@ test('focusable help icons expose their help text to assistive technology', asyn
   }
 });
 
+test('expanded usage meters name their window so screen readers can tell them apart', async ({ page }) => {
+  await loadDashboard(page);
+  await page.getByRole('button', { name: 'Show Claude usage details' }).click();
+  const detail = page.locator('[data-provider-id="claude-main"] .provider-detail');
+  await expect(detail.getByRole('progressbar', { name: /^5-hour window: \d+% remaining$/ })).toHaveCount(1);
+  await expect(detail.getByRole('progressbar', { name: /^weekly allowance: \d+% remaining$/ })).toHaveCount(1);
+  await expect(detail.getByRole('progressbar', { name: /^\d+% remaining$/ })).toHaveCount(0);
+});
+
 test('help icon text stays out of the names of the controls they label', async ({ page }) => {
   await loadDashboard(page);
   await page.getByRole('button', { name: 'Profiles' }).click();
