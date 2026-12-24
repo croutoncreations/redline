@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -81,7 +82,7 @@ func analyze(plan Plan, resultsDir string) Outcome {
 		optionalRepro := false
 		for _, name := range pkg.run() {
 			id := testID(pkg.Dir, name)
-			required := !contains(pkg.Optional, name)
+			required := !slices.Contains(pkg.Optional, name)
 			if base.runs[name] > 1 || head.runs[name] > 1 {
 				return Outcome{Inconclusive: true, Message: fmt.Sprintf(
 					"%s: ambiguous, %d results on base and %d on head (same name in the internal and external test packages)",
@@ -124,15 +125,6 @@ func analyze(plan Plan, resultsDir string) Outcome {
 	out.Pass = true
 	out.Message = fmt.Sprintf("Tests %v failed on base, passed on head", out.TestIDs)
 	return out
-}
-
-func contains(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
 }
 
 func parseResultFile(file string) (runResult, error) {
