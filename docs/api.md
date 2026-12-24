@@ -70,6 +70,27 @@ body `{"name":"Pixel 9","kind":"mobile"}`, response `201`
 before device sessions hold the owner token; they call this once to move to a scoped, revocable
 credential without re-pairing. A device session calling it gets `403`.
 
+## Pairing status and relay management
+
+All of these are owner only; a paired device gets `403`.
+
+`GET /v1/pairing/status` takes the pairing token in an `X-Redline-Pairing-Token` header (never a
+path or query string) and returns `{"status":"pending"|"redeemed"|"expired"}`; a missing header is
+`400`. The Mac app uses it to see whether a phone has redeemed the code.
+
+The `/v1/relay/*` endpoints back `redline relay` and the dashboard's relay settings; every one
+returns `503` (`management_unavailable`) when the service cannot manage the relay.
+`GET /v1/relay/status` returns the relay state. `POST /v1/relay/configure` takes
+`{"mode":"hosted"|"self_hosted"|"off","url","license_key","label"}` (`url` and `license_key` are
+optional and the key is never echoed) and returns the new state. `GET /v1/relay/devices` returns
+`{"devices":[...]}`, the Macs activated on the license, and `DELETE /v1/relay/devices/{id}` removes
+one (`204`). `POST /v1/relay/portal` returns `{"url":"..."}`, a fresh short-lived subscription
+portal link. `POST /v1/relay/deactivate` releases this Mac's seat and returns the state.
+`POST /v1/relay/signin` with `{"label":"..."}` starts the browser sign-in, `GET` reports its
+progress, and `DELETE` cancels it; each returns the sign-in status. Failures use stable `code`
+values with matching HTTP statuses, for example `invalid_key` (`422`), `no_seat` and `lapsed`
+(`409`), `rate_limited` (`429`) and `issuer_unavailable` (`503`).
+
 ## Push registrations
 
 See [push notifications](push-notifications.md) for configuration, privacy, validation, and examples.
@@ -164,8 +185,19 @@ GET  /v1/health/details?window={duration}
 GET  /v1/dashboard
 GET  /v1/dashboard/events
 GET  /v1/cursor-usage
+GET|POST /v1/accounts
+PATCH|DELETE /v1/accounts/{account}
+GET  /v1/accounts/discover/{provider}?openusage_url={loopback-url}
 POST /v1/pairing
+GET  /v1/pairing/status
 POST /v1/pairing/redeem
+GET  /v1/relay/status
+POST /v1/relay/configure
+GET  /v1/relay/devices
+DELETE /v1/relay/devices/{id}
+POST /v1/relay/portal
+POST /v1/relay/deactivate
+POST|GET|DELETE /v1/relay/signin
 GET  /v1/devices
 POST /v1/devices/session
 DELETE /v1/devices/{id}
