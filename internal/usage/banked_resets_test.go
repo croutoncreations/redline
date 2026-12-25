@@ -572,6 +572,31 @@ func TestRedeemingOneUseOfAGrantKeepsTheRest(t *testing.T) {
 	}
 }
 
+// A paused or not-yet-started reset stays listed but cannot be spent, so its
+// deadline must not become the next expiry once another reset is redeemed.
+func TestRedeemingAResetKeepsHeldDeadlinesOutOfTheNextExpiry(t *testing.T) {
+	now := time.Date(2026, 10, 29, 15, 0, 0, 0, time.UTC)
+	held, soon, later, starts := now.Add(24*time.Hour), now.Add(8*24*time.Hour), now.Add(9*24*time.Hour), now.Add(12*time.Hour)
+	for name, heldReset := range map[string]decision.BankedReset{
+		"paused":      {ID: "held", ExpiresAt: &held, ResetsLeft: 1, Paused: true},
+		"not started": {ID: "held", ExpiresAt: &held, ResetsLeft: 1, StartsAt: &starts},
+	} {
+		t.Run(name, func(t *testing.T) {
+			resets := &fakeResets{results: []resetResult{{resets: &decision.BankedResets{Available: 2, NextExpiresAt: &soon,
+				Details: []decision.BankedReset{heldReset, {ID: "soon", ExpiresAt: &soon, ResetsLeft: 1}, {ID: "later", ExpiresAt: &later, ResetsLeft: 1}}}}}}
+			manager := usage.NewManager(repeatSource(claudeSnapshot(now), 3), &fakeSource{name: "native"}, func() time.Time { return now })
+			manager.BankedResets = resets
+			fetch(t, manager, "claude-main", autoClaude())
+
+			manager.ForgetBankedReset(autoClaude(), "soon")
+			got := fetch(t, manager, "claude-main", autoClaude())
+			if got.BankedResets == nil || *got.BankedResets != 1 || got.BankedResetsExpireAt == nil || !got.BankedResetsExpireAt.Equal(later) {
+				t.Fatalf("count=%v next expiry=%v, want 1 expiring %v", got.BankedResets, got.BankedResetsExpireAt, later)
+			}
+		})
+	}
+}
+
 // The Codex credit-details endpoint is separate from wham/usage, so a 429 on
 // it backs off only further detail lookups and never blocks usage collection.
 func TestCodexResetDetailsFailureKeepsCacheWithoutNativeLockout(t *testing.T) {
