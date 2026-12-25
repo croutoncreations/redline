@@ -101,6 +101,12 @@ hooks are recorded by the notification service but not retried. Disabled/filtere
 do not claim delivery. See [public reset signals](reset-signal-preview.md#optional-monitoring-and-announcement-alerts)
 for cached API/CLI access and interpretation limits.
 
+### Times in messages
+
+Payload messages give reset times and deadlines in UTC (`Thu 19:19 UTC`), which is what hooks and
+the API receive. The Mac and Android apps show the device's own time instead. Android
+shows local time only. The Mac app adds UTC after it, `Thu 12:19 PM · 19:19 UTC`, unless the two match.
+
 ### Firesale transitions
 
 Announcement-triggered sales emit these same events once per provider episode, using durable
