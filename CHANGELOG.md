@@ -96,6 +96,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Codex jobs no longer pause an account when a failed run's command output or agent message says
   “not logged in” or “login required”. Redline checks Codex’s stderr and its own error events.
 
+- Detailed health and the dashboard no longer count a run that is queued to resume after a usage limit as a failed job.
+
 ## [0.1.14] - 2026-12-21
 
 ### Highlights
