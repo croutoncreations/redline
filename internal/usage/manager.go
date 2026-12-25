@@ -372,6 +372,9 @@ func (m *Manager) fetchUsage(ctx context.Context, accountID string, provider con
 	// the best thing to show, and it keeps holding dispatch.
 	var sourceStale decision.UsageSnapshot
 	var sourceStaleRaw []byte
+	// Why OpenUsage was passed over on this fetch, for the error returned if
+	// the native collector then fails too.
+	var openUsageErr error
 	if active == "openusage" || shouldProbe {
 		snapshot, raw, err := m.OpenUsage.Fetch(ctx, provider)
 		fetchedAt := m.Now().UTC()
@@ -389,6 +392,7 @@ func (m *Manager) fetchUsage(ctx context.Context, accountID string, provider con
 			return snapshot, raw, nil
 		}
 		if active == "openusage" {
+			openUsageErr = err
 			failures := m.failure(accountID, err)
 			if !freshnessFailure && failures < m.failureLimit() {
 				return decision.UsageSnapshot{}, nil, fmt.Errorf("openusage usage source: %w", err)
@@ -407,6 +411,10 @@ func (m *Manager) fetchUsage(ctx context.Context, accountID string, provider con
 		m.nativeFailure(accountID, err)
 		if active == "openusage" && !sourceStale.ObservedAt.IsZero() {
 			return sourceStale, sourceStaleRaw, nil
+		}
+		if openUsageErr != nil {
+			// %v, not %w: callers classify this failure by the native cause.
+			return decision.UsageSnapshot{}, nil, fmt.Errorf("native usage source: %w (openusage usage source failed first: %v)", err, openUsageErr)
 		}
 		return decision.UsageSnapshot{}, nil, fmt.Errorf("native usage source: %w", err)
 	}
@@ -562,13 +570,16 @@ func (m *Manager) fetch(ctx context.Context, accountID string, provider config.P
 
 func (m *Manager) snapshotError(snapshot decision.UsageSnapshot, now time.Time) error {
 	if snapshot.ObservedAt.IsZero() {
-		return fmt.Errorf("usage snapshot has no observation timestamp")
+		return fmt.Errorf("usage snapshot has no observation timestamp; the source's response is incomplete")
 	}
 	if snapshot.ObservedAt.After(now) {
-		return fmt.Errorf("usage snapshot is from the future")
+		return fmt.Errorf("usage snapshot is from the future (observed %s); check this computer's clock",
+			snapshot.ObservedAt.UTC().Format(time.RFC3339))
 	}
 	if now.Sub(snapshot.ObservedAt) > m.maxSnapshotAge() {
-		return fmt.Errorf("usage snapshot is stale")
+		// Ends in "usage snapshot is stale": the dashboard matches that suffix.
+		return fmt.Errorf("observed %s, older than max_snapshot_age %s: usage snapshot is stale",
+			snapshot.ObservedAt.UTC().Format(time.RFC3339), m.maxSnapshotAge())
 	}
 	return nil
 }

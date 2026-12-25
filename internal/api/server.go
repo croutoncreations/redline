@@ -474,6 +474,14 @@ func newServer(
 	server.scheduler = autoscheduler.NewLoop(cfg.Scheduler.Enabled, interval, providers, server.dispatchAutomatic)
 	monitorInterval, _ := cfg.UsageMonitorInterval()
 	server.usageMonitor = autoscheduler.NewLoop(cfg.UsageMonitor.Enabled, monitorInterval, providers, server.monitorProvider)
+	server.scheduler.LogFailures(autoscheduler.FailureLog{Name: "scheduler", Redact: openusage.RedactEmails,
+		Hint: func(account string) string {
+			return "no job was started; history: `redline scheduler attempts --provider " + account + "`"
+		}})
+	server.usageMonitor.LogFailures(autoscheduler.FailureLog{Name: "usage monitor", Redact: openusage.RedactEmails,
+		Hint: func(account string) string {
+			return "to retry usage collection now: `redline usage refresh --provider " + account + "`"
+		}})
 	server.primer = server.newPrimerService()
 	resetInterval, _ := cfg.ResetSignalsInterval()
 	server.resetSignalFetcher = resetsignal.Fetcher{Now: now}
@@ -1603,8 +1611,19 @@ func (s *Server) monitorProvider(ctx context.Context, providerID string) error {
 	if usageErr == nil {
 		s.handleExpiringBankedResets(ctx, providerID, configured, snapshot)
 	}
+	// The three steps run regardless of each other, so each error names its own.
+	if usageErr != nil {
+		usageErr = fmt.Errorf("collect usage: %w", usageErr)
+	}
 	_, tokenErr := s.syncTokens(ctx, providerID)
-	return errors.Join(usageErr, tokenErr, s.reconcileManualFiresales(ctx))
+	if tokenErr != nil {
+		tokenErr = fmt.Errorf("sync token usage: %w", tokenErr)
+	}
+	firesaleErr := s.reconcileManualFiresales(ctx)
+	if firesaleErr != nil {
+		firesaleErr = fmt.Errorf("reconcile manual firesales: %w", firesaleErr)
+	}
+	return errors.Join(usageErr, tokenErr, firesaleErr)
 }
 
 // handleExpiringBankedResets spends a due reset if the account's settings say

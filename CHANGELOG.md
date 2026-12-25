@@ -60,6 +60,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- The service log now says when the scheduler or usage monitor fails for an account, what failed, and
+  when it recovers. An unchanged failure is repeated every 6 hours rather than on every check.
+  Stale-usage errors give the time the data was observed and the `max_snapshot_age` limit, and when
+  both usage sources fail the error names both causes.
+
 - Saving an execution profile without changing it no longer makes jobs waiting on a usage limit
   start over. They keep their workspace and Claude Code session.
 
