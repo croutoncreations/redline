@@ -67,6 +67,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Run summaries no longer skip the first line of an output log that is exactly one byte larger than the 512 KiB summary window.
 - Usage history now keeps both accounts’ token counts when two accounts share a source ID.
 
+### Security
+
+- Updated the relay's Wrangler and Cloudflare test tooling to clear high-severity `ws` and `zod`
+  advisories. Self-hosting the relay now needs Node.js 22.19 or later on the 22.x line, or 24 or
+  later.
+
 ## [0.1.14] - 2026-12-21
 
 ### Highlights
