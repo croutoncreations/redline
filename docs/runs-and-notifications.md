@@ -31,7 +31,7 @@ See [Architecture](architecture.md#execution-lifecycle) for the lifecycle state 
 ## Notifications
 
 Native macOS alerts can be enabled from the Redline app and cover job starts, completions,
-failures, banked-reset reminders and redemption outcomes, announced Codex resets, firesale
+failures, banked-reset reminders and redemption outcomes, announced Codex and Grok resets, firesale
 starts/ends, and accounts that need a new Claude Code sign-in or session key. Reset, firesale and
 account alerts come from the app itself, using recorded deliveries, not an external notifier.
 The app polls on its 20-second refresh cadence using the local API token. It seeds existing
@@ -85,7 +85,8 @@ never alert, however high. With `reset_signals.firesale: notify` (the enabled de
 or schedule with a future deadline offers a firesale, but does not start one until opt-in.
 `auto` starts automatically; `off` leaves scheduling unchanged. Completion alerts never start one.
 
-Data fields are strings: `key` (`announcement:<status id>`, stable across mirrors), `kind`, `url`,
+Data fields are strings: `key` (`announcement:<status id>`, stable across mirrors;
+prefixed `grok:` for Grok), `provider` (`codex` or `grok`), `kind`, `url`,
 `account`, `quote`, `quote_source` (`original_post` or `tracker_summary`), `published_at`,
 `window_end`, `window_certainty`, `feeds` (comma-separated), `attribution` and `attribution_urls`
 (comma-separated tracker credits and homepage links), `direct_source_verified` (`false`), and

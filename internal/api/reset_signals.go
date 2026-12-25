@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/croutoncreations/redline/internal/decision"
@@ -54,8 +55,22 @@ func (s *Server) ResetSignalState() resetsignal.State {
 		state.Report = &report
 		state.Announcement = resetsignal.ViableAnnouncement(report)
 	}
-	state.Firesale = s.resetFiresaleState(context.Background())
+	state.Firesale = s.resetFiresaleState(context.Background(), resetsignal.ProviderCodex)
+	others := state.OtherProviders
+	state.OtherProviders = nil
+	for _, cached := range others {
+		state.OtherProviders = append(state.OtherProviders, s.currentProviderState(cached.Provider, cached.Report.Sources))
+	}
 	return state
+}
+
+func (s *Server) currentProviderState(provider string, results []resetsignal.SourceResult) resetsignal.ProviderState {
+	report := currentResetReport(s.now(), results)
+	return resetsignal.ProviderState{
+		Provider: provider,
+		Firesale: s.resetFiresaleState(context.Background(), provider),
+		Report:   &report, Announcement: resetsignal.ViableAnnouncement(report),
+	}
 }
 
 // ResetSignalCandidate exposes unverified evidence, not opt-in authorization.
@@ -95,7 +110,7 @@ func (s *Server) pollResetSignals(ctx context.Context, _ string) error {
 	defer s.resetPollMu.Unlock()
 	sources := s.resetSignalSources
 	if len(sources) == 0 {
-		sources = resetsignal.DefaultSources()
+		sources = resetsignal.SourcesFor(s.config.ResetSignalsProviders())
 	}
 	if s.resetNextRead == nil {
 		s.resetNextRead = map[string]time.Time{}
@@ -110,7 +125,10 @@ func (s *Server) pollResetSignals(ctx context.Context, _ string) error {
 	var results []resetsignal.SourceResult
 	for _, source := range sources {
 		if next := s.resetNextRead[source.Name]; next.After(s.now()) {
-			deferred := s.resetDeferred[source.Name]
+			deferred, failed := s.resetDeferred[source.Name]
+			if !failed {
+				continue // read recently; its retained result still stands
+			}
 			deferred.Code = "retry_deferred"
 			deferred.Message = "source read deferred until " + next.UTC().Format(time.RFC3339)
 			results = append(results, resetsignal.SourceResult{Error: &deferred, Metadata: deferred.Metadata})
@@ -120,8 +138,12 @@ func (s *Server) pollResetSignals(ctx context.Context, _ string) error {
 	}
 	if len(allowed) > 0 {
 		fresh := resetsignal.FetchAll(ctx, s.resetSignalFetcher, allowed)
-		for _, result := range fresh {
+		for i, result := range fresh {
 			if result.Error == nil {
+				delete(s.resetDeferred, allowed[i].Name)
+				if interval := allowed[i].MinInterval; interval > 0 {
+					s.resetNextRead[allowed[i].Name] = s.now().Add(interval)
+				}
 				if result.Signal != nil {
 					s.resetLastResults[result.Signal.Feed] = result
 				}
@@ -153,8 +175,18 @@ func (s *Server) pollResetSignals(ctx context.Context, _ string) error {
 	}
 	results = retained
 	now := s.now().UTC()
-	report := currentResetReport(now, results)
-	state := resetsignal.State{Enabled: true, Report: &report, Announcement: resetsignal.ViableAnnouncement(report), LastPollAt: &now}
+	state := resetsignal.State{Enabled: true, LastPollAt: &now}
+	// Each provider gets its own report: a newer reset of one must not outrank,
+	// complete or retract another's announcement.
+	providers, split := resultsByProvider(sources, results)
+	for _, provider := range providers {
+		if provider == resetsignal.ProviderCodex {
+			report := currentResetReport(now, split[provider])
+			state.Report, state.Announcement = &report, resetsignal.ViableAnnouncement(report)
+			continue
+		}
+		state.OtherProviders = append(state.OtherProviders, s.currentProviderState(provider, split[provider]))
+	}
 	for _, result := range results {
 		if result.Error != nil {
 			state.Errors = append(state.Errors, result.Error.Feed+": "+result.Error.Code+": "+result.Error.Message)
@@ -168,19 +200,9 @@ func (s *Server) pollResetSignals(ctx context.Context, _ string) error {
 		pollErrors = append(pollErrors, err)
 	}
 	notify := s.config.ResetSignalsNotify() && s.config.Notifications.Enabled && s.config.NotificationEvents()[domain.EventResetAnnounced] && s.notifier != nil
-	if a := state.Announcement; a != nil {
-		needed, err := s.store.ObserveResetAnnouncement(ctx, *a, now)
-		if err != nil {
+	for _, a := range state.Announcements() {
+		if err := s.alertResetAnnouncement(ctx, a, notify, now); err != nil {
 			pollErrors = append(pollErrors, err)
-		} else if needed && notify {
-			claimed, err := s.store.ClaimResetAnnouncement(ctx, *a, now)
-			if err != nil {
-				pollErrors = append(pollErrors, err)
-			} else if claimed {
-				if err := s.notifier.Notify(ctx, s.resetAnnouncementNotification(*a, now)); err != nil {
-					pollErrors = append(pollErrors, err)
-				}
-			}
 		}
 	}
 	if notify {
@@ -189,7 +211,8 @@ func (s *Server) pollResetSignals(ctx context.Context, _ string) error {
 			pollErrors = append(pollErrors, err)
 		}
 		for _, a := range previous {
-			if !resetsignal.AnnouncementRetracted(report, a) {
+			report := state.ForProvider(a.Provider).Report
+			if report == nil || !resetsignal.AnnouncementRetracted(*report, a) {
 				continue
 			}
 			claimed, err := s.store.ClaimResetAnnouncementRetraction(ctx, a.Key, now)
@@ -211,4 +234,54 @@ func (s *Server) pollResetSignals(ctx context.Context, _ string) error {
 	s.resetSignalState = state
 	s.resetSignalMu.Unlock()
 	return errors.Join(pollErrors...)
+}
+
+// resultsByProvider splits results by the provider their feed reports on, and
+// lists every polled provider in source order, even one with no results yet.
+func resultsByProvider(sources []resetsignal.Source, results []resetsignal.SourceResult) ([]string, map[string][]resetsignal.SourceResult) {
+	var providers []string
+	feeds := make(map[string]string, len(sources))
+	split := map[string][]resetsignal.SourceResult{}
+	for _, source := range sources {
+		provider := source.ProviderFamily()
+		feeds[source.Name] = provider
+		if !slices.Contains(providers, provider) {
+			providers = append(providers, provider)
+		}
+	}
+	for _, result := range results {
+		feed := ""
+		if result.Signal != nil {
+			feed = result.Signal.Feed
+		} else if result.Error != nil {
+			feed = result.Error.Feed
+		}
+		if provider, ok := feeds[feed]; ok {
+			split[provider] = append(split[provider], result)
+		}
+	}
+	return providers, split
+}
+
+// alertResetAnnouncement records an announcement and alerts once per reset.
+func (s *Server) alertResetAnnouncement(ctx context.Context, a resetsignal.Announcement, notify bool, now time.Time) error {
+	needed, err := s.store.ObserveResetAnnouncement(ctx, a, now)
+	if err != nil || !needed || !notify {
+		return err
+	}
+	alerted, err := s.store.UnretractedResetAnnouncements(ctx)
+	if err != nil {
+		return err
+	}
+	for _, earlier := range alerted {
+		// The same key is an escalation, which the claim below decides.
+		if earlier.Key != a.Key && resetsignal.SameReset(earlier, a) {
+			return nil
+		}
+	}
+	claimed, err := s.store.ClaimResetAnnouncement(ctx, a, now)
+	if err != nil || !claimed {
+		return err
+	}
+	return s.notifier.Notify(ctx, s.resetAnnouncementNotification(a, now))
 }

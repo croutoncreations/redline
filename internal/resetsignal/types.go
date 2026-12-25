@@ -1,4 +1,4 @@
-// Package resetsignal provides fail-closed, read-only public Codex reset
+// Package resetsignal provides fail-closed, read-only public usage-reset
 // evidence and announcement messages. It never invokes the scheduler.
 package resetsignal
 
@@ -47,7 +47,9 @@ type Window struct {
 
 // Signal contains only normalized, decision-relevant source fields.
 type Signal struct {
-	Feed                 string     `json:"feed"`
+	Feed string `json:"feed"`
+	// Provider is whose accounts the record concerns; empty means Codex.
+	Provider             string     `json:"provider,omitempty"`
 	FeedURL              string     `json:"feed_url"`
 	Attribution          string     `json:"attribution"`
 	AttributionURL       string     `json:"attribution_url,omitempty"`
@@ -65,6 +67,7 @@ type Signal struct {
 	Withdrawn            bool       `json:"withdrawn"`
 	Corrected            bool       `json:"corrected"`
 	GlobalAnnouncement   bool       `json:"global_announcement"`
+	PartialScope         bool       `json:"partial_scope,omitempty"` // reported for some accounts only
 	ObservedAccountReset bool       `json:"observed_account_reset"`
 	Prediction24Percent  *float64   `json:"prediction_24h_percent,omitempty"`
 	Prediction48Percent  *float64   `json:"prediction_48h_percent,omitempty"`
@@ -133,6 +136,9 @@ type FiresaleState struct {
 	Providers       []string   `json:"providers"`
 }
 
+// State is the monitor's cached view. The top-level report, announcement and
+// firesale are Codex's; other monitored providers are kept apart so evidence
+// about one can never decide, start or end anything for another.
 type State struct {
 	Firesale     FiresaleState `json:"firesale"`
 	Enabled      bool          `json:"enabled"`
@@ -140,6 +146,8 @@ type State struct {
 	Announcement *Announcement `json:"announcement,omitempty"`
 	LastPollAt   *time.Time    `json:"last_poll_at,omitempty"`
 	Errors       []string      `json:"errors"`
+
+	OtherProviders []ProviderState `json:"other_providers,omitempty"`
 }
 
 type Report struct {

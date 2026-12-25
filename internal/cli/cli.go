@@ -232,17 +232,23 @@ func writeHelp(output io.Writer) {
 
 func runResetPreview(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 	if len(args) == 0 || args[0] != "preview" {
-		fmt.Fprintln(stderr, "usage: redline reset preview [--timeout 5s]")
+		fmt.Fprintln(stderr, "usage: redline reset preview [--provider codex|grok] [--timeout 5s]")
 		return 1
 	}
 	flags := flag.NewFlagSet("reset preview", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	timeout := flags.Duration("timeout", 5*time.Second, "total timeout for each bounded source request")
+	provider := flags.String("provider", resetsignal.ProviderCodex, "whose public resets to report: "+strings.Join(resetsignal.KnownProviders(), " or "))
 	if err := flags.Parse(args[1:]); err != nil {
 		return 1
 	}
 	if flags.NArg() != 0 || *timeout <= 0 || *timeout > 30*time.Second {
 		fmt.Fprintln(stderr, "invalid reset preview arguments; timeout must be between 0 and 30s")
+		return 1
+	}
+	selected := resetsignal.SourcesFor([]string{*provider})
+	if len(selected) == 0 || *provider == "" {
+		fmt.Fprintf(stderr, "invalid reset preview provider %q; use %s\n", *provider, strings.Join(resetsignal.KnownProviders(), " or "))
 		return 1
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout+time.Second)
@@ -253,7 +259,7 @@ func runResetPreview(args []string, stdout, stderr io.Writer, now func() time.Ti
 		UserAgent: "redline-reset-preview/" + version.Version + " (+https://github.com/croutoncreations/redline)",
 		Now:       now,
 	}
-	sources := resetsignal.FetchAll(ctx, fetcher, nil)
+	sources := resetsignal.FetchAll(ctx, fetcher, selected)
 	report := resetsignal.BuildReport(now(), sources)
 	writeJSON(stdout, report)
 	return 0

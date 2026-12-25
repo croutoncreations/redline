@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/croutoncreations/redline/internal/decision"
+	"github.com/croutoncreations/redline/internal/resetsignal"
 	"gopkg.in/yaml.v3"
 )
 
@@ -182,10 +183,26 @@ type Scheduler struct {
 }
 
 type ResetSignals struct {
-	Enabled      bool   `yaml:"enabled"`
-	PollInterval string `yaml:"poll_interval"`
-	Notify       *bool  `yaml:"notify"`
-	Firesale     string `yaml:"firesale"`
+	// Providers names whose public resets to follow; unset is Codex only.
+	Providers    []string `yaml:"providers"`
+	Enabled      bool     `yaml:"enabled"`
+	PollInterval string   `yaml:"poll_interval"`
+	Notify       *bool    `yaml:"notify"`
+	Firesale     string   `yaml:"firesale"`
+}
+
+// ResetSignalsProviders returns the followed providers in canonical form.
+func (c Config) ResetSignalsProviders() []string {
+	if len(c.ResetSignals.Providers) == 0 {
+		return []string{resetsignal.ProviderCodex}
+	}
+	var providers []string
+	for _, name := range c.ResetSignals.Providers {
+		if name = strings.ToLower(strings.TrimSpace(name)); !slices.Contains(providers, name) {
+			providers = append(providers, name)
+		}
+	}
+	return providers
 }
 
 func (c Config) ResetSignalsFiresale() string {
@@ -923,6 +940,14 @@ func (cfg *Config) validate(validateBootstrapRelay bool) error {
 	}
 	if _, err := cfg.ResetSignalsInterval(); err != nil {
 		return err
+	}
+	if cfg.ResetSignals.Providers != nil && len(cfg.ResetSignals.Providers) == 0 {
+		return errors.New("reset_signals providers must name at least one provider; omit it for codex only")
+	}
+	for _, name := range cfg.ResetSignalsProviders() {
+		if !slices.Contains(resetsignal.KnownProviders(), name) {
+			return fmt.Errorf("reset_signals providers: %q must be one of %s", name, strings.Join(resetsignal.KnownProviders(), ", "))
+		}
 	}
 	switch cfg.ResetSignals.Firesale {
 	case "", "off":

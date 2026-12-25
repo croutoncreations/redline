@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- Get alerts for Grok resets, including Grok Bot's. Set `reset_signals.providers: [codex, grok]` to
+  follow grokbot-reset.com and costgoat.com; the default stays Codex only. A reset seen by both
+  trackers alerts once. Grok resets are alerts only, because Redline has no Grok provider to run jobs
+  on: announcement firesales start only on accounts of the announced provider.
+  `redline reset preview --provider grok` shows what the trackers report. See
+  [Grok resets](docs/reset-signal-preview.md#grok-resets).
+
 - Choose what happens when a banked reset is about to expire, per account, in dashboard Settings: use it automatically, get a reminder, or do nothing. Changes apply without a restart and take priority over `banked_resets` in the config file. If Settings shows them as view only on your own computer, reopen the dashboard from the Mac app or with `redline dashboard`.
 
 - Choose which notifications you get. **Notifications…** in the macOS menu bar now has a switch for

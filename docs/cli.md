@@ -141,9 +141,10 @@ redline metrics rollovers --exclude-early                 # hide early (redeemed
 ```bash
 redline reset preview
 redline reset preview --timeout 8s
+redline reset preview --provider grok # default codex
 ```
 
-This performs one bounded GET of each documented public tracker and prints a JSON likelihood
+This performs one bounded GET of each of the provider's public trackers and prints a JSON likelihood
 report. It does not read Redline account state, poll, notify, select jobs, change scheduler state,
 or start anything. Tracker percentages remain separately attributed; Redline does not combine
 them into its own probability. See [Public reset-signal preview](reset-signal-preview.md).

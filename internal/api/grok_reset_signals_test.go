@@ -1,0 +1,215 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/croutoncreations/redline/internal/config"
+	"github.com/croutoncreations/redline/internal/domain"
+	"github.com/croutoncreations/redline/internal/resetsignal"
+)
+
+// addResetFeed adds a feed for provider next to the ones already installed.
+func addResetFeed(t *testing.T, s *Server, name, provider string, signal *resetsignal.Signal) *atomic.Int32 {
+	t.Helper()
+	existing := s.resetSignalSources
+	calls := installResetSignalFixture(t, s, signal)
+	source := s.resetSignalSources[0]
+	source.Name, source.Provider = name, provider
+	s.resetSignalSources = append(existing, source)
+	return calls
+}
+
+func pollReset(t *testing.T, s *Server) {
+	t.Helper()
+	if err := s.pollResetSignals(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func grokSignal(s *Server, kind resetsignal.Kind, id string, age time.Duration) *resetsignal.Signal {
+	published, end := s.now().Add(-age), s.now().Add(2*time.Hour)
+	return &resetsignal.Signal{Kind: kind, Freshness: resetsignal.Fresh, AnnouncementID: id, OriginalAccount: "bot", PublishedAt: &published, Window: resetsignal.Window{End: &end, Certainty: resetsignal.WindowExplicitPrimary}}
+}
+
+// withGrok follows both providers and adds claude and cursor accounts beside
+// the fixture's codex "main".
+func withGrok(s *Server, accounts ...string) {
+	s.config.ResetSignals.Providers = []string{"codex", "grok"}
+	for _, provider := range accounts {
+		s.config.Providers[provider+"-main"] = config.Provider{Provider: provider, WindowWeeklyCost: .1}
+	}
+}
+
+func TestGrokResetNeverStartsFiresaleForOtherProviders(t *testing.T) {
+	for _, mode := range []string{"auto", "notify"} {
+		t.Run(mode, func(t *testing.T) {
+			s, _, n := firesaleFixture(t, mode)
+			s.resetSignalSources = nil
+			enableResetSignalNotifications(s)
+			withGrok(s, "claude", "cursor")
+			addResetFeed(t, s, "grok-feed", "grok", grokSignal(s, resetsignal.KindPromised, "900", time.Hour))
+			pollReset(t, s)
+			if len(n.events) != 1 || n.events[0].Type != domain.EventResetAnnounced || n.events[0].Title != "Grok reset promised" ||
+				n.events[0].Data["firesale_action"] != "" || strings.Contains(n.events[0].Message, "Start a firesale") {
+				t.Fatalf("events=%+v", n.events)
+			}
+			if w := firesaleAction(t, s, "grok:announcement:900", "start"); w.Code != 409 || !strings.Contains(w.Body.String(), "no configured grok account") {
+				t.Fatalf("start=%d %s", w.Code, w.Body.String())
+			}
+			if sales, err := s.store.ActiveResetSignalFiresales(t.Context()); err != nil || len(sales) != 0 {
+				t.Fatalf("sales=%+v err=%v", sales, err)
+			}
+			dash, err := s.dashboardData(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, p := range dash.Providers {
+				if p.PendingReset != nil {
+					t.Fatalf("%s shows a Grok reset: %+v", p.ID, p.PendingReset)
+				}
+			}
+		})
+	}
+}
+
+// Redline cannot dispatch to Grok yet; this pins that a grok account would
+// get the firesale, and only it.
+func TestGrokResetFiresaleMatchesGrokAccounts(t *testing.T) {
+	s, codex, n := firesaleFixture(t, "auto")
+	withGrok(s, "grok", "claude")
+	grok := grokSignal(s, resetsignal.KindPromised, "900", time.Hour)
+	addResetFeed(t, s, "grok-feed", "grok", grok)
+	pollReset(t, s)
+	state := s.ResetSignalState()
+	if got := state.Firesale; !got.Active || got.AnnouncementKey != "announcement:123" || strings.Join(got.Providers, ",") != "main" {
+		t.Fatalf("codex sale=%+v", got)
+	}
+	if got := state.ForProvider("grok").Firesale; !got.Active || got.AnnouncementKey != "grok:announcement:900" || strings.Join(got.Providers, ",") != "grok-main" {
+		t.Fatalf("grok sale=%+v", got)
+	}
+	titles := map[string]bool{}
+	for _, e := range n.events {
+		titles[e.Title] = true
+	}
+	if len(n.events) != 2 || !titles["Codex firesale started"] || !titles["Grok firesale started"] {
+		t.Fatalf("events=%+v", n.events)
+	}
+
+	// Stopping one provider's sale leaves the other's running.
+	if w := firesaleAction(t, s, "grok:announcement:900", "stop"); w.Code != 200 || !strings.Contains(w.Body.String(), `"active":false`) {
+		t.Fatalf("stop=%d %s", w.Code, w.Body.String())
+	}
+	if state = s.ResetSignalState(); !state.Firesale.Active || state.ForProvider("grok").Firesale.Active {
+		t.Fatalf("after stop=%+v", state)
+	}
+
+	// A newer Grok completion or retraction is not evidence about Codex.
+	grok.Kind = resetsignal.KindCompleted
+	*grok.PublishedAt = s.now().Add(-time.Minute)
+	pollReset(t, s)
+	grok.Withdrawn = true
+	pollReset(t, s)
+	if state = s.ResetSignalState(); !state.Firesale.Active || state.Announcement == nil || state.Announcement.Key != "announcement:123" {
+		t.Fatalf("grok evidence changed codex: %+v", state)
+	}
+	codex.Kind = resetsignal.KindCompleted
+	pollReset(t, s)
+	if s.ResetSignalState().Firesale.Active {
+		t.Fatal("codex completion did not end its sale")
+	}
+}
+
+func TestGrokResetAlertsOncePerReset(t *testing.T) {
+	s, _, _ := redemptionServer(t, "codex")
+	enableResetSignalNotifications(s)
+	withGrok(s)
+	n := &redemptionNotifier{}
+	s.notifier = n
+	report := grokSignal(s, resetsignal.KindCompleted, "100", 13*time.Hour)
+	report.PartialScope = true
+	official := grokSignal(s, resetsignal.KindUnknown, "", time.Hour)
+	addResetFeed(t, s, "grokbot-reset", "grok", report)
+	addResetFeed(t, s, "costgoat-grok", "grok", official)
+	pollReset(t, s)
+	// Hours later the second tracker links @bot's own post for that reset.
+	*official = *grokSignal(s, resetsignal.KindCompleted, "200", time.Hour)
+	pollReset(t, s)
+	pollReset(t, s)
+	if len(n.events) != 1 || n.events[0].Data["provider"] != "grok" || n.events[0].Title != "Grok reset reported" {
+		t.Fatalf("events=%+v", n.events)
+	}
+	if a := s.ResetSignalState().ForProvider("grok").Announcement; a == nil || a.Key != "grok:announcement:200" {
+		t.Fatalf("announcement=%+v", a)
+	}
+}
+
+func TestRemovingGrokEndsItsFiresale(t *testing.T) {
+	s, _, _ := firesaleFixture(t, "auto")
+	withGrok(s, "grok")
+	addResetFeed(t, s, "grok-feed", "grok", grokSignal(s, resetsignal.KindPromised, "900", time.Hour))
+	pollReset(t, s)
+	s.config.ResetSignals.Providers = nil
+	s.resetSignalSources = s.resetSignalSources[:1]
+	pollReset(t, s)
+	sales, err := s.store.ActiveResetSignalFiresales(t.Context())
+	if err != nil || len(sales) != 1 || sales[0].ProviderAccountID != "main" {
+		t.Fatalf("sales=%+v err=%v", sales, err)
+	}
+}
+
+func TestResetFeedMinIntervalSkipsReadsWithoutError(t *testing.T) {
+	s, _, _ := redemptionServer(t, "codex")
+	s.config.ResetSignals.Enabled = true
+	now := s.now()
+	s.now = func() time.Time { return now }
+	var calls atomic.Int32
+	signal := grokSignal(s, resetsignal.KindCompleted, "100", time.Hour)
+	feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(signal)
+	}))
+	defer feed.Close()
+	installResetSignalFixture(t, s, signal)
+	s.resetSignalFetcher.HTTP = feed.Client()
+	s.resetSignalSources[0].Endpoint = feed.URL
+	s.resetSignalSources[0].Provider = "grok"
+	s.resetSignalSources[0].MinInterval = time.Hour
+	for _, step := range []struct {
+		after time.Duration
+		calls int32
+	}{{0, 1}, {10 * time.Minute, 1}, {time.Hour, 2}} {
+		now = now.Add(step.after)
+		pollReset(t, s)
+		state := s.ResetSignalState()
+		if calls.Load() != step.calls || len(state.Errors) != 0 || state.ForProvider("grok").Announcement == nil {
+			t.Fatalf("after %s: calls=%d state=%+v", step.after, calls.Load(), state)
+		}
+	}
+}
+
+// Two providers' trackers naming one post are separate announcements, and a
+// retraction by one leaves the other's standing.
+func TestSharedPostStaysSeparatePerProvider(t *testing.T) {
+	s, codex, n := firesaleFixture(t, "off")
+	enableResetSignalNotifications(s)
+	withGrok(s)
+	grok := grokSignal(s, resetsignal.KindCompleted, codex.AnnouncementID, time.Hour)
+	addResetFeed(t, s, "grok-feed", "grok", grok)
+	pollReset(t, s)
+	if len(n.events) != 2 {
+		t.Fatalf("events=%+v", n.events)
+	}
+	grok.Withdrawn = true
+	pollReset(t, s)
+	pollReset(t, s)
+	if len(n.events) != 3 || n.events[2].Data["provider"] != "grok" || n.events[2].Data["retracted"] != "true" || s.ResetSignalState().Announcement == nil {
+		t.Fatalf("events=%+v", n.events)
+	}
+}

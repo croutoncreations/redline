@@ -19,11 +19,19 @@ const (
 )
 
 type Source struct {
-	Name           string
+	Name string
+	// Provider is whose resets the feed reports; empty means Codex.
+	Provider       string
 	Endpoint       string
 	Attribution    string
 	AttributionURL string
 	Normalize      func([]byte, http.Header, time.Time) (Signal, error)
+	// MediaType is the expected response type; empty means application/json.
+	MediaType string
+	// MaxBody overrides the fetcher's response size limit when set.
+	MaxBody int64
+	// MinInterval is the shortest time between the monitor's successful reads.
+	MinInterval time.Duration
 }
 
 func DefaultSources() []Source {
@@ -46,7 +54,11 @@ func FetchAll(ctx context.Context, fetcher Fetcher, sources []Source) []SourceRe
 	for index := range sources {
 		go func(index int) {
 			defer group.Done()
-			source := sources[index]
+			source, fetcher := sources[index], fetcher
+			fetcher.mediaType = source.MediaType
+			if source.MaxBody > 0 {
+				fetcher.MaxBody = source.MaxBody
+			}
 			document, fetchErr := fetcher.get(ctx, source.Name, source.Endpoint)
 			if fetchErr != nil {
 				results[index] = SourceResult{Error: fetchErr, Metadata: fetchErr.Metadata}
@@ -62,6 +74,7 @@ func FetchAll(ctx context.Context, fetcher Fetcher, sources []Source) []SourceRe
 				return
 			}
 			signal.Feed = source.Name
+			signal.Provider = source.ProviderFamily()
 			signal.FeedURL = source.Endpoint
 			signal.Attribution = source.Attribution
 			signal.AttributionURL = source.AttributionURL

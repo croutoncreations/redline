@@ -399,6 +399,9 @@ real manual sale.
   deadline (the reset is due by then), and `firesale` is true when this account is in that
   announcement's firesale. It is tracker evidence, not an account reset time. See
   [reset signals](reset-signal-preview.md#expected-reset-note-on-account-cards).
+  The top-level `report`, `announcement` and `firesale` are Codex's. Other providers followed with
+  `reset_signals.providers` appear in
+  `other_providers: [{provider, firesale, report, announcement}]`.
 - `POST /v1/reset-signals/firesale` accepts `{"announcement_key":"announcement:123","action":"start"}`
   or `"action":"stop"`, returning the firesale object. Both owner and device principals may
   start/stop firesales (bearer or cookie); demo mode refuses with **409**. Both actions are idempotent.

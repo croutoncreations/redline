@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"strings"
+	"slices"
 	"time"
 
 	"github.com/croutoncreations/redline/internal/decision"
@@ -29,7 +29,19 @@ func (s *Server) hasResetAnnouncementEvent(events []decision.ResetEvent) bool {
 	return false
 }
 
-func (s *Server) resetFiresaleState(ctx context.Context) resetsignal.FiresaleState {
+// hasAccountFor reports whether any configured account is one the announcement
+// concerns, and so whether a firesale for it could run anything.
+func (s *Server) hasAccountFor(a resetsignal.Announcement) bool {
+	for _, provider := range s.config.Providers {
+		if a.AppliesTo(provider.Provider) {
+			return true
+		}
+	}
+	return false
+}
+
+// resetFiresaleState reports the firesale for one provider's announced reset.
+func (s *Server) resetFiresaleState(ctx context.Context, provider string) resetsignal.FiresaleState {
 	state := resetsignal.FiresaleState{Mode: s.config.ResetSignalsFiresale(), Providers: []string{}}
 	if state.Mode == "off" || s.redemptionDisabled {
 		return state
@@ -40,7 +52,7 @@ func (s *Server) resetFiresaleState(ctx context.Context) resetsignal.FiresaleSta
 		return state
 	}
 	for _, sale := range sales {
-		if !sale.Deadline.After(s.now()) || !strings.EqualFold(strings.TrimSpace(s.config.Providers[sale.ProviderAccountID].Provider), "codex") {
+		if !sale.Deadline.After(s.now()) || sale.Announcement.ProviderFamily() != provider || !sale.Announcement.AppliesTo(s.config.Providers[sale.ProviderAccountID].Provider) {
 			continue
 		}
 		if !state.Active {
@@ -60,11 +72,11 @@ func (s *Server) resetFiresaleState(ctx context.Context) resetsignal.FiresaleSta
 func (s *Server) resetAnnouncementNotification(a resetsignal.Announcement, now time.Time) domain.NotificationEvent {
 	event := a.Notification(now, false)
 	mode, action := s.config.ResetSignalsFiresale(), ""
-	if usableFiresaleAnnouncement(&a, now) && mode == "notify" && !s.redemptionDisabled {
+	if usableFiresaleAnnouncement(&a, now) && mode == "notify" && !s.redemptionDisabled && s.hasAccountFor(a) {
 		action = "start"
 		event.Message += " Start a firesale to run queued work before it lands."
 	}
-	if mode == "auto" && s.resetFiresaleState(context.Background()).AnnouncementKey == a.Key {
+	if mode == "auto" && s.resetFiresaleState(context.Background(), a.ProviderFamily()).AnnouncementKey == a.Key {
 		action = "active"
 	}
 	event.Data["firesale_mode"], event.Data["firesale_action"] = mode, action
@@ -96,7 +108,7 @@ func (s *Server) notifyResetFiresale(ctx context.Context, sale store.ResetSignal
 	if reason == "completed" && completionSource != "" {
 		event.Data["completion_source"] = completionSource
 	}
-	return s.notifier.Notify(ctx, notification.WithMessage(event, "codex"))
+	return s.notifier.Notify(ctx, notification.WithMessage(event, sale.Announcement.ProviderFamily()))
 }
 
 // firesaleNotice is a claimed lifecycle change awaiting delivery. Changes are
@@ -122,11 +134,12 @@ func (s *Server) deliverFiresaleNotices(ctx context.Context, notices []firesaleN
 // supersededByCompletion applies the end rules to a sale that would start now,
 // so nothing starts only to be ended as completed on the next reconcile.
 func (s *Server) supersededByCompletion(state resetsignal.State, a resetsignal.Announcement) bool {
-	return firesaleCompletionSource(state, store.ResetSignalFiresale{AnnouncementKey: a.Key, StartedAt: s.now(), Announcement: a}) != ""
+	return firesaleCompletionSource(state.ForProvider(a.Provider), store.ResetSignalFiresale{AnnouncementKey: a.Key, StartedAt: s.now(), Announcement: a}) != ""
 }
 
 // Caller holds resetFiresaleMu. A new announcement cannot replace an existing
-// opt-in or change its identity; auto mode waits for that sale to end.
+// opt-in or change its identity; auto mode waits for that sale to end. Only
+// accounts of the announcement's own provider are ever affected.
 func (s *Server) startResetFiresale(ctx context.Context, a resetsignal.Announcement, manual bool) ([]firesaleNotice, error) {
 	if s.supersededByCompletion(s.ResetSignalState(), a) {
 		if manual {
@@ -139,7 +152,7 @@ func (s *Server) startResetFiresale(ctx context.Context, a resetsignal.Announcem
 		return nil, err
 	}
 	for _, sale := range sales {
-		if sale.AnnouncementKey != a.Key {
+		if sale.Announcement.ProviderFamily() == a.ProviderFamily() && sale.AnnouncementKey != a.Key {
 			if manual {
 				return nil, fmt.Errorf("%w: announcement %s already has an active firesale until %s; run redline reset firesale stop first", store.ErrConflict, sale.AnnouncementKey, sale.Deadline.UTC().Format(time.RFC3339))
 			}
@@ -150,7 +163,7 @@ func (s *Server) startResetFiresale(ctx context.Context, a resetsignal.Announcem
 	var notices []firesaleNotice
 	var errs []error
 	for id, provider := range s.config.Providers {
-		if !strings.EqualFold(strings.TrimSpace(provider.Provider), "codex") {
+		if !a.AppliesTo(provider.Provider) {
 			continue
 		}
 		claimed, err := s.store.StartResetSignalFiresale(ctx, id, provider.Provider, mode, a, s.now(), manual)
@@ -183,6 +196,7 @@ func (s *Server) reconcileResetSignalFiresalesLocked(ctx context.Context) ([]fir
 	var notices []firesaleNotice
 	var errs []error
 	for _, sale := range sales {
+		state := state.ForProvider(sale.Announcement.Provider)
 		// Look the sale's own announcement up by identity: a better-mirrored
 		// announcement may win the alert ranking while this one is still viable.
 		var own *resetsignal.Announcement
@@ -203,7 +217,8 @@ func (s *Server) reconcileResetSignalFiresalesLocked(ctx context.Context) ([]fir
 		reason := ""
 		completionSource := firesaleCompletionSource(state, sale)
 		switch {
-		case s.config.ResetSignalsFiresale() == "off" || s.redemptionDisabled || !strings.EqualFold(strings.TrimSpace(s.config.Providers[sale.ProviderAccountID].Provider), "codex"):
+		case s.config.ResetSignalsFiresale() == "off" || s.redemptionDisabled || !sale.Announcement.AppliesTo(s.config.Providers[sale.ProviderAccountID].Provider) ||
+			!slices.Contains(s.config.ResetSignalsProviders(), sale.Announcement.ProviderFamily()):
 			reason = "disabled"
 		case !sale.Deadline.After(s.now()):
 			reason = "deadline_passed"
@@ -233,10 +248,15 @@ func (s *Server) reconcileResetSignalFiresalesLocked(ctx context.Context) ([]fir
 			}
 		}
 	}
-	if s.config.ResetSignalsFiresale() == "auto" && !s.redemptionDisabled && usableFiresaleAnnouncement(state.Announcement, s.now()) {
-		started, err := s.startResetFiresale(ctx, *state.Announcement, false)
-		notices = append(notices, started...)
-		errs = append(errs, err)
+	if s.config.ResetSignalsFiresale() == "auto" && !s.redemptionDisabled {
+		for _, a := range state.Announcements() {
+			if !usableFiresaleAnnouncement(&a, s.now()) {
+				continue
+			}
+			started, err := s.startResetFiresale(ctx, a, false)
+			notices = append(notices, started...)
+			errs = append(errs, err)
+		}
 	}
 	return notices, errors.Join(errs...)
 }
@@ -309,7 +329,7 @@ func firesaleCompletionSource(state resetsignal.State, sale store.ResetSignalFir
 // completionKey is the announcement key a completion record refers to, derived
 // exactly as ViableAnnouncement derives keys, or "".
 func completionKey(s resetsignal.Signal) string {
-	return resetsignal.AnnouncementKey(s.ClaimedOriginalURL, s.AnnouncementID)
+	return s.AnnouncementKey()
 }
 
 // stopResetFiresale ends every matching sale before reporting any error, so a
@@ -319,9 +339,12 @@ func (s *Server) stopResetFiresale(ctx context.Context, key string) ([]firesaleN
 	if err != nil {
 		return nil, err
 	}
-	for _, sale := range sales {
-		if key != "" && sale.AnnouncementKey != key {
-			return nil, fmt.Errorf("%w: active firesale belongs to announcement %s", store.ErrConflict, sale.AnnouncementKey)
+	if key != "" && len(sales) > 0 {
+		// Another provider's sale may be running too; leave it alone.
+		active := sales[0].AnnouncementKey
+		sales = slices.DeleteFunc(sales, func(sale store.ResetSignalFiresale) bool { return sale.AnnouncementKey != key })
+		if len(sales) == 0 {
+			return nil, fmt.Errorf("%w: active firesale belongs to announcement %s", store.ErrConflict, active)
 		}
 	}
 	var notices []firesaleNotice
@@ -366,14 +389,24 @@ func (s *Server) resetSignalFiresale(w http.ResponseWriter, r *http.Request) {
 	s.resetFiresaleMu.Lock()
 	var err error
 	var notices []firesaleNotice
+	provider := resetsignal.ProviderCodex
 	if body.Action == "stop" {
 		notices, err = s.stopResetFiresale(r.Context(), body.AnnouncementKey)
+		if len(notices) > 0 {
+			provider = notices[0].sale.Announcement.ProviderFamily()
+		}
 	} else {
-		state := s.ResetSignalState()
-		if s.config.ResetSignalsFiresale() == "off" || !usableFiresaleAnnouncement(state.Announcement, s.now()) || state.Announcement.Key != body.AnnouncementKey {
+		announcements := s.ResetSignalState().Announcements()
+		index := slices.IndexFunc(announcements, func(a resetsignal.Announcement) bool {
+			return a.Key == body.AnnouncementKey && usableFiresaleAnnouncement(&a, s.now())
+		})
+		if s.config.ResetSignalsFiresale() == "off" || index < 0 {
 			err = fmt.Errorf("%w: no matching viable announcement with a future deadline, or firesale is off", store.ErrConflict)
+		} else if a := announcements[index]; !s.hasAccountFor(a) {
+			err = fmt.Errorf("%w: no configured %s account for this announcement", store.ErrConflict, a.ProviderFamily())
 		} else {
-			notices, err = s.startResetFiresale(r.Context(), *state.Announcement, true)
+			provider = a.ProviderFamily()
+			notices, err = s.startResetFiresale(r.Context(), a, true)
 		}
 	}
 	s.resetFiresaleMu.Unlock()
@@ -384,5 +417,5 @@ func (s *Server) resetSignalFiresale(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.ResetSignalState().Firesale)
+	writeJSON(w, http.StatusOK, s.resetFiresaleState(r.Context(), provider))
 }

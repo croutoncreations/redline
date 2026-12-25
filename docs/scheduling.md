@@ -528,6 +528,10 @@ do not change the recorded pressure state.
 never start one. Notify mode needs `redline reset firesale start` (or the bearer API opt-in);
 auto starts without a separate opt-in or notification delivery.
 
+A firesale only starts on accounts of the provider the reset was announced for. Redline can also
+follow Grok resets (`reset_signals.providers: [codex, grok]`), but it has no Grok provider to run
+jobs on, so those are alerts only. See [Grok resets](reset-signal-preview.md#grok-resets).
+
 While active, the provider's firesale/pacing gate is forced even with zero/negative pace gap or
 no overflow, unlocking the firesale tier and its task intervals. The deadline shortens the weekly
 horizon, never extends it. There is no additional cap on backlog burning. Provider pauses, auth

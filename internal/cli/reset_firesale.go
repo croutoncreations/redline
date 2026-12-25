@@ -35,11 +35,12 @@ func runResetFiresale(client apiclient.Client, args []string, stdout, stderr io.
 		if args[0] == "stop" {
 			*key = state.Firesale.AnnouncementKey
 		} else {
-			if state.Announcement == nil {
+			current := state.Announcements()
+			if len(current) == 0 {
 				fmt.Fprintln(stderr, "no current reset announcement")
 				return 1
 			}
-			*key = state.Announcement.Key
+			*key = current[0].Key
 		}
 	}
 	body := map[string]string{"announcement_key": *key, "action": args[0]}

@@ -17,7 +17,7 @@ data class PushAction(
  */
 enum class PushChannel(val id: String, val label: String, val description: String, val urgent: Boolean) {
     RESETS("resets", "Banked resets", "Expiring, redeemed or not redeemed", true),
-    ANNOUNCEMENTS("reset_announcements", "Reset announcements", "Codex resets announced or withdrawn", true),
+    ANNOUNCEMENTS("reset_announcements", "Reset announcements", "Codex or Grok resets announced or withdrawn", true),
     ACCOUNTS("accounts", "Accounts", "Accounts that need signing in", false),
     ERRORS("errors", "Errors", "Failed jobs, scheduler and primer errors", false),
     FIRESALE("firesale", "Firesale", "Firesales starting and ending", true),
@@ -51,7 +51,9 @@ data class PushDelivery(
             data["account"]?.takeIf { it.isNotBlank() }?.let { PushAction("stop", it, "Stop firesale", "manual") }
         !data["manual_account"].isNullOrBlank() ->
             PushAction("start", data.getValue("manual_account"), "Start firesale", "manual", data["manual_for"] ?: "15m")
-        eventType == "reset.announced" && data["kind"] in listOf("PROMISED", "SCHEDULED") && data["retracted"] != "true" ->
+        // An empty firesale_action means the service has nothing to start, for
+        // example a Grok reset with no Grok account.
+        eventType == "reset.announced" && data["kind"] in listOf("PROMISED", "SCHEDULED") && data["retracted"] != "true" && data["firesale_action"] != "" ->
             data["key"]?.takeIf { it.isNotBlank() }?.let { PushAction("start", it, "Start firesale") }
         eventType == "firesale.started" ->
             data["announcement_key"]?.takeIf { it.isNotBlank() }?.let { PushAction("stop", it, "Stop firesale") }

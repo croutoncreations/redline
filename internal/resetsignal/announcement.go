@@ -12,7 +12,12 @@ import (
 )
 
 type Announcement struct {
-	Key                  string          `json:"key"`
+	Key string `json:"key"`
+	// Provider is whose accounts this concerns; empty (stored before other
+	// providers were tracked) means Codex.
+	Provider string `json:"provider,omitempty"`
+	// PartialScope means the reset was reported for some accounts only.
+	PartialScope         bool            `json:"partial_scope,omitempty"`
 	Kind                 Kind            `json:"kind"`
 	Quote                string          `json:"quote"`
 	QuoteSource          string          `json:"quote_source,omitempty"`
@@ -78,7 +83,7 @@ func viableAnnouncements(report Report) []Announcement {
 		var strongest Signal
 		var groupKind Kind
 		var latest time.Time
-		retracted := false
+		retracted, partial := false, true
 		for _, s := range members {
 			if isCurrent(s, report.GeneratedAt) && (s.Withdrawn || s.Corrected || retractedByAnotherRecord(s, report.Sources, report.GeneratedAt)) {
 				retracted = true
@@ -88,6 +93,7 @@ func viableAnnouncements(report Report) []Announcement {
 				continue
 			}
 			viable = append(viable, s)
+			partial = partial && s.PartialScope
 			if s.PublishedAt.After(latest) {
 				latest = *s.PublishedAt
 			}
@@ -127,6 +133,7 @@ func viableAnnouncements(report Report) []Announcement {
 		if k := AnnouncementKey(url, id); k != "" {
 			key = k
 		}
+		key = providerKey(backing.Provider, key)
 		account := backing.OriginalAccount
 		if account == "" {
 			_, account = canonicalOriginal(url)
@@ -144,11 +151,14 @@ func viableAnnouncements(report Report) []Announcement {
 		sort.Strings(feeds)
 		sort.Strings(attributions)
 		sort.Strings(attributionURLs)
-		a := Announcement{Key: key, Kind: groupKind, Quote: sanitizeText(quote, 280), QuoteSource: quoteSource, QuoteFeed: quoteFeed, Attribution: strings.Join(uniqueStrings(attributions), ","), AttributionURLs: strings.Join(uniqueStrings(attributionURLs), ","), URL: url, Account: sanitizeText(account, 80), PublishedAt: backing.PublishedAt, WindowEnd: strongest.Window.End, WindowCertainty: strongest.Window.Certainty, Feeds: uniqueStrings(feeds)}
+		a := Announcement{Key: key, Provider: backing.Provider, PartialScope: partial, Kind: groupKind, Quote: sanitizeText(quote, 280), QuoteSource: quoteSource, QuoteFeed: quoteFeed, Attribution: strings.Join(uniqueStrings(attributions), ","), AttributionURLs: strings.Join(uniqueStrings(attributionURLs), ","), URL: url, Account: sanitizeText(account, 80), PublishedAt: backing.PublishedAt, WindowEnd: strongest.Window.End, WindowCertainty: strongest.Window.Certainty, Feeds: uniqueStrings(feeds)}
 		candidates = append(candidates, candidate{announcement: a, at: latest})
 	}
 	sort.Slice(candidates, func(i, j int) bool {
 		a, b := candidates[i].announcement, candidates[j].announcement
+		if a.PartialScope != b.PartialScope {
+			return b.PartialScope
+		}
 		if len(a.Feeds) != len(b.Feeds) {
 			return len(a.Feeds) > len(b.Feeds)
 		}
@@ -181,6 +191,11 @@ func AnnouncementKey(url, id string) string {
 		return ""
 	}
 	return "announcement:" + id
+}
+
+// AnnouncementKey is the key an announcement built from this record has.
+func (s Signal) AnnouncementKey() string {
+	return providerKey(s.Provider, AnnouncementKey(s.ClaimedOriginalURL, s.AnnouncementID))
 }
 
 func hasOriginalQuote(s Signal) bool {
@@ -218,6 +233,9 @@ func viableAnnouncementKind(s Signal, report Report) Kind {
 // of a post, a failed poll, an expired window, or an unrelated tracker edit.
 func AnnouncementRetracted(report Report, announcement Announcement) bool {
 	ref := Signal{ClaimedOriginalURL: announcement.URL}
+	if family := announcement.ProviderFamily(); family != ProviderCodex {
+		announcement.Key = strings.TrimPrefix(announcement.Key, family+":")
+	}
 	if strings.HasPrefix(announcement.Key, "announcement:") {
 		ref.AnnouncementID = strings.TrimPrefix(announcement.Key, "announcement:")
 	} else if ref.ClaimedOriginalURL == "" {
@@ -298,14 +316,20 @@ func (a Announcement) Notification(now time.Time, retracted bool) domain.Notific
 			status += " (tracker's reading)"
 		}
 	}
-	title := "Codex reset announced"
+	product := productName(a.Provider)
+	title := product + " reset announced"
 	switch a.Kind {
 	case KindPromised:
-		title = "Codex reset promised"
+		title = product + " reset promised"
 	case KindScheduled:
-		title = "Codex reset scheduled"
+		title = product + " reset scheduled"
 	}
-	message := "Global Codex reset " + status + "."
+	message, summary := "Global "+product+" reset "+status+".", product+" global reset "+status
+	if a.PartialScope {
+		title = product + " reset reported"
+		summary = product + " reset on some accounts " + status
+		message = summary + "."
+	}
 	if quote != "" && a.QuoteSource == "original_post" {
 		quoteSentence := fmt.Sprintf("%s: %q", label, quote)
 		if !strings.ContainsAny(quote[len(quote)-1:], ".!?") {
@@ -317,15 +341,15 @@ func (a Announcement) Notification(now time.Time, retracted bool) domain.Notific
 		if feed == "" {
 			feed = "tracker"
 		}
-		message = fmt.Sprintf("Codex global reset %s (%s: %q).", status, feed, quote)
+		message = fmt.Sprintf("%s (%s: %q).", summary, feed, quote)
 		if a.URL != "" {
 			message += " Source post by " + attribution + ": " + a.URL + "."
 		}
 	}
 	message += " Seen by " + strings.Join(a.Feeds, ", ") + "."
 	if retracted {
-		title = "Codex reset announcement retracted"
-		message = "Retracted: the earlier Codex reset announcement from " + attribution + " was withdrawn or corrected."
+		title = product + " reset announcement retracted"
+		message = "Retracted: the earlier " + product + " reset announcement from " + attribution + " was withdrawn or corrected."
 	}
 	if a.Attribution != "" {
 		var credits []string
@@ -338,7 +362,7 @@ func (a Announcement) Notification(now time.Time, retracted bool) domain.Notific
 		}
 		message += " Data: " + credit + "."
 	}
-	data := map[string]string{"key": a.Key, "kind": string(a.Kind), "url": a.URL, "account": account, "quote": quote, "quote_source": a.QuoteSource, "attribution": a.Attribution, "attribution_urls": a.AttributionURLs, "published_at": timestamp(a.PublishedAt), "window_end": timestamp(a.WindowEnd), "window_certainty": string(a.WindowCertainty), "feeds": strings.Join(a.Feeds, ","), "direct_source_verified": "false", "retracted": fmt.Sprint(retracted)}
+	data := map[string]string{"key": a.Key, "provider": a.ProviderFamily(), "kind": string(a.Kind), "url": a.URL, "account": account, "quote": quote, "quote_source": a.QuoteSource, "attribution": a.Attribution, "attribution_urls": a.AttributionURLs, "published_at": timestamp(a.PublishedAt), "window_end": timestamp(a.WindowEnd), "window_certainty": string(a.WindowCertainty), "feeds": strings.Join(a.Feeds, ","), "direct_source_verified": "false", "retracted": fmt.Sprint(retracted)}
 	return domain.NotificationEvent{Version: 1, Type: domain.EventResetAnnounced, OccurredAt: now.UTC(), Title: title, Message: message, Data: data}
 }
 

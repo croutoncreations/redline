@@ -126,17 +126,21 @@ type dashboardPendingReset struct {
 }
 
 // pendingResetFor returns the timed, not-yet-landed announcement that applies
-// to a provider account, or nil. Only Codex resets are announced this way.
+// to a provider account, or nil. Only the account's own provider counts.
 func pendingResetFor(state *resetsignal.State, id, provider string, now time.Time) *dashboardPendingReset {
-	if state == nil || !strings.EqualFold(strings.TrimSpace(provider), "codex") || !usableFiresaleAnnouncement(state.Announcement, now) {
+	if state == nil {
 		return nil
 	}
-	a := state.Announcement
+	own := state.ForProvider(provider)
+	a := own.Announcement
+	if !usableFiresaleAnnouncement(a, now) || !a.AppliesTo(provider) {
+		return nil
+	}
 	pending := &dashboardPendingReset{
 		Kind: string(a.Kind), ExpectedBy: a.WindowEnd.UTC(), WindowCertainty: string(a.WindowCertainty),
 		Source: a.Account, URL: a.URL, AnnouncementKey: a.Key,
 	}
-	pending.Firesale = state.Firesale.Active && state.Firesale.AnnouncementKey == a.Key && slices.Contains(state.Firesale.Providers, id)
+	pending.Firesale = own.Firesale.Active && own.Firesale.AnnouncementKey == a.Key && slices.Contains(own.Firesale.Providers, id)
 	return pending
 }
 

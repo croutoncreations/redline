@@ -65,7 +65,7 @@ the app.
 - Per-provider pause/resume controls and direct native access to recent stdout/stderr and lifecycle
   hook logs.
 - User-enabled macOS notifications when a run starts, completes, or fails, for banked-reset
-  expiry reminders and redemption successes/failures, announced Codex resets, firesale
+  expiry reminders and redemption successes/failures, announced Codex and Grok resets, firesale
   starts/ends, and accounts that need a new Claude Code sign-in or session key.
   **Notifications…** switches each kind on or off. Reset, firesale
   and account alerts read recorded API deliveries using the local bearer token every 20 seconds;
