@@ -81,6 +81,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Run summaries no longer skip the first line of an output log that is exactly one byte larger than the 512 KiB summary window.
 - Usage history now keeps both accounts’ token counts when two accounts share a source ID.
+- Codex jobs no longer pause an account when a failed run's command output or agent message says
+  “not logged in” or “login required”. Redline checks Codex’s stderr and its own error events.
 
 ## [0.1.14] - 2026-12-21
 
