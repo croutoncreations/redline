@@ -16,7 +16,7 @@ import (
 
 func TestPrimerSchemaIsEnsuredEvenOnDatabasesStampedByNewerBranches(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "redline.db")
-	db, err := storetest.Open(path)
+	db, err := store.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func TestPrimerSchemaIsEnsuredEvenOnDatabasesStampedByNewerBranches(t *testing.T
 		}
 	}
 	_ = raw.Close()
-	db, err = storetest.Open(path)
+	db, err = store.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
