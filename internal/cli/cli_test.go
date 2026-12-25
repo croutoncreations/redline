@@ -329,7 +329,7 @@ func TestHelpIsSuccessfulAndIncludesProjectLinks(t *testing.T) {
 }
 
 func TestResetPreviewRejectsInvalidArgumentsWithoutFetching(t *testing.T) {
-	for _, args := range [][]string{{"reset"}, {"reset", "preview", "--timeout=0"}, {"reset", "preview", "unexpected"}} {
+	for _, args := range [][]string{{"reset"}, {"reset", "preview", "--timeout=0"}, {"reset", "preview", "unexpected"}, {"reset", "preview", "--provider=grok"}} {
 		var stdout, stderr bytes.Buffer
 		exit := cli.Run(args, &stdout, &stderr, time.Now)
 		if exit != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "reset preview") {

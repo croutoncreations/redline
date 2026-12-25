@@ -1,0 +1,22 @@
+{
+  "meta": {"api_version": "v1", "generated_at": "2026-09-15T22:10:15.274Z"},
+  "data": {
+    "latest_reset": {
+      "id": "2099981484291690773",
+      "kind": "policy",
+      "reset_type": null,
+      "scope": "Muse Code Contributor tier",
+      "announced_at": "2026-09-15T21:59:36.000Z",
+      "usable_until": null,
+      "text": "muse code subs update\n\ncontributor tier limits are now way way larger\nwe will reset usage today for all subs, everyone starts fresh https://t.co/kTwMJ1fdZq",
+      "verification": "curated",
+      "announced": true,
+      "source": {"type": "x_post", "author": "Answeror", "url": "https://x.com/Answeror/status/2099981484291690773"},
+      "related": []
+    },
+    "unannounced_reset": null,
+    "active_watch": null,
+    "scheduled_reset": null,
+    "checked_at": "2026-09-15T22:10:02.676Z"
+  }
+}

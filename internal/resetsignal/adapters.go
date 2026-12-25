@@ -19,13 +19,24 @@ const (
 )
 
 type Source struct {
-	Name           string
+	Name string
+	// Provider is whose resets the feed reports; empty means Codex.
+	Provider       string
 	Endpoint       string
 	Attribution    string
 	AttributionURL string
 	Normalize      func([]byte, http.Header, time.Time) (Signal, error)
 }
 
+// SourcesFor returns one provider's public trackers.
+func SourcesFor(provider string) []Source {
+	if provider == ProviderMuseCode {
+		return MuseCodeSources()
+	}
+	return DefaultSources()
+}
+
+// DefaultSources are the public Codex reset trackers.
 func DefaultSources() []Source {
 	return []Source{
 		{Name: "resetbeacon", Endpoint: ResetBeaconURL, Attribution: "Data: resetbeacon.com", AttributionURL: "https://resetbeacon.com/", Normalize: normalizeResetBeacon},
@@ -63,6 +74,7 @@ func FetchAll(ctx context.Context, fetcher Fetcher, sources []Source) []SourceRe
 			}
 			signal.Feed = source.Name
 			signal.FeedURL = source.Endpoint
+			signal.Provider = source.Provider
 			signal.Attribution = source.Attribution
 			signal.AttributionURL = source.AttributionURL
 			results[index] = SourceResult{Signal: &signal, Metadata: document.Metadata}
@@ -608,6 +620,11 @@ func requiredTime(value, field string) (time.Time, error) {
 	parsed, err := time.Parse(time.RFC3339Nano, value)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("invalid %s: %w", field, err)
+	}
+	// A valid offset can push the UTC year past what JSON can encode, which
+	// would blank every API response that carries it.
+	if year := parsed.UTC().Year(); year < 0 || year > 9999 {
+		return time.Time{}, fmt.Errorf("invalid %s: year out of range", field)
 	}
 	return parsed.UTC(), nil
 }

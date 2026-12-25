@@ -29,8 +29,8 @@ func (s *Server) hasResetAnnouncementEvent(events []decision.ResetEvent) bool {
 	return false
 }
 
-func (s *Server) resetFiresaleState(ctx context.Context) resetsignal.FiresaleState {
-	state := resetsignal.FiresaleState{Mode: s.config.ResetSignalsFiresale(), Providers: []string{}}
+func (s *Server) resetFiresaleState(ctx context.Context, provider string) resetsignal.FiresaleState {
+	state := resetsignal.FiresaleState{Mode: s.config.ResetSignalsFor(provider).FiresaleMode(), Providers: []string{}}
 	if state.Mode == "off" || s.redemptionDisabled {
 		return state
 	}
@@ -59,12 +59,12 @@ func (s *Server) resetFiresaleState(ctx context.Context) resetsignal.FiresaleSta
 
 func (s *Server) resetAnnouncementNotification(a resetsignal.Announcement, now time.Time) domain.NotificationEvent {
 	event := a.Notification(now, false)
-	mode, action := s.config.ResetSignalsFiresale(), ""
+	mode, action := s.config.ResetSignalsFor(a.ProviderName()).FiresaleMode(), ""
 	if usableFiresaleAnnouncement(&a, now) && mode == "notify" && !s.redemptionDisabled {
 		action = "start"
 		event.Message += " Start a firesale to run queued work before it lands."
 	}
-	if mode == "auto" && s.resetFiresaleState(context.Background()).AnnouncementKey == a.Key {
+	if mode == "auto" && s.resetFiresaleState(context.Background(), a.ProviderName()).AnnouncementKey == a.Key {
 		action = "active"
 	}
 	event.Data["firesale_mode"], event.Data["firesale_action"] = mode, action
@@ -73,7 +73,7 @@ func (s *Server) resetAnnouncementNotification(a resetsignal.Announcement, now t
 
 func (s *Server) resetRetractionNotification(a resetsignal.Announcement, now time.Time) domain.NotificationEvent {
 	event := a.Notification(now, true)
-	event.Data["firesale_mode"], event.Data["firesale_action"] = s.config.ResetSignalsFiresale(), ""
+	event.Data["firesale_mode"], event.Data["firesale_action"] = s.config.ResetSignalsFor(a.ProviderName()).FiresaleMode(), ""
 	return event
 }
 

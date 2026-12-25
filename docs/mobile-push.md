@@ -45,7 +45,8 @@ list an event in `notifications.events` for any phone to receive it. Test delive
 keep their event's channel and have a `Test` title prefix.
 
 Every alert has **Open**. An active `reset.announced` of kind `PROMISED` or
-`SCHEDULED` has **Start firesale**; retracted/completed announcements do not.
+`SCHEDULED` has **Start firesale**; retracted/completed announcements and Muse Code
+resets do not.
 `firesale.started` has **Stop firesale**. Actions run off the main thread and
 update the alert with success or failure. If an action times out, open Redline
 to check its result: an already-running native request may still complete.

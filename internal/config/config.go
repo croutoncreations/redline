@@ -181,26 +181,66 @@ type Scheduler struct {
 	PollInterval string `yaml:"poll_interval"`
 }
 
+// ResetSignals configures public reset monitoring. Enabled, Notify and Firesale
+// at this level are Codex's; PollInterval is shared.
 type ResetSignals struct {
 	Enabled      bool   `yaml:"enabled"`
 	PollInterval string `yaml:"poll_interval"`
 	Notify       *bool  `yaml:"notify"`
 	Firesale     string `yaml:"firesale"`
+	// MuseCode is off unless enabled itself, whatever Codex's setting is.
+	MuseCode ProviderResetSignals `yaml:"muse_code"`
 }
 
-func (c Config) ResetSignalsFiresale() string {
-	if !c.ResetSignals.Enabled {
+// ProviderResetSignals is one provider's own reset monitoring settings.
+type ProviderResetSignals struct {
+	Enabled  bool   `yaml:"enabled"`
+	Notify   *bool  `yaml:"notify"`
+	Firesale string `yaml:"firesale"`
+}
+
+// FiresaleMode is off, notify, or auto; notify by default when enabled.
+func (p ProviderResetSignals) FiresaleMode() string {
+	if !p.Enabled {
 		return "off"
 	}
-	if c.ResetSignals.Firesale == "" {
+	if p.Firesale == "" {
 		return "notify"
 	}
-	return c.ResetSignals.Firesale
+	return p.Firesale
 }
 
-func (c Config) ResetSignalsNotify() bool {
-	return c.ResetSignals.Enabled && (c.ResetSignals.Notify == nil || *c.ResetSignals.Notify)
+// Notifies reports whether announcements alert; on by default when enabled.
+func (p ProviderResetSignals) Notifies() bool {
+	return p.Enabled && (p.Notify == nil || *p.Notify)
 }
+
+// ResetSignalsFor returns the settings for a provider type's resets. Providers
+// without public reset tracking get the disabled zero value.
+func (c Config) ResetSignalsFor(provider string) ProviderResetSignals {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "codex":
+		return ProviderResetSignals{Enabled: c.ResetSignals.Enabled, Notify: c.ResetSignals.Notify, Firesale: c.ResetSignals.Firesale}
+	case "muse-code":
+		// Redline has no provider to run Muse Code work on, so an unset
+		// firesale means off here, not notify.
+		signals := c.ResetSignals.MuseCode
+		signals.Firesale = "off"
+		return signals
+	}
+	return ProviderResetSignals{}
+}
+
+// ResetSignalsEnabled reports whether any provider's resets are monitored.
+func (c Config) ResetSignalsEnabled() bool {
+	return c.ResetSignals.Enabled || c.ResetSignals.MuseCode.Enabled
+}
+
+// ResetSignalsFiresale is Codex's firesale mode.
+func (c Config) ResetSignalsFiresale() string { return c.ResetSignalsFor("codex").FiresaleMode() }
+
+// ResetSignalsNotify is whether Codex announcements alert.
+func (c Config) ResetSignalsNotify() bool { return c.ResetSignalsFor("codex").Notifies() }
 
 func (c Config) ResetSignalsInterval() (time.Duration, error) {
 	if c.ResetSignals.PollInterval == "" {
@@ -932,6 +972,9 @@ func (cfg *Config) validate(validateBootstrapRelay bool) error {
 		}
 	default:
 		return fmt.Errorf("reset_signals firesale %q must be off, notify, or auto", cfg.ResetSignals.Firesale)
+	}
+	if mode := cfg.ResetSignals.MuseCode.Firesale; mode != "" && mode != "off" {
+		return fmt.Errorf("reset_signals.muse_code firesale %q must be off: Redline cannot run Muse Code work", mode)
 	}
 	if _, err := cfg.UsageMonitorInterval(); err != nil {
 		return err

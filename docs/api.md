@@ -392,7 +392,8 @@ real manual sale.
 - `GET /v1/reset-signals` reads the cached report, viable announcement, errors, and last poll
   time without fetching trackers. It adds `firesale: {active, mode, announcement_key, deadline,
   started_at, providers}`; times are RFC3339 UTC or null when inactive. Dashboard JSON includes
-  this same state under `reset_signal` when monitoring is enabled.
+  this same state under `reset_signal` when monitoring is enabled. These fields are Codex's; when
+  Muse Code monitoring is on, `muse_code` holds the same fields for Muse Code.
 - Each Codex account in dashboard `providers[]` carries `pending_reset: {kind, expected_by,
   window_certainty, source, url, announcement_key, firesale}` while the viable announcement is
   PROMISED or SCHEDULED with a future deadline; it is absent otherwise. `expected_by` is the

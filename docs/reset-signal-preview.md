@@ -140,6 +140,52 @@ upgrades the report from an attributed promise to `SCHEDULED`. Because the sourc
 ambiguous, expiry follows the tracker's reading (for example midnight Pacific daylight time), so a
 promise may be treated as historical up to an hour before a literal-PST reading would expire it.
 
+## Muse Code resets
+
+```yaml
+reset_signals:
+  poll_interval: 10m  # shared
+  muse_code:
+    enabled: true     # off by default; independent of Codex's enabled
+    notify: true      # default when enabled
+```
+
+The keys directly under `reset_signals` always mean Codex. `redline reset preview --provider
+muse-code` and monitoring read [Muse Code Resets](https://musecode-resets.com/) (data CC BY 4.0), an
+unofficial tracker of Meta staff posts on X. Redline uses its documented
+[`GET /api/v1/status`](https://musecode-resets.com/api/openapi.json). The history feeds
+(`/data/resets.json`, `/data/summary.json`, `/rss/resets.xml`) are not used: they do not say when the
+tracker last checked its sources, so a stuck tracker would look current, and they carry no scheduled
+reset.
+
+- **What counts.** `latest_reset` is a `COMPLETED` reset only when it has `kind: reset`,
+  `reset_type: full`, `announced: true` and `verification: curated` (reviewed by the tracker's
+  maintainers), and links an X post. A `provisional` reset is held until it is reviewed, because
+  the tracker cannot retract a mislabelled limit change. Limit changes (`kind: policy`),
+  partial resets, unannounced resets, watches and forecasts are never announcements. A banked reset
+  is `BANKED` and does not alert.
+- **Scheduled resets.** A full `scheduled_reset` (`pending` or `awaiting_confirmation`) due within 7
+  days is reported as `PROMISED` by that time, because the time is the tracker's reading of the post.
+  It replaces the latest reset only if its post is newer; the tracker has no review status for it.
+  Only one record is current at a time, so a reset followed by a newly scheduled one between polls
+  can alert late or not at all. Once the time passes, the
+  record is no longer used; that does not prove the reset happened.
+- **Freshness.** The feed has no expiry, so a snapshot is current for 30 minutes after the tracker's
+  own `checked_at`. The 72-hour announcement limit applies as for Codex.
+- **Bad data.** Invalid JSON, a missing `checked_at`, `latest_reset` or `scheduled_reset`, a bad
+  timestamp, or a post link that does not match its ID rejects the whole response as a source error.
+  A missing or unknown value in the fields above means the record is not treated as a reset.
+- **Retractions.** The tracker has no retraction field. If it removes a reset, no follow-up is sent.
+
+Muse Code and Codex evidence is never combined: each provider has its own report, so a reset for one
+cannot complete, retract or hide an announcement for the other.
+
+**Alerts only.** Redline has no Muse Code provider or harness, so these announcements never offer,
+start or end a firesale, whatever `reset_signals.firesale` says. `reset_signals.muse_code.firesale`
+accepts only `off`, which is also its default. Each one is still stored with
+`provider: muse-code` and its own `muse-code:announcement:<status id>` key, so a future Muse Code
+provider can use it.
+
 ## Optional monitoring and announcement alerts
 
 The service can poll these same feeds independently of `scheduler.enabled`. Monitoring is off by
@@ -218,7 +264,8 @@ redline reset signals
 
 The response includes the report, current viable announcement (if any), last poll time, errors,
 and `firesale: {active, mode, announcement_key, deadline, started_at, providers}`. Deadlines and
-start times are RFC3339 UTC (null when inactive).
+start times are RFC3339 UTC (null when inactive). The top-level fields are Codex's. When Muse
+Code is monitored, a `muse_code` object holds the same fields for it.
 The dashboard JSON includes an optional `reset_signal` with the same state when monitoring is
 enabled. Before the first poll, no report or poll timestamp is
 present.

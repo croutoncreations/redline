@@ -1,0 +1,24 @@
+{
+  "meta": {"api_version": "v1", "generated_at": "2026-10-15T18:50:15.274Z"},
+  "data": {
+    "latest_reset": {
+      "id": "2110798276932853945",
+      "kind": "reset",
+      "reset_type": "full",
+      "scope": "everyone",
+      "announced_at": "2026-10-15T18:21:40.000Z",
+      "usable_until": null,
+      "text": "1.4.8 made Muse Code a lot more token-efficient, so we wanted you to feel it right away.\n\n🎉 Everyone's usage is reset, effective now. Have fun. https://t.co/jvTLBE1vup",
+      "verification": "curated",
+      "announced": true,
+      "source": {"type": "x_post", "author": "mjdouglas", "url": "https://x.com/mjdouglas/status/2110798276932853945"},
+      "related": []
+    },
+    "unannounced_reset": null,
+    "active_watch": null,
+    "scheduled_reset": null,
+    "forecast": {"claim": 0.114, "mode": "week", "days": 7, "bound_days": 7, "by": "2026-10-22T18:50:15.273Z"},
+    "checked_at": "2026-10-15T18:50:02.676Z",
+    "stats": {"total": 4, "last_reset_at": "2026-10-15T18:21:40.000Z"}
+  }
+}

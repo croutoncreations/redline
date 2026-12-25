@@ -141,6 +141,7 @@ redline metrics rollovers --exclude-early                 # hide early (redeemed
 ```bash
 redline reset preview
 redline reset preview --timeout 8s
+redline reset preview --provider muse-code   # default: codex
 ```
 
 This performs one bounded GET of each documented public tracker and prints a JSON likelihood

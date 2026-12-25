@@ -1,8 +1,19 @@
-// Package resetsignal provides fail-closed, read-only public Codex reset
-// evidence and announcement messages. It never invokes the scheduler.
+// Package resetsignal provides fail-closed, read-only public Codex and Muse
+// Code reset evidence and announcement messages. It never invokes the
+// scheduler.
 package resetsignal
 
 import "time"
+
+// Providers whose public reset announcements are tracked. Evidence for one
+// never applies to the other.
+const (
+	ProviderCodex    = "codex"
+	ProviderMuseCode = "muse-code"
+)
+
+// Providers lists every tracked provider, Codex first.
+func Providers() []string { return []string{ProviderCodex, ProviderMuseCode} }
 
 // Kind is the normalized meaning of a source record. The distinctions are
 // intentional: predictions, promises, completed resets, and banked resets are
@@ -47,8 +58,10 @@ type Window struct {
 
 // Signal contains only normalized, decision-relevant source fields.
 type Signal struct {
-	Feed                 string     `json:"feed"`
-	FeedURL              string     `json:"feed_url"`
+	Feed    string `json:"feed"`
+	FeedURL string `json:"feed_url"`
+	// Provider is whose reset this is; empty means Codex.
+	Provider             string     `json:"provider,omitempty"`
 	Attribution          string     `json:"attribution"`
 	AttributionURL       string     `json:"attribution_url,omitempty"`
 	Kind                 Kind       `json:"kind"`
@@ -140,6 +153,9 @@ type State struct {
 	Announcement *Announcement `json:"announcement,omitempty"`
 	LastPollAt   *time.Time    `json:"last_poll_at,omitempty"`
 	Errors       []string      `json:"errors"`
+	// MuseCode is the same state for Muse Code resets, present when they are
+	// monitored. The fields above are always Codex.
+	MuseCode *State `json:"muse_code,omitempty"`
 }
 
 type Report struct {
