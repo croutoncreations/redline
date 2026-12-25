@@ -1681,6 +1681,11 @@ type providerPolicySelection struct {
 	Definition config.Policy `json:"-"`
 }
 
+// errPolicyNotConfigured marks a selection that names a policy the config no
+// longer defines, which a stored override does after that policy is renamed or
+// removed. The selection still carries the name and its source.
+var errPolicyNotConfigured = errors.New("is not configured")
+
 type providerConcurrencySelection struct {
 	MaxConcurrentRuns        int    `json:"max_concurrent_runs"`
 	DefaultMaxConcurrentRuns int    `json:"default_max_concurrent_runs"`
@@ -1760,7 +1765,8 @@ func (s *Server) effectiveProviderPolicy(ctx context.Context, providerID string)
 	}
 	policy, ok := s.config.Policies[name]
 	if !ok {
-		return providerPolicySelection{}, fmt.Errorf("policy %q is not configured", name)
+		return providerPolicySelection{Policy: name, Source: source},
+			fmt.Errorf("policy %q %w", name, errPolicyNotConfigured)
 	}
 	return providerPolicySelection{Policy: name, Source: source, Definition: policy}, nil
 }
