@@ -228,9 +228,11 @@ func (r *Redeemer) Redeem(ctx context.Context, provider config.Provider, req Red
 			result.Outcome = "nothing_to_reset"
 		case "cooldown", "paused", "low_priority_active":
 			result.Outcome = "cooldown"
-		case "no_grant", "unknown_grant", "not_next_grant":
+		case "no_grant", "unknown_grant":
 			result.Outcome = "gone"
-		case "ineligible", "unavailable":
+		// not_next_grant means another grant goes first, not that this one is
+		// used up, so it stays eligible for retries and reminders.
+		case "ineligible", "unavailable", "not_next_grant":
 		default:
 			determinate = false
 		}
