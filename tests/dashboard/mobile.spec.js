@@ -1159,3 +1159,72 @@ test('mobile scheduling controls require confirmation', async ({page}) => {
   await expect(button).toBeVisible();
   await expect(page.locator('#m-settings-dialog')).toBeHidden();
 });
+
+// Holds every request matching pattern until release() answers it.
+async function holdResponse(page, pattern, response) {
+  let release, arrived;
+  const released = new Promise(resolve => { release = resolve; });
+  const requested = new Promise(resolve => { arrived = resolve; });
+  await page.route(pattern, async route => {
+    arrived();
+    await released;
+    await route.fulfill({ contentType: 'application/json', ...response });
+  });
+  return {
+    requested,
+    async release() {
+      const done = page.waitForResponse(pattern);
+      release();
+      await (await done).finished();
+    },
+  };
+}
+
+function queueFixtures() {
+  const codex = candidatesFixture('codex-main');
+  codex.candidates = [{ task_id: 'codex-only', name: 'Codex only job', priority: 60, eligible: true, reason: '' }];
+  codex.selected_task_id = 'codex-only';
+  return { 'claude-main': candidatesFixture('claude-main'), 'codex-main': codex };
+}
+
+async function expectCodexQueue(page) {
+  await expect(page.locator('#m-queue-provider')).toHaveValue('codex-main');
+  await expect(page.locator('[data-testid="candidate-codex-only"]')).toBeVisible();
+  await expect(page.locator('[data-testid="candidate-audit-auth"]')).toHaveCount(0);
+  await expect(page.locator('[data-testid="next-up"]')).toContainText('Codex only job');
+}
+
+for (const [outcome, response] of [
+  ['queue', { status: 200, body: JSON.stringify(candidatesFixture('claude-main')) }],
+  ['error', { status: 500, body: JSON.stringify({ error: 'claude queue failed' }) }],
+]) {
+  test(`a late ${outcome} for the previous provider does not replace the selected queue`, async ({ page }) => {
+    await loadMobileDashboard(page, { candidates: queueFixtures() });
+    const slow = await holdResponse(page, '**/v1/providers/claude-main/candidates', response);
+    await page.locator('#m-tab-queue').click();
+    await slow.requested;
+    await page.locator('#m-queue-provider').selectOption('codex-main');
+    await expectCodexQueue(page);
+
+    await slow.release();
+    await expectCodexQueue(page);
+    await expect(page.locator('#m-snapshot-meta')).not.toContainText('claude queue failed');
+  });
+}
+
+test('a refused dispatch for the previous provider does not replace the selected queue', async ({ page }) => {
+  await loadMobileDashboard(page, { candidates: queueFixtures() });
+  const slow = await holdResponse(page, '**/v1/tasks/audit-auth/dispatch',
+    { status: 200, body: JSON.stringify({ result: { reason: 'no longer eligible' } }) });
+  await page.locator('#m-tab-queue').click();
+  await page.locator('[data-testid="next-up"] button[data-action="run-now"]').click();
+  await page.locator('#m-run-confirm-ok').click();
+  await slow.requested;
+  await page.keyboard.press('Escape');
+  await page.locator('#m-queue-provider').selectOption('codex-main');
+  await expectCodexQueue(page);
+
+  await slow.release();
+  await expect(page.locator('#m-error-banner')).toContainText('no longer eligible');
+  await expectCodexQueue(page);
+});

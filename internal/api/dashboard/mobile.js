@@ -1213,16 +1213,23 @@ function renderQueueSelector(providers) {
   selectedQueueProvider = sel.value;
 }
 
+// Only the latest request for the selected provider may draw the queue.
+let candidatesRequest = 0;
+
 async function loadCandidates(providerID) {
+  if (providerID !== selectedQueueProvider) return;
+  const request = ++candidatesRequest;
   $('#m-snapshot-meta').textContent = 'Loading…';
   $('#m-candidates-list').innerHTML = '';
   $('#m-next-up').hidden = true;
   $('#m-queue-empty').hidden = true;
   try {
     const data = await apiFetch(`/v1/providers/${encodeURIComponent(providerID)}/candidates`);
+    if (request !== candidatesRequest) return;
     candidatesCache.set(providerID, data);
     renderCandidates(data, providerID);
   } catch (err) {
+    if (request !== candidatesRequest) return;
     $('#m-snapshot-meta').textContent = `Error: ${err.message}`;
     $('#m-snapshot-meta').className = 'm-snapshot-meta stale';
   }
