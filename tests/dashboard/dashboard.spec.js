@@ -1831,6 +1831,8 @@ test('expanded usage meters name their window so screen readers can tell them ap
   const detail = page.locator('[data-provider-id="claude-main"] .provider-detail');
   await expect(detail.getByRole('progressbar', { name: /^5-hour window: \d+% remaining$/ })).toHaveCount(1);
   await expect(detail.getByRole('progressbar', { name: /^weekly allowance: \d+% remaining$/ })).toHaveCount(1);
+  await expect(detail.locator('.meter-head span', { hasText: /^Fable · reset inferred$/ })).toHaveCount(1);
+  await expect(detail.getByRole('progressbar', { name: /^Fable weekly allowance · reset inferred: \d+% remaining$/ })).toHaveCount(1);
   await expect(detail.getByRole('progressbar', { name: /^\d+% remaining$/ })).toHaveCount(0);
 });
 

@@ -851,8 +851,9 @@ function providerCompact(item) {
     if (snap.weekly) windows.push(meter(`${lastKnown}${duetCredit || accountWindow}`,snap.weekly.remaining,snap.weekly.resets_at,`${lastKnown}${accountWindow}${duetCredit ? ` (${duetCredit})` : ''}`));
     else if (snap.weekly_unavailable) windows.push(`<div data-testid="weekly-not-reported"><div class="meter-head"><span>weekly allowance</span><b>not reported</b></div><div class="reset">Weekly limit not reported for this account · ${item.weekly_policy === 'session_only' ? 'session-only scheduling' : 'dispatch holds'}</div></div>`);
     (snap.allowances || []).filter(window => window.scope === 'model').forEach(window => {
-      const label = `${lastKnown}${window.source_label || title(window.key)}${window.reset_inferred ? ' · reset inferred' : ''}`;
-      windows.push(meter(label,window.remaining,window.resets_at));
+      const model = `${lastKnown}${window.source_label || title(window.key)}`, inferred = window.reset_inferred ? ' · reset inferred' : '';
+      const period = { weekly: ' weekly allowance', monthly: ' monthly allowance' }[window.role] || '';
+      windows.push(meter(`${model}${inferred}`,window.remaining,window.resets_at,`${model}${period}${inferred}`));
     });
     const resets = bankedResets(snap);
     if (resets) windows.push(resets);
