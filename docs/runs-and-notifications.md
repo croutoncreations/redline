@@ -188,7 +188,7 @@ redline notification test --event all --json
 `notification test` records and delivers a synthetic event through the same service and message
 builders without contacting providers or redeeming anything. It defaults to `reset.expiring` and
 the first Codex account (otherwise the first account, sorted by ID). `--event all` sends each of
-the twelve supported event types about one second apart. Titles start with `Test: ` and data includes
+the thirteen supported event types about one second apart. Titles start with `Test: ` and data includes
 `test: "true"`. Tests bypass the event subscription list, but disabled notifications return HTTP
 409 with instructions to enable them. The API is `POST /v1/notifications/test` with optional
 `event` and `provider` fields; it requires the bearer API token, not a pairing/browser cookie.

@@ -9,7 +9,7 @@ import (
 )
 
 func EventTypes() []string {
-	return []string{domain.EventRunStarted, domain.EventRunCompleted, domain.EventRunFailed, domain.EventSchedulerError, domain.EventResetExpiring, domain.EventResetRedeemed, domain.EventResetRedeemFailed, domain.EventFiresaleStarted, domain.EventFiresaleEnded, domain.EventResetAnnounced, domain.EventAccountNeedsLogin, domain.EventAccountSessionKeyNeeded}
+	return []string{domain.EventRunStarted, domain.EventRunCompleted, domain.EventRunFailed, domain.EventSchedulerError, domain.EventPrimerFailed, domain.EventResetExpiring, domain.EventResetRedeemed, domain.EventResetRedeemFailed, domain.EventFiresaleStarted, domain.EventFiresaleEnded, domain.EventResetAnnounced, domain.EventAccountNeedsLogin, domain.EventAccountSessionKeyNeeded}
 }
 
 // sampleAnnouncement uses the real announcement builder with a fake post, so
@@ -87,6 +87,8 @@ func Sample(kind, accountID, provider string, now time.Time) (domain.Notificatio
 		e.Title, e.Message = "Redline job failed", "Sample job failed. No real job was run."
 	case domain.EventSchedulerError:
 		e.Title, e.Message = "Redline scheduler error", "Sample dispatch failure. No real job was run."
+	case domain.EventPrimerFailed:
+		e.Title, e.Message = "Redline window primer failing", "Sample primer failure. No real ping was sent."
 	default:
 		return e, fmt.Errorf("unknown notification event %q", kind)
 	}

@@ -355,7 +355,7 @@ redline notification test --event all
 The test command sends synthetic data only; it never contacts providers or redeems a reset.
 Defaults: `reset.expiring`, first Codex account or otherwise first configured account (sorted by
 ID). Supported types: `run.started`, `run.completed`, `run.failed`, `scheduler.error`,
-`reset.expiring`, `reset.redeemed`, `reset.redeem_failed`, `reset.announced`, `firesale.started`, `firesale.ended`, `account.needs_login`, `account.session_key_needed`.
+`primer.failed`, `reset.expiring`, `reset.redeemed`, `reset.redeem_failed`, `reset.announced`, `firesale.started`, `firesale.ended`, `account.needs_login`, `account.session_key_needed`.
 An explicit `--provider` turns the `reset.announced` sample into an offer to start a 15-minute
 firesale on that account.
 `all` sends one of each about a second apart. Output includes the title/message and delivery
