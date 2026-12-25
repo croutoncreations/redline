@@ -98,6 +98,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   link there that opened a local file or another app.
 - Saving an execution profile without changing it no longer makes jobs waiting on a usage limit
   start over. They keep their workspace and Claude Code session.
+- Redeeming a banked reset no longer shows a paused or not-yet-started reset's deadline as the next
+  expiry of the resets you can still use.
 - Automatic redemption of expiring banked resets now runs. A timing bug meant it never attempted
   one, so resets set to be used automatically expired unused without a warning. If a reset is still
   unredeemed 30 minutes before it expires (or half of `redeem_lead`, if shorter), you now also get

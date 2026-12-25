@@ -309,6 +309,10 @@ func (m *Manager) ForgetBankedReset(provider config.Provider, resetID string) {
 	if state.resets != nil {
 		report := *state.resets
 		report.Details, report.NextExpiresAt = nil, nil
+		countedAt := report.ObservedAt
+		if countedAt.IsZero() {
+			countedAt = state.fetchedAt
+		}
 		for _, detail := range state.resets.Details {
 			if detail.ID == resetID {
 				detail.ResetsLeft--
@@ -318,7 +322,9 @@ func (m *Manager) ForgetBankedReset(provider config.Provider, resetID string) {
 				}
 			}
 			report.Details = append(report.Details, detail)
-			if detail.ExpiresAt != nil && (report.NextExpiresAt == nil || detail.ExpiresAt.Before(*report.NextExpiresAt)) {
+			// Held resets stay listed, but only those counted in Available
+			// can set the next expiry.
+			if detail.Spendable(countedAt) && detail.ExpiresAt != nil && (report.NextExpiresAt == nil || detail.ExpiresAt.Before(*report.NextExpiresAt)) {
 				report.NextExpiresAt = detail.ExpiresAt
 			}
 		}
