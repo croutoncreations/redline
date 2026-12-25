@@ -53,10 +53,21 @@ archives:
     format_overrides:
       - goos: windows
         formats: [zip]
+    # Stamp every member with the commit date. The default is each file's mtime
+    # (checkout or compile time), so rebuilding one revision changed the archive
+    # checksums.
+    builds_info:
+      mtime: "{{ .CommitDate }}"
     files:
-      - LICENSE
-      - NOTICE
-      - config.example.yaml
+      - src: LICENSE
+        info:
+          mtime: "{{ .CommitDate }}"
+      - src: NOTICE
+        info:
+          mtime: "{{ .CommitDate }}"
+      - src: config.example.yaml
+        info:
+          mtime: "{{ .CommitDate }}"
 
 checksum:
   name_template: checksums.txt
