@@ -187,7 +187,8 @@ deadlines on each cycle:
     Respect cooldowns and 429 lockouts; `redeemed` and `gone` stop retries. Do not send
     `redeem_now` for a deadline only when automatic redemption is eligible for every reset at that
     deadline (it will attempt them before expiry); otherwise fall back to `notify` for it. Also
-    send it if a reset is still unredeemed 30 minutes before expiry (or half of `redeem_lead`).
+    send it if a reset is still unredeemed 30 minutes before expiry (or half of `redeem_lead`, if
+    shorter), or on the last check before expiry.
     Failed resets that expire unused notify once via `expired_unredeemed`.
     A pending real request of any trigger is retried first with its stored key, even if telemetry
     no longer lists it. An unresolved request at expiry is finalized as `unknown` and notifies

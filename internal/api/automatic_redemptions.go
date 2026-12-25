@@ -13,6 +13,11 @@ import (
 	"github.com/croutoncreations/redline/internal/store"
 )
 
+// automaticRetryInterval limits automatic attempts to one per default monitor
+// cycle. It is a little under five minutes so a cycle that starts slightly
+// early still retries.
+const automaticRetryInterval = 5*time.Minute - 30*time.Second
+
 func (s *Server) redeemExpiringBankedReset(ctx context.Context, providerID string, provider config.Provider, snapshot decision.UsageSnapshot) error {
 	name := strings.ToLower(strings.TrimSpace(provider.Provider))
 	if !s.automaticRedemptionEnabled(provider) {
@@ -39,7 +44,7 @@ func (s *Server) redeemExpiringBankedReset(ctx context.Context, providerID strin
 			}
 		}
 		if !found {
-			a := store.AutomaticBankedResetRedemption{ProviderAccountID: providerID, ResetID: state.pending.ResetID, LastAttemptAt: state.pending.CreatedAt, RetryAt: state.pending.CreatedAt.Add(5 * time.Minute), Outcome: "failed"}
+			a := store.AutomaticBankedResetRedemption{ProviderAccountID: providerID, ResetID: state.pending.ResetID, LastAttemptAt: state.pending.CreatedAt, RetryAt: state.pending.CreatedAt.Add(automaticRetryInterval), Outcome: "failed"}
 			if expiry := state.details[0].ExpiresAt; expiry != nil {
 				a.ExpiresAt = *expiry
 			}
@@ -81,11 +86,21 @@ func (s *Server) redeemExpiringBankedReset(ctx context.Context, providerID strin
 			return err
 		}
 	}
+	// Expiry notices above can wait on slow hooks. Read the settings and clock
+	// again so a change saved meanwhile, such as turning this off, is respected.
+	provider, _, err = s.effectiveBankedResets(ctx, providerID, s.config.Providers[providerID])
+	if err != nil {
+		return err
+	}
+	if !s.automaticRedemptionEnabled(provider) {
+		return nil
+	}
+	now = s.now()
 	selected, at := s.nextAutomaticBankedReset(provider, state, now)
 	if selected.ID == "" || now.Before(at) {
 		return nil
 	}
-	a := store.AutomaticBankedResetRedemption{ProviderAccountID: providerID, ResetID: selected.ID, LastAttemptAt: now, RetryAt: now.Add(5 * time.Minute), Outcome: "failed"}
+	a := store.AutomaticBankedResetRedemption{ProviderAccountID: providerID, ResetID: selected.ID, LastAttemptAt: now, RetryAt: now.Add(automaticRetryInterval), Outcome: "failed"}
 	if selected.ExpiresAt != nil {
 		a.ExpiresAt = *selected.ExpiresAt
 	}

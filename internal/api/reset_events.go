@@ -107,11 +107,17 @@ func (s *Server) nextAutomaticBankedReset(provider config.Provider, state automa
 	var selectedAt time.Time
 	for _, reset := range state.details {
 		at, ok := s.automaticAttemptAt(provider, state, reset, now)
-		if ok && (selected.ID == "" || at.Before(selectedAt)) {
+		// Resets due at the same time go in expiry order: only one is spent per
+		// cycle, and the others may not last until the next.
+		if ok && (selected.ID == "" || at.Before(selectedAt) || at.Equal(selectedAt) && expiresBefore(reset, selected)) {
 			selected, selectedAt = reset, at
 		}
 	}
 	return selected, selectedAt
+}
+
+func expiresBefore(a, b decision.BankedReset) bool {
+	return a.ExpiresAt != nil && (b.ExpiresAt == nil || a.ExpiresAt.Before(*b.ExpiresAt))
 }
 
 // automaticAttemptAt is the earliest time automatic redemption may attempt
@@ -127,10 +133,10 @@ func (s *Server) automaticAttemptAt(provider config.Provider, state automaticRes
 	}
 	later(s.usageSources.LoginBlockedUntil(provider))
 	if state.pending.ID != 0 {
-		later(state.pending.CreatedAt.Add(5 * time.Minute))
+		later(state.pending.CreatedAt.Add(automaticRetryInterval))
 	}
 	for _, a := range state.attempts {
-		later(a.LastAttemptAt.Add(5 * time.Minute))
+		later(a.LastAttemptAt.Add(automaticRetryInterval))
 	}
 	if reset.ExpiresAt != nil {
 		later(reset.ExpiresAt.Add(-provider.BankedResetRedeemLead()))

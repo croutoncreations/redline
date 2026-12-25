@@ -396,7 +396,7 @@ lower, positive remaining count; then its next use can be selected. Codex credit
 A provider acknowledgement alone never invents capacity: only refreshed, verified usage demonstrates
 a refill.
 
-Automatic attempts are limited to one per provider per five minutes. Transient errors retry on
+Automatic attempts are limited to about one per provider per five minutes. Transient errors retry on
 later successful monitor cycles before expiry, reusing pending request keys and respecting provider
 cooldowns and 429 lockouts. `nothing_to_reset` waits at least 30 minutes before trying again;
 `redeemed` and `gone` stop retries for that reset. Retry state survives daemon restarts. If a failed
@@ -406,7 +406,9 @@ resets automatic redemption will attempt before they expire; those redemptions s
 outcome events. Any other reset (demo mode, multiple accounts of the provider type, or a Claude
 grant that is unclaimable, unusable, requires a limit, or stays in cooldown past expiry) still
 gets `redeem_now`, and so does a reset still unredeemed 30 minutes before expiry (or half of
-`redeem_lead`, if shorter).
+`redeem_lead`, if shorter) or on the last check expected before expiry. Keep `redeem_lead` longer
+than `usage_monitor.poll_interval`, so at least one check falls inside it. When several resets are
+due, the one that expires first is used first.
 
 If a request's response is lost, automatic retries adopt that pending request and reuse its key
 before considering another reset, even if it disappears from telemetry. At expiry an unresolved

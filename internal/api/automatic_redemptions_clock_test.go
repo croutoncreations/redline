@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/croutoncreations/redline/internal/decision"
 	"github.com/croutoncreations/redline/internal/domain"
 	"github.com/croutoncreations/redline/internal/nativeusage"
+	"github.com/croutoncreations/redline/internal/store"
 )
 
 // expiringResetHarness runs monitor-cycle reset handling against a clock that
@@ -134,6 +136,114 @@ func TestNoRedeemNowAlertForSpentResetStillInTelemetry(t *testing.T) {
 			}
 			if h.calls != 1 || h.redeemNowAlerts() != 0 {
 				t.Fatalf("calls=%d alerts=%d, want 1 and 0", h.calls, h.redeemNowAlerts())
+			}
+		})
+	}
+}
+
+// Several resets can come due together, for example after the Mac wakes. Only
+// one is spent per cycle, so the one that expires first must go first.
+func TestAutomaticRedemptionSpendsEarliestExpiryFirst(t *testing.T) {
+	for _, ids := range [][]string{{"far", "near"}, {"near", "far"}} {
+		s, _, snapshot := redemptionServer(t, "codex")
+		now := snapshot.ObservedAt
+		expiries := map[string]time.Time{"far": now.Add(50 * time.Minute), "near": now.Add(4 * time.Minute)}
+		var state automaticResetState
+		for _, id := range ids {
+			expires := expiries[id]
+			state.details = append(state.details, decision.BankedReset{ID: id, ResetsLeft: 1, ExpiresAt: &expires})
+		}
+		if got, _ := s.nextAutomaticBankedReset(s.config.Providers["main"], state, now); got.ID != "near" {
+			t.Fatalf("order %v selected %q, want near", ids, got.ID)
+		}
+	}
+}
+
+// The alert must go out on the last cycle before expiry even when the usual
+// margin would fall between two cycles.
+func TestAutomaticRedemptionFallbackAlertBeforeLastCycle(t *testing.T) {
+	for _, tc := range []struct {
+		name, lead, poll string
+		before           time.Duration
+	}{
+		{"short lead", "8m", "5m", 4*time.Minute + 30*time.Second},
+		{"slow poll", "1h", "1h", 50 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newExpiringResetHarness(t, "claude")
+			h.err = errors.New("offline")
+			h.server.config.UsageMonitor.PollInterval = tc.poll
+			p := h.server.config.Providers["main"]
+			p.BankedResets.RedeemLead = tc.lead
+			h.server.config.Providers["main"] = p
+			h.cycle(t, tc.before)
+			if h.calls != 1 || h.redeemNowAlerts() != 1 {
+				t.Fatalf("calls=%d alerts=%d, want 1 and 1", h.calls, h.redeemNowAlerts())
+			}
+		})
+	}
+}
+
+// Monitor cycles start a little early or late. A retry must not be skipped
+// because the next cycle came milliseconds inside the five-minute limit.
+func TestAutomaticRedemptionRetriesOnSlightlyEarlyCycle(t *testing.T) {
+	h := newExpiringResetHarness(t, "claude")
+	h.err = errors.New("offline")
+	h.cycle(t, 58*time.Minute)
+	h.cycle(t, 53*time.Minute+200*time.Millisecond)
+	if h.calls != 2 {
+		t.Fatalf("calls=%d, want 2", h.calls)
+	}
+}
+
+type hookNotifier struct {
+	hook func(domain.NotificationEvent)
+}
+
+func (n hookNotifier) Notify(_ context.Context, e domain.NotificationEvent) error {
+	n.hook(e)
+	return nil
+}
+
+// A slow notification hook runs before the spend when an earlier reset has just
+// expired. Turning automatic use off meanwhile, or clearing the saved setting
+// that allowed it, must stop the spend.
+func TestAutomaticRedemptionRespectsSettingsSavedDuringHook(t *testing.T) {
+	for _, change := range []string{"off", "cleared"} {
+		t.Run(change, func(t *testing.T) {
+			h := newExpiringResetHarness(t, "claude")
+			s := h.server
+			s.config.Notifications.Events = []string{domain.EventResetRedeemFailed}
+			p := s.config.Providers["main"]
+			p.BankedResets.OnExpiry = "notify"
+			s.config.Providers["main"] = p
+			at := h.expires.Add(-20 * time.Minute)
+			save := func(action string) {
+				if err := s.store.SaveBankedResetSettings(t.Context(), store.BankedResetSettings{
+					ProviderAccountID: "main", Login: config.MeteringIdentity(p), OnExpiry: action, RedeemLead: "1h", UpdatedAt: at,
+				}); err != nil {
+					t.Error(err)
+				}
+			}
+			save("redeem")
+			if err := s.store.SaveAutomaticBankedResetRedemption(t.Context(), store.AutomaticBankedResetRedemption{
+				ProviderAccountID: "main", ResetID: "earlier", ExpiresAt: at.Add(-time.Minute),
+				LastAttemptAt: at.Add(-10 * time.Minute), RetryAt: at.Add(-5 * time.Minute), Outcome: "failed",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			hooks := 0
+			s.notifier = hookNotifier{func(domain.NotificationEvent) {
+				hooks++
+				if change == "off" {
+					save("off")
+				} else if err := s.store.ClearBankedResetSettings(t.Context(), "main"); err != nil {
+					t.Error(err)
+				}
+			}}
+			h.cycle(t, 20*time.Minute)
+			if hooks != 1 || h.calls != 0 {
+				t.Fatalf("hooks=%d redeem calls=%d, want 1 and 0", hooks, h.calls)
 			}
 		})
 	}

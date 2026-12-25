@@ -1647,7 +1647,7 @@ func (s *Server) handleExpiringBankedResets(ctx context.Context, providerID stri
 		Store:   s.store, Notifier: s.notifier,
 		Spent: func(reset decision.BankedReset) bool { return spent[reset.ID] },
 		AutoRedeems: func(reset decision.BankedReset) bool {
-			return handled[reset.ID] && !automaticRedemptionOverdue(effective, reset, now)
+			return handled[reset.ID] && !s.automaticRedemptionOverdue(effective, reset, now)
 		},
 	}
 	if err := reminders.Check(ctx, providerID, effective, snapshot, now); err != nil {
@@ -1658,9 +1658,14 @@ func (s *Server) handleExpiringBankedResets(ctx context.Context, providerID stri
 // automaticRedemptionOverdue reports whether a reset is close enough to expiry
 // that automatic redemption should already have used it. Retries continue, but
 // the owner is told while there is still time to redeem it by hand: 30 minutes
-// before expiry, or half the redeem lead if that is shorter.
-func automaticRedemptionOverdue(provider config.Provider, reset decision.BankedReset, now time.Time) bool {
+// before expiry, or half the redeem lead if that is shorter, and always by the
+// last monitor cycle expected before expiry.
+func (s *Server) automaticRedemptionOverdue(provider config.Provider, reset decision.BankedReset, now time.Time) bool {
 	margin := min(provider.BankedResetRedeemLead()/2, 30*time.Minute)
+	if interval, err := s.config.UsageMonitorInterval(); err == nil {
+		// Allow a minute for the next cycle to start and reach this account.
+		margin = max(margin, interval+time.Minute)
+	}
 	return reset.ExpiresAt != nil && !now.Before(reset.ExpiresAt.Add(-margin))
 }
 
