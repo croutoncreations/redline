@@ -148,14 +148,18 @@ Per-provider `banked_resets` defaults are `remind_before: [24h]`, `on_expiry: no
 ([how](scheduling.md#redeeming-banked-resets)) replace the config file's for that account.
 Durations must be positive. `remind_before: []` disables ordinary reminders;
 `on_expiry: off` disables the expiry action. `notify` asks the user to redeem at the action
-deadline; opt-in `redeem` automatically attempts redemption instead, without a `redeem_now`
-notification when automatic redemption is enabled. `redeem` is rejected at config load unless
-`usage_monitor.enabled: true`, and for providers pinned to `usage_source: openusage` (which has no
-itemized reset telemetry). Redeem mode suppresses `redeem_now` only for resets automatic
-redemption will actually attempt before they expire. Every other reset gets `redeem_now` as in
-notify mode, for example when automatic redemption cannot run at all (demo mode or multiple
-accounts of the provider type), or a Claude grant is unclaimable, not usable now, requires a
-limit, or stays in cooldown or retry backoff past its expiry.
+deadline; opt-in `redeem` automatically attempts redemption instead, and sends `redeem_now` only as
+a fallback, described below. `redeem` is rejected at config load unless `usage_monitor.enabled:
+true`, and for providers pinned to `usage_source: openusage` (which has no itemized reset
+telemetry). Redeem mode suppresses `redeem_now` only for resets automatic redemption will actually
+attempt before they expire. Every other reset gets `redeem_now` as in notify mode, for example when
+automatic redemption cannot run at all (demo mode or multiple accounts of the provider type), or a
+Claude grant is unclaimable, not usable now, requires a limit, or stays in cooldown or retry backoff
+past its expiry. If automatic redemption has still not used a reset 30 minutes before it expires (or
+half of `redeem_lead`, if shorter), or by the last check expected before expiry, `redeem_now` is
+sent for it too, while automatic retries continue. Each check attempts redemption before it sends
+reminders, and skips resets it knows were spent even if itemized telemetry still lists them. A reset
+count reported before the latest redemption is ignored, because it still includes the spent reset.
 Earlier ordinary reminders still send. Automatic redemption does not require notifications,
 scheduler enablement, or an unpaused provider.
 
