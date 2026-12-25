@@ -8,13 +8,13 @@ import (
 
 func TestGrokResetSignalsAreConfiguredSeparately(t *testing.T) {
 	for name, tc := range map[string]struct {
-		yaml               string
-		valid              bool
+		yaml        string
+		valid       bool
 		codex, grok string
-		notifies           bool
+		notifies    bool
 	}{
 		"codex keys mean codex": {"  enabled: true\n  firesale: auto\n", true, "auto", "off", false},
-		"grok alone":     {"  grok:\n    enabled: true\n", true, "off", "notify", true},
+		"grok alone":            {"  grok:\n    enabled: true\n", true, "off", "notify", true},
 		"both":                  {"  enabled: true\n  firesale: \"off\"\n  grok:\n    enabled: true\n    notify: false\n    firesale: auto\n", true, "off", "auto", false},
 		"needs its own enabled": {"  enabled: true\n  grok:\n    firesale: auto\n", false, "", "", false},
 		"bad mode":              {"  grok:\n    enabled: true\n    firesale: maybe\n", false, "", "", false},

@@ -409,8 +409,13 @@ func (s *Server) resetSignalFiresale(w http.ResponseWriter, r *http.Request) {
 			provider = notices[0].sale.Announcement.ProviderName()
 		}
 	} else {
-		if a := s.providerResetSignalState(resetsignal.ProviderGrok).Announcement; a != nil && a.Key == body.AnnouncementKey {
-			provider = resetsignal.ProviderGrok
+		// Keys carry no provider. Codex is first, so another provider's tracker
+		// listing the same post cannot take over a Codex start.
+		for _, name := range resetsignal.Providers() {
+			if a := s.providerResetSignalState(name).Announcement; a != nil && a.Key == body.AnnouncementKey {
+				provider = name
+				break
+			}
 		}
 		a := s.providerResetSignalState(provider).Announcement
 		if s.config.ResetSignalsFor(provider).FiresaleMode() == "off" || !usableFiresaleAnnouncement(a, s.now()) || a.Key != body.AnnouncementKey {

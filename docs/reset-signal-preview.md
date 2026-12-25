@@ -335,17 +335,17 @@ error instead of guessing:
   stale 48 hours after it was built. It covers all of Grok, so a reset may concern Grok Build or
   Cursor rather than Grok Bot.
 
-**Alerts.** Records linking the same post are one announcement. The two trackers can also link different posts for one reset (users' first
-reports, then `@bot`'s post hours later), so a Grok completion published within 24 hours of one
-already alerted does not alert again. Codex keeps matching by post only, because it has had separate
-resets within a day.
+**Alerts.** Records linking the same post are one announcement. The two trackers can also link
+different posts for one reset (users' first reports, then `@bot`'s post hours later), so a Grok
+completion published within 24 hours of one already alerted does not alert again. Codex keeps
+matching by post only, because it has had separate resets within a day.
 
 **Firesales.** Every signal, announcement and firesale carries its provider, and a firesale only
 starts on accounts whose `provider` matches. Redline has no Grok provider to run jobs on yet, so a
 Grok reset is **alert only**, whatever `reset_signals.grok.firesale` says, and never affects Codex,
-Claude or Cursor accounts. Both trackers
-also list only resets that already happened, and a completed reset never starts a firesale. A
-firesale would need a Grok provider and a source that announces resets ahead of time.
+Claude or Cursor accounts. Both trackers also list only resets that already happened, and a completed
+Grok reset never starts a firesale. A firesale would need a Grok provider and a source that announces
+resets ahead of time.
 
 Evidence is kept per provider: a Grok reset cannot complete, retract or outrank a Codex
 announcement.

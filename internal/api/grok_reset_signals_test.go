@@ -312,3 +312,18 @@ func TestResetAppliesOnlyToItsProvider(t *testing.T) {
 		}
 	}
 }
+
+// Keys are the post's ID for every provider, so a Grok tracker listing a Codex
+// post must not redirect or block a Codex start.
+func TestSharedPostStartsTheCodexFiresale(t *testing.T) {
+	s, codex, _ := firesaleFixture(t, "notify")
+	withGrok(s, "notify", "grok")
+	addResetFeed(t, s, "grok-feed", "grok", grokSignal(s, resetsignal.KindPromised, codex.AnnouncementID, time.Hour))
+	pollReset(t, s)
+	if w := firesaleAction(t, s, "announcement:"+codex.AnnouncementID, "start"); w.Code != 200 {
+		t.Fatalf("start=%d %s", w.Code, w.Body.String())
+	}
+	if state := s.ResetSignalState(); strings.Join(state.Firesale.Providers, ",") != "main" || state.Grok.Firesale.Active {
+		t.Fatalf("codex=%+v grok=%+v", state.Firesale, state.Grok.Firesale)
+	}
+}
