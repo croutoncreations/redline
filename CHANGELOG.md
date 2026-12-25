@@ -80,6 +80,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   the webhook acknowledgement returns, a callback-only run keeps waiting after a webhook HTTP 5xx
   or transport error, and an overlapping runtime-connection update returns HTTP 409 instead of
   restoring an older callback destination.
+- Antigravity window primer pings no longer fail with "did not confirm a successful ping" when `agy` prints a long event stream.
 - The macOS run log window only makes `http` and `https` links clickable in a run's
   result and artifacts, as the web dashboard does. An agent could previously put a
   link there that opened a local file or another app.
