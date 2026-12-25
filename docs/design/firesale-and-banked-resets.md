@@ -183,7 +183,7 @@ deadlines on each cycle:
 - At `expires_at − redeem_lead`:
   - `notify`: emit `reset.expiring` with `action: redeem_now` (deduplicated the same way).
   - `redeem`: attempt redemption (below), retrying until expiry on transient failures with
-    persisted backoff (at least five minutes per provider; 30 minutes for `nothing_to_reset`).
+    persisted backoff (about five minutes per provider; 30 minutes for `nothing_to_reset`).
     Respect cooldowns and 429 lockouts; `redeemed` and `gone` stop retries. Do not send
     `redeem_now` for a deadline only when automatic redemption is eligible for every reset at that
     deadline (it will attempt them before expiry); otherwise fall back to `notify` for it. Also

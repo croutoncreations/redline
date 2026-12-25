@@ -248,3 +248,56 @@ func TestAutomaticRedemptionRespectsSettingsSavedDuringHook(t *testing.T) {
 		})
 	}
 }
+
+// After a redemption, a count reported before it still includes the spent
+// reset. Alerting from that count would name the spent reset's deadline, and
+// following the alert would spend a different reset that is good for months.
+func TestNoRedeemNowAlertFromCountOlderThanRedemption(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		extra  []string // unspent resets sharing the spent one's deadline
+		alerts int
+	}{{"only a later reset remains", nil, 0}, {"another expiring reset remains", []string{"second"}, 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newExpiringResetHarness(t, "codex")
+			h.cycle(t, 58*time.Minute)
+			if h.calls != 1 {
+				t.Fatalf("calls=%d, want 1", h.calls)
+			}
+			later := h.expires.Add(60 * 24 * time.Hour)
+			details := []decision.BankedReset{{ID: "later", ResetsLeft: 1, ExpiresAt: &later}}
+			for _, id := range tc.extra {
+				details = append(details, decision.BankedReset{ID: id, ResetsLeft: 1, ExpiresAt: &h.expires})
+			}
+			count := len(details) + 1
+			h.snapshot.BankedResetDetails = details
+			h.snapshot.BankedResets, h.snapshot.BankedResetsExpireAt = &count, &h.expires
+			p := h.server.config.Providers["main"]
+			p.BankedResets.OnExpiry = "notify"
+			h.server.config.Providers["main"] = p
+			clock := h.expires.Add(-50 * time.Minute)
+			h.server.now = func() time.Time { clock = clock.Add(time.Microsecond); return clock }
+			h.snapshot.ObservedAt = h.expires.Add(-59 * time.Minute)
+			h.server.handleExpiringBankedResets(t.Context(), "main", p, h.snapshot)
+			if got := h.redeemNowAlerts(); got != tc.alerts {
+				t.Fatalf("alerts=%d, want %d: %+v", got, tc.alerts, h.notifier.events)
+			}
+			for _, event := range h.notifier.events {
+				if event.Type != domain.EventResetExpiring {
+					continue
+				}
+				if event.Data["reset_id"] == "aggregate" || event.Data["count"] != "1" {
+					t.Fatalf("alert used the old count: %+v", event)
+				}
+			}
+			// A count observed after the redemption is trusted again.
+			if tc.alerts == 0 {
+				h.snapshot.ObservedAt = clock
+				h.server.handleExpiringBankedResets(t.Context(), "main", p, h.snapshot)
+				if got := h.redeemNowAlerts(); got != 1 {
+					t.Fatalf("alerts from a newer count=%d, want 1", got)
+				}
+			}
+		})
+	}
+}

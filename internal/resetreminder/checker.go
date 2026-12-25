@@ -36,6 +36,10 @@ type Checker struct {
 	// Spent reports resets already used that telemetry may still list. They
 	// are never notified. Nil means none are known to be spent.
 	Spent func(decision.BankedReset) bool
+	// CountOutdated means the snapshot was observed before the latest
+	// redemption, so its reset count still includes a spent reset. Only the
+	// itemized resets are used then.
+	CountOutdated bool
 	// AutoRedeems reports whether automatic redemption can still be relied on
 	// to use a reset before it expires. In redeem mode the redeem-now notification is
 	// suppressed only for deadlines whose resets all satisfy it; nil means
@@ -48,7 +52,7 @@ func (r Checker) Check(ctx context.Context, providerID string, provider config.P
 		return nil
 	}
 	resets := snapshot.BankedResetDetails
-	if snapshot.BankedResets != nil {
+	if snapshot.BankedResets != nil && !r.CountOutdated {
 		count := 0
 		for _, reset := range resets {
 			if reset.ResetsLeft > 0 {
@@ -60,7 +64,7 @@ func (r Checker) Check(ctx context.Context, providerID string, provider config.P
 			resets = nil
 		}
 	}
-	if len(resets) == 0 && snapshot.BankedResetsExpireAt != nil && snapshot.BankedResets != nil && *snapshot.BankedResets > 0 {
+	if len(resets) == 0 && !r.CountOutdated && snapshot.BankedResetsExpireAt != nil && snapshot.BankedResets != nil && *snapshot.BankedResets > 0 {
 		resets = []decision.BankedReset{{ID: "aggregate", ExpiresAt: snapshot.BankedResetsExpireAt, ResetsLeft: *snapshot.BankedResets}}
 	}
 	// A deadline, not a credit ID, is the notification identity. Keep the first ID

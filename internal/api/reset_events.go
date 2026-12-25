@@ -22,10 +22,11 @@ func (s *Server) automaticBankedResets(ctx context.Context, providerID, provider
 }
 
 func (s *Server) availableAutomaticBankedResets(ctx context.Context, providerID, provider string, details []decision.BankedReset, observedAt time.Time, attempts []store.AutomaticBankedResetRedemption) ([]decision.BankedReset, error) {
-	consumed, err := s.spentBankedResets(ctx, providerID, details, observedAt, attempts)
+	completed, err := s.store.RedeemedBankedResetRedemptions(ctx, providerID)
 	if err != nil {
 		return nil, err
 	}
+	consumed := spentBankedResets(completed, details, observedAt, attempts)
 	available := make([]decision.BankedReset, 0, len(details))
 	for _, reset := range details {
 		if !consumed[reset.ID] && !(provider == "claude" && reset.RequiresLimit != nil && *reset.RequiresLimit) {
@@ -35,20 +36,24 @@ func (s *Server) availableAutomaticBankedResets(ctx context.Context, providerID,
 	return available, nil
 }
 
+// redeemedSince reports whether the account redeemed a reset at or
+// after observedAt, so a snapshot from then still counts the spent reset.
+func redeemedSince(completed []store.BankedResetRedemption, observedAt time.Time) bool {
+	return slices.ContainsFunc(completed, func(prior store.BankedResetRedemption) bool {
+		return prior.CompletedAt != nil && !observedAt.After(*prior.CompletedAt)
+	})
+}
+
 // spentBankedResets reports the reset IDs known to be used up even though
 // telemetry may still list them.
-func (s *Server) spentBankedResets(ctx context.Context, providerID string, details []decision.BankedReset, observedAt time.Time, attempts []store.AutomaticBankedResetRedemption) (map[string]bool, error) {
-	completed, err := s.store.RedeemedBankedResetRedemptions(ctx, providerID)
-	if err != nil {
-		return nil, err
-	}
+func spentBankedResets(completed []store.BankedResetRedemption, details []decision.BankedReset, observedAt time.Time, attempts []store.AutomaticBankedResetRedemption) map[string]bool {
 	spent := consumedBankedResets(completed, details, observedAt)
 	for _, attempt := range attempts {
 		if attempt.Outcome == "gone" || attempt.Outcome == "unknown" {
 			spent[attempt.ResetID] = true
 		}
 	}
-	return spent, nil
+	return spent
 }
 
 type automaticResetState struct {

@@ -1637,15 +1637,17 @@ func (s *Server) handleExpiringBankedResets(ctx context.Context, providerID stri
 	if err != nil {
 		log.Printf("redline %s automatic banked reset history failed: %v", providerID, err)
 	}
-	spent, err := s.spentBankedResets(ctx, providerID, snapshot.BankedResetDetails, snapshot.ObservedAt, attempts)
+	completed, err := s.store.RedeemedBankedResetRedemptions(ctx, providerID)
 	if err != nil {
 		log.Printf("redline %s spent banked reset lookup failed: %v", providerID, err)
 	}
+	spent := spentBankedResets(completed, snapshot.BankedResetDetails, snapshot.ObservedAt, attempts)
 	now := s.now()
 	reminders := resetreminder.Checker{
 		Enabled: s.resetRemindersEnabled(),
 		Store:   s.store, Notifier: s.notifier,
-		Spent: func(reset decision.BankedReset) bool { return spent[reset.ID] },
+		CountOutdated: redeemedSince(completed, snapshot.ObservedAt),
+		Spent:         func(reset decision.BankedReset) bool { return spent[reset.ID] },
 		AutoRedeems: func(reset decision.BankedReset) bool {
 			return handled[reset.ID] && !s.automaticRedemptionOverdue(effective, reset, now)
 		},
