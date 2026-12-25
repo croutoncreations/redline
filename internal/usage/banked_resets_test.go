@@ -577,12 +577,14 @@ func TestRedeemingOneUseOfAGrantKeepsTheRest(t *testing.T) {
 func TestRedeemingAResetKeepsHeldDeadlinesOutOfTheNextExpiry(t *testing.T) {
 	now := time.Date(2026, 10, 29, 15, 0, 0, 0, time.UTC)
 	held, soon, later, starts := now.Add(24*time.Hour), now.Add(8*24*time.Hour), now.Add(9*24*time.Hour), now.Add(12*time.Hour)
+	duringFetch := now.Add(-time.Second)
 	for name, heldReset := range map[string]decision.BankedReset{
-		"paused":      {ID: "held", ExpiresAt: &held, ResetsLeft: 1, Paused: true},
-		"not started": {ID: "held", ExpiresAt: &held, ResetsLeft: 1, StartsAt: &starts},
+		"started during fetch": {ID: "held", ExpiresAt: &held, ResetsLeft: 1, StartsAt: &duringFetch},
+		"paused":               {ID: "held", ExpiresAt: &held, ResetsLeft: 1, Paused: true},
+		"not started":          {ID: "held", ExpiresAt: &held, ResetsLeft: 1, StartsAt: &starts},
 	} {
 		t.Run(name, func(t *testing.T) {
-			resets := &fakeResets{results: []resetResult{{resets: &decision.BankedResets{Available: 2, NextExpiresAt: &soon,
+			resets := &fakeResets{results: []resetResult{{resets: &decision.BankedResets{Available: 2, NextExpiresAt: &soon, ObservedAt: now.Add(-2 * time.Second),
 				Details: []decision.BankedReset{heldReset, {ID: "soon", ExpiresAt: &soon, ResetsLeft: 1}, {ID: "later", ExpiresAt: &later, ResetsLeft: 1}}}}}}
 			manager := usage.NewManager(repeatSource(claudeSnapshot(now), 3), &fakeSource{name: "native"}, func() time.Time { return now })
 			manager.BankedResets = resets
