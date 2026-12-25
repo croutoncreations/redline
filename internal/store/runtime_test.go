@@ -320,8 +320,8 @@ func TestRuntimeConnectionUpdateListAndDeleteEdges(t *testing.T) {
 	if err := db.UpdateRuntimeConnection(t.Context(), bad); err == nil {
 		t.Fatal("expected gateway without URL to be rejected")
 	}
-	if got, _ := db.GetRuntimeConnection(t.Context(), "b-conn"); got.URL != "https://b.example" {
-		t.Fatalf("rejected update changed stored row: %#v", got)
+	if got, err := db.GetRuntimeConnection(t.Context(), "b-conn"); err != nil || got != list[1] {
+		t.Fatalf("rejected update changed stored row: got %#v, want %#v, err=%v", got, list[1], err)
 	}
 
 	b.MaxConcurrentRuns = 0

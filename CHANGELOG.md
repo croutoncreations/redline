@@ -23,6 +23,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- Reset and firesale notifications on the Mac and Android now show times in the device's own time
+  zone. The Mac also shows UTC after it, unless it matches local time.
+
 - GoReleaser now removes local checkout paths from CLI binaries.
 
 - Release builds now report the source commit date as the build date.
@@ -60,6 +63,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Jobs on a Claude Code profile account no longer inherit `CLAUDE_CODE_USE_FOUNDRY` and other cloud
+  switches, or `ANTHROPIC_CUSTOM_HEADERS`, from the Redline service. Only the Bedrock and Vertex
+  switches were removed, so a job could be billed to a cloud account instead of the profile's
+  subscription.
+
+- The MCP run list no longer reports one more than the requested limit as the total number of runs (for example, "20 of 21"); it now says that more are available.
+- The Android app no longer shows a made-up start time ("jobs from 6:09 PM if usage stays flat") for a waiting account when the desktop projects no start. It shows the weekly floor or the reason for waiting instead.
+- Antigravity window primer pings no longer fail with "did not confirm a successful ping" when `agy` prints a long event stream.
+- The macOS run log window only makes `http` and `https` links clickable in a run's
+  result and artifacts, as the web dashboard does. An agent could previously put a
+  link there that opened a local file or another app.
 - Saving an execution profile without changing it no longer makes jobs waiting on a usage limit
   start over. They keep their workspace and Claude Code session.
 
@@ -78,6 +92,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Run summaries no longer skip the first line of an output log that is exactly one byte larger than the 512 KiB summary window.
 - Usage history now keeps both accounts’ token counts when two accounts share a source ID.
+- Codex jobs no longer pause an account when a failed run's command output or agent message says
+  “not logged in” or “login required”. Redline checks Codex’s stderr and its own error events.
 
 ## [0.1.14] - 2026-12-21
 
