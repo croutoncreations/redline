@@ -1834,6 +1834,17 @@ test('expanded usage meters name their window so screen readers can tell them ap
   await expect(detail.getByRole('progressbar', { name: /^\d+% remaining$/ })).toHaveCount(0);
 });
 
+test('a Duet balance meter still names its weekly window for screen readers', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  const claude = dashboard.providers.find(item => item.id === 'claude-main');
+  claude.display_balance = '$5.00 left';
+  await loadDashboard(page, { dashboard });
+  await page.getByRole('button', { name: 'Show Claude usage details' }).click();
+  const detail = page.locator('[data-provider-id="claude-main"] .provider-detail');
+  await expect(detail.locator('.meter-head span', { hasText: '$5.00 left' })).toHaveCount(1);
+  await expect(detail.getByRole('progressbar', { name: /^weekly allowance \(\$5\.00 left\): \d+% remaining$/ })).toHaveCount(1);
+});
+
 test('help icon text stays out of the names of the controls they label', async ({ page }) => {
   await loadDashboard(page);
   await page.getByRole('button', { name: 'Profiles' }).click();
