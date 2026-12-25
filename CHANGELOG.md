@@ -106,6 +106,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   a "redeem it now" alert. When several are due,
   the one that expires first is used first.
 - Cursor on-demand spend no longer shows as fully used when Cursor reports a limit and zero spend but no remaining amount.
+- A Claude usage reply whose Fable limit has no percentage is now rejected instead of being read as unused, so Redline waits rather than treating that allowance as full.
 - The window primer no longer counts a ping as failed when the usage samples after it could not
   read the five-hour window. Such pings are recorded as *unknown*, so they no longer raise a
   `primer.failed` alert or delay the next ping as a failure.
