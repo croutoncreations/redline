@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -695,7 +696,9 @@ func loadCredential(connection domain.RuntimeConnection) (credentialDocument, er
 		if statErr != nil {
 			return credentialDocument{}, fmt.Errorf("read Hermes credential file: %w", statErr)
 		}
-		if info.Mode().Perm()&0o077 != 0 {
+		// Windows reports fixed permission bits regardless of its ACLs, so
+		// this check would reject every file there.
+		if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
 			return credentialDocument{}, fmt.Errorf("hermes credential file permissions must not allow group or other access")
 		}
 		if info.Size() > 64*1024 {
