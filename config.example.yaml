@@ -56,8 +56,8 @@ usage_monitor:
 #   grok:             # Grok resets, including Grok Bot; off unless enabled here
 #     enabled: false  # shares poll_interval; works with Codex monitoring off
 #     notify: true
-#     firesale: notify # off | notify | auto; no effect yet, Redline has no
-#                      # Grok provider to run jobs on
+#     firesale: off   # off | notify | auto; notify and auto need enabled: true here.
+#                     # No effect yet: Redline has no Grok provider to run jobs on
 
 # Set enabled: true to record notifications. Use command: "" (or omit it) for
 # native Mac alerts without an external hook; authorize notifications in the app.

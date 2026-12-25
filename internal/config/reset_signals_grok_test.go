@@ -1,6 +1,8 @@
 package config_test
 
 import (
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/croutoncreations/redline/internal/config"
@@ -38,5 +40,27 @@ func TestGrokResetSignalsAreConfiguredSeparately(t *testing.T) {
 				t.Fatal("claude has no public reset tracking")
 			}
 		})
+	}
+}
+
+// Uncommenting the example to turn on Codex must load with Grok left off.
+func TestExampleResetSignalsBlockLoads(t *testing.T) {
+	example, err := os.ReadFile("../../config.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, block, found := strings.Cut(string(example), "# reset_signals:\n")
+	if !found {
+		t.Fatal("example has no reset_signals block")
+	}
+	block, _, _ = strings.Cut(block, "\n\n")
+	block = strings.ReplaceAll("\n"+block, "\n# ", "\n ")
+	block = strings.Replace(block, "enabled: false", "enabled: true", 1)
+	cfg, err := config.Load(writeConfig(t, validConfig+"\nreset_signals:"+block+"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Warnings) > 0 || !cfg.ResetSignals.Enabled || cfg.ResetSignalsFor("grok").Enabled {
+		t.Fatalf("settings=%+v warnings=%v", cfg.ResetSignals, cfg.Warnings)
 	}
 }
