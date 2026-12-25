@@ -50,14 +50,17 @@ usage_monitor:
 #   enabled: false
 #   poll_interval: 10m # minimum 5m
 #   notify: true      # default when enabled; controls announcement alerts only
-#   firesale: notify  # off | notify | auto; default notify when enabled
-#                     # requires enabled unless off; PROMISED/SCHEDULED need WindowEnd
-#                     # notify needs: redline reset firesale start
+#   # firesale: notify # off | notify | auto; default notify when enabled
+#                      # notify and auto need enabled: true, or the config won't load
+#                      # PROMISED/SCHEDULED need WindowEnd
+#                      # notify needs: redline reset firesale start
 #   antigravity:      # Google Antigravity resets; off unless enabled here
 #     enabled: false  # shares poll_interval; works with Codex monitoring off
 #     notify: true
-#     firesale: notify # off | notify | auto; runs only while an account's own
-#                      # usage shows the posted reset has not reached it yet
+#     # firesale: notify # off | notify | auto; default notify when enabled
+#                        # notify and auto need this block's enabled: true
+#                        # runs only while an account's own usage shows the
+#                        # posted reset has not reached it yet
 
 # Set enabled: true to record notifications. Use command: "" (or omit it) for
 # native Mac alerts without an external hook; authorize notifications in the app.

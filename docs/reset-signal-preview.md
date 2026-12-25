@@ -312,6 +312,9 @@ reset_signals:
     firesale: notify  # off | notify | auto; default notify when enabled
 ```
 
+`firesale: notify` or `auto` needs `enabled: true` in the same block; otherwise the configuration is
+rejected. Leave `firesale` out while a block is disabled.
+
 The keys directly under `reset_signals` always mean Codex. Everything above about freshness,
 grouping, alerts, claims, and stopping applies to Antigravity too, except as follows.
 
