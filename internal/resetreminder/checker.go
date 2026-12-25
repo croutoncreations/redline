@@ -53,9 +53,11 @@ func (r Checker) Check(ctx context.Context, providerID string, provider config.P
 	}
 	resets := snapshot.BankedResetDetails
 	if snapshot.BankedResets != nil && !r.CountOutdated {
+		// The aggregate leaves out resets that were paused or not yet started
+		// when it was counted, though they are still itemized.
 		count := 0
 		for _, reset := range resets {
-			if reset.ResetsLeft > 0 {
+			if reset.Spendable(snapshot.ObservedAt) {
 				count += reset.ResetsLeft
 			}
 		}

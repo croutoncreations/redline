@@ -60,6 +60,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Banked reset reminders are no longer thrown off by a paused or not-yet-started reset. Holding one
+  made reminders report every reset as expiring at the soonest deadline, and in automatic redemption
+  mode asked you to redeem a reset that Redline was already going to use.
 - Saving an execution profile without changing it no longer makes jobs waiting on a usage limit
   start over. They keep their workspace and Claude Code session.
 
