@@ -20,7 +20,7 @@ const (
 
 type Source struct {
 	Name string
-	// Provider is whose resets the source tracks; empty means Codex.
+	// Provider is whose resets the feed reports; empty means Codex.
 	Provider       string
 	Endpoint       string
 	Attribution    string
@@ -28,26 +28,21 @@ type Source struct {
 	Normalize      func([]byte, http.Header, time.Time) (Signal, error)
 }
 
+// SourcesFor returns one provider's public trackers.
+func SourcesFor(provider string) []Source {
+	if provider == ProviderMuseCode {
+		return MuseCodeSources()
+	}
+	return DefaultSources()
+}
+
+// DefaultSources are the public Codex reset trackers.
 func DefaultSources() []Source {
 	return []Source{
 		{Name: "resetbeacon", Endpoint: ResetBeaconURL, Attribution: "Data: resetbeacon.com", AttributionURL: "https://resetbeacon.com/", Normalize: normalizeResetBeacon},
 		{Name: "willreset", Endpoint: WillResetURL, Attribution: "Data: willreset.com", AttributionURL: "https://willreset.com/", Normalize: normalizeWillReset},
 		{Name: "codex-reset", Endpoint: CodexResetURL, Attribution: "Data: codex-reset.com", AttributionURL: "https://codex-reset.com/", Normalize: normalizeCodexReset},
 	}
-}
-
-// SourcesFor returns the sources tracking the named providers.
-func SourcesFor(providers []string) []Source {
-	var sources []Source
-	for _, provider := range providers {
-		switch provider {
-		case ProviderCodex:
-			sources = append(sources, DefaultSources()...)
-		case ProviderMuseCode:
-			sources = append(sources, museCodeSources()...)
-		}
-	}
-	return sources
 }
 
 // FetchAll performs one bounded refresh of each source. It does not poll,
@@ -63,7 +58,6 @@ func FetchAll(ctx context.Context, fetcher Fetcher, sources []Source) []SourceRe
 		go func(index int) {
 			defer group.Done()
 			source := sources[index]
-			defer func() { results[index].Provider = source.Provider }()
 			document, fetchErr := fetcher.get(ctx, source.Name, source.Endpoint)
 			if fetchErr != nil {
 				results[index] = SourceResult{Error: fetchErr, Metadata: fetchErr.Metadata}
@@ -80,6 +74,7 @@ func FetchAll(ctx context.Context, fetcher Fetcher, sources []Source) []SourceRe
 			}
 			signal.Feed = source.Name
 			signal.FeedURL = source.Endpoint
+			signal.Provider = source.Provider
 			signal.Attribution = source.Attribution
 			signal.AttributionURL = source.AttributionURL
 			results[index] = SourceResult{Signal: &signal, Metadata: document.Metadata}

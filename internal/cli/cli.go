@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -232,7 +233,7 @@ func writeHelp(output io.Writer) {
 
 func runResetPreview(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 	if len(args) == 0 || args[0] != "preview" {
-		fmt.Fprintln(stderr, "usage: redline reset preview [--timeout 5s] [--provider codex|muse-code]")
+		fmt.Fprintln(stderr, "usage: redline reset preview [--provider codex|muse-code] [--timeout 5s]")
 		return 1
 	}
 	flags := flag.NewFlagSet("reset preview", flag.ContinueOnError)
@@ -242,13 +243,12 @@ func runResetPreview(args []string, stdout, stderr io.Writer, now func() time.Ti
 	if err := flags.Parse(args[1:]); err != nil {
 		return 1
 	}
-	if flags.NArg() != 0 || *timeout <= 0 || *timeout > 30*time.Second {
-		fmt.Fprintln(stderr, "invalid reset preview arguments; timeout must be between 0 and 30s")
+	if !slices.Contains(resetsignal.Providers(), *provider) {
+		fmt.Fprintf(stderr, "invalid reset preview --provider %q: must be codex or muse-code\n", *provider)
 		return 1
 	}
-	trackers := resetsignal.SourcesFor([]string{*provider})
-	if len(trackers) == 0 {
-		fmt.Fprintln(stderr, "invalid reset preview provider; use codex or muse-code")
+	if flags.NArg() != 0 || *timeout <= 0 || *timeout > 30*time.Second {
+		fmt.Fprintln(stderr, "invalid reset preview arguments; timeout must be between 0 and 30s")
 		return 1
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout+time.Second)
@@ -259,7 +259,7 @@ func runResetPreview(args []string, stdout, stderr io.Writer, now func() time.Ti
 		UserAgent: "redline-reset-preview/" + version.Version + " (+https://github.com/croutoncreations/redline)",
 		Now:       now,
 	}
-	sources := resetsignal.FetchAll(ctx, fetcher, trackers)
+	sources := resetsignal.FetchAll(ctx, fetcher, resetsignal.SourcesFor(*provider))
 	report := resetsignal.BuildReport(now(), sources)
 	writeJSON(stdout, report)
 	return 0

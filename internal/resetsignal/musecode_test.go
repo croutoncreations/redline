@@ -23,7 +23,7 @@ func fetchMuse(t *testing.T, body string, now time.Time) Report {
 		})},
 		Now: func() time.Time { return now },
 	}
-	return BuildReport(now, FetchAll(context.Background(), fetcher, SourcesFor([]string{ProviderMuseCode})))
+	return BuildReport(now, FetchAll(context.Background(), fetcher, SourcesFor(ProviderMuseCode)))
 }
 
 func TestMuseCodeResetIsAnnounced(t *testing.T) {
@@ -99,7 +99,7 @@ func TestMuseCodeMalformedFeedIsAnError(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			report := fetchMuse(t, body, museNow)
 			result := report.Sources[0]
-			if result.Error == nil || result.Error.Code != "decode" || result.Provider != ProviderMuseCode || ViableAnnouncement(report) != nil {
+			if result.Error == nil || result.Error.Code != "decode" || ViableAnnouncement(report) != nil {
 				t.Fatalf("result=%+v", result)
 			}
 		})
@@ -134,12 +134,5 @@ func TestMuseCodeScheduledReset(t *testing.T) {
 		if a := ViableAnnouncement(fetchMuse(t, replaced, museNow)); a == nil || a.Kind != KindCompleted {
 			t.Errorf("%s: announcement=%+v, want the latest reset", name, a)
 		}
-	}
-}
-
-func TestSplitByProviderKeepsCodexSeparate(t *testing.T) {
-	codex, others := SplitByProvider([]SourceResult{{}, {Provider: ProviderMuseCode}, {Provider: ProviderCodex}, {Provider: "other"}, {Provider: ProviderMuseCode}})
-	if len(codex) != 2 || len(others) != 2 || len(others[0]) != 2 || others[0][0].Provider != ProviderMuseCode || len(others[1]) != 1 {
-		t.Fatalf("codex=%+v others=%+v", codex, others)
 	}
 }

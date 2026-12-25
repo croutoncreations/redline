@@ -8,11 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
-- Muse Code reset alerts. Set `reset_signals.providers: [codex, muse-code]` to also follow
+- Muse Code reset alerts. `reset_signals.muse_code` (`enabled`, `notify`) follows
   [Muse Code Resets](https://musecode-resets.com/), an unofficial tracker of Meta staff posts, and
-  get a `reset.announced` alert for full resets the tracker has reviewed. Limit changes, partial resets and banked resets
-  do not alert. Redline cannot run Muse Code jobs, so these alerts never offer or start a firesale.
-  The default stays Codex only. `redline reset preview --provider muse-code` shows the tracker's
+  sends `reset.announced` for full resets the tracker has reviewed. Limit changes, partial resets
+  and banked resets do not alert. Redline cannot run Muse Code jobs, so these alerts never offer or
+  start a firesale. It is off by default, and the existing `reset_signals` keys still mean Codex.
+  `redline reset preview --provider muse-code` shows the tracker's
   current record, and `reset.announced` data now includes `provider`.
 
 - Choose what happens when a banked reset is about to expire, per account, in dashboard Settings: use it automatically, get a reminder, or do nothing. Changes apply without a restart and take priority over `banked_resets` in the config file. If Settings shows them as view only on your own computer, reopen the dashboard from the Mac app or with `redline dashboard`.

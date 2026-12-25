@@ -142,8 +142,16 @@ promise may be treated as historical up to an hour before a literal-PST reading 
 
 ## Muse Code resets
 
-`redline reset preview --provider muse-code`, and monitoring with `muse-code` in
-`reset_signals.providers`, read [Muse Code Resets](https://musecode-resets.com/) (data CC BY 4.0), an
+```yaml
+reset_signals:
+  poll_interval: 10m  # shared
+  muse_code:
+    enabled: true     # off by default; independent of Codex's enabled
+    notify: true      # default when enabled
+```
+
+The keys directly under `reset_signals` always mean Codex. `redline reset preview --provider
+muse-code` and monitoring read [Muse Code Resets](https://musecode-resets.com/) (data CC BY 4.0), an
 unofficial tracker of Meta staff posts on X. Redline uses its documented
 [`GET /api/v1/status`](https://musecode-resets.com/api/openapi.json). The history feeds
 (`/data/resets.json`, `/data/summary.json`, `/rss/resets.xml`) are not used: they do not say when the
@@ -173,7 +181,8 @@ Muse Code and Codex evidence is never combined: each provider has its own report
 cannot complete, retract or hide an announcement for the other.
 
 **Alerts only.** Redline has no Muse Code provider or harness, so these announcements never offer,
-start or end a firesale, whatever `reset_signals.firesale` says. Each one is still stored with
+start or end a firesale, whatever `reset_signals.firesale` says. `reset_signals.muse_code.firesale`
+accepts only `off`, which is also its default. Each one is still stored with
 `provider: muse-code` and its own `muse-code:announcement:<status id>` key, so a future Muse Code
 provider can use it.
 
@@ -188,8 +197,7 @@ reset_signals:
   enabled: true
   poll_interval: 10m # minimum 5m; default 10m
   notify: true      # default when enabled; announcement alerts only
-  firesale: notify  # off | notify | auto; default notify when enabled; Codex only
-  providers: [codex, muse-code] # default [codex]
+  firesale: notify  # off | notify | auto; default notify when enabled
 notifications:
   enabled: true
   command: "" # record-only (native Mac alerts), or the path to your own hook
@@ -256,8 +264,8 @@ redline reset signals
 
 The response includes the report, current viable announcement (if any), last poll time, errors,
 and `firesale: {active, mode, announcement_key, deadline, started_at, providers}`. Deadlines and
-start times are RFC3339 UTC (null when inactive). The top-level report and announcement are Codex's.
-Other tracked providers appear in `other_providers: [{provider, report, announcement}]`.
+start times are RFC3339 UTC (null when inactive). The top-level fields are Codex's. When Muse
+Code is monitored, a `muse_code` object holds the same fields for it.
 The dashboard JSON includes an optional `reset_signal` with the same state when monitoring is
 enabled. Before the first poll, no report or poll timestamp is
 present.

@@ -24,7 +24,8 @@ const museCodeSnapshotTTL = 30 * time.Minute
 // and hour, so a mistaken far-off date would read as this week.
 const museCodeMaxLead = 7 * 24 * time.Hour
 
-func museCodeSources() []Source {
+// MuseCodeSources is the public Muse Code reset tracker.
+func MuseCodeSources() []Source {
 	return []Source{{
 		Name: "musecode-resets", Provider: ProviderMuseCode, Endpoint: MuseCodeResetsURL,
 		Attribution: "Data: Muse Code Resets (https://musecode-resets.com/)", AttributionURL: "https://musecode-resets.com/",

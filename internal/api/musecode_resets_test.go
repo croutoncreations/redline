@@ -35,27 +35,63 @@ func (f *museFeed) source(t *testing.T, s *Server) resetsignal.Source {
 			at(-time.Minute), scheduled, f.post, f.kind, at(-30*time.Minute), f.post)
 	}))
 	t.Cleanup(server.Close)
-	source := resetsignal.SourcesFor([]string{resetsignal.ProviderMuseCode})[0]
+	source := resetsignal.SourcesFor(resetsignal.ProviderMuseCode)[0]
 	source.Endpoint = server.URL
 	return source
 }
 
+// pollMuse polls every tracked provider once, as the monitor loop does.
 func pollMuse(t *testing.T, s *Server) {
 	t.Helper()
-	if err := s.pollResetSignals(t.Context(), ""); err != nil {
-		t.Fatal(err)
+	for _, provider := range resetsignal.Providers() {
+		if err := s.pollResetSignals(t.Context(), provider); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// museOnlyServer monitors Muse Code with Codex monitoring left off.
+func museOnlyServer(t *testing.T, feed *museFeed) (*Server, *redemptionNotifier) {
+	t.Helper()
+	s, _, _ := redemptionServer(t, "codex")
+	enableResetSignalNotifications(s)
+	s.config.ResetSignals.Enabled = false
+	s.config.ResetSignals.MuseCode.Enabled = true
+	n := &redemptionNotifier{}
+	s.notifier = n
+	s.resetSignalSources = []resetsignal.Source{feed.source(t, s)}
+	s.resetSignalFetcher = resetsignal.Fetcher{AllowHTTP: true, Now: s.now}
+	return s, n
+}
+
+func TestMuseCodeSettingsAreItsOwn(t *testing.T) {
+	feed := &museFeed{kind: "reset", post: "555"}
+	s, n := museOnlyServer(t, feed)
+	muted := false
+	s.config.ResetSignals.MuseCode.Notify = &muted
+	pollMuse(t, s)
+	if state := s.ResetSignalState(); len(n.events) != 0 || state.Enabled || state.MuseCode == nil || state.MuseCode.Announcement == nil {
+		t.Fatalf("muted: events=%+v state=%+v", n.events, state)
+	}
+	// Codex's notify does not mute Muse Code.
+	s.config.ResetSignals.Notify, s.config.ResetSignals.MuseCode.Notify = &muted, nil
+	pollMuse(t, s)
+	if len(n.events) != 1 {
+		t.Fatalf("events=%+v", n.events)
+	}
+	// Codex monitoring does not turn Muse Code on.
+	s.config.ResetSignals.Enabled, s.config.ResetSignals.MuseCode.Enabled = true, false
+	feed.post = "556"
+	pollMuse(t, s)
+	if len(n.events) != 1 || s.ResetSignalState().MuseCode != nil {
+		t.Fatalf("polled while off: %+v", n.events)
 	}
 }
 
 func TestMuseCodeResetAlertsOncePerPost(t *testing.T) {
-	s, db, _ := redemptionServer(t, "codex")
-	enableResetSignalNotifications(s)
-	n := &redemptionNotifier{}
-	s.notifier = n
 	feed := &museFeed{kind: "policy", post: "555"}
-	source := feed.source(t, s)
-	s.resetSignalSources = []resetsignal.Source{source}
-	s.resetSignalFetcher = resetsignal.Fetcher{AllowHTTP: true, Now: s.now}
+	s, n := museOnlyServer(t, feed)
+	db := s.store
 	pollMuse(t, s)
 	if len(n.events) != 0 {
 		t.Fatalf("limit change alerted: %+v", n.events)
@@ -75,7 +111,7 @@ func TestMuseCodeResetAlertsOncePerPost(t *testing.T) {
 		t.Fatalf("a new reset did not alert: %+v", n.events)
 	}
 	state := restarted.ResetSignalState()
-	if state.Announcement != nil || len(state.OtherProviders) != 1 || state.OtherProviders[0].Announcement == nil {
+	if state.Announcement != nil || state.MuseCode == nil || state.MuseCode.Announcement == nil {
 		t.Fatalf("state=%+v", state)
 	}
 	// The stored record names its provider for a future Muse provider.
@@ -88,6 +124,7 @@ func TestMuseCodeResetAlertsOncePerPost(t *testing.T) {
 func TestCodexRetractionLeavesMuseAnnouncementAlone(t *testing.T) {
 	s, signal, n := firesaleFixture(t, "off")
 	enableResetSignalNotifications(s)
+	s.config.ResetSignals.MuseCode.Enabled = true
 	signal.AnnouncementID = "555"
 	feed := &museFeed{kind: "reset", post: "555"}
 	s.resetSignalSources = append(s.resetSignalSources, feed.source(t, s))
@@ -104,18 +141,12 @@ func TestCodexRetractionLeavesMuseAnnouncementAlone(t *testing.T) {
 }
 
 func TestMuseCodeFeedFailureNeverAlerts(t *testing.T) {
-	s, _, _ := redemptionServer(t, "codex")
-	enableResetSignalNotifications(s)
-	s.config.ResetSignals.Firesale = "auto"
-	n := &redemptionNotifier{}
-	s.notifier = n
 	feed := &museFeed{status: http.StatusNotFound}
-	s.resetSignalSources = []resetsignal.Source{feed.source(t, s)}
-	s.resetSignalFetcher = resetsignal.Fetcher{AllowHTTP: true, Now: s.now}
+	s, n := museOnlyServer(t, feed)
 	pollMuse(t, s)
 	feed.status, feed.kind, feed.post = 0, "reset", "not-a-post"
 	pollMuse(t, s)
-	state := s.ResetSignalState()
+	state := s.ResetSignalState().MuseCode
 	if len(n.events) != 0 || state.Firesale.Active || len(state.Errors) != 1 {
 		t.Fatalf("events=%+v state=%+v", n.events, state)
 	}
@@ -128,6 +159,7 @@ func TestMuseCodeResetNeverTouchesCodexFiresales(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			s, signal, n := firesaleFixture(t, mode)
 			enableResetSignalNotifications(s)
+			s.config.ResetSignals.MuseCode.Enabled = true
 			signal.Kind = resetsignal.KindUnknown
 			signal.AnnouncementID = ""
 			feed := &museFeed{kind: "reset", post: "555", scheduled: true}

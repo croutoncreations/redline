@@ -470,7 +470,7 @@ func (s *Server) dashboardData(ctx context.Context) (dashboardResponse, error) {
 		Providers: make([]dashboardProvider, 0, len(s.config.Providers)),
 		Tasks:     make([]dashboardTask, 0), Runs: make([]domain.Run, 0), Attempts: make([]domain.DispatchAttempt, 0),
 	}
-	if s.config.ResetSignals.Enabled {
+	if s.config.ResetSignalsEnabled() {
 		state := s.ResetSignalState()
 		result.ResetSignal = &state
 	}

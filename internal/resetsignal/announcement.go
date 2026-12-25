@@ -12,10 +12,10 @@ import (
 )
 
 type Announcement struct {
-	// Provider is whose reset this is; empty means Codex, including in
-	// payloads stored before other providers existed.
+	Key string `json:"key"`
+	// Provider is whose reset this is; empty (including every announcement
+	// stored before other providers were tracked) means Codex. See ProviderName.
 	Provider             string          `json:"provider,omitempty"`
-	Key                  string          `json:"key"`
 	Kind                 Kind            `json:"kind"`
 	Quote                string          `json:"quote"`
 	QuoteSource          string          `json:"quote_source,omitempty"`
@@ -29,6 +29,22 @@ type Announcement struct {
 	WindowCertainty      WindowCertainty `json:"window_certainty"`
 	Feeds                []string        `json:"feeds"`
 	DirectSourceVerified bool            `json:"direct_source_verified"`
+}
+
+// ProviderName is the provider type the announcement applies to.
+func (a Announcement) ProviderName() string {
+	if a.Provider == "" {
+		return ProviderCodex
+	}
+	return a.Provider
+}
+
+// product is the name used in alerts.
+func (a Announcement) product() string {
+	if a.ProviderName() == ProviderMuseCode {
+		return "Muse Code"
+	}
+	return "Codex"
 }
 
 // ViableAnnouncement preserves the report's blocking rules (including newer
@@ -130,10 +146,10 @@ func viableAnnouncements(report Report) []Announcement {
 		if k := AnnouncementKey(url, id); k != "" {
 			key = k
 		}
-		if report.Provider != "" && report.Provider != ProviderCodex {
-			// Keys are stored in one table; without this, one provider's
-			// feed could claim another's post and suppress its alert.
-			key = report.Provider + ":" + key
+		if backing.Provider == ProviderMuseCode {
+			// Keys share one table; without this, the Muse Code feed could
+			// claim another provider's post and suppress its alert.
+			key = ProviderMuseCode + ":" + key
 		}
 		account := backing.OriginalAccount
 		if account == "" {
@@ -152,7 +168,7 @@ func viableAnnouncements(report Report) []Announcement {
 		sort.Strings(feeds)
 		sort.Strings(attributions)
 		sort.Strings(attributionURLs)
-		a := Announcement{Provider: report.Provider, Key: key, Kind: groupKind, Quote: sanitizeText(quote, 280), QuoteSource: quoteSource, QuoteFeed: quoteFeed, Attribution: strings.Join(uniqueStrings(attributions), ","), AttributionURLs: strings.Join(uniqueStrings(attributionURLs), ","), URL: url, Account: sanitizeText(account, 80), PublishedAt: backing.PublishedAt, WindowEnd: strongest.Window.End, WindowCertainty: strongest.Window.Certainty, Feeds: uniqueStrings(feeds)}
+		a := Announcement{Key: key, Provider: backing.Provider, Kind: groupKind, Quote: sanitizeText(quote, 280), QuoteSource: quoteSource, QuoteFeed: quoteFeed, Attribution: strings.Join(uniqueStrings(attributions), ","), AttributionURLs: strings.Join(uniqueStrings(attributionURLs), ","), URL: url, Account: sanitizeText(account, 80), PublishedAt: backing.PublishedAt, WindowEnd: strongest.Window.End, WindowCertainty: strongest.Window.Certainty, Feeds: uniqueStrings(feeds)}
 		candidates = append(candidates, candidate{announcement: a, at: latest})
 	}
 	sort.Slice(candidates, func(i, j int) bool {
@@ -279,20 +295,7 @@ func sanitizeText(text string, limit int) string {
 	return strings.TrimRight(string(chars), " ")
 }
 
-// IsCodex reports whether the announcement can drive Codex firesales.
-func (a Announcement) IsCodex() bool {
-	return a.Provider == "" || a.Provider == ProviderCodex
-}
-
 func (a Announcement) Notification(now time.Time, retracted bool) domain.NotificationEvent {
-	provider, product, subject := ProviderCodex, "Codex", "Global Codex reset"
-	if !a.IsCodex() {
-		provider, product = a.Provider, a.Provider
-		if a.Provider == ProviderMuseCode {
-			product = "Muse Code"
-		}
-		subject = product + " reset"
-	}
 	account := strings.TrimPrefix(sanitizeText(a.Account, 80), "@")
 	attribution := "public trackers"
 	if account != "" {
@@ -307,6 +310,7 @@ func (a Announcement) Notification(now time.Time, retracted bool) domain.Notific
 	if account == "thsottiaux" {
 		label = "Tibo (@thsottiaux)"
 	}
+	product := a.product()
 	status := "promised"
 	if a.Kind == KindCompleted {
 		status = "reported complete"
@@ -326,7 +330,7 @@ func (a Announcement) Notification(now time.Time, retracted bool) domain.Notific
 	case KindScheduled:
 		title = product + " reset scheduled"
 	}
-	message := subject + " " + status + "."
+	message := "Global " + product + " reset " + status + "."
 	if quote != "" && a.QuoteSource == "original_post" {
 		quoteSentence := fmt.Sprintf("%s: %q", label, quote)
 		if !strings.ContainsAny(quote[len(quote)-1:], ".!?") {
@@ -359,7 +363,8 @@ func (a Announcement) Notification(now time.Time, retracted bool) domain.Notific
 		}
 		message += " Data: " + credit + "."
 	}
-	data := map[string]string{"provider": provider, "key": a.Key, "kind": string(a.Kind), "url": a.URL, "account": account, "quote": quote, "quote_source": a.QuoteSource, "attribution": a.Attribution, "attribution_urls": a.AttributionURLs, "published_at": timestamp(a.PublishedAt), "window_end": timestamp(a.WindowEnd), "window_certainty": string(a.WindowCertainty), "feeds": strings.Join(a.Feeds, ","), "direct_source_verified": "false", "retracted": fmt.Sprint(retracted)}
+	data := map[string]string{"key": a.Key, "kind": string(a.Kind), "url": a.URL, "account": account, "quote": quote, "quote_source": a.QuoteSource, "attribution": a.Attribution, "attribution_urls": a.AttributionURLs, "published_at": timestamp(a.PublishedAt), "window_end": timestamp(a.WindowEnd), "window_certainty": string(a.WindowCertainty), "feeds": strings.Join(a.Feeds, ","), "direct_source_verified": "false", "retracted": fmt.Sprint(retracted)}
+	data["provider"] = a.ProviderName()
 	return domain.NotificationEvent{Version: 1, Type: domain.EventResetAnnounced, OccurredAt: now.UTC(), Title: title, Message: message, Data: data}
 }
 

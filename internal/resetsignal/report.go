@@ -10,17 +10,13 @@ const maxCurrentAnnouncementAge = 72 * time.Hour
 
 // BuildReport creates an explanatory, read-only likelihood report. Public
 // feed text is data only: it is never interpreted as an instruction and the
-// report has no execution, notification, or scheduler capability. All sources
-// must track the same provider; see SplitByProvider.
+// report has no execution, notification, or scheduler capability.
 func BuildReport(now time.Time, sources []SourceResult) Report {
 	report := Report{
 		GeneratedAt: now.UTC(), Mode: "likelihood_read_only", Sources: sources,
 		State: KindUnknown, CombinedProbability: nil,
 		Applicability:      "Unknown for any individual account; public announcements and tracker forecasts do not prove an account reset or available allowance.",
 		AdvisoryAssessment: "disabled",
-	}
-	if len(sources) > 0 {
-		report.Provider = sources[0].Provider
 	}
 	report.Evidence, _ = groupEvidence(sources)
 	report.UniqueOriginalAnnouncements = countUniqueOriginalAnnouncements(report.Evidence)
@@ -73,26 +69,6 @@ func BuildReport(now time.Time, sources []SourceResult) Report {
 	report.Uncertainty = append(report.Uncertainty, "Redline does not calculate a combined reset probability")
 	report.Uncertainty = uniqueStrings(report.Uncertainty)
 	return report
-}
-
-// SplitByProvider separates Codex's results from each other provider's, which
-// keep the order they first appear in.
-func SplitByProvider(results []SourceResult) (codex []SourceResult, others [][]SourceResult) {
-	index := map[string]int{}
-	for _, result := range results {
-		if result.Provider == "" || result.Provider == ProviderCodex {
-			codex = append(codex, result)
-			continue
-		}
-		at, seen := index[result.Provider]
-		if !seen {
-			at = len(others)
-			index[result.Provider] = at
-			others = append(others, nil)
-		}
-		others[at] = append(others[at], result)
-	}
-	return codex, others
 }
 
 // SelectedCompletion returns the report-selected fresh, dated completion. Unlike
