@@ -92,6 +92,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The MCP run list no longer reports one more than the requested limit as the total number of runs (for example, "20 of 21"); it now says that more are available.
 - The Android Runs screen no longer shows a run that is queued to resume after a usage limit as failed, or counts it in the failed total.
 - The Android app no longer shows a made-up start time ("jobs from 6:09 PM if usage stays flat") for a waiting account when the desktop projects no start. It shows the weekly floor or the reason for waiting instead.
+- Antigravity usage checks now enforce their 256 KiB limit on `agy` output instead of reading all of it into memory.
 - Antigravity window primer pings no longer fail with "did not confirm a successful ping" when `agy` prints a long event stream.
 - The macOS run log window only makes `http` and `https` links clickable in a run's
   result and artifacts, as the web dashboard does. An agent could previously put a
