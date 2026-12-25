@@ -6,77 +6,99 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **Automatic banked reset redemption now works, so upgrading can spend resets.** If an account
+  has `banked_resets.on_expiry: redeem`, Redline will now use its expiring resets. It did not
+  before because of a bug. Choose **Remind me** in dashboard Settings, or set `on_expiry: notify`,
+  if you would rather decide each time.
+- **Usage-limit stops are handled differently.** A Claude Code, Codex CLI or pi run that stops at
+  the limit is recorded as a usage-limit stop, even if Claude exits 0, and its workspace is not
+  removed by your cleanup policy. Automatic retries and the hand-off command are off until you
+  set them on a profile.
+- **New Android notification channels start on**, even if you had turned **Jobs** or **Resets**
+  off. Check **Settings → Notifications** in the app after upgrading.
+- **Before downgrading to 0.1.14**, remove `primer.failed` from `notifications.events` if you
+  added it, or 0.1.14 will reject the config. The database changes add usage-limit, window primer
+  and banked reset settings data, and rebuild the token usage table.
+
+### Highlights
+
+- **Pick up jobs cut off by a usage limit.** Redline can queue them again after the limit resets,
+  continuing the same Claude Code session, or hand them to a command you choose.
+- **Choose when your five-hour windows start.** The optional window primer starts them on a
+  schedule or after each reset.
+- **Decide what happens to expiring banked resets** from dashboard Settings. Automatic redemption,
+  which was not running, now does.
+- **Get only the notifications you want.** Switch each kind of alert on or off on your Mac and
+  Android phone.
+
 ### Added
 
-- Choose what happens when a banked reset is about to expire, per account, in dashboard Settings: use it automatically, get a reminder, or do nothing. Changes apply without a restart and take priority over `banked_resets` in the config file. If Settings shows them as view only on your own computer, reopen the dashboard from the Mac app or with `redline dashboard`.
-
+- Choose what happens when a banked reset is about to expire, per account, in dashboard Settings:
+  use it automatically, get a reminder, or do nothing. Changes apply without a restart and take
+  priority over `banked_resets` in the config file. If Settings shows them as view only on your own
+  computer, reopen the dashboard from the Mac app or with `redline dashboard`.
 - Choose which notifications you get. **Notifications…** in the macOS menu bar now has a switch for
   each kind: banked resets, reset announcements, accounts needing attention, job failures, scheduler
   and primer errors (new on the Mac, off by default), firesales, jobs starting and jobs completing.
   On Android, failed jobs and scheduler and primer errors move from the **Jobs** channel to a new
   **Errors** channel, account sign-in alerts to **Accounts**, and Codex reset announcements from
   **Resets** (now **Banked resets**) to **Reset announcements**, so each can be turned off without
-  missing the others. The new channels start on, even if you had turned **Jobs** or **Resets** off.
-  Job, scheduler and primer alerts now have a `title`, on phones and in hook payloads.
-
-- Start five-hour windows on a schedule or after each reset from the dashboard or CLI. The optional window primer supports Claude Code and Antigravity’s shared Claude and GPT pool.
+  missing the others. Job, scheduler and primer alerts now have a `title`, on phones and in hook
+  payloads.
+- Start five-hour windows on a schedule or after each reset from the dashboard or with
+  `redline primer`. The optional window primer supports Claude Code and Antigravity’s shared Claude
+  and GPT pool. It is off until you enable it for an account, and uses a little allowance even when
+  automatic job scheduling is off. See [Window primer](docs/scheduling.md#window-primer).
+- Redline now recognizes a run that stopped because the account hit its usage limit, for Claude
+  Code, Codex CLI and pi, including Claude runs that exit 0 at the limit. The run records the
+  session ID and reset time when the CLI reports them, and its workspace is kept whatever the
+  cleanup policy. Two new profile settings, available in the dashboard and MCP, decide what happens
+  next. See [When a job hits the usage limit](docs/profiles-and-tasks.md#when-a-job-hits-the-usage-limit).
+  - **Retry after the usage limit resets** (`retry_after_usage_limit`) puts the job back in the
+    queue, held until the limit resets, at most three times in a row. With Git worktree and DevX
+    workspaces, Claude Code continues the same session (`--resume`) in the same worktree, so partial
+    work is neither lost nor redone. These waiting runs show as `usage_limit_waiting` and don't
+    raise "Job needs attention", send a failure notification with a sound, or pause the account.
+    Other harnesses start a fresh run.
+  - `on_usage_limit_command` hands the job to something else, for example another harness or an
+    OpenAI-compatible endpoint. If it exits 0, the run completes as `handed_off`.
+- Claude Code runs record Claude Code's session ID on the run (`external.session_id`), so you can
+  open a run's session yourself with `claude --resume`.
+- A local Claude Code plugin packages Redline MCP with setup, capacity checks and job queueing
+  skills. See [the plugin guide](docs/claude-code-plugin.md).
 
 ### Changed
 
-- GoReleaser now removes local checkout paths from CLI binaries.
-
-- Release builds now report the source commit date as the build date.
-
+- `redline reset redeem` now exits 1 instead of 5 when Claude says another grant has to be used
+  first, and Redline keeps that reset available for retries and reminders.
+- The dashboard and menu bar now reuse display data briefly to reduce database reads. Scheduling
+  still uses fresh data.
 - Workspace errors identify the affected directory, run and private hook logs.
-
-- Push wake-up failures now identify the delivery and suggest what to check without logging credentials.
-
-- The dashboard and menu bar now reuse display data briefly to reduce database reads. Scheduling still uses fresh data.
-
-### Added
-
-- A local Claude Code plugin packages Redline MCP with setup, capacity checks and job queueing skills. See [the plugin guide](docs/claude-code-plugin.md).
-
-- Claude Code jobs that stop because the account hit its usage limit now resume after the
-  limit resets. Enable **Retry after the usage limit resets** on the profile to opt in.
-  With Git worktree and DevX workspaces, the next
-  run continues the same Claude Code session (`--resume`) in the same worktree, so partial work
-  is neither lost nor redone. Queued retries show as `usage_limit_waiting`. They don't raise
-  "Job needs attention", send a failure notification with a sound, or pause the account. A task
-  is queued again at most three times in a row. See
-  [Runs cut off by a usage limit](docs/profiles-and-tasks.md#runs-cut-off-by-a-usage-limit).
-- Claude Code runs record Claude Code's session id on the run (`external.session_id`), so you
-  can open a run's session yourself with `claude --resume`.
-
-- Redline now recognizes a run that stopped because the account hit its usage limit, for
-  Claude Code, Codex CLI, and pi. This includes Claude runs that exit 0 at the limit. Such a
-  run is recorded as `usage_limited`, with the harness session ID and reset time, and its
-  workspace is kept for a resume whatever the cleanup policy. A new profile setting,
-  `on_usage_limit_command`, can pick the job up from there, for example in another harness
-  or on an OpenAI-compatible endpoint. If it exits 0, the run completes as `handed_off`.
-  The other new setting, `retry_after_usage_limit`, puts a usage-limited job back in the queue,
-  held until the limit resets, with at most three retries in a row.
-  See "When a job hits the usage limit" in `docs/profiles-and-tasks.md`.
+- Push wake-up failures now identify the delivery and suggest what to check without logging
+  credentials.
+- Release builds now report the source commit date as the build date, and CLI binaries no longer
+  contain local checkout paths.
 
 ### Fixed
-
-- Saving an execution profile without changing it no longer makes jobs waiting on a usage limit
-  start over. They keep their workspace and Claude Code session.
 
 - Automatic redemption of expiring banked resets now runs. A timing bug meant it never attempted
   one, so resets set to be used automatically expired unused without a warning. If a reset is still
   unredeemed 30 minutes before it expires (or half of `redeem_lead`, if shorter), you now also get
-  a "redeem it now" alert. When several are due,
-  the one that expires first is used first.
-
-- Cursor on-demand spend no longer shows as fully used when Cursor reports a limit and zero spend but no remaining amount.
-
+  a "redeem it now" alert. When several are due, the one that expires first is used first.
+- Banked reset reminders now skip resets that are already spent, paused or not yet started.
+- Saving an execution profile without changing it no longer makes jobs waiting on a usage limit
+  start over. They keep their workspace and Claude Code session.
+- Cursor on-demand spend no longer shows as fully used when Cursor reports a limit and zero spend
+  but no remaining amount.
 - The window primer no longer counts a ping as failed when the usage samples after it could not
   read the five-hour window. Such pings are recorded as *unknown*, so they no longer raise a
   `primer.failed` alert or delay the next ping as a failure.
-- Window primer schedules no longer list one day twice in time zones that change clocks at midnight, such as America/Havana.
-
-- Run summaries no longer skip the first line of an output log that is exactly one byte larger than the 512 KiB summary window.
+- Window primer schedules no longer list one day twice in time zones that change clocks at
+  midnight, such as America/Havana.
+- Run summaries no longer skip the first line of an output log that is exactly one byte larger than
+  the 512 KiB summary window.
 - Usage history now keeps both accounts’ token counts when two accounts share a source ID.
 
 ## [0.1.14] - 2026-12-21
