@@ -133,7 +133,6 @@ func viableAnnouncements(report Report) []Announcement {
 		if k := AnnouncementKey(url, id); k != "" {
 			key = k
 		}
-		key = providerKey(backing.Provider, key)
 		account := backing.OriginalAccount
 		if account == "" {
 			_, account = canonicalOriginal(url)
@@ -193,11 +192,6 @@ func AnnouncementKey(url, id string) string {
 	return "announcement:" + id
 }
 
-// AnnouncementKey is the key an announcement built from this record has.
-func (s Signal) AnnouncementKey() string {
-	return providerKey(s.Provider, AnnouncementKey(s.ClaimedOriginalURL, s.AnnouncementID))
-}
-
 func hasOriginalQuote(s Signal) bool {
 	return s.QuoteSource == "original_post" && strings.TrimSpace(s.Quote) != ""
 }
@@ -233,9 +227,6 @@ func viableAnnouncementKind(s Signal, report Report) Kind {
 // of a post, a failed poll, an expired window, or an unrelated tracker edit.
 func AnnouncementRetracted(report Report, announcement Announcement) bool {
 	ref := Signal{ClaimedOriginalURL: announcement.URL}
-	if family := announcement.ProviderFamily(); family != ProviderCodex {
-		announcement.Key = strings.TrimPrefix(announcement.Key, family+":")
-	}
 	if strings.HasPrefix(announcement.Key, "announcement:") {
 		ref.AnnouncementID = strings.TrimPrefix(announcement.Key, "announcement:")
 	} else if ref.ClaimedOriginalURL == "" {
@@ -316,7 +307,7 @@ func (a Announcement) Notification(now time.Time, retracted bool) domain.Notific
 			status += " (tracker's reading)"
 		}
 	}
-	product := productName(a.Provider)
+	product := a.product()
 	title := product + " reset announced"
 	switch a.Kind {
 	case KindPromised:
@@ -362,7 +353,7 @@ func (a Announcement) Notification(now time.Time, retracted bool) domain.Notific
 		}
 		message += " Data: " + credit + "."
 	}
-	data := map[string]string{"key": a.Key, "provider": a.ProviderFamily(), "kind": string(a.Kind), "url": a.URL, "account": account, "quote": quote, "quote_source": a.QuoteSource, "attribution": a.Attribution, "attribution_urls": a.AttributionURLs, "published_at": timestamp(a.PublishedAt), "window_end": timestamp(a.WindowEnd), "window_certainty": string(a.WindowCertainty), "feeds": strings.Join(a.Feeds, ","), "direct_source_verified": "false", "retracted": fmt.Sprint(retracted)}
+	data := map[string]string{"key": a.Key, "provider": a.ProviderName(), "kind": string(a.Kind), "url": a.URL, "account": account, "quote": quote, "quote_source": a.QuoteSource, "attribution": a.Attribution, "attribution_urls": a.AttributionURLs, "published_at": timestamp(a.PublishedAt), "window_end": timestamp(a.WindowEnd), "window_certainty": string(a.WindowCertainty), "feeds": strings.Join(a.Feeds, ","), "direct_source_verified": "false", "retracted": fmt.Sprint(retracted)}
 	return domain.NotificationEvent{Version: 1, Type: domain.EventResetAnnounced, OccurredAt: now.UTC(), Title: title, Message: message, Data: data}
 }
 

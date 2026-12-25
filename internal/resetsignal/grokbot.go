@@ -3,7 +3,6 @@ package resetsignal
 import (
 	"errors"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
 )
@@ -94,35 +93,4 @@ func normalizeGrokBotReset(body []byte, _ http.Header, now time.Time) (Signal, e
 	}
 	validateSignal(&signal, now)
 	return signal, nil
-}
-
-// plausibleTime rejects future times and nonsense ones, such as a zero value or
-// a year JSON cannot encode.
-func plausibleTime(at, now time.Time) bool {
-	return at.UTC().Year() >= 2020 && !at.After(now.Add(5*time.Minute))
-}
-
-var (
-	xAccount  = regexp.MustCompile(`^[A-Za-z0-9_]{1,15}$`)
-	xStatusID = regexp.MustCompile(`^[0-9]{1,20}$`)
-	eventID   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9:._-]{0,99}$`)
-)
-
-// trackerEventID returns a tracker's own event ID, which identifies a reset
-// that links no X post, or "" when it is not a plain identifier.
-func trackerEventID(id string) string {
-	if !eventID.MatchString(id) {
-		return ""
-	}
-	return id
-}
-
-// xPost returns a post's canonical URL, account and status ID, or empty
-// strings for anything but a well-formed X post link.
-func xPost(raw string) (url, account, id string) {
-	url, account = canonicalOriginal(raw)
-	if url == "" || !xAccount.MatchString(account) || !xStatusID.MatchString(statusID(url)) {
-		return "", "", ""
-	}
-	return url, account, statusID(url)
 }

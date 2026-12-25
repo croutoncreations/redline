@@ -27,8 +27,10 @@ func addResetFeed(t *testing.T, s *Server, name, provider string, signal *resets
 
 func pollReset(t *testing.T, s *Server) {
 	t.Helper()
-	if err := s.pollResetSignals(t.Context(), ""); err != nil {
-		t.Fatal(err)
+	for _, provider := range resetsignal.Providers() {
+		if err := s.pollResetSignals(t.Context(), provider); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -37,10 +39,10 @@ func grokSignal(s *Server, kind resetsignal.Kind, id string, age time.Duration) 
 	return &resetsignal.Signal{Kind: kind, Freshness: resetsignal.Fresh, AnnouncementID: id, OriginalAccount: "bot", PublishedAt: &published, Window: resetsignal.Window{End: &end, Certainty: resetsignal.WindowExplicitPrimary}}
 }
 
-// withGrok follows both providers and adds claude and cursor accounts beside
+// withGrok monitors Grok with its own firesale mode and adds accounts beside
 // the fixture's codex "main".
-func withGrok(s *Server, accounts ...string) {
-	s.config.ResetSignals.Providers = []string{"codex", "grok"}
+func withGrok(s *Server, mode string, accounts ...string) {
+	s.config.ResetSignals.Grok = config.ProviderResetSignals{Enabled: true, Firesale: mode}
 	for _, provider := range accounts {
 		s.config.Providers[provider+"-main"] = config.Provider{Provider: provider, WindowWeeklyCost: .1}
 	}
@@ -52,14 +54,14 @@ func TestGrokResetNeverStartsFiresaleForOtherProviders(t *testing.T) {
 			s, _, n := firesaleFixture(t, mode)
 			s.resetSignalSources = nil
 			enableResetSignalNotifications(s)
-			withGrok(s, "claude", "cursor")
+			withGrok(s, mode, "claude", "cursor")
 			addResetFeed(t, s, "grok-feed", "grok", grokSignal(s, resetsignal.KindPromised, "900", time.Hour))
 			pollReset(t, s)
 			if len(n.events) != 1 || n.events[0].Type != domain.EventResetAnnounced || n.events[0].Title != "Grok reset promised" ||
 				n.events[0].Data["firesale_action"] != "" || strings.Contains(n.events[0].Message, "Start a firesale") {
 				t.Fatalf("events=%+v", n.events)
 			}
-			if w := firesaleAction(t, s, "grok:announcement:900", "start"); w.Code != 409 || !strings.Contains(w.Body.String(), "no configured grok account") {
+			if w := firesaleAction(t, s, "announcement:900", "start"); w.Code != 409 || !strings.Contains(w.Body.String(), "no configured grok account") {
 				t.Fatalf("start=%d %s", w.Code, w.Body.String())
 			}
 			if sales, err := s.store.ActiveResetSignalFiresales(t.Context()); err != nil || len(sales) != 0 {
@@ -82,7 +84,7 @@ func TestGrokResetNeverStartsFiresaleForOtherProviders(t *testing.T) {
 // get the firesale, and only it.
 func TestGrokResetFiresaleMatchesGrokAccounts(t *testing.T) {
 	s, codex, n := firesaleFixture(t, "auto")
-	withGrok(s, "grok", "claude")
+	withGrok(s, "auto", "grok", "claude")
 	grok := grokSignal(s, resetsignal.KindPromised, "900", time.Hour)
 	addResetFeed(t, s, "grok-feed", "grok", grok)
 	pollReset(t, s)
@@ -90,7 +92,7 @@ func TestGrokResetFiresaleMatchesGrokAccounts(t *testing.T) {
 	if got := state.Firesale; !got.Active || got.AnnouncementKey != "announcement:123" || strings.Join(got.Providers, ",") != "main" {
 		t.Fatalf("codex sale=%+v", got)
 	}
-	if got := state.ForProvider("grok").Firesale; !got.Active || got.AnnouncementKey != "grok:announcement:900" || strings.Join(got.Providers, ",") != "grok-main" {
+	if got := state.Grok.Firesale; !got.Active || got.AnnouncementKey != "announcement:900" || strings.Join(got.Providers, ",") != "grok-main" {
 		t.Fatalf("grok sale=%+v", got)
 	}
 	titles := map[string]bool{}
@@ -102,10 +104,10 @@ func TestGrokResetFiresaleMatchesGrokAccounts(t *testing.T) {
 	}
 
 	// Stopping one provider's sale leaves the other's running.
-	if w := firesaleAction(t, s, "grok:announcement:900", "stop"); w.Code != 200 || !strings.Contains(w.Body.String(), `"active":false`) {
+	if w := firesaleAction(t, s, "announcement:900", "stop"); w.Code != 200 || !strings.Contains(w.Body.String(), `"active":false`) {
 		t.Fatalf("stop=%d %s", w.Code, w.Body.String())
 	}
-	if state = s.ResetSignalState(); !state.Firesale.Active || state.ForProvider("grok").Firesale.Active {
+	if state = s.ResetSignalState(); !state.Firesale.Active || state.Grok.Firesale.Active {
 		t.Fatalf("after stop=%+v", state)
 	}
 
@@ -128,7 +130,7 @@ func TestGrokResetFiresaleMatchesGrokAccounts(t *testing.T) {
 func TestGrokResetAlertsOncePerReset(t *testing.T) {
 	s, _, _ := redemptionServer(t, "codex")
 	enableResetSignalNotifications(s)
-	withGrok(s)
+	withGrok(s, "off")
 	n := &redemptionNotifier{}
 	s.notifier = n
 	report := grokSignal(s, resetsignal.KindCompleted, "100", 13*time.Hour)
@@ -144,18 +146,17 @@ func TestGrokResetAlertsOncePerReset(t *testing.T) {
 	if len(n.events) != 1 || n.events[0].Data["provider"] != "grok" || n.events[0].Title != "Grok reset reported" {
 		t.Fatalf("events=%+v", n.events)
 	}
-	if a := s.ResetSignalState().ForProvider("grok").Announcement; a == nil || a.Key != "grok:announcement:200" {
+	if a := s.ResetSignalState().Grok.Announcement; a == nil || a.Key != "announcement:200" {
 		t.Fatalf("announcement=%+v", a)
 	}
 }
 
-func TestRemovingGrokEndsItsFiresale(t *testing.T) {
+func TestDisablingGrokEndsOnlyItsFiresale(t *testing.T) {
 	s, _, _ := firesaleFixture(t, "auto")
-	withGrok(s, "grok")
+	withGrok(s, "auto", "grok")
 	addResetFeed(t, s, "grok-feed", "grok", grokSignal(s, resetsignal.KindPromised, "900", time.Hour))
 	pollReset(t, s)
-	s.config.ResetSignals.Providers = nil
-	s.resetSignalSources = s.resetSignalSources[:1]
+	s.config.ResetSignals.Grok = config.ProviderResetSignals{}
 	pollReset(t, s)
 	sales, err := s.store.ActiveResetSignalFiresales(t.Context())
 	if err != nil || len(sales) != 1 || sales[0].ProviderAccountID != "main" {
@@ -165,7 +166,7 @@ func TestRemovingGrokEndsItsFiresale(t *testing.T) {
 
 func TestResetFeedMinIntervalSkipsReadsWithoutError(t *testing.T) {
 	s, _, _ := redemptionServer(t, "codex")
-	s.config.ResetSignals.Enabled = true
+	withGrok(s, "off")
 	now := s.now()
 	s.now = func() time.Time { return now }
 	var calls atomic.Int32
@@ -188,29 +189,9 @@ func TestResetFeedMinIntervalSkipsReadsWithoutError(t *testing.T) {
 		now = now.Add(step.after)
 		pollReset(t, s)
 		state := s.ResetSignalState()
-		if calls.Load() != step.calls || len(state.Errors) != 0 || state.ForProvider("grok").Announcement == nil {
+		if calls.Load() != step.calls || len(state.Grok.Errors) != 0 || state.Grok.Announcement == nil {
 			t.Fatalf("after %s: calls=%d state=%+v", step.after, calls.Load(), state)
 		}
-	}
-}
-
-// Two providers' trackers naming one post are separate announcements, and a
-// retraction by one leaves the other's standing.
-func TestSharedPostStaysSeparatePerProvider(t *testing.T) {
-	s, codex, n := firesaleFixture(t, "off")
-	enableResetSignalNotifications(s)
-	withGrok(s)
-	grok := grokSignal(s, resetsignal.KindCompleted, codex.AnnouncementID, time.Hour)
-	addResetFeed(t, s, "grok-feed", "grok", grok)
-	pollReset(t, s)
-	if len(n.events) != 2 {
-		t.Fatalf("events=%+v", n.events)
-	}
-	grok.Withdrawn = true
-	pollReset(t, s)
-	pollReset(t, s)
-	if len(n.events) != 3 || n.events[2].Data["provider"] != "grok" || n.events[2].Data["retracted"] != "true" || s.ResetSignalState().Announcement == nil {
-		t.Fatalf("events=%+v", n.events)
 	}
 }
 
@@ -221,7 +202,7 @@ func TestNewGrokResetAlertsWhileOldOneRanksFirst(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s, _, _ := redemptionServer(t, "codex")
 			enableResetSignalNotifications(s)
-			withGrok(s)
+			withGrok(s, "off")
 			n := &redemptionNotifier{}
 			s.notifier = n
 			lagging := grokSignal(s, resetsignal.KindCompleted, "100", 31*time.Hour)
@@ -234,7 +215,7 @@ func TestNewGrokResetAlertsWhileOldOneRanksFirst(t *testing.T) {
 			current.PartialScope = partial
 			pollReset(t, s)
 			pollReset(t, s)
-			if len(n.events) != 2 || n.events[1].Data["key"] != "grok:announcement:200" {
+			if len(n.events) != 2 || n.events[1].Data["key"] != "announcement:200" {
 				t.Fatalf("events=%+v", n.events)
 			}
 		})
@@ -255,5 +236,79 @@ func TestResetFeedMinIntervalAppliesToFailedReads(t *testing.T) {
 			t.Fatalf("calls=%d want %d errors=%v", calls.Load(), want, s.ResetSignalState().Errors)
 		}
 		now = now.Add(40 * time.Minute)
+	}
+}
+
+// Each provider follows its own settings: Codex can start by itself while Grok
+// only offers, or the reverse, and either can be monitored alone.
+func TestGrokAndCodexResetSettingsAreIndependent(t *testing.T) {
+	for _, tc := range []struct{ codex, grok string }{{"auto", "notify"}, {"notify", "auto"}, {"off", "auto"}, {"auto", "off"}} {
+		t.Run(tc.codex+"/"+tc.grok, func(t *testing.T) {
+			s, _, n := firesaleFixture(t, tc.codex)
+			enableResetSignalNotifications(s)
+			withGrok(s, tc.grok, "grok")
+			addResetFeed(t, s, "grok-feed", "grok", grokSignal(s, resetsignal.KindPromised, "900", time.Hour))
+			pollReset(t, s)
+			state := s.ResetSignalState()
+			if state.Firesale.Active != (tc.codex == "auto") || state.Grok.Firesale.Active != (tc.grok == "auto") {
+				t.Fatalf("codex=%+v grok=%+v", state.Firesale, state.Grok.Firesale)
+			}
+			modes := map[string]string{}
+			for _, e := range n.events {
+				if e.Type == domain.EventResetAnnounced {
+					modes[e.Data["provider"]] = e.Data["firesale_mode"]
+				}
+			}
+			if modes["codex"] != tc.codex || modes["grok"] != tc.grok {
+				t.Fatalf("modes=%v", modes)
+			}
+			w := firesaleAction(t, s, "announcement:900", "start")
+			if want := map[bool]int{true: 409, false: 200}[tc.grok == "off"]; w.Code != want {
+				t.Fatalf("grok start=%d %s", w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
+func TestGrokNotifyAndMonitoringAreSeparateFromCodex(t *testing.T) {
+	s, codex, n := firesaleFixture(t, "auto")
+	enableResetSignalNotifications(s)
+	s.config.ResetSignals.Enabled = false
+	withGrok(s, "")
+	addResetFeed(t, s, "grok-feed", "grok", grokSignal(s, resetsignal.KindCompleted, "900", time.Hour))
+	pollReset(t, s)
+	state := s.ResetSignalState()
+	if state.Enabled || state.Report != nil || state.Grok == nil || !state.Grok.Enabled || len(n.events) != 1 || n.events[0].Data["provider"] != "grok" {
+		t.Fatalf("grok alone: state=%+v events=%+v", state, n.events)
+	}
+	// Muting Grok leaves Codex alerts on.
+	no := false
+	s.config.ResetSignals.Enabled, s.config.ResetSignals.Firesale = true, "off"
+	s.config.ResetSignals.Grok.Notify = &no
+	codex.AnnouncementID = "124"
+	s.resetSignalSources = s.resetSignalSources[:1]
+	addResetFeed(t, s, "grok-feed", "grok", grokSignal(s, resetsignal.KindCompleted, "950", time.Minute))
+	pollReset(t, s)
+	if len(n.events) != 2 || n.events[1].Data["provider"] != "codex" {
+		t.Fatalf("events=%+v", n.events)
+	}
+	s.config.ResetSignals.Grok.Enabled = false
+	if s.ResetSignalState().Grok != nil {
+		t.Fatal("unmonitored grok state shown")
+	}
+}
+
+func TestResetAppliesOnlyToItsProvider(t *testing.T) {
+	for _, tc := range []struct {
+		announced, account string
+		want               bool
+	}{
+		{"", "codex", true}, {"codex", " Codex ", true}, {"grok", "grok", true},
+		{"grok", "codex", false}, {"grok", "claude", false}, {"grok", "cursor", false},
+		{"", "claude", false}, {"", "", false}, {"grok", "", false},
+	} {
+		if got := resetAppliesTo(resetsignal.Announcement{Provider: tc.announced}, config.Provider{Provider: tc.account}); got != tc.want {
+			t.Errorf("%q applies to %q=%v", tc.announced, tc.account, got)
+		}
 	}
 }

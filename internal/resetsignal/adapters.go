@@ -34,6 +34,15 @@ type Source struct {
 	MinInterval time.Duration
 }
 
+// SourcesFor returns one provider's public trackers.
+func SourcesFor(provider string) []Source {
+	if provider == ProviderGrok {
+		return GrokSources()
+	}
+	return DefaultSources()
+}
+
+// DefaultSources are the public Codex reset trackers.
 func DefaultSources() []Source {
 	return []Source{
 		{Name: "resetbeacon", Endpoint: ResetBeaconURL, Attribution: "Data: resetbeacon.com", AttributionURL: "https://resetbeacon.com/", Normalize: normalizeResetBeacon},
@@ -74,7 +83,7 @@ func FetchAll(ctx context.Context, fetcher Fetcher, sources []Source) []SourceRe
 				return
 			}
 			signal.Feed = source.Name
-			signal.Provider = source.ProviderFamily()
+			signal.Provider = source.Provider
 			signal.FeedURL = source.Endpoint
 			signal.Attribution = source.Attribution
 			signal.AttributionURL = source.AttributionURL

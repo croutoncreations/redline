@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/croutoncreations/redline/internal/decision"
-	"github.com/croutoncreations/redline/internal/resetsignal"
 	"gopkg.in/yaml.v3"
 )
 
@@ -182,42 +181,62 @@ type Scheduler struct {
 	PollInterval string `yaml:"poll_interval"`
 }
 
+// ResetSignals configures public reset monitoring. Enabled, Notify and Firesale
+// at this level are Codex's; PollInterval is shared.
 type ResetSignals struct {
-	// Providers names whose public resets to follow; unset is Codex only.
-	Providers    []string `yaml:"providers"`
-	Enabled      bool     `yaml:"enabled"`
-	PollInterval string   `yaml:"poll_interval"`
-	Notify       *bool    `yaml:"notify"`
-	Firesale     string   `yaml:"firesale"`
+	Enabled      bool   `yaml:"enabled"`
+	PollInterval string `yaml:"poll_interval"`
+	Notify       *bool  `yaml:"notify"`
+	Firesale     string `yaml:"firesale"`
+	// Grok is off unless enabled itself, whatever Codex's setting is.
+	Grok ProviderResetSignals `yaml:"grok"`
 }
 
-// ResetSignalsProviders returns the followed providers in canonical form.
-func (c Config) ResetSignalsProviders() []string {
-	if len(c.ResetSignals.Providers) == 0 {
-		return []string{resetsignal.ProviderCodex}
-	}
-	var providers []string
-	for _, name := range c.ResetSignals.Providers {
-		if name = strings.ToLower(strings.TrimSpace(name)); !slices.Contains(providers, name) {
-			providers = append(providers, name)
-		}
-	}
-	return providers
+// ProviderResetSignals is one provider's own reset monitoring settings.
+type ProviderResetSignals struct {
+	Enabled  bool   `yaml:"enabled"`
+	Notify   *bool  `yaml:"notify"`
+	Firesale string `yaml:"firesale"`
 }
 
-func (c Config) ResetSignalsFiresale() string {
-	if !c.ResetSignals.Enabled {
+// FiresaleMode is off, notify, or auto; notify by default when enabled.
+func (p ProviderResetSignals) FiresaleMode() string {
+	if !p.Enabled {
 		return "off"
 	}
-	if c.ResetSignals.Firesale == "" {
+	if p.Firesale == "" {
 		return "notify"
 	}
-	return c.ResetSignals.Firesale
+	return p.Firesale
 }
 
-func (c Config) ResetSignalsNotify() bool {
-	return c.ResetSignals.Enabled && (c.ResetSignals.Notify == nil || *c.ResetSignals.Notify)
+// Notifies reports whether announcements alert; on by default when enabled.
+func (p ProviderResetSignals) Notifies() bool {
+	return p.Enabled && (p.Notify == nil || *p.Notify)
 }
+
+// ResetSignalsFor returns the settings for a provider type's resets. Providers
+// without public reset tracking get the disabled zero value.
+func (c Config) ResetSignalsFor(provider string) ProviderResetSignals {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "codex":
+		return ProviderResetSignals{Enabled: c.ResetSignals.Enabled, Notify: c.ResetSignals.Notify, Firesale: c.ResetSignals.Firesale}
+	case "grok":
+		return c.ResetSignals.Grok
+	}
+	return ProviderResetSignals{}
+}
+
+// ResetSignalsEnabled reports whether any provider's resets are monitored.
+func (c Config) ResetSignalsEnabled() bool {
+	return c.ResetSignals.Enabled || c.ResetSignals.Grok.Enabled
+}
+
+// ResetSignalsFiresale is Codex's firesale mode.
+func (c Config) ResetSignalsFiresale() string { return c.ResetSignalsFor("codex").FiresaleMode() }
+
+// ResetSignalsNotify is whether Codex announcements alert.
+func (c Config) ResetSignalsNotify() bool { return c.ResetSignalsFor("codex").Notifies() }
 
 func (c Config) ResetSignalsInterval() (time.Duration, error) {
 	if c.ResetSignals.PollInterval == "" {
@@ -941,22 +960,17 @@ func (cfg *Config) validate(validateBootstrapRelay bool) error {
 	if _, err := cfg.ResetSignalsInterval(); err != nil {
 		return err
 	}
-	if cfg.ResetSignals.Providers != nil && len(cfg.ResetSignals.Providers) == 0 {
-		return errors.New("reset_signals providers must name at least one provider; omit it for codex only")
-	}
-	for _, name := range cfg.ResetSignalsProviders() {
-		if !slices.Contains(resetsignal.KnownProviders(), name) {
-			return fmt.Errorf("reset_signals providers: %q must be one of %s", name, strings.Join(resetsignal.KnownProviders(), ", "))
+	for _, block := range []struct{ provider, name string }{{"codex", "reset_signals"}, {"grok", "reset_signals.grok"}} {
+		signals := cfg.ResetSignalsFor(block.provider)
+		switch signals.Firesale {
+		case "", "off":
+		case "notify", "auto":
+			if !signals.Enabled {
+				return fmt.Errorf("%s firesale %q requires %s.enabled: true", block.name, signals.Firesale, block.name)
+			}
+		default:
+			return fmt.Errorf("%s firesale %q must be off, notify, or auto", block.name, signals.Firesale)
 		}
-	}
-	switch cfg.ResetSignals.Firesale {
-	case "", "off":
-	case "notify", "auto":
-		if !cfg.ResetSignals.Enabled {
-			return fmt.Errorf("reset_signals firesale %q requires reset_signals.enabled: true", cfg.ResetSignals.Firesale)
-		}
-	default:
-		return fmt.Errorf("reset_signals firesale %q must be off, notify, or auto", cfg.ResetSignals.Firesale)
 	}
 	if _, err := cfg.UsageMonitorInterval(); err != nil {
 		return err

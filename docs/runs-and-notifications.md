@@ -85,8 +85,11 @@ never alert, however high. With `reset_signals.firesale: notify` (the enabled de
 or schedule with a future deadline offers a firesale, but does not start one until opt-in.
 `auto` starts automatically; `off` leaves scheduling unchanged. Completion alerts never start one.
 
-Data fields are strings: `key` (`announcement:<status id>`, stable across mirrors;
-prefixed `grok:` for Grok), `provider` (`codex` or `grok`), `kind`, `url`,
+`reset_signals.grok` does the same for Grok, with its own `enabled`, `notify` and `firesale`, but is
+[alerts only](reset-signal-preview.md#grok-resets) until Redline has a Grok provider. Data adds
+`provider` (`codex` or `grok`).
+
+Data fields are strings: `key` (`announcement:<status id>`, stable across mirrors), `kind`, `url`,
 `account`, `quote`, `quote_source` (`original_post` or `tracker_summary`), `published_at`,
 `window_end`, `window_certainty`, `feeds` (comma-separated), `attribution` and `attribution_urls`
 (comma-separated tracker credits and homepage links), `direct_source_verified` (`false`), and

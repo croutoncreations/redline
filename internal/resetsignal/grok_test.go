@@ -153,7 +153,7 @@ func TestGrokSourcesDeduplicate(t *testing.T) {
 	// Same post on both trackers: one announcement seen by both.
 	posted := time.Date(2026, 11, 9, 19, 17, 20, 0, time.UTC).UnixMilli()
 	a := ViableAnnouncement(fetchGrok(t, fmt.Sprintf(`[{"id":"x","at":%d,"source":"official","evidence":[{"url":%q,"postedAt":%d,"text":"We've reset weekly limits."}]}]`, posted, botPost, posted)))
-	if a == nil || a.Key != "grok:announcement:2119871982946971659" || strings.Join(a.Feeds, ",") != "costgoat-grok,grokbot-reset" || a.Provider != ProviderGrok {
+	if a == nil || a.Key != "announcement:2119871982946971659" || strings.Join(a.Feeds, ",") != "costgoat-grok,grokbot-reset" || a.Provider != ProviderGrok {
 		t.Fatalf("shared post=%+v", a)
 	}
 	e := a.Notification(grokNow, false)
@@ -196,21 +196,6 @@ func TestSameResetWindowIsGrokOnly(t *testing.T) {
 	b.Key, b.Provider = "a", ProviderGrok
 	if SameReset(a, b) {
 		t.Fatal("providers joined")
-	}
-}
-
-func TestAnnouncementAppliesOnlyToItsProvider(t *testing.T) {
-	for _, tc := range []struct {
-		announced, account string
-		want               bool
-	}{
-		{"", "codex", true}, {"codex", " Codex ", true}, {"grok", "grok", true},
-		{"grok", "codex", false}, {"grok", "claude", false}, {"grok", "cursor", false},
-		{"", "claude", false}, {"", "", false}, {"grok", "", false},
-	} {
-		if got := (Announcement{Provider: tc.announced}).AppliesTo(tc.account); got != tc.want {
-			t.Errorf("%q applies to %q=%v", tc.announced, tc.account, got)
-		}
 	}
 }
 

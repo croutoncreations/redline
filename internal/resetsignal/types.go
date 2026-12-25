@@ -1,8 +1,18 @@
-// Package resetsignal provides fail-closed, read-only public usage-reset
-// evidence and announcement messages. It never invokes the scheduler.
+// Package resetsignal provides fail-closed, read-only public Codex and Grok
+// reset evidence and announcement messages. It never invokes the scheduler.
 package resetsignal
 
 import "time"
+
+// Providers whose public reset announcements are tracked, named like the
+// configured provider type. Evidence for one never applies to the other.
+const (
+	ProviderCodex = "codex"
+	ProviderGrok  = "grok"
+)
+
+// Providers lists every tracked provider, Codex first.
+func Providers() []string { return []string{ProviderCodex, ProviderGrok} }
 
 // Kind is the normalized meaning of a source record. The distinctions are
 // intentional: predictions, promises, completed resets, and banked resets are
@@ -136,9 +146,6 @@ type FiresaleState struct {
 	Providers       []string   `json:"providers"`
 }
 
-// State is the monitor's cached view. The top-level report, announcement and
-// firesale are Codex's; other monitored providers are kept apart so evidence
-// about one can never decide, start or end anything for another.
 type State struct {
 	Firesale     FiresaleState `json:"firesale"`
 	Enabled      bool          `json:"enabled"`
@@ -146,8 +153,22 @@ type State struct {
 	Announcement *Announcement `json:"announcement,omitempty"`
 	LastPollAt   *time.Time    `json:"last_poll_at,omitempty"`
 	Errors       []string      `json:"errors"`
+	// Grok is the same state for Grok resets, present when they are monitored.
+	// The fields above are always Codex.
+	Grok *State `json:"grok,omitempty"`
+}
 
-	OtherProviders []ProviderState `json:"other_providers,omitempty"`
+// For returns the state holding one provider's evidence, or nil.
+func (s *State) For(provider string) *State {
+	switch {
+	case s == nil:
+		return nil
+	case provider == ProviderCodex:
+		return s
+	case provider == ProviderGrok:
+		return s.Grok
+	}
+	return nil
 }
 
 type Report struct {

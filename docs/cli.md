@@ -155,6 +155,7 @@ them into its own probability. See [Public reset-signal preview](reset-signal-pr
 redline reset signals
 redline reset firesale start
 redline reset firesale stop
+redline reset firesale start --provider grok # default codex; stop defaults to both
 redline reset firesale start --announcement announcement:123
 redline reset firesale stop --announcement announcement:123
 ```

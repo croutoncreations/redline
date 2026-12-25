@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/http"
-	"slices"
 	"time"
 
 	"github.com/croutoncreations/redline/internal/decision"
@@ -45,35 +44,58 @@ func (s *Server) resetSignals(w http.ResponseWriter, _ *http.Request) {
 // and snapshot expiry are checked again so a paused monitor cannot keep a
 // viable announcement alive indefinitely.
 func (s *Server) ResetSignalState() resetsignal.State {
+	state := s.providerResetSignalState(resetsignal.ProviderCodex)
+	if s.config.ResetSignals.Grok.Enabled {
+		grok := s.providerResetSignalState(resetsignal.ProviderGrok)
+		state.Grok = &grok
+	}
+	return state
+}
+
+func (s *Server) providerResetSignalState(provider string) resetsignal.State {
 	s.resetSignalMu.Lock()
-	state := s.resetSignalState
+	state := *s.resetSignalStateRef(provider)
 	s.resetSignalMu.Unlock()
-	state.Enabled = s.config.ResetSignals.Enabled
+	state.Enabled = s.config.ResetSignalsFor(provider).Enabled
 	state.Errors = append([]string(nil), state.Errors...)
 	if state.Report != nil {
 		report := currentResetReport(s.now(), state.Report.Sources)
 		state.Report = &report
 		state.Announcement = resetsignal.ViableAnnouncement(report)
 	}
-	state.Firesale = s.resetFiresaleState(context.Background(), resetsignal.ProviderCodex)
-	others := state.OtherProviders
-	state.OtherProviders = nil
-	for _, cached := range others {
-		state.OtherProviders = append(state.OtherProviders, s.currentProviderState(cached.Provider, cached.Report.Sources))
-	}
+	state.Firesale = s.resetFiresaleState(context.Background(), provider)
 	return state
 }
 
-func (s *Server) currentProviderState(provider string, results []resetsignal.SourceResult) resetsignal.ProviderState {
-	report := currentResetReport(s.now(), results)
-	return resetsignal.ProviderState{
-		Provider: provider,
-		Firesale: s.resetFiresaleState(context.Background(), provider),
-		Report:   &report, Announcement: resetsignal.ViableAnnouncement(report),
+// resetSignalStateRef is a provider's cached state; hold resetSignalMu.
+func (s *Server) resetSignalStateRef(provider string) *resetsignal.State {
+	if provider == resetsignal.ProviderGrok {
+		return &s.grokSignalState
 	}
+	return &s.resetSignalState
 }
 
-// ResetSignalCandidate exposes unverified evidence, not opt-in authorization.
+func (s *Server) setResetSignalState(provider string, state resetsignal.State) {
+	s.resetSignalMu.Lock()
+	defer s.resetSignalMu.Unlock()
+	*s.resetSignalStateRef(provider) = state
+}
+
+// resetSourcesFor is the provider's trackers; tests inject their own list.
+func (s *Server) resetSourcesFor(provider string) []resetsignal.Source {
+	if len(s.resetSignalSources) == 0 {
+		return resetsignal.SourcesFor(provider)
+	}
+	var sources []resetsignal.Source
+	for _, source := range s.resetSignalSources {
+		if source.Provider == provider || (source.Provider == "" && provider == resetsignal.ProviderCodex) {
+			sources = append(sources, source)
+		}
+	}
+	return sources
+}
+
+// ResetSignalCandidate exposes unverified Codex evidence, not opt-in authorization.
 // Only persisted announcement firesales become scheduler inputs.
 func (s *Server) ResetSignalCandidate() *decision.ResetEvent {
 	if !s.config.ResetSignals.Enabled {
@@ -102,16 +124,18 @@ func currentResetReport(now time.Time, results []resetsignal.SourceResult) reset
 	return resetsignal.BuildReport(now, sources)
 }
 
-func (s *Server) pollResetSignals(ctx context.Context, _ string) error {
-	if !s.config.ResetSignals.Enabled {
+// pollResetSignals refreshes one provider's trackers; "" means Codex.
+func (s *Server) pollResetSignals(ctx context.Context, provider string) error {
+	if provider == "" {
+		provider = resetsignal.ProviderCodex
+	}
+	settings := s.config.ResetSignalsFor(provider)
+	if !settings.Enabled {
 		return s.reconcileResetSignalFiresales(ctx)
 	}
 	s.resetPollMu.Lock()
 	defer s.resetPollMu.Unlock()
-	sources := s.resetSignalSources
-	if len(sources) == 0 {
-		sources = resetsignal.SourcesFor(s.config.ResetSignalsProviders())
-	}
+	sources := s.resetSourcesFor(provider)
 	if s.resetNextRead == nil {
 		s.resetNextRead = map[string]time.Time{}
 	}
@@ -176,32 +200,20 @@ func (s *Server) pollResetSignals(ctx context.Context, _ string) error {
 	}
 	results = retained
 	now := s.now().UTC()
-	state := resetsignal.State{Enabled: true, LastPollAt: &now}
-	// Each provider gets its own report: a newer reset of one must not outrank,
-	// complete or retract another's announcement.
-	providers, split := resultsByProvider(sources, results)
-	for _, provider := range providers {
-		if provider == resetsignal.ProviderCodex {
-			report := currentResetReport(now, split[provider])
-			state.Report, state.Announcement = &report, resetsignal.ViableAnnouncement(report)
-			continue
-		}
-		state.OtherProviders = append(state.OtherProviders, s.currentProviderState(provider, split[provider]))
-	}
+	report := currentResetReport(now, results)
+	state := resetsignal.State{Enabled: true, Report: &report, Announcement: resetsignal.ViableAnnouncement(report), LastPollAt: &now}
 	for _, result := range results {
 		if result.Error != nil {
 			state.Errors = append(state.Errors, result.Error.Feed+": "+result.Error.Code+": "+result.Error.Message)
 		}
 	}
 	var pollErrors []error
-	s.resetSignalMu.Lock()
-	s.resetSignalState = state
-	s.resetSignalMu.Unlock()
+	s.setResetSignalState(provider, state)
 	if err := s.reconcileResetSignalFiresales(ctx); err != nil {
 		pollErrors = append(pollErrors, err)
 	}
-	notify := s.config.ResetSignalsNotify() && s.config.Notifications.Enabled && s.config.NotificationEvents()[domain.EventResetAnnounced] && s.notifier != nil
-	for _, a := range state.AlertCandidates() {
+	notify := settings.Notifies() && s.config.Notifications.Enabled && s.config.NotificationEvents()[domain.EventResetAnnounced] && s.notifier != nil
+	for _, a := range resetsignal.AlertCandidates(report, provider) {
 		if err := s.alertResetAnnouncement(ctx, a, notify, now); err != nil {
 			pollErrors = append(pollErrors, err)
 		}
@@ -212,8 +224,7 @@ func (s *Server) pollResetSignals(ctx context.Context, _ string) error {
 			pollErrors = append(pollErrors, err)
 		}
 		for _, a := range previous {
-			report := state.ForProvider(a.Provider).Report
-			if report == nil || !resetsignal.AnnouncementRetracted(*report, a) {
+			if a.ProviderName() != provider || !resetsignal.AnnouncementRetracted(report, a) {
 				continue
 			}
 			claimed, err := s.store.ClaimResetAnnouncementRetraction(ctx, a.Key, now)
@@ -231,37 +242,8 @@ func (s *Server) pollResetSignals(ctx context.Context, _ string) error {
 	for _, err := range pollErrors {
 		state.Errors = append(state.Errors, fmt.Sprint(err))
 	}
-	s.resetSignalMu.Lock()
-	s.resetSignalState = state
-	s.resetSignalMu.Unlock()
+	s.setResetSignalState(provider, state)
 	return errors.Join(pollErrors...)
-}
-
-// resultsByProvider splits results by the provider their feed reports on, and
-// lists every polled provider in source order, even one with no results yet.
-func resultsByProvider(sources []resetsignal.Source, results []resetsignal.SourceResult) ([]string, map[string][]resetsignal.SourceResult) {
-	var providers []string
-	feeds := make(map[string]string, len(sources))
-	split := map[string][]resetsignal.SourceResult{}
-	for _, source := range sources {
-		provider := source.ProviderFamily()
-		feeds[source.Name] = provider
-		if !slices.Contains(providers, provider) {
-			providers = append(providers, provider)
-		}
-	}
-	for _, result := range results {
-		feed := ""
-		if result.Signal != nil {
-			feed = result.Signal.Feed
-		} else if result.Error != nil {
-			feed = result.Error.Feed
-		}
-		if provider, ok := feeds[feed]; ok {
-			split[provider] = append(split[provider], result)
-		}
-	}
-	return providers, split
 }
 
 // alertResetAnnouncement records an announcement and alerts once per reset.

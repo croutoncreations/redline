@@ -105,8 +105,8 @@ type dashboardProvider struct {
 	// and the weekly floors it waits for as the reset nears. The decision
 	// alone said "waiting" and not where the line was.
 	Scheduling *dashboardScheduling `json:"scheduling,omitempty"`
-	// PendingReset is a publicly announced Codex reset with a deadline that
-	// has not landed yet. It is tracker evidence about a global reset, not
+	// PendingReset is a publicly announced reset of this account's provider
+	// with a deadline that has not landed yet. It is tracker evidence, not
 	// proof this account will refill; usage telemetry stays the authority.
 	PendingReset *dashboardPendingReset `json:"pending_reset,omitempty"`
 }
@@ -126,21 +126,18 @@ type dashboardPendingReset struct {
 }
 
 // pendingResetFor returns the timed, not-yet-landed announcement that applies
-// to a provider account, or nil. Only the account's own provider counts.
-func pendingResetFor(state *resetsignal.State, id, provider string, now time.Time) *dashboardPendingReset {
-	if state == nil {
+// to a provider account, or nil.
+func pendingResetFor(state *resetsignal.State, id string, provider config.Provider, now time.Time) *dashboardPendingReset {
+	state = state.For(resetSignalProvider(provider))
+	if state == nil || !usableFiresaleAnnouncement(state.Announcement, now) || !resetAppliesTo(*state.Announcement, provider) {
 		return nil
 	}
-	own := state.ForProvider(provider)
-	a := own.Announcement
-	if !usableFiresaleAnnouncement(a, now) || !a.AppliesTo(provider) {
-		return nil
-	}
+	a := state.Announcement
 	pending := &dashboardPendingReset{
 		Kind: string(a.Kind), ExpectedBy: a.WindowEnd.UTC(), WindowCertainty: string(a.WindowCertainty),
 		Source: a.Account, URL: a.URL, AnnouncementKey: a.Key,
 	}
-	pending.Firesale = own.Firesale.Active && own.Firesale.AnnouncementKey == a.Key && slices.Contains(own.Firesale.Providers, id)
+	pending.Firesale = state.Firesale.Active && state.Firesale.AnnouncementKey == a.Key && slices.Contains(state.Firesale.Providers, id)
 	return pending
 }
 
@@ -474,7 +471,7 @@ func (s *Server) dashboardData(ctx context.Context) (dashboardResponse, error) {
 		Providers: make([]dashboardProvider, 0, len(s.config.Providers)),
 		Tasks:     make([]dashboardTask, 0), Runs: make([]domain.Run, 0), Attempts: make([]domain.DispatchAttempt, 0),
 	}
-	if s.config.ResetSignals.Enabled {
+	if s.config.ResetSignalsEnabled() {
 		state := s.ResetSignalState()
 		result.ResetSignal = &state
 	}
@@ -627,7 +624,7 @@ func (s *Server) dashboardData(ctx context.Context) (dashboardResponse, error) {
 				item.LatestDecisionAt = &createdAt
 			}
 		}
-		item.PendingReset = pendingResetFor(result.ResetSignal, id, configured.Provider, s.now())
+		item.PendingReset = pendingResetFor(result.ResetSignal, id, configured, s.now())
 		item.AccountStatus = accountStatus(item)
 		if configured.IsDuet() && item.Snapshot != nil && !item.SnapshotStale {
 			item.DisplayBalance = duet.Balance(*item.Snapshot)

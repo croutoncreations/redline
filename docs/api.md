@@ -392,25 +392,26 @@ real manual sale.
 - `GET /v1/reset-signals` reads the cached report, viable announcement, errors, and last poll
   time without fetching trackers. It adds `firesale: {active, mode, announcement_key, deadline,
   started_at, providers}`; times are RFC3339 UTC or null when inactive. Dashboard JSON includes
-  this same state under `reset_signal` when monitoring is enabled.
-- Each Codex account in dashboard `providers[]` carries `pending_reset: {kind, expected_by,
+  this same state under `reset_signal` when monitoring is enabled. These fields are Codex's; when
+  Grok monitoring is on, `grok` holds the same fields for Grok.
+- Each Codex or Grok account in dashboard `providers[]` carries `pending_reset: {kind, expected_by,
   window_certainty, source, url, announcement_key, firesale}` while the viable announcement is
   PROMISED or SCHEDULED with a future deadline; it is absent otherwise. `expected_by` is the
   deadline (the reset is due by then), and `firesale` is true when this account is in that
   announcement's firesale. It is tracker evidence, not an account reset time. See
   [reset signals](reset-signal-preview.md#expected-reset-note-on-account-cards).
-  The top-level `report`, `announcement` and `firesale` are Codex's. Other providers followed with
-  `reset_signals.providers` appear in
-  `other_providers: [{provider, firesale, report, announcement}]`.
 - `POST /v1/reset-signals/firesale` accepts `{"announcement_key":"announcement:123","action":"start"}`
   or `"action":"stop"`, returning the firesale object. Both owner and device principals may
   start/stop firesales (bearer or cookie); demo mode refuses with **409**. Both actions are idempotent.
   Start returns **409** for a missing/mismatched current viable announcement, a missing/past
   deadline, or firesale off. Only source-backed PROMISED/SCHEDULED announcements qualify, for
-  Codex providers. A different active key also returns **409** naming its key/deadline and telling
+  the announced provider's accounts. A different active key also returns **409** naming its key/deadline and telling
   the user to stop it first. Stop needs no current tracker announcement: omit the key to stop
   the active sale. An explicit key conflicting with an active sale returns **409** naming it.
   No active sale (including firesale off) is a **200** no-op with `active: false`.
+
+  The key selects the provider. Starting a Grok announcement with no configured Grok account returns
+  **409**. Omitting the key on stop ends both providers' sales.
 
 See [announcement firesales](reset-signal-preview.md#announcement-firesales) for modes,
 persistence, lifecycle, and notification data.
