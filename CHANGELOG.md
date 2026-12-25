@@ -60,8 +60,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Saving an execution profile without changing it no longer makes jobs waiting on a usage limit
+  start over. They keep their workspace and Claude Code session.
+
+- Automatic redemption of expiring banked resets now runs. A timing bug meant it never attempted
+  one, so resets set to be used automatically expired unused without a warning. If a reset is still
+  unredeemed 30 minutes before it expires (or half of `redeem_lead`, if shorter), you now also get
+  a "redeem it now" alert. When several are due,
+  the one that expires first is used first.
+
 - Cursor on-demand spend no longer shows as fully used when Cursor reports a limit and zero spend but no remaining amount.
 
+- The window primer no longer counts a ping as failed when the usage samples after it could not
+  read the five-hour window. Such pings are recorded as *unknown*, so they no longer raise a
+  `primer.failed` alert or delay the next ping as a failure.
 - Window primer schedules no longer list one day twice in time zones that change clocks at midnight, such as America/Havana.
 
 - Run summaries no longer skip the first line of an output log that is exactly one byte larger than the 512 KiB summary window.
