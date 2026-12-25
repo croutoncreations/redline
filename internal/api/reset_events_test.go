@@ -73,7 +73,7 @@ func TestProviderResetEventsRetryTiming(t *testing.T) {
 		delay time.Duration
 		want  bool
 	}{
-		{"provider throttle", 5 * time.Minute, true},
+		{"provider throttle", automaticRetryInterval, true},
 		{"retry deadline", 20 * time.Minute, true},
 		{"cooldown", 30 * time.Minute, true},
 		{"cooldown past expiry", 2 * time.Hour, false},
@@ -136,8 +136,8 @@ func TestProviderResetEventsPendingPrecedence(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			reset, at := s.nextAutomaticBankedReset(p, state)
-			if reset.ID != pendingID || !at.Equal(now.Add(5*time.Minute)) {
+			reset, at := s.nextAutomaticBankedReset(p, state, s.now())
+			if reset.ID != pendingID || !at.Equal(now.Add(automaticRetryInterval)) {
 				t.Fatalf("reset=%+v at=%s", reset, at)
 			}
 			events, err := s.providerResetEvents(t.Context(), "main", snapshot)
