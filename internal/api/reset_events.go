@@ -214,13 +214,13 @@ func (s *Server) providerResetEvents(ctx context.Context, providerID string, sna
 		log.Printf("redline reset firesale alert: %v", err)
 	}
 	provider := s.config.Providers[providerID]
-	if strings.EqualFold(strings.TrimSpace(provider.Provider), "codex") && s.config.ResetSignalsFiresale() != "off" && !s.redemptionDisabled {
+	if s.config.ResetSignalsFor(provider.Provider).FiresaleMode() != "off" && !s.redemptionDisabled {
 		sales, err := s.store.ActiveResetSignalFiresales(ctx)
 		if err != nil {
 			return nil, err
 		}
 		for _, sale := range sales {
-			if sale.ProviderAccountID == providerID && sale.Deadline.After(s.now()) {
+			if sale.ProviderAccountID == providerID && sale.Deadline.After(s.now()) && resetAppliesTo(sale.Announcement, provider) {
 				events = append(events, decision.ResetEvent{Source: decision.ResetPredictedGlobal, At: sale.Deadline, Clears: []string{"weekly"}, Confidence: "announced", Detail: sale.AnnouncementKey})
 			}
 		}

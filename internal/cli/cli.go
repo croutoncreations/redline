@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -232,13 +233,18 @@ func writeHelp(output io.Writer) {
 
 func runResetPreview(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 	if len(args) == 0 || args[0] != "preview" {
-		fmt.Fprintln(stderr, "usage: redline reset preview [--timeout 5s]")
+		fmt.Fprintln(stderr, "usage: redline reset preview [--provider codex|grok] [--timeout 5s]")
 		return 1
 	}
 	flags := flag.NewFlagSet("reset preview", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	timeout := flags.Duration("timeout", 5*time.Second, "total timeout for each bounded source request")
+	provider := flags.String("provider", resetsignal.ProviderCodex, "whose resets to report: codex or grok")
 	if err := flags.Parse(args[1:]); err != nil {
+		return 1
+	}
+	if !slices.Contains(resetsignal.Providers(), *provider) {
+		fmt.Fprintf(stderr, "invalid --provider %q: must be codex or grok\n", *provider)
 		return 1
 	}
 	if flags.NArg() != 0 || *timeout <= 0 || *timeout > 30*time.Second {
@@ -253,7 +259,7 @@ func runResetPreview(args []string, stdout, stderr io.Writer, now func() time.Ti
 		UserAgent: "redline-reset-preview/" + version.Version + " (+https://github.com/croutoncreations/redline)",
 		Now:       now,
 	}
-	sources := resetsignal.FetchAll(ctx, fetcher, nil)
+	sources := resetsignal.FetchAll(ctx, fetcher, resetsignal.SourcesFor(*provider))
 	report := resetsignal.BuildReport(now(), sources)
 	writeJSON(stdout, report)
 	return 0

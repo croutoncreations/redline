@@ -548,6 +548,13 @@ a different key waits rather than replacing an existing opt-in. Start/end notifi
 claimed independently of scheduler decision flips, so the scheduler cannot double-announce them.
 See [reset-signal modes and lifecycle](reset-signal-preview.md#announcement-firesales) for details.
 
+### Grok reset announcements
+
+`reset_signals.grok.firesale: off|notify|auto` is a separate setting with the same defaults, and needs
+`reset_signals.grok.enabled: true`. It has no effect yet: a firesale starts only on accounts of the
+announced provider, and Redline has no Grok provider to run jobs on. A Grok announcement never affects
+a Codex, Claude or Cursor account. See [Grok resets](reset-signal-preview.md#grok-resets).
+
 ## Automatic dispatch
 
 Automatic execution is disabled by default. Enable it in the service configuration only after

@@ -46,6 +46,8 @@ func WithMessage(event domain.NotificationEvent, provider string) domain.Notific
 		name = "Codex"
 	case "claude":
 		name = "Claude"
+	case "grok":
+		name = "Grok"
 	}
 	d := event.Data
 	if d["trigger"] == "manual" && provider != "" {

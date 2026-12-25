@@ -1,8 +1,18 @@
-// Package resetsignal provides fail-closed, read-only public Codex reset
-// evidence and announcement messages. It never invokes the scheduler.
+// Package resetsignal provides fail-closed, read-only public Codex and Grok
+// reset evidence and announcement messages. It never invokes the scheduler.
 package resetsignal
 
 import "time"
+
+// Providers whose public reset announcements are tracked, named like the
+// configured provider type. Evidence for one never applies to the other.
+const (
+	ProviderCodex = "codex"
+	ProviderGrok  = "grok"
+)
+
+// Providers lists every tracked provider, Codex first.
+func Providers() []string { return []string{ProviderCodex, ProviderGrok} }
 
 // Kind is the normalized meaning of a source record. The distinctions are
 // intentional: predictions, promises, completed resets, and banked resets are
@@ -47,7 +57,9 @@ type Window struct {
 
 // Signal contains only normalized, decision-relevant source fields.
 type Signal struct {
-	Feed                 string     `json:"feed"`
+	Feed string `json:"feed"`
+	// Provider is whose accounts the record concerns; empty means Codex.
+	Provider             string     `json:"provider,omitempty"`
 	FeedURL              string     `json:"feed_url"`
 	Attribution          string     `json:"attribution"`
 	AttributionURL       string     `json:"attribution_url,omitempty"`
@@ -65,6 +77,7 @@ type Signal struct {
 	Withdrawn            bool       `json:"withdrawn"`
 	Corrected            bool       `json:"corrected"`
 	GlobalAnnouncement   bool       `json:"global_announcement"`
+	PartialScope         bool       `json:"partial_scope,omitempty"` // reported for some accounts only
 	ObservedAccountReset bool       `json:"observed_account_reset"`
 	Prediction24Percent  *float64   `json:"prediction_24h_percent,omitempty"`
 	Prediction48Percent  *float64   `json:"prediction_48h_percent,omitempty"`
@@ -140,6 +153,22 @@ type State struct {
 	Announcement *Announcement `json:"announcement,omitempty"`
 	LastPollAt   *time.Time    `json:"last_poll_at,omitempty"`
 	Errors       []string      `json:"errors"`
+	// Grok is the same state for Grok resets, present when they are monitored.
+	// The fields above are always Codex.
+	Grok *State `json:"grok,omitempty"`
+}
+
+// For returns the state holding one provider's evidence, or nil.
+func (s *State) For(provider string) *State {
+	switch {
+	case s == nil:
+		return nil
+	case provider == ProviderCodex:
+		return s
+	case provider == ProviderGrok:
+		return s.Grok
+	}
+	return nil
 }
 
 type Report struct {

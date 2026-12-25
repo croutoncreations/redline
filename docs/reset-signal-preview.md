@@ -12,6 +12,7 @@ post is not fetched by this command.
 ```bash
 redline reset preview
 redline reset preview --timeout 8s
+redline reset preview --provider grok # Grok trackers instead; see "Grok resets"
 ```
 
 The command prints JSON containing each normalized source record, source and original-evidence
@@ -246,7 +247,8 @@ retained expired snapshot cannot authorize a new firesale.
 ## Announcement firesales
 
 Only a viable, source-backed `PROMISED` or `SCHEDULED` announcement with a future `WindowEnd`
-can start a firesale, for configured Codex providers only. A promise without `WindowEnd` has no
+can start a firesale, only for configured accounts of the announcement's own provider.
+A promise without `WindowEnd` has no
 deadline: **no firesale is offered or started, and Redline does not invent a deadline**.
 `COMPLETED` means the reset already happened; it never starts a firesale. Odds, predictions,
 and intent never trigger one, regardless of probability. Trackers are not proof that an individual
@@ -300,6 +302,58 @@ Stopping is terminal for auto mode for that announcement/provider, including acr
 An explicit start can override your stop. Disabling ends the episode but does not permanently
 block auto mode after re-enabling; notify mode needs a fresh opt-in. Stopping with no active sale
 is a successful no-op. Stopping never needs a current viable tracker snapshot.
+
+## Grok resets
+
+```yaml
+reset_signals:
+  poll_interval: 10m  # shared
+  grok:
+    enabled: true     # off by default; independent of Codex's enabled
+    notify: true      # default when enabled
+    firesale: notify  # off | notify | auto; default notify when enabled
+```
+
+The keys directly under `reset_signals` always mean Codex, so Codex can stay on `auto` while Grok is
+on `notify`. Everything above about freshness, grouping, alerts, claims, and stopping applies to Grok
+too, except as follows.
+
+**Sources.** `redline reset preview --provider grok` prints the live report.
+
+Neither tracker documents an API, so both adapters reject input they do not recognize and show the
+error instead of guessing:
+
+- **grokbot-reset** reads `https://grokbot-reset.com/api/history`, the JSON behind the site's reset
+  archive. Its `robots.txt` allows that path. Each reset has a time, a scope and the X posts that
+  back it; an `@bot` post is preferred over users' posts. A reset marked `community_reported` or
+  `some_accounts` is worded as "on some accounts", never as global. The JSON has no check time, so a
+  read counts as fresh for one hour.
+- **costgoat-grok** reads `https://costgoat.com/resets/grok`, the Grok page of a tracker that also
+  covers Claude, Codex and Antigravity. It has no JSON endpoint; Redline reads the `__NEXT_DATA__`
+  JSON embedded in the HTML, not the markup. Only `reset` events count: banked resets and limit
+  changes are left out. The page is cached for up to a day, so it is read at most hourly, and is
+  stale 48 hours after it was built. It covers all of Grok, so a reset may concern Grok Build or
+  Cursor rather than Grok Bot.
+
+**Alerts.** Records linking the same post are one announcement. The two trackers can also link
+different posts for one reset (users' first reports, then `@bot`'s post hours later), so a Grok
+completion published within 24 hours of one already alerted does not alert again. Codex keeps
+matching by post only, because it has had separate resets within a day.
+
+**Firesales.** Every signal, announcement and firesale carries its provider, and a firesale only
+starts on accounts whose `provider` matches. Redline has no Grok provider to run jobs on yet, so a
+Grok reset is **alert only**, whatever `reset_signals.grok.firesale` says, and never affects Codex,
+Claude or Cursor accounts. Both trackers also list only resets that already happened, and a completed
+Grok reset never starts a firesale. A firesale would need a Grok provider and a source that announces
+resets ahead of time.
+
+Evidence is kept per provider: a Grok reset cannot complete, retract or outrank a Codex
+announcement.
+
+**State.** `GET /v1/reset-signals` and `redline reset signals` add a `grok` object with the same
+fields as the top level, which stays Codex. `redline reset firesale start` defaults to Codex; use
+`--provider grok`. `stop` ends every active announcement firesale unless given `--provider` or
+`--announcement`.
 
 ## Deliberate non-goals
 
