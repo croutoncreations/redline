@@ -85,7 +85,12 @@ never alert, however high. With `reset_signals.firesale: notify` (the enabled de
 or schedule with a future deadline offers a firesale, but does not start one until opt-in.
 `auto` starts automatically; `off` leaves scheduling unchanged. Completion alerts never start one.
 
-Data fields are strings: `key` (`announcement:<status id>`, stable across mirrors), `kind`, `url`,
+Only Codex resets are tracked by default. `reset_signals.providers: [codex, muse-code]` adds
+[Muse Code resets](reset-signal-preview.md#muse-code-resets), which alert but never offer or start a
+firesale.
+
+Data fields are strings: `provider` (`codex` or `muse-code`), `key` (`announcement:<status id>`,
+stable across mirrors; prefixed `muse-code:` for Muse Code), `kind`, `url`,
 `account`, `quote`, `quote_source` (`original_post` or `tracker_summary`), `published_at`,
 `window_end`, `window_certainty`, `feeds` (comma-separated), `attribution` and `attribution_urls`
 (comma-separated tracker credits and homepage links), `direct_source_verified` (`false`), and

@@ -29,7 +29,7 @@ public enum NotificationCategory: String, CaseIterable, Sendable, Identifiable {
     public var detail: String {
         switch self {
         case .bankedResets: "Expiring, redeemed, or could not be redeemed"
-        case .resetAnnouncements: "Codex resets promised, scheduled, completed or withdrawn"
+        case .resetAnnouncements: "Public resets promised, scheduled, completed or withdrawn"
         case .accounts: "Signed out, or a session key has expired"
         case .jobFailed: "A job stopped with an error"
         case .schedulerErrors: "Work could not be dispatched; can repeat until fixed"

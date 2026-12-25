@@ -545,6 +545,10 @@ a different key waits rather than replacing an existing opt-in. Start/end notifi
 claimed independently of scheduler decision flips, so the scheduler cannot double-announce them.
 See [reset-signal modes and lifecycle](reset-signal-preview.md#announcement-firesales) for details.
 
+Announced [Muse Code resets](reset-signal-preview.md#muse-code-resets) can alert but never affect
+scheduling, because Redline has no Muse Code provider. Setting `firesale` to `notify` or `auto`
+without `codex` in `reset_signals.providers` is a configuration error.
+
 ## Automatic dispatch
 
 Automatic execution is disabled by default. Enable it in the service configuration only after

@@ -1,8 +1,16 @@
-// Package resetsignal provides fail-closed, read-only public Codex reset
-// evidence and announcement messages. It never invokes the scheduler.
+// Package resetsignal provides fail-closed, read-only public reset evidence
+// and announcement messages. It never invokes the scheduler.
 package resetsignal
 
 import "time"
+
+// Providers whose public resets can be tracked. Records from different
+// providers must never share a Report: one provider's reset would then
+// complete, retract, or outrank another's. An empty provider means Codex.
+const (
+	ProviderCodex    = "codex"
+	ProviderMuseCode = "muse-code"
+)
 
 // Kind is the normalized meaning of a source record. The distinctions are
 // intentional: predictions, promises, completed resets, and banked resets are
@@ -101,6 +109,7 @@ type SourceError struct {
 }
 
 type SourceResult struct {
+	Provider string        `json:"provider,omitempty"`
 	Signal   *Signal       `json:"signal,omitempty"`
 	Error    *SourceError  `json:"error,omitempty"`
 	Metadata FetchMetadata `json:"metadata"`
@@ -133,16 +142,26 @@ type FiresaleState struct {
 	Providers       []string   `json:"providers"`
 }
 
+// State's Report, Announcement, and Firesale are Codex's.
 type State struct {
 	Firesale     FiresaleState `json:"firesale"`
 	Enabled      bool          `json:"enabled"`
 	Report       *Report       `json:"report,omitempty"`
 	Announcement *Announcement `json:"announcement,omitempty"`
-	LastPollAt   *time.Time    `json:"last_poll_at,omitempty"`
-	Errors       []string      `json:"errors"`
+	// OtherProviders holds providers Redline can alert on but not dispatch to.
+	OtherProviders []ProviderState `json:"other_providers,omitempty"`
+	LastPollAt     *time.Time      `json:"last_poll_at,omitempty"`
+	Errors         []string        `json:"errors"`
+}
+
+type ProviderState struct {
+	Provider     string        `json:"provider"`
+	Report       Report        `json:"report"`
+	Announcement *Announcement `json:"announcement,omitempty"`
 }
 
 type Report struct {
+	Provider                    string                 `json:"provider,omitempty"`
 	GeneratedAt                 time.Time              `json:"generated_at"`
 	Mode                        string                 `json:"mode"`
 	Sources                     []SourceResult         `json:"sources"`

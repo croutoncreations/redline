@@ -59,6 +59,11 @@ func (s *Server) resetFiresaleState(ctx context.Context) resetsignal.FiresaleSta
 
 func (s *Server) resetAnnouncementNotification(a resetsignal.Announcement, now time.Time) domain.NotificationEvent {
 	event := a.Notification(now, false)
+	if !a.IsCodex() {
+		// Redline has no provider to run this work on, so never offer it.
+		event.Data["firesale_mode"], event.Data["firesale_action"] = "off", ""
+		return event
+	}
 	mode, action := s.config.ResetSignalsFiresale(), ""
 	if usableFiresaleAnnouncement(&a, now) && mode == "notify" && !s.redemptionDisabled {
 		action = "start"
@@ -73,7 +78,11 @@ func (s *Server) resetAnnouncementNotification(a resetsignal.Announcement, now t
 
 func (s *Server) resetRetractionNotification(a resetsignal.Announcement, now time.Time) domain.NotificationEvent {
 	event := a.Notification(now, true)
-	event.Data["firesale_mode"], event.Data["firesale_action"] = s.config.ResetSignalsFiresale(), ""
+	mode := s.config.ResetSignalsFiresale()
+	if !a.IsCodex() {
+		mode = "off"
+	}
+	event.Data["firesale_mode"], event.Data["firesale_action"] = mode, ""
 	return event
 }
 

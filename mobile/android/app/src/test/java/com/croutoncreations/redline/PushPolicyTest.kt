@@ -35,6 +35,9 @@ class PushPolicyTest {
                 }
             }
         }
+        val scheduled = mapOf("kind" to "SCHEDULED", "key" to "key")
+        assertEquals("start", PushDelivery(1, "reset.announced", "", "", scheduled + ("provider" to "codex")).firesaleAction?.action)
+        assertNull(PushDelivery(1, "reset.announced", "", "", scheduled + ("provider" to "muse-code")).firesaleAction)
         assertNull(PushDelivery(1, "reset.expiring", "", "", mapOf("kind" to "SCHEDULED", "key" to "key")).firesaleAction)
         assertNull(PushDelivery(1, "reset.announced", "", "", mapOf("kind" to "SCHEDULED")).firesaleAction)
     }

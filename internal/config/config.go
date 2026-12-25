@@ -186,10 +186,20 @@ type ResetSignals struct {
 	PollInterval string `yaml:"poll_interval"`
 	Notify       *bool  `yaml:"notify"`
 	Firesale     string `yaml:"firesale"`
+	// Providers whose public resets are tracked; omitted means Codex only.
+	Providers []string `yaml:"providers"`
 }
 
+func (c Config) ResetSignalsProviders() []string {
+	if len(c.ResetSignals.Providers) == 0 {
+		return []string{"codex"}
+	}
+	return c.ResetSignals.Providers
+}
+
+// ResetSignalsFiresale is Codex's mode: no other tracked provider can run work.
 func (c Config) ResetSignalsFiresale() string {
-	if !c.ResetSignals.Enabled {
+	if !c.ResetSignals.Enabled || !slices.Contains(c.ResetSignalsProviders(), "codex") {
 		return "off"
 	}
 	if c.ResetSignals.Firesale == "" {
@@ -924,11 +934,24 @@ func (cfg *Config) validate(validateBootstrapRelay bool) error {
 	if _, err := cfg.ResetSignalsInterval(); err != nil {
 		return err
 	}
+	seenResetProviders := map[string]bool{}
+	for _, provider := range cfg.ResetSignals.Providers {
+		if provider != "codex" && provider != "muse-code" {
+			return fmt.Errorf("reset_signals provider %q must be codex or muse-code", provider)
+		}
+		if seenResetProviders[provider] {
+			return fmt.Errorf("reset_signals provider %q is listed more than once", provider)
+		}
+		seenResetProviders[provider] = true
+	}
 	switch cfg.ResetSignals.Firesale {
 	case "", "off":
 	case "notify", "auto":
 		if !cfg.ResetSignals.Enabled {
 			return fmt.Errorf("reset_signals firesale %q requires reset_signals.enabled: true", cfg.ResetSignals.Firesale)
+		}
+		if !slices.Contains(cfg.ResetSignalsProviders(), "codex") {
+			return fmt.Errorf("reset_signals firesale %q requires codex in reset_signals.providers; Redline cannot run Muse Code work", cfg.ResetSignals.Firesale)
 		}
 	default:
 		return fmt.Errorf("reset_signals firesale %q must be off, notify, or auto", cfg.ResetSignals.Firesale)

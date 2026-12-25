@@ -42,7 +42,7 @@ usage_monitor:
   # login expires, so Claude Code renews it. Redline never writes the login.
   keep_profile_logins_fresh: true
 
-# Optional public Codex reset monitoring; independent of scheduler/usage_monitor.
+# Optional public reset monitoring; independent of scheduler/usage_monitor.
 # Alerts and firesales are announcement-only, never odds-based.
 # Also enable notifications and list reset.announced/firesale.started/firesale.ended.
 # reset_signals:
@@ -52,6 +52,8 @@ usage_monitor:
 #   firesale: notify  # off | notify | auto; default notify when enabled
 #                     # requires enabled unless off; PROMISED/SCHEDULED need WindowEnd
 #                     # notify needs: redline reset firesale start
+#   providers: [codex] # default; add muse-code for Muse Code reset alerts.
+#                      # firesale applies to codex only: Redline cannot run Muse Code
 
 # Set enabled: true to record notifications. Use command: "" (or omit it) for
 # native Mac alerts without an external hook; authorize notifications in the app.

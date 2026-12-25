@@ -54,6 +54,11 @@ func (s *Server) ResetSignalState() resetsignal.State {
 		state.Report = &report
 		state.Announcement = resetsignal.ViableAnnouncement(report)
 	}
+	others := state.OtherProviders
+	state.OtherProviders = nil
+	for _, other := range others {
+		state.OtherProviders = append(state.OtherProviders, currentProviderState(s.now(), other.Report.Sources))
+	}
 	state.Firesale = s.resetFiresaleState(context.Background())
 	return state
 }
@@ -87,6 +92,11 @@ func currentResetReport(now time.Time, results []resetsignal.SourceResult) reset
 	return resetsignal.BuildReport(now, sources)
 }
 
+func currentProviderState(now time.Time, results []resetsignal.SourceResult) resetsignal.ProviderState {
+	report := currentResetReport(now, results)
+	return resetsignal.ProviderState{Provider: report.Provider, Report: report, Announcement: resetsignal.ViableAnnouncement(report)}
+}
+
 func (s *Server) pollResetSignals(ctx context.Context, _ string) error {
 	if !s.config.ResetSignals.Enabled {
 		return s.reconcileResetSignalFiresales(ctx)
@@ -95,7 +105,7 @@ func (s *Server) pollResetSignals(ctx context.Context, _ string) error {
 	defer s.resetPollMu.Unlock()
 	sources := s.resetSignalSources
 	if len(sources) == 0 {
-		sources = resetsignal.DefaultSources()
+		sources = resetsignal.SourcesFor(s.config.ResetSignalsProviders())
 	}
 	if s.resetNextRead == nil {
 		s.resetNextRead = map[string]time.Time{}
@@ -113,7 +123,7 @@ func (s *Server) pollResetSignals(ctx context.Context, _ string) error {
 			deferred := s.resetDeferred[source.Name]
 			deferred.Code = "retry_deferred"
 			deferred.Message = "source read deferred until " + next.UTC().Format(time.RFC3339)
-			results = append(results, resetsignal.SourceResult{Error: &deferred, Metadata: deferred.Metadata})
+			results = append(results, resetsignal.SourceResult{Provider: source.Provider, Error: &deferred, Metadata: deferred.Metadata})
 			continue
 		}
 		allowed = append(allowed, source)
@@ -153,8 +163,23 @@ func (s *Server) pollResetSignals(ctx context.Context, _ string) error {
 	}
 	results = retained
 	now := s.now().UTC()
-	report := currentResetReport(now, results)
+	// Only the Codex report reaches firesales; other providers just alert.
+	codexResults, otherResults := resetsignal.SplitByProvider(results)
+	report := currentResetReport(now, codexResults)
 	state := resetsignal.State{Enabled: true, Report: &report, Announcement: resetsignal.ViableAnnouncement(report), LastPollAt: &now}
+	reports := map[string]resetsignal.Report{resetsignal.ProviderCodex: report}
+	var announcements []resetsignal.Announcement
+	if state.Announcement != nil {
+		announcements = append(announcements, *state.Announcement)
+	}
+	for _, group := range otherResults {
+		other := currentProviderState(now, group)
+		state.OtherProviders = append(state.OtherProviders, other)
+		reports[other.Provider] = other.Report
+		if other.Announcement != nil {
+			announcements = append(announcements, *other.Announcement)
+		}
+	}
 	for _, result := range results {
 		if result.Error != nil {
 			state.Errors = append(state.Errors, result.Error.Feed+": "+result.Error.Code+": "+result.Error.Message)
@@ -168,16 +193,16 @@ func (s *Server) pollResetSignals(ctx context.Context, _ string) error {
 		pollErrors = append(pollErrors, err)
 	}
 	notify := s.config.ResetSignalsNotify() && s.config.Notifications.Enabled && s.config.NotificationEvents()[domain.EventResetAnnounced] && s.notifier != nil
-	if a := state.Announcement; a != nil {
-		needed, err := s.store.ObserveResetAnnouncement(ctx, *a, now)
+	for _, a := range announcements {
+		needed, err := s.store.ObserveResetAnnouncement(ctx, a, now)
 		if err != nil {
 			pollErrors = append(pollErrors, err)
 		} else if needed && notify {
-			claimed, err := s.store.ClaimResetAnnouncement(ctx, *a, now)
+			claimed, err := s.store.ClaimResetAnnouncement(ctx, a, now)
 			if err != nil {
 				pollErrors = append(pollErrors, err)
 			} else if claimed {
-				if err := s.notifier.Notify(ctx, s.resetAnnouncementNotification(*a, now)); err != nil {
+				if err := s.notifier.Notify(ctx, s.resetAnnouncementNotification(a, now)); err != nil {
 					pollErrors = append(pollErrors, err)
 				}
 			}
@@ -189,7 +214,11 @@ func (s *Server) pollResetSignals(ctx context.Context, _ string) error {
 			pollErrors = append(pollErrors, err)
 		}
 		for _, a := range previous {
-			if !resetsignal.AnnouncementRetracted(report, a) {
+			provider := a.Provider
+			if a.IsCodex() {
+				provider = resetsignal.ProviderCodex
+			}
+			if !resetsignal.AnnouncementRetracted(reports[provider], a) {
 				continue
 			}
 			claimed, err := s.store.ClaimResetAnnouncementRetraction(ctx, a.Key, now)

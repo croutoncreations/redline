@@ -19,7 +19,9 @@ const (
 )
 
 type Source struct {
-	Name           string
+	Name string
+	// Provider is whose resets the source tracks; empty means Codex.
+	Provider       string
 	Endpoint       string
 	Attribution    string
 	AttributionURL string
@@ -32,6 +34,20 @@ func DefaultSources() []Source {
 		{Name: "willreset", Endpoint: WillResetURL, Attribution: "Data: willreset.com", AttributionURL: "https://willreset.com/", Normalize: normalizeWillReset},
 		{Name: "codex-reset", Endpoint: CodexResetURL, Attribution: "Data: codex-reset.com", AttributionURL: "https://codex-reset.com/", Normalize: normalizeCodexReset},
 	}
+}
+
+// SourcesFor returns the sources tracking the named providers.
+func SourcesFor(providers []string) []Source {
+	var sources []Source
+	for _, provider := range providers {
+		switch provider {
+		case ProviderCodex:
+			sources = append(sources, DefaultSources()...)
+		case ProviderMuseCode:
+			sources = append(sources, museCodeSources()...)
+		}
+	}
+	return sources
 }
 
 // FetchAll performs one bounded refresh of each source. It does not poll,
@@ -47,6 +63,7 @@ func FetchAll(ctx context.Context, fetcher Fetcher, sources []Source) []SourceRe
 		go func(index int) {
 			defer group.Done()
 			source := sources[index]
+			defer func() { results[index].Provider = source.Provider }()
 			document, fetchErr := fetcher.get(ctx, source.Name, source.Endpoint)
 			if fetchErr != nil {
 				results[index] = SourceResult{Error: fetchErr, Metadata: fetchErr.Metadata}
