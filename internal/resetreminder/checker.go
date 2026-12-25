@@ -73,7 +73,7 @@ func (r Checker) Check(ctx context.Context, providerID string, provider config.P
 	var autoHandled []bool
 	byExpiry := make(map[time.Time]int)
 	for _, reset := range resets {
-		if reset.ResetsLeft <= 0 || reset.ExpiresAt == nil || !reset.ExpiresAt.After(now) {
+		if !reset.Spendable(now) || reset.ExpiresAt == nil || !reset.ExpiresAt.After(now) {
 			continue
 		}
 		if r.Spent != nil && r.Spent(reset) {
