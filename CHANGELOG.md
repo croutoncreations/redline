@@ -23,6 +23,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- Reset and firesale notifications on the Mac and Android now show times in the device's own time
+  zone. The Mac also shows UTC after it, unless it matches local time.
+
 - GoReleaser now removes local checkout paths from CLI binaries.
 
 - Release builds now report the source commit date as the build date.
