@@ -189,6 +189,36 @@ func TestAntigravitySaleEndsOnRefillPartlySpentBeforeTheReading(t *testing.T) {
 	}
 }
 
+// 90% left at the post, refilled, then spent to 74%: every reading falls, and
+// only the use before the post shows a refill could not have been seen.
+func TestAntigravityMinimumUseIsJudgedAtThePost(t *testing.T) {
+	f := antigravityFixture(t, "auto")
+	f.config.Providers["gemini-2"] = f.config.Providers["gemini"]
+	delete(f.config.Providers, "gemini")
+	f.read("gemini-2", f.posted.Add(-5*time.Minute), .90)
+	for _, remaining := range []float64{.87, .80, .74} {
+		f.read("gemini-2", f.now, remaining)
+		f.now = f.now.Add(5 * time.Minute)
+	}
+	f.poll()
+	if f.sale().Active {
+		t.Fatalf("sale=%+v", f.sale())
+	}
+}
+
+func TestAntigravitySaleEndsAfterAGapInReadings(t *testing.T) {
+	f := antigravityFixture(t, "auto")
+	f.poll()
+	f.now = f.now.Add(40 * time.Minute)
+	f.read("gemini", f.now, .40)
+	f.poll()
+	f.poll()
+	last := f.n.events[len(f.n.events)-1]
+	if f.sale().Active || last.Type != domain.EventFiresaleEnded || last.Data["reason"] != "telemetry_gap" || !strings.Contains(last.Message, "readings were interrupted") {
+		t.Fatalf("sale=%+v last=%+v", f.sale(), last)
+	}
+}
+
 func TestAntigravitySaleEndsWhenItsPoolIsNoLongerCovered(t *testing.T) {
 	f := antigravityFixture(t, "auto")
 	f.signal.Pools = []string{"gemini", "partner"}

@@ -111,7 +111,8 @@ for cached API/CLI access and interpretation limits.
 Announcement-triggered sales emit these same events once per provider episode, using durable
 atomic start/end claims rather than scheduler flips. Data includes `trigger: reset_announcement`,
 `announcement_key`, `announcement_kind`, `deadline` (RFC3339 UTC), `mode` (`notify`/`auto`), and `reason` on end:
-`deadline_passed`, `retracted`, `completed`, `stopped`, or `disabled`. A completed end also adds
+`deadline_passed`, `retracted`, `completed`, `stopped`, `disabled`, or `telemetry_gap` (Antigravity
+only). A completed end also adds
 `completion_source`: `announcement` for linked source evidence, or `tracker_reset` for a fresh,
 report-selected unlinked completion newer than the sale's announcement. For example:
 

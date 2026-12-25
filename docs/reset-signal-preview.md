@@ -341,13 +341,14 @@ account for which all of these hold:
   no gap between readings since the post is longer than that;
 - none of them shows a refill (a rise of more than two points, a new weekly window, or a pool
   reported as untouched);
-- some allowance is left and at least 25% is used, so a refill stays visible even if work is done
-  before the next reading.
+- some allowance is left, and at least 25% was used when the reset was posted, so a refill stays
+  visible even if work is done before the next reading.
 
 If any is missing, nothing starts: the reset may have landed, and a firesale would burn the new
 allowance. In `notify`, the alert names the accounts still waiting and offers a start. The sale ends
 on the refill (`completion_source: usage_refill`), when the trackers stop listing the account's model
-group (`retracted`), or two hours after the post. That limit is
+group (`retracted`), when readings were interrupted for longer than `max_snapshot_age`
+(`telemetry_gap`), or two hours after the post. That limit is
 Redline's own and is never shown as an announced deadline. A refill is seen at the next usage
 reading, so jobs started just before it can draw on the new allowance.
 

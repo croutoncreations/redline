@@ -159,8 +159,8 @@ func (s *Server) firesaleAccounts(ctx context.Context, a resetsignal.Announcemen
 	return waiting, errors.Join(errs...)
 }
 
-// landingMinUsed is how much weekly allowance must be used before a sale may
-// wait for a posted reset. A refill shows only as a jump back towards full, and
+// landingMinUsed is how much weekly allowance must have been used when a reset
+// was posted for a sale to wait for it. A refill shows only as a jump back towards full, and
 // work done before the next reading hides part of it: the largest drop seen
 // between two 5-minute Antigravity readings was 13 points.
 const landingMinUsed = .25
@@ -191,6 +191,18 @@ func showRefill(readings []store.WeeklyObservation) bool {
 	return false
 }
 
+// readingsUnbroken reports whether the readings since the post have no stale
+// one and no gap longer than maxAge, in which a refill could have come and been
+// spent unseen.
+func readingsUnbroken(readings []store.WeeklyObservation, posted time.Time, maxAge time.Duration) bool {
+	for i, reading := range readings {
+		if reading.Stale || (i > 0 && reading.ObservedAt.After(posted) && reading.ObservedAt.Sub(readings[i-1].ObservedAt) > maxAge) {
+			return false
+		}
+	}
+	return true
+}
+
 // awaitingReset reports whether an account's own readings show that a posted
 // reset has not reached it. It fails closed: without unbroken fresh readings
 // from before the post until now, and enough used for a refill to be visible,
@@ -205,16 +217,37 @@ func (s *Server) awaitingReset(ctx context.Context, id string, a resetsignal.Ann
 		return false, err
 	}
 	first, last := readings[0], readings[len(readings)-1]
-	if first.ObservedAt.After(*a.PublishedAt) || s.now().Sub(last.ObservedAt) > maxAge || showRefill(readings) {
+	if first.ObservedAt.After(*a.PublishedAt) || s.now().Sub(last.ObservedAt) > maxAge || showRefill(readings) || !readingsUnbroken(readings, *a.PublishedAt, maxAge) {
 		return false, nil
 	}
-	for i, reading := range readings {
-		// A refill could have come and been spent inside a long gap.
-		if reading.Stale || (i > 0 && reading.ObservedAt.After(*a.PublishedAt) && reading.ObservedAt.Sub(readings[i-1].ObservedAt) > maxAge) {
-			return false, nil
+	// Judge use as of the post: later use may already be of the new allowance.
+	atPost := first
+	for _, reading := range readings {
+		if !reading.ObservedAt.After(*a.PublishedAt) {
+			atPost = reading
 		}
 	}
-	return last.Remaining > 0 && last.Remaining <= 1-landingMinUsed, nil
+	return last.Remaining > 0 && atPost.Remaining <= 1-landingMinUsed, nil
+}
+
+// landingSaleEnd judges a sale waiting for a posted reset by every reading since
+// the post, so a refill recorded while the sale was starting is not taken as its
+// baseline. It returns the end reason and completion source, or "".
+func (s *Server) landingSaleEnd(ctx context.Context, sale store.ResetSignalFiresale) (string, string, error) {
+	maxAge, err := s.config.SnapshotAge()
+	if err != nil {
+		return "", "", err
+	}
+	readings, err := s.readingsSincePost(ctx, sale.ProviderAccountID, sale.Announcement)
+	switch {
+	case err != nil:
+		return "", "", err
+	case showRefill(readings):
+		return "completed", "usage_refill", nil
+	case !readingsUnbroken(readings, *sale.Announcement.PublishedAt, maxAge):
+		return "telemetry_gap", "", nil
+	}
+	return "", "", nil
 }
 
 func (s *Server) resetRetractionNotification(a resetsignal.Announcement, now time.Time) domain.NotificationEvent {
@@ -371,7 +404,12 @@ func (s *Server) reconcileResetSignalFiresalesLocked(ctx context.Context) ([]fir
 		case completionSource != "":
 			reason = "completed"
 		}
-		if reason == "" {
+		if reason == "" && sale.Announcement.Kind == resetsignal.KindCompleted && sale.Announcement.PublishedAt != nil {
+			if reason, completionSource, err = s.landingSaleEnd(ctx, sale); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+		} else if reason == "" {
 			refilled, err := s.resetFiresaleUsageRefilled(ctx, sale)
 			if err != nil {
 				errs = append(errs, err)
@@ -406,12 +444,6 @@ func (s *Server) reconcileResetSignalFiresalesLocked(ctx context.Context) ([]fir
 // resetFiresaleUsageRefilled compares only this account's telemetry against its
 // persisted low-water mark. Sales started without telemetry cannot use this check.
 func (s *Server) resetFiresaleUsageRefilled(ctx context.Context, sale store.ResetSignalFiresale) (bool, error) {
-	if sale.Announcement.Kind == resetsignal.KindCompleted && sale.Announcement.PublishedAt != nil {
-		// Waiting for a posted reset: judge every reading since the post, so a
-		// refill recorded while the sale was starting is not taken as its baseline.
-		readings, err := s.readingsSincePost(ctx, sale.ProviderAccountID, sale.Announcement)
-		return showRefill(readings), err
-	}
 	if sale.BaselineWeeklyRemaining == nil || sale.BaselineWeeklyResetsAt == nil || sale.BaselineObservedAt == nil {
 		return false, nil
 	}

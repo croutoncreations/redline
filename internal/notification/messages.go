@@ -185,6 +185,7 @@ func WithMessage(event domain.NotificationEvent, provider string) domain.Notific
 				"completed":       "The reset was reported complete.",
 				"stopped":         "Stopped by you.",
 				"disabled":        "Reset announcement firesales are disabled.",
+				"telemetry_gap":   "Usage readings were interrupted, so the reset may already have landed.",
 			}[d["reason"]]
 			if d["reason"] == "deadline_passed" && d["announcement_kind"] == "COMPLETED" {
 				reason = "The announced reset did not reach this account in time."
