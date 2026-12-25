@@ -221,7 +221,7 @@ type SchedulingView struct {
 	Reason   string `json:"reason,omitempty"`
 	// ProjectedTriggerAt is when flat usage would first qualify to run, or
 	// zero when it never does before the reset.
-	ProjectedTriggerAt time.Time `json:"projected_trigger_at,omitempty"`
+	ProjectedTriggerAt time.Time `json:"projected_trigger_at,omitzero"`
 }
 
 // WeeklyFloor is one pace threshold: once the reset is ArmsInSeconds away or
