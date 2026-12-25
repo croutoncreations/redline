@@ -60,6 +60,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Rebuilding a release from the same commit with the same tools now produces identical CLI archives. Files inside them are dated with the commit time instead of the build machine's checkout and compile times.
+
 - Cursor on-demand spend no longer shows as fully used when Cursor reports a limit and zero spend but no remaining amount.
 
 - Window primer schedules no longer list one day twice in time zones that change clocks at midnight, such as America/Havana.
