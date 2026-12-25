@@ -483,7 +483,12 @@ func (s *server) runsList(ctx context.Context, _ *mcp.CallToolRequest, input lis
 	if err := s.client.Do(ctx, http.MethodGet, path, nil, &items); err != nil {
 		return nil, Output{}, err
 	}
-	return listOutput("run", items, input.Limit)
+	result, output, err := listOutput("run", items, input.Limit)
+	if output.Truncated {
+		// The extra row only shows that more exist; it is not the total.
+		output.Summary = fmt.Sprintf("Returned the %d most recent run(s); more are available.", output.Count)
+	}
+	return result, output, err
 }
 
 func (s *server) runGet(ctx context.Context, _ *mcp.CallToolRequest, input runInput) (*mcp.CallToolResult, Output, error) {
