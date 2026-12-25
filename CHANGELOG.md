@@ -60,6 +60,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- The macOS run log window only makes `http` and `https` links clickable in a run's
+  result and artifacts, as the web dashboard does. An agent could previously put a
+  link there that opened a local file or another app.
 - Saving an execution profile without changing it no longer makes jobs waiting on a usage limit
   start over. They keep their workspace and Claude Code session.
 
