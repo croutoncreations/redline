@@ -153,6 +153,7 @@ func (s *Server) pollResetSignals(ctx context.Context, _ string) error {
 			if result.Metadata.BackoffApplied > delay {
 				delay = result.Metadata.BackoffApplied
 			}
+			delay = max(delay, allowed[i].MinInterval)
 			if delay > 0 {
 				s.resetNextRead[result.Error.Feed] = s.now().Add(delay)
 				s.resetDeferred[result.Error.Feed] = *result.Error
@@ -200,7 +201,7 @@ func (s *Server) pollResetSignals(ctx context.Context, _ string) error {
 		pollErrors = append(pollErrors, err)
 	}
 	notify := s.config.ResetSignalsNotify() && s.config.Notifications.Enabled && s.config.NotificationEvents()[domain.EventResetAnnounced] && s.notifier != nil
-	for _, a := range state.Announcements() {
+	for _, a := range state.AlertCandidates() {
 		if err := s.alertResetAnnouncement(ctx, a, notify, now); err != nil {
 			pollErrors = append(pollErrors, err)
 		}

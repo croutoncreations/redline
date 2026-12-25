@@ -213,3 +213,47 @@ func TestSharedPostStaysSeparatePerProvider(t *testing.T) {
 		t.Fatalf("events=%+v", n.events)
 	}
 }
+
+// A tracker still listing the previous reset ranks first (more feeds, a quoted
+// post, or all users), but must not hold back the alert for a new reset.
+func TestNewGrokResetAlertsWhileOldOneRanksFirst(t *testing.T) {
+	for name, partial := range map[string]bool{"old has the quote": false, "new is partial": true} {
+		t.Run(name, func(t *testing.T) {
+			s, _, _ := redemptionServer(t, "codex")
+			enableResetSignalNotifications(s)
+			withGrok(s)
+			n := &redemptionNotifier{}
+			s.notifier = n
+			lagging := grokSignal(s, resetsignal.KindCompleted, "100", 31*time.Hour)
+			lagging.Quote, lagging.QuoteSource = "We've reset limits.", "original_post"
+			current := *lagging
+			addResetFeed(t, s, "lagging", "grok", lagging)
+			addResetFeed(t, s, "current", "grok", &current)
+			pollReset(t, s)
+			current = *grokSignal(s, resetsignal.KindCompleted, "200", time.Hour)
+			current.PartialScope = partial
+			pollReset(t, s)
+			pollReset(t, s)
+			if len(n.events) != 2 || n.events[1].Data["key"] != "grok:announcement:200" {
+				t.Fatalf("events=%+v", n.events)
+			}
+		})
+	}
+}
+
+func TestResetFeedMinIntervalAppliesToFailedReads(t *testing.T) {
+	s, _, _ := redemptionServer(t, "codex")
+	s.config.ResetSignals.Enabled = true
+	now := s.now()
+	s.now = func() time.Time { return now }
+	calls := installResetSignalFixture(t, s, &resetsignal.Signal{})
+	s.resetSignalSources[0].MediaType = "text/html" // the fixture serves JSON
+	s.resetSignalSources[0].MinInterval = time.Hour
+	for _, want := range []int32{1, 1, 2} {
+		pollReset(t, s)
+		if calls.Load() != want || len(s.ResetSignalState().Errors) != 1 {
+			t.Fatalf("calls=%d want %d errors=%v", calls.Load(), want, s.ResetSignalState().Errors)
+		}
+		now = now.Add(40 * time.Minute)
+	}
+}

@@ -123,6 +123,26 @@ func (s State) ForProvider(provider string) State {
 	return s
 }
 
+// AlertCandidates lists the announcements to consider alerting on. Where
+// SameReset can tell nearby reports of one reset apart from a new one, that is
+// every viable announcement: a tracker still listing the previous reset must
+// not hide a new one that only the other tracker has. Otherwise it is each
+// provider's best-backed announcement.
+func (s State) AlertCandidates() []Announcement {
+	var result []Announcement
+	if s.Announcement != nil {
+		result = append(result, *s.Announcement)
+	}
+	for _, other := range s.OtherProviders {
+		if _, ok := sameResetWindow[other.Provider]; ok && other.Report != nil {
+			result = append(result, viableAnnouncements(*other.Report)...)
+		} else if other.Announcement != nil {
+			result = append(result, *other.Announcement)
+		}
+	}
+	return result
+}
+
 // Announcements lists each provider's current viable announcement, Codex first.
 func (s State) Announcements() []Announcement {
 	var result []Announcement

@@ -162,7 +162,7 @@ error instead of guessing:
 - **costgoat-grok** reads `https://costgoat.com/resets/grok`, the Grok page of a tracker that also
   covers Claude, Codex and Antigravity. It has no JSON endpoint; Redline reads the `__NEXT_DATA__`
   JSON embedded in the HTML, not the markup. Only `reset` events count: banked resets and limit
-  changes are left out. The page is cached for up to a day, so it is read at most hourly and is
+  changes are left out. The page is cached for up to a day, so it is read at most hourly, and is
   stale 48 hours after it was built. It covers all of Grok, so a reset may concern Grok Build or
   Cursor rather than Grok Bot.
 
