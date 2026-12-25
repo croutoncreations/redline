@@ -905,6 +905,24 @@ CREATE UNIQUE INDEX IF NOT EXISTS manual_firesales_active ON manual_firesales(pr
 	if err := recordMigration(ctx, tx, 50, "status query indexes"); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, primerSchema); err != nil {
+		return fmt.Errorf("ensure window primer schema: %w", err)
+	}
+	if err := recordMigration(ctx, tx, 51, "window primer"); err != nil {
+		return err
+	}
+	// The table is ensured on every start, not only when 52 is unrecorded, so
+	// a database another branch already stamped 52 still gets it.
+	if _, err := tx.ExecContext(ctx, bankedResetSettingsSchema); err != nil {
+		return fmt.Errorf("ensure banked reset settings schema: %w", err)
+	}
+	// Existing sessions stay unmarked: nothing records how they were opened.
+	if err := addColumnIfMissing(ctx, tx, "device_sessions", "local_dashboard", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	if err := recordMigration(ctx, tx, 52, "banked reset settings"); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit migration: %w", err)
 	}

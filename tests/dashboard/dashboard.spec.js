@@ -729,8 +729,19 @@ test('describes enabled jobs as waiting when the global scheduler is off', async
   await loadDashboard(page, { dashboard });
 
   await expect(page.locator('#scheduler-banner')).toContainText('Automatic dispatch is off');
+  await expect(page.locator('#scheduler-banner-primer')).toBeHidden();
   await expect(page.locator('#tasks-body')).toContainText('Ready · scheduler off');
   await expect(page.locator('#tasks-body')).not.toContainText('Always eligible');
+});
+
+test('says the window primer still runs when it is on and the scheduler is off', async ({ page }) => {
+  const dashboard = withPrimer(dashboardFixture());
+  dashboard.providers[0].primer.settings.enabled = true;
+  dashboard.scheduler = { enabled: false };
+  await loadDashboard(page, { dashboard });
+  await expect(page.locator('#scheduler-banner')).toContainText('Automatic dispatch is off');
+  await expect(page.locator('#scheduler-banner-primer')).toBeVisible();
+  await expect(page.locator('#scheduler-banner')).toContainText('window primer is on and runs independently');
 });
 
 test('shows a usage-limited job as waiting to resume instead of needing attention', async ({ page }) => {
@@ -1572,6 +1583,124 @@ test('shows profile load failures when starting a new job', async ({ page }) => 
   await expect(page.locator('#error-banner')).toContainText('Could not open job: profiles unavailable');
 });
 
+function withPrimer(dashboard, overrides = {}) {
+  dashboard.providers[0].primer = {
+    settings: { provider_account_id: 'claude-main', enabled: false, mode: 'schedule', times: ['06:00'], days: [],
+      timezone: 'UTC', prompt: 'Reply with only: ok', model: 'haiku', catch_up_seconds: 2700 },
+    configured: false, supported: true, timezone: 'UTC', forecast: [], recent: [], ...overrides,
+  };
+  return dashboard;
+}
+
+test('summarizes the window primer on the Claude card only', async ({ page }) => {
+  const dashboard = withPrimer(dashboardFixture(), {
+    configured: true, next_ping_at: '2026-07-21T06:01:00Z',
+    forecast: [{ start: '2026-07-21T06:00:00Z', end: '2026-07-21T11:00:00Z' }, { start: '2026-07-21T11:00:00Z', end: '2026-07-21T16:00:00Z' }],
+    last_attempt: { outcome: 'fired', verification: 'verified', trigger: 'schedule', reason: 'Window opened; it resets at 2026-07-20T11:00:00Z.', started_at: '2026-07-20T06:01:00Z' },
+  });
+  dashboard.providers[0].primer.settings = { ...dashboard.providers[0].primer.settings, enabled: true, times: ['06:00', '11:00'], days: ['mon', 'tue', 'wed', 'thu', 'fri'] };
+  await loadDashboard(page, { dashboard });
+  await page.getByRole('button', { name: 'Show Claude usage details' }).click();
+  const summary = page.locator('[data-provider-id="claude-main"] .primer-summary');
+  await expect(summary).toHaveClass(/on/);
+  await expect(summary).toContainText('At 06:00, 11:00 · Mon Tue Wed Thu Fri');
+  await expect(summary).toContainText('Next ping');
+  await expect(summary).toContainText('✓ opened a window');
+  await page.getByRole('button', { name: 'Show Codex usage details' }).click();
+  await expect(page.locator('[data-provider-id="codex-main"] .primer-summary')).toHaveCount(0);
+});
+
+test('does not let a primer dialog save until its settings have loaded', async ({ page }) => {
+  const state = await loadDashboard(page, { dashboard: withPrimer(dashboardFixture()) });
+  let release;
+  state.primerGate = new Promise(resolve => { release = resolve; });
+  await page.getByRole('button', { name: 'Show Claude usage details' }).click();
+  await page.locator('[data-primer-configure="claude-main"]').click();
+  const dialog = page.locator('#primer-dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'Ping now' })).toBeDisabled();
+  release();
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeEnabled();
+  await expect(dialog.locator('[data-primer-time]')).toHaveValue('06:00');
+
+  // A ping still running when the dialog is closed and reopened must not
+  // unlock or redraw the reopened dialog before its own load finishes.
+  let releaseRun;
+  state.primerRunGate = new Promise(resolve => { releaseRun = resolve; });
+  await dialog.getByRole('button', { name: 'Ping now' }).click();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  state.primerGate = new Promise(resolve => { release = resolve; });
+  const configure = page.locator('[data-primer-configure="claude-main"]');
+  if (!await configure.isVisible()) await page.getByRole('button', { name: 'Show Claude usage details' }).click();
+  await configure.click();
+  releaseRun();
+  await page.waitForTimeout(50);
+  await expect(dialog.getByRole('button', { name: 'Ping now' })).toBeDisabled();
+  await expect(dialog.locator('#primer-history')).not.toContainText('confirming');
+  release();
+  await expect(dialog.getByRole('button', { name: 'Ping now' })).toBeEnabled();
+
+  // A failed load keeps the form locked rather than offering stale fields.
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  state.primerError = true;
+  if (!await configure.isVisible()) await page.getByRole('button', { name: 'Show Claude usage details' }).click();
+  await configure.click();
+  await expect(dialog.locator('#primer-form-error')).toContainText('Could not load primer settings');
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+});
+
+test('explains when the window primer is unsupported or unavailable', async ({ page }) => {
+  const dashboard = withPrimer(dashboardFixture(), {
+    supported: false, unsupported_reason: 'several Claude accounts share this machine\'s one Claude Code login',
+  });
+  await loadDashboard(page, { dashboard });
+  await page.getByRole('button', { name: 'Show Claude usage details' }).click();
+  await expect(page.locator('[data-provider-id="claude-main"] .primer-summary')).toContainText('share this machine');
+  await page.locator('[data-primer-configure="claude-main"]').click();
+  const dialog = page.locator('#primer-dialog');
+  await expect(dialog.locator('#primer-form-error')).toContainText('share this machine');
+  await expect(dialog.getByRole('button', { name: 'Ping now' })).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+  const broken = dashboardFixture();
+  broken.providers[0].primer_error = 'primer status: database is locked';
+  await loadDashboard(page, { dashboard: broken });
+  await page.getByRole('button', { name: 'Show Claude usage details' }).click();
+  await expect(page.locator('[data-provider-id="claude-main"] .primer-summary')).toContainText('Unavailable');
+  await expect(page.locator('[data-provider-id="claude-main"] .primer-summary')).toContainText('database is locked');
+});
+
+test('configures the window primer through its dialog', async ({ page }) => {
+  const state = await loadDashboard(page, { dashboard: withPrimer(dashboardFixture()) });
+  await page.getByRole('button', { name: 'Show Claude usage details' }).click();
+  await page.locator('[data-primer-configure="claude-main"]').click();
+  const dialog = page.locator('#primer-dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('[data-primer-time]')).toHaveCount(1);
+  await expect(dialog.locator('[data-primer-time]')).toHaveValue('06:00');
+
+  await dialog.getByLabel('Enable the window primer').check();
+  await dialog.getByRole('button', { name: '+ Add time' }).click();
+  await dialog.locator('[data-primer-time]').nth(1).fill('11:00');
+  await dialog.locator('[data-primer-day][value="sat"]').uncheck();
+  await dialog.locator('[data-primer-day][value="sun"]').uncheck();
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toBeHidden();
+  const saved = state.requests.find(request => request.method === 'PATCH' && request.path.endsWith('/primer'));
+  expect(saved.body).toMatchObject({ enabled: true, mode: 'schedule', times: ['06:00', '11:00'], days: ['mon', 'tue', 'wed', 'thu', 'fri'], model: 'haiku' });
+
+  await page.getByRole('button', { name: 'Show Claude usage details' }).click();
+  await expect(page.locator('[data-provider-id="claude-main"] .primer-summary')).toContainText('At 06:00, 11:00');
+  await page.locator('[data-primer-configure="claude-main"]').click();
+  await dialog.getByLabel('After every reset (24/7)').check();
+  await expect(dialog.locator('#primer-schedule-fields')).toBeHidden();
+  await expect(dialog.locator('#primer-mode-note')).toContainText('one minute after each reset, including overnight');
+  await dialog.getByRole('button', { name: 'Ping now' }).click();
+  await expect(dialog.locator('#primer-history')).toContainText('sent, confirming…');
+  expect(state.requests.some(request => request.method === 'POST' && request.path.endsWith('/primer/run'))).toBe(true);
+});
+
 test('renders form dropdowns at the same height as text fields', async ({ page }) => {
   await loadDashboard(page);
   const heights = async (dialogSelector, ids) => page.evaluate(([dialog, list]) => Object.fromEntries(
@@ -1806,4 +1935,119 @@ test('scheduler controls enable and disable only after confirmation', async ({pa
   await page.locator('#scheduler-stop').click();
   await page.locator('#scheduler-stop-dialog button[value="disable"]').click();
   await expect(page.locator('#scheduler-banner')).toBeVisible();
+});
+
+test('Settings offers a per-account primer for the Antigravity partner pool', async ({ page }) => {
+  const dashboard = withPrimer(dashboardFixture(), { antigravity_partner: true });
+  const account = dashboard.providers[0];
+  account.provider = 'antigravity';
+  account.id = account.primer.settings.provider_account_id = 'partner';
+  account.antigravity_pool = 'partner';
+  account.primer.settings.model = 'claude-sonnet-5-5-medium';
+  await loadDashboard(page, { dashboard });
+  await page.locator('#settings').click();
+  await expect(page.locator('[data-primer-account]')).toHaveCount(1);
+  await page.locator('[data-primer-account="partner"]').click();
+  await expect(page.locator('#primer-intro')).toContainText('shared Claude and GPT');
+  await expect(page.locator('#primer-enabled')).not.toBeChecked();
+  await expect(page.locator('#primer-prompt')).toHaveJSProperty('readOnly', true);
+  await page.locator('#primer-enabled').check();
+  await page.locator('#primer-mode-reset').check();
+  await expect(page.locator('#primer-schedule-fields')).toBeHidden();
+  await page.locator('#save-primer').click();
+  await expect(page.locator('[data-primer-account="partner"]')).toContainText('After every reset');
+});
+
+function withResetSettings(dashboard, overrides = {}) {
+  dashboard.providers[0].banked_reset_settings = {
+    provider_account_id: 'claude-main', on_expiry: 'notify', redeem_lead: '1h', remind_before: ['24h'], source: 'default',
+    configured: { on_expiry: 'notify', redeem_lead: '1h', remind_before: ['24h'], source: 'default' },
+    automatic_available: true, reminders_enabled: true, ...overrides,
+  };
+  return dashboard;
+}
+
+test('Settings changes and clears what happens to an expiring banked reset', async ({ page }) => {
+  const state = await loadDashboard(page, { dashboard: withResetSettings(dashboardFixture()) });
+  await page.locator('#settings').click();
+  await expect(page.locator('[data-reset-account]')).toHaveCount(1);
+  const account = page.locator('[data-reset-account="claude-main"]'), dialog = page.locator('#reset-dialog');
+  await expect(account).toContainText('Remind me 1h before');
+  await account.click();
+  await expect(dialog.getByLabel('Remind me', { exact: true })).toBeChecked();
+  await expect(dialog.locator('#reset-source')).toHaveText('Using the default.');
+  await expect(dialog.locator('#clear-reset')).toBeHidden();
+  await dialog.getByLabel('Use it automatically').check();
+  await expect(dialog.locator('#reset-action-note')).toContainText('even if you have plenty of allowance left');
+  await expect(dialog.locator('#reset-action-note')).toContainText('jobs may run sooner');
+
+  await dialog.locator('#reset-lead').fill('soon');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog.locator('#reset-form-error')).toContainText('not a valid duration');
+  await dialog.locator('#reset-lead').fill('2h');
+  await dialog.locator('#reset-remind').fill('3d, 24h,');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toBeHidden();
+  expect(state.requests.filter(request => request.method === 'PUT').at(-1).body)
+    .toEqual({ on_expiry: 'redeem', redeem_lead: '2h', remind_before: ['3d', '24h'] });
+  await expect(account).toContainText('Use automatically 2h before');
+
+  await account.click();
+  await expect(dialog.locator('#reset-source')).toContainText('Saved here');
+  await dialog.getByRole('button', { name: 'Go back to default (Remind me 1h before)' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(account).toContainText('Remind me 1h before');
+
+  await account.click();
+  await dialog.locator('#reset-lead').fill('');
+  await dialog.getByLabel('Do nothing').check();
+  await expect(dialog.locator('#reset-lead-field')).toBeHidden();
+  await dialog.locator('#reset-remind').fill('');
+  let release;
+  state.resetSaveGate = new Promise(resolve => { release = resolve; });
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeVisible();
+  release();
+  await expect(dialog).toBeHidden();
+  expect(state.requests.at(-1).body).toEqual({ on_expiry: 'off', redeem_lead: '1h', remind_before: [] });
+});
+
+test('explains why automatic use of a banked reset is unavailable', async ({ page }) => {
+  await loadDashboard(page, { dashboard: withResetSettings(dashboardFixture(), {
+    automatic_available: false, automatic_unavailable_reason: 'The usage monitor is off.', reminders_enabled: false,
+  }) });
+  await page.locator('#settings').click();
+  await page.locator('[data-reset-account="claude-main"]').click();
+  const dialog = page.locator('#reset-dialog');
+  await expect(dialog.locator('#reset-unavailable')).toContainText('The usage monitor is off.');
+  await expect(dialog.getByLabel('Use it automatically')).toBeDisabled();
+  await expect(dialog.getByLabel('Do nothing')).toBeEnabled();
+  await expect(dialog.locator('#reset-notifications-note')).toBeVisible();
+});
+
+test('locks banked reset settings while loading, after a failed load, and for a paired browser', async ({ page }) => {
+  const state = await loadDashboard(page, { dashboard: withResetSettings(dashboardFixture()) });
+  let release;
+  state.resetSettingsGate = new Promise(resolve => { release = resolve; });
+  await page.locator('#settings').click();
+  const account = page.locator('[data-reset-account="claude-main"]'), dialog = page.locator('#reset-dialog');
+  await account.click();
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+  release();
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeEnabled();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+  state.resetSettingsError = true;
+  await account.click();
+  await expect(dialog.locator('#reset-form-error')).toContainText('Could not load banked reset settings');
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+  state.resetSettingsError = false; state.resetSettingsEditable = false;
+  await account.click();
+  await expect(dialog.locator('#reset-form-error')).toContainText('View only');
+  await expect(dialog.getByLabel('Use it automatically')).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
 });

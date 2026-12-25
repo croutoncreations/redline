@@ -7,7 +7,12 @@ final class NativeNotificationController {
     private let center = UNUserNotificationCenter.current()
     private let responseDelegate: NotificationResponseDelegate
     private var tracker = RunNotificationTracker()
-    private var authorized = false
+    private let preferences: NotificationPreferences
+    private let settingsModel: NotificationSettingsModel
+    private lazy var settingsWindow = NotificationSettingsWindowController(
+        model: settingsModel,
+        onActivate: { [weak self] in Task { await self?.refreshAuthorization() } }
+    )
     private let client: RedlineAPIClient
     private let defaults: UserDefaults
     private static let deliveryIDKey = "redline.notifications.highestDeliveryID"
@@ -17,30 +22,35 @@ final class NativeNotificationController {
     init(client: RedlineAPIClient, defaults: UserDefaults = .standard, onOpenRun: @escaping @MainActor (String) -> Void, onOpenDashboard: @escaping @MainActor () -> Void) {
         self.client = client
         self.defaults = defaults
+        preferences = NotificationPreferences(defaults: defaults)
+        settingsModel = NotificationSettingsModel(preferences: preferences)
         let highestID = (defaults.object(forKey: Self.deliveryIDKey) as? NSNumber)?.int64Value
         deliveryTracker = DeliveryNotificationTracker(highestID: highestID)
         responseDelegate = NotificationResponseDelegate(onOpenRun: onOpenRun, onOpenDashboard: onOpenDashboard)
         center.delegate = responseDelegate
-        center.getNotificationSettings { [weak self] settings in
-            let isAuthorized = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
-            Task { @MainActor in
-                self?.authorized = isAuthorized
-            }
-        }
+        Task { await refreshAuthorization() }
     }
 
     func observe(_ snapshot: DashboardSnapshot) {
         let events = tracker.observe(snapshot.runs)
-        guard authorized else { return }
-        Task { await pollDeliveries() }
-        for event in events {
-            let taskName = snapshot.tasks.first { $0.id == event.taskID }?.name ?? event.taskID
-            deliver(event, taskName: taskName)
+        Task {
+            // Read each time: permission can change in System Settings while
+            // Redline stays in the background.
+            let authorized = await refreshAuthorization()
+            if authorized {
+                for event in events where preferences.allows(event) {
+                    let taskName = snapshot.tasks.first { $0.id == event.taskID }?.name ?? event.taskID
+                    deliver(event, taskName: taskName)
+                }
+            }
+            await pollDeliveries(authorized: authorized)
         }
     }
 
-    private func pollDeliveries() async {
-        guard authorized, !polling else { return }
+    /// Without permission, deliveries are acknowledged unseen, as job alerts
+    /// are, so allowing notifications later does not replay a backlog.
+    private func pollDeliveries(authorized: Bool) async {
+        guard !polling else { return }
         polling = true
         defer { polling = false }
         if deliveryTracker.highestID == nil {
@@ -55,9 +65,11 @@ final class NativeNotificationController {
             var outcomes: [(id: Int64, handled: Bool)] = []
             for event in deliveryTracker.pending(deliveries) {
                 let handled: Bool
-                if event.shouldNotify {
+                if authorized && preferences.allows(event) {
                     handled = await enqueue(event)
                 } else {
+                    // Acknowledged, so switching a category back on does not
+                    // replay what was muted.
                     handled = true
                 }
                 outcomes.append((id: event.id, handled: handled))
@@ -78,7 +90,7 @@ final class NativeNotificationController {
     private func enqueue(_ event: NotificationDelivery) async -> Bool {
         let content = UNMutableNotificationContent()
         content.title = event.title
-        content.body = event.message
+        content.body = event.localizedMessage()
         content.sound = event.hasSound ? .default : nil
         content.userInfo = ["open_dashboard": true]
         let identifier = event.identifier
@@ -95,66 +107,31 @@ final class NativeNotificationController {
         }
     }
 
-    func enable() {
-        center.getNotificationSettings { [weak self] settings in
-            let authorizationStatus = settings.authorizationStatus.rawValue
-            Task { @MainActor in
-                switch UNAuthorizationStatus(rawValue: authorizationStatus) {
-                case .notDetermined:
-                    self?.requestAuthorization()
-                case .authorized, .provisional, .ephemeral:
-                    self?.authorized = true
-                    self?.showAlert(
-                        title: "Redline notifications are enabled",
-                        detail: "You’ll be notified when a queued run starts, completes, or fails, and about banked resets and firesale changes."
-                    )
-                case .denied:
-                    self?.authorized = false
-                    self?.showDeniedAlert()
-                case .none:
-                    self?.requestAuthorization()
-                @unknown default:
-                    self?.requestAuthorization()
+    /// Opens the settings window, asking macOS for permission the first time.
+    func showSettings() {
+        settingsWindow.show()
+        // Returns the existing answer without prompting once one was given.
+        center.requestAuthorization(options: [.alert, .sound]) { [weak self] _, error in
+            if let error {
+                NSLog("Redline notification permission request failed: %@", error.localizedDescription)
+            }
+            Task { @MainActor in await self?.refreshAuthorization() }
+        }
+    }
+
+    @discardableResult
+    private func refreshAuthorization() async -> Bool {
+        let permission: NotificationSettingsModel.Permission = await withCheckedContinuation { continuation in
+            center.getNotificationSettings { settings in
+                switch settings.authorizationStatus {
+                case .authorized, .provisional: continuation.resume(returning: .allowed)
+                case .denied: continuation.resume(returning: .denied)
+                default: continuation.resume(returning: .unknown)
                 }
             }
         }
-    }
-
-    private func requestAuthorization() {
-        center.requestAuthorization(options: [.alert, .sound]) { [weak self] granted, error in
-            let failure = error?.localizedDescription
-            Task { @MainActor in
-                self?.authorized = granted
-                if granted {
-                    self?.showAlert(
-                        title: "Redline notifications are enabled",
-                        detail: "You’ll be notified when a queued run starts, completes, or fails, and about banked resets and firesale changes."
-                    )
-                } else {
-                    self?.showDeniedAlert(detail: failure)
-                }
-            }
-        }
-    }
-
-    private func showDeniedAlert(detail: String? = nil) {
-        let alert = NSAlert()
-        alert.messageText = "Notifications are disabled"
-        alert.informativeText = detail ?? "Allow Redline notifications in System Settings to receive job updates."
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: "Open Notification Settings")
-        alert.addButton(withTitle: "Cancel")
-        if alert.runModal() == .alertFirstButtonReturn,
-           let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
-            NSWorkspace.shared.open(url)
-        }
-    }
-
-    private func showAlert(title: String, detail: String) {
-        let alert = NSAlert()
-        alert.messageText = title
-        alert.informativeText = detail
-        alert.runModal()
+        if settingsModel.permission != permission { settingsModel.permission = permission }
+        return permission == .allowed
     }
 
     private func deliver(_ event: RunNotificationEvent, taskName: String) {

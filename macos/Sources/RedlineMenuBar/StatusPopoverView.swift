@@ -623,7 +623,7 @@ struct StatusPopoverView: View {
             Spacer()
             Button("Notifications…", action: actions.enableNotifications)
                 .buttonStyle(.bordered)
-                .help("Enable or manage job notifications")
+                .help("Choose which notifications Redline sends")
             Menu {
                 if snapshot?.scheduler.enabled == true {
                     Menu("Settings") {

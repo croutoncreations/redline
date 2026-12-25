@@ -44,6 +44,7 @@ import (
 	"github.com/croutoncreations/redline/internal/notification"
 	"github.com/croutoncreations/redline/internal/openusage"
 	"github.com/croutoncreations/redline/internal/pairing"
+	"github.com/croutoncreations/redline/internal/primer"
 	"github.com/croutoncreations/redline/internal/profilelogin"
 	"github.com/croutoncreations/redline/internal/push"
 	"github.com/croutoncreations/redline/internal/relay"
@@ -127,6 +128,7 @@ type Server struct {
 	cursorAccounts cursorusage.AccountCheck
 	// antigravity reads provider: antigravity accounts through the agy CLI.
 	antigravity  *agyusage.UsageSource
+	primer       *primer.Service
 	hermes       HermesDiscoverer
 	usageSources *usage.Manager
 	// cursorUsage is display-only Cursor and Grok Bot tracking. It is kept
@@ -280,6 +282,7 @@ func NewDemoServer(
 	server.profileLogins = nil
 	server.discovery = discoverer
 	server.hermes = disabledDemoHermes{}
+	server.primer.Pinger = disabledDemoPinger{}
 	for accountID, provider := range cfg.Providers {
 		_, _, _ = server.usageSources.Fetch(context.Background(), accountID, provider)
 	}
@@ -298,6 +301,12 @@ type demoRevisionResolver struct{}
 
 func (demoRevisionResolver) Resolve(context.Context, domain.ExecutionProfile) (string, error) {
 	return "demo-revision-current", nil
+}
+
+type disabledDemoPinger struct{}
+
+func (disabledDemoPinger) Ping(context.Context, domain.PrimerSettings) (string, error) {
+	return "", fmt.Errorf("window primer pings are disabled in demo mode")
 }
 
 type disabledDemoHermes struct{}
@@ -465,6 +474,7 @@ func newServer(
 	server.scheduler = autoscheduler.NewLoop(cfg.Scheduler.Enabled, interval, providers, server.dispatchAutomatic)
 	monitorInterval, _ := cfg.UsageMonitorInterval()
 	server.usageMonitor = autoscheduler.NewLoop(cfg.UsageMonitor.Enabled, monitorInterval, providers, server.monitorProvider)
+	server.primer = server.newPrimerService()
 	resetInterval, _ := cfg.ResetSignalsInterval()
 	server.resetSignalFetcher = resetsignal.Fetcher{Now: now}
 	server.resetSignalSleep = waitResetSignalStartup
@@ -504,6 +514,9 @@ func newServer(
 	mux.HandleFunc("POST /v1/providers/{provider}/banked-resets/redeem", server.redeemBankedReset)
 	mux.HandleFunc("GET /v1/providers/{provider}/banked-resets/redemptions", server.bankedResetRedemptions)
 	mux.HandleFunc("GET /v1/providers/{provider}/banked-resets/choice", server.bankedResetChoice)
+	mux.HandleFunc("GET /v1/providers/{provider}/banked-resets/settings", server.bankedResetSettings)
+	mux.HandleFunc("PUT /v1/providers/{provider}/banked-resets/settings", server.updateBankedResetSettings)
+	mux.HandleFunc("DELETE /v1/providers/{provider}/banked-resets/settings", server.clearBankedResetSettings)
 	mux.HandleFunc("GET /v1/providers/{provider}/status", server.status)
 	mux.HandleFunc("GET /v1/providers/{provider}/candidates", server.providerCandidates)
 	mux.HandleFunc("GET /v1/providers/{provider}/calibration", server.providerCalibration)
@@ -512,6 +525,10 @@ func newServer(
 	mux.HandleFunc("POST /v1/providers/{provider}/decision", server.providerDecision)
 	mux.HandleFunc("PATCH /v1/providers/{provider}/policy", server.updateProviderPolicy)
 	mux.HandleFunc("PATCH /v1/providers/{provider}/concurrency", server.updateProviderConcurrency)
+	mux.HandleFunc("GET /v1/providers/{provider}/primer", server.primerStatus)
+	mux.HandleFunc("PATCH /v1/providers/{provider}/primer", server.updatePrimer)
+	mux.HandleFunc("POST /v1/providers/{provider}/primer/run", server.runPrimer)
+	mux.HandleFunc("GET /v1/providers/{provider}/primer/history", server.primerHistory)
 	mux.HandleFunc("POST /v1/providers/{provider}/{control}", server.providerControl)
 	mux.HandleFunc("GET /v1/profiles", server.listProfiles)
 	mux.HandleFunc("GET /v1/profile-options", server.profileOptions)
@@ -1130,7 +1147,8 @@ func (s *Server) bootstrapDashboardSession(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusUnauthorized, problem{Error: "invalid Redline dashboard token"})
 		return true
 	}
-	token, _, err := s.newDeviceSession(r, "Browser", "browser")
+	// Opened on this machine with the owner token, unlike a paired device.
+	token, _, err := s.createDeviceSession(r, store.DeviceSession{Name: "Browser", Kind: "browser", LocalDashboard: true})
 	if err != nil {
 		writeError(w, err)
 		return true
@@ -1235,6 +1253,18 @@ func (s *Server) StartScheduler(ctx context.Context) {
 	go func() {
 		defer s.loopWorkers.Done()
 		s.usageMonitor.Run(ctx)
+	}()
+	// The primer is independent of automatic dispatch: it only acts for
+	// providers whose primer the operator has enabled. Attempts a previous
+	// process left running are failed before any request can start a new
+	// one, so a live ping is never mistaken for an interrupted one.
+	if err := s.primer.Recover(ctx); err != nil {
+		log.Printf("window primer: %v", err)
+	}
+	s.loopWorkers.Add(1)
+	go func() {
+		defer s.loopWorkers.Done()
+		s.primer.Run(ctx)
 	}()
 	if s.cursorUsage != nil {
 		s.loopWorkers.Add(1)
@@ -1571,26 +1601,74 @@ func (s *Server) monitorProvider(ctx context.Context, providerID string) error {
 	}
 	s.noteCreditsSession(ctx, providerID, s.config.Providers[providerID], usageErr)
 	if usageErr == nil {
-		// Redeem mode only suppresses redeem-now for resets automatic redemption
-		// will actually attempt; on error, every reset falls back to notify.
-		handled, err := s.automaticallyRedeemable(ctx, providerID, configured, snapshot)
-		if err != nil {
-			log.Printf("redline %s automatic banked reset selection failed: %v", providerID, err)
-		}
-		reminders := resetreminder.Checker{
-			Enabled: s.config.Notifications.Enabled && s.config.NotificationEvents()[domain.EventResetExpiring],
-			Store:   s.store, Notifier: s.notifier,
-			AutoRedeems: func(reset decision.BankedReset) bool { return handled[reset.ID] },
-		}
-		if err := reminders.Check(ctx, providerID, configured, snapshot, s.now()); err != nil {
-			log.Printf("redline %s banked reset reminders failed: %v", providerID, err)
-		}
-		if err := s.redeemExpiringBankedReset(ctx, providerID, configured, snapshot); err != nil {
-			log.Printf("redline %s automatic banked reset redemption failed: %v", providerID, err)
-		}
+		s.handleExpiringBankedResets(ctx, providerID, configured, snapshot)
 	}
 	_, tokenErr := s.syncTokens(ctx, providerID)
 	return errors.Join(usageErr, tokenErr, s.reconcileManualFiresales(ctx))
+}
+
+// handleExpiringBankedResets spends a due reset if the account's settings say
+// so, then sends due reminders for whatever is still unspent. Spending comes
+// first so a reminder never asks for a reset this cycle is about to use. If the
+// settings cannot be read it does neither, and the next monitor cycle tries again.
+func (s *Server) handleExpiringBankedResets(ctx context.Context, providerID string, configured config.Provider, snapshot decision.UsageSnapshot) {
+	effective, _, err := s.effectiveBankedResets(ctx, providerID, configured)
+	if err != nil {
+		log.Printf("redline %s banked reset settings failed: %v", providerID, err)
+		return
+	}
+	if err := s.redeemExpiringBankedReset(ctx, providerID, effective, snapshot); err != nil {
+		log.Printf("redline %s automatic banked reset redemption failed: %v", providerID, err)
+	}
+	// A redemption can take a while. Read the settings again so reminders
+	// respect a change saved meanwhile.
+	effective, _, err = s.effectiveBankedResets(ctx, providerID, configured)
+	if err != nil {
+		log.Printf("redline %s banked reset settings failed: %v", providerID, err)
+		return
+	}
+	// Redeem mode only suppresses redeem-now for resets automatic redemption
+	// will actually attempt; on error, every reset falls back to notify.
+	handled, err := s.automaticallyRedeemable(ctx, providerID, effective, snapshot)
+	if err != nil {
+		log.Printf("redline %s automatic banked reset selection failed: %v", providerID, err)
+	}
+	attempts, err := s.store.AutomaticBankedResetRedemptions(ctx, providerID)
+	if err != nil {
+		log.Printf("redline %s automatic banked reset history failed: %v", providerID, err)
+	}
+	completed, err := s.store.RedeemedBankedResetRedemptions(ctx, providerID)
+	if err != nil {
+		log.Printf("redline %s spent banked reset lookup failed: %v", providerID, err)
+	}
+	spent := spentBankedResets(completed, snapshot.BankedResetDetails, snapshot.ObservedAt, attempts)
+	now := s.now()
+	reminders := resetreminder.Checker{
+		Enabled: s.resetRemindersEnabled(),
+		Store:   s.store, Notifier: s.notifier,
+		CountOutdated: redeemedSince(completed, snapshot.ObservedAt),
+		Spent:         func(reset decision.BankedReset) bool { return spent[reset.ID] },
+		AutoRedeems: func(reset decision.BankedReset) bool {
+			return handled[reset.ID] && !s.automaticRedemptionOverdue(effective, reset, now)
+		},
+	}
+	if err := reminders.Check(ctx, providerID, effective, snapshot, now); err != nil {
+		log.Printf("redline %s banked reset reminders failed: %v", providerID, err)
+	}
+}
+
+// automaticRedemptionOverdue reports whether a reset is close enough to expiry
+// that automatic redemption should already have used it. Retries continue, but
+// the owner is told while there is still time to redeem it by hand: 30 minutes
+// before expiry, or half the redeem lead if that is shorter, and always by the
+// last monitor cycle expected before expiry.
+func (s *Server) automaticRedemptionOverdue(provider config.Provider, reset decision.BankedReset, now time.Time) bool {
+	margin := min(provider.BankedResetRedeemLead()/2, 30*time.Minute)
+	if interval, err := s.config.UsageMonitorInterval(); err == nil {
+		// Allow a minute for the next cycle to start and reach this account.
+		margin = max(margin, interval+time.Minute)
+	}
+	return reset.ExpiresAt != nil && !now.Before(reset.ExpiresAt.Add(-margin))
 }
 
 func (s *Server) providerDecision(w http.ResponseWriter, r *http.Request) {

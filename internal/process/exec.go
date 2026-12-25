@@ -40,6 +40,12 @@ func (ExecRunner) Run(ctx context.Context, command Command) (int, error) {
 	cmd.Stdin = command.Stdin
 	cmd.Stdout = command.Stdout
 	cmd.Stderr = command.Stderr
+	if command.WaitDelay > 0 {
+		cmd.WaitDelay = command.WaitDelay
+	}
+	if command.KillGroup {
+		configureKillGroup(cmd)
+	}
 	err := cmd.Run()
 	if err == nil {
 		return 0, nil

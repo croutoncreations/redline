@@ -36,7 +36,7 @@ final class MenuBarController: NSObject {
             showRunLogs: { [weak self] run in self?.showRun(run) },
             reconnectProvider: { [weak self] provider in self?.reconnectProvider(provider) },
             checkForUpdates: { [weak self] in self?.updates.checkForUpdates() },
-            enableNotifications: { [weak self] in self?.notifications.enable() },
+            enableNotifications: { [weak self] in self?.notifications.showSettings() },
             showAgentPermissionHelp: { [weak self] in self?.showAgentPermissionHelp() },
             showAppSetup: showAppSetup,
             pairDevice: { [weak self] in self?.pairDeviceWindow.show() },
