@@ -626,6 +626,11 @@ func requiredTime(value, field string) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, fmt.Errorf("invalid %s: %w", field, err)
 	}
+	// A valid offset can push the UTC year past what JSON can encode, which
+	// would blank every API response that carries it.
+	if year := parsed.UTC().Year(); year < 0 || year > 9999 {
+		return time.Time{}, fmt.Errorf("invalid %s: year out of range", field)
+	}
 	return parsed.UTC(), nil
 }
 

@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Muse Code reset alerts. Set `reset_signals.providers: [codex, muse-code]` to also follow
   [Muse Code Resets](https://musecode-resets.com/), an unofficial tracker of Meta staff posts, and
-  get a `reset.announced` alert for each full reset. Limit changes, partial resets and banked resets
+  get a `reset.announced` alert for full resets the tracker has reviewed. Limit changes, partial resets and banked resets
   do not alert. Redline cannot run Muse Code jobs, so these alerts never offer or start a firesale.
   The default stays Codex only. `redline reset preview --provider muse-code` shows the tracker's
   current record, and `reset.announced` data now includes `provider`.

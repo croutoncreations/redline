@@ -60,7 +60,8 @@ func TestMuseCodeRecordsThatAreNotResetsNeverAnnounce(t *testing.T) {
 		"old reset":          {strings.Replace(reset, `"announced_at": "2026-10-15`, `"announced_at": "2026-10-11`, 1), museNow},
 		"future reset":       {strings.Replace(reset, `"announced_at": "2026-10-15`, `"announced_at": "2026-10-16`, 1), museNow},
 		"tracker stuck":      {reset, museNow.Add(museCodeSnapshotTTL)},
-		"future check":       {strings.Replace(reset, `"checked_at": "2026-10-15`, `"checked_at": "2026-10-16`, 1), museNow},
+		"provisional":        {strings.Replace(reset, `"curated"`, `"provisional"`, 1), museNow},
+		"no verification":    {strings.Replace(reset, `"verification"`, `"verified"`, 1), museNow},
 		"active watch alone": {strings.Replace(strings.Replace(reset, `"kind": "reset"`, `"kind": "policy"`, 1), `"active_watch": null`, `"active_watch": {"level":"strong","reset_type":"full"}`, 1), museNow},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -83,6 +84,8 @@ func TestMuseCodeMalformedFeedIsAnError(t *testing.T) {
 		"null data":          `{"data":null}`,
 		"trailing value":     reset + `{}`,
 		"no checked_at":      strings.Replace(reset, `"checked_at"`, `"checked"`, 1),
+		"future check":       strings.Replace(reset, `"checked_at": "2026-10-15`, `"checked_at": "2026-10-16`, 1),
+		"year overflow":      strings.Replace(reset, `"2026-10-15T18:21:40.000Z"`, `"9999-12-31T23:59:59-23:59"`, 1),
 		"no latest_reset":    strings.Replace(reset, `"latest_reset"`, `"latest"`, 1),
 		"no scheduled_reset": strings.Replace(reset, `"scheduled_reset"`, `"scheduled"`, 1),
 		"bad reset time":     strings.Replace(reset, `"2026-10-15T18:21:40.000Z"`, `"yesterday"`, 1),
@@ -123,6 +126,8 @@ func TestMuseCodeScheduledReset(t *testing.T) {
 	}
 	for name, replaced := range map[string]string{
 		"passed":         strings.Replace(body, "2026-10-15T23:00:00Z", "2026-10-15T18:45:00Z", 1),
+		"far off":        strings.Replace(body, "2026-10-15T23:00:00Z", "2099-10-15T23:00:00Z", 1),
+		"older post":     strings.Replace(body, "2026-10-15T18:40:00Z", "2026-10-15T18:20:00Z", 1),
 		"banked":         strings.Replace(body, `"reset_type":"full"`, `"reset_type":"banked"`, 1),
 		"unknown status": strings.Replace(body, `"pending"`, `"cancelled"`, 1),
 	} {

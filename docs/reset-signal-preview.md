@@ -151,16 +151,22 @@ tracker last checked its sources, so a stuck tracker would look current, and the
 reset.
 
 - **What counts.** `latest_reset` is a `COMPLETED` reset only when it has `kind: reset`,
-  `reset_type: full` and `announced: true`, and links an X post. Limit changes (`kind: policy`),
+  `reset_type: full`, `announced: true` and `verification: curated` (reviewed by the tracker's
+  maintainers), and links an X post. A `provisional` reset is held until it is reviewed, because
+  the tracker cannot retract a mislabelled limit change. Limit changes (`kind: policy`),
   partial resets, unannounced resets, watches and forecasts are never announcements. A banked reset
   is `BANKED` and does not alert.
-- **Scheduled resets.** A pending full `scheduled_reset` with a future time is reported as `PROMISED`
-  by that time, because the time is the tracker's reading of the post. Once the time passes, the
+- **Scheduled resets.** A full `scheduled_reset` (`pending` or `awaiting_confirmation`) due within 7
+  days is reported as `PROMISED` by that time, because the time is the tracker's reading of the post.
+  It replaces the latest reset only if its post is newer; the tracker has no review status for it.
+  Only one record is current at a time, so a reset followed by a newly scheduled one between polls
+  can alert late or not at all. Once the time passes, the
   record is no longer used; that does not prove the reset happened.
 - **Freshness.** The feed has no expiry, so a snapshot is current for 30 minutes after the tracker's
   own `checked_at`. The 72-hour announcement limit applies as for Codex.
-- **Bad data.** A missing or malformed field, or a post link that does not match its ID, rejects the
-  whole response as a source error. Nothing is announced from it.
+- **Bad data.** Invalid JSON, a missing `checked_at`, `latest_reset` or `scheduled_reset`, a bad
+  timestamp, or a post link that does not match its ID rejects the whole response as a source error.
+  A missing or unknown value in the fields above means the record is not treated as a reset.
 - **Retractions.** The tracker has no retraction field. If it removes a reset, no follow-up is sent.
 
 Muse Code and Codex evidence is never combined: each provider has its own report, so a reset for one

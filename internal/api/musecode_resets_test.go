@@ -85,6 +85,24 @@ func TestMuseCodeResetAlertsOncePerPost(t *testing.T) {
 	}
 }
 
+func TestCodexRetractionLeavesMuseAnnouncementAlone(t *testing.T) {
+	s, signal, n := firesaleFixture(t, "off")
+	enableResetSignalNotifications(s)
+	signal.AnnouncementID = "555"
+	feed := &museFeed{kind: "reset", post: "555"}
+	s.resetSignalSources = append(s.resetSignalSources, feed.source(t, s))
+	pollMuse(t, s)
+	if len(n.events) != 2 {
+		t.Fatalf("both providers should alert on the same post ID: %+v", n.events)
+	}
+	signal.Withdrawn = true
+	pollMuse(t, s)
+	pollMuse(t, s)
+	if len(n.events) != 3 || n.events[2].Data["provider"] != "codex" || n.events[2].Data["retracted"] != "true" {
+		t.Fatalf("events=%+v", n.events)
+	}
+}
+
 func TestMuseCodeFeedFailureNeverAlerts(t *testing.T) {
 	s, _, _ := redemptionServer(t, "codex")
 	enableResetSignalNotifications(s)
