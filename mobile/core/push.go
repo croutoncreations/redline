@@ -109,18 +109,22 @@ func (c *Client) FetchNotificationsAfter(afterID int64, limit int) (string, erro
 	return string(encoded), nil
 }
 
-// LatestNotificationID returns zero when the desktop has no deliveries.
+// LatestNotificationID returns the highest delivery ID, or zero when the
+// desktop has no deliveries.
 func (c *Client) LatestNotificationID() (int64, error) {
 	ctx, cancel := pushContext()
 	defer cancel()
 	var deliveries []pushDelivery
-	if err := c.get(ctx, "/v1/notifications?limit=1", &deliveries); err != nil {
+	// This list is ordered by last update, not ID: an older delivery whose
+	// status changed late comes first, so take the highest ID of a page.
+	if err := c.get(ctx, "/v1/notifications?limit=50", &deliveries); err != nil {
 		return 0, err
 	}
-	if len(deliveries) == 0 {
-		return 0, nil
+	var latest int64
+	for _, delivery := range deliveries {
+		latest = max(latest, delivery.ID)
 	}
-	return deliveries[0].ID, nil
+	return latest, nil
 }
 
 // FiresaleAction starts or stops the firesale for an announcement.

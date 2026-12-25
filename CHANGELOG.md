@@ -60,6 +60,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Android no longer repeats old notifications after push is set up when an earlier notification finished, or was recovered after a restart, later than newer ones.
 - Cursor on-demand spend no longer shows as fully used when Cursor reports a limit and zero spend but no remaining amount.
 
 - Window primer schedules no longer list one day twice in time zones that change clocks at midnight, such as America/Havana.
