@@ -235,3 +235,24 @@ func TestCodexNativeRejectsWindowWithoutResetTime(t *testing.T) {
 		})
 	}
 }
+
+// A window that omits used_percent must not decode as 0% used, which would
+// report a full allowance and let the scheduler dispatch on missing data.
+func TestCodexNativeRejectsWindowWithoutUsedPercent(t *testing.T) {
+	for name, body := range map[string]string{
+		"weekly":    `{"rate_limit":{"primary_window":{"limit_window_seconds":604800,"reset_at":1785259059}}}`,
+		"five hour": `{"rate_limit":{"primary_window":{"limit_window_seconds":18000,"reset_at":1785250000},"secondary_window":{"used_percent":40,"limit_window_seconds":604800,"reset_at":1785259059}}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(body))
+			}))
+			defer server.Close()
+			client := nativeusage.Client{HTTPClient: server.Client(), Credentials: staticCredentials{token: "token"}, CodexUsageURL: server.URL, Now: time.Now}
+			got, _, err := client.Fetch(context.Background(), config.Provider{Provider: "codex"})
+			if err == nil {
+				t.Fatalf("snapshot=%#v, want an error for a window with no used_percent", got)
+			}
+		})
+	}
+}
