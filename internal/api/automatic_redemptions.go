@@ -81,7 +81,7 @@ func (s *Server) redeemExpiringBankedReset(ctx context.Context, providerID strin
 			return err
 		}
 	}
-	selected, at := s.nextAutomaticBankedReset(provider, state)
+	selected, at := s.nextAutomaticBankedReset(provider, state, now)
 	if selected.ID == "" || now.Before(at) {
 		return nil
 	}

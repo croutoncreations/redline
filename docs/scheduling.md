@@ -405,7 +405,8 @@ even if the credit has disappeared from telemetry. Redeem mode suppresses `redee
 resets automatic redemption will attempt before they expire; those redemptions send their own
 outcome events. Any other reset (demo mode, multiple accounts of the provider type, or a Claude
 grant that is unclaimable, unusable, requires a limit, or stays in cooldown past expiry) still
-gets `redeem_now`.
+gets `redeem_now`, and so does a reset still unredeemed 30 minutes before expiry (or half of
+`redeem_lead`, if shorter).
 
 If a request's response is lost, automatic retries adopt that pending request and reuse its key
 before considering another reset, even if it disappears from telemetry. At expiry an unresolved

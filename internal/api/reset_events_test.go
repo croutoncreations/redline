@@ -136,7 +136,7 @@ func TestProviderResetEventsPendingPrecedence(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			reset, at := s.nextAutomaticBankedReset(p, state)
+			reset, at := s.nextAutomaticBankedReset(p, state, s.now())
 			if reset.ID != pendingID || !at.Equal(now.Add(5*time.Minute)) {
 				t.Fatalf("reset=%+v at=%s", reset, at)
 			}

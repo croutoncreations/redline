@@ -155,7 +155,10 @@ itemized reset telemetry). Redeem mode suppresses `redeem_now` only for resets a
 redemption will actually attempt before they expire. Every other reset gets `redeem_now` as in
 notify mode, for example when automatic redemption cannot run at all (demo mode or multiple
 accounts of the provider type), or a Claude grant is unclaimable, not usable now, requires a
-limit, or stays in cooldown or retry backoff past its expiry.
+limit, or stays in cooldown or retry backoff past its expiry. If automatic redemption has still not
+used a reset 30 minutes before it expires (or half of `redeem_lead`, if shorter), `redeem_now` is
+sent for it too, while automatic retries continue. Each check attempts redemption before it sends
+reminders, and resets already spent are never reminded about, even if telemetry still lists them.
 Earlier ordinary reminders still send. Automatic redemption does not require notifications,
 scheduler enablement, or an unpaused provider.
 
