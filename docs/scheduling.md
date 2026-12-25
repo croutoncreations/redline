@@ -545,6 +545,19 @@ a different key waits rather than replacing an existing opt-in. Start/end notifi
 claimed independently of scheduler decision flips, so the scheduler cannot double-announce them.
 See [reset-signal modes and lifecycle](reset-signal-preview.md#announcement-firesales) for details.
 
+### Announcement-triggered Antigravity firesales
+
+`reset_signals.antigravity.firesale: off|notify|auto` is a separate setting with the same defaults,
+and needs `reset_signals.antigravity.enabled: true`. A Codex announcement never affects an
+Antigravity account, or the reverse, and an Antigravity one applies only to accounts whose
+`antigravity_pool` it covers. Both providers can run a firesale at the same time.
+
+Antigravity resets are posted as they roll out, so there is rarely a deadline to work towards. The
+useful time is between the post and the reset reaching the account. A reset reported done can
+therefore start a firesale on an account while its own readings show the old allowance is still
+there, for at most two hours after the post. It ends when the account's allowance refills. See
+[Antigravity resets](reset-signal-preview.md#antigravity-resets) for the exact rules.
+
 ## Automatic dispatch
 
 Automatic execution is disabled by default. Enable it in the service configuration only after

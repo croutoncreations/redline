@@ -19,13 +19,24 @@ const (
 )
 
 type Source struct {
-	Name           string
+	Name string
+	// Provider is whose resets the feed reports; empty means Codex.
+	Provider       string
 	Endpoint       string
 	Attribution    string
 	AttributionURL string
 	Normalize      func([]byte, http.Header, time.Time) (Signal, error)
 }
 
+// SourcesFor returns one provider's public trackers.
+func SourcesFor(provider string) []Source {
+	if provider == ProviderAntigravity {
+		return AntigravitySources()
+	}
+	return DefaultSources()
+}
+
+// DefaultSources are the public Codex reset trackers.
 func DefaultSources() []Source {
 	return []Source{
 		{Name: "resetbeacon", Endpoint: ResetBeaconURL, Attribution: "Data: resetbeacon.com", AttributionURL: "https://resetbeacon.com/", Normalize: normalizeResetBeacon},
@@ -63,6 +74,7 @@ func FetchAll(ctx context.Context, fetcher Fetcher, sources []Source) []SourceRe
 			}
 			signal.Feed = source.Name
 			signal.FeedURL = source.Endpoint
+			signal.Provider = source.Provider
 			signal.Attribution = source.Attribution
 			signal.AttributionURL = source.AttributionURL
 			results[index] = SourceResult{Signal: &signal, Metadata: document.Metadata}

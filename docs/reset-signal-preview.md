@@ -301,6 +301,63 @@ An explicit start can override your stop. Disabling ends the episode but does no
 block auto mode after re-enabling; notify mode needs a fresh opt-in. Stopping with no active sale
 is a successful no-op. Stopping never needs a current viable tracker snapshot.
 
+## Antigravity resets
+
+```yaml
+reset_signals:
+  poll_interval: 10m  # shared
+  antigravity:
+    enabled: true     # off by default; independent of Codex's enabled
+    notify: true      # default when enabled
+    firesale: notify  # off | notify | auto; default notify when enabled
+```
+
+The keys directly under `reset_signals` always mean Codex. Everything above about freshness,
+grouping, alerts, claims, and stopping applies to Antigravity too, except as follows.
+
+**Sources.** `redline reset preview --provider antigravity` prints the live report.
+
+- [geminireset.com](https://geminireset.com/developers/): `GET /api/v1/status.json`. Its last
+  confirmed reset, or a newer unfulfilled promise. Limit changes are ignored.
+- [antigravityreset.app](https://antigravityreset.app/api/docs): `GET /api/resets`. Its newest
+  verified reset; it lists no promises.
+
+Both are free, need no key, and ask for a link back, so alerts end with their addresses. Both read
+the same X accounts, so agreement is not independent confirmation; one source is enough to alert.
+Neither publishes an expiry. Redline treats a record as fresh for six hours after the tracker's last
+successful check. The newest post wins, even when only one tracker has it yet.
+
+**Pools.** `pools` lists the model groups a post covers: `gemini`, `partner` (Claude and GPT), or
+both. A post that names no models counts as Gemini only.
+
+**Firesale on a reset already posted.** Antigravity resets are announced as they roll out, not in
+advance, and take a while to reach an account: the December 24, 2026 reset reached the first account
+Redline measured about 36 minutes after the post. During that time, allowance left over is about to
+be replaced. In `auto`, a `COMPLETED` Antigravity announcement starts a firesale on each covered
+account for which all of these hold:
+
+- the post is less than two hours old;
+- Redline has a reading from the hour before the post, the latest is within `max_snapshot_age`, and
+  no gap between readings since the post is longer than that;
+- none of them shows a refill (a rise of more than two points, a new weekly window, or a pool
+  reported as untouched);
+- some allowance is left and at least 25% is used, so a refill stays visible even if work is done
+  before the next reading.
+
+If any is missing, nothing starts: the reset may have landed, and a firesale would burn the new
+allowance. In `notify`, the alert names the accounts still waiting and offers a start. The sale ends
+on the refill (`completion_source: usage_refill`), when the trackers stop listing the account's model
+group (`retracted`), or two hours after the post. That limit is
+Redline's own and is never shown as an announced deadline. A refill is seen at the next usage
+reading, so jobs started just before it can draw on the new allowance.
+
+An Antigravity promise without a deadline alerts but starts nothing, as for Codex.
+
+**State.** `GET /v1/reset-signals` and `redline reset signals` add an `antigravity` object with the
+same fields as the top level, which stays Codex. `redline reset firesale start` defaults to Codex;
+use `--provider antigravity`. `stop` ends every active announcement firesale unless given
+`--provider` or `--announcement`.
+
 ## Deliberate non-goals
 
 The standalone preview remains read-only and unauthenticated. Neither monitoring nor a firesale

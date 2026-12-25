@@ -61,7 +61,7 @@ the weekly window. Sources:
 |---|---|
 | `weekly` | Always (the real weekly reset). |
 | `banked_reset` | The next auto-redeemable reset clears the weekly window and can be attempted before the real weekly reset. Requires `banked_resets.on_expiry: redeem`, usage monitoring enabled, one account of that provider type, and not demo mode. Timing respects redeem lead, provider throttle, retry deadline, cooldown, and provider lockout. |
-| `predicted_global` | Future. A reset-signal source above a configured confidence. |
+| `predicted_global` | An active announcement firesale on this account (Codex or Antigravity), at its deadline. Never odds. |
 
 A banked reset that will only be *notified about* never shortens the horizon: if the user does not
 redeem it, nothing refills. A reset that clears only the five-hour window does not move the weekly

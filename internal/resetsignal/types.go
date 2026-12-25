@@ -1,8 +1,19 @@
-// Package resetsignal provides fail-closed, read-only public Codex reset
-// evidence and announcement messages. It never invokes the scheduler.
+// Package resetsignal provides fail-closed, read-only public Codex and
+// Antigravity reset evidence and announcement messages. It never invokes the
+// scheduler.
 package resetsignal
 
 import "time"
+
+// Providers whose public reset announcements are tracked, named like the
+// configured provider type. Evidence for one never applies to the other.
+const (
+	ProviderCodex       = "codex"
+	ProviderAntigravity = "antigravity"
+)
+
+// Providers lists every tracked provider, Codex first.
+func Providers() []string { return []string{ProviderCodex, ProviderAntigravity} }
 
 // Kind is the normalized meaning of a source record. The distinctions are
 // intentional: predictions, promises, completed resets, and banked resets are
@@ -35,6 +46,9 @@ const (
 	WindowAmbiguous            WindowCertainty = "ambiguous"
 	WindowMirrorInterpretation WindowCertainty = "mirror_interpretation"
 	WindowExplicitPrimary      WindowCertainty = "explicit_primary"
+	// WindowLandingLimit marks Redline's own limit on waiting for a reset
+	// already reported done; only a firesale's stored announcement carries it.
+	WindowLandingLimit WindowCertainty = "landing_limit"
 )
 
 type Window struct {
@@ -47,8 +61,12 @@ type Window struct {
 
 // Signal contains only normalized, decision-relevant source fields.
 type Signal struct {
-	Feed                 string     `json:"feed"`
-	FeedURL              string     `json:"feed_url"`
+	Feed    string `json:"feed"`
+	FeedURL string `json:"feed_url"`
+	// Provider is whose reset this is; empty means Codex.
+	Provider string `json:"provider,omitempty"`
+	// Pools are the Antigravity model groups the post covers.
+	Pools                []string   `json:"pools,omitempty"`
 	Attribution          string     `json:"attribution"`
 	AttributionURL       string     `json:"attribution_url,omitempty"`
 	Kind                 Kind       `json:"kind"`
@@ -140,6 +158,22 @@ type State struct {
 	Announcement *Announcement `json:"announcement,omitempty"`
 	LastPollAt   *time.Time    `json:"last_poll_at,omitempty"`
 	Errors       []string      `json:"errors"`
+	// Antigravity is the same state for Antigravity resets, present when they
+	// are monitored. The fields above are always Codex.
+	Antigravity *State `json:"antigravity,omitempty"`
+}
+
+// For returns the state holding one provider's evidence, or nil.
+func (s *State) For(provider string) *State {
+	switch {
+	case s == nil:
+		return nil
+	case provider == ProviderCodex:
+		return s
+	case provider == ProviderAntigravity:
+		return s.Antigravity
+	}
+	return nil
 }
 
 type Report struct {

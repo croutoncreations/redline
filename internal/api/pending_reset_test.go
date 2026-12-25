@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/croutoncreations/redline/internal/config"
 	"github.com/croutoncreations/redline/internal/resetsignal"
 )
 
@@ -60,12 +61,33 @@ func TestPendingResetForSkipsUntimedOtherProvidersAndPassed(t *testing.T) {
 		"prediction":      {announced(resetsignal.KindPrediction, &end), "codex"},
 		"claude":          {announced(resetsignal.KindScheduled, &end), "claude"},
 	} {
-		if got := pendingResetFor(tc.state, "main", tc.provider, now); got != nil {
+		if got := pendingResetFor(tc.state, "main", config.Provider{Provider: tc.provider}, now); got != nil {
 			t.Errorf("%s: pending=%+v", name, got)
 		}
 	}
-	if got := pendingResetFor(announced(resetsignal.KindScheduled, &end), "main", "Codex", now); got == nil || got.Kind != "SCHEDULED" {
+	if got := pendingResetFor(announced(resetsignal.KindScheduled, &end), "main", config.Provider{Provider: "Codex"}, now); got == nil || got.Kind != "SCHEDULED" {
 		t.Fatalf("scheduled codex: %+v", got)
+	}
+}
+
+// Each provider's announcement is noted only on its own accounts, and an
+// Antigravity one only on the model groups it covers.
+func TestPendingResetIsScopedToProviderAndPool(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	end := now.Add(time.Hour)
+	state := &resetsignal.State{Antigravity: &resetsignal.State{Announcement: &resetsignal.Announcement{
+		Key: "a", Provider: resetsignal.ProviderAntigravity, Pools: []string{"gemini"}, Kind: resetsignal.KindPromised, WindowEnd: &end}}}
+	for _, tc := range []struct {
+		provider config.Provider
+		want     bool
+	}{
+		{config.Provider{Provider: "antigravity", AntigravityPool: "gemini"}, true},
+		{config.Provider{Provider: "antigravity", AntigravityPool: "partner"}, false},
+		{config.Provider{Provider: "codex"}, false},
+	} {
+		if got := pendingResetFor(state, "main", tc.provider, now); (got != nil) != tc.want {
+			t.Errorf("%+v: pending=%+v want %v", tc.provider, got, tc.want)
+		}
 	}
 }
 
@@ -73,18 +95,19 @@ func TestPendingResetForSkipsUntimedOtherProvidersAndPassed(t *testing.T) {
 func TestPendingResetFiresaleMembershipIsPerAccountAndAnnouncement(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	end := now.Add(time.Hour)
+	codex := config.Provider{Provider: "codex"}
 	state := &resetsignal.State{
 		Announcement: &resetsignal.Announcement{Key: "k", Kind: resetsignal.KindPromised, WindowEnd: &end},
 		Firesale:     resetsignal.FiresaleState{Active: true, AnnouncementKey: "k", Providers: []string{"codex-a"}},
 	}
-	if got := pendingResetFor(state, "codex-a", "codex", now); got == nil || !got.Firesale {
+	if got := pendingResetFor(state, "codex-a", codex, now); got == nil || !got.Firesale {
 		t.Fatalf("member: %+v", got)
 	}
-	if got := pendingResetFor(state, "codex-b", "codex", now); got == nil || got.Firesale {
+	if got := pendingResetFor(state, "codex-b", codex, now); got == nil || got.Firesale {
 		t.Fatalf("non-member: %+v", got)
 	}
 	state.Firesale.AnnouncementKey = "older"
-	if got := pendingResetFor(state, "codex-a", "codex", now); got == nil || got.Firesale {
+	if got := pendingResetFor(state, "codex-a", codex, now); got == nil || got.Firesale {
 		t.Fatalf("other announcement's sale: %+v", got)
 	}
 }
