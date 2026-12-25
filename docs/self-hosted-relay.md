@@ -23,10 +23,39 @@ npx wrangler deploy
 ```
 
 The last command prints a URL ending in `*.workers.dev`. Copy the complete
-`https://…workers.dev` URL into the current desktop YAML `relay.url` setting
-(Phase 3 later moves this choice into Pair a Device). Do not use `npm run
-deploy`: that script targets Redline's closed production environment and is
-currently blocked until Phase 5 rotates the retired verifier key.
+`https://…workers.dev` URL. Do not use `npm run deploy`: that script targets
+Redline's closed production environment and is currently blocked until Phase 5
+rotates the retired verifier key.
+
+## Point Redline at your relay
+
+With the Redline service running, use either of these. The change applies
+without a restart.
+
+- **Menu-bar app:** open **Pair a Device…**, paste the URL under **My own
+  relay**, and click **Continue**. If the window opens on a pairing code
+  instead, click **Change…** first.
+- **Terminal:**
+
+  ```sh
+  redline relay setup --url https://your-relay.example
+  ```
+
+Then pair your phone. A pairing code carries the relay address, so pair again
+if the phone was paired through a different relay.
+
+You can instead bootstrap from the desktop YAML, but only before Redline has
+saved a relay choice in `relay-state.json`; after that the YAML block is
+ignored. Both keys are needed, and the service reads them at startup:
+
+```yaml
+relay:
+  enabled: true
+  url: https://your-relay.example
+```
+
+The relay URL must name a host, not an IP address. The desktop side of the relay
+does not work on a Windows host.
 
 `MAX_CLIENTS_DEFAULT = "5"` in `wrangler.toml` controls how many phones can be
 attached to one host. Valid values are integers from 1 through 25 inclusive.
@@ -40,8 +69,16 @@ desktop recovers immediately after a silent network drop). Anyone who learns
 the session id -- it is in the pairing QR -- can therefore displace your
 desktop, as they could already occupy the slot while it was free. Treat the
 QR as private, and if the desktop log shows `another desktop connected to
-this relay session`, rotate the session by re-pairing. Two desktops must never
-share one session id; they will keep replacing each other.
+this relay session`, rotate the session id. Re-pairing alone keeps the same
+id; turn the relay off and set it up again, then pair each phone again:
+
+```sh
+redline relay off
+redline relay setup --url https://your-relay.example
+```
+
+Two desktops must never share one session id; they will keep replacing each
+other.
 
 ## Optional custom domain
 
@@ -56,8 +93,8 @@ routes = [
 ```
 
 Do not place it after `[vars]`: TOML would make it part of that table rather
-than a top-level Wrangler route. Run `npx wrangler deploy` again, then use
-`https://relay.example.com` in the current YAML relay configuration. Do not
+than a top-level Wrangler route. Run `npx wrangler deploy` again, then run
+`redline relay setup --url https://relay.example.com`. Do not
 edit or deploy `[env.production]`; that environment describes Redline's hosted
 service rather than a self-host installation.
 
