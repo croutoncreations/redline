@@ -80,6 +80,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   the webhook acknowledgement returns, a callback-only run keeps waiting after a webhook HTTP 5xx
   or transport error, and an overlapping runtime-connection update returns HTTP 409 instead of
   restoring an older callback destination.
+- Automatic redemption of expiring banked resets now runs. A timing bug meant it never attempted
+  one, so resets set to be used automatically expired unused without a warning. If a reset is still
+  unredeemed 30 minutes before it expires (or half of `redeem_lead`, if shorter), you now also get
+  a "redeem it now" alert. When several are due,
+  the one that expires first is used first.
 - Cursor on-demand spend no longer shows as fully used when Cursor reports a limit and zero spend but no remaining amount.
 - Window primer schedules no longer list one day twice in time zones that change clocks at midnight, such as America/Havana.
 - Run summaries no longer skip the first line of an output log that is exactly one byte larger than the 512 KiB summary window.

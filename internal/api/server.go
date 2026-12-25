@@ -1626,11 +1626,22 @@ func (s *Server) monitorProvider(ctx context.Context, providerID string) error {
 	return errors.Join(usageErr, tokenErr, s.reconcileManualFiresales(ctx))
 }
 
-// handleExpiringBankedResets sends due reminders, then spends a due reset if
-// the account's settings say so. If the settings cannot be read it does
-// neither, and the next monitor cycle tries again.
+// handleExpiringBankedResets spends a due reset if the account's settings say
+// so, then sends due reminders for whatever is still unspent. Spending comes
+// first so a reminder never asks for a reset this cycle is about to use. If the
+// settings cannot be read it does neither, and the next monitor cycle tries again.
 func (s *Server) handleExpiringBankedResets(ctx context.Context, providerID string, configured config.Provider, snapshot decision.UsageSnapshot) {
 	effective, _, err := s.effectiveBankedResets(ctx, providerID, configured)
+	if err != nil {
+		log.Printf("redline %s banked reset settings failed: %v", providerID, err)
+		return
+	}
+	if err := s.redeemExpiringBankedReset(ctx, providerID, effective, snapshot); err != nil {
+		log.Printf("redline %s automatic banked reset redemption failed: %v", providerID, err)
+	}
+	// A redemption can take a while. Read the settings again so reminders
+	// respect a change saved meanwhile.
+	effective, _, err = s.effectiveBankedResets(ctx, providerID, configured)
 	if err != nil {
 		log.Printf("redline %s banked reset settings failed: %v", providerID, err)
 		return
@@ -1641,24 +1652,42 @@ func (s *Server) handleExpiringBankedResets(ctx context.Context, providerID stri
 	if err != nil {
 		log.Printf("redline %s automatic banked reset selection failed: %v", providerID, err)
 	}
+	attempts, err := s.store.AutomaticBankedResetRedemptions(ctx, providerID)
+	if err != nil {
+		log.Printf("redline %s automatic banked reset history failed: %v", providerID, err)
+	}
+	completed, err := s.store.RedeemedBankedResetRedemptions(ctx, providerID)
+	if err != nil {
+		log.Printf("redline %s spent banked reset lookup failed: %v", providerID, err)
+	}
+	spent := spentBankedResets(completed, snapshot.BankedResetDetails, snapshot.ObservedAt, attempts)
+	now := s.now()
 	reminders := resetreminder.Checker{
 		Enabled: s.resetRemindersEnabled(),
 		Store:   s.store, Notifier: s.notifier,
-		AutoRedeems: func(reset decision.BankedReset) bool { return handled[reset.ID] },
+		CountOutdated: redeemedSince(completed, snapshot.ObservedAt),
+		Spent:         func(reset decision.BankedReset) bool { return spent[reset.ID] },
+		AutoRedeems: func(reset decision.BankedReset) bool {
+			return handled[reset.ID] && !s.automaticRedemptionOverdue(effective, reset, now)
+		},
 	}
-	if err := reminders.Check(ctx, providerID, effective, snapshot, s.now()); err != nil {
+	if err := reminders.Check(ctx, providerID, effective, snapshot, now); err != nil {
 		log.Printf("redline %s banked reset reminders failed: %v", providerID, err)
 	}
-	// Notification hooks can take a while. Read the settings again so a
-	// change saved meanwhile, such as turning this off, is respected.
-	effective, _, err = s.effectiveBankedResets(ctx, providerID, configured)
-	if err != nil {
-		log.Printf("redline %s banked reset settings failed: %v", providerID, err)
-		return
+}
+
+// automaticRedemptionOverdue reports whether a reset is close enough to expiry
+// that automatic redemption should already have used it. Retries continue, but
+// the owner is told while there is still time to redeem it by hand: 30 minutes
+// before expiry, or half the redeem lead if that is shorter, and always by the
+// last monitor cycle expected before expiry.
+func (s *Server) automaticRedemptionOverdue(provider config.Provider, reset decision.BankedReset, now time.Time) bool {
+	margin := min(provider.BankedResetRedeemLead()/2, 30*time.Minute)
+	if interval, err := s.config.UsageMonitorInterval(); err == nil {
+		// Allow a minute for the next cycle to start and reach this account.
+		margin = max(margin, interval+time.Minute)
 	}
-	if err := s.redeemExpiringBankedReset(ctx, providerID, effective, snapshot); err != nil {
-		log.Printf("redline %s automatic banked reset redemption failed: %v", providerID, err)
-	}
+	return reset.ExpiresAt != nil && !now.Before(reset.ExpiresAt.Add(-margin))
 }
 
 func (s *Server) providerDecision(w http.ResponseWriter, r *http.Request) {
