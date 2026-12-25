@@ -377,7 +377,7 @@ function renderUsageProvider(item) {
         <span class="m-provider-status ${esc(pressure.tone)}">${esc(pressure.label)}</span>
       </span>
       ${credits ? creditsHeadline(item) : `<span class="m-rings" aria-label="Account allowances">
-        ${monthly ? cursorPoolRing(snap, stale) : `<span class="m-ring-cell">${ring(session?.remaining ?? (snap?.short_window_not_started ? 1 : null), 58, stale)}<small>Session</small><em>${session ? relative(session.resets_at) : snap?.short_window_not_started ? 'on first use' : 'not available'}</em></span>`}
+        ${provider === 'muse' ? '' : monthly ? cursorPoolRing(snap, stale) : `<span class="m-ring-cell">${ring(session?.remaining ?? (snap?.short_window_not_started ? 1 : null), 58, stale)}<small>Session</small><em>${session ? relative(session.resets_at) : snap?.short_window_not_started ? 'on first use' : 'not available'}</em></span>`}
         <span class="m-ring-cell">${ring(weekly?.remaining ?? null, 58, stale)}<small>${monthly ? 'Monthly' : 'Weekly'}</small><em>${weekly ? `${weekly.reset_inferred ? '~ ' : ''}${relative(weekly.resets_at)}` : snap?.weekly_unavailable ? 'not reported' : 'not available'}</em></span>
       </span>`}
     </button>

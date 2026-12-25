@@ -51,7 +51,7 @@ const onboardingStorage = {
 };
 
 function providerName(provider) {
-  return provider === 'duet' ? 'Claude Duet (beta)' : provider === 'muse' ? 'Muse personal assistant' : provider === 'claude' ? 'Claude' : provider === 'codex' ? 'Codex' : provider === 'cursor' ? 'Cursor' : provider === 'antigravity' ? 'Antigravity' : API_CREDITS_NAMES[provider] || title(provider);
+  return provider === 'duet' ? 'Claude Duet (beta)' : provider === 'muse' ? 'Muse' : provider === 'claude' ? 'Claude' : provider === 'codex' ? 'Codex' : provider === 'cursor' ? 'Cursor' : provider === 'antigravity' ? 'Antigravity' : API_CREDITS_NAMES[provider] || title(provider);
 }
 // An Antigravity account tracks one model group of the Google plan; the
 // group is named next to the account so two Antigravity tiles are told apart.
@@ -853,6 +853,7 @@ function providerCompact(item) {
     ? `5h ${percent(snap.short.remaining)}% · resets ${relative(snap.short.resets_at)}`
     : snap?.short_window_not_started ? '5h 100% · starts on first use'
     : snap?.short_window_unavailable ? '5h unavailable · dispatch held'
+    : provider === 'muse' ? 'Personal assistant'
     : snap ? 'No 5h limit' : '5h unavailable';
   let details = `<p class="no-data">${escapeHTML(item.error || 'Waiting for usage data.')}</p>`;
   if (snap) {

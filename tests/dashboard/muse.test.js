@@ -35,3 +35,30 @@ test('Muse output is readable in the run log', () => {
   load(context, 'formattedLogLine');
   assert.equal(context.formattedLogLine('{"type":"muse.result","output":"5291"}'), 'RESULT · Muse\n5291');
 });
+
+test('desktop and mobile Muse cards show one weekly balance and reset', () => {
+  const account = {id: 'muse', provider: 'muse', snapshot: {
+    weekly: {remaining: 0.48, resets_at: '2026-12-30T00:38:02Z'},
+  }};
+  const context = vm.createContext({
+    isAPICredits: () => false, isClaudeCredits: () => false, providerPressure: () => ({label:'Waiting'}),
+    relative: () => 'in 4 days', percent: n => Math.round(n * 100), escapeHTML: String, esc: String, title: String,
+    antigravityPool: () => '', accountMismatch: () => false, signedOut: () => false, loginCommand: () => '',
+    pendingReset: () => null, pendingResetNote: () => '', pendingResetDetail: () => '', bankedResets: () => '',
+    policyControl: () => '', primerSummary: () => '', concurrencyStatus: () => '', meter: label => label,
+    capacityCache: new Map(), isMonthly: () => false, openProviderIDs: new Set(),
+    ring: n => Math.round(n * 100) + '%', providerLabel: () => 'Muse personal assistant',
+  });
+  load(context, 'providerName');
+  load(context, 'providerCompact');
+  const mobile = fs.readFileSync(path.join(__dirname, '../../internal/api/dashboard/mobile.js'), 'utf8');
+  const start = mobile.indexOf('function renderUsageProvider(');
+  vm.runInContext(mobile.slice(start, mobile.indexOf('\n}', start) + 2), context);
+  for (const card of [context.providerCompact(account), context.renderUsageProvider(account)]) {
+    assert.match(card, /Muse/);
+    assert.match(card, /48%/);
+    assert.match(card, /weekly/i);
+    assert.match(card, /in 4 days/);
+    assert.doesNotMatch(card, /5h|5-hour|Session|codex\.svg/);
+  }
+});

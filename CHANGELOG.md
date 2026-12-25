@@ -25,8 +25,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Mobile clients switch to the relay sooner when a direct connection drops, avoid replaying commands and reconnect after stale usage streams.
 - Manage accounts in dashboard **Settings > Accounts**: add, rename, switch off, switch on and remove them. Account changes from the dashboard, Android and CLI now apply immediately, without a restart. Running jobs finish, and a reset already being used completes.
 - The opt-in Muse personal assistant beta tracks weekly allowance and reset time, then runs
-  scheduled jobs in separate side chats through `muse-cli`. Link it with
-  `redline account add personal --provider muse --muse-beta` and restart Redline.
+  scheduled jobs in separate side chats through `muse-cli`. The web dashboard, Mac menu bar
+  and Android app show a weekly usage card with the next reset. Link it with
+  `redline account add personal --provider muse --muse-beta`.
 
 - Choose what happens when a banked reset is about to expire, per account, in dashboard Settings: use it automatically, get a reminder, or do nothing. Changes apply without a restart and take priority over `banked_resets` in the config file. If Settings shows them as view only on your own computer, reopen the dashboard from the Mac app or with `redline dashboard`.
 
