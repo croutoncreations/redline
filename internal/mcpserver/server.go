@@ -403,6 +403,11 @@ func (s *server) providerStatus(ctx context.Context, _ *mcp.CallToolRequest, inp
 	short := "no short-window limit"
 	if snapshot.Short != nil {
 		short = fmt.Sprintf("%.1f%% short-window remaining", snapshot.Short.Remaining*100)
+	} else if snapshot.ShortWindowNotStarted {
+		// Full: the provider starts the clock on first use.
+		short = "100.0% short-window remaining (starts on first use)"
+	} else if snapshot.ShortWindowUnavailable {
+		short = "an unreadable short window (dispatch held)"
 	}
 	summary := fmt.Sprintf("%s has %.1f%% weekly remaining and %s.",
 		input.ProviderAccountID, snapshot.Weekly.Remaining*100, short)

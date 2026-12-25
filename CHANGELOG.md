@@ -63,6 +63,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- The MCP `redline_provider_status` summary no longer says an account has no short-window limit when its five-hour window has not started yet or cannot be read.
 - Jobs on a Claude Code profile account no longer inherit `CLAUDE_CODE_USE_FOUNDRY` and other cloud
   switches, or `ANTHROPIC_CUSTOM_HEADERS`, from the Redline service. Only the Bedrock and Vertex
   switches were removed, so a job could be billed to a cloud account instead of the profile's
