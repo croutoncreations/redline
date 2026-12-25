@@ -140,3 +140,26 @@ func TestCheckerIgnoresStaleAndSpentDetails(t *testing.T) {
 		db.Close()
 	}
 }
+
+// A paused reset cannot be redeemed. Asking for it would make the redeem
+// command pick a different reset.
+func TestCheckerIgnoresPausedResetWhenCountOutdated(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "notices.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	n := &resetNotifier{}
+	now := time.Date(2026, 10, 22, 12, 0, 0, 0, time.UTC)
+	expires, count := now.Add(50*time.Minute), 1
+	r := resetreminder.Checker{Enabled: true, Store: db, Notifier: n, CountOutdated: true}
+	snapshot := decision.UsageSnapshot{BankedResets: &count, BankedResetsExpireAt: &expires, BankedResetDetails: []decision.BankedReset{
+		{ID: "paused", ExpiresAt: &expires, ResetsLeft: 1, Paused: true},
+	}}
+	if err := r.Check(t.Context(), "main", config.Provider{Provider: "claude"}, snapshot, now); err != nil {
+		t.Fatal(err)
+	}
+	if len(n.events) != 0 {
+		t.Fatalf("events=%+v", n.events)
+	}
+}
