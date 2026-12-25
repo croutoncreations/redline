@@ -67,6 +67,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Run summaries no longer skip the first line of an output log that is exactly one byte larger than the 512 KiB summary window.
 - Usage history now keeps both accounts’ token counts when two accounts share a source ID.
 
+- Detailed health and the dashboard no longer count a run that is queued to resume after a usage limit as a failed job.
+
 ## [0.1.14] - 2026-12-21
 
 ### Highlights
