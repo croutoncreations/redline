@@ -60,6 +60,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- On Windows, a Hermes connection can use a credential file again. Every file was rejected as
+  accessible to group or other users, because Windows does not report Unix permissions.
+
 - Saving an execution profile without changing it no longer makes jobs waiting on a usage limit
   start over. They keep their workspace and Claude Code session.
 
