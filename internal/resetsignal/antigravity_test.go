@@ -21,6 +21,12 @@ func antigravitySignals(t *testing.T, now time.Time, gemini, antigravity string)
 	bodies := map[string]string{GeminiResetURL: gemini, AntigravityResetURL: antigravity}
 	fetcher := Fetcher{
 		HTTP: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.String() == CostGoatURL+"gemini" {
+				if r.Header.Get("Accept") != "text/html" {
+					t.Errorf("costgoat Accept=%q", r.Header.Get("Accept"))
+				}
+				return response(http.StatusOK, "text/html; charset=utf-8", string(fixture(t, "costgoat-gemini.html")), nil), nil
+			}
 			return response(http.StatusOK, "application/json; charset=utf-8", bodies[r.URL.String()], nil), nil
 		})},
 		Now: func() time.Time { return now },
@@ -43,7 +49,9 @@ func TestAntigravityTrackersAgreeOnOneCompletedPost(t *testing.T) {
 	gemini, antigravity := recordedAntigravity(t)
 	results := antigravitySignals(t, antigravityNow, gemini, antigravity)
 	report := BuildReport(antigravityNow, results)
-	if report.State != KindCompleted || report.UniqueOriginalAnnouncements != 1 {
+	// costgoat's page was built before the December 24 post, so it still names
+	// the December 5 one, which is too old to matter.
+	if report.State != KindCompleted || report.UniqueOriginalAnnouncements != 2 {
 		t.Fatalf("report=%+v", report)
 	}
 	a := ViableAnnouncement(report)
@@ -166,7 +174,7 @@ func TestLiveAntigravityTrackers(t *testing.T) {
 			continue
 		}
 		s := result.Signal
-		if s.PublishedAt == nil || s.ClaimedOriginalURL == "" || len(s.Pools) == 0 {
+		if s.PublishedAt == nil || s.ClaimedOriginalURL == "" {
 			t.Errorf("%s: incomplete signal %+v", s.Feed, s)
 		}
 		t.Logf("%s: %s %s %s pools=%v freshness=%s", s.Feed, s.Kind, s.PublishedAt, s.ClaimedOriginalURL, s.Pools, s.Freshness)

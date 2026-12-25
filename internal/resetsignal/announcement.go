@@ -17,7 +17,9 @@ type Announcement struct {
 	// Provider is whose reset this is; empty (including every announcement
 	// stored before Antigravity was tracked) means Codex. See ProviderName.
 	Provider string `json:"provider,omitempty"`
-	// Pools are the Antigravity model groups every backing record agrees on.
+	// Pools are the Antigravity model groups that every record naming any agrees
+	// on: nil when none names one, empty when they disagree. Neither is enough
+	// for a firesale.
 	Pools                []string        `json:"pools,omitempty"`
 	Kind                 Kind            `json:"kind"`
 	Quote                string          `json:"quote"`
@@ -184,9 +186,13 @@ func viableAnnouncements(report Report) []Announcement {
 		sort.Strings(feeds)
 		sort.Strings(attributions)
 		sort.Strings(attributionURLs)
-		pools := slices.Clone(backing.Pools)
+		var pools []string
 		for _, s := range viable {
-			pools = slices.DeleteFunc(pools, func(pool string) bool { return !slices.Contains(s.Pools, pool) })
+			if pools == nil {
+				pools = slices.Clone(s.Pools)
+			} else if s.Pools != nil {
+				pools = slices.DeleteFunc(pools, func(pool string) bool { return !slices.Contains(s.Pools, pool) })
+			}
 		}
 		a := Announcement{Key: key, Provider: backing.Provider, Pools: pools, Kind: groupKind, Quote: sanitizeText(quote, 280), QuoteSource: quoteSource, QuoteFeed: quoteFeed, Attribution: strings.Join(uniqueStrings(attributions), ","), AttributionURLs: strings.Join(uniqueStrings(attributionURLs), ","), URL: url, Account: sanitizeText(account, 80), PublishedAt: backing.PublishedAt, WindowEnd: strongest.Window.End, WindowCertainty: strongest.Window.Certainty, Feeds: uniqueStrings(feeds)}
 		candidates = append(candidates, candidate{announcement: a, at: latest})
@@ -391,7 +397,7 @@ func (a Announcement) Notification(now time.Time, retracted bool) domain.Notific
 			credit = "https://codex-reset.com/"
 		}
 		if a.ProviderName() == ProviderAntigravity {
-			// Both Antigravity trackers ask for a link wherever data is shown.
+			// Antigravity trackers ask for a link wherever data is shown.
 			credit = strings.ReplaceAll(a.AttributionURLs, ",", ", ")
 		}
 		message += " Data: " + credit + "."

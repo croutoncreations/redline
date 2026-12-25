@@ -398,8 +398,9 @@ func (s *Server) reconcileResetSignalFiresalesLocked(ctx context.Context) ([]fir
 			reason = "deadline_passed"
 		case state.Report != nil && resetsignal.AnnouncementRetracted(*state.Report, sale.Announcement):
 			reason = "retracted"
-		case own != nil && !resetAppliesTo(*own, s.config.Providers[sale.ProviderAccountID]):
+		case own != nil && own.Pools != nil && !resetAppliesTo(*own, s.config.Providers[sale.ProviderAccountID]):
 			// The trackers now agree on fewer model groups than when it started.
+			// Nil pools only mean that no tracker still current names any.
 			reason = "retracted"
 		case completionSource != "":
 			reason = "completed"

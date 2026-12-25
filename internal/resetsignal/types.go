@@ -65,7 +65,8 @@ type Signal struct {
 	FeedURL string `json:"feed_url"`
 	// Provider is whose reset this is; empty means Codex.
 	Provider string `json:"provider,omitempty"`
-	// Pools are the Antigravity model groups the post covers.
+	// Pools are the Antigravity model groups the post covers; nil when the
+	// tracker does not say.
 	Pools                []string   `json:"pools,omitempty"`
 	Attribution          string     `json:"attribution"`
 	AttributionURL       string     `json:"attribution_url,omitempty"`

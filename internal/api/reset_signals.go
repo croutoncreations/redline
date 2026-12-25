@@ -149,7 +149,10 @@ func (s *Server) pollResetSignals(ctx context.Context, provider string) error {
 	var results []resetsignal.SourceResult
 	for _, source := range sources {
 		if next := s.resetNextRead[source.Name]; next.After(s.now()) {
-			deferred := s.resetDeferred[source.Name]
+			deferred, failed := s.resetDeferred[source.Name]
+			if !failed {
+				continue // read recently; its retained result still stands
+			}
 			deferred.Code = "retry_deferred"
 			deferred.Message = "source read deferred until " + next.UTC().Format(time.RFC3339)
 			results = append(results, resetsignal.SourceResult{Error: &deferred, Metadata: deferred.Metadata})
@@ -159,8 +162,12 @@ func (s *Server) pollResetSignals(ctx context.Context, provider string) error {
 	}
 	if len(allowed) > 0 {
 		fresh := resetsignal.FetchAll(ctx, s.resetSignalFetcher, allowed)
-		for _, result := range fresh {
+		for i, result := range fresh {
 			if result.Error == nil {
+				delete(s.resetDeferred, allowed[i].Name)
+				if interval := allowed[i].MinInterval; interval > 0 {
+					s.resetNextRead[allowed[i].Name] = s.now().Add(interval)
+				}
 				if result.Signal != nil {
 					s.resetLastResults[result.Signal.Feed] = result
 				}
@@ -170,6 +177,7 @@ func (s *Server) pollResetSignals(ctx context.Context, provider string) error {
 			if result.Metadata.BackoffApplied > delay {
 				delay = result.Metadata.BackoffApplied
 			}
+			delay = max(delay, allowed[i].MinInterval)
 			if delay > 0 {
 				s.resetNextRead[result.Error.Feed] = s.now().Add(delay)
 				s.resetDeferred[result.Error.Feed] = *result.Error

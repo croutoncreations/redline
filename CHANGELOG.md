@@ -20,7 +20,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   Job, scheduler and primer alerts now have a `title`, on phones and in hook payloads.
 
 - Google Antigravity quota resets can be monitored like Codex ones. `reset_signals.antigravity`
-  (`enabled`, `notify`, `firesale: off|notify|auto`) reads geminireset.com and antigravityreset.app,
+  (`enabled`, `notify`, `firesale: off|notify|auto`) reads geminireset.com, antigravityreset.app
+  and costgoat.com,
   sends `reset.announced`, and can run a firesale on the Antigravity pools the reset covers. These
   resets are posted as they roll out, so the firesale runs only on accounts whose own usage shows the
   reset has not reached them yet. It stops when the reset lands, or two hours after the post. It is

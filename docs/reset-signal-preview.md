@@ -321,14 +321,21 @@ grouping, alerts, claims, and stopping applies to Antigravity too, except as fol
   confirmed reset, or a newer unfulfilled promise. Limit changes are ignored.
 - [antigravityreset.app](https://antigravityreset.app/api/docs): `GET /api/resets`. Its newest
   verified reset; it lists no promises.
+- [costgoat.com](https://costgoat.com/resets/gemini): a slower backup. It has no API or feed, so
+  Redline reads the data embedded in the page, at most hourly. A change to the page's layout shows as
+  a source error. Limit changes are ignored.
 
-Both are free, need no key, and ask for a link back, so alerts end with their addresses. Both read
-the same X accounts, so agreement is not independent confirmation; one source is enough to alert.
-Neither publishes an expiry. Redline treats a record as fresh for six hours after the tracker's last
-successful check. The newest post wins, even when only one tracker has it yet.
+The first two are free, need no key, and ask for a link back. Alerts end with the address of every
+tracker listing the post. All three link the same X posts, so agreement is not independent
+confirmation; one source is enough to alert. None publishes an expiry. Redline treats a record as
+fresh for six hours after the tracker's last successful check, or for costgoat 48 hours after its
+page was built, because its cache may serve a copy that is a day old. The newest post wins, even when
+only one tracker has it yet.
 
 **Pools.** `pools` lists the model groups a post covers: `gemini`, `partner` (Claude and GPT), or
-both. A post that names no models counts as Gemini only.
+both. A post that names no models counts as Gemini only. costgoat does not say which groups a reset
+covers, so it never changes what the others report, and a reset only it lists alerts without a
+firesale.
 
 **Firesale on a reset already posted.** Antigravity resets are announced as they roll out, not in
 advance, and take a while to reach an account: the December 24, 2026 reset reached the first account

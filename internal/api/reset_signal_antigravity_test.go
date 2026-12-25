@@ -237,6 +237,38 @@ func TestAntigravitySaleEndsWhenItsPoolIsNoLongerCovered(t *testing.T) {
 	}
 }
 
+// Once only a tracker that names no model groups is current, the sale goes on:
+// that is missing detail, not a correction.
+func TestAntigravitySaleSurvivesATrackerThatNamesNoPools(t *testing.T) {
+	f := antigravityFixture(t, "auto")
+	f.poll()
+	f.signal.Pools = nil
+	f.poll()
+	if !f.sale().Active {
+		t.Fatalf("events=%+v", f.n.events)
+	}
+}
+
+// A source with a minimum interval is not reread on every poll, and waiting for
+// its next read is not an error.
+func TestResetSourceMinimumInterval(t *testing.T) {
+	f := antigravityFixture(t, "off")
+	calls := installResetSignalFixture(t, f.Server, f.signal)
+	f.resetSignalSources[0].Provider = resetsignal.ProviderAntigravity
+	f.resetSignalSources[0].MinInterval = time.Hour
+	for _, step := range []struct {
+		wait time.Duration
+		want int32
+	}{{0, 1}, {10 * time.Minute, 1}, {50 * time.Minute, 2}} {
+		f.now = f.now.Add(step.wait)
+		f.poll()
+		state := f.ResetSignalState().Antigravity
+		if calls.Load() != step.want || state.Announcement == nil || len(state.Errors) != 0 {
+			t.Fatalf("after %s: calls=%d want %d state=%+v", step.wait, calls.Load(), step.want, state)
+		}
+	}
+}
+
 func TestAntigravityNotifyModeOffersAndStartsOnRequest(t *testing.T) {
 	f := antigravityFixture(t, "notify")
 	f.poll()

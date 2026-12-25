@@ -27,13 +27,15 @@ const (
 // between checks; the 72-hour announcement age limit still applies.
 const antigravityMonitorTTL = 6 * time.Hour
 
-// AntigravitySources are the public Google Antigravity reset trackers. Both
-// document a free, keyless JSON API and ask for a link back. Both read the same
-// X accounts, so agreement is not independent confirmation.
+// AntigravitySources are the public Google Antigravity reset trackers. The first
+// two document a free, keyless JSON API and ask for a link back. costgoat.com is
+// a slower backup read from its web page. All link the same X posts, so
+// agreement is not independent confirmation.
 func AntigravitySources() []Source {
 	return []Source{
 		{Name: "geminireset", Provider: ProviderAntigravity, Endpoint: GeminiResetURL, Attribution: "Data: geminireset.com", AttributionURL: "https://geminireset.com/", Normalize: normalizeGeminiReset},
 		{Name: "antigravityreset", Provider: ProviderAntigravity, Endpoint: AntigravityResetURL, Attribution: "Data: antigravityreset.app", AttributionURL: "https://antigravityreset.app/", Normalize: normalizeAntigravityReset},
+		costGoatSource(ProviderAntigravity, "gemini", ProviderAntigravity),
 	}
 }
 
