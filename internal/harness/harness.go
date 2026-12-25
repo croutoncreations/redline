@@ -672,11 +672,11 @@ func buildHarnessCommand(
 			// take precedence over the profile's login; drop them so the
 			// run spends only this profile's allowance.
 			// The routing variables would send the profile's token to
-			// another host or bill another cloud account.
-			for _, name := range []string{"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
-				"ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"} {
-				base.Env = withoutVariable(base.Env, name)
-			}
+			// another host or bill another cloud account. Every cloud
+			// switch goes, by prefix, as the window primer drops them.
+			base.Env = redprocess.WithoutPrefixes(runtime.GOOS, base.Env, "CLAUDE_CODE_USE_")
+			base.Env = redprocess.WithoutVariables(runtime.GOOS, base.Env, "CLAUDE_CODE_OAUTH_TOKEN",
+				"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS")
 			base.Env = append(base.Env, "CLAUDE_CONFIG_DIR="+dir)
 		}
 		base.Args = []string{"--print", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto"}
