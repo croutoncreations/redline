@@ -3,7 +3,9 @@
 package config
 
 import (
+	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -45,5 +47,28 @@ func TestRelayStateFailureAfterRenameReportsUncertainCommit(t *testing.T) {
 	loaded, exists, loadErr := store.Load()
 	if loadErr != nil || !exists || loaded != replacement {
 		t.Fatalf("published state not observable: loaded=%#v exists=%v err=%v", loaded, exists, loadErr)
+	}
+}
+
+func TestResolveRelayInGroupWritableDirectory(t *testing.T) {
+	directory := t.TempDir()
+	if err := os.Chmod(directory, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(directory, "relay-state.json")
+	resolver := NewRelayResolver(NewRelayStateStore(path), nil)
+
+	resolved, err := resolver.Resolve(context.Background(), RelayBootstrap{})
+	if err != nil || resolved.Mode != RelayModeOff {
+		t.Fatalf("relay off with no state: mode %q, err %v", resolved.Mode, err)
+	}
+	if _, err := resolver.Resolve(context.Background(), RelayBootstrap{Enabled: true}); err == nil {
+		t.Fatal("enabling the relay must reject a group-writable directory")
+	}
+	if err := os.WriteFile(path, []byte(`{"mode":"off"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolver.Resolve(context.Background(), RelayBootstrap{}); err == nil {
+		t.Fatal("an existing state file must still get the directory checks")
 	}
 }
