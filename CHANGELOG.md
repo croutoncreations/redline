@@ -68,6 +68,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Cursor on-demand spend no longer shows as fully used when Cursor reports a limit and zero spend but no remaining amount.
 
+- The window primer no longer counts a ping as failed when the usage samples after it could not
+  read the five-hour window. Such pings are recorded as *unknown*, so they no longer raise a
+  `primer.failed` alert or delay the next ping as a failure.
 - Window primer schedules no longer list one day twice in time zones that change clocks at midnight, such as America/Havana.
 
 - Run summaries no longer skip the first line of an output log that is exactly one byte larger than the 512 KiB summary window.

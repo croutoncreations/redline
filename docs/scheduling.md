@@ -733,8 +733,8 @@ minutes by default); later than that the slot is recorded as missed so a window 
 the wrong time. A time saved after it has already passed today waits for its next occurrence.
 About 90 seconds after a ping, Redline checks the next usage sample and marks the attempt
 *verified* if a window resets about five hours after the ping, *unverified* if the sample shows
-otherwise, or *unknown* if no sample arrives within 30 minutes (the ping is then presumed to have
-worked). After failed pings (signed out, CLI missing) and after pings that opened no window at
+otherwise, or *unknown* if no sample with a readable five-hour window arrives within 30 minutes
+(the ping is then presumed to have worked). After failed pings (signed out, CLI missing) and after pings that opened no window at
 all (the local Claude Code login may not be the monitored account), retries back off from 15
 minutes to 4 hours. When explicitly subscribed, one `primer.failed` notification is sent per run of failures: at the first
 hard failure, or the second ping in a row that opened no window. Attempt history is kept for 90
