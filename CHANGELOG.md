@@ -19,6 +19,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   missing the others. The new channels start on, even if you had turned **Jobs** or **Resets** off.
   Job, scheduler and primer alerts now have a `title`, on phones and in hook payloads.
 
+- Google Antigravity quota resets can be monitored like Codex ones. `reset_signals.antigravity`
+  (`enabled`, `notify`, `firesale: off|notify|auto`) reads geminireset.com, antigravityreset.app
+  and costgoat.com,
+  sends `reset.announced`, and can run a firesale on the Antigravity pools the reset covers. These
+  resets are posted as they roll out, so the firesale runs only on accounts whose own usage shows the
+  reset has not reached them yet. It stops when the reset lands, or two hours after the post. It is
+  off by default, and the existing `reset_signals` keys still mean Codex. `redline reset preview` and
+  `redline reset firesale start|stop` accept `--provider antigravity`.
+
 - Start five-hour windows on a schedule or after each reset from the dashboard or CLI. The optional window primer supports Claude Code and Antigravity’s shared Claude and GPT pool.
 
 ### Changed

@@ -2,6 +2,7 @@ package resetsignal
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -12,7 +13,14 @@ import (
 )
 
 type Announcement struct {
-	Key                  string          `json:"key"`
+	Key string `json:"key"`
+	// Provider is whose reset this is; empty (including every announcement
+	// stored before Antigravity was tracked) means Codex. See ProviderName.
+	Provider string `json:"provider,omitempty"`
+	// Pools are the Antigravity model groups that every record naming any agrees
+	// on: nil when none names one, empty when they disagree. Neither is enough
+	// for a firesale.
+	Pools                []string        `json:"pools,omitempty"`
 	Kind                 Kind            `json:"kind"`
 	Quote                string          `json:"quote"`
 	QuoteSource          string          `json:"quote_source,omitempty"`
@@ -26,6 +34,40 @@ type Announcement struct {
 	WindowCertainty      WindowCertainty `json:"window_certainty"`
 	Feeds                []string        `json:"feeds"`
 	DirectSourceVerified bool            `json:"direct_source_verified"`
+}
+
+// ProviderName is the provider type the announcement applies to.
+func (a Announcement) ProviderName() string {
+	if a.Provider == "" {
+		return ProviderCodex
+	}
+	return a.Provider
+}
+
+// CoversPool reports whether the reset covers an Antigravity model group. Codex
+// has no pools, so a Codex announcement covers only the empty pool.
+func (a Announcement) CoversPool(pool string) bool {
+	if a.ProviderName() != ProviderAntigravity {
+		return pool == ""
+	}
+	return slices.Contains(a.Pools, pool)
+}
+
+// product is the name used in alerts, with the model groups a reset covers.
+func (a Announcement) product() string {
+	if a.ProviderName() != ProviderAntigravity {
+		return "Codex"
+	}
+	gemini, partner := a.CoversPool(PoolGemini), a.CoversPool(PoolPartner)
+	switch {
+	case gemini && partner:
+		return "Antigravity (all models)"
+	case partner:
+		return "Antigravity (Claude and GPT)"
+	case gemini:
+		return "Antigravity (Gemini)"
+	}
+	return "Antigravity"
 }
 
 // ViableAnnouncement preserves the report's blocking rules (including newer
@@ -144,11 +186,25 @@ func viableAnnouncements(report Report) []Announcement {
 		sort.Strings(feeds)
 		sort.Strings(attributions)
 		sort.Strings(attributionURLs)
-		a := Announcement{Key: key, Kind: groupKind, Quote: sanitizeText(quote, 280), QuoteSource: quoteSource, QuoteFeed: quoteFeed, Attribution: strings.Join(uniqueStrings(attributions), ","), AttributionURLs: strings.Join(uniqueStrings(attributionURLs), ","), URL: url, Account: sanitizeText(account, 80), PublishedAt: backing.PublishedAt, WindowEnd: strongest.Window.End, WindowCertainty: strongest.Window.Certainty, Feeds: uniqueStrings(feeds)}
+		var pools []string
+		for _, s := range viable {
+			if pools == nil {
+				pools = slices.Clone(s.Pools)
+			} else if s.Pools != nil {
+				pools = slices.DeleteFunc(pools, func(pool string) bool { return !slices.Contains(s.Pools, pool) })
+			}
+		}
+		a := Announcement{Key: key, Provider: backing.Provider, Pools: pools, Kind: groupKind, Quote: sanitizeText(quote, 280), QuoteSource: quoteSource, QuoteFeed: quoteFeed, Attribution: strings.Join(uniqueStrings(attributions), ","), AttributionURLs: strings.Join(uniqueStrings(attributionURLs), ","), URL: url, Account: sanitizeText(account, 80), PublishedAt: backing.PublishedAt, WindowEnd: strongest.Window.End, WindowCertainty: strongest.Window.Certainty, Feeds: uniqueStrings(feeds)}
 		candidates = append(candidates, candidate{announcement: a, at: latest})
 	}
 	sort.Slice(candidates, func(i, j int) bool {
 		a, b := candidates[i].announcement, candidates[j].announcement
+		// Each Antigravity tracker reports its newest ledger entry. One that has
+		// not caught up still reports the previous post, which must not outrank
+		// the newer one the other already has.
+		if a.Provider == ProviderAntigravity && !candidates[i].at.Equal(candidates[j].at) {
+			return candidates[i].at.After(candidates[j].at)
+		}
 		if len(a.Feeds) != len(b.Feeds) {
 			return len(a.Feeds) > len(b.Feeds)
 		}
@@ -283,9 +339,13 @@ func (a Announcement) Notification(now time.Time, retracted bool) domain.Notific
 	}
 	quote = sanitizeText(quote, 280)
 	label := attribution
-	if account == "thsottiaux" {
+	switch account {
+	case "thsottiaux":
 		label = "Tibo (@thsottiaux)"
+	case "_mohansolo":
+		label = "Varun Mohan (@_mohansolo)"
 	}
+	product := a.product()
 	status := "promised"
 	if a.Kind == KindCompleted {
 		status = "reported complete"
@@ -298,14 +358,14 @@ func (a Announcement) Notification(now time.Time, retracted bool) domain.Notific
 			status += " (tracker's reading)"
 		}
 	}
-	title := "Codex reset announced"
+	title := product + " reset announced"
 	switch a.Kind {
 	case KindPromised:
-		title = "Codex reset promised"
+		title = product + " reset promised"
 	case KindScheduled:
-		title = "Codex reset scheduled"
+		title = product + " reset scheduled"
 	}
-	message := "Global Codex reset " + status + "."
+	message := "Global " + product + " reset " + status + "."
 	if quote != "" && a.QuoteSource == "original_post" {
 		quoteSentence := fmt.Sprintf("%s: %q", label, quote)
 		if !strings.ContainsAny(quote[len(quote)-1:], ".!?") {
@@ -317,15 +377,15 @@ func (a Announcement) Notification(now time.Time, retracted bool) domain.Notific
 		if feed == "" {
 			feed = "tracker"
 		}
-		message = fmt.Sprintf("Codex global reset %s (%s: %q).", status, feed, quote)
+		message = fmt.Sprintf("%s global reset %s (%s: %q).", product, status, feed, quote)
 		if a.URL != "" {
 			message += " Source post by " + attribution + ": " + a.URL + "."
 		}
 	}
 	message += " Seen by " + strings.Join(a.Feeds, ", ") + "."
 	if retracted {
-		title = "Codex reset announcement retracted"
-		message = "Retracted: the earlier Codex reset announcement from " + attribution + " was withdrawn or corrected."
+		title = product + " reset announcement retracted"
+		message = "Retracted: the earlier " + product + " reset announcement from " + attribution + " was withdrawn or corrected."
 	}
 	if a.Attribution != "" {
 		var credits []string
@@ -336,9 +396,14 @@ func (a Announcement) Notification(now time.Time, retracted bool) domain.Notific
 		if len(a.Feeds) == 1 && a.Feeds[0] == "codex-reset" {
 			credit = "https://codex-reset.com/"
 		}
+		if a.ProviderName() == ProviderAntigravity {
+			// Antigravity trackers ask for a link wherever data is shown.
+			credit = strings.ReplaceAll(a.AttributionURLs, ",", ", ")
+		}
 		message += " Data: " + credit + "."
 	}
 	data := map[string]string{"key": a.Key, "kind": string(a.Kind), "url": a.URL, "account": account, "quote": quote, "quote_source": a.QuoteSource, "attribution": a.Attribution, "attribution_urls": a.AttributionURLs, "published_at": timestamp(a.PublishedAt), "window_end": timestamp(a.WindowEnd), "window_certainty": string(a.WindowCertainty), "feeds": strings.Join(a.Feeds, ","), "direct_source_verified": "false", "retracted": fmt.Sprint(retracted)}
+	data["provider"], data["pools"] = a.ProviderName(), strings.Join(a.Pools, ",")
 	return domain.NotificationEvent{Version: 1, Type: domain.EventResetAnnounced, OccurredAt: now.UTC(), Title: title, Message: message, Data: data}
 }
 

@@ -31,7 +31,7 @@ See [Architecture](architecture.md#execution-lifecycle) for the lifecycle state 
 ## Notifications
 
 Native macOS alerts can be enabled from the Redline app and cover job starts, completions,
-failures, banked-reset reminders and redemption outcomes, announced Codex resets, firesale
+failures, banked-reset reminders and redemption outcomes, announced Codex and Antigravity resets, firesale
 starts/ends, and accounts that need a new Claude Code sign-in or session key. Reset, firesale and
 account alerts come from the app itself, using recorded deliveries, not an external notifier.
 The app polls on its 20-second refresh cadence using the local API token. It seeds existing
@@ -83,7 +83,12 @@ This global event has no provider account ID. It alerts only on the selected fre
 unretracted promise, schedule, or completion published within 72 hours. Odds-only predictions
 never alert, however high. With `reset_signals.firesale: notify` (the enabled default), a promise
 or schedule with a future deadline offers a firesale, but does not start one until opt-in.
-`auto` starts automatically; `off` leaves scheduling unchanged. Completion alerts never start one.
+`auto` starts automatically; `off` leaves scheduling unchanged. Codex completion alerts never start one.
+
+`reset_signals.antigravity` does the same for Google Antigravity, with its own `enabled`, `notify`
+and `firesale`. Its completions can offer or start a firesale while the reset
+[has not reached an account yet](reset-signal-preview.md#antigravity-resets). Data adds `provider`
+(`codex` or `antigravity`) and `pools` (comma-separated Antigravity model groups, otherwise empty).
 
 Data fields are strings: `key` (`announcement:<status id>`, stable across mirrors), `kind`, `url`,
 `account`, `quote`, `quote_source` (`original_post` or `tracker_summary`), `published_at`,
@@ -105,8 +110,9 @@ for cached API/CLI access and interpretation limits.
 
 Announcement-triggered sales emit these same events once per provider episode, using durable
 atomic start/end claims rather than scheduler flips. Data includes `trigger: reset_announcement`,
-`announcement_key`, `deadline` (RFC3339 UTC), `mode` (`notify`/`auto`), and `reason` on end:
-`deadline_passed`, `retracted`, `completed`, `stopped`, or `disabled`. A completed end also adds
+`announcement_key`, `announcement_kind`, `deadline` (RFC3339 UTC), `mode` (`notify`/`auto`), and `reason` on end:
+`deadline_passed`, `retracted`, `completed`, `stopped`, `disabled`, or `telemetry_gap` (Antigravity
+only). A completed end also adds
 `completion_source`: `announcement` for linked source evidence, or `tracker_reset` for a fresh,
 report-selected unlinked completion newer than the sale's announcement. For example:
 

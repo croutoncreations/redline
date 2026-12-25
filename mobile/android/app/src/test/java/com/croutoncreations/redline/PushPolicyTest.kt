@@ -39,6 +39,13 @@ class PushPolicyTest {
         assertNull(PushDelivery(1, "reset.announced", "", "", mapOf("kind" to "SCHEDULED")).firesaleAction)
     }
 
+    @Test fun aCompletedResetStillLandingOffersStart() {
+        val landing = mapOf("kind" to "COMPLETED", "key" to "key", "firesale_action" to "start")
+        assertEquals(PushAction("start", "key", "Start firesale"), PushDelivery(1, "reset.announced", "", "", landing).firesaleAction)
+        assertNull(PushDelivery(1, "reset.announced", "", "", landing + ("retracted" to "true")).firesaleAction)
+        assertNull(PushDelivery(1, "reset.announced", "", "", landing + ("firesale_action" to "")).firesaleAction)
+    }
+
     @Test fun stopUsesAnnouncementKey() {
         val delivery = PushDelivery(2, "firesale.started", "", "", mapOf("announcement_key" to "a", "key" to "wrong"))
         assertEquals(PushAction("stop", "a", "Stop firesale"), delivery.firesaleAction)

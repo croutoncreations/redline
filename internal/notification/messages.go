@@ -138,10 +138,16 @@ func WithMessage(event domain.NotificationEvent, provider string) domain.Notific
 		if d["trigger"] == "reset_announcement" {
 			deadline, _ := time.Parse(time.RFC3339Nano, d["deadline"])
 			who := "Public trackers"
-			if d["account"] == "thsottiaux" {
+			switch d["account"] {
+			case "thsottiaux":
 				who = "Tibo"
+			case "_mohansolo":
+				who = "Varun Mohan"
 			}
 			event.Message = who + " announced a reset by " + deadline.UTC().Format("Mon 15:04 UTC") + ". Running queued work before it lands."
+			if d["announcement_kind"] == "COMPLETED" {
+				event.Message = who + " announced a reset that has not reached this account yet. Running queued work until it does, or " + deadline.UTC().Format("Mon 15:04 UTC") + " at the latest."
+			}
 			break
 		}
 		reset, _ := time.Parse(time.RFC3339, d["effective_reset_at"])
@@ -179,7 +185,11 @@ func WithMessage(event domain.NotificationEvent, provider string) domain.Notific
 				"completed":       "The reset was reported complete.",
 				"stopped":         "Stopped by you.",
 				"disabled":        "Reset announcement firesales are disabled.",
+				"telemetry_gap":   "Usage readings were interrupted, so the reset may already have landed.",
 			}[d["reason"]]
+			if d["reason"] == "deadline_passed" && d["announcement_kind"] == "COMPLETED" {
+				reason = "The announced reset did not reach this account in time."
+			}
 			if d["reason"] == "completed" && d["completion_source"] == "usage_refill" {
 				reason = "Your weekly allowance refilled, so the reset has landed."
 			}

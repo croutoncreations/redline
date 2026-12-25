@@ -11,6 +11,9 @@ import (
 // poll; a real refill moves it by a whole window (5 hours or a week).
 const newWindowShift = time.Hour
 
+// refillEpsilon is the rise in weekly remaining that firesales treat as noise.
+const refillEpsilon = .02
+
 // usageWindowRefilled detects either replenished allowance or a new window.
 // Epsilon is zero for redemption verification and absorbs noise for firesales.
 func usageWindowRefilled(pre, post decision.UsageWindow, epsilon float64) bool {

@@ -1,0 +1,104 @@
+{
+  "product": "Google Antigravity (Gemini quotas)",
+  "generated_at": "2026-11-20T19:00:00.000Z",
+  "docs_url": "https://geminireset.com/developers/",
+  "disclaimer": "Public announcements only. A reset announcement does not guarantee your own account has been refreshed; check the quota panel in Antigravity Settings.",
+  "reset_last_24h": false,
+  "last_reset": {
+    "id": "2026-11-17",
+    "kind": "reset",
+    "kind_label": "Confirmed reset",
+    "posted_at": "2026-11-17T23:38:48Z",
+    "title": "First-birthday reset across all models",
+    "summary": "For Antigravity's first birthday, quota was reset for everyone across all models.",
+    "models": [
+      "All models"
+    ],
+    "plans": "Everyone",
+    "trigger": "milestone",
+    "review": "editor",
+    "number": 14,
+    "days_since_previous_reset": 4.02,
+    "limit_change": null,
+    "rollout": null,
+    "fulfills": null,
+    "fulfilled_by": null,
+    "page": "https://geminireset.com/resets/2026-11-17/",
+    "source": {
+      "id": "2122836883877347836",
+      "author": "_mohansolo",
+      "url": "https://x.com/_mohansolo/status/2122836883877347836",
+      "posted_at": "2026-11-17T23:38:48Z",
+      "text": "One more thing…\n\nIn honor of Antigravity turning 1, we’re resetting quota for everyone across all models!"
+    },
+    "related": [
+      {
+        "role": "echo",
+        "id": "2122867699785289945",
+        "author": "kevinhou22",
+        "url": "https://x.com/kevinhou22/status/2122867699785289945",
+        "posted_at": "2026-11-18T01:41:15Z",
+        "text": "Happy 1st birthday antigravity! 🎂\n\nCrazy to think it's only been a year since the agent manager debuted. And now it's the norm to run hundreds of agents at once 🤯\n\nThanks @_mohansolo for the celebratory quota reset. Happy building everyone 🙂"
+      }
+    ]
+  },
+  "pending_promises": [
+    {
+      "id": "2026-11-20-promise",
+      "kind": "promise",
+      "kind_label": "Reset promised",
+      "posted_at": "2026-11-20T18:38:40Z",
+      "title": "Neon cache fix rolling out, reset promised after",
+      "summary": "A cache change for Gemini 4 Neon was rolling out to raise what you get done per quota by at least 20%. Varun Mohan said a reset would follow, because the low cache hit rate had burned quota faster.",
+      "models": [
+        "Gemini 4 Neon"
+      ],
+      "plans": "Not specified",
+      "trigger": "incident",
+      "review": "editor",
+      "number": null,
+      "days_since_previous_reset": null,
+      "limit_change": "Larger cache pool for Neon; at least 20% more work per unit of quota (later stated as 22%).",
+      "rollout": "At 23:57 UTC, in reply to a user, Varun Mohan said it would still happen and that a large cluster migration was taking time.",
+      "fulfills": null,
+      "fulfilled_by": null,
+      "page": "https://geminireset.com/resets/2026-11-20-promise/",
+      "source": {
+        "id": "2123848516581892181",
+        "author": "_mohansolo",
+        "url": "https://x.com/_mohansolo/status/2123848516581892181",
+        "posted_at": "2026-11-20T18:38:40Z",
+        "text": "We’re rolling out a change to increase cache hit rate on Neon by around 4% on Antigravity by massive increasing the cache pool size. This will increase what you can get done in quota by at least 20%.\n\nWill issue a reset after it’s done since it burned quota faster!"
+      },
+      "related": [
+        {
+          "role": "follow-up",
+          "id": "2123928765860639107",
+          "author": "_mohansolo",
+          "url": "https://x.com/_mohansolo/status/2123928765860639107",
+          "posted_at": "2026-11-20T23:57:33Z",
+          "text": "@LingoTheVaas Rest will happen! Doing a large cluster migration which takes some time 🙂"
+        }
+      ]
+    }
+  ],
+  "stats": {
+    "resets": 20,
+    "average_gap_days": 11.46,
+    "median_gap_days": 6.97,
+    "longest_gap_days": 43.96,
+    "resets_last_30_days": 4,
+    "resets_last_90_days": 10,
+    "first_reset": "2026-05-21T05:25:12Z"
+  },
+  "monitor": {
+    "last_run": "2026-11-20T18:50:30.000Z",
+    "last_success": "2026-11-20T18:50:30.000Z",
+    "ok": true
+  },
+  "service_status": {
+    "ok": true,
+    "active_incidents": [],
+    "checked_at": "2026-12-25T01:50:33.860Z"
+  }
+}
