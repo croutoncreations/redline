@@ -186,7 +186,7 @@ function accountMismatch(item) {
   return Boolean(item.snapshot_stale && item.usage_source?.reason === 'account_mismatch');
 }
 function loginCommand(provider) {
-  return {claude: 'claude auth login', codex: 'codex login', cursor: 'agent login', antigravity: 'agy login'}[String(provider || '').toLowerCase()] || '';
+  return {muse: 'muse-cli auth export', claude: 'claude auth login', codex: 'codex login', cursor: 'agent login', antigravity: 'agy login'}[String(provider || '').toLowerCase()] || '';
 }
 function isMonthly(snap) {
   return (snap?.weekly?.period_seconds || 0) > 8 * 86400;
@@ -200,7 +200,7 @@ function cursorPoolRing(snap, stale) {
   return `<span class="m-ring-cell">${ring(tightest?.remaining ?? null, 58, stale)}<small>${esc(label)}</small><em>${tightest ? 'lowest pool' : 'not available'}</em></span>`;
 }
 function providerLabel(provider) {
-  return {duet: 'Claude Duet (beta)', claude: 'Claude', codex: 'Codex', cursor: 'Cursor', antigravity: 'Antigravity', [API_CREDITS]: 'OpenAI API credits', [CLAUDE_API_CREDITS]: 'Claude API credits'}[provider] || title(provider);
+  return {duet: 'Claude Duet (beta)', muse: 'Muse personal assistant', claude: 'Claude', codex: 'Codex', cursor: 'Cursor', antigravity: 'Antigravity', [API_CREDITS]: 'OpenAI API credits', [CLAUDE_API_CREDITS]: 'Claude API credits'}[provider] || title(provider);
 }
 // The Antigravity model group an account tracks, named where no label is set.
 const ANTIGRAVITY_POOLS = {gemini: 'Gemini', partner: 'Claude & GPT'};

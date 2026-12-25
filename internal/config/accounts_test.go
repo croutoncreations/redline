@@ -349,3 +349,25 @@ func TestDuetNativeOnly(t *testing.T) {
 		t.Fatal("allowed fallback")
 	}
 }
+
+func TestMuseRequiresSingleLinkedNativeAccount(t *testing.T) {
+	cfg, err := config.Load(writeConfig(t, claudeConfig))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := config.ManagedAccount{Provider: "muse", ID: "assistant", MuseIdentity: "linked"}
+	next, err := cfg.WithManagedAccounts([]config.ManagedAccount{a})
+	if err != nil || next.Providers[a.ID].EffectiveUsageSource() != "native" {
+		t.Fatal("native", err)
+	}
+	other := a
+	other.ID = "other"
+	if _, err := cfg.WithManagedAccounts([]config.ManagedAccount{a, other}); err == nil {
+		t.Fatal("duplicate allowed")
+	}
+	for _, invalid := range []config.ManagedAccount{{Provider: "muse", ID: "assistant"}, {Provider: "muse", ID: "assistant", MuseIdentity: "linked", UsageSource: "auto"}} {
+		if _, err := cfg.WithManagedAccounts([]config.ManagedAccount{invalid}); err == nil {
+			t.Fatal("invalid account allowed")
+		}
+	}
+}

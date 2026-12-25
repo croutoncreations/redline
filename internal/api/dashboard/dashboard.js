@@ -51,7 +51,7 @@ const onboardingStorage = {
 };
 
 function providerName(provider) {
-  return provider === 'duet' ? 'Claude Duet (beta)' : provider === 'claude' ? 'Claude' : provider === 'codex' ? 'Codex' : provider === 'cursor' ? 'Cursor' : provider === 'antigravity' ? 'Antigravity' : API_CREDITS_NAMES[provider] || title(provider);
+  return provider === 'duet' ? 'Claude Duet (beta)' : provider === 'muse' ? 'Muse personal assistant' : provider === 'claude' ? 'Claude' : provider === 'codex' ? 'Codex' : provider === 'cursor' ? 'Cursor' : provider === 'antigravity' ? 'Antigravity' : API_CREDITS_NAMES[provider] || title(provider);
 }
 // An Antigravity account tracks one model group of the Google plan; the
 // group is named next to the account so two Antigravity tiles are told apart.
@@ -90,7 +90,7 @@ function usageSourceName(source) {
 }
 
 function directHarnessFor(provider) {
-  const id = provider === 'duet' ? 'duet' : provider === 'claude' ? 'claude-code' : provider === 'codex' ? 'codex-cli' : provider === 'cursor' ? 'cursor-agent' : provider === 'antigravity' ? 'antigravity' : isClaudeCredits(provider) ? 'claude-code' : isAPICredits(provider) ? 'pi' : '';
+  const id = provider === 'duet' ? 'duet' : provider === 'muse' ? 'muse' : provider === 'claude' ? 'claude-code' : provider === 'codex' ? 'codex-cli' : provider === 'cursor' ? 'cursor-agent' : provider === 'antigravity' ? 'antigravity' : isClaudeCredits(provider) ? 'claude-code' : isAPICredits(provider) ? 'pi' : '';
   return harnessCatalog.find(item => item.id === id);
 }
 
@@ -100,6 +100,7 @@ function providerSetupGuidance(provider, accountID = '<id>') {
   if (isAPICredits(provider)) return {label:'Pi',login:`redline account set-session-key ${accountID}`,url:'https://pi.dev'};
   if (provider === 'claude') return {label:'Claude Code',login:'claude auth login',url:'https://docs.anthropic.com/en/docs/claude-code/getting-started'};
   if (provider === 'codex') return {label:'Codex CLI',login:'codex login',url:'https://developers.openai.com/codex/cli/'};
+  if (provider === 'muse') return {label:'Muse personal assistant',login:'muse-cli auth export',url:''};
   if (provider === 'cursor') return {label:'Cursor CLI',login:'agent login',url:'https://cursor.com/docs/cli/installation'};
   if (provider === 'duet') return {label:'Claude Duet',login:'Keep Duet open on Tasks with Settings → Usage → Claude Duet usage open. Grant Accessibility access to Redline.',url:''};
   if (provider === 'antigravity') return {label:'Antigravity CLI',login:'agy login',url:'https://antigravity.google/'};
@@ -107,7 +108,7 @@ function providerSetupGuidance(provider, accountID = '<id>') {
 }
 
 function installedHarnessesFor(provider) {
-  const preferred = provider === 'duet' ? ['duet'] : provider === 'claude' ? ['claude-code','pi'] : provider === 'codex' ? ['codex-cli','pi'] : provider === 'cursor' ? ['cursor-agent'] : provider === 'antigravity' ? ['antigravity'] : [];
+  const preferred = provider === 'duet' ? ['duet'] : provider === 'muse' ? ['muse'] : provider === 'claude' ? ['claude-code','pi'] : provider === 'codex' ? ['codex-cli','pi'] : provider === 'cursor' ? ['cursor-agent'] : provider === 'antigravity' ? ['antigravity'] : [];
   const authenticationRank = harness => harness.authentication === 'authenticated' ? 0 : harness.authentication === 'signed_out' ? 2 : 1;
   return preferred.map(id => harnessCatalog.find(item => item.id === id))
     .filter(item => item?.installed && (item.id !== 'pi' || (item.models?.[provider] || []).length > 0))
@@ -132,6 +133,10 @@ function renderOnboardingAccounts() {
       <div><strong>Claude Duet · opt-in beta</strong><span>${escapeHTML(item.id)}</span></div>
       <ul><li>macOS only. Keep Claude Duet running with Tasks and Settings → Usage → Claude Duet usage open. You can hide it with ⌘H.</li>
       <li class="${authenticated && usageReady ? 'ready' : 'needs-action'}">${escapeHTML(harness?.error || item.usage_source?.last_error || (authenticated && usageReady ? 'Native usage verified' : 'Check Accessibility access and refresh usage.'))}</li></ul></article>`;
+    if (item.provider === 'muse') return `<article class="onboarding-account">
+      <div><strong>Muse personal assistant · beta</strong><span>${escapeHTML(item.id)}</span></div>
+      <ul><li>Jobs go to separate Muse side chats. Muse can use your connected services.</li>
+      <li class="${authenticated && usageReady ? 'ready' : 'needs-action'}">${escapeHTML(item.usage_source?.last_error || harness?.error || (authenticated && usageReady ? 'Weekly usage verified' : 'Check muse-cli status and refresh usage.'))}</li></ul></article>`;
     if (isAPICredits(item.provider)) return creditsOnboardingAccount(item, usageReady, source);
     return `<article class="onboarding-account">
       <div><strong>${escapeHTML(providerName(item.provider))}</strong><span>${escapeHTML(item.id)}</span></div>
@@ -167,7 +172,7 @@ function setOnboardingDefaults(preserveProvider=false) {
   if (!choices.length) $('#onboarding-harness').innerHTML = '<option value="">No supported agent CLI found</option>';
   syncOnboardingHarness();
   $('#onboarding-profile-id').value = onboardingProfileID || `${provider || 'agent'}-worktree`;
-  if (!onboardingProfileID) $('#onboarding-workspace').value = 'git-worktree';
+  if (!onboardingProfileID) $('#onboarding-workspace').value = provider === 'muse' ? 'existing-directory' : 'git-worktree';
 }
 
 function setOnboardingModels() {
@@ -595,7 +600,7 @@ function concurrencyStatus(item) {
 // The command that signs a provider's CLI back in, or '' if unknown. Matches
 // ProviderRecovery.loginCommand on macOS.
 function loginCommand(provider) {
-  return {claude:'claude auth login', codex:'codex login', cursor:'agent login', antigravity:'agy login'}[String(provider || '').toLowerCase()] || '';
+  return {muse:'muse-cli auth export', claude:'claude auth login', codex:'codex login', cursor:'agent login', antigravity:'agy login'}[String(provider || '').toLowerCase()] || '';
 }
 // Stale because the provider's CLI signed out: the one stale cause a person
 // fixes, so it is named rather than left as "usage unavailable".
@@ -823,7 +828,7 @@ function providerCompact(item) {
   const snap = item.snapshot, provider = String(item.provider || item.id).toLowerCase();
   const stale = Boolean(item.snapshot_stale);
   const source = item.usage_source?.active || snap?.source || 'unknown';
-  const icon = provider === 'claude' || provider === 'duet' ? 'claude.svg' : provider === 'cursor' || provider === 'antigravity' ? '' : 'codex.svg';
+  const icon = provider === 'claude' || provider === 'duet' ? 'claude.svg' : provider === 'cursor' || provider === 'antigravity' || provider === 'muse' ? '' : 'codex.svg';
   // A Team seat reports no weekly window: no weekly number and no weekly
   // bar. Its 5-hour window is the number it does have, so the headline and
   // the bar show that instead, labelled 5h -- never as a weekly figure.
@@ -1443,6 +1448,7 @@ function formattedLogLine(line) {
   let event;
   try { event = JSON.parse(line); } catch (_) { return line; }
   const type = event.type || 'event';
+  if (type === 'muse.result') return `RESULT · Muse\n${event.output || '(no response)'}`;
   if (type === 'hermes.result') {
     const usage = logUsage(event.usage);
     return `RESULT · ${event.provider || 'Hermes'} / ${event.model || 'default'}\n${event.output || '(no response)'}${usage ? `\n${usage}` : ''}`;
@@ -2412,6 +2418,9 @@ function suggestedModels(harness) {
 }
 function setHarnessControl(selected='') {
   let options = harnessCatalog.length ? harnessCatalog : [{id:'command',label:'Custom command',installed:true}];
+  const museAccount = providerKind() === 'muse';
+  options = options.filter(option => (option.id === 'muse') === museAccount);
+  if (museAccount || selected === 'muse') selected = preferredHarness();
   if (isAPICredits(providerKind())) {
     const allowed = API_CREDITS_HARNESSES[String(providerKind()).toLowerCase()];
     options = options.filter(option => allowed.includes(option.id));
@@ -2449,7 +2458,7 @@ function populateRepositoryChoices(selected='') {
 }
 function preferredHarness() {
   const provider = providerCatalog.find(item => item.id === $('#profile-provider').value)?.provider;
-  return provider === 'duet' ? 'duet' : provider === 'claude' ? 'claude-code' : provider === 'codex' ? 'codex-cli' : provider === 'cursor' ? 'cursor-agent' : provider === 'antigravity' ? 'antigravity' : isClaudeCredits(provider) ? 'claude-code' : isAPICredits(provider) ? 'pi' : 'command';
+  return provider === 'duet' ? 'duet' : provider === 'muse' ? 'muse' : provider === 'claude' ? 'claude-code' : provider === 'codex' ? 'codex-cli' : provider === 'cursor' ? 'cursor-agent' : provider === 'antigravity' ? 'antigravity' : isClaudeCredits(provider) ? 'claude-code' : isAPICredits(provider) ? 'pi' : 'command';
 }
 function preferredModel(harness) {
   if (creditsPi(harness)) return creditsPiModels()[0]?.id || '';
@@ -2477,7 +2486,8 @@ function updateHarnessFields(selectedModelValue) {
   }
   $('#profile-on-usage-limit').disabled = hermes; $('#profile-retry-usage-limit').disabled = hermes;
   $('#profile-usage-limit-note').textContent = hermes ? 'Hermes runs do not support usage-limit handling.' : 'Leave empty to stop the job at the limit and keep its workspace so it can be resumed.';
-  $('#profile-model-field').hidden = custom; $('#profile-command-field').hidden = !custom;
+  if (harness === 'muse' && !editingProfile) $('#profile-workspace').value = 'existing-directory';
+  $('#profile-model-field').hidden = custom || harness === 'muse'; $('#profile-command-field').hidden = !custom;
   if (creditsPi(harness)) setModelControl(harness, isCreditsPiModel(selectedModelValue) ? selectedModelValue : preferredModel(harness));
   else setModelControl(harness, selectedModelValue || 'default');
 }

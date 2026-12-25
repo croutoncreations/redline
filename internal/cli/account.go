@@ -24,6 +24,7 @@ const accountUsage = `usage: redline account <list|add|edit|disable|enable|remov
   add-antigravity [--prefix antigravity] [--pools gemini,partner] [--label L] [--agy-path PATH] [--dry-run]
                                          watch Google Antigravity quota through the signed-in agy CLI, one
                                          account per model group; jobs run on it with the antigravity harness
+  add <id> --provider muse --muse-beta              link the personal assistant signed in to muse-cli
   add <id> --provider duet --duet-beta               macOS only. Keep Claude Duet open on Tasks with the Claude Duet usage sheet open.
   add <id> --provider claude [--label L] [--card claude@abcd1234] [--openusage-url URL] [--source openusage|auto|native]
   edit <id> [--label L] [--card C] [--openusage-url URL] [--source S]
@@ -190,8 +191,9 @@ func runAccount(client apiclient.Client, args []string, stdout, stderr io.Writer
 		id := args[1]
 		flags := flag.NewFlagSet("account "+args[0], flag.ContinueOnError)
 		flags.SetOutput(stderr)
+		museBeta := flags.Bool("muse-beta", false, "link the Muse personal assistant via muse-cli")
 		duetBeta := flags.Bool("duet-beta", false, "opt in to the macOS-only Claude Duet beta. Keep Claude Duet running with Tasks and the usage detail open")
-		provider := flags.String("provider", "", "provider type: claude, duet or codex (add only)")
+		provider := flags.String("provider", "", "provider type: claude, duet, muse or codex (add only)")
 		label := flags.String("label", "", "display name, e.g. Personal or Client (no email addresses)")
 		card := flags.String("card", "", "OpenUsage card id, e.g. claude@ab12cd34 (see `redline account discover`)")
 		openUsageURL := flags.String("openusage-url", "", "OpenUsage local API URL")
@@ -208,6 +210,13 @@ func runAccount(client apiclient.Client, args []string, stdout, stderr io.Writer
 		set := map[string]bool{}
 		flags.Visit(func(f *flag.Flag) { set[f.Name] = true })
 		body := map[string]any{}
+		if *museBeta != (args[0] == "add" && strings.EqualFold(strings.TrimSpace(*provider), "muse")) {
+			fmt.Fprintln(stderr, "Use account add ID --provider muse --muse-beta to link the personal assistant")
+			return 1
+		}
+		if *museBeta {
+			body["muse_beta"] = true
+		}
 		isDuet := args[0] == "add" && strings.EqualFold(strings.TrimSpace(*provider), "duet")
 		if *duetBeta != isDuet {
 			fmt.Fprintln(stderr, "To opt in, use account add ID --provider duet --duet-beta. macOS only. Keep Claude Duet running with Tasks and the usage detail open.")

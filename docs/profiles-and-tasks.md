@@ -28,6 +28,50 @@ See the [`examples/`](../examples) directory for the full set of starter profile
 `redline task delete <id>` permanently removes a task. Running tasks and tasks with run or
 scheduler history cannot be deleted; disable tasks with history instead.
 
+## Muse personal assistant
+
+Use the opt-in `muse` provider for the personal assistant at muse.ai. It uses
+`muse-cli`, a separate program from the `muse` coding agent. On the computer
+running Redline, verify the signed-in assistant and link it once.
+
+```bash
+muse-cli status
+redline account add personal --provider muse --muse-beta
+```
+
+Run `redline usage refresh --provider personal`. The
+dashboard shows the weekly percentage left and the reset time. Redline reads
+the default `~/.config/muse-cli/cookies.txt` session in place. It stores a
+fingerprint of the assistant ID in the managed accounts file. If the login
+expires, run `muse-cli auth export` and check `muse-cli status` again.
+A changed assistant, missing allowance or invalid reset holds dispatch.
+
+For jobs, create a profile in the dashboard using the `personal` account,
+the **Muse personal assistant** harness, the default model and an existing
+directory. The directory is local to Redline. Muse receives the prompt,
+including the contents of a prompt file if you choose one. It gets no
+checkout from Redline. For a profile named `muse-drafts`, try a one-off job.
+
+```bash
+redline task add --name "Draft a checklist" --profile muse-drafts \
+  --prompt "Draft a three-item packing list for a day hike. Use no tools."
+redline scheduler evaluate --provider personal
+```
+
+Evaluation previews the scheduling decision. Automatic dispatch follows your
+existing Redline settings. Queue recurring jobs in Redline as usual. Each run
+creates a separate side chat. Only one job runs at a time. Redline waits up
+to five minutes for a reply with the run's completion marker. If the send is
+uncertain or Redline restarts during a run, check the side chat before
+resuming the paused account or retrying the job.
+
+**Privacy and spending.** Muse can act through your connected services.
+Choose prompts suitable for unattended execution. Keep secrets out of
+prompts, which the CLI takes as a command-line argument. Redline excludes
+top-ups from scheduling capacity, but a running job can still consume them.
+This beta relies on Muse's web subscription page. Changes to the page can
+interrupt tracking.
+
 ## Task prompts
 
 A task needs either an inline `prompt` or a `prompt_file` naming a file the harness reads from the
