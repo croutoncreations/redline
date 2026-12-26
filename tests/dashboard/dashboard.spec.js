@@ -1631,9 +1631,15 @@ test('does not let a primer dialog save until its settings have loaded', async (
   await dialog.getByRole('button', { name: 'Ping now' }).click();
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   state.primerGate = new Promise(resolve => { release = resolve; });
+  // Cancel's click reaches the document handler that closes the usage card,
+  // which then fades out and still counts as visible for a moment. Always
+  // reopen it; checking isVisible() first can skip the click and hang.
   const configure = page.locator('[data-primer-configure="claude-main"]');
-  if (!await configure.isVisible()) await page.getByRole('button', { name: 'Show Claude usage details' }).click();
-  await configure.click();
+  const reopen = async () => {
+    await page.getByRole('button', { name: 'Show Claude usage details' }).click();
+    await configure.click();
+  };
+  await reopen();
   releaseRun();
   await page.waitForTimeout(50);
   await expect(dialog.getByRole('button', { name: 'Ping now' })).toBeDisabled();
@@ -1644,8 +1650,7 @@ test('does not let a primer dialog save until its settings have loaded', async (
   // A failed load keeps the form locked rather than offering stale fields.
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   state.primerError = true;
-  if (!await configure.isVisible()) await page.getByRole('button', { name: 'Show Claude usage details' }).click();
-  await configure.click();
+  await reopen();
   await expect(dialog.locator('#primer-form-error')).toContainText('Could not load primer settings');
   await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
 });

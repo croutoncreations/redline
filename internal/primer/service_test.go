@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -852,5 +853,54 @@ func TestPrimerMissedSlotsAfterExtendedDowntime(t *testing.T) {
 	due, missed := primer.DueScheduled(s, now, now.Add(-7*24*time.Hour))
 	if due != nil || len(missed) != 7 {
 		t.Fatalf("due %v missed %d", due, len(missed))
+	}
+}
+
+func TestPrimerPartnerPingSurvivesLongStream(t *testing.T) {
+	r := &partnerRunner{}
+	p := primer.PartnerPinger{Runner: r}
+	settings := primer.Defaults("partner")
+	settings.Model = primer.PartnerModel
+	filler := `{"event":"text","text":"` + strings.Repeat("x", 1000) + `"}` + "\n"
+	r.result = `{"event":"init","init":{"model":"` + settings.Model + `"}}` + "\n" +
+		strings.Repeat(filler, 40) + `{"event":"result","result":{"status":"SUCCESS"}}`
+	if _, err := p.Ping(context.Background(), settings); err != nil {
+		t.Fatalf("a successful ping with a long event stream was rejected: %v", err)
+	}
+}
+
+type chunkedRunner struct{ chunks []string }
+
+func (r *chunkedRunner) Run(_ context.Context, c redprocess.Command) (int, error) {
+	for _, chunk := range r.chunks {
+		if _, err := io.WriteString(c.Stdout, chunk); err != nil {
+			return 0, err
+		}
+	}
+	return 0, nil
+}
+
+func TestPrimerPartnerPingDropsOversizedLinesWhole(t *testing.T) {
+	settings := primer.Defaults("partner")
+	settings.Model = primer.PartnerModel
+	start := `{"event":"init","init":{"model":"` + settings.Model + `"}}` + "\n"
+	success := `{"event":"result","result":{"status":"SUCCESS"}}`
+	huge := strings.Repeat("x", 1<<20+1)
+	for name, chunks := range map[string][]string{
+		// The tail of an oversized line must not be read as a new line.
+		"split": {start, huge, success + "\n"},
+		// A complete oversized line is dropped the same way.
+		"whole": {start, `{"event":"result","pad":"` + huge + `","result":{"status":"SUCCESS"}}` + "\n"},
+		// An unreadable line after a result may be a later failure.
+		"after": {start, success + "\n", huge + "\n"},
+	} {
+		p := primer.PartnerPinger{Runner: &chunkedRunner{chunks: chunks}}
+		if _, err := p.Ping(context.Background(), settings); err == nil {
+			t.Fatalf("%s: a result inside an oversized line confirmed the ping", name)
+		}
+	}
+	p := primer.PartnerPinger{Runner: &chunkedRunner{chunks: []string{start, huge, "\n", success}}}
+	if _, err := p.Ping(context.Background(), settings); err != nil {
+		t.Fatalf("a result after a dropped oversized line was rejected: %v", err)
 	}
 }
