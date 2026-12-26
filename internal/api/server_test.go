@@ -3022,6 +3022,57 @@ func TestProviderPolicyOverrideChangesDecisionAndPersistsInDashboard(t *testing.
 		`{"policy":"late"}`, http.StatusNotFound)
 }
 
+// A dashboard override outlives the policy it names when redline.yaml is
+// edited. That must hold only its own account, and leave the dashboard up so
+// the override can be changed there.
+func TestDashboardSurvivesOverrideNamingARemovedPolicy(t *testing.T) {
+	t.Parallel()
+	server, db := newAPIServer(t, codexPayload)
+	postJSON[map[string]any](t, server.URL+"/v1/scheduler/evaluate", map[string]any{
+		"provider_account_id": "codex-main",
+	})
+	if err := db.SetProviderPolicy(t.Context(), "codex-main", "removed"); err != nil {
+		t.Fatal(err)
+	}
+
+	var dashboard struct {
+		Providers []struct {
+			ID             string          `json:"id"`
+			Policy         string          `json:"policy"`
+			PolicySource   string          `json:"policy_source"`
+			Error          string          `json:"error"`
+			Scheduling     json.RawMessage `json:"scheduling"`
+			LatestDecision json.RawMessage `json:"latest_decision"`
+		} `json:"providers"`
+	}
+	getJSON(t, server.URL+"/v1/dashboard", &dashboard)
+	found, unaffected := false, false
+	for _, provider := range dashboard.Providers {
+		if provider.ID == "claude-main" {
+			unaffected = provider.Policy == "standard" && provider.Scheduling != nil
+		}
+		if provider.ID != "codex-main" {
+			continue
+		}
+		found = true
+		if provider.Policy != "removed" || provider.PolicySource != "override" ||
+			!strings.Contains(provider.Error, `policy "removed" is not configured`) {
+			t.Fatalf("provider = %+v", provider)
+		}
+		// Neither thresholds nor an earlier verdict describe what dispatch
+		// will do under a policy that does not exist.
+		if provider.Scheduling != nil || provider.LatestDecision != nil {
+			t.Fatalf("scheduling = %s, latest_decision = %s", provider.Scheduling, provider.LatestDecision)
+		}
+	}
+	if !found || !unaffected {
+		t.Fatalf("providers = %+v", dashboard.Providers)
+	}
+	// Dispatch still fails closed rather than falling back to another policy.
+	requestStatus(t, http.MethodPost, server.URL+"/v1/providers/codex-main/decision", `{}`, http.StatusNotFound)
+	requestStatus(t, http.MethodPatch, server.URL+"/v1/providers/codex-main/policy", `{"policy":""}`, http.StatusOK)
+}
+
 func TestProviderConcurrencyOverridePersistsInDashboardAndCanBeCleared(t *testing.T) {
 	t.Parallel()
 	server, _ := newAPIServer(t, codexPayload)
@@ -4237,8 +4288,8 @@ func TestSessionCookieResponsesAreNeverStorable(t *testing.T) {
 // wantFingerprint below.
 func TestServiceWorkerCacheNameTracksShellAssets(t *testing.T) {
 	t.Parallel()
-	const wantCacheName = "redline-mobile-v40"
-	const wantFingerprint = "1a2d008df99c01e2"
+	const wantCacheName = "redline-mobile-v41"
+	const wantFingerprint = "3664e3b4ff194239"
 
 	worker, err := os.ReadFile(filepath.Join("dashboard", "sw.js"))
 	if err != nil {

@@ -1,5 +1,10 @@
 package com.croutoncreations.redline
 
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -45,6 +50,29 @@ data class PushDelivery(
 
     val displayTitle: String get() =
         if (data["test"] == "true" && !title.startsWith("Test", ignoreCase = true)) "Test: $title" else title
+
+    /**
+     * The desktop writes reset times as "Thu 19:19 UTC", because it cannot know
+     * the phone's zone. Show the phone's own time instead. A message without a
+     * recognised time is returned unchanged.
+     */
+    fun localizedMessage(zone: ZoneId, hour24: Boolean, locale: Locale = Locale.getDefault()): String {
+        for (key in listOf("expires_at", "deadline", "effective_reset_at", "window_end")) {
+            // A completed announcement states no time; a match is quoted text.
+            if (key == "window_end" && data["kind"] == "COMPLETED") continue
+            val instant = data[key]?.let { runCatching { Instant.parse(it) }.getOrNull() } ?: continue
+            val utc = instant.atZone(ZoneOffset.UTC)
+            val written = utc.format(DateTimeFormatter.ofPattern("EEE HH:mm 'UTC'", Locale.US))
+            // Leave the quoted post alone: it comes before the time when it is
+            // the original post, and after it when it is a tracker's summary.
+            val start = if (data["quote_source"] == "original_post") message.lastIndexOf(written) else message.indexOf(written)
+            if (start < 0) continue
+            val local = instant.atZone(zone)
+            val localText = local.format(DateTimeFormatter.ofPattern(if (hour24) "EEE HH:mm" else "EEE h:mm a", locale))
+            return message.replaceRange(start, start + written.length, localText)
+        }
+        return message
+    }
 
     val firesaleAction: PushAction? get() = when {
         eventType == "firesale.started" && data["trigger"] == "manual" ->

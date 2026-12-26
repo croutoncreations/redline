@@ -12,6 +12,7 @@ import (
 	"github.com/croutoncreations/redline/internal/execution"
 	"github.com/croutoncreations/redline/internal/harness"
 	"github.com/croutoncreations/redline/internal/store"
+	"github.com/croutoncreations/redline/internal/store/storetest"
 	"github.com/croutoncreations/redline/internal/workspace"
 )
 
@@ -27,7 +28,7 @@ func usageLimited(sessionID string) harness.Result {
 
 func claudeRun(t *testing.T) (*store.DB, domain.Run, domain.Task, domain.ExecutionProfile) {
 	t.Helper()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,10 +78,9 @@ func (h *recordingHarness) Run(_ context.Context, request harness.Request) (harn
 
 type countingWorkspaces struct {
 	fakeWorkspaces
-	prepared   int
-	finalizes  int
-	cleanups   int
-	lastPolicy string
+	prepared  int
+	finalizes int
+	cleanups  int
 }
 
 func (c *countingWorkspaces) Prepare(ctx context.Context, runID, name string, profile domain.ExecutionProfile) (domain.Workspace, error) {
