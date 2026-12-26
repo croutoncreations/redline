@@ -91,8 +91,10 @@ type usageLine struct {
 	Value string `json:"value"`
 	// A pointer so "used 0" can be told apart from no used field at all:
 	// only the former says a window is untouched (see ShortWindowNotStarted).
-	Used             *float64 `json:"used"`
-	Limit            float64  `json:"limit"`
+	Used *float64 `json:"used"`
+	// A pointer for the same reason: only an explicit "limit": 0 says there
+	// is no 5-hour limit.
+	Limit            *float64 `json:"limit"`
 	ResetsAt         string   `json:"resetsAt"`
 	PeriodDurationMS int64    `json:"periodDurationMs"`
 }
@@ -168,11 +170,21 @@ func Parse(data []byte, provider string) (decision.UsageSnapshot, error) {
 		if key == "" {
 			continue
 		}
-		if scope == "account" && role == "short" && line.Limit == 0 {
-			// No session limit (verified Claude Ultra): there is no
-			// denominator and no session window. Scheduling uses the weekly
-			// window alone; the session is neither exhausted nor held.
-			continue
+		if scope == "account" && role == "short" {
+			if line.Limit == nil {
+				// Not the same as a zero limit: this window cannot be read,
+				// so dispatch holds. The rest of the snapshot is kept.
+				snapshot.Confidence = "medium"
+				snapshot.ShortWindowUnavailable = true
+				continue
+			}
+			if *line.Limit == 0 {
+				// No session limit (verified Claude Ultra): there is no
+				// denominator and no session window. Scheduling uses the
+				// weekly window alone; the session is neither exhausted nor
+				// held.
+				continue
+			}
 		}
 		remaining, err := remainingFraction(line)
 		if err != nil {
@@ -290,17 +302,18 @@ func normalizeLabel(label string) (key, scope, role string) {
 }
 
 func remainingFraction(line usageLine) (float64, error) {
-	if line.Limit <= 0 {
+	if line.Limit == nil || *line.Limit <= 0 {
 		return 0, fmt.Errorf("limit must be greater than zero")
 	}
+	limit := *line.Limit
 	used := 0.0
 	if line.Used != nil {
 		used = *line.Used
 	}
-	if used < 0 || used > line.Limit {
+	if used < 0 || used > limit {
 		return 0, fmt.Errorf("used must be between zero and limit")
 	}
-	return 1 - used/line.Limit, nil
+	return 1 - used/limit, nil
 }
 
 func parseTime(name, value string) (time.Time, error) {
