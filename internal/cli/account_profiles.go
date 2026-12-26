@@ -150,6 +150,9 @@ func runAccountAddProfile(client apiclient.Client, args []string, configPath str
 	if err := flags.Parse(args[1:]); err != nil {
 		return 1
 	}
+	if rejectStrayArguments(flags, stderr) {
+		return 1
+	}
 	if strings.TrimSpace(*dir) == "" {
 		fmt.Fprintln(stderr, "--dir is required")
 		return 1

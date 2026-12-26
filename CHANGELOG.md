@@ -78,6 +78,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- `redline account add`, `edit`, `add-profile`, `add-openai-credits` and `add-claude-credits` now
+  stop at a stray argument, such as the second word of an unquoted `--label`. Before, they reported
+  success but ignored every flag after it, including `--card` and `--dry-run`.
+
 - Removing an account now forgets its saved window primer and banked reset settings. An account
   added later under the same ID started pinging again, and with the same login it could use banked
   resets automatically, without being asked. Switching an account off still keeps both.
