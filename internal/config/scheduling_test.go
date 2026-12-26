@@ -63,3 +63,24 @@ func TestSaveSchedulingFillsAnEmptySection(t *testing.T) {
 		}
 	}
 }
+
+// yaml.v3 counts additional Unicode line breaks. They cannot be addressed
+// with LF-based indexing, even when the line number happens to be in range.
+func TestSaveSchedulingRefusesAmbiguousLineNumbers(t *testing.T) {
+	for _, separator := range []string{"\u0085", "\u2028", "\u2029"} {
+		for _, section := range []string{"scheduler:", "scheduler: null", "scheduler: {}", "scheduler: {enabled: false}", "scheduler:\n  poll_interval: 7m"} {
+			original := "database: example.db" + separator + section
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := SaveScheduling(path, false, true); err != errSchedulerEdit {
+				t.Errorf("%q: %v", original, err)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil || string(data) != original {
+				t.Fatalf("unsafe edit for %q: %q, %v", original, data, err)
+			}
+		}
+	}
+}

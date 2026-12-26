@@ -60,7 +60,8 @@ func SaveScheduling(path string, previous, enabled bool) error {
 
 func schedulerYAML(data []byte, previous, enabled bool) ([]byte, error) {
 	var doc yaml.Node
-	if bytes.Contains(bytes.ReplaceAll(data, []byte("\r\n"), nil), []byte("\r")) {
+	// yaml.v3 counts these line breaks but the editor splits on LF only.
+	if bytes.ContainsAny(data, "\u0085\u2028\u2029") || bytes.Contains(bytes.ReplaceAll(data, []byte("\r\n"), nil), []byte("\r")) {
 		return nil, errSchedulerEdit
 	}
 	before, _, err := decode(data)
@@ -88,11 +89,17 @@ func schedulerYAML(data []byte, previous, enabled bool) ([]byte, error) {
 	section := lookup(root, "scheduler")
 	if section == nil {
 		i := root.Line - 1
+		if i < 0 || i >= len(lines) {
+			return nil, errSchedulerEdit
+		}
 		lines[i] = "scheduler:" + nl + "  enabled: " + value + nl + lines[i]
 	} else if section.Tag == "!!null" && section.Style == 0 && section.Anchor == "" {
 		// "scheduler:" with every setting commented out is a null, not a mapping.
 		if section.Value != "" {
 			i := section.Line - 1
+			if i < 0 || i >= len(lines) {
+				return nil, errSchedulerEdit
+			}
 			line := []rune(lines[i])
 			start := section.Column - 1
 			end := start + len(section.Value)
@@ -104,6 +111,9 @@ func schedulerYAML(data []byte, previous, enabled bool) ([]byte, error) {
 		for k := 0; k < len(root.Content); k += 2 {
 			if key := root.Content[k]; key.Value == "scheduler" {
 				i := key.Line - 1
+				if i < 0 || i >= len(lines) {
+					return nil, errSchedulerEdit
+				}
 				line, crlf := strings.CutSuffix(lines[i], "\r")
 				lines[i] = line + nl + strings.Repeat(" ", key.Column+1) + "enabled: " + value
 				if crlf {
@@ -118,6 +128,9 @@ func schedulerYAML(data []byte, previous, enabled bool) ([]byte, error) {
 			return nil, errSchedulerEdit
 		}
 		i := flag.Line - 1
+		if i < 0 || i >= len(lines) {
+			return nil, errSchedulerEdit
+		}
 		line := []rune(lines[i])
 		start := flag.Column - 1
 		end := start + len(flag.Value)
@@ -127,6 +140,9 @@ func schedulerYAML(data []byte, previous, enabled bool) ([]byte, error) {
 		lines[i] = string(line[:start]) + value + string(line[end:])
 	} else if section.Style&yaml.FlowStyle != 0 {
 		i := section.Line - 1
+		if i < 0 || i >= len(lines) {
+			return nil, errSchedulerEdit
+		}
 		line := []rune(lines[i])
 		start := section.Column - 1
 		if start < 0 || start >= len(line) || line[start] != '{' {
@@ -135,6 +151,9 @@ func schedulerYAML(data []byte, previous, enabled bool) ([]byte, error) {
 		lines[i] = string(line[:start+1]) + "enabled: " + value + ", " + string(line[start+1:])
 	} else {
 		i := section.Line - 1
+		if i < 0 || i >= len(lines) {
+			return nil, errSchedulerEdit
+		}
 		lines[i] = strings.Repeat(" ", section.Column-1) + "enabled: " + value + nl + lines[i]
 	}
 	updated := []byte(strings.Join(lines, "\n"))
