@@ -68,6 +68,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- The dashboard job dialog no longer lets a slow Hermes host, asked about a previously selected profile, replace or clear the existing-job list of the profile now selected.
 - Disabling a running job, or retrying a job that isn't waiting for a retry, now answers 409
   conflict and names the job's state, instead of saying the job was not found.
 - Using a banked reset after restarting Redline no longer asks the provider for the reset list again
