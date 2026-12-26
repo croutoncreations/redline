@@ -19,6 +19,7 @@ struct SessionView: View {
     @Bindable var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
     @State private var settings = false
+    var push = PushState.shared
     var body: some View {
         TabView(selection: $model.tab) {
             NavigationStack { UsageScreen(model: model).toolbar { settingsButton } }
@@ -49,13 +50,14 @@ struct SessionView: View {
         .task(id: "\(scenePhase == .active)-\(model.tab.rawValue)") {
             if scenePhase == .active { await model.runForeground() }
         }
-        .task(id: scenePhase) { if scenePhase == .active, !model.isDemo { await PushState.shared.prepare() } }
-        .task(id: PushState.shared.request) { await model.synchronizePush() }
-        .onChange(of: PushState.shared.opened?.id) { _, id in
-            guard id != nil, let opened = PushState.shared.opened else { return }
+        .task(id: scenePhase) { if scenePhase == .active, !model.isDemo { await push.prepare() } }
+        .task(id: push.request) { await model.synchronizePush() }
+        // The notification delegate can receive a launch tap before this view exists.
+        .onChange(of: push.opened?.id, initial: true) { _, id in
+            guard let opened = push.opened, opened.id == id else { return }
+            push.opened = nil
             settings = false
             model.openNotification(kind: opened.kind)
-            PushState.shared.opened = nil
         }
     }
     private var settingsButton: some ToolbarContent {

@@ -1,9 +1,31 @@
 import XCTest
+import SwiftUI
 import RedlineMobileKit
 @testable import Redline
 
 @MainActor
 final class SessionIsolationTests: XCTestCase {
+    func testPendingNotificationNavigatesExactlyOnceOnSessionAppearance() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let push = PushState(defaults: UserDefaults(suiteName: UUID().uuidString)!, unregister: {})
+        let model = AppModel(service: DemoService())
+        model.enterDemo()
+        push.opened = ("job", UUID())
+        window.rootViewController = UIHostingController(rootView: SessionView(model: model, push: push))
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil }
+        let consumed = await waitUntil { model.tab == .runs && push.opened == nil }
+        XCTAssertTrue(consumed, "A tap delivered before the session appeared must open Runs")
+        model.tab = .usage
+        window.rootViewController = UIHostingController(rootView: SessionView(model: model, push: push))
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(model.tab, .usage, "Reattaching must not consume an old tap")
+        push.opened = ("job", UUID())
+        let repeated = await waitUntil { model.tab == .runs && push.opened == nil }
+        XCTAssertTrue(repeated, "A later tap of the same kind must still navigate")
+    }
+
     func testRepeatedNotificationOfTheSameKindIsANewNavigationEvent() {
         // onChange only fires on a changed value: two job alerts in a row must differ.
         let push = PushState.shared
