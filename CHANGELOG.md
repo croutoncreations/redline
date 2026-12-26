@@ -91,6 +91,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - The MCP `redline_scheduler_dispatch` tool no longer says "Dispatched" when nothing was launched. Its summary now names the new run, or says no job was launched and why.
 
+- `redline account discover --json` now exits with status 1 when OpenUsage cannot be read, as it
+  already did without `--json`, so scripts no longer take a failed discovery for an empty one.
 - `redline primer` now rejects unexpected arguments. Before, it silently ignored them and every flag after them: `--at 06:00, 11:00` saved only 06:00, and `--enable false` turned the primer on.
 
 - `redline later` and `redline task add --profile auto` run with `GIT_DIR` or `GIT_WORK_TREE` set (for
