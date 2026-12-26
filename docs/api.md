@@ -125,6 +125,13 @@ scheduler decisions, and bounded run-log tails. Jobs and execution profiles can 
 managed there. A server-sent event stream (`/v1/dashboard/events`) keeps the page current while it
 is open; the aggregate API does not expose task prompts or lifecycle commands.
 
+`GET /v1/dashboard` and `GET /v1/dashboard/events` accept `?fields=` with a comma-separated list of
+top-level members (`providers`, `health`, `scheduler`, `usage_monitor`, `tasks`, `runs`,
+`attempts`, `unread_runs`, `active_policy`, `policies`, `cursor_usage`, `reset_signal`, `demo`,
+`host_os`, `listen_address`, `config_path`) to return only those, which keeps phone and relay
+traffic small. `generated_at` is always included, members that are omitted from the full response
+(such as `reset_signal` when monitoring is off) stay omitted, and an unknown name returns **400**.
+
 `providers[]` is in display order, and clients keep it rather than sorting:
 
 1. Accounts whose `account_status` is not `ok`, in ID order.

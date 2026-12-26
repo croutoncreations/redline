@@ -306,18 +306,22 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 // Enumerated rather than derived by reflection so an unknown name is an error
 // the caller sees immediately, instead of a silent empty response.
 var dashboardFields = map[string]bool{
-	"active_policy": true,
-	"policies":      true,
-	"health":        true,
-	"scheduler":     true,
-	"usage_monitor": true,
-	"providers":     true,
-	"tasks":         true,
-	"runs":          true,
-	"attempts":      true,
-	"unread_runs":   true,
-	"demo":          true,
-	"cursor_usage":  true,
+	"active_policy":  true,
+	"policies":       true,
+	"health":         true,
+	"scheduler":      true,
+	"usage_monitor":  true,
+	"providers":      true,
+	"tasks":          true,
+	"runs":           true,
+	"attempts":       true,
+	"unread_runs":    true,
+	"demo":           true,
+	"cursor_usage":   true,
+	"reset_signal":   true,
+	"host_os":        true,
+	"listen_address": true,
+	"config_path":    true,
 }
 
 // parseDashboardFields reads the fields selector, returning nil when the caller
@@ -381,6 +385,21 @@ func selectDashboardFields(result dashboardResponse, fields map[string]bool) map
 			// Omitted when Cursor usage is off, like the unfiltered response.
 			if result.CursorUsage != nil {
 				selected[name] = result.CursorUsage
+			}
+		case "reset_signal":
+			// Omitted when reset-signal monitoring is off, like the unfiltered response.
+			if result.ResetSignal != nil {
+				selected[name] = result.ResetSignal
+			}
+		case "host_os":
+			selected[name] = result.HostOS
+		case "listen_address":
+			if result.ListenAddress != "" {
+				selected[name] = result.ListenAddress
+			}
+		case "config_path":
+			if result.ConfigPath != "" {
+				selected[name] = result.ConfigPath
 			}
 		case "demo":
 			// Only present in a demo build, and omitted rather than sent as
