@@ -232,7 +232,7 @@ func writeHelp(output io.Writer) {
 
 func runResetPreview(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 	if len(args) == 0 || args[0] != "preview" {
-		fmt.Fprintln(stderr, "usage: redline reset preview [--timeout 5s]")
+		fmt.Fprintln(stderr, "usage: redline reset preview [--timeout 5s]\n       redline reset signals\n       redline reset firesale <start|stop> [--announcement KEY]\n       redline reset redeem --provider ID [--kind KIND] [--dry-run] [--json] [--yes]")
 		return 1
 	}
 	flags := flag.NewFlagSet("reset preview", flag.ContinueOnError)
@@ -288,18 +288,21 @@ func runDemo(args []string, stdout, stderr io.Writer, now func() time.Time) int 
 		return 1
 	}
 	if err := validateDemoListen(*listen); err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline demo serve: --listen %q: %v\n", *listen, err)
 		return 1
 	}
 	listener, err := net.Listen("tcp", *listen)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline demo serve: cannot listen on %s: %v\n", *listen, err)
+		if addressInUse(err, runtime.GOOS) {
+			fmt.Fprintf(stderr, "another process holds %s; stop it or pass --listen with a different loopback address, e.g. 127.0.0.1:0 for any free port\n", *listen)
+		}
 		return 1
 	}
 	defer listener.Close()
 	root, temporary, err := prepareDemoState(*stateDir)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline demo serve: prepare state directory (--state-dir %q): %v\n", *stateDir, err)
 		return 1
 	}
 	if temporary && !*keep {
@@ -307,7 +310,7 @@ func runDemo(args []string, stdout, stderr io.Writer, now func() time.Time) int 
 	}
 	env, err := demo.CreateForProvider(context.Background(), *scenario, *provider, root, now())
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline demo serve: create scenario %q for provider %q in %s: %v\n", *scenario, *provider, root, err)
 		return 1
 	}
 	defer env.Close()
@@ -337,7 +340,7 @@ func runDemo(args []string, stdout, stderr io.Writer, now func() time.Time) int 
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := server.Shutdown(shutdown); err != nil {
-			fmt.Fprintln(stderr, err)
+			fmt.Fprintf(stderr, "redline demo serve: HTTP shutdown on %s: %v\n", address, err)
 			return 1
 		}
 	}
@@ -367,10 +370,11 @@ func validateDemoListen(address string) error {
 	}
 	ip := net.ParseIP(host)
 	if ip == nil || !ip.IsLoopback() {
-		return fmt.Errorf("demo mode only listens on an explicit loopback IP")
+		return fmt.Errorf("host %q is not an explicit loopback IP; demo mode only listens on one such as 127.0.0.1", host)
 	}
-	if port == "7436" {
-		return fmt.Errorf("demo mode refuses Redline's production port 7436")
+	// Compare numerically: "07436" binds the same port as "7436".
+	if number, err := strconv.Atoi(port); err == nil && number == 7436 {
+		return fmt.Errorf("port 7436 is Redline's production port and demo mode refuses it; use 127.0.0.1:7446 or 127.0.0.1:0")
 	}
 	return nil
 }
@@ -378,11 +382,14 @@ func validateDemoListen(address string) error {
 func prepareDemoState(requested string) (string, bool, error) {
 	if requested == "" {
 		root, err := os.MkdirTemp("", "redline-demo-")
-		return root, true, err
+		if err != nil {
+			return "", false, fmt.Errorf("create temporary demo directory: %w", err)
+		}
+		return root, true, nil
 	}
 	root, err := filepath.Abs(requested)
 	if err != nil {
-		return "", false, err
+		return "", false, fmt.Errorf("resolve %s: %w", requested, err)
 	}
 	if production, prodErr := appdir.Default(); prodErr == nil {
 		// Windows paths are case-insensitive; filepath.Abs does not
@@ -392,21 +399,21 @@ func prepareDemoState(requested string) (string, bool, error) {
 			sameDirectory = strings.EqualFold(root, production)
 		}
 		if sameDirectory {
-			return "", false, fmt.Errorf("demo state cannot use Redline's production state directory")
+			return "", false, fmt.Errorf("%s is Redline's production state directory; pass a different empty directory", root)
 		}
 	}
 	entries, err := os.ReadDir(root)
 	if os.IsNotExist(err) {
 		if err := os.MkdirAll(root, 0o700); err != nil {
-			return "", false, err
+			return "", false, fmt.Errorf("create %s: %w", root, err)
 		}
 		return root, false, nil
 	}
 	if err != nil {
-		return "", false, err
+		return "", false, fmt.Errorf("read %s: %w", root, err)
 	}
 	if len(entries) != 0 {
-		return "", false, fmt.Errorf("demo state directory must be empty: %s", root)
+		return "", false, fmt.Errorf("%s must be empty but holds %d entries; pass a new or empty directory", root, len(entries))
 	}
 	return root, false, nil
 }

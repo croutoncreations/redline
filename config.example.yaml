@@ -162,8 +162,8 @@ providers:
     # firesale_max_concurrent_runs: 3
     # pool_concurrency:
     #   model:fable:weekly: 1
-    # Optional explicit aliases. These are the built-in Claude defaults and may
-    # be extended when new Fable model identifiers appear.
+    # Optional explicit aliases. These are the built-in Claude defaults. Any
+    # claude-fable-* model ID also uses this group without being listed.
     model_groups:
       fable:
         aliases: [fable, claude-fable-5, claude-fable-latest]
