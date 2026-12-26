@@ -48,7 +48,7 @@ private struct AccountList: View {
                                         Button(account.disabled ? "Turn on" : "Turn off") { toggling = account }.accessibilityIdentifier("account-toggle-\(account.id)")
                                         Button("Remove", role: .destructive) { removing = account }.accessibilityIdentifier("account-remove-\(account.id)")
                                     }.buttonStyle(.bordered).disabled(unavailable)
-                                } else { Text("This account is still in the Mac’s config file. Check the Redline log on your Mac for details.").font(.caption).foregroundStyle(.secondary) }
+                                } else { Text("This account is read-only here. Check Redline’s configuration on your Mac.").font(.caption).foregroundStyle(.secondary) }
                             }
                         }
                     }
@@ -67,14 +67,14 @@ private struct AccountList: View {
             }
         } message: {
             if toggling?.disabled == true {
-                Text("Redline resumes checking usage. Jobs and automatic resets can resume according to your settings.")
+                Text("Turning this account on lets Redline check usage, start jobs and use resets according to your settings. Older versions may require a restart.")
             } else {
-                Text("Redline stops checking usage, starting jobs and using banked resets automatically. Banked resets can expire unused. Running jobs can finish. You can turn this account back on at any time.")
+                Text("Turning this account off stops usage checks, new jobs and automatic use of banked resets. Banked resets can expire unused. Running jobs can finish. Older versions may require a restart.")
             }
         }
         .confirmationDialog("Remove this account?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
             if let account = removing { Button("Remove account", role: .destructive) { removing = nil; Task { await model.change(.remove(id: account.id)) } } }
-        } message: { Text("Redline stops watching this account and forgets its name and automation settings. Banked resets can expire unused. Usage history stays on your Mac and you stay signed in. Accounts used by task profiles can only be turned off.") }
+        } message: { Text("Removing this account stops monitoring and can clear automation settings. Banked resets can expire unused. History stays on your Mac and you stay signed in. Accounts used by task profiles can only be turned off. Older versions may require a restart.") }
     }
     private func tone(_ value: String) -> Color { value == "good" ? Palette.good : value == "danger" ? Palette.red : value == "warn" ? Palette.amber : .secondary }
 }
@@ -151,7 +151,7 @@ private struct LinkAccountSheet: View {
                 Section(card.id) {
                     TextField("Account ID", text: $id).textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityIdentifier("new-account-id")
                     TextField("Display name", text: $label).accessibilityIdentifier("new-account-label")
-                    Text("Links a card the Mac already reads. No password or token is needed.").font(.caption).foregroundStyle(.secondary)
+                    Text("Links a card the Mac already reads. No password or token is needed. Older versions may require a restart.").font(.caption).foregroundStyle(.secondary)
                 }
                 if let error = model.error { Section { ErrorNotice(message: error) { Task { await model.refresh() } } } }
                 Section {
