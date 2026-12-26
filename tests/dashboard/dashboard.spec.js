@@ -1648,9 +1648,15 @@ test('does not let a primer dialog save until its settings have loaded', async (
   await dialog.getByRole('button', { name: 'Ping now' }).click();
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   state.primerGate = new Promise(resolve => { release = resolve; });
+  // Cancel's click reaches the document handler that closes the usage card,
+  // which then fades out and still counts as visible for a moment. Always
+  // reopen it; checking isVisible() first can skip the click and hang.
   const configure = page.locator('[data-primer-configure="claude-main"]');
-  if (!await configure.isVisible()) await page.getByRole('button', { name: 'Show Claude usage details' }).click();
-  await configure.click();
+  const reopen = async () => {
+    await page.getByRole('button', { name: 'Show Claude usage details' }).click();
+    await configure.click();
+  };
+  await reopen();
   releaseRun();
   await page.waitForTimeout(50);
   await expect(dialog.getByRole('button', { name: 'Ping now' })).toBeDisabled();
@@ -1661,8 +1667,7 @@ test('does not let a primer dialog save until its settings have loaded', async (
   // A failed load keeps the form locked rather than offering stale fields.
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   state.primerError = true;
-  if (!await configure.isVisible()) await page.getByRole('button', { name: 'Show Claude usage details' }).click();
-  await configure.click();
+  await reopen();
   await expect(dialog.locator('#primer-form-error')).toContainText('Could not load primer settings');
   await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
 });
@@ -1840,6 +1845,28 @@ test('focusable help icons expose their help text to assistive technology', asyn
     await expect(icon).toHaveAttribute('role', 'note');
     expect(await icon.getAttribute('aria-label')).toContain(help);
   }
+});
+
+test('expanded usage meters name their window so screen readers can tell them apart', async ({ page }) => {
+  await loadDashboard(page);
+  await page.getByRole('button', { name: 'Show Claude usage details' }).click();
+  const detail = page.locator('[data-provider-id="claude-main"] .provider-detail');
+  await expect(detail.getByRole('progressbar', { name: /^5-hour window: \d+% remaining$/ })).toHaveCount(1);
+  await expect(detail.getByRole('progressbar', { name: /^weekly allowance: \d+% remaining$/ })).toHaveCount(1);
+  await expect(detail.locator('.meter-head span', { hasText: /^Fable · reset inferred$/ })).toHaveCount(1);
+  await expect(detail.getByRole('progressbar', { name: /^Fable weekly allowance · reset inferred: \d+% remaining$/ })).toHaveCount(1);
+  await expect(detail.getByRole('progressbar', { name: /^\d+% remaining$/ })).toHaveCount(0);
+});
+
+test('a Duet balance meter still names its weekly window for screen readers', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  const claude = dashboard.providers.find(item => item.id === 'claude-main');
+  claude.display_balance = '$5.00 left';
+  await loadDashboard(page, { dashboard });
+  await page.getByRole('button', { name: 'Show Claude usage details' }).click();
+  const detail = page.locator('[data-provider-id="claude-main"] .provider-detail');
+  await expect(detail.locator('.meter-head span', { hasText: '$5.00 left' })).toHaveCount(1);
+  await expect(detail.getByRole('progressbar', { name: /^weekly allowance \(\$5\.00 left\): \d+% remaining$/ })).toHaveCount(1);
 });
 
 test('help icon text stays out of the names of the controls they label', async ({ page }) => {

@@ -21,7 +21,13 @@ const duration = (nanos) => {
   const hours = nanos / 3.6e12;
   if (hours >= 24 && hours % 24 === 0) return `${hours/24}d minimum`;
   // Only whole hours read as hours; 90 minutes is "90m", not a rounded "2h".
-  return Number.isInteger(hours) ? `${hours}h minimum` : `${Math.round(nanos/6e10)}m minimum`;
+  if (Number.isInteger(hours)) return `${hours}h minimum`;
+  // The API accepts any positive duration, so name the interval in the largest
+  // unit that divides it exactly instead of rounding it to whole minutes.
+  for (const [unit, size] of [['m', 6e10], ['s', 1e9], ['ms', 1e6], ['us', 1e3]]) {
+    if (nanos % size === 0) return `${nanos/size}${unit} minimum`;
+  }
+  return `${nanos}ns minimum`;
 };
 const title = (value) => String(value || "").replace(/[_-]/g," ").replace(/\b\w/g,c=>c.toUpperCase());
 const dispatchTierLabel = (value) => ({behind:'Standard surplus',well_behind:'High surplus',expiring:'Near expiry',firesale:'Firesale (lots expiring)'}[value] || title(value));
@@ -402,15 +408,17 @@ async function considerFirstRun(data) {
   onboardingEvaluated = true;
   if (!data.tasks.length && !profiles.length && !onboardingStorage.get('dismissed') && !onboardingStorage.get('completed')) await openOnboarding(1);
 }
-function meter(label, remaining, reset) {
+// name is the window's accessible name when the visible label does not say
+// which window it is (a Duet balance such as "$5.00 left").
+function meter(label, remaining, reset, name = label) {
   const value = percent(remaining), tone = value < 15 ? "danger" : value < 35 ? "warn" : "";
-  return `<div><div class="meter-head"><span>${escapeHTML(label)}</span><b>${value}% left</b></div><progress class="meter-progress ${tone}" max="100" value="${value}" aria-label="${value}% remaining"></progress><div class="reset">Resets ${escapeHTML(relative(reset))} · ${escapeHTML(shortTime(reset))}</div></div>`;
+  return `<div><div class="meter-head"><span>${escapeHTML(label)}</span><b>${value}% left</b></div><progress class="meter-progress ${tone}" max="100" value="${value}" aria-label="${escapeHTML(name)}: ${value}% remaining"></progress><div class="reset">Resets ${escapeHTML(relative(reset))} · ${escapeHTML(shortTime(reset))}</div></div>`;
 }
 // A window whose clock has not started: full, with no reset time yet because
 // the provider starts the countdown on first use. Says how the clock runs
 // rather than showing a made-up reset.
 function notStartedMeter(label) {
-  return `<div data-testid="short-window-not-started"><div class="meter-head"><span>${escapeHTML(label)}</span><b>100% left</b></div><progress class="meter-progress" max="100" value="100" aria-label="100% remaining"></progress><div class="reset">Starts on first use · resets 5h after</div></div>`;
+  return `<div data-testid="short-window-not-started"><div class="meter-head"><span>${escapeHTML(label)}</span><b>100% left</b></div><progress class="meter-progress" max="100" value="100" aria-label="${escapeHTML(label)}: 100% remaining"></progress><div class="reset">Starts on first use · resets 5h after</div></div>`;
 }
 // Banked resets are on-demand refills of an exhausted window. Absent means the
 // provider did not report them, which is not the same as zero, so the row is
@@ -849,11 +857,13 @@ function providerCompact(item) {
     else if (snap.short_window_not_started) windows.push(notStartedMeter(`${lastKnown}5-hour window`));
     else if (snap.short_window_unavailable) windows.push('<div data-testid="short-window-unavailable"><div class="meter-head"><span>5-hour window</span><b>unavailable</b></div><div class="reset">Reset time unavailable · dispatch holds until readable</div></div>');
     const duetCredit = item.display_balance;
-    if (snap.weekly) windows.push(meter(`${lastKnown}${duetCredit || (monthly ? 'monthly subscription' : 'weekly allowance')}`,snap.weekly.remaining,snap.weekly.resets_at));
+    const accountWindow = monthly ? 'monthly subscription' : 'weekly allowance';
+    if (snap.weekly) windows.push(meter(`${lastKnown}${duetCredit || accountWindow}`,snap.weekly.remaining,snap.weekly.resets_at,`${lastKnown}${accountWindow}${duetCredit ? ` (${duetCredit})` : ''}`));
     else if (snap.weekly_unavailable) windows.push(`<div data-testid="weekly-not-reported"><div class="meter-head"><span>weekly allowance</span><b>not reported</b></div><div class="reset">Weekly limit not reported for this account · ${item.weekly_policy === 'session_only' ? 'session-only scheduling' : 'dispatch holds'}</div></div>`);
     (snap.allowances || []).filter(window => window.scope === 'model').forEach(window => {
-      const label = `${lastKnown}${window.source_label || title(window.key)}${window.reset_inferred ? ' · reset inferred' : ''}`;
-      windows.push(meter(label,window.remaining,window.resets_at));
+      const model = `${lastKnown}${window.source_label || title(window.key)}`, inferred = window.reset_inferred ? ' · reset inferred' : '';
+      const period = { weekly: ' weekly allowance', monthly: ' monthly allowance' }[window.role] || '';
+      windows.push(meter(`${model}${inferred}`,window.remaining,window.resets_at,`${model}${period}${inferred}`));
     });
     const resets = bankedResets(snap);
     if (resets) windows.push(resets);

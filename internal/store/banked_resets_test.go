@@ -10,6 +10,7 @@ import (
 
 	"github.com/croutoncreations/redline/internal/decision"
 	"github.com/croutoncreations/redline/internal/store"
+	"github.com/croutoncreations/redline/internal/store/storetest"
 	_ "modernc.org/sqlite"
 )
 
@@ -17,7 +18,7 @@ import (
 // unless it is written and read on every path. This happened to banked resets
 // once already on the mobile branch.
 func TestBankedResetsSurviveEveryReadPath(t *testing.T) {
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +66,7 @@ func TestBankedResetsSurviveEveryReadPath(t *testing.T) {
 }
 
 func TestBankedResetDetailsSurviveEveryReadPath(t *testing.T) {
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +104,7 @@ func TestBankedResetDetailsSurviveEveryReadPath(t *testing.T) {
 
 func TestCorruptBankedResetDetailsDoNotBlockSnapshotReads(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "redline.db")
-	db, err := store.Open(path)
+	db, err := storetest.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
