@@ -1534,6 +1534,9 @@ function installHermesModels() {
   const harness = harnessCatalog.find(item => item.id === 'hermes');
   if (harness) harness.models = {...(harness.models || {}),[provider]:models};
 }
+// Counts profile form switches, so a slow response for a profile the user has
+// since left cannot fill the form that now belongs to another one.
+let profileFormSeq = 0;
 async function discoverSelectedHermes(selectedProfile='',selectedProject='',selectedModel='default') {
   const connection = $('#profile-runtime-connection').value;
   if (!connection) {
@@ -1542,10 +1545,13 @@ async function discoverSelectedHermes(selectedProfile='',selectedProject='',sele
   }
   $('#profile-hermes-status').textContent = 'Connecting to Hermes Gateway…';
   const provider = providerKind(), providerSlug = provider === 'codex' ? 'openai-codex' : provider === 'claude' ? 'anthropic' : '';
-  hermesDiscovery = await apiRequest(`/v1/runtime-connections/${encodeURIComponent(connection)}/discover`,{
+  const token = profileFormSeq;
+  const discovery = await apiRequest(`/v1/runtime-connections/${encodeURIComponent(connection)}/discover`,{
     method:'POST',
     body:JSON.stringify({provider:providerSlug,include_models:true,model_limit:200})
-  }).catch(error => { error.hermesDiscovery = true; throw error; });
+  }).catch(error => { if (token !== profileFormSeq) return null; error.hermesDiscovery = true; throw error; });
+  if (token !== profileFormSeq) return;
+  hermesDiscovery = discovery;
   $('#profile-runtime-profile').innerHTML = (hermesDiscovery.profiles || []).map(item =>
     `<option value="${escapeHTML(item.name)}">${escapeHTML(item.name)} · ${escapeHTML(item.provider || 'provider')} / ${escapeHTML(item.model || 'default')}</option>`
   ).join('');
@@ -2126,7 +2132,7 @@ function updateHarnessFields(selectedModelValue) {
   else setModelControl(harness, selectedModelValue || 'default');
 }
 function resetProfileForm() {
-  editingProfile = ''; $('#profile-form').reset(); $('#profile-id').disabled = false; $('#profile-id').value = '';
+  ++profileFormSeq; editingProfile = ''; $('#profile-form').reset(); $('#profile-id').disabled = false; $('#profile-id').value = '';
   $('#profile-provider').innerHTML = providerAccounts.map(id => `<option value="${escapeHTML(id)}">${escapeHTML(id)}</option>`).join('');
   setHarnessControl(preferredHarness()); $('#profile-workspace').value = 'git-worktree'; $('#profile-budget-group').value = ''; $('#profile-context-concurrency').value = 1;
   updateHarnessFields(preferredModel($('#profile-harness').value)); updateProfileExample(); populateRepositoryChoices(); $('#delete-profile').hidden = true; showProfileError(''); renderProfiles();
@@ -2136,8 +2142,11 @@ async function openProfiles() {
   catch (error) { $('#error-banner').hidden = false; $('#error-banner').textContent = `Could not load profiles: ${error.message}`; }
 }
 async function editProfile(id) {
+  const token = ++profileFormSeq;
   try {
-    const profile = await apiRequest(`/v1/profiles/${encodeURIComponent(id)}`); editingProfile = id; showProfileError('');
+    const profile = await apiRequest(`/v1/profiles/${encodeURIComponent(id)}`);
+    if (token !== profileFormSeq) return;
+    editingProfile = id; showProfileError('');
     $('#profile-provider').innerHTML = providerAccounts.map(account => `<option value="${escapeHTML(account)}">${escapeHTML(account)}</option>`).join('');
     $('#profile-id').value = profile.id; $('#profile-id').disabled = true; $('#profile-provider').value = profile.provider_account_id;
     setHarnessControl(profile.harness_type || preferredHarness()); updateHarnessFields(profile.model || 'default'); $('#profile-budget-group').value = profile.budget_model_group || '';
@@ -2148,6 +2157,7 @@ async function editProfile(id) {
         $('#profile-session-mode').value = context.session_mode || 'isolated';
         $('#profile-context-concurrency').value = context.max_concurrent_runs || 1;
         await discoverSelectedHermes(context.profile,context.project,profile.model || 'default');
+        if (token !== profileFormSeq) return;
       }
     }
     $('#profile-workspace').value = profile.workspace_provider || 'devx'; $('#profile-repository').value = profile.repository || ''; $('#profile-base-branch').value = profile.base_branch || '';
@@ -2155,7 +2165,7 @@ async function editProfile(id) {
     $('#profile-cleanup').value = profile.cleanup_policy || ''; $('#profile-require-clean').checked = !!profile.require_clean;
     $('#profile-harness-command').value = profile.harness_command || ''; $('#profile-harness-args').value = (profile.harness_args || []).join('\n'); $('#profile-workspace-args').value = (profile.workspace_args || []).join('\n');
     $('#profile-prepare').value = profile.prepare_command || ''; $('#profile-finalize').value = profile.finalize_command || ''; $('#profile-on-usage-limit').value = profile.on_usage_limit_command || ''; $('#profile-retry-usage-limit').checked = !!profile.retry_after_usage_limit; $('#delete-profile').hidden = false; renderProfiles();
-  } catch (error) { showProfileError(error.message,!!error.hermesDiscovery); }
+  } catch (error) { if (token === profileFormSeq) showProfileError(error.message,!!error.hermesDiscovery); }
 }
 async function saveProfile(event) {
   event.preventDefault(); showProfileError('');

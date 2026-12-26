@@ -1348,6 +1348,42 @@ test('imports Hermes Desktop and creates a remote profile from discovered contex
   });
 });
 
+test('a slow Hermes discovery does not overwrite a profile opened after it', async ({ page }) => {
+  const profiles = [
+    { id: 'hermes-remote', provider_account_id: 'codex-main', agent_context_id: 'hermes-remote-context', harness_type: 'hermes', model: 'openai-codex/gpt-5.6-sol', workspace_provider: 'runtime-owned', repository: '/srv/hermes-repo', base_branch: 'hermes-branch' },
+    { id: 'codex-local', provider_account_id: 'codex-main', harness_type: 'codex-cli', model: 'gpt-5.5', workspace_provider: 'git-worktree', repository: '/home/tester/local-repo', base_branch: 'main' },
+  ];
+  const state = await loadDashboard(page, {
+    profiles,
+    runtimeConnections: [{ id: 'hermes-desktop', runtime: 'hermes', transport: 'gateway', url: 'http://hermes.test:9119' }],
+    agentContexts: [{ id: 'hermes-remote-context', runtime_connection_id: 'hermes-desktop', profile: 'default', session_mode: 'isolated' }],
+  });
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route('**/v1/runtime-connections/*/discover', async route => { await gate; await route.fallback(); });
+
+  await page.getByRole('button', { name: 'Profiles' }).click();
+  const discovery = page.waitForRequest('**/discover');
+  await page.locator('[data-profile="hermes-remote"]').click();
+  await discovery;
+  await page.locator('[data-profile="codex-local"]').click();
+  await expect(page.locator('#profile-repository')).toHaveValue('/home/tester/local-repo');
+
+  const answered = page.waitForResponse('**/discover');
+  release();
+  await (await answered).finished();
+  await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 0)));
+
+  await expect(page.locator('#profile-id')).toHaveValue('codex-local');
+  await expect(page.locator('#profile-repository')).toHaveValue('/home/tester/local-repo');
+  await expect(page.locator('#profile-base-branch')).toHaveValue('main');
+  await expect(page.locator('#profile-workspace')).toHaveValue('git-worktree');
+  await expect(page.locator('#profile-model-choice')).toHaveValue('gpt-5.5');
+  await page.getByRole('button', { name: 'Save profile' }).click();
+  await expect.poll(() => state.requests.find(item => item.method === 'PATCH' && item.path === '/v1/profiles/codex-local')?.body)
+    .toMatchObject({ repository: '/home/tester/local-repo', base_branch: 'main', workspace_provider: 'git-worktree', model: 'gpt-5.5' });
+});
+
 test('selects a discovered existing Hermes job for a scheduled task', async ({ page }) => {
   const state = await loadDashboard(page, {
     profiles: [...profileFixture(), {
