@@ -81,8 +81,11 @@ path or query string) and returns `{"status":"pending"|"redeemed"|"expired"}`; a
 The `/v1/relay/*` endpoints back `redline relay` and the dashboard's relay settings; every one
 returns `503` (`management_unavailable`) when the service cannot manage the relay.
 `GET /v1/relay/status` returns the relay state. `POST /v1/relay/configure` takes
-`{"mode":"hosted"|"self_hosted"|"off","url","license_key","label"}` (`url` and `license_key` are
-optional and the key is never echoed) and returns the new state. `GET /v1/relay/devices` returns
+`{"mode":"hosted"|"self_hosted"|"off","url","license_key","label"}` and returns the new state; the
+key is never echoed. `hosted` rejects a `url`, and a switch to it from another mode needs an
+explicit `license_key` even when one is saved (`license_key_required`, `409`). `self_hosted`
+requires a custom `url` and rejects a `license_key`. `off` rejects all three of `url`,
+`license_key` and `label`. A request that breaks these rules gets `400` (`invalid_request`). `GET /v1/relay/devices` returns
 `{"devices":[...]}`, the Macs activated on the license, and `DELETE /v1/relay/devices/{id}` removes
 one (`204`). `POST /v1/relay/portal` returns `{"url":"..."}`, a fresh short-lived subscription
 portal link. `POST /v1/relay/deactivate` releases this Mac's seat and returns the state.
