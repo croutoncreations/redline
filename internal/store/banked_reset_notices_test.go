@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/croutoncreations/redline/internal/store"
+	"github.com/croutoncreations/redline/internal/store/storetest"
 )
 
 func TestBankedResetNoticesMigrationUpgradesV28(t *testing.T) {
@@ -58,12 +59,12 @@ func TestBankedResetNoticesMigrationUpgradesV28(t *testing.T) {
 
 func TestRecordBankedResetNoticeConcurrentClaims(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "redline.db")
-	first, err := store.Open(path)
+	first, err := storetest.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer first.Close()
-	second, err := store.Open(path)
+	second, err := storetest.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}

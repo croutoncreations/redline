@@ -62,6 +62,12 @@ func runPrimer(client apiclient.Client, args []string, stdout, stderr io.Writer)
 	if err := flags.Parse(rest); err != nil {
 		return 1
 	}
+	// Parsing stops at the first stray argument, which would silently drop
+	// every flag after it.
+	if flags.NArg() != 0 {
+		fmt.Fprintf(stderr, "unexpected argument %q; write comma-separated values without spaces or quote them\n", flags.Arg(0))
+		return 1
+	}
 	if *provider == "" {
 		fmt.Fprintln(stderr, "--provider is required")
 		return 1

@@ -90,7 +90,7 @@ final class NativeNotificationController {
     private func enqueue(_ event: NotificationDelivery) async -> Bool {
         let content = UNMutableNotificationContent()
         content.title = event.title
-        content.body = event.message
+        content.body = event.localizedMessage()
         content.sound = event.hasSound ? .default : nil
         content.userInfo = ["open_dashboard": true]
         let identifier = event.identifier

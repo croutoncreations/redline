@@ -13,6 +13,7 @@ import (
 
 	"github.com/croutoncreations/redline/internal/domain"
 	"github.com/croutoncreations/redline/internal/store"
+	"github.com/croutoncreations/redline/internal/store/storetest"
 )
 
 func TestDispatchCandidatesOrdersByPriorityThenQueueSequence(t *testing.T) {
@@ -772,7 +773,7 @@ func TestRestartRecoveryPreservesWorkspaceAndIsIdempotent(t *testing.T) {
 	t.Parallel()
 	databasePath := filepath.Join(t.TempDir(), "redline.db")
 	now := time.Date(2026, 7, 16, 18, 0, 0, 0, time.UTC)
-	db, err := store.Open(databasePath)
+	db, err := storetest.Open(databasePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -800,7 +801,7 @@ func TestRestartRecoveryPreservesWorkspaceAndIsIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	db, err = store.Open(databasePath)
+	db, err = storetest.Open(databasePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -844,7 +845,7 @@ func TestRestartRecoveryPreservesWorkspaceAndIsIdempotent(t *testing.T) {
 // SetTaskControl.  It covers three previously untested branches:
 //   - retry on a failed task succeeds and re-enters it behind all queued tasks
 //     (queue_sequence > every other task's sequence, so it won't jump the queue)
-//   - retry on a non-failed task returns ErrNotFound (state guard prevents misuse)
+//   - retry on a non-failed task returns ErrConflict (state guard prevents misuse)
 //   - an unknown action string returns an error immediately
 func TestRetryControlRequeuesFailedTaskAtQueueBottom(t *testing.T) {
 	db := openTaskDB(t)
@@ -917,9 +918,9 @@ func TestRetryControlRequeuesFailedTaskAtQueueBottom(t *testing.T) {
 		t.Fatalf("eligible order = %v; want %v (retried tasks go to queue bottom)", ids, want)
 	}
 
-	// --- retry on a non-failed (queued) task must return ErrNotFound ---
-	if err := db.SetTaskControl(ctx, "ahead-1", "retry", now.Add(3*time.Minute)); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("retry queued task: got %v, want ErrNotFound", err)
+	// --- retry on a non-failed (queued) task must be refused as a conflict ---
+	if err := db.SetTaskControl(ctx, "ahead-1", "retry", now.Add(3*time.Minute)); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("retry queued task: got %v, want ErrConflict", err)
 	}
 
 	// --- unknown action must return an error ---
@@ -1022,7 +1023,7 @@ func TestCreateTaskRejectsInvalidDefinitions(t *testing.T) {
 
 func openTaskDB(t *testing.T) *store.DB {
 	t.Helper()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
