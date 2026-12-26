@@ -1228,3 +1228,33 @@ test('a refused dispatch for the previous provider does not replace the selected
   await expect(page.locator('#m-error-banner')).toContainText('no longer eligible');
   await expectCodexQueue(page);
 });
+
+test('View Queue for a second account keeps the picker and Run buttons in sync', async ({ page }) => {
+  const state = await loadMobileDashboard(page, { candidates: queueFixtures() });
+  await page.locator('[data-action="view-queue"][data-provider="codex-main"]').click();
+  await expectCodexQueue(page);
+  await page.evaluate(d => window.__redlineEventSources[0].emit('dashboard', d), state.dashboard);
+  await expectCodexQueue(page);
+});
+
+test('a removed account cannot replace the fallback queue after a live update', async ({ page }) => {
+  const state = await loadMobileDashboard(page, { candidates: queueFixtures() });
+  const slow = await holdResponse(page, '**/v1/providers/claude-main/candidates',
+    { status: 200, body: JSON.stringify(state.candidates['claude-main']) });
+  await page.locator('#m-tab-queue').click();
+  await slow.requested;
+  const next = { ...state.dashboard, providers: state.dashboard.providers.filter(p => p.id === 'codex-main') };
+  await page.evaluate(d => window.__redlineEventSources[0].emit('dashboard', d), next);
+  await slow.release();
+  await expectCodexQueue(page);
+});
+
+test('the queue clears when the last account disappears', async ({ page }) => {
+  const state = await loadMobileDashboard(page, { candidates: queueFixtures() });
+  await page.locator('#m-tab-queue').click();
+  await expect(page.getByTestId('candidate-audit-auth')).toBeVisible();
+  await page.evaluate(d => window.__redlineEventSources[0].emit('dashboard', d), { ...state.dashboard, providers: [] });
+  await expect(page.locator('#m-candidates-list')).toBeEmpty();
+  await expect(page.locator('#m-next-up')).toBeHidden();
+  await expect(page.locator('#m-snapshot-meta')).toHaveText('No accounts available');
+});
