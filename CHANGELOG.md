@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- Manage accounts in dashboard **Settings > Accounts**: add, rename, switch off, switch on and remove them. Account changes from the dashboard, Android and CLI now apply immediately, without a restart. Running jobs finish, and a reset already being used completes.
+
 - Choose what happens when a banked reset is about to expire, per account, in dashboard Settings: use it automatically, get a reminder, or do nothing. Changes apply without a restart and take priority over `banked_resets` in the config file. If Settings shows them as view only on your own computer, reopen the dashboard from the Mac app or with `redline dashboard`.
 
 - Choose which notifications you get. **Notifications…** in the macOS menu bar now has a switch for
@@ -22,6 +24,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Start five-hour windows on a schedule or after each reset from the dashboard or CLI. The optional window primer supports Claude Code and Antigravity’s shared Claude and GPT pool.
 
 ### Changed
+
+- All accounts now live in `accounts.yaml`, so every account can be renamed, switched off or removed
+  from the apps and CLI, including ones first written in `redline.yaml`. When the service starts, it
+  backs up both files and moves accounts from `providers:` in `redline.yaml` with all their settings;
+  other settings and comments stay. Accounts you add there later move at the next start. If anything
+  is wrong, nothing changes and the service log says why. Paired devices can now edit these accounts
+  too. To downgrade, [restore the backups](docs/getting-started.md#where-accounts-live) first. Config
+  files that share a folder now need their own `accounts_file:`.
 
 - `redline demo serve` errors now start with the command and name the failing value: the address that is already in use (with a hint to pick another), the state directory that is not empty, or the scenario that does not exist.
 
@@ -68,11 +78,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
-- The dashboard job dialog no longer lets a slow Hermes host, asked about a previously selected profile, replace or clear the existing-job list of the profile now selected.
+- `redline account add`, `edit`, `add-profile`, `add-openai-credits` and `add-claude-credits` now
+  stop at a stray argument, such as the second word of an unquoted `--label`. Before, they reported
+  success but ignored every flag after it, including `--card` and `--dry-run`.
+
+- The MCP `redline_task_create` tool no longer says it created a queued task when it saved a disabled draft. It now says the task is disabled and will not run until enabled.
+
+- The Android app no longer shows a job as failed, or counts it under failures, when `on_usage_limit_command` finished it after the harness hit its usage limit.
+
+- The MCP `redline_scheduler_dispatch` tool no longer says "Dispatched" when nothing was launched. Its summary now names the new run, or says no job was launched and why.
+
+- `redline primer` now rejects unexpected arguments. Before, it silently ignored them and every flag after them: `--at 06:00, 11:00` saved only 06:00, and `--enable false` turned the primer on.
+
+- `redline later` and `redline task add --profile auto` run with `GIT_DIR` or `GIT_WORK_TREE` set (for
+  example from a Git hook) no longer match the profile against the wrong directory, which could queue
+  the job for another repository.
+- A service started with `GIT_DIR`, `GIT_WORK_TREE` or similar set (for example from a Git hook) no longer passes them to agent runs, workspace hooks or DevX. An agent's commits could land in that other repository instead of its workspace.
 - Disabling a running job, or retrying a job that isn't waiting for a retry, now answers 409
   conflict and names the job's state, instead of saying the job was not found.
 - Using a banked reset after restarting Redline no longer asks the provider for the reset list again
   while an earlier failed request (such as a rate limit) is still being waited out.
+- The dashboard job dialog no longer lets a slow Hermes host, asked about a previously selected profile, replace or clear the existing-job list of the profile now selected.
 - The mobile dashboard's Queue tab no longer shows another account's jobs when you switch accounts before the previous queue has loaded.
 - Importing a Hermes Desktop session no longer fails or reads the wrong file when the Hermes Cookies path contains `#` or `%`.
 - A run summary that links a pull request as `[https://…](https://…)` now saves

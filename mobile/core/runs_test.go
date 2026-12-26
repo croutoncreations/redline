@@ -141,7 +141,7 @@ func TestRunListViewCountsFailures(t *testing.T) {
 }
 
 // A result manifest names its own outcome, so a successful run need not say
-// "completed". Only the run state and exit code say whether it worked, unless
+// "completed". Only the run state says whether it worked, unless
 // the manifest itself reports failure.
 func TestFetchRunsAcceptsCustomOutcomeOnSuccessfulRun(t *testing.T) {
 	body := `[
@@ -166,6 +166,28 @@ func TestFetchRunsAcceptsCustomOutcomeOnSuccessfulRun(t *testing.T) {
 	}
 	if view.FailedCount != 1 {
 		t.Errorf("failed count = %d, want 1", view.FailedCount)
+	}
+}
+
+// A run that on_usage_limit_command finished is stored as completed, but keeps
+// the exit code of the harness that stopped at the usage limit.
+func TestFetchRunsShowsHandedOffRunAsSucceeded(t *testing.T) {
+	body := `[
+	  {"id":"a1111111","task_id":"t","state":"completed","outcome":"handed_off","exit_code":1,"started_at":"2026-09-02T11:00:00Z","completed_at":"2026-09-02T11:01:00Z"}
+	]`
+	server, _ := runsServer(t, body, http.StatusOK)
+
+	raw, err := NewClient(server.URL, "token").FetchRuns()
+	if err != nil {
+		t.Fatalf("FetchRuns: %v", err)
+	}
+	var view RunListView
+	if err := json.Unmarshal([]byte(raw), &view); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if !view.Runs[0].Succeeded || view.FailedCount != 0 {
+		t.Errorf("succeeded = %v, failed count = %d; a handed-off run must read as succeeded",
+			view.Runs[0].Succeeded, view.FailedCount)
 	}
 }
 
