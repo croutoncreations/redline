@@ -698,3 +698,41 @@ func TestClaudeAdapterIgnoresNotLoggedInTextInToolOutput(t *testing.T) {
 		t.Fatalf("a task's own tool output was read as a signed-out session: %q", result.Failure)
 	}
 }
+
+type codexOutputRunner struct{ stdout, stderr string }
+
+func (r codexOutputRunner) Run(_ context.Context, command redprocess.Command) (int, error) {
+	_, _ = io.WriteString(command.Stdout, r.stdout)
+	_, _ = io.WriteString(command.Stderr, r.stderr)
+	return 1, nil
+}
+
+func TestCodexAdapterReadsSignOutOnlyFromCodexItself(t *testing.T) {
+	const signedOut = "Codex CLI is signed out. Run `codex login`, then retry this job."
+	const toolOutput = `{"type":"item.completed","item":{"type":"command_execution","command":"gh auth status","aggregated_output":"You are not logged into any GitHub hosts. To log in, run: gh auth login","exit_code":1}}` + "\n"
+	for _, test := range []struct {
+		name, stdout, stderr, want string
+	}{
+		{name: "task command output", stdout: toolOutput +
+			`{"type":"turn.failed","error":{"message":"stream disconnected before completion"}}` + "\n"},
+		{name: "agent message", stdout: `{"type":"item.completed","item":{"type":"agent_message","text":"The API returns \"login required\" for anonymous users."}}` + "\n"},
+		{name: "stderr", stderr: "Error: Not logged in. Run `codex login` or set CODEX_API_KEY.\n", want: signedOut},
+		{name: "error event", stdout: `{"type":"error","message":"Not logged in"}` + "\n", want: signedOut},
+		{name: "failed turn", stdout: `{"type":"turn.failed","error":{"message":"Login required"}}` + "\n", want: signedOut},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			result, err := (harness.Adapter{Runner: codexOutputRunner{test.stdout, test.stderr}}).Run(t.Context(), harness.Request{
+				RunID: "run-codex", OutputDirectory: t.TempDir(),
+				Task:      domain.Task{ID: "task", Prompt: "open a pr"},
+				Profile:   domain.ExecutionProfile{HarnessType: "codex-cli"},
+				Workspace: domain.Workspace{Directory: "/tmp/work"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Failure != test.want {
+				t.Fatalf("failure = %q, want %q", result.Failure, test.want)
+			}
+		})
+	}
+}

@@ -21,7 +21,13 @@ const duration = (nanos) => {
   const hours = nanos / 3.6e12;
   if (hours >= 24 && hours % 24 === 0) return `${hours/24}d minimum`;
   // Only whole hours read as hours; 90 minutes is "90m", not a rounded "2h".
-  return Number.isInteger(hours) ? `${hours}h minimum` : `${Math.round(nanos/6e10)}m minimum`;
+  if (Number.isInteger(hours)) return `${hours}h minimum`;
+  // The API accepts any positive duration, so name the interval in the largest
+  // unit that divides it exactly instead of rounding it to whole minutes.
+  for (const [unit, size] of [['m', 6e10], ['s', 1e9], ['ms', 1e6], ['us', 1e3]]) {
+    if (nanos % size === 0) return `${nanos/size}${unit} minimum`;
+  }
+  return `${nanos}ns minimum`;
 };
 const title = (value) => String(value || "").replace(/[_-]/g," ").replace(/\b\w/g,c=>c.toUpperCase());
 const dispatchTierLabel = (value) => ({behind:'Standard surplus',well_behind:'High surplus',expiring:'Near expiry',firesale:'Firesale (lots expiring)'}[value] || title(value));
@@ -402,15 +408,17 @@ async function considerFirstRun(data) {
   onboardingEvaluated = true;
   if (!data.tasks.length && !profiles.length && !onboardingStorage.get('dismissed') && !onboardingStorage.get('completed')) await openOnboarding(1);
 }
-function meter(label, remaining, reset) {
+// name is the window's accessible name when the visible label does not say
+// which window it is (a Duet balance such as "$5.00 left").
+function meter(label, remaining, reset, name = label) {
   const value = percent(remaining), tone = value < 15 ? "danger" : value < 35 ? "warn" : "";
-  return `<div><div class="meter-head"><span>${escapeHTML(label)}</span><b>${value}% left</b></div><progress class="meter-progress ${tone}" max="100" value="${value}" aria-label="${value}% remaining"></progress><div class="reset">Resets ${escapeHTML(relative(reset))} · ${escapeHTML(shortTime(reset))}</div></div>`;
+  return `<div><div class="meter-head"><span>${escapeHTML(label)}</span><b>${value}% left</b></div><progress class="meter-progress ${tone}" max="100" value="${value}" aria-label="${escapeHTML(name)}: ${value}% remaining"></progress><div class="reset">Resets ${escapeHTML(relative(reset))} · ${escapeHTML(shortTime(reset))}</div></div>`;
 }
 // A window whose clock has not started: full, with no reset time yet because
 // the provider starts the countdown on first use. Says how the clock runs
 // rather than showing a made-up reset.
 function notStartedMeter(label) {
-  return `<div data-testid="short-window-not-started"><div class="meter-head"><span>${escapeHTML(label)}</span><b>100% left</b></div><progress class="meter-progress" max="100" value="100" aria-label="100% remaining"></progress><div class="reset">Starts on first use · resets 5h after</div></div>`;
+  return `<div data-testid="short-window-not-started"><div class="meter-head"><span>${escapeHTML(label)}</span><b>100% left</b></div><progress class="meter-progress" max="100" value="100" aria-label="${escapeHTML(label)}: 100% remaining"></progress><div class="reset">Starts on first use · resets 5h after</div></div>`;
 }
 // Banked resets are on-demand refills of an exhausted window. Absent means the
 // provider did not report them, which is not the same as zero, so the row is
@@ -539,9 +547,13 @@ function policyControl(item, provider) {
   const options = Object.keys(policyCatalog).sort().map(name =>
     `<option value="${escapeHTML(name)}"${selected === name ? ' selected' : ''}>${escapeHTML(title(name))}</option>`
   ).join('');
+  // Without its own option a removed override would read as Default, and
+  // picking Default would then not register as a change.
+  const missing = selected && !policyCatalog[selected]
+    ? `<option value="${escapeHTML(selected)}" selected disabled>${escapeHTML(title(selected))} · not configured</option>` : '';
   const configured = policyCatalog[item.policy] || {};
   const reserve = configured.rolling_reserve == null ? '' : ` · preserves ${percent(configured.rolling_reserve)}% of the current window`;
-  return `<span class="policy-control"><label><span>Dispatch policy <i class="help" tabindex="0" data-help="Policies control how early Redline admits background work and how much short-window capacity it protects. Choose Default to follow YAML configuration.">?</i></span><select data-provider-policy="${escapeHTML(item.id)}" aria-label="${escapeHTML(title(provider))} dispatch policy"><option value=""${selected === '' ? ' selected' : ''}>Default · ${escapeHTML(title(defaultPolicy))}</option>${options}</select></label><small>Using ${escapeHTML(title(item.policy))} via ${escapeHTML(item.policy_source)}${escapeHTML(reserve)}</small></span>`;
+  return `<span class="policy-control"><label><span>Dispatch policy <i class="help" tabindex="0" data-help="Policies control how early Redline admits background work and how much short-window capacity it protects. Choose Default to follow YAML configuration.">?</i></span><select data-provider-policy="${escapeHTML(item.id)}" aria-label="${escapeHTML(title(provider))} dispatch policy"><option value=""${selected === '' ? ' selected' : ''}>Default · ${escapeHTML(title(defaultPolicy))}</option>${missing}${options}</select></label><small>Using ${escapeHTML(title(item.policy))} via ${escapeHTML(item.policy_source)}${escapeHTML(reserve)}</small></span>`;
 }
 const primerTime = (value, zone, weekday) => {
   if (!value) return '—';
@@ -845,11 +857,13 @@ function providerCompact(item) {
     else if (snap.short_window_not_started) windows.push(notStartedMeter(`${lastKnown}5-hour window`));
     else if (snap.short_window_unavailable) windows.push('<div data-testid="short-window-unavailable"><div class="meter-head"><span>5-hour window</span><b>unavailable</b></div><div class="reset">Reset time unavailable · dispatch holds until readable</div></div>');
     const duetCredit = item.display_balance;
-    if (snap.weekly) windows.push(meter(`${lastKnown}${duetCredit || (monthly ? 'monthly subscription' : 'weekly allowance')}`,snap.weekly.remaining,snap.weekly.resets_at));
+    const accountWindow = monthly ? 'monthly subscription' : 'weekly allowance';
+    if (snap.weekly) windows.push(meter(`${lastKnown}${duetCredit || accountWindow}`,snap.weekly.remaining,snap.weekly.resets_at,`${lastKnown}${accountWindow}${duetCredit ? ` (${duetCredit})` : ''}`));
     else if (snap.weekly_unavailable) windows.push(`<div data-testid="weekly-not-reported"><div class="meter-head"><span>weekly allowance</span><b>not reported</b></div><div class="reset">Weekly limit not reported for this account · ${item.weekly_policy === 'session_only' ? 'session-only scheduling' : 'dispatch holds'}</div></div>`);
     (snap.allowances || []).filter(window => window.scope === 'model').forEach(window => {
-      const label = `${lastKnown}${window.source_label || title(window.key)}${window.reset_inferred ? ' · reset inferred' : ''}`;
-      windows.push(meter(label,window.remaining,window.resets_at));
+      const model = `${lastKnown}${window.source_label || title(window.key)}`, inferred = window.reset_inferred ? ' · reset inferred' : '';
+      const period = { weekly: ' weekly allowance', monthly: ' monthly allowance' }[window.role] || '';
+      windows.push(meter(`${model}${inferred}`,window.remaining,window.resets_at,`${model}${period}${inferred}`));
     });
     const resets = bankedResets(snap);
     if (resets) windows.push(resets);
@@ -1690,6 +1704,128 @@ function saveResetSettings(event) {
     remind_before:$('#reset-remind').value.split(',').map(value => value.trim()).filter(Boolean),
   })});
 }
+const ACCOUNT_STATES = { ok:'On', stale:'Out of date', signed_out:'Signed out', error:"Can't read usage", no_data:'Waiting for first reading' };
+let accountsView = { accounts:[] }, accountsLoadSeq = 0, editingAccount = null, savingAccount = false, cardLoadSeq = 0, confirmedChange = null, confirmOpener = null;
+const accountName = account => account.label || account.id;
+function accountState(account) {
+  if (account.pending) return 'Restart needed';
+  return account.disabled ? 'Off' : ACCOUNT_STATES[account.status] || 'On';
+}
+function renderAccountList(view) {
+  accountsView = view;
+  const note = $('#account-settings-note');
+  note.textContent = view.restart_required ? 'The accounts file was changed outside Redline. Restart Redline to apply that.' : '';
+  note.hidden = !note.textContent;
+  $('#account-list').innerHTML = view.accounts.map(account => {
+    const problem = !account.disabled && ['signed_out','error'].includes(account.status);
+    return `<button type="button" class="quiet-button" data-account="${escapeHTML(account.id)}"><span>${escapeHTML(accountName(account))}<small>${escapeHTML(title(account.provider))}${account.label ? ` · ${escapeHTML(account.id)}` : ''}</small></span><b${problem ? ' class="problem"' : ''}>${escapeHTML(accountState(account))} ›</b></button>`;
+  }).join('');
+}
+async function loadAccounts() {
+  const token = ++accountsLoadSeq;
+  try {
+    const view = await apiRequest('/v1/accounts');
+    if (token === accountsLoadSeq) renderAccountList(view);
+  } catch (error) {
+    if (token !== accountsLoadSeq) return;
+    $('#account-settings-note').hidden = false;
+    $('#account-settings-note').textContent = `Could not load accounts: ${error.message}`;
+  }
+}
+function showAccountError(message) {
+  $('#account-form-error').hidden = !message; $('#account-form-error').textContent = message || '';
+}
+function closeAccountConfirm() {
+  confirmedChange = null; $('#account-confirm').hidden = true;
+}
+function openAccount(account) {
+  editingAccount = account;
+  const adding = !account, locked = !adding && account.origin !== 'managed';
+  $('#account-form').reset(); showAccountError(''); closeAccountConfirm();
+  $('#account-dialog-title').textContent = adding ? 'Add account' : accountName(account);
+  document.querySelectorAll('.account-new').forEach(element => { element.hidden = !adding; });
+  $('#account-status').hidden = $('#account-sign-in').hidden = adding;
+  $('#toggle-account').hidden = $('#remove-account').hidden = adding || locked;
+  $('#save-account').hidden = locked; $('#account-label').disabled = locked;
+  $('#save-account').textContent = adding ? 'Add account' : 'Save';
+  if (adding) loadAccountCards();
+  else {
+    $('#account-label').value = account.label || '';
+    $('#toggle-account').textContent = account.disabled ? 'Turn on' : 'Turn off…';
+    const error = !account.disabled && account.last_error ? ` · ${account.last_error}` : '';
+    $('#account-status').textContent = `${title(account.provider)} · ${account.id} · ${accountState(account)}${error}`;
+    $('#account-sign-in').textContent = account.sign_in || '';
+    if (locked) showAccountError('View only. This account is still in the config file. The Redline service log says why it could not be moved.');
+  }
+  $('#account-dialog').showModal();
+}
+async function loadAccountCards() {
+  const token = ++cardLoadSeq, provider = $('#account-provider').value, select = $('#account-card'), note = $('#account-card-note');
+  const defaultLogin = `<option value="">Default ${escapeHTML(title(provider))} login</option>`;
+  select.innerHTML = defaultLogin; note.textContent = 'Looking for more logins in OpenUsage…';
+  let found;
+  try { found = await apiRequest(`/v1/accounts/discover/${provider}`); }
+  catch (error) { found = { error:error.message }; }
+  if (token !== cardLoadSeq) return;
+  const chosen = select.value;
+  // OpenUsage's bare provider card is the default login, listed above.
+  const cards = (found.cards || []).filter(card => card.id !== provider);
+  select.innerHTML = defaultLogin + cards.map(card => `<option value="${escapeHTML(card.id)}"${card.linked_account ? ' disabled' : ''}>${escapeHTML(card.id)}${card.plan ? ` · ${escapeHTML(card.plan)}` : ''}${card.linked_account ? ` · used by ${escapeHTML(card.linked_account)}` : ''}</option>`).join('');
+  select.value = chosen;
+  note.textContent = found.error || (cards.length ? '' : found.hint || '');
+}
+async function changeAccount(path, options) {
+  // A sent change can't be taken back, so closing waits for its result.
+  const controls = document.querySelectorAll('#account-form button, #account-form input, #account-form select');
+  const setSaving = saving => { savingAccount = saving; controls.forEach(control => { control.disabled = saving; }); };
+  const account = editingAccount, focused = confirmedChange ? confirmOpener : document.activeElement;
+  showAccountError(''); setSaving(true);
+  let view;
+  try { view = await apiRequest(path, options); }
+  catch (error) { showAccountError(error.message); return; }
+  finally {
+    setSaving(false); closeAccountConfirm();
+    if (!view) focused?.focus();
+  }
+  accountsLoadSeq++; // an older list must not replace this one
+  renderAccountList(view);
+  if (editingAccount === account) $('#account-dialog').close();
+  // The list was rebuilt, so the button that opened the dialog is gone.
+  if ($('#settings-dialog').open && !$('#account-dialog').open) {
+    const id = account ? account.id : JSON.parse(options.body).id;
+    (document.querySelector(`[data-account="${CSS.escape(id)}"]`) || $('#add-account')).focus();
+  }
+  await refresh();
+}
+const accountPath = () => `/v1/accounts/${encodeURIComponent(editingAccount.id)}`;
+function saveAccount(event) {
+  event.preventDefault();
+  const label = $('#account-label').value.trim();
+  if (editingAccount) { changeAccount(accountPath(), {method:'PATCH', body:JSON.stringify({label})}); return; }
+  const id = $('#account-id').value.trim(), card = $('#account-card').value;
+  if (!id) { showAccountError('Enter an ID, for example claude-work.'); return; }
+  changeAccount('/v1/accounts', {method:'POST', body:JSON.stringify({
+    id, provider:$('#account-provider').value, ...(label && {label}), ...(card && {openusage_card:card, usage_source:'openusage'}),
+  })});
+}
+function confirmAccountChange(opener, text, action, change) {
+  confirmedChange = change; confirmOpener = opener;
+  $('#account-confirm-text').textContent = text; $('#account-confirm-yes').textContent = action;
+  $('#account-confirm').hidden = false; $('#account-confirm-no').focus();
+}
+function lostResetsWarning() {
+  const resets = latestDashboard?.providers.find(item => item.id === editingAccount.id)?.banked_reset_settings;
+  return resets?.on_expiry === 'redeem' ? ' Banked resets on this account will expire unused unless you use them yourself.' : '';
+}
+function toggleAccount() {
+  const path = accountPath(), send = disabled => changeAccount(path, {method:'PATCH', body:JSON.stringify({disabled})});
+  if (editingAccount.disabled) { send(false); return; }
+  confirmAccountChange($('#toggle-account'), `Redline will stop checking usage and starting jobs on this account.${lostResetsWarning()} Running jobs finish. You can turn it back on at any time.`, 'Turn off', () => send(true));
+}
+function removeAccount() {
+  const path = accountPath();
+  confirmAccountChange($('#remove-account'), `Redline will forget this account and its settings here.${lostResetsWarning()} Past jobs and usage history are kept, and you stay signed in to the provider.`, 'Remove account', () => changeAccount(path, {method:'DELETE'}));
+}
 let editingPrimer = '', editingPrimerZone = '', primerLoadSeq = 0;
 const PRIMER_DAYS = ['mon','tue','wed','thu','fri','sat','sun'];
 function showPrimerError(message) {
@@ -2349,7 +2485,22 @@ $('#close-reset').addEventListener('click',() => $('#reset-dialog').close());
 $('#cancel-reset').addEventListener('click',() => $('#reset-dialog').close());
 $('#reset-dialog').addEventListener('cancel', event => { if (savingReset) event.preventDefault(); });
 document.querySelectorAll('[name="reset-action"]').forEach(input => input.addEventListener('change', syncResetAction));
-$('#settings').addEventListener('click', () => $('#settings-dialog').showModal());
+$('#settings').addEventListener('click', () => { $('#settings-dialog').showModal(); loadAccounts(); });
+$('#account-list').addEventListener('click', event => {
+  const button = event.target.closest('[data-account]');
+  const account = button && accountsView.accounts.find(item => item.id === button.dataset.account);
+  if (account) openAccount(account);
+});
+$('#add-account').addEventListener('click',() => openAccount(null));
+$('#account-form').addEventListener('submit', saveAccount);
+$('#account-provider').addEventListener('change', loadAccountCards);
+$('#toggle-account').addEventListener('click', toggleAccount);
+$('#remove-account').addEventListener('click', removeAccount);
+$('#account-confirm-yes').addEventListener('click',() => confirmedChange?.());
+$('#account-confirm-no').addEventListener('click',() => { closeAccountConfirm(); confirmOpener?.focus(); });
+$('#close-account').addEventListener('click',() => $('#account-dialog').close());
+$('#cancel-account').addEventListener('click',() => $('#account-dialog').close());
+$('#account-dialog').addEventListener('cancel', event => { if (savingAccount) event.preventDefault(); });
 $('#scheduler-stop').addEventListener('click',() => {
   $('#settings-dialog').close();
   $('#scheduler-stop-dialog').returnValue = '';

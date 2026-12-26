@@ -185,19 +185,26 @@ func Create(ctx context.Context, scenario, root string, now time.Time) (*Environ
 
 func CreateForProvider(ctx context.Context, scenario, provider, root string, now time.Time) (*Environment, error) {
 	if !knownScenario(scenario) {
-		return nil, fmt.Errorf("unknown demo scenario %q", scenario)
+		return nil, fmt.Errorf("unknown demo scenario %q (run `redline demo list` for the available scenarios)", scenario)
 	}
 	if isDecisionScenario(scenario) && provider != "claude-main" && provider != "codex-main" {
-		return nil, fmt.Errorf("unknown demo provider %q", provider)
+		return nil, fmt.Errorf("unknown demo provider %q for scenario %q (want claude-main or codex-main)", provider, scenario)
 	}
 	if err := os.MkdirAll(root, 0o700); err != nil {
-		return nil, fmt.Errorf("create demo state: %w", err)
+		return nil, fmt.Errorf("create demo state directory %s: %w", root, err)
 	}
 	now = now.UTC()
 	cfg := fixtureConfig(root, scenario, provider)
+	accounts := make([]config.ManagedAccount, 0, len(cfg.Providers))
+	for id, account := range cfg.Providers {
+		accounts = append(accounts, config.ManagedAccountFrom(id, account))
+	}
+	if err := config.WriteManagedAccounts(cfg.AccountsFilePath(), accounts); err != nil {
+		return nil, err
+	}
 	database, err := store.Open(cfg.Database)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open demo database %s: %w", cfg.Database, err)
 	}
 	snapshots := fixtureSnapshots(now)
 	if isDecisionScenario(scenario) {
@@ -215,7 +222,7 @@ func CreateForProvider(ctx context.Context, scenario, provider, root string, now
 	env := &Environment{Root: root, Config: cfg, Database: database, Snapshots: snapshots}
 	if err := seed(ctx, env, scenario, provider, now); err != nil {
 		database.Close()
-		return nil, err
+		return nil, fmt.Errorf("seed demo scenario %q: %w", scenario, err)
 	}
 	return env, nil
 }
@@ -264,7 +271,13 @@ func fixtureConfig(root, scenario, provider string) config.Config {
 			WindowWeeklyCost: .05, Policy: "standard",
 			APICredits: &config.APICredits{OrganizationID: "00000000-0000-4000-8000-00000000c1a0"}}
 	}
+	managed := make(map[string]bool, len(providers))
+	for id := range providers {
+		managed[id] = true
+	}
 	return config.Config{
+		// Never read: it places the demo's accounts file in its own folder.
+		ConfigPath: filepath.Join(root, "redline.yaml"), ManagedAccounts: managed,
 		Database: filepath.Join(root, "redline-demo.db"), RunArtifactsDir: filepath.Join(root, "runs"),
 		ActivePolicy: "standard", MaxSnapshotAge: "15m", DemoScenario: label,
 		Scheduler:    config.Scheduler{Enabled: true, PollInterval: "5m"},

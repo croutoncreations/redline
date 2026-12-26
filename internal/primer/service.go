@@ -60,6 +60,9 @@ type Service struct {
 	Notify  func(context.Context, domain.NotificationEvent)
 	Now     func() time.Time
 
+	// accountsMu guards Pinger, Providers and Login, which SetAccounts may
+	// replace while the service runs.
+	accountsMu    sync.RWMutex
 	mu            sync.Mutex
 	settingsMu    sync.Mutex
 	lastCheck     map[string]time.Time
@@ -83,13 +86,13 @@ var ErrUnsupported = errors.New("the window primer is unsupported for this provi
 // CLI uses the one local login, so with several Claude accounts a ping could
 // open any of their windows and verification would check the wrong one.
 func (s *Service) supported(provider string) (bool, string) {
-	kind, ok := s.Providers[provider]
+	kind, ok := s.providers()[provider]
 	if !ok || !Supported(kind) {
 		return false, "the window primer supports Claude accounts only"
 	}
 	count := 0
-	for id, other := range s.Providers {
-		if other == kind && s.Login[id] == s.Login[provider] {
+	for id, other := range s.providers() {
+		if other == kind && s.logins()[id] == s.logins()[provider] {
 			count++
 		}
 	}
@@ -147,7 +150,7 @@ func (s *Service) Settings(ctx context.Context, provider string) (domain.PrimerS
 	settings, err := s.Store.PrimerSettings(ctx, provider)
 	if errors.Is(err, store.ErrNotFound) {
 		defaults := Defaults(provider)
-		if s.Providers[provider] == Partner {
+		if s.providers()[provider] == Partner {
 			defaults.Model = PartnerModel
 		}
 		return defaults, false, nil
@@ -166,7 +169,7 @@ func (s *Service) Save(ctx context.Context, settings domain.PrimerSettings) (dom
 // Update applies a change to the stored settings under the service lock, so
 // concurrent partial updates cannot lose each other's fields.
 func (s *Service) Update(ctx context.Context, provider string, change func(*domain.PrimerSettings)) (domain.PrimerSettings, error) {
-	if _, ok := s.Providers[provider]; !ok {
+	if _, ok := s.providers()[provider]; !ok {
 		return domain.PrimerSettings{}, fmt.Errorf("provider %q is not configured", provider)
 	}
 	s.settingsMu.Lock()
@@ -184,7 +187,7 @@ func (s *Service) Update(ctx context.Context, provider string, change func(*doma
 	if err != nil {
 		return settings, err
 	}
-	if s.Providers[provider] == Partner && normalized.Enabled {
+	if s.providers()[provider] == Partner && normalized.Enabled {
 		if err := validatePartner(normalized); err != nil {
 			return settings, err
 		}
@@ -199,7 +202,7 @@ func (s *Service) Update(ctx context.Context, provider string, change func(*doma
 
 // History lists recent attempts, newest first.
 func (s *Service) History(ctx context.Context, provider string, limit int) ([]domain.PrimerAttempt, error) {
-	if _, ok := s.Providers[provider]; !ok {
+	if _, ok := s.providers()[provider]; !ok {
 		return nil, fmt.Errorf("provider %q is not configured", provider)
 	}
 	return s.Store.ListPrimerAttempts(ctx, provider, limit)
@@ -207,8 +210,8 @@ func (s *Service) History(ctx context.Context, provider string, limit int) ([]do
 
 // Tick handles every supported provider once.
 func (s *Service) Tick(ctx context.Context) {
-	providers := make([]string, 0, len(s.Providers))
-	for provider := range s.Providers {
+	providers := make([]string, 0, len(s.providers()))
+	for provider := range s.providers() {
 		if ok, _ := s.supported(provider); ok {
 			providers = append(providers, provider)
 		}
@@ -355,7 +358,7 @@ func (s *Service) lastActivity(ctx context.Context, provider string, settings do
 // PingNow sends a manual ping. Unless forced it still skips when a window is
 // open or a run is active.
 func (s *Service) PingNow(ctx context.Context, provider string, force bool) (domain.PrimerAttempt, error) {
-	if _, ok := s.Providers[provider]; !ok {
+	if _, ok := s.providers()[provider]; !ok {
 		return domain.PrimerAttempt{}, fmt.Errorf("provider %q is not configured", provider)
 	}
 	if ok, why := s.supported(provider); !ok {
@@ -409,7 +412,7 @@ func (s *Service) attempt(
 		attempt.Outcome, attempt.Reason, attempt.WindowResetsAt = domain.PrimerSkipped, reason, openUntil
 		return s.finish(ctx, attempt)
 	}
-	output, pingErr := s.Pinger.Ping(ctx, settings)
+	output, pingErr := s.pinger().Ping(ctx, settings)
 	attempt.Output = output
 	if pingErr != nil {
 		attempt.Outcome, attempt.Reason = domain.PrimerFailed, pingErr.Error()
@@ -487,7 +490,7 @@ func (s *Service) skipReason(ctx context.Context, provider string, force bool) (
 	if err != nil || age > 5*time.Minute || age < -time.Minute || snapshot.ShortWindowUnavailable || (snapshot.Short == nil && !snapshot.ShortWindowNotStarted) || (snapshot.Short != nil && !snapshot.Short.ResetsAt.After(s.now())) {
 		return "Waiting for fresh five-hour usage.", nil, true
 	}
-	if snapshot.WeeklyUnavailable && s.Providers[provider] != Partner {
+	if snapshot.WeeklyUnavailable && s.providers()[provider] != Partner {
 		return "Weekly usage unavailable.", nil, true
 	}
 	if !snapshot.WeeklyUnavailable && snapshot.Weekly.Remaining <= 0 {
@@ -547,7 +550,9 @@ func (s *Service) verifyPending(ctx context.Context, provider string, now time.T
 				snapshot, err = s.fresh(ctx, provider)
 			}
 		}
-		if err == nil && !snapshot.ObservedAt.Before(settled) {
+		// A sample whose window could not be read cannot say whether the
+		// ping opened one, so it counts as no sample.
+		if err == nil && !snapshot.ObservedAt.Before(settled) && !snapshot.ShortWindowUnavailable {
 			// A sample still showing no window may just be early; keep
 			// waiting until the give-up deadline before calling it.
 			if snapshot.Short != nil || now.Sub(attempt.CompletedAt) >= verifyGiveUp {
@@ -557,7 +562,7 @@ func (s *Service) verifyPending(ctx context.Context, provider string, now time.T
 		}
 		if now.Sub(attempt.CompletedAt) >= verifyGiveUp {
 			s.verify(ctx, attempt, domain.PrimerVerifyUnknown, nil,
-				"Ping sent, but no usage sample arrived to confirm the window.", now)
+				"Ping sent, but no readable usage sample arrived to confirm the window.", now)
 		}
 	}
 }
@@ -636,7 +641,7 @@ type Status struct {
 }
 
 func (s *Service) Status(ctx context.Context, provider string) (Status, error) {
-	if _, ok := s.Providers[provider]; !ok {
+	if _, ok := s.providers()[provider]; !ok {
 		return Status{}, fmt.Errorf("provider %q is not configured", provider)
 	}
 	settings, configured, err := s.Settings(ctx, provider)
@@ -645,7 +650,7 @@ func (s *Service) Status(ctx context.Context, provider string) (Status, error) {
 	}
 	now := s.now()
 	supported, why := s.supported(provider)
-	status := Status{Partner: s.Providers[provider] == Partner, Settings: settings, Configured: configured, Supported: supported, UnsupportedReason: why,
+	status := Status{Partner: s.providers()[provider] == Partner, Settings: settings, Configured: configured, Supported: supported, UnsupportedReason: why,
 		Timezone: ZoneName(settings), Forecast: []Window{}}
 	snapshot, snapshotErr := s.latest(ctx, provider)
 	if snapshotErr == nil && snapshot.Short != nil && snapshot.Short.ResetsAt.After(now) {

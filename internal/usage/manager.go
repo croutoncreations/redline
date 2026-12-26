@@ -147,7 +147,7 @@ func (m *Manager) supplementBankedResets(ctx context.Context, accountID string, 
 	// Native Claude snapshots already asked for grants. OpenUsage carries only
 	// a count and the soonest expiry for both providers, so the per-reset
 	// details (kind, each expiry) come from the native lookup.
-	if m.BankedResets == nil || m.SkipBankedResetProviders[providerKey(snapshot.Provider)] || provider.EffectiveUsageSource() == "openusage" {
+	if m.BankedResets == nil || m.SkipsBankedResets(snapshot.Provider) || provider.EffectiveUsageSource() == "openusage" {
 		return
 	}
 	// The native lookup reads the default login on this Mac. An account bound
@@ -309,6 +309,10 @@ func (m *Manager) ForgetBankedReset(provider config.Provider, resetID string) {
 	if state.resets != nil {
 		report := *state.resets
 		report.Details, report.NextExpiresAt = nil, nil
+		countedAt := report.ObservedAt
+		if countedAt.IsZero() {
+			countedAt = state.fetchedAt
+		}
 		for _, detail := range state.resets.Details {
 			if detail.ID == resetID {
 				detail.ResetsLeft--
@@ -318,7 +322,9 @@ func (m *Manager) ForgetBankedReset(provider config.Provider, resetID string) {
 				}
 			}
 			report.Details = append(report.Details, detail)
-			if detail.ExpiresAt != nil && (report.NextExpiresAt == nil || detail.ExpiresAt.Before(*report.NextExpiresAt)) {
+			// Held resets stay listed, but only those counted in Available
+			// can set the next expiry.
+			if detail.Spendable(countedAt) && detail.ExpiresAt != nil && (report.NextExpiresAt == nil || detail.ExpiresAt.Before(*report.NextExpiresAt)) {
 				report.NextExpiresAt = detail.ExpiresAt
 			}
 		}
@@ -372,6 +378,9 @@ func (m *Manager) fetchUsage(ctx context.Context, accountID string, provider con
 	// the best thing to show, and it keeps holding dispatch.
 	var sourceStale decision.UsageSnapshot
 	var sourceStaleRaw []byte
+	// Why OpenUsage was passed over on this fetch, for the error returned if
+	// the native collector then fails too.
+	var openUsageErr error
 	if active == "openusage" || shouldProbe {
 		snapshot, raw, err := m.OpenUsage.Fetch(ctx, provider)
 		fetchedAt := m.Now().UTC()
@@ -389,6 +398,7 @@ func (m *Manager) fetchUsage(ctx context.Context, accountID string, provider con
 			return snapshot, raw, nil
 		}
 		if active == "openusage" {
+			openUsageErr = err
 			failures := m.failure(accountID, err)
 			if !freshnessFailure && failures < m.failureLimit() {
 				return decision.UsageSnapshot{}, nil, fmt.Errorf("openusage usage source: %w", err)
@@ -407,6 +417,10 @@ func (m *Manager) fetchUsage(ctx context.Context, accountID string, provider con
 		m.nativeFailure(accountID, err)
 		if active == "openusage" && !sourceStale.ObservedAt.IsZero() {
 			return sourceStale, sourceStaleRaw, nil
+		}
+		if openUsageErr != nil {
+			// %v, not %w: callers classify this failure by the native cause.
+			return decision.UsageSnapshot{}, nil, fmt.Errorf("native usage source: %w (openusage usage source failed first: %v)", err, openUsageErr)
 		}
 		return decision.UsageSnapshot{}, nil, fmt.Errorf("native usage source: %w", err)
 	}
@@ -429,6 +443,31 @@ func (m *Manager) Status(accountID string) Status {
 		status.BankedResetsError = state.lastError
 	}
 	return status
+}
+
+// SetSkipBankedResetProviders replaces SkipBankedResetProviders while fetches
+// may be running.
+func (m *Manager) SetSkipBankedResetProviders(skip map[string]bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.SkipBankedResetProviders = skip
+}
+
+// SkipsBankedResets reports whether reset lookups are off for a provider type.
+func (m *Manager) SkipsBankedResets(provider string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.SkipBankedResetProviders[providerKey(provider)]
+}
+
+// ForgetAccount drops an account's collection status, for one that was
+// removed or now reads another login. Rate-limit lockouts belong to the
+// login, not the account, and stay.
+func (m *Manager) ForgetAccount(accountID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.states, accountID)
+	delete(m.accountProviders, accountID)
 }
 
 // fetchNative calls the native source unless the provider is still inside a
@@ -562,13 +601,16 @@ func (m *Manager) fetch(ctx context.Context, accountID string, provider config.P
 
 func (m *Manager) snapshotError(snapshot decision.UsageSnapshot, now time.Time) error {
 	if snapshot.ObservedAt.IsZero() {
-		return fmt.Errorf("usage snapshot has no observation timestamp")
+		return fmt.Errorf("usage snapshot has no observation timestamp; the source's response is incomplete")
 	}
 	if snapshot.ObservedAt.After(now) {
-		return fmt.Errorf("usage snapshot is from the future")
+		return fmt.Errorf("usage snapshot is from the future (observed %s); check this computer's clock",
+			snapshot.ObservedAt.UTC().Format(time.RFC3339))
 	}
 	if now.Sub(snapshot.ObservedAt) > m.maxSnapshotAge() {
-		return fmt.Errorf("usage snapshot is stale")
+		// Ends in "usage snapshot is stale": the dashboard matches that suffix.
+		return fmt.Errorf("observed %s, older than max_snapshot_age %s: usage snapshot is stale",
+			snapshot.ObservedAt.UTC().Format(time.RFC3339), m.maxSnapshotAge())
 	}
 	return nil
 }
