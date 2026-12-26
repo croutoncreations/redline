@@ -8,7 +8,9 @@ running the test suites, and packaging the macOS app. End-user installation is c
 
 - Go with automatic toolchain downloads enabled (`go.mod` declares the required version, and Go
   downloads a compatible toolchain when the installed one is too old)
-- Node.js 20 or later and npm (dashboard tests only)
+- A C compiler such as `gcc` for `go test -race` on Linux (`sudo apt install build-essential` on
+  Debian and Ubuntu; macOS gets one from the Xcode command-line tools)
+- Node.js 20 or later and npm (dashboard and Green Lane tests)
 - Xcode command-line tools with a recent Swift toolchain (macOS app only)
 - Network access on the first run so Go, npm, Playwright, and SwiftPM can fetch pinned dependencies
 
@@ -83,7 +85,7 @@ They skip when macOS has no default keychain for the test process, such as under
 
 ```bash
 npm ci
-npx playwright install chromium # first run only
+npx playwright install chromium # first run only; on Linux add --with-deps (uses sudo)
 npm run test:dashboard
 ```
 

@@ -88,6 +88,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   the webhook acknowledgement returns, a callback-only run keeps waiting after a webhook HTTP 5xx
   or transport error, and an overlapping runtime-connection update returns HTTP 409 instead of
   restoring an older callback destination.
+- Disabling a running job, or retrying a job that isn't waiting for a retry, now answers 409
+  conflict and names the job's state, instead of saying the job was not found.
 - Using a banked reset after restarting Redline no longer asks the provider for the reset list again
   while an earlier failed request (such as a rate limit) is still being waited out.
 - The mobile dashboard's Queue tab no longer shows another account's jobs when you switch accounts before the previous queue has loaded.
@@ -100,18 +102,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The phone app's run log now shows why a Claude Code run ended with an error, such as reaching
   its turn or budget limit. That final line was left out.
 - Launch metrics no longer count a run paused at a usage limit, and queued to continue, as a failed job, so it no longer lowers the completion rate.
+- The dashboard no longer fails to load when an account's saved dispatch policy was
+  renamed or removed from `redline.yaml`. That account is held, says why, and its
+  policy selector can replace the override.
 - Jobs on a Claude Code profile account no longer inherit `CLAUDE_CODE_USE_FOUNDRY` and other cloud
   switches, or `ANTHROPIC_CUSTOM_HEADERS`, from the Redline service. Only the Bedrock and Vertex
   switches were removed, so a job could be billed to a cloud account instead of the profile's
   subscription.
 
+- `redline serve` now starts from a group-writable folder, such as a fresh clone on Ubuntu, when the relay is off and has never been set up. Turning the relay on still requires removing group write access, and the error now shows the `chmod` command.
 - The usage-limit hook and notification command no longer inherit Redline's service-only variables (`REDLINE_OPENAI_SESSION_KEY` and the API-credit run markers), matching every other hook Redline starts.
+- A failed workspace preparation now saves command diagnostics in `prepare_stdout` when the command fails or returns invalid JSON. Successful workspace metadata stays out of the log.
 - The MCP `redline_provider_status` summary no longer says an account has no short-window limit when its five-hour window has not started yet or cannot be read.
 - The MCP run list no longer reports one more than the requested limit as the total number of runs (for example, "20 of 21"); it now says that more are available.
+- Android no longer repeats old notifications after push is set up when an earlier notification finished, or was recovered after a restart, later than newer ones.
 - The Android run timeline now describes usage-limit stops, resumes, paused accounts and usage
   recording failures in words instead of showing identifiers such as `usage_limit.reached`.
+- The service log now says when the scheduler or usage monitor fails for an account, what failed, and
+  when it recovers. An unchanged failure is repeated every 6 hours rather than on every check.
+  Stale-usage errors give the time the data was observed and the `max_snapshot_age` limit, and when
+  both usage sources fail the error names both causes.
 - The Android Runs screen no longer shows a run that is queued to resume after a usage limit as failed, or counts it in the failed total.
 - The Android app no longer shows a made-up start time ("jobs from 6:09 PM if usage stays flat") for a waiting account when the desktop projects no start. It shows the weekly floor or the reason for waiting instead.
+- Upgrading an older database no longer fails at startup when the same usage snapshot was stored under two spellings of one instant (for example `Z` and `+05:00`); the newest is kept.
 - Antigravity usage checks now enforce their 256 KiB limit on `agy` output instead of reading all of it into memory.
 - Antigravity window primer pings no longer fail with "did not confirm a successful ping" when `agy` prints a long event stream.
 - Screen readers now announce which window each meter in an expanded dashboard usage card belongs to (for example "5-hour window: 45% remaining") instead of an unnamed "45% remaining".
