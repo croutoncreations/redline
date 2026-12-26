@@ -144,7 +144,7 @@ func (r *Redeemer) credential(ctx context.Context, name string, provider config.
 	if name == "claude" && err != nil {
 		return Credential{}, fmt.Errorf("Claude login needs refreshing; run claude to refresh, then retry or redeem in Claude Code (/limit-reset)")
 	}
-	if name == "codex" && ((err != nil && strings.Contains(err.Error(), "credentials are invalid")) || strings.HasPrefix(c.AccessToken, "sk-")) {
+	if name == "codex" && ((err != nil && errors.Is(err, errInvalidCredentials)) || strings.HasPrefix(c.AccessToken, "sk-")) {
 		return Credential{}, fmt.Errorf("Codex reset credits require a ChatGPT login")
 	}
 	if err != nil {
