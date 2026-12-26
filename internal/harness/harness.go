@@ -50,8 +50,15 @@ type Request struct {
 	ResumeSessionID string
 }
 
+// ResultFilePath is where a run reports its own outcome. It is absolute
+// because the agent and hooks that write it run in the workspace, while
+// outputDirectory may be relative to the service's working directory.
 func ResultFilePath(outputDirectory, runID string) string {
-	return filepath.Join(outputDirectory, runID+".result.json")
+	path := filepath.Join(outputDirectory, runID+".result.json")
+	if absolute, err := filepath.Abs(path); err == nil {
+		return absolute
+	}
+	return path
 }
 
 type Result struct {
