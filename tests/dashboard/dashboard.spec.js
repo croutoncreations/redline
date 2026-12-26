@@ -1350,6 +1350,68 @@ test('imports Hermes Desktop and creates a remote profile from discovered contex
   });
 });
 
+for (const late of ['success', 'failure']) {
+  test(`Hermes ignores a late connection discovery ${late} on the same form`, async ({page}) => {
+    const runtimeConnections = ['slow','fast'].map(id => ({id, runtime:'hermes', transport:'gateway', url:`http://${id}.test`}));
+    await loadDashboard(page, {runtimeConnections});
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    await page.route('**/v1/runtime-connections/slow/discover', async route => {
+      await gate;
+      if (late === 'failure') return route.fulfill({status:502,json:{error:'slow host failed'}});
+      await route.fulfill({json:{profiles:[{name:'wrong-host'}],profile_options:[{profile:{name:'wrong-host',path:'/wrong'}}]}});
+    });
+    await page.getByRole('button',{name:'Profiles'}).click();
+    await page.locator('#profile-harness').selectOption('hermes');
+    const requested = page.waitForRequest('**/slow/discover');
+    await page.getByRole('button',{name:'Refresh Hermes'}).click();
+    await requested;
+    await page.locator('#profile-runtime-connection').selectOption('fast');
+    await expect(page.locator('#profile-runtime-profile')).toHaveValue('default');
+    await page.locator('#profile-runtime-project').selectOption('sample-app');
+    const answered = page.waitForResponse('**/slow/discover');
+    release();
+    await (await answered).finished();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await expect(page.locator('#profile-form-error')).toBeHidden();
+    await expect(page.locator('#profile-runtime-profile')).toHaveValue('default');
+    await expect(page.locator('#profile-runtime-project')).toHaveValue('sample-app');
+  });
+}
+
+test('Hermes completes the displayed profile when a later profile switch fails', async ({page}) => {
+  const profiles = [
+    {id:'local',provider_account_id:'codex-main',harness_type:'codex-cli',workspace_provider:'git-worktree',base_branch:'local-branch'},
+    {id:'remote',provider_account_id:'codex-main',harness_type:'hermes',agent_context_id:'remote-context',workspace_provider:'runtime-owned',base_branch:'remote-branch',repository:'/home/tester/.hermes'},
+    {id:'broken',provider_account_id:'codex-main',harness_type:'codex-cli',workspace_provider:'git-worktree'},
+  ];
+  const state = await loadDashboard(page, {profiles,
+    runtimeConnections:[{id:'host',runtime:'hermes',transport:'gateway',url:'http://host.test'}],
+    agentContexts:[{id:'remote-context',runtime_connection_id:'host',profile:'default',session_mode:'isolated'}],
+  });
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route('**/host/discover',async route => { await gate; await route.fallback(); });
+  await page.route('**/v1/profiles/broken',route => route.fulfill({status:500,json:{error:'profile unavailable'}}));
+  await page.getByRole('button',{name:'Profiles'}).click();
+  await page.locator('[data-profile="local"]').click();
+  await expect(page.locator('#profile-base-branch')).toHaveValue('local-branch');
+  const requested = page.waitForRequest('**/host/discover');
+  await page.locator('[data-profile="remote"]').click();
+  await requested;
+  await page.locator('[data-profile="broken"]').click();
+  await expect(page.locator('#profile-form-error')).toContainText('profile unavailable');
+  release();
+  await expect(page.locator('#profile-id')).toHaveValue('remote');
+  await expect(page.locator('#profile-base-branch')).toHaveValue('remote-branch');
+  await expect(page.locator('#profile-workspace')).toHaveValue('runtime-owned');
+  await expect(page.locator('#profile-workspace')).toBeDisabled();
+  await expect(page.locator('#profile-runtime-profile')).toHaveValue('default');
+  await page.locator('#save-profile').click();
+  await expect.poll(() => state.requests.find(r => r.method === 'PATCH' && r.path === '/v1/profiles/remote')?.body)
+    .toMatchObject({base_branch:'remote-branch',repository:'/home/tester/.hermes'});
+});
+
 test('a slow Hermes discovery does not overwrite a profile opened after it', async ({ page }) => {
   const profiles = [
     { id: 'hermes-remote', provider_account_id: 'codex-main', agent_context_id: 'hermes-remote-context', harness_type: 'hermes', model: 'openai-codex/gpt-5.6-sol', workspace_provider: 'runtime-owned', repository: '/srv/hermes-repo', base_branch: 'hermes-branch' },
