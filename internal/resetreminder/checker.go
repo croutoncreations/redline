@@ -33,8 +33,15 @@ type Checker struct {
 	Enabled  bool
 	Store    Store
 	Notifier Notifier
-	// AutoRedeems reports whether automatic redemption will attempt a reset
-	// before it expires. In redeem mode the redeem-now notification is
+	// Spent reports resets already used that telemetry may still list. They
+	// are never notified. Nil means none are known to be spent.
+	Spent func(decision.BankedReset) bool
+	// CountOutdated means the snapshot was observed before the latest
+	// redemption, so its reset count still includes a spent reset. Only the
+	// itemized resets are used then.
+	CountOutdated bool
+	// AutoRedeems reports whether automatic redemption can still be relied on
+	// to use a reset before it expires. In redeem mode the redeem-now notification is
 	// suppressed only for deadlines whose resets all satisfy it; nil means
 	// none do, so every expiring reset is notified.
 	AutoRedeems func(decision.BankedReset) bool
@@ -45,10 +52,14 @@ func (r Checker) Check(ctx context.Context, providerID string, provider config.P
 		return nil
 	}
 	resets := snapshot.BankedResetDetails
-	if snapshot.BankedResets != nil {
+	if snapshot.BankedResets != nil && !r.CountOutdated {
+		// The aggregate leaves out resets that were paused or not yet started
+		// when it was counted, though they are still itemized. A cached
+		// report can have been counted after the snapshot was observed.
+		countedAt := snapshot.BankedResetsCountedAt()
 		count := 0
 		for _, reset := range resets {
-			if reset.ResetsLeft > 0 {
+			if reset.Spendable(countedAt) {
 				count += reset.ResetsLeft
 			}
 		}
@@ -57,7 +68,7 @@ func (r Checker) Check(ctx context.Context, providerID string, provider config.P
 			resets = nil
 		}
 	}
-	if len(resets) == 0 && snapshot.BankedResetsExpireAt != nil && snapshot.BankedResets != nil && *snapshot.BankedResets > 0 {
+	if len(resets) == 0 && !r.CountOutdated && snapshot.BankedResetsExpireAt != nil && snapshot.BankedResets != nil && *snapshot.BankedResets > 0 {
 		resets = []decision.BankedReset{{ID: "aggregate", ExpiresAt: snapshot.BankedResetsExpireAt, ResetsLeft: *snapshot.BankedResets}}
 	}
 	// A deadline, not a credit ID, is the notification identity. Keep the first ID
@@ -66,7 +77,10 @@ func (r Checker) Check(ctx context.Context, providerID string, provider config.P
 	var autoHandled []bool
 	byExpiry := make(map[time.Time]int)
 	for _, reset := range resets {
-		if reset.ResetsLeft <= 0 || reset.ExpiresAt == nil || !reset.ExpiresAt.After(now) {
+		if !reset.Spendable(now) || reset.ExpiresAt == nil || !reset.ExpiresAt.After(now) {
+			continue
+		}
+		if r.Spent != nil && r.Spent(reset) {
 			continue
 		}
 		auto := r.AutoRedeems != nil && r.AutoRedeems(reset)
