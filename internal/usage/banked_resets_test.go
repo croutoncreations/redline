@@ -718,3 +718,41 @@ func TestBankedResetsAreNotLookedUpForCodexOrWhenAlreadyReported(t *testing.T) {
 		t.Fatalf("lookups = %d, want 0", resets.calls)
 	}
 }
+
+// A redemption asks for a new reset list sooner, but never inside a failure
+// backoff, including one restored from disk after a restart.
+func TestRedemptionKeepsARestoredResetLockout(t *testing.T) {
+	now := time.Date(2026, 9, 24, 14, 0, 0, 0, time.UTC)
+	path := filepath.Join(t.TempDir(), "usage-lockouts.json")
+	s := claudeSnapshot(now)
+	s.Provider = "codex"
+	count := 2
+	s.BankedResets = &count
+	codex := config.Provider{Provider: "codex", UsageSource: "auto"}
+	resets := &fakeResets{results: []resetResult{{err: retryAfterError(2 * time.Hour)}}}
+	first := usage.NewManager(repeatSource(s, 1), &fakeSource{name: "native"}, func() time.Time { return now })
+	first.BankedResets = resets
+	first.SetLockoutPath(path)
+	fetch(t, first, "codex-main", codex)
+
+	restarted := usage.NewManager(repeatSource(s, 2), &fakeSource{name: "native"}, func() time.Time { return now })
+	restarted.BankedResets = resets
+	restarted.SetLockoutPath(path)
+	restarted.ForgetBankedReset(codex, "spent")
+	fetch(t, restarted, "codex-main", codex)
+	if resets.calls != 1 {
+		t.Fatalf("lookups = %d: a redemption reopened the restored reset lockout", resets.calls)
+	}
+	saved, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(saved), `"banked_resets":{"codex"`) {
+		t.Fatalf("lockout no longer saved: %s (%v)", saved, err)
+	}
+
+	now = now.Add(2 * time.Hour)
+	s.ObservedAt = now
+	restarted.OpenUsage = repeatSource(s, 1)
+	fetch(t, restarted, "codex-main", codex)
+	if resets.calls != 2 {
+		t.Fatalf("lookups = %d: the lockout did not expire", resets.calls)
+	}
+}

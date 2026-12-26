@@ -474,6 +474,14 @@ func newServer(
 	server.scheduler = autoscheduler.NewLoop(cfg.Scheduler.Enabled, interval, providers, server.dispatchAutomatic)
 	monitorInterval, _ := cfg.UsageMonitorInterval()
 	server.usageMonitor = autoscheduler.NewLoop(cfg.UsageMonitor.Enabled, monitorInterval, providers, server.monitorProvider)
+	server.scheduler.LogFailures(autoscheduler.FailureLog{Name: "scheduler", Redact: openusage.RedactEmails,
+		Hint: func(account string) string {
+			return "check dispatch history: `redline scheduler attempts --provider " + account + "`"
+		}})
+	server.usageMonitor.LogFailures(autoscheduler.FailureLog{Name: "usage monitor", Redact: openusage.RedactEmails,
+		Hint: func(account string) string {
+			return "to retry usage collection now: `redline usage refresh --provider " + account + "`"
+		}})
 	server.primer = server.newPrimerService()
 	resetInterval, _ := cfg.ResetSignalsInterval()
 	server.resetSignalFetcher = resetsignal.Fetcher{Now: now}
@@ -1603,8 +1611,19 @@ func (s *Server) monitorProvider(ctx context.Context, providerID string) error {
 	if usageErr == nil {
 		s.handleExpiringBankedResets(ctx, providerID, configured, snapshot)
 	}
+	// The three steps run regardless of each other, so each error names its own.
+	if usageErr != nil {
+		usageErr = fmt.Errorf("collect usage: %w", usageErr)
+	}
 	_, tokenErr := s.syncTokens(ctx, providerID)
-	return errors.Join(usageErr, tokenErr, s.reconcileManualFiresales(ctx))
+	if tokenErr != nil {
+		tokenErr = fmt.Errorf("sync token usage: %w", tokenErr)
+	}
+	firesaleErr := s.reconcileManualFiresales(ctx)
+	if firesaleErr != nil {
+		firesaleErr = fmt.Errorf("reconcile manual firesales: %w", firesaleErr)
+	}
+	return errors.Join(usageErr, tokenErr, firesaleErr)
 }
 
 // handleExpiringBankedResets spends a due reset if the account's settings say
@@ -1710,6 +1729,11 @@ type providerPolicySelection struct {
 	Definition config.Policy `json:"-"`
 }
 
+// errPolicyNotConfigured marks a selection that names a policy the config no
+// longer defines, which a stored override does after that policy is renamed or
+// removed. The selection still carries the name and its source.
+var errPolicyNotConfigured = errors.New("is not configured")
+
 type providerConcurrencySelection struct {
 	MaxConcurrentRuns        int    `json:"max_concurrent_runs"`
 	DefaultMaxConcurrentRuns int    `json:"default_max_concurrent_runs"`
@@ -1789,7 +1813,8 @@ func (s *Server) effectiveProviderPolicy(ctx context.Context, providerID string)
 	}
 	policy, ok := s.config.Policies[name]
 	if !ok {
-		return providerPolicySelection{}, fmt.Errorf("policy %q is not configured", name)
+		return providerPolicySelection{Policy: name, Source: source},
+			fmt.Errorf("policy %q %w", name, errPolicyNotConfigured)
 	}
 	return providerPolicySelection{Policy: name, Source: source, Definition: policy}, nil
 }

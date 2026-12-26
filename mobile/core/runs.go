@@ -366,6 +366,8 @@ type transcriptEntry struct {
 	Type    string `json:"type"`
 	Subtype string `json:"subtype"`
 	Result  string `json:"result"`
+	// Errors replaces Result on Claude's error results.
+	Errors  []string `json:"errors"`
 	Message struct {
 		Content messageContent `json:"content"`
 	} `json:"message"`
@@ -422,7 +424,14 @@ func (e transcriptEntry) render() (string, bool) {
 	case "result":
 		// A failing run's final error usually arrives here, so this is the
 		// most important line on the screen rather than something to hide.
-		return strings.TrimSpace(e.Result), true
+		text := strings.TrimSpace(e.Result)
+		if text == "" && strings.HasPrefix(e.Subtype, "error") {
+			text = strings.TrimSpace(strings.Join(e.Errors, "\n"))
+			if text == "" {
+				text = "— run ended: " + e.Subtype + " —"
+			}
+		}
+		return text, true
 	case "system":
 		if e.Subtype == "task_started" {
 			return "— task started —", true

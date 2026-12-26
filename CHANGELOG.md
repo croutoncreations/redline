@@ -68,22 +68,38 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Using a banked reset after restarting Redline no longer asks the provider for the reset list again
+  while an earlier failed request (such as a rate limit) is still being waited out.
 - The mobile dashboard's Queue tab no longer shows another account's jobs when you switch accounts before the previous queue has loaded.
+- Importing a Hermes Desktop session no longer fails or reads the wrong file when the Hermes Cookies path contains `#` or `%`.
 - A run summary that links a pull request as `[https://…](https://…)` now saves
   that link correctly instead of joining both copies into one broken address.
+- Token-log import no longer reads an empty database when the Gatepost database path contains a `?`; it now opens that file read-only.
 - An OpenUsage 5-hour line with no `limit` now holds dispatch as unreadable, instead of being read
   as a plan with no 5-hour limit and leaving the weekly window to decide alone.
+- The phone app's run log now shows why a Claude Code run ended with an error, such as reaching
+  its turn or budget limit. That final line was left out.
 - Launch metrics no longer count a run paused at a usage limit, and queued to continue, as a failed job, so it no longer lowers the completion rate.
+- The dashboard no longer fails to load when an account's saved dispatch policy was
+  renamed or removed from `redline.yaml`. That account is held, says why, and its
+  policy selector can replace the override.
 - Jobs on a Claude Code profile account no longer inherit `CLAUDE_CODE_USE_FOUNDRY` and other cloud
   switches, or `ANTHROPIC_CUSTOM_HEADERS`, from the Redline service. Only the Bedrock and Vertex
   switches were removed, so a job could be billed to a cloud account instead of the profile's
   subscription.
 
+- `redline serve` now starts from a group-writable folder, such as a fresh clone on Ubuntu, when the relay is off and has never been set up. Turning the relay on still requires removing group write access, and the error now shows the `chmod` command.
 - The usage-limit hook and notification command no longer inherit Redline's service-only variables (`REDLINE_OPENAI_SESSION_KEY` and the API-credit run markers), matching every other hook Redline starts.
+- A failed workspace preparation now saves command diagnostics in `prepare_stdout` when the command fails or returns invalid JSON. Successful workspace metadata stays out of the log.
 - The MCP `redline_provider_status` summary no longer says an account has no short-window limit when its five-hour window has not started yet or cannot be read.
 - The MCP run list no longer reports one more than the requested limit as the total number of runs (for example, "20 of 21"); it now says that more are available.
+- Android no longer repeats old notifications after push is set up when an earlier notification finished, or was recovered after a restart, later than newer ones.
 - The Android run timeline now describes usage-limit stops, resumes, paused accounts and usage
   recording failures in words instead of showing identifiers such as `usage_limit.reached`.
+- The service log now says when the scheduler or usage monitor fails for an account, what failed, and
+  when it recovers. An unchanged failure is repeated every 6 hours rather than on every check.
+  Stale-usage errors give the time the data was observed and the `max_snapshot_age` limit, and when
+  both usage sources fail the error names both causes.
 - The Android Runs screen no longer shows a run that is queued to resume after a usage limit as failed, or counts it in the failed total.
 - The Android app no longer shows a made-up start time ("jobs from 6:09 PM if usage stays flat") for a waiting account when the desktop projects no start. It shows the weekly floor or the reason for waiting instead.
 - Upgrading an older database no longer fails at startup when the same usage snapshot was stored under two spellings of one instant (for example `Z` and `+05:00`); the newest is kept.
