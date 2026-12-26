@@ -23,6 +23,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- All accounts now live in `accounts.yaml`, so every account can be renamed, switched off or removed
+  from the apps and CLI, including ones first written in `redline.yaml`. When the service starts, it
+  backs up both files and moves accounts from `providers:` in `redline.yaml` with all their settings;
+  other settings and comments stay. Accounts you add there later move at the next start. If anything
+  is wrong, nothing changes and the service log says why. Paired devices can now edit these accounts
+  too. To downgrade, [restore the backups](docs/getting-started.md#where-accounts-live) first. Config
+  files that share a folder now need their own `accounts_file:`.
+
 - `redline demo serve` errors now start with the command and name the failing value: the address that is already in use (with a hint to pick another), the state directory that is not empty, or the scenario that does not exist.
 
 - `redline reset` with no or an unknown subcommand now lists `signals`, `firesale` and `redeem`

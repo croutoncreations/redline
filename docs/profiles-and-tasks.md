@@ -213,7 +213,8 @@ On the Mac running Redline, `redline account add-antigravity` checks that `agy` 
 Google account and can read both groups. It then adds one account per group
 (`antigravity-gemini`, `antigravity-partner`) with the path of the `agy` it checked, so the
 service runs the same CLI. `--pools`, `--prefix`, `--label`, `--agy-path` and `--dry-run` adjust
-it; restart Redline to apply. Or write the accounts in the config file:
+it; restart Redline to apply. Or write the accounts in the config file, and Redline
+[moves them](getting-started.md#where-accounts-live) to its accounts file when it starts:
 
 ```yaml
 providers:

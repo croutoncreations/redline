@@ -629,6 +629,19 @@ func runServe(args []string, configPath string, stdout, stderr io.Writer, now fu
 		return 1
 	}
 	defer listener.Close()
+	if move, err := config.MoveConfigAccounts(configPath, now()); err != nil {
+		fmt.Fprintf(stderr, "accounts stay in %s and cannot be edited from Redline: %v\n", configPath, err)
+	} else {
+		if len(move.Accounts) > 0 {
+			fmt.Fprintf(stderr, "moved accounts %s from %s to %s (backups: %s)\n",
+				strings.Join(move.Accounts, ", "), configPath, move.AccountsFile, strings.Join(move.Backups, ", "))
+		}
+		// Even when nothing moved here, another service may have just moved them.
+		if cfg, err = config.LoadForService(configPath); err != nil {
+			fmt.Fprintf(stderr, "redline serve: %v\n", err)
+			return 1
+		}
+	}
 	// From this boundary onward service components receive one deep owner, not
 	// separate state, Keychain, issuer, controller, or coordinator capabilities.
 	management, err := config.NewServiceRelayManager(context.Background(), cfg)
