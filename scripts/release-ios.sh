@@ -89,7 +89,7 @@ with open(path,'wb') as output: plistlib.dump(options,output)
 PY
 if [[ "${action}" == upload ]]; then
   # TestFlight can precede publication of the reviewed notice.
-  if ! curl --fail --silent --show-error --location --max-time 15 https://croutoncreations.com/privacy/redline | grep -F 'Privacy Policy for Redline' >/dev/null; then
+  if ! curl --fail --silent --show-error --location --max-time 15 https://croutonhq.com/redline/privacy | grep -F 'Privacy Policy for Redline' >/dev/null; then
     echo "Warning: verify the public privacy notice before submitting for review." >&2
   fi
   if [[ -n "$demo_endpoint" ]]; then

@@ -24,7 +24,7 @@ Character limits are App Store Connect's; counts are noted where tight.
 | --- | --- |
 | Marketing URL | https://croutonhq.com/redline |
 | Support URL | https://github.com/croutoncreations/redline/issues |
-| Privacy Policy URL | https://croutoncreations.com/privacy/redline (publish and verify before submission) |
+| Privacy Policy URL | https://croutonhq.com/redline/privacy (publish and verify before submission) |
 
 ## Promotional text (170)
 

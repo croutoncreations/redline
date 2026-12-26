@@ -30,8 +30,8 @@ and pseudonymous identifiers still need review.
 
 Record the reviewed build, enabled services, retention, purpose and linkage decisions before
 submission. Confirm provider protections, account/billing practices and the support inbox
-before publishing the [public notice](https://croutoncreations.com/privacy/redline).
-Its source lives in the website repository at `app/privacy/redline/page.tsx`.
+before publishing the [public notice](https://croutonhq.com/redline/privacy).
+Its source lives in `croutonhq-site` at `public/redline/privacy/index.html`.
 
 ## Privacy manifest
 
