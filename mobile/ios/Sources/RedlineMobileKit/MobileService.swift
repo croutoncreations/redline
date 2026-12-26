@@ -215,9 +215,7 @@ public final class HostedDemoBootstrap: NSObject, URLSessionTaskDelegate, Sendab
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let (bytes, response) = try await session.bytes(for: request)
-        guard let response = response as? HTTPURLResponse, response.statusCode == 201 else {
-            throw BootstrapError.unavailable
-        }
+        try Self.validateStatus((response as? HTTPURLResponse)?.statusCode)
         var data = Data()
         for try await byte in bytes {
             guard data.count < 16_384 else { throw BootstrapError.invalidResponse }
@@ -235,12 +233,18 @@ public final class HostedDemoBootstrap: NSObject, URLSessionTaskDelegate, Sendab
     public func urlSession(_ session: URLSession, task: URLSessionTask,
                            willPerformHTTPRedirection response: HTTPURLResponse,
                            newRequest request: URLRequest) async -> URLRequest? { nil }
+    static func validateStatus(_ status: Int?) throws {
+        if status == 429 { throw BootstrapError.rateLimited }
+        guard status == 201 else { throw BootstrapError.unavailable }
+    }
+
     public enum BootstrapError: LocalizedError {
-        case insecureEndpoint, unavailable, invalidResponse
+        case insecureEndpoint, unavailable, invalidResponse, rateLimited
         public var errorDescription: String? {
             switch self {
             case .insecureEndpoint: "The hosted demo requires a secure HTTPS endpoint."
-            case .unavailable: "The hosted demo is unavailable. Try the built-in demo instead."
+            case .unavailable: "The hosted demo is busy or unavailable. Tap Explore demo to try it offline."
+            case .rateLimited: "This network has reached the hosted demo limit. Tap Explore demo to continue offline or try again in ten minutes."
             case .invalidResponse: "The hosted demo returned an invalid session."
             }
         }

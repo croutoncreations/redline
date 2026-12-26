@@ -81,6 +81,16 @@ final class MobileModelsTests: XCTestCase {
         XCTAssertEqual(DisplayTime.remaining(unopened), "Starts on first use")
     }
 
+    func testHostedDemoRefusalsPointToVisibleOfflineAction() {
+        XCTAssertNoThrow(try HostedDemoBootstrap.validateStatus(201))
+        for status in [302, 429, 503] {
+            XCTAssertThrowsError(try HostedDemoBootstrap.validateStatus(status)) { error in
+                XCTAssertTrue(error.localizedDescription.contains("Explore demo"))
+                XCTAssertEqual(error.localizedDescription.contains("network"), status == 429)
+            }
+        }
+    }
+
     func testHostedDemoRejectsInsecureBootstrapBeforeSendingAnything() async {
         do {
             _ = try await HostedDemoBootstrap().pairingURL(endpoint: URL(string: "http://example.com/session")!)

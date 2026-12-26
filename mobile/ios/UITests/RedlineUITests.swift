@@ -179,7 +179,13 @@ final class RedlineUITests: XCTestCase {
         let hosted = app.buttons["hosted-demo"]
         guard hosted.waitForExistence(timeout: 3) else { throw XCTSkip("Hosted demo is not configured for this build") }
         hosted.tap()
-        XCTAssertTrue(app.staticTexts["Hosted demo · relay"].waitForExistence(timeout: 20))
+        guard app.staticTexts["Hosted demo · relay"].waitForExistence(timeout: 25) else {
+            let error = app.staticTexts["pairing-error"]
+            if error.exists && error.label.contains("hosted demo limit") {
+                XCTFail("Hosted demo rate limited. Retry after the network window expires.")
+            } else { XCTFail("Hosted demo did not connect") }
+            return
+        }
         // The session banner appears before its first network response. Require
         // a rendered account so a loading screen cannot pass this walkthrough.
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "account-")).firstMatch.waitForExistence(timeout: 20))
