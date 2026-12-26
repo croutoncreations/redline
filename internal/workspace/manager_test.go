@@ -365,6 +365,31 @@ func TestCommandWorkspaceConsumesJSONContract(t *testing.T) {
 	}
 }
 
+// prepare_command runs in the repository, so a relative working_directory is
+// relative to the repository and not to the service's own working directory.
+func TestCommandWorkspaceResolvesRelativeDirectoryAgainstRepository(t *testing.T) {
+	for _, relative := range []string{".", "custom"} {
+		t.Run(relative, func(t *testing.T) {
+			repo := t.TempDir()
+			manager := workspace.Manager{Runner: &fakeRunner{run: func(command redprocess.Command) (int, error) {
+				if err := os.MkdirAll(filepath.Join(command.Dir, "custom"), 0o755); err != nil {
+					return 1, err
+				}
+				return 0, json.NewEncoder(command.Stdout).Encode(map[string]string{"working_directory": relative})
+			}}}
+			got, err := manager.Prepare(context.Background(), "run-1", "Task", domain.ExecutionProfile{
+				WorkspaceProvider: "command", Repository: repo, PrepareCommand: "prepare-workspace",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := filepath.Join(repo, relative); got.Directory != want {
+				t.Fatalf("directory = %q, want %q", got.Directory, want)
+			}
+		})
+	}
+}
+
 func TestFinalizeHookReceivesRunEnvironment(t *testing.T) {
 	var environment string
 	runner := &fakeRunner{run: func(command redprocess.Command) (int, error) {

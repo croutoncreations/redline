@@ -148,6 +148,9 @@ func runAccount(client apiclient.Client, args []string, stdout, stderr io.Writer
 		}
 		if *jsonOutput {
 			writeJSON(stdout, response)
+			if response.Error != "" {
+				return 1
+			}
 			return 0
 		}
 		if response.Error != "" {
@@ -197,6 +200,9 @@ func runAccount(client apiclient.Client, args []string, stdout, stderr io.Writer
 		sessionReserve := flags.Float64("session-reserve", 0.50, "fraction of each 5-hour window protected by session_only (0 <= reserve < 1)")
 		jsonOutput := flags.Bool("json", false, "emit JSON")
 		if err := flags.Parse(args[2:]); err != nil {
+			return 1
+		}
+		if rejectStrayArguments(flags, stderr) {
 			return 1
 		}
 		set := map[string]bool{}
@@ -257,6 +263,17 @@ func runAccount(client apiclient.Client, args []string, stdout, stderr io.Writer
 		fmt.Fprintln(stderr, accountUsage)
 		return 1
 	}
+}
+
+// rejectStrayArguments reports an argument left after flag parsing. Parsing
+// stops there, so every flag after it (such as a card or --dry-run) would be
+// silently dropped.
+func rejectStrayArguments(flags *flag.FlagSet, stderr io.Writer) bool {
+	if flags.NArg() == 0 {
+		return false
+	}
+	fmt.Fprintf(stderr, "unexpected argument %q; quote values that contain spaces\n", flags.Arg(0))
+	return true
 }
 
 func accountChange(client apiclient.Client, method, path string, body any, id, verb string, jsonOutput bool, stdout, stderr io.Writer) int {
