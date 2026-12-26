@@ -89,6 +89,28 @@ func schedulerYAML(data []byte, previous, enabled bool) ([]byte, error) {
 	if section == nil {
 		i := root.Line - 1
 		lines[i] = "scheduler:" + nl + "  enabled: " + value + nl + lines[i]
+	} else if section.Tag == "!!null" && section.Style == 0 && section.Anchor == "" {
+		// "scheduler:" with every setting commented out is a null, not a mapping.
+		if section.Value != "" {
+			i := section.Line - 1
+			line := []rune(lines[i])
+			start := section.Column - 1
+			end := start + len(section.Value)
+			if start < 0 || end > len(line) || string(line[start:end]) != section.Value {
+				return nil, errSchedulerEdit
+			}
+			lines[i] = string(line[:start]) + string(line[end:])
+		}
+		for k := 0; k < len(root.Content); k += 2 {
+			if key := root.Content[k]; key.Value == "scheduler" {
+				i := key.Line - 1
+				line, crlf := strings.CutSuffix(lines[i], "\r")
+				lines[i] = line + nl + strings.Repeat(" ", key.Column+1) + "enabled: " + value
+				if crlf {
+					lines[i] += "\r"
+				}
+			}
+		}
 	} else if section.Kind != yaml.MappingNode || section.Anchor != "" {
 		return nil, errSchedulerEdit
 	} else if flag := lookup(section, "enabled"); flag != nil {

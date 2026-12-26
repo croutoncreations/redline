@@ -68,6 +68,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Turning scheduling on or off no longer fails with "Cannot safely update scheduler.enabled" when the config file has a `scheduler:` section with no settings in it, for example with every setting commented out.
 - The mobile dashboard's Queue tab no longer shows another account's jobs when you switch accounts before the previous queue has loaded.
 - A run summary that links a pull request as `[https://…](https://…)` now saves
   that link correctly instead of joining both copies into one broken address.
