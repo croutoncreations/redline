@@ -130,6 +130,19 @@ type UsageSnapshot struct {
 	// Weekly mirrors it as a fraction of the grant resetting at expiry;
 	// otherwise Weekly is unavailable and Credits says why.
 	Credits *CreditsBalance `json:"credits,omitempty"`
+	// bankedResetsCountedAt is when the applied reset report counted
+	// BankedResets, if that differs from ObservedAt (a cached report). It
+	// is kept in memory only; read it through BankedResetsCountedAt.
+	bankedResetsCountedAt time.Time
+}
+
+// BankedResetsCountedAt is when BankedResets was counted: the applied reset
+// report's own time when it gave one, otherwise ObservedAt.
+func (s UsageSnapshot) BankedResetsCountedAt() time.Time {
+	if s.bankedResetsCountedAt.IsZero() {
+		return s.ObservedAt
+	}
+	return s.bankedResetsCountedAt
 }
 
 // CreditsBalance is an OpenAI API organization's credit, in US dollars.
@@ -341,6 +354,7 @@ const maxListedBankedResetExpiries = 100
 // leaves the snapshot saying nothing about resets.
 func (s *UsageSnapshot) ApplyBankedResets(resets *BankedResets) {
 	s.BankedResetDetails = nil
+	s.bankedResetsCountedAt = time.Time{}
 	if resets == nil {
 		s.BankedResets, s.BankedResetsExpireAt, s.BankedResetsExpiries = nil, nil, nil
 		return
@@ -350,6 +364,7 @@ func (s *UsageSnapshot) ApplyBankedResets(resets *BankedResets) {
 		detail.Blocking = normalizeResetWindows(detail.Blocking)
 		s.BankedResetDetails = append(s.BankedResetDetails, detail)
 	}
+	s.bankedResetsCountedAt = resets.ObservedAt
 	count := resets.Available
 	s.BankedResets = &count
 	s.BankedResetsExpireAt = nil
@@ -366,10 +381,7 @@ func (s *UsageSnapshot) ApplyBankedResets(resets *BankedResets) {
 		if len(expiries) == 0 {
 			// Judge spendability when the report counted, which can differ
 			// from when the snapshot was observed for a cached report.
-			countedAt := resets.ObservedAt
-			if countedAt.IsZero() {
-				countedAt = s.ObservedAt
-			}
+			countedAt := s.BankedResetsCountedAt()
 			// Sort grants before expanding them so even many large grants
 			// allocate at most listed deadlines, keeping the earliest first.
 			var grants []BankedReset
