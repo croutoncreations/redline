@@ -63,3 +63,36 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual(options.defaultDetail, "Offline")
     }
 }
+
+private actor InboxStub: InboxService {
+    private var summary: CheckedContinuation<String, Never>?
+    var waitingForSummary: Bool { summary != nil }
+    func release() { summary?.resume(returning: #"{"unread":42}"#); summary = nil }
+    func inbox(_ request: InboxRequest) async throws -> String {
+        switch request {
+        case .summary: return await withCheckedContinuation { summary = $0 }
+        case .list:
+            let items = ["a", "b", "a"].enumerated().map { index, run in
+                #"{"id":"\#(index)","run_id":"\#(run)","title":"Title","severity":"low","finding":{"summary":"Finding"},"proposed_prompt":"Draft","prompt":"","read":false,"state":"proposed"}"#
+            }.joined(separator: ",")
+            return #"{"summary":{"unread":3},"items":[\#(items)]}"#
+        case .settings: throw InboxFailure.unsupported
+        default: throw InboxFailure.unavailable
+        }
+    }
+}
+
+extension InboxTests {
+    func testStaleSummaryCannotReplaceInboxBadgeAndMissingSettingsRequireReview() async {
+        let service = InboxStub()
+        let inbox = InboxModel(service: service)
+        let summary = Task { await inbox.refreshBadge() }
+        while !(await service.waitingForSummary) { await Task.yield() }
+        await inbox.refresh()
+        await service.release()
+        await summary.value
+        XCTAssertEqual(inbox.unread, 3)
+        XCTAssertTrue(inbox.requireReview)
+        XCTAssertEqual(inbox.groups.map { $0.map(\.id) }, [["0", "2"], ["1"]])
+    }
+}
