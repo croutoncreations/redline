@@ -213,8 +213,8 @@ func (s *Server) providerResetEvents(ctx context.Context, providerID string, sna
 	if err := s.deliverFiresaleNotices(ctx, notices); err != nil {
 		log.Printf("redline reset firesale alert: %v", err)
 	}
-	provider := s.config.Providers[providerID]
-	if strings.EqualFold(strings.TrimSpace(provider.Provider), "codex") && s.config.ResetSignalsFiresale() != "off" && !s.redemptionDisabled {
+	provider := s.cfg().Providers[providerID]
+	if strings.EqualFold(strings.TrimSpace(provider.Provider), "codex") && s.cfg().ResetSignalsFiresale() != "off" && !s.redemptionDisabled {
 		sales, err := s.store.ActiveResetSignalFiresales(ctx)
 		if err != nil {
 			return nil, err

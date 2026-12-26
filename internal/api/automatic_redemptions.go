@@ -88,7 +88,11 @@ func (s *Server) redeemExpiringBankedReset(ctx context.Context, providerID strin
 	}
 	// Expiry notices above can wait on slow hooks. Read the settings and clock
 	// again so a change saved meanwhile, such as turning this off, is respected.
-	provider, _, err = s.effectiveBankedResets(ctx, providerID, s.config.Providers[providerID])
+	current, ok := s.cfg().Providers[providerID]
+	if !ok || !sameLogin(provider, current) || provider.EffectiveUsageSource() != current.EffectiveUsageSource() {
+		return nil
+	}
+	provider, _, err = s.effectiveBankedResets(ctx, providerID, current)
 	if err != nil {
 		return err
 	}
@@ -109,7 +113,7 @@ func (s *Server) redeemExpiringBankedReset(ctx context.Context, providerID strin
 	if err := s.store.SaveAutomaticBankedResetRedemption(ctx, a); err != nil {
 		return err
 	}
-	result, redeemErr := s.redeemBankedResetExpected(ctx, providerID, "automatic", false, selected.ID)
+	result, redeemErr := s.redeemBankedResetAs(ctx, providerID, provider, "automatic", false, selected.ID, "")
 	a.Outcome = result.Outcome
 	if redeemErr != nil {
 		a.Outcome = "failed"
@@ -146,7 +150,7 @@ func (s *Server) expiredBankedReset(ctx context.Context, a store.AutomaticBanked
 			}
 		}
 	}
-	if s.notifier == nil || !s.config.Notifications.Enabled || !s.config.NotificationEvents()[domain.EventResetRedeemFailed] {
+	if s.notifier == nil || !s.cfg().Notifications.Enabled || !s.cfg().NotificationEvents()[domain.EventResetRedeemFailed] {
 		return nil
 	}
 	noticeAt := a.ExpiresAt
@@ -167,5 +171,5 @@ func (s *Server) expiredBankedReset(ctx context.Context, a store.AutomaticBanked
 	if !a.ExpiresAt.IsZero() {
 		data["expires_at"] = a.ExpiresAt.UTC().Format(time.RFC3339)
 	}
-	return s.notifier.Notify(ctx, notification.WithMessage(domain.NotificationEvent{Version: 1, Type: domain.EventResetRedeemFailed, OccurredAt: now.UTC(), ProviderAccountID: a.ProviderAccountID, Data: data}, s.config.Providers[a.ProviderAccountID].Provider))
+	return s.notifier.Notify(ctx, notification.WithMessage(domain.NotificationEvent{Version: 1, Type: domain.EventResetRedeemFailed, OccurredAt: now.UTC(), ProviderAccountID: a.ProviderAccountID, Data: data}, s.cfg().Providers[a.ProviderAccountID].Provider))
 }

@@ -187,12 +187,13 @@ func metaLabel(record runRecord) string {
 	return strings.Join(parts, " \u00b7 ")
 }
 
-// isSuccessfulRun judges success by the service's run state, not the exit code
-// alone. Outcome is free text from the run's result manifest
-// ("changes_proposed", for example), so it only counts against a run when it
-// explicitly says "failed".
+// isSuccessfulRun judges success by the service's run state, not the exit
+// code: a run that on_usage_limit_command finished is completed but keeps the
+// exit code of the harness that stopped at the limit. Outcome is free text
+// from the run's result manifest ("changes_proposed", for example), so it only
+// counts against a run when it explicitly says "failed".
 func isSuccessfulRun(record runRecord) bool {
-	return record.State == "completed" && record.ExitCode == 0 && record.Outcome != "failed"
+	return record.State == "completed" && record.Outcome != "failed"
 }
 
 // shortRunID takes the leading segment of a UUID. Full run IDs are 36

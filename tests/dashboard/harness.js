@@ -338,6 +338,21 @@ async function loadDashboard(page, options = {}) {
       const report = typeof state.efficiency === 'function' ? state.efficiency(params) : efficiencyFixture({ ...state.efficiency, range: params.range, excludeEarly: params.exclude_early === 'true' });
       return json(200, report);
     }
+    if (url.pathname.startsWith('/v1/accounts')) {
+      state.accounts ||= [];
+      const view = () => ({ accounts: state.accounts, restart_required: Boolean(state.accountsRestart) });
+      if (url.pathname.startsWith('/v1/accounts/discover/')) return json(200, { cards: url.pathname.endsWith('/claude') ? state.accountCards || [] : [], hint: 'Sign in to more accounts in OpenUsage.' });
+      if (method === 'GET') return json(200, view());
+      const id = decodeURIComponent(url.pathname.split('/')[3] || ''), body = method === 'DELETE' ? undefined : request.postDataJSON();
+      state.requests.push({ method, path: url.pathname, ...(body && { body }) });
+      if (body?.label?.includes('@')) return json(400, { error: "label must not contain '@'; use a nickname rather than an email address" });
+      if (method === 'POST') { state.accounts.push({ origin: 'managed', disabled: false, running: true, status: 'no_data', ...body }); return json(201, view()); }
+      if (method === 'DELETE') {
+        if (state.accountInUse === id) return json(409, { error: `account "${id}" is used by execution profiles nightly; disable it instead` });
+        state.accounts = state.accounts.filter(account => account.id !== id);
+      } else Object.assign(state.accounts.find(account => account.id === id), body);
+      return json(200, view());
+    }
     if (url.pathname === '/v1/profile-options') return json(200, state.profileOptions);
     if (url.pathname === '/v1/task-templates') return json(200, state.taskTemplates);
     if (url.pathname === '/v1/runtime-connections' && method === 'GET') return json(200, state.runtimeConnections);
