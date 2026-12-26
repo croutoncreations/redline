@@ -3,6 +3,7 @@ package store_test
 import (
 	"database/sql"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/croutoncreations/redline/internal/store"
@@ -76,5 +77,83 @@ INSERT INTO usage_allowance_windows(snapshot_id, pool_key, source_label, scope, 
 	var windows int
 	if err := check.QueryRow(`SELECT COUNT(*) FROM usage_allowance_windows`).Scan(&windows); err != nil || windows != 1 {
 		t.Fatalf("allowance windows = %d, err=%v; want only the kept snapshot's", windows, err)
+	}
+}
+
+func TestLegacySnapshotIdentityKeepsNewerOffsetRow(t *testing.T) {
+	for _, v := range []int{23, 25} {
+		t.Run(strconv.Itoa(v), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "history.db")
+			fresh, err := store.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fresh.Close()
+			raw, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer raw.Close()
+			if _, err = raw.Exec("DELETE FROM schema_migrations WHERE version > ?", v); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = raw.Exec(`
+ DROP INDEX idx_usage_snapshots_identity;
+ CREATE UNIQUE INDEX idx_usage_snapshots_identity ON usage_snapshots(provider,observed_at,source);
+ INSERT INTO usage_snapshots(id,provider,observed_at,weekly_remaining,weekly_resets_at,source) VALUES
+ (1,'claude','2026-01-02T01:00:00.000000000Z',.9,'2026-01-08T00:00:00Z','s'),
+ (2,'claude','2026-01-02T01:00:00Z',.8,'2026-01-08T00:00:00Z','other'),
+ (3,'claude','2026-01-02T06:00:00+05:00',.7,'2026-01-08T00:00:00Z','s');`); err != nil {
+				t.Fatal(err)
+			}
+			raw.Close()
+			for range 2 {
+				db, err := store.Open(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				db.Close()
+			}
+			check, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer check.Close()
+			var ids string
+			if err := check.QueryRow(`SELECT group_concat(id) FROM (SELECT id FROM usage_snapshots WHERE observed_at='2026-01-02T01:00:00.000000000Z' ORDER BY id)`).Scan(&ids); err != nil || ids != "2,3" {
+				t.Fatalf("ids %q, err %v", ids, err)
+			}
+		})
+	}
+}
+
+func TestLegacySnapshotUnknownIdentityRollsBack(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	fresh, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh.Close()
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	if _, err = raw.Exec(`
+ DELETE FROM schema_migrations WHERE version >= 24;
+ DROP INDEX idx_usage_snapshots_identity;
+ CREATE UNIQUE INDEX idx_usage_snapshots_identity ON usage_snapshots(observed_at);
+ INSERT INTO usage_snapshots(id,provider,observed_at,weekly_remaining,weekly_resets_at,source) VALUES
+ (1,'claude','2026-01-02T01:00:00Z',.9,'2026-01-08T00:00:00Z','s'),
+ (2,'codex','2026-01-02T06:00:00+05:00',.7,'2026-01-08T00:00:00Z','s');`); err != nil {
+		t.Fatal(err)
+	}
+	if db, err := store.Open(path); err == nil {
+		db.Close()
+		t.Fatal("accepted an unknown identity index")
+	}
+	var count, version int
+	if err := raw.QueryRow(`SELECT count(*),(SELECT MAX(version) FROM schema_migrations) FROM usage_snapshots WHERE observed_at IN ('2026-01-02T01:00:00Z','2026-01-02T06:00:00+05:00')`).Scan(&count, &version); err != nil || count != 2 || version != 23 {
+		t.Fatalf("count=%d version=%d err=%v", count, version, err)
 	}
 }
