@@ -32,7 +32,15 @@ import (
 
 const SessionPath = "/v1/mobile/demo/session"
 
+// ReviewAccount occupies one stable activation. Never use a personal desktop session.
+type ReviewAccount struct {
+	Issuer     *relay.IssuerClient
+	Credential relay.Secret
+	Session    string
+}
+
 type Config struct {
+	Account  *ReviewAccount
 	RelayURL string
 	// StateRoot must be a dedicated, empty directory. All session state is removed
 	// on expiry, release, startup failure, or Close. No normal Redline paths are used.
@@ -87,7 +95,13 @@ func New(config Config) (*Broker, error) {
 	if err := core.ValidateRelayURL(config.RelayURL); err != nil {
 		return nil, errors.New("a valid HTTPS relay URL is required")
 	}
-	if config.SignHost == nil && !config.AllowUnentitled {
+	if a := config.Account; a != nil {
+		if a.Issuer == nil || a.Credential.Value() == "" || relay.ValidateSessionID(a.Session) != nil || config.SignHost != nil || config.AllowUnentitled {
+			return nil, errors.New("invalid or conflicting review account settings")
+		}
+		// Admission holds the slot through cleanup, including host disconnection.
+		config.MaxSessions, config.SessionsPerClient = 1, 1
+	} else if config.SignHost == nil && !config.AllowUnentitled {
 		return nil, errors.New("host entitlement signer or explicit self-hosted mode is required")
 	}
 	if host, err := ValidPublicURL("https://" + config.PublicHost); err != nil || host != config.PublicHost {
@@ -310,7 +324,18 @@ func (b *Broker) start(ctx, requestCtx context.Context, deadline time.Time) (str
 		return "", cleanup, err
 	}
 	token := ""
-	if b.config.SignHost != nil {
+	if a := b.config.Account; a != nil {
+		sessionID = a.Session
+		authCtx, cancel := context.WithTimeout(ctx, b.config.StartupTimeout)
+		stop := context.AfterFunc(requestCtx, cancel)
+		grant, err := a.Issuer.Entitlement(authCtx, a.Credential.Value(), relay.SessionSID(sessionID), "Redline review demo")
+		stop()
+		cancel()
+		if err != nil || !time.Unix(grant.Exp, 0).After(deadline) {
+			return "", cleanup, errors.New("review host authorization failed")
+		}
+		token = grant.Token.Value()
+	} else if b.config.SignHost != nil {
 		token, err = b.config.SignHost(sessionID, deadline)
 		if err != nil || token == "" {
 			return "", cleanup, errors.New("host authorization failed")

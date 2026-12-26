@@ -16,7 +16,9 @@ import (
 	"syscall"
 	"time"
 
+	settings "github.com/croutoncreations/redline/internal/config"
 	"github.com/croutoncreations/redline/internal/mobiledemo"
+	"github.com/croutoncreations/redline/internal/relay"
 )
 
 func main() {
@@ -31,7 +33,14 @@ func main() {
 	perClient := flag.Int("sessions-per-client", 2, "live sessions one IP may hold at once")
 	trustedProxies := flag.String("trusted-proxies", "", "comma-separated ingress CIDRs allowed to supply CF-Connecting-IP")
 	allowContainer := flag.Bool("container-listen", false, "allow a non-loopback listener only inside an isolated container")
+	provision := flag.String("provision-account", "", "authorize a dedicated review account into a new private directory and exit")
 	flag.Parse()
+	if *provision != "" {
+		if err := provisionAccount(*provision); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	host, err := mobiledemo.ValidPublicURL(*publicURL)
 	if err != nil {
 		log.Fatal(err)
@@ -53,6 +62,20 @@ func main() {
 	}
 	config := mobiledemo.Config{PublicHost: host, RelayURL: *relayURL, Lifetime: *lifetime,
 		MaxSessions: *maxSessions, CreationsPerWindow: *creations, SessionsPerClient: *perClient, AllowUnentitled: *selfHosted}
+	key, hasKey := os.LookupEnv("REDLINE_DEMO_ACCOUNT_KEY")
+	session, hasSession := os.LookupEnv("REDLINE_DEMO_ACCOUNT_SESSION")
+	_ = os.Unsetenv("REDLINE_DEMO_ACCOUNT_KEY")
+	_ = os.Unsetenv("REDLINE_DEMO_ACCOUNT_SESSION")
+	if hasKey || hasSession {
+		if *relayURL != settings.DefaultHostedRelayURL {
+			log.Fatal("review account requires the matching hosted relay")
+		}
+		issuer, err := relay.NewIssuerClient(settings.DefaultIssuerURL, nil)
+		if err != nil {
+			log.Fatal(err)
+		}
+		config.Account = &mobiledemo.ReviewAccount{Issuer: issuer, Credential: relay.NewSecret(strings.TrimSpace(key)), Session: strings.TrimSpace(session)}
+	}
 	if *signingSeed != "" {
 		config.SignHost, err = mobiledemo.LoadHostSigner(*signingSeed)
 		if err != nil {
