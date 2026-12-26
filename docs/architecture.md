@@ -18,7 +18,9 @@ CLI / MCP / dashboard / native app
 Only `redline serve` reads configuration and opens SQLite. All operational CLI commands
 consume the local HTTP API. SQLite is authoritative for usage history, profiles, tasks,
 queue order, pause state, runs, and scheduler decisions. YAML is used for service config
-and profile/task import; large run artifacts remain on the filesystem.
+and profile/task import; large run artifacts remain on the filesystem. General settings are in
+`redline.yaml` and accounts in `accounts.yaml`. `redline account` commands that add accounts on the
+Mac also read both files and write `accounts.yaml`, under a lock shared with the service.
 
 The native macOS app adopts an already-running Redline service or starts the Go service embedded
 in its app bundle, so the install is a single application rather than separate UI and daemon
