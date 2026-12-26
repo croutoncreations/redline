@@ -102,6 +102,7 @@ type primerUpdate struct {
 }
 
 func (s *Server) updatePrimer(w http.ResponseWriter, r *http.Request) {
+	before := s.live.Load()
 	provider := r.PathValue("provider")
 	if _, ok := s.cfg().Providers[provider]; !ok {
 		writeJSON(w, http.StatusNotFound, problem{Error: "provider is not configured"})
@@ -110,6 +111,14 @@ func (s *Server) updatePrimer(w http.ResponseWriter, r *http.Request) {
 	var request primerUpdate
 	if err := decodeJSON(r, &request); err != nil {
 		writeJSON(w, http.StatusBadRequest, problem{Error: err.Error()})
+		return
+	}
+	// Serialize the write with removal, but never hold the lock while
+	// reading a request body. The ID could now name a new account.
+	accountsMu.Lock()
+	defer accountsMu.Unlock()
+	if before != s.live.Load() {
+		writeJSON(w, http.StatusConflict, problem{Error: "accounts changed, reload and try again"})
 		return
 	}
 	_, err := s.primer.Update(r.Context(), provider, func(settings *domain.PrimerSettings) {
