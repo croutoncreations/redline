@@ -129,7 +129,7 @@ let taskNames = new Map();
 let providerMap = new Map(); // id → dashboardProvider
 let activeTab = 'usage';
 let selectedQueueProvider = '';
-let candidatesCache = new Map(); // provider → candidatesResponse
+let displayedCandidates = null;
 let openProviderIDs = new Set(); // independently collapsible usage cards
 // Multi-account carousel: the page shown per provider family (0 = Overview),
 // held by account id so a reorder or refresh keeps the same account.
@@ -1168,6 +1168,7 @@ function wireProviderAction(btn) {
   const action = btn.dataset.action, providerID = btn.dataset.provider;
   btn.addEventListener('click', async () => {
     if (action === 'view-queue') {
+      $('#m-queue-provider').value = providerID;
       selectedQueueProvider = providerID;
       switchTab('queue');
       return;
@@ -1213,16 +1214,26 @@ function renderQueueSelector(providers) {
   selectedQueueProvider = sel.value;
 }
 
+// Only the latest request for the selected provider may draw the queue.
+let candidatesRequest = 0;
+
 async function loadCandidates(providerID) {
-  $('#m-snapshot-meta').textContent = 'Loading…';
+  if (providerID !== selectedQueueProvider) return;
+  const request = ++candidatesRequest;
+  displayedCandidates = null;
+  $('#m-snapshot-meta').className = 'm-snapshot-meta';
+  $('#m-snapshot-meta').textContent = providerID ? 'Loading…' : 'No accounts available';
   $('#m-candidates-list').innerHTML = '';
   $('#m-next-up').hidden = true;
   $('#m-queue-empty').hidden = true;
+  if (!providerID) return;
   try {
     const data = await apiFetch(`/v1/providers/${encodeURIComponent(providerID)}/candidates`);
-    candidatesCache.set(providerID, data);
+    if (request !== candidatesRequest || providerID !== selectedQueueProvider) return;
+    displayedCandidates = data;
     renderCandidates(data, providerID);
   } catch (err) {
+    if (request !== candidatesRequest || providerID !== selectedQueueProvider) return;
     $('#m-snapshot-meta').textContent = `Error: ${err.message}`;
     $('#m-snapshot-meta').className = 'm-snapshot-meta stale';
   }
@@ -1573,7 +1584,7 @@ function switchTab(name) {
     panel.hidden = !active;
   });
 
-  if (name === 'queue' && selectedQueueProvider) {
+  if (name === 'queue') {
     loadCandidates(selectedQueueProvider);
   }
   if (name === 'usage') fixCarouselHeights(document);
@@ -1613,10 +1624,14 @@ function render(data) {
   providerMap = new Map((data.providers || []).map(p => [p.id, p]));
 
   if (activeTab === 'usage') renderUsage(data.providers || []);
+  const previousQueueProvider = selectedQueueProvider;
   renderQueueSelector(data.providers || []);
-  if (activeTab === 'queue' && selectedQueueProvider) {
-    const cached = candidatesCache.get(selectedQueueProvider);
-    if (cached) renderCandidates(cached, selectedQueueProvider);
+  if (activeTab === 'queue') {
+    if (previousQueueProvider !== selectedQueueProvider) {
+      loadCandidates(selectedQueueProvider);
+    } else if (displayedCandidates) {
+      renderCandidates(displayedCandidates, selectedQueueProvider);
+    }
   }
   renderRuns(data.runs || [], data.unread_runs || 0);
   renderHealth(data);
@@ -1854,10 +1869,4 @@ if ('serviceWorker' in navigator) {
 }
 
 // ── Initial load ──────────────────────────────────────────────────────────────
-refreshDashboard().then(() => {
-  // After first data, initialise queue selector
-  const providers = dashboard?.providers || [];
-  if (providers.length) selectedQueueProvider = providers[0].id;
-  renderQueueSelector(providers);
-  connectSSE();
-});
+refreshDashboard().then(connectSSE);

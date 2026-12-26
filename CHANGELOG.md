@@ -23,6 +23,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- `redline demo serve` errors now start with the command and name the failing value: the address that is already in use (with a hint to pick another), the state directory that is not empty, or the scenario that does not exist.
+
 - `redline reset` with no or an unknown subcommand now lists `signals`, `firesale` and `redeem`
   alongside `preview` in its usage message.
 
@@ -66,8 +68,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
-- A `command` workspace's `prepare_command` output is now saved to the run's `prepare_stdout` log. The log was
-  left empty, even when a failure message pointed to it.
+- The mobile dashboard's Queue tab no longer shows another account's jobs when you switch accounts before the previous queue has loaded.
 - A run summary that links a pull request as `[https://…](https://…)` now saves
   that link correctly instead of joining both copies into one broken address.
 - An OpenUsage 5-hour line with no `limit` now holds dispatch as unreadable, instead of being read
@@ -79,17 +80,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   subscription.
 
 - The usage-limit hook and notification command no longer inherit Redline's service-only variables (`REDLINE_OPENAI_SESSION_KEY` and the API-credit run markers), matching every other hook Redline starts.
+- A `command` workspace's `prepare_command` output is now saved to the run's `prepare_stdout` log. The log was
+  left empty, even when a failure message pointed to it.
+- The MCP `redline_provider_status` summary no longer says an account has no short-window limit when its five-hour window has not started yet or cannot be read.
 - The MCP run list no longer reports one more than the requested limit as the total number of runs (for example, "20 of 21"); it now says that more are available.
+- The Android run timeline now describes usage-limit stops, resumes, paused accounts and usage
+  recording failures in words instead of showing identifiers such as `usage_limit.reached`.
 - The Android Runs screen no longer shows a run that is queued to resume after a usage limit as failed, or counts it in the failed total.
 - The Android app no longer shows a made-up start time ("jobs from 6:09 PM if usage stays flat") for a waiting account when the desktop projects no start. It shows the weekly floor or the reason for waiting instead.
 - Antigravity usage checks now enforce their 256 KiB limit on `agy` output instead of reading all of it into memory.
 - Antigravity window primer pings no longer fail with "did not confirm a successful ping" when `agy` prints a long event stream.
+- Screen readers now announce which window each meter in an expanded dashboard usage card belongs to (for example "5-hour window: 45% remaining") instead of an unnamed "45% remaining".
 - The macOS run log window only makes `http` and `https` links clickable in a run's
   result and artifacts, as the web dashboard does. An agent could previously put a
   link there that opened a local file or another app.
+- A recurring job whose minimum interval is under a minute (for example `30s`, set through the CLI or API) now shows that interval in the dashboard job list instead of rounding it to "1m" or "0m".
 - Saving an execution profile without changing it no longer makes jobs waiting on a usage limit
   start over. They keep their workspace and Claude Code session.
 
+- Banked reset reminders are no longer thrown off by a paused or not-yet-started reset. Holding one
+  made reminders report every reset as expiring at the soonest deadline, and in automatic redemption
+  mode asked you to redeem a reset that Redline was already going to use.
 - Redeeming a banked reset no longer shows a paused or not-yet-started reset's deadline as the next
   expiry of the resets you can still use.
 - Automatic redemption of expiring banked resets now runs. A timing bug meant it never attempted
@@ -101,6 +112,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - OpenUsage allowances no longer read as full when a usage line arrives without its used amount; Redline now treats that response as incomplete and waits.
 - Cursor on-demand spend no longer shows as fully used when Cursor reports a limit and zero spend but no remaining amount.
 
+- Jobs using a newer or dated Fable model ID, such as `claude-fable-5-2`, now wait for the Fable weekly
+  allowance. Before, they could start on shared allowance with the Fable allowance used up.
 - A Claude usage reply whose Fable limit has no percentage is now rejected instead of being read as unused, so Redline waits rather than treating that allowance as full.
 - The window primer no longer counts a ping as failed when the usage samples after it could not
   read the five-hour window. Such pings are recorded as *unknown*, so they no longer raise a
@@ -109,6 +122,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - A Hermes job whose turn ends in an error or is interrupted is now marked failed, with the reason, instead of completed.
 - Run summaries no longer skip the first line of an output log that is exactly one byte larger than the 512 KiB summary window.
+- `redline demo serve` now refuses Redline's production port when it is written with leading zeros, such as `127.0.0.1:07436`.
 - Usage history now keeps both accounts’ token counts when two accounts share a source ID.
 - Codex usage no longer reads as a full allowance when a usage window arrives without its used percentage; Redline now treats that response as incomplete and waits.
 - Codex jobs no longer pause an account when a failed run's command output or agent message says
