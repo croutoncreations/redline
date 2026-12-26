@@ -31,8 +31,10 @@ work.
    `redline_scheduler_dispatch` from this skill — dispatch admits a harness that
    runs to completion.
 4. Explain the result in plain language:
-   - **RUN** — spare capacity (pace gap and intact reserve, or near-expiry policy)
-     allows a queued job.
+   - **RUN** — the account has spare capacity. Check `selected_task` before
+     reporting a job as eligible. If it is absent, explain
+     `result.task_selection_reason` and the relevant `result.candidate_rejections`.
+     A model’s weekly allowance may be exhausted even with account capacity left.
    - **WAIT** — not eligible yet (pace, reserve, pause, empty queue, etc.); quote
      the recorded reason.
    - **UNKNOWN** — fail-closed: missing or stale telemetry means wait, never run.
