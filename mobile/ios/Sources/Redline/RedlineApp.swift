@@ -41,7 +41,7 @@ struct SessionView: View {
         .task(id: "\(scenePhase == .active)-\(model.tab.rawValue)") {
             if scenePhase == .active { await model.runForeground() }
         }
-        .task { if !model.isDemo { await PushState.shared.prepare() } }
+        .task(id: scenePhase) { if scenePhase == .active, !model.isDemo { await PushState.shared.prepare() } }
         .task(id: PushState.shared.request) { await model.synchronizePush() }
         .onChange(of: PushState.shared.opened?.id) { _, id in
             guard id != nil, let opened = PushState.shared.opened else { return }
@@ -65,6 +65,7 @@ struct SettingsScreen: View {
     var body: some View {
         NavigationStack {
             Form {
+                SchedulingSettings(model: model)
                 Section("Appearance") {
                     Picker("Usage layout", selection: $layout) {
                         Text("Rings").tag(UsageLayout.rings.rawValue)
@@ -92,6 +93,7 @@ struct SettingsScreen: View {
                             Task { await PushState.shared.enable() }
                         }
                         if PushState.shared.enabled {
+                            NotificationPreferencesView()
                             DisclosureGroup("Test alert delivery") {
                                 Text("Run this command in Terminal on your Mac. It sends a test alert to all registered devices.")
                                 Text("redline notification test --push").font(.system(.footnote, design: .monospaced)).textSelection(.enabled)

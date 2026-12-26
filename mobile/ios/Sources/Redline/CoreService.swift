@@ -5,7 +5,7 @@ import RedlineMobileKit
 /// gomobile calls block. Actor isolation keeps them off the main actor and
 /// serializes requests without blocking Go's synchronous fallback on an actor hop.
 actor CoreService: MobileService, AccountService, EfficiencyService {
-    private let client: CoreClient
+    let client: CoreClient
     private let transport: RelayTransport
     private let configuration: PairingConfiguration
     private var stream: CoreUsageStream?
@@ -125,10 +125,10 @@ actor CoreService: MobileService, AccountService, EfficiencyService {
         try Task.checkCancellation()
         do { try client.controlProvider(account, control: action) } catch { throw CoreFailure(error as NSError) }
     }
-    func registerPush(token: String, sandbox: Bool) throws -> String {
+    func registerPush(token: String, sandbox: Bool, muted: String = "") throws -> String {
         try Task.checkCancellation()
         do {
-            return try goResult { client.registerPush(withStatus: "ios", provider: sandbox ? "apns_sandbox" : "apns", token: token, error: $0) }
+            return try goResult { client.registerFilteredPush("ios", provider: sandbox ? "apns_sandbox" : "apns", token: token, muted: muted, error: $0) }
         }
         catch { throw CoreFailure(error as NSError) }
     }
@@ -138,7 +138,7 @@ actor CoreService: MobileService, AccountService, EfficiencyService {
     func notifications(after id: Int64) throws -> [NotificationDelivery] {
         try decode([NotificationDelivery].self) { try goResult { client.fetchNotifications(after: id, limit: 1, error: $0) } }
     }
-    private func decode<T: Decodable>(_ type: T.Type, call: () throws -> String) throws -> T {
+    func decode<T: Decodable>(_ type: T.Type, call: () throws -> String) throws -> T {
         try Task.checkCancellation()
         let raw: String
         do { raw = try call() } catch { throw CoreFailure(error as NSError) }
@@ -237,7 +237,7 @@ private final class RelayTransport: @unchecked Sendable {
 
 /// Non-null NSString returns are imported with NSErrorPointer, whereas Bool
 /// methods import as throws. Never mistake an empty string plus NSError for success.
-private func goResult<T>(_ call: (NSErrorPointer) -> T) throws -> T {
+func goResult<T>(_ call: (NSErrorPointer) -> T) throws -> T {
     var error: NSError?
     let value = call(&error)
     if let error { throw error }
