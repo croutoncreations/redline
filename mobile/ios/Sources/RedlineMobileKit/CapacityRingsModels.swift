@@ -97,7 +97,7 @@ public func tileStatus(_ account: ProviderUsage, stale: Bool = false) -> TileSta
     if account.paused == true { return TileStatus(label: "Paused", tone: .muted) }
     if stale || account.isOutOfDate { return TileStatus(label: "Out of date", tone: .warn) }
     if account.accountStatus == "error" { return TileStatus(label: "No data", tone: .danger) }
-    if account.scheduling?.admits == true { return TileStatus(label: "Dispatching", tone: .good) }
+    if account.scheduling?.admits == true { return TileStatus(label: "Eligible", tone: .good) }
     if account.weekly?.remainingPercent == 0 || account.session?.remainingPercent == 0 { return TileStatus(label: "Held · used up", tone: .danger) }
     if account.accountStatus == "no_data" || (account.weekly == nil && account.session == nil && account.credits == nil) {
         return TileStatus(label: "No usage yet", tone: .muted)
@@ -374,7 +374,7 @@ public func tileSentence(_ account: ProviderUsage, stale: Bool = false, now: Dat
 public func schedulingLine(_ scheduling: Scheduling, formatTime: (String) -> String = { formatResetAt($0) }) -> String {
     guard let decision = scheduling.decision, !decision.isEmpty else { return "" }
     let reason = scheduling.reason ?? ""
-    if scheduling.admits { return "Dispatching · \(reason)" }
+    if scheduling.admits { return "Eligible · \(reason)" }
     if let trigger = scheduling.projectedTriggerAt, !trigger.isEmpty {
         let at = formatTime(trigger)
         if !at.isEmpty { return "Waiting · jobs from \(at) if usage stays flat" }

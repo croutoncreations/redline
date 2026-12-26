@@ -205,7 +205,7 @@ final class RedlineUITests: XCTestCase {
         let app = XCUIApplication(); app.launchArguments = ["--demo", "-usageLayout", "rings"]; app.launch()
         let studio = app.buttons["account-studio"]
         XCTAssertTrue(studio.waitForExistence(timeout: 5))
-        XCTAssertTrue(studio.label.hasPrefix("Studio, Claude Max 20x. Dispatching. 3 banked resets, one expires in 20h. Weekly 68 percent left"))
+        XCTAssertTrue(studio.label.hasPrefix("Studio, Claude Max 20x. Eligible. 3 banked resets, one expires in 20h. Weekly 68 percent left"))
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "LOWEST STILL RUNNING")).firstMatch.exists)
         XCTAssertFalse(app.buttons["filter-all"].exists, "Six accounts do not earn filter chips")
         saveScreenshot("rings-overview")

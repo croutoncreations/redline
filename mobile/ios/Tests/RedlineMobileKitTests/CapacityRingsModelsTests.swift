@@ -101,7 +101,7 @@ final class CapacityRingsModelsTests: XCTestCase {
     }
 
     func testStatusFollowsDispatchNotUsage() {
-        XCTAssertEqual(tileStatus(account("a", weekly: 5)).label, "Dispatching")
+        XCTAssertEqual(tileStatus(account("a", weekly: 5)).label, "Eligible")
         XCTAssertEqual(tileStatus(account("a", weekly: 0, decision: "WAIT")).label, "Held · used up")
         XCTAssertEqual(tileStatus(account("a", decision: "WAIT")).label, "Waiting")
         XCTAssertEqual(tileStatus(account("a", extra: ["stale": true])).label, "Out of date")
@@ -162,7 +162,7 @@ final class CapacityRingsModelsTests: XCTestCase {
     func testTileSentenceReadsStatusChipAndWindows() {
         let studio = account("Studio", extra: ["plan": "Max 20x", "banked_resets": 2])
         XCTAssertEqual(tileSentence(studio),
-                       "Studio, Claude Max 20x. Dispatching. 2 banked resets. Weekly 60 percent left, resets in 1h, on pace. 5-hour 70 percent left, resets in 10m, on pace.")
+                       "Studio, Claude Max 20x. Eligible. 2 banked resets. Weekly 60 percent left, resets in 1h, on pace. 5-hour 70 percent left, resets in 10m, on pace.")
     }
 
     func testCountdownKeepsTheUnitBelow() {

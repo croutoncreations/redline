@@ -144,7 +144,7 @@ private struct SummaryStrip: View {
         let layout = stacked ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
         layout {
             VStack(alignment: .leading, spacing: 4) {
-                Eyebrow("Dispatching")
+                Eyebrow("Eligible")
                 HStack(alignment: .lastTextBaseline, spacing: 0) {
                     Text("\(summary.dispatching)").scaledFont(26, .bold).foregroundStyle(Palette.textPrimary)
                     Text(" of \(summary.total)").scaledFont(14).foregroundStyle(Palette.textMuted)
@@ -153,7 +153,7 @@ private struct SummaryStrip: View {
             }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
             Rectangle().fill(Palette.line).frame(width: stacked ? nil : 1, height: stacked ? 1 : nil)
             VStack(alignment: .leading, spacing: 4) {
-                Eyebrow("Lowest still running")
+                Eyebrow("Lowest eligible balance")
                 if let lowest = summary.lowest {
                     HStack(alignment: .lastTextBaseline, spacing: 0) {
                         Text("\(lowest.remainingPercent)%").scaledFont(26, .bold).foregroundStyle(Palette.allowance(lowest.remainingPercent))
@@ -163,7 +163,7 @@ private struct SummaryStrip: View {
                         .scaledFont(12).foregroundStyle(Palette.textMuted).lineLimit(2)
                 } else {
                     Text("—").scaledFont(26, .bold).foregroundStyle(Palette.textMuted)
-                    Text("Nothing dispatching").scaledFont(12).foregroundStyle(Palette.textMuted)
+                    Text(summary.dispatching == 0 ? "No eligible accounts" : "No usage meter to compare").scaledFont(12).foregroundStyle(Palette.textMuted)
                 }
             }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
         }
