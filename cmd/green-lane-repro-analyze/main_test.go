@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -839,7 +840,7 @@ func TestSharedCases(t *testing.T) {
 	if sub == nil || !reflect.DeepEqual(sub.Optional, []string{"TestSharedCases"}) {
 		t.Fatalf("plan = %+v, want internal/calc/sub.TestSharedCases as an optional consumer", plan.Packages)
 	}
-	if !contains(outcome.TestIDs, "internal/calc/sub.TestSharedCases") || !strings.Contains(outcome.BaseOutput, "Add(2, 3) = -1, want 5") {
+	if !slices.Contains(outcome.TestIDs, "internal/calc/sub.TestSharedCases") || !strings.Contains(outcome.BaseOutput, "Add(2, 3) = -1, want 5") {
 		t.Fatalf("outcome = %+v, want the subpackage consumer credited", outcome)
 	}
 }

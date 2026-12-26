@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -211,7 +212,7 @@ func buildPlan(repo, base, head string) (Plan, error) {
 		required := uniqueSorted(byDir[dir])
 		var opt []string
 		for _, n := range uniqueSorted(optional[dir]) {
-			if !contains(required, n) {
+			if !slices.Contains(required, n) {
 				opt = append(opt, n)
 			}
 		}
@@ -253,7 +254,7 @@ func referencedInputs(dir string, changed, literals []string) []string {
 	var out []string
 	for _, file := range changed {
 		if strings.HasSuffix(file, ".go") {
-			if contains(resolved, file) {
+			if slices.Contains(resolved, file) {
 				out = append(out, file)
 			}
 			continue
