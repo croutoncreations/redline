@@ -75,19 +75,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
-- Automatic scheduling no longer dispatches Grok Bot jobs. Those runs start only when an operator
-  dispatches the task, matching the Grok Bot guide. A callback that arrives while the webhook
-  acknowledgement is still stalled finishes the run immediately, and a callback accepted before a
-  failed webhook acknowledgement is kept. Only the owner can change a Grok Bot callback origin or
-  polling store, and a paired-device update cannot overwrite a concurrent owner change to those
-  routes. A Grok Bot connection must set `callback_base_url` or an HTTP `callback_store` status URL.
-  Status polling no longer blocks an arriving callback, the first poll runs immediately, and a
-  polling-only run can recover a result after an unreadable webhook acknowledgement. Webhook
-  redirects are refused, Hermes connections cannot store a Grok Bot completion destination, and a
-  paired-device update cannot restore an older concurrency limit. Status polling starts before
-  the webhook acknowledgement returns, a callback-only run keeps waiting after a webhook HTTP 5xx
-  or transport error, and an overlapping runtime-connection update returns HTTP 409 instead of
-  restoring an older callback destination.
+- `redline primer` now rejects unexpected arguments. Before, it silently ignored them and every flag after them: `--at 06:00, 11:00` saved only 06:00, and `--enable false` turned the primer on.
+
 - `redline later` and `redline task add --profile auto` run with `GIT_DIR` or `GIT_WORK_TREE` set (for
   example from a Git hook) no longer match the profile against the wrong directory, which could queue
   the job for another repository.
@@ -165,6 +154,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Codex jobs no longer pause an account when a failed run's command output or agent message says
   “not logged in” or “login required”. Redline checks Codex’s stderr and its own error events.
 - Detailed health and the dashboard no longer count a run that is queued to resume after a usage limit as a failed job.
+
+- Automatic scheduling no longer dispatches Grok Bot jobs. Those runs start only when an operator
+  dispatches the task, matching the Grok Bot guide. A callback that arrives while the webhook
+  acknowledgement is still stalled finishes the run immediately, and a callback accepted before a
+  failed webhook acknowledgement is kept. Only the owner can change a Grok Bot callback origin or
+  polling store, and a paired-device update cannot overwrite a concurrent owner change to those
+  routes. A Grok Bot connection must set `callback_base_url` or an HTTP `callback_store` status URL.
+  Status polling no longer blocks an arriving callback, the first poll runs immediately, and a
+  polling-only run can recover a result after an unreadable webhook acknowledgement. Webhook
+  redirects are refused, Hermes connections cannot store a Grok Bot completion destination, and a
+  paired-device update cannot restore an older concurrency limit. Status polling starts before
+  the webhook acknowledgement returns, a callback-only run keeps waiting after a webhook HTTP 5xx
+  or transport error, and an overlapping runtime-connection update returns HTTP 409 instead of
+  restoring an older callback destination.
 
 ### Documentation
 
