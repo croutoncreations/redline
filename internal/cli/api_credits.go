@@ -76,6 +76,9 @@ func runAccountAddCredits(client apiclient.Client, vendor string, args []string,
 	if err := flags.Parse(args[1:]); err != nil {
 		return 1
 	}
+	if rejectStrayArguments(flags, stderr) {
+		return 1
+	}
 	if err := config.ValidateAccountID(id); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
