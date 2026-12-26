@@ -597,3 +597,68 @@ test('status icons distinguish job state from unread activity', async ({ page })
   await page.click('#settings');
   await expect(page.locator('[aria-controls=notification-settings]')).toBeVisible();
 });
+
+test('Queue exposes IDs, status search, pagination keys and compact unread activity', async ({page}) => {
+  const dashboard = dashboardFixture();
+  dashboard.tasks = Array.from({length: 27}, (_, i) => ({
+    ...dashboard.tasks[0], id: 'check-' + i, state: i === 26 ? 'failed' : 'queued',
+  }));
+  dashboard.unread_runs = 8;
+  await page.setViewportSize({width: 390, height: 820});
+  await open(page,{dashboard});
+  await page.keyboard.press(']');
+  await expect(page.locator('.jobLive').first()).toContainText('check-25');
+  await page.keyboard.press('[');
+  await expect(page.locator('.jobLive').first()).toContainText('check-0');
+  const activity = page.locator('a[data-view=Activity]');
+  await expect(activity).toHaveAccessibleName('Activity, 8 unread');
+  expect(await activity.evaluate(el => getComputedStyle(el, '::after').width)).toBe('7px');
+  await activity.click();
+  await page.keyboard.press('/');
+  await expect(page.locator('#query')).toBeFocused();
+  await page.fill('#query','failed');
+  await expect(page.locator('.jobLive')).toHaveCount(1);
+  await expect(page.locator('.jobLive')).toContainText('check-26');
+});
+
+test('a saved failed job can be retried even if another run owns the banner', async ({page}) => {
+  const dashboard = dashboardFixture();
+  dashboard.tasks[0].state = 'failed';
+  dashboard.providers.find(p => p.id === dashboard.tasks[0].provider_account_id).paused = true;
+  const state = await open(page, {dashboard});
+  state.tasks['audit-auth'].state = 'failed';
+  await page.click('.jobLive');
+  page.once('dialog', d => d.dismiss());
+  await page.click('#retry-task');
+  expect(state.requests).toHaveLength(0);
+  page.once('dialog', d => d.accept());
+  await page.click('#retry-task');
+  await expect(page.locator('#task-dialog')).toBeHidden();
+  expect(state.requests.map(r => r.path)).toEqual(['/v1/providers/codex-main/resume','/v1/tasks/audit-auth/retry']);
+});
+
+test('Review opens during Hermes discovery and explains a saved prompt override', async ({page}) => {
+  const profiles = [{id:'remote',provider_account_id:'codex-main',agent_context_id:'ctx',harness_type:'hermes'}];
+  await open(page,{profiles, agentContexts:[{id:'ctx',runtime_connection_id:'host'}]});
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route('**/runtime-connections/host/jobs', async route => {
+    await gate;
+    await route.fulfill({json:[{id:'existing',name:'Existing job',enabled:true}]});
+  });
+  await page.fill('#draftPrompt','Custom text');
+  await page.fill('#quickProfileSearch','remote');
+  await page.press('#quickProfileSearch','Enter');
+  await page.click('#composeLive .primary-button');
+  try {
+    await expect(page.locator('#task-runtime-job-status')).toBeVisible();
+    await expect(page.locator('#task-runtime-job-status')).toContainText('Discovering');
+  } finally {
+    release();
+  }
+  await page.selectOption('#task-runtime-job','existing');
+  await expect(page.locator('#runtime-prompt-note')).toBeVisible();
+  await page.selectOption('#task-runtime-job','');
+  await expect(page.locator('#runtime-prompt-note')).toBeHidden();
+  await expect(page.locator('#task-prompt')).toHaveValue('Custom text');
+});

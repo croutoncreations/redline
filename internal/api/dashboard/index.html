@@ -264,6 +264,7 @@
       <div class="dialog-head"><div><p class="eyebrow">JOB DEFINITION</p><h2 id="task-dialog-title">New scheduled job</h2></div><button id="close-task" type="button" aria-label="Close">×</button></div>
       <div class="form-body">
         <div id="task-form-error" class="form-error" hidden role="alert"></div>
+        <button type="button" id="retry-task" class="quiet-button field-wide" hidden>Retry saved job</button>
         <input id="task-id" type="hidden">
         <label id="task-template-field" class="field field-wide"><span>Start from</span><select id="task-template"><option value="">Blank job</option></select><small id="task-template-description" class="field-note">Choose an editable starter prompt or begin from scratch.</small></label>
         <label class="field field-wide"><span>Name <small>required</small></span><input id="task-name" required autocomplete="off" placeholder="e.g. Review stale authentication code"></label>
@@ -274,7 +275,7 @@
         <label class="field"><span>Type</span><select id="task-type"><option value="one_off">One-off</option><option value="recurring">Recurring</option></select></label>
 <label id="task-interval-field" class="field" hidden><span>Minimum interval</span><input id="task-interval" autocomplete="off" placeholder="7d or 12h"></label>
         <label id="task-firesale-interval-field" class="field" hidden><span>Firesale interval <i class="help" tabindex="0" data-help="Optional. Used instead of the minimum interval for recurring jobs while this provider is in a firesale (any tier). Leave blank to keep the normal interval.">?</i></span><input id="task-firesale-interval" autocomplete="off" placeholder="10m" aria-describedby="task-firesale-interval-note"><small id="task-firesale-interval-note" class="field-note">Optional. Used instead of the minimum interval for recurring jobs while this provider is in a firesale (any tier). Leave blank to keep the normal interval.</small></label>
-        <label class="field field-wide"><span>Prompt</span><textarea id="task-prompt" rows="6" placeholder="Give the agent a bounded, concrete objective."></textarea></label>
+        <label class="field field-wide"><span>Prompt</span><small id="runtime-prompt-note" class="field-note" hidden>Hermes will run the selected job. Your prompt and prompt file stay saved but won’t be sent.</small><textarea id="task-prompt" rows="6" placeholder="Give the agent a bounded, concrete objective."></textarea></label>
         <label class="field field-wide"><span>Prompt file <small>optional</small></span><input id="task-prompt-file" autocomplete="off" placeholder="e.g. tasks/review-auth.md"></label>
         <label class="check-field field-wide"><input id="task-repo-change" type="checkbox"><span>Only rerun after the repository changes</span></label>
         <label id="task-schedule-field" class="check-field field-wide" hidden><input type="checkbox" id="task-schedule"><span>Enable automatic scheduling for this first job and future enabled jobs</span></label>

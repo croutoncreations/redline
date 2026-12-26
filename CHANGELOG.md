@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- Open a failed job to retry it with its saved settings. The Queue shows job IDs, searches by status, and supports `[` and `]` for paging. Compact navigation marks unread Activity.
+- Review opens while Hermes jobs load and explains when an existing Hermes job takes precedence over the draft prompt.
+
 - Dashboard Settings separates accounts, Mac notifications, five-hour window schedules and banked resets. Local Mac dashboards can change the same eight alert preferences as the menu app. Browser tabs now show a transparent speedometer matching the dashboard logo.
 
 - Queue and Activity now show job status with icons and labels. A blue New marker identifies unread runs.

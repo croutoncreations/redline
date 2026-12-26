@@ -1366,3 +1366,19 @@ dialog::backdrop {
     width: 100%;
   }
 }
+
+@media (max-width: 940px) {
+  #side a[data-unread]:not([data-unread=""]) {
+    position: relative;
+  }
+  #side a[data-unread]:not([data-unread=""])::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    right: 2px;
+    width: 7px;
+    height: 7px;
+    background: #78b9ff;
+    border-radius: 50%;
+  }
+}

@@ -68,7 +68,7 @@ function createDashboardLayout() {
   add(
     ".queue-panel .section-head",
     "afterend",
-    `<div id="filters"><input type="search" placeholder="Search jobs, profiles, models…" aria-label="Search jobs" id="query"><select id="statusFilter" aria-label="Job status"></select><select id="accountFilter" aria-label="Account"></select></div><div id="jobsLive"></div><div id="pagination"><button id="previous">← Previous</button><span></span><button id="next">Next →</button></div>`,
+    `<div id="filters"><input type="search" placeholder="Search jobs, IDs, profiles, statuses…" aria-label="Search jobs" id="query"><select id="statusFilter" aria-label="Job status"></select><select id="accountFilter" aria-label="Account"></select></div><div id="jobsLive"></div><div id="pagination"><button id="previous">← Previous</button><span></span><button id="next">Next →</button></div>`,
   );
   $(".queue-panel h1").outerHTML = "<h2>Jobs</h2>";
   $("#runs-list").parentElement.id = "activityView";
@@ -467,6 +467,10 @@ function createDashboardLayout() {
   async function review() {
     if (reviewing) return;
     reviewing = true;
+    const submit = $("#composeLive [type=submit]");
+    $("#composeLive").setAttribute("aria-busy", "true");
+    submit.disabled = true;
+    submit.textContent = "Loading…";
     const profile = $("#quickProfile").value;
     try {
       await loadProfiles(true);
@@ -497,6 +501,9 @@ function createDashboardLayout() {
       error(e.message);
     } finally {
       reviewing = false;
+      $("#composeLive").removeAttribute("aria-busy");
+      submit.disabled = false;
+      submit.textContent = "Review job →";
     }
   }
   $("#composeLive").onsubmit = (e) => {
@@ -614,6 +621,7 @@ function createDashboardLayout() {
           [
             t.id,
             t.name,
+            t.state,
             t.execution_profile_id,
             t.provider_account_id,
             t.model,
@@ -658,6 +666,7 @@ function createDashboardLayout() {
               : title(t.state);
           const waiting = schedule.retryNotBefore && !schedule.schedulerOff;
           const details = [
+            t.id !== t.name ? t.id : "",
             t.provider_account_id,
             t.execution_profile_id,
             t.model || t.harness_type,
@@ -667,7 +676,7 @@ function createDashboardLayout() {
             .filter(Boolean)
             .join(" · ");
           const tier = html(dispatchTierLabel(t.dispatch_tier || "behind"));
-          return `<button class="jobLive${waiting ? " held" : ""}" title="${html(t.id + " · " + details)}" data-job="${html(t.id)}"><span class="sr-only">Manage </span><span class="priority">P${html(t.priority)}</span><span class="jobTitle"><strong>${html(t.name)}</strong><small>${html(details)}</small><small class="compactRule"><span>P${html(t.priority)} · </span>${tier}</small></span><span class="timeRule">${tier}</span>${statusBadge(schedule.statusClass, status, waiting)}<span>›</span></button>`;
+          return `<button class="jobLive${waiting ? " held" : ""}" title="${html(details)}" data-job="${html(t.id)}"><span class="sr-only">Manage </span><span class="priority">P${html(t.priority)}</span><span class="jobTitle"><strong>${html(t.name)}</strong><small>${html(details)}</small><small class="compactRule"><span>P${html(t.priority)} · </span>${tier}</small></span><span class="timeRule">${tier}</span>${statusBadge(schedule.statusClass, status, waiting)}<span>›</span></button>`;
         })
         .join("") || '<p class="empty">No matching jobs.</p>',
     );
@@ -1020,7 +1029,9 @@ function createDashboardLayout() {
       : "Auto-run off";
     if (!eff) capacity(data);
     const unread = data.unread_runs || 0;
-    $("a[data-view=Activity]").dataset.unread = unread ? String(unread) : "";
+    const activity = $("a[data-view=Activity]");
+    activity.dataset.unread = unread ? String(unread) : "";
+    activity.setAttribute("aria-label", unread ? `Activity, ${unread} unread` : "Activity");
     if (sheet.open && !editing) sheetContent();
   }
   document.addEventListener("keydown", (e) => {
@@ -1030,13 +1041,25 @@ function createDashboardLayout() {
       e.metaKey ||
       e.altKey ||
       $("dialog[open]") ||
-      e.target.matches("input,textarea,select") ||
-      view !== "Queue"
+      e.isComposing ||
+      e.defaultPrevented ||
+      e.target.isContentEditable ||
+      e.target.matches("input,textarea,select")
     )
       return;
     if (e.key === "/" || e.key === "n") {
       e.preventDefault();
-      $(e.key === "/" ? "#query" : "#composeLive textarea").focus();
+      const target = $(e.key === "/" ? "#query" : "#composeLive textarea");
+      if (view !== "Queue") {
+        window.addEventListener("hashchange", () => target.focus(), { once: true });
+        location.hash = "Queue";
+      } else target.focus();
+    } else if (view === "Queue" && (e.key === "[" || e.key === "]")) {
+      const button = $(e.key === "[" ? "#previous" : "#next");
+      if (!$("#pagination").hidden && !button.disabled) {
+        e.preventDefault();
+        button.click();
+      }
     }
   });
   return {

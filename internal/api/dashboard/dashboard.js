@@ -1272,6 +1272,12 @@ function failureMessage(run,task) {
   }
   return run.error || 'The agent stopped unexpectedly. Open the run logs for details.';
 }
+async function retrySavedJob(id, pausedAccount) {
+  if (pausedAccount) {
+    await apiRequest(`/v1/providers/${encodeURIComponent(pausedAccount)}/resume`,{method:'POST',body:'{}'});
+  }
+  await apiRequest(`/v1/tasks/${encodeURIComponent(id)}/retry`,{method:'POST',body:'{}'});
+}
 function renderFailure(tasks,runs,providers) {
   const failure = runs.find(run => {
     if (run.state !== 'failed') return false;
@@ -1294,10 +1300,7 @@ function renderFailure(tasks,runs,providers) {
     const button = event.currentTarget;
     button.disabled = true;
     try {
-      if (providerPaused) {
-        await apiRequest(`/v1/providers/${encodeURIComponent(failure.provider_account_id)}/resume`,{method:'POST',body:'{}'});
-      }
-      await apiRequest(`/v1/tasks/${encodeURIComponent(button.dataset.failureRetry)}/retry`,{method:'POST',body:'{}'});
+      await retrySavedJob(button.dataset.failureRetry, providerPaused && failure.provider_account_id);
       await refresh();
     } catch(error) {
       $('#error-banner').hidden = false;
@@ -2160,10 +2163,15 @@ function syncNewTaskActivation() {
 // Only the latest call may fill the job list, so a slow host cannot replace the
 // jobs of the profile now selected.
 let runtimeJobsRequest=0;
+function syncRuntimePrompt() {
+  $('#runtime-prompt-note').hidden = $('#task-runtime-job-field').hidden || !$('#task-runtime-job').value;
+}
+$('#task-runtime-job').addEventListener('change', syncRuntimePrompt);
 async function updateTaskRuntimeJobs(selected='') {
   const request=++runtimeJobsRequest;
   const profile=profiles.find(item => item.id === $('#task-profile').value);
   const field=$('#task-runtime-job-field'), select=$('#task-runtime-job'), status=$('#task-runtime-job-status');
+  $('#runtime-prompt-note').hidden = true;
   if (profile?.harness_type !== 'hermes') {
     field.hidden=true; select.innerHTML='<option value="">Not a Hermes profile</option>'; return;
   }
@@ -2172,6 +2180,7 @@ async function updateTaskRuntimeJobs(selected='') {
   // its binding even if this host cannot list jobs right now.
   select.replaceChildren(new Option('New Hermes session from prompt', ''));
   if (selected) select.add(new Option(selected + ' - unavailable', selected, false, true));
+  syncRuntimePrompt();
   const context=agentContexts.find(item => item.id === profile.agent_context_id);
   if (!context?.runtime_connection_id) {
     status.textContent='This profile has no Hermes connection.';
@@ -2189,6 +2198,7 @@ async function updateTaskRuntimeJobs(selected='') {
       select.innerHTML += `<option value="${escapeHTML(selected)}">${escapeHTML(selected)} - unavailable</option>`;
     }
     select.value=selected || '';
+    syncRuntimePrompt();
     status.textContent=`${jobs.length} existing job${jobs.length === 1 ? '' : 's'} available from ${context.runtime_connection_id}.`;
   } catch(error) {
     if (request !== runtimeJobsRequest) return;
@@ -2206,7 +2216,7 @@ async function openTask(id='', profileID='') {
     $('#task-template-description').textContent = 'Choose an editable starter prompt or begin from scratch.';
     $('#task-name').value = task?.name || '';
     $('#task-profile').value = task?.execution_profile_id || (layout ? profileID : profiles[0]?.id) || '';
-    await updateTaskRuntimeJobs(task?.runtime_job_id || '');
+    updateTaskRuntimeJobs(task?.runtime_job_id || '');
     $('#task-priority').value = task?.priority ?? 50;
     $('#task-tier').value = task?.dispatch_tier || 'behind';
     $('#task-type').value = task?.type || 'one_off';
@@ -2221,6 +2231,7 @@ async function openTask(id='', profileID='') {
     $('#task-enabled').checked = task?.enabled ?? true;
     $('#task-schedule').checked = !task && firstJob();
     syncNewTaskActivation();
+    $('#retry-task').hidden = task?.state !== 'failed';
     $('#delete-task').hidden = !task || task.state === 'running';
     $('#toggle-task').hidden = !task || task.state === 'running';
     $('#toggle-task').textContent = task?.enabled ? 'Disable' : 'Enable';
@@ -2628,6 +2639,22 @@ $('#add-primer-time').addEventListener('click',() => renderPrimerTimes([...prime
 document.querySelectorAll('[name="primer-mode"]').forEach(input => input.addEventListener('change', syncPrimerMode));
 $('#close-task').addEventListener('click',() => $('#task-dialog').close());
 $('#cancel-task').addEventListener('click',() => $('#task-dialog').close());
+$('#retry-task').addEventListener('click', async event => {
+  const button = event.currentTarget, id = $('#task-id').value;
+  const job = latestDashboard.tasks.find(item => item.id === id);
+  if (job?.state !== 'failed') return showTaskError('This job is no longer awaiting retry.');
+  const paused = latestDashboard.providers.find(item => item.id === job.provider_account_id && item.paused);
+  const message = paused ? `Resume scheduling for all jobs on ${paused.label || paused.id} and retry` : 'Retry';
+  if (!confirm(`${message} “${job.name}” with its saved settings? Unsaved edits will be discarded.`)) return;
+  button.disabled = true;
+  try {
+    await retrySavedJob(id, paused?.id);
+    if ($('#task-id').value === id) $('#task-dialog').close();
+    await refresh();
+  } catch (error) {
+    if ($('#task-id').value === id) showTaskError(error.message);
+  } finally { button.disabled = false; }
+});
 $('#toggle-task').addEventListener('click',toggleTask);
 $('#delete-task').addEventListener('click',deleteTask);
 $('#profile-form').addEventListener('submit',saveProfile);

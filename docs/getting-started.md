@@ -100,6 +100,11 @@ the schedule and priority. Templates can set a recurring schedule.
 Clear **Enabled after creation** to save a disabled draft. A good first job is bounded,
 reviewable, and safe to repeat, such as closing one high-risk test gap.
 
+Search **Jobs** by name, ID, profile, account or status. Use `/` to focus search, `n` to
+focus the new job prompt, and `[` and `]` to page through the queue. Open a failed job
+and choose **Retry saved job** to put it back in the queue. If its account is paused,
+Redline asks before resuming scheduling for that account.
+
 To return to the original layout, choose **Switch to Classic**. Select **Use new dashboard**
 to switch back. The browser remembers your choice. Both layouts manage the same jobs.
 
