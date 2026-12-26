@@ -23,6 +23,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- `redline reset` with no or an unknown subcommand now lists `signals`, `firesale` and `redeem`
+  alongside `preview` in its usage message.
+
 - Reset and firesale notifications on the Mac and Android now show times in the device's own time
   zone. The Mac also shows UTC after it, unless it matches local time.
 
