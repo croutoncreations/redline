@@ -2,6 +2,26 @@ import XCTest
 
 final class RedlineUITests: XCTestCase {
     @MainActor
+    func testSchedulingDisableAndEnable() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--demo", "-usageLayout", "rings"]
+        app.launch()
+        app.buttons["settings"].tap()
+        let disable = app.buttons["disable-scheduling"]
+        XCTAssertTrue(disable.waitForExistence(timeout: 5))
+        disable.tap()
+        app.sheets.buttons["Disable"].tap()
+        XCTAssertTrue(disable.waitForNonExistence(timeout: 5))
+        app.buttons["Done"].tap()
+        let enable = app.buttons["enable-scheduling"]
+        XCTAssertTrue(enable.waitForExistence(timeout: 5))
+        saveScreenshot("scheduling-paused")
+        enable.tap()
+        app.sheets.buttons["Enable"].tap()
+        XCTAssertTrue(enable.waitForNonExistence(timeout: 5))
+    }
+
+    @MainActor
     func testPrivacyPolicyAccessibleBeforeAndAfterPairing() {
         let app = XCUIApplication()
         app.launchArguments = ["--unpaired"]

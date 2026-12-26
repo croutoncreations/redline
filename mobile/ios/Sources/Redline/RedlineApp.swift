@@ -99,7 +99,7 @@ struct SettingsScreen: View {
                         if PushState.shared.enabled {
                             NotificationPreferencesView()
                             DisclosureGroup("Test alert delivery") {
-                                Text("Run this command in Terminal on your Mac. It sends a test alert to all registered devices.")
+                                Text("Run this command in Terminal on your Mac. It sends a test alert to registered devices that allow banked reset alerts.")
                                 Text("redline notification test --push").font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
                             }
                             Button("Turn off notifications", role: .destructive) { PushState.shared.disable() }
