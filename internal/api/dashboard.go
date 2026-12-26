@@ -476,27 +476,27 @@ func (s *Server) dashboardEvents(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) dashboardData(ctx context.Context) (dashboardResponse, error) {
-	maxSnapshotAge, err := s.config.SnapshotAge()
+func (s *Server) buildDashboard(ctx context.Context) (dashboardResponse, error) {
+	maxSnapshotAge, err := s.cfg().SnapshotAge()
 	if err != nil {
 		return dashboardResponse{}, err
 	}
 	result := dashboardResponse{
-		ConfigPath: s.config.SourcePath, ListenAddress: s.config.ListenAddress, HostOS: runtime.GOOS,
-		GeneratedAt: s.now(), ActivePolicy: s.config.ActivePolicy,
-		Policies:  s.config.Policies,
+		ConfigPath: s.cfg().SourcePath, ListenAddress: s.cfg().ListenAddress, HostOS: runtime.GOOS,
+		GeneratedAt: s.now(), ActivePolicy: s.cfg().ActivePolicy,
+		Policies:  s.cfg().Policies,
 		Scheduler: s.scheduler.Status(), UsageMonitor: s.usageMonitor.Status(),
-		Providers: make([]dashboardProvider, 0, len(s.config.Providers)),
+		Providers: make([]dashboardProvider, 0, len(s.cfg().Providers)),
 		Tasks:     make([]dashboardTask, 0), Runs: make([]domain.Run, 0), Attempts: make([]domain.DispatchAttempt, 0),
 	}
-	if s.config.ResetSignals.Enabled {
+	if s.cfg().ResetSignals.Enabled {
 		state := s.ResetSignalState()
 		result.ResetSignal = &state
 	}
-	if s.config.DemoScenario != "" {
-		result.Demo = &dashboardDemo{Scenario: s.config.DemoScenario, Synthetic: true}
+	if s.cfg().DemoScenario != "" {
+		result.Demo = &dashboardDemo{Scenario: s.cfg().DemoScenario, Synthetic: true}
 		if result.Scheduler.Enabled && result.Scheduler.NextCycleAt == nil {
-			interval, _ := s.config.SchedulerInterval()
+			interval, _ := s.cfg().SchedulerInterval()
 			next := s.now().UTC().Add(interval)
 			result.Scheduler.NextCycleAt = &next
 		}
@@ -506,13 +506,13 @@ func (s *Server) dashboardData(ctx context.Context) (dashboardResponse, error) {
 		return dashboardResponse{}, err
 	}
 
-	providerIDs := make([]string, 0, len(s.config.Providers))
-	for id := range s.config.Providers {
+	providerIDs := make([]string, 0, len(s.cfg().Providers))
+	for id := range s.cfg().Providers {
 		providerIDs = append(providerIDs, id)
 	}
 	sort.Strings(providerIDs)
 	for _, id := range providerIDs {
-		configured := s.config.Providers[id]
+		configured := s.cfg().Providers[id]
 		if configured.IsDuet() && duet.Expired(s.now()) {
 			continue
 		}
@@ -545,7 +545,7 @@ func (s *Server) dashboardData(ctx context.Context) (dashboardResponse, error) {
 		}
 		item.DefaultPolicy = configured.Policy
 		if item.DefaultPolicy == "" {
-			item.DefaultPolicy = s.config.ActivePolicy
+			item.DefaultPolicy = s.cfg().ActivePolicy
 		}
 		concurrency, concurrencyErr := s.effectiveProviderConcurrency(ctx, id)
 		if concurrencyErr != nil {
@@ -600,7 +600,7 @@ func (s *Server) dashboardData(ctx context.Context) (dashboardResponse, error) {
 				item.Error = "OpenUsage reports this account's usage as out of date."
 			}
 		}
-		if primer.Supported(s.primer.Providers[id]) {
+		if primer.Supported(s.primer.Kind(id)) {
 			// The primer is optional; a problem reading it must not blank
 			// the whole dashboard.
 			if status, primerErr := s.primer.Status(ctx, id); primerErr != nil {
@@ -703,7 +703,7 @@ func (s *Server) projectedTrigger(
 	if err != nil {
 		return nil, err
 	}
-	pollInterval, err := s.config.SchedulerInterval()
+	pollInterval, err := s.cfg().SchedulerInterval()
 	if err != nil {
 		return nil, err
 	}

@@ -845,7 +845,7 @@ func TestRestartRecoveryPreservesWorkspaceAndIsIdempotent(t *testing.T) {
 // SetTaskControl.  It covers three previously untested branches:
 //   - retry on a failed task succeeds and re-enters it behind all queued tasks
 //     (queue_sequence > every other task's sequence, so it won't jump the queue)
-//   - retry on a non-failed task returns ErrNotFound (state guard prevents misuse)
+//   - retry on a non-failed task returns ErrConflict (state guard prevents misuse)
 //   - an unknown action string returns an error immediately
 func TestRetryControlRequeuesFailedTaskAtQueueBottom(t *testing.T) {
 	db := openTaskDB(t)
@@ -918,9 +918,9 @@ func TestRetryControlRequeuesFailedTaskAtQueueBottom(t *testing.T) {
 		t.Fatalf("eligible order = %v; want %v (retried tasks go to queue bottom)", ids, want)
 	}
 
-	// --- retry on a non-failed (queued) task must return ErrNotFound ---
-	if err := db.SetTaskControl(ctx, "ahead-1", "retry", now.Add(3*time.Minute)); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("retry queued task: got %v, want ErrNotFound", err)
+	// --- retry on a non-failed (queued) task must be refused as a conflict ---
+	if err := db.SetTaskControl(ctx, "ahead-1", "retry", now.Add(3*time.Minute)); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("retry queued task: got %v, want ErrConflict", err)
 	}
 
 	// --- unknown action must return an error ---
