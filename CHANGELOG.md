@@ -120,6 +120,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   API rates instead of the higher Opus 5 and Sonnet 5 ones, which overstated
   their cost in allowance and capacity estimates.
 - Launch metrics no longer count a run paused at a usage limit, and queued to continue, as a failed job, so it no longer lowers the completion rate.
+- Turning scheduling on or off no longer fails with "Cannot safely update scheduler.enabled" when the config file has a `scheduler:` section with no settings in it, for example with every setting commented out.
 - The dashboard no longer fails to load when an account's saved dispatch policy was
   renamed or removed from `redline.yaml`. That account is held, says why, and its
   policy selector can replace the override.
