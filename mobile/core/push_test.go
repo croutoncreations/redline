@@ -169,3 +169,26 @@ func TestRegisterPushWithStatus(t *testing.T) {
 		}
 	}
 }
+
+func TestFilteredPushRequiresDesktopAcknowledgement(t *testing.T) {
+	for _, tc := range []struct{ response, want string }{
+		{`{"delivery":"configured","muted":"errors,jobs"}`, "configured"},
+		{`{"delivery":"configured"}`, "unsupported"},
+		{"", "unsupported"},
+		{`{"delivery":"configured","muted":"jobs"}`, "unsupported"},
+	} {
+		client := NewClient("", "phone")
+		client.SetRelayFallback(RelayFallbackWithStatus(func(method, path, body string) (int, string, error) {
+			if method != "PUT" || path != "/v1/push/registration?status=1&muted=errors%2Cjobs" {
+				t.Errorf("registration: %s %s", method, path)
+			}
+			if tc.response == "" {
+				return 204, "", nil
+			}
+			return 200, tc.response, nil
+		}))
+		if got, err := client.RegisterFilteredPush("ios", "apns", "test", "errors,jobs"); err != nil || got != tc.want {
+			t.Fatalf("status = %q %v, want %q", got, err, tc.want)
+		}
+	}
+}

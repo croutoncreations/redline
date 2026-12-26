@@ -931,6 +931,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS manual_firesales_active ON manual_firesales(pr
 	if err := recordMigration(ctx, tx, 52, "banked reset settings"); err != nil {
 		return err
 	}
+	// Existing registrations receive every category until the device opts out.
+	if err := addColumnIfMissing(ctx, tx, "push_registrations", "muted", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := recordMigration(ctx, tx, 53, "per-device push categories"); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit migration: %w", err)
 	}

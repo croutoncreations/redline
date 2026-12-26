@@ -71,6 +71,17 @@ func TestPushRegistrationAPI(t *testing.T) {
 	if registered.Code != 200 || strings.TrimSpace(registered.Body.String()) != `{"delivery":"push_unavailable"}` {
 		t.Fatalf("registration with no push transport: %d %s", registered.Code, registered.Body)
 	}
+	for _, muted := range []string{"bogus", "jobs,jobs", "jobs,", "jobs&muted=errors"} {
+		if w := call("PUT", "/v1/push/registration?status=1&muted="+muted, valid, token); w.Code != 400 {
+			t.Fatalf("accepted invalid muted list %q (%d)", muted, w.Code)
+		}
+	}
+	for _, muted := range []string{"jobs,errors", ""} {
+		w := call("PUT", "/v1/push/registration?status=1&muted="+muted, valid, token)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), `"muted":"`+muted+`"`) {
+			t.Fatalf("muted acknowledgement: %d %s", w.Code, w.Body)
+		}
+	}
 	listed := call("GET", "/v1/push/registrations", "", cfg.APIToken)
 	if listed.Code != 200 || strings.Contains(listed.Body.String(), "private-device-token") || !strings.Contains(listed.Body.String(), `"token_suffix":"oken"`) || !strings.Contains(listed.Body.String(), `"dropped":0`) {
 		t.Fatalf("list=%d %s", listed.Code, listed.Body)

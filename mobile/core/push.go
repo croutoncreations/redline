@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 )
@@ -18,11 +19,29 @@ func (c *Client) RegisterPush(platform, provider, token string) error {
 // RegisterPushWithStatus also reports the desktop's local delivery configuration.
 // Older desktops accept the registration but omit status.
 func (c *Client) RegisterPushWithStatus(platform, provider, token string) (string, error) {
+	return c.pushStatus(platform, provider, token, nil)
+}
+
+// RegisterFilteredPush requests a comma-separated set of muted categories.
+// Older desktops accept the token but cannot confirm per-device filters.
+func (c *Client) RegisterFilteredPush(platform, provider, token, muted string) (string, error) {
+	return c.pushStatus(platform, provider, token, &muted)
+}
+
+func (c *Client) pushStatus(platform, provider, token string, muted *string) (string, error) {
 	var status struct {
-		Delivery string `json:"delivery"`
+		Delivery string  `json:"delivery"`
+		Muted    *string `json:"muted"`
 	}
-	if err := c.registerPush(platform, provider, token, "?status=1", &status); err != nil {
+	query := "?status=1"
+	if muted != nil {
+		query += "&muted=" + url.QueryEscape(*muted)
+	}
+	if err := c.registerPush(platform, provider, token, query, &status); err != nil {
 		return "", err
+	}
+	if muted != nil && (status.Muted == nil || *status.Muted != *muted) {
+		return "unsupported", nil
 	}
 	switch status.Delivery {
 	case "configured", "push_unavailable", "notifications_disabled":

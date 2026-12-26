@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/croutoncreations/redline/internal/domain"
 	"github.com/croutoncreations/redline/internal/store"
 )
 
@@ -472,4 +473,28 @@ func TestQueuedWakeFollowsTokenRefresh(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatal("refreshed device was never woken")
+}
+
+func TestDeviceCategoryFilters(t *testing.T) {
+	for event, want := range map[string]string{
+		"reset.announced": "reset_announcements", "reset.expiring": "resets", "firesale.started": "firesale",
+		"account.signed_out": "accounts", "run.failed": "errors", "scheduler.error": "errors", "primer.failed": "errors", "run.completed": "jobs",
+	} {
+		if got := category(event, ""); got != want {
+			t.Errorf("%s: %s want %s", event, got, want)
+		}
+	}
+	transport := &recordingTransport{gate: make(chan struct{})}
+	close(transport.gate)
+	data := &memoryStore{registrations: []store.PushRegistration{
+		{DeviceSessionID: "first", Token: "first", Muted: "resets,errors"},
+		{DeviceSessionID: "second", Token: "second", Muted: "jobs"},
+	}}
+	d := NewDispatcher(data, "", transport, nil)
+	defer d.Close()
+	d.Dispatch(t.Context(), 1, "run.failed", true)
+	d.DispatchEvent(t.Context(), 2, domain.NotificationEvent{Type: "run.failed", Data: map[string]string{"outcome": "usage_limit_waiting"}}, true)
+	if strings.Join(transport.tokens, ",") != "second,first" {
+		t.Fatalf("woken: %v", transport.tokens)
+	}
 }
