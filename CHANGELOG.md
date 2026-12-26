@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- Manage accounts in dashboard **Settings > Accounts**: add, rename, switch off, switch on and remove them. Account changes from the dashboard, Android and CLI now apply immediately, without a restart. Running jobs finish, and a reset already being used completes.
+
 - Choose what happens when a banked reset is about to expire, per account, in dashboard Settings: use it automatically, get a reminder, or do nothing. Changes apply without a restart and take priority over `banked_resets` in the config file. If Settings shows them as view only on your own computer, reopen the dashboard from the Mac app or with `redline dashboard`.
 
 - Choose which notifications you get. **Notifications…** in the macOS menu bar now has a switch for
@@ -22,6 +24,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Start five-hour windows on a schedule or after each reset from the dashboard or CLI. The optional window primer supports Claude Code and Antigravity’s shared Claude and GPT pool.
 
 ### Changed
+
+- All accounts now live in `accounts.yaml`, so every account can be renamed, switched off or removed
+  from the apps and CLI, including ones first written in `redline.yaml`. When the service starts, it
+  backs up both files and moves accounts from `providers:` in `redline.yaml` with all their settings;
+  other settings and comments stay. Accounts you add there later move at the next start. If anything
+  is wrong, nothing changes and the service log says why. Paired devices can now edit these accounts
+  too. To downgrade, [restore the backups](docs/getting-started.md#where-accounts-live) first. Config
+  files that share a folder now need their own `accounts_file:`.
 
 - `redline demo serve` errors now start with the command and name the failing value: the address that is already in use (with a hint to pick another), the state directory that is not empty, or the scenario that does not exist.
 
@@ -68,10 +78,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
-- Dashboard Profiles: opening a second profile while a Hermes profile was still connecting could fill the form with the Hermes profile's repository and settings, so **Save profile** wrote them to the second profile.
+- `redline account add`, `edit`, `add-profile`, `add-openai-credits` and `add-claude-credits` now
+  stop at a stray argument, such as the second word of an unquoted `--label`. Before, they reported
+  success but ignored every flag after it, including `--card` and `--dry-run`.
+
+- The MCP `redline_task_create` tool no longer says it created a queued task when it saved a disabled draft. It now says the task is disabled and will not run until enabled.
+
+- The Android app no longer shows a job as failed, or counts it under failures, when `on_usage_limit_command` finished it after the harness hit its usage limit.
+
+- The MCP `redline_scheduler_dispatch` tool no longer says "Dispatched" when nothing was launched. Its summary now names the new run, or says no job was launched and why.
+
+- `redline primer` now rejects unexpected arguments. Before, it silently ignored them and every flag after them: `--at 06:00, 11:00` saved only 06:00, and `--enable false` turned the primer on.
+
+- `redline later` and `redline task add --profile auto` run with `GIT_DIR` or `GIT_WORK_TREE` set (for
+  example from a Git hook) no longer match the profile against the wrong directory, which could queue
+  the job for another repository.
+- A service started with `GIT_DIR`, `GIT_WORK_TREE` or similar set (for example from a Git hook) no longer passes them to agent runs, workspace hooks or DevX. An agent's commits could land in that other repository instead of its workspace.
+- Disabling a running job, or retrying a job that isn't waiting for a retry, now answers 409
+  conflict and names the job's state, instead of saying the job was not found.
 - Using a banked reset after restarting Redline no longer asks the provider for the reset list again
   while an earlier failed request (such as a rate limit) is still being waited out.
 - The mobile dashboard's Queue tab no longer shows another account's jobs when you switch accounts before the previous queue has loaded.
+- Dashboard Profiles: opening a second profile while a Hermes profile was still connecting could fill the form with the Hermes profile's repository and settings, so **Save profile** wrote them to the second profile.
 - Importing a Hermes Desktop session no longer fails or reads the wrong file when the Hermes Cookies path contains `#` or `%`.
 - A run summary that links a pull request as `[https://…](https://…)` now saves
   that link correctly instead of joining both copies into one broken address.
@@ -91,12 +119,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - `redline serve` now starts from a group-writable folder, such as a fresh clone on Ubuntu, when the relay is off and has never been set up. Turning the relay on still requires removing group write access, and the error now shows the `chmod` command.
 - The usage-limit hook and notification command no longer inherit Redline's service-only variables (`REDLINE_OPENAI_SESSION_KEY` and the API-credit run markers), matching every other hook Redline starts.
+- A failed workspace preparation now saves command diagnostics in `prepare_stdout` when the command fails or returns invalid JSON. Successful workspace metadata stays out of the log.
 - The MCP `redline_provider_status` summary no longer says an account has no short-window limit when its five-hour window has not started yet or cannot be read.
 - The MCP run list no longer reports one more than the requested limit as the total number of runs (for example, "20 of 21"); it now says that more are available.
+- Android no longer repeats old notifications after push is set up when an earlier notification finished, or was recovered after a restart, later than newer ones.
 - The Android run timeline now describes usage-limit stops, resumes, paused accounts and usage
   recording failures in words instead of showing identifiers such as `usage_limit.reached`.
+- The service log now says when the scheduler or usage monitor fails for an account, what failed, and
+  when it recovers. An unchanged failure is repeated every 6 hours rather than on every check.
+  Stale-usage errors give the time the data was observed and the `max_snapshot_age` limit, and when
+  both usage sources fail the error names both causes.
 - The Android Runs screen no longer shows a run that is queued to resume after a usage limit as failed, or counts it in the failed total.
 - The Android app no longer shows a made-up start time ("jobs from 6:09 PM if usage stays flat") for a waiting account when the desktop projects no start. It shows the weekly floor or the reason for waiting instead.
+- Upgrading an older database no longer fails at startup when the same usage snapshot was stored under two spellings of one instant (for example `Z` and `+05:00`); the newest is kept.
 - Antigravity usage checks now enforce their 256 KiB limit on `agy` output instead of reading all of it into memory.
 - Antigravity window primer pings no longer fail with "did not confirm a successful ping" when `agy` prints a long event stream.
 - Screen readers now announce which window each meter in an expanded dashboard usage card belongs to (for example "5-hour window: 45% remaining") instead of an unnamed "45% remaining".

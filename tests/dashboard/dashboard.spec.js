@@ -594,15 +594,17 @@ test('edits and clears an existing firesale interval', async ({ page }) => {
   await expect(page.locator('#task-tier')).toHaveValue('firesale');
   await expect(page.locator('#task-firesale-interval')).toHaveValue('10m');
   await page.locator('#task-firesale-interval').fill('');
+  const patch = page.waitForRequest(request => request.method() === 'PATCH' && request.url().endsWith('/v1/tasks/audit-auth'));
   await page.getByRole('button', { name: 'Save changes' }).click();
-  expect(state.requests.find(item => item.path === '/v1/tasks/audit-auth' && item.method === 'PATCH').body).toMatchObject({ dispatch_tier: 'firesale', firesale_min_interval: '' });
+  expect((await patch).postDataJSON()).toMatchObject({ dispatch_tier: 'firesale', firesale_min_interval: '' });
 });
 
 test('saving an ordinary job omits the firesale interval for older daemons', async ({ page }) => {
-  const state = await loadDashboard(page);
+  await loadDashboard(page);
   await page.locator('[data-task="audit-auth"]').click();
+  const patch = page.waitForRequest(request => request.method() === 'PATCH' && request.url().endsWith('/v1/tasks/audit-auth'));
   await page.getByRole('button', { name: 'Save changes' }).click();
-  const body = state.requests.find(item => item.path === '/v1/tasks/audit-auth' && item.method === 'PATCH').body;
+  const body = (await patch).postDataJSON();
   expect(body).not.toHaveProperty('firesale_min_interval');
 });
 

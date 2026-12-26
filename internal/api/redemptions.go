@@ -201,7 +201,7 @@ func (s *Server) redemptionAccountError(provider config.Provider) error {
 	}
 	// SkipBankedResetProviders is set when the default login's reset lookup
 	// is ambiguous; it stays a second, conservative signal here.
-	if s.defaultLoginAccounts(name) > 1 || s.usageSources.SkipBankedResetProviders[name] {
+	if s.defaultLoginAccounts(name) > 1 || s.usageSources.SkipsBankedResets(name) {
 		return fmt.Errorf("%w: cannot redeem %s resets with multiple accounts on the default login; use the provider CLI", store.ErrConflict, name)
 	}
 	return nil
@@ -212,7 +212,7 @@ func (s *Server) redemptionAccountError(provider config.Provider) error {
 // card.
 func (s *Server) defaultLoginAccounts(provider string) int {
 	count := 0
-	for _, configured := range s.config.Providers {
+	for _, configured := range s.cfg().Providers {
 		if strings.EqualFold(configured.Provider, provider) && config.MeteringIdentity(configured) == "default:"+provider {
 			count++
 		}
@@ -299,13 +299,19 @@ func (s *Server) resetChoiceFor(ctx context.Context, provider config.Provider, k
 }
 
 func (s *Server) redeemBankedResetKind(ctx context.Context, providerID, trigger string, dryRun bool, expectedResetID, kind string) (nativeusage.RedeemResult, error) {
+	provider, ok := s.cfg().Providers[providerID]
+	if !ok && !s.redemptionDisabled {
+		return nativeusage.RedeemResult{Outcome: "failed"}, fmt.Errorf("provider %q is not configured", providerID)
+	}
+	return s.redeemBankedResetAs(ctx, providerID, provider, trigger, dryRun, expectedResetID, kind)
+}
+
+// redeemBankedResetAs redeems for the account as the caller read it. provider
+// supplies the login, so a reset chosen for one login is never sent to another.
+func (s *Server) redeemBankedResetAs(ctx context.Context, providerID string, provider config.Provider, trigger string, dryRun bool, expectedResetID, kind string) (nativeusage.RedeemResult, error) {
 	result := nativeusage.RedeemResult{Outcome: "failed"}
 	if s.redemptionDisabled {
 		return result, fmt.Errorf("%w: banked reset redemption is disabled in demo mode", store.ErrConflict)
-	}
-	provider, ok := s.config.Providers[providerID]
-	if !ok {
-		return result, fmt.Errorf("provider %q is not configured", providerID)
 	}
 	name := strings.ToLower(strings.TrimSpace(provider.Provider))
 	if name != "claude" && name != "codex" {
@@ -363,7 +369,7 @@ func (s *Server) redeemBankedResetKind(ctx context.Context, providerID, trigger 
 		result.CooldownUntil = &until
 		result.Reason = "provider rate-limit lockout is active"
 		if !dryRun {
-			s.notifyRedemption(ctx, providerID, result, nil)
+			s.notifyRedemption(ctx, providerID, provider, result, nil)
 		}
 		return result, nil
 	}
@@ -465,7 +471,7 @@ func (s *Server) redeemBankedResetKind(ctx context.Context, providerID, trigger 
 			if selected.CooldownUntil != nil && selected.CooldownUntil.After(s.now()) {
 				result.Outcome = "cooldown"
 			}
-			s.notifyRedemption(ctx, providerID, result, nil)
+			s.notifyRedemption(ctx, providerID, provider, result, nil)
 			return result, nil
 		}
 	}
@@ -480,13 +486,19 @@ func (s *Server) redeemBankedResetKind(ctx context.Context, providerID, trigger 
 	if err != nil {
 		result.Reason = err.Error()
 		if !dryRun {
-			s.notifyRedemption(ctx, providerID, result, nil)
+			s.notifyRedemption(ctx, providerID, provider, result, nil)
 		}
 		return result, nil
 	}
 	newAttempt := store.BankedResetRedemption{ProviderAccountID: providerID, ResetID: req.ResetID, RequestID: req.RequestID, Trigger: trigger, CreatedAt: s.now().UTC()}
 	if !dryRun && pending.ID == 0 {
 		newAttempt.ResetsLeftBefore = &selected.ResetsLeft
+	}
+	// Last check before a reset can be spent. Once the attempt is recorded it
+	// is sent, even if the account is switched off a moment later.
+	release, err := s.holdForRedemption(ctx, providerID, provider, trigger)
+	if err != nil {
+		return result, err
 	}
 	attempt, err := s.store.BeginBankedResetRedemption(ctx, newAttempt)
 	// Deterministic (Codex) keys can collide with a finished attempt. A finished
@@ -495,11 +507,13 @@ func (s *Server) redeemBankedResetKind(ctx context.Context, providerID, trigger 
 	// generation is itself deterministic, so a lost response still converges.
 	for generation := 1; err == nil && attempt.State == "done" && attempt.Outcome != "redeemed" && pending.ID == 0; generation++ {
 		if generation > 1000 {
+			release()
 			return result, fmt.Errorf("too many completed redemption attempts for reset %q", req.ResetID)
 		}
 		newAttempt.RequestID = uuid.NewSHA1(redemptionGenerationNamespace, []byte(fmt.Sprintf("%s:%d", req.RequestID, generation))).String()
 		attempt, err = s.store.BeginBankedResetRedemption(ctx, newAttempt)
 	}
+	release()
 	if err != nil {
 		return result, err
 	}
@@ -522,7 +536,7 @@ func (s *Server) redeemBankedResetKind(ctx context.Context, providerID, trigger 
 			return result, fmt.Errorf("%w (recording redemption failure: %v)", err, recordErr)
 		}
 		if !dryRun {
-			s.notifyRedemption(ctx, providerID, result, nil)
+			s.notifyRedemption(ctx, providerID, provider, result, nil)
 		}
 		return result, err
 	}
@@ -536,7 +550,9 @@ func (s *Server) redeemBankedResetKind(ctx context.Context, providerID, trigger 
 			// is; unattributed, the dashboard would keep showing the
 			// account's last snapshot from before the reset.
 			post.Account = providerID
-			refreshErr = s.store.SaveSnapshot(ctx, post, raw)
+			if now, ok := s.cfg().Providers[providerID]; ok && sameLogin(provider, now) {
+				refreshErr = s.store.SaveSnapshot(ctx, post, raw)
+			}
 		}
 		if refreshErr == nil {
 			remaining["weekly_remaining"] = strconv.FormatFloat(post.Weekly.Remaining, 'f', -1, 64)
@@ -571,7 +587,7 @@ func (s *Server) redeemBankedResetKind(ctx context.Context, providerID, trigger 
 		return result, err
 	}
 	if !dryRun {
-		s.notifyRedemption(ctx, providerID, result, remaining)
+		s.notifyRedemption(ctx, providerID, provider, result, remaining)
 	}
 	return result, nil
 }
@@ -609,7 +625,7 @@ func replayedRedemption(a store.BankedResetRedemption) nativeusage.RedeemResult 
 	return nativeusage.RedeemResult{Outcome: a.Outcome, Code: a.Code, Reason: a.Reason, ResetID: a.ResetID, RequestID: a.RequestID, CompletedAt: a.CompletedAt, Replayed: true}
 }
 
-func (s *Server) notifyRedemption(ctx context.Context, providerID string, result nativeusage.RedeemResult, remaining map[string]string) {
+func (s *Server) notifyRedemption(ctx context.Context, providerID string, provider config.Provider, result nativeusage.RedeemResult, remaining map[string]string) {
 	if s.notifier == nil || result.Replayed || result.Outcome == "nothing_to_reset" || result.Outcome == "dry_run_ok" {
 		return
 	}
@@ -622,7 +638,7 @@ func (s *Server) notifyRedemption(ctx context.Context, providerID string, result
 	for window, value := range remaining {
 		data[window] = value
 	}
-	if err := s.notifier.Notify(ctx, notification.WithMessage(domain.NotificationEvent{Version: 1, Type: event, OccurredAt: s.now().UTC(), ProviderAccountID: providerID, Data: data}, s.config.Providers[providerID].Provider)); err != nil {
+	if err := s.notifier.Notify(ctx, notification.WithMessage(domain.NotificationEvent{Version: 1, Type: event, OccurredAt: s.now().UTC(), ProviderAccountID: providerID, Data: data}, provider.Provider)); err != nil {
 		log.Printf("redline %s redemption notification failed: %v", providerID, err)
 	}
 }
@@ -634,7 +650,7 @@ func (s *Server) redeemBankedReset(w http.ResponseWriter, r *http.Request) {
 		writeError(w, fmt.Errorf("%w: banked reset redemption is disabled in demo mode", store.ErrConflict))
 		return
 	}
-	if p := requestPrincipal(r); !p.owner && (!p.valid() || !s.config.API.PairedDevices.AllowResetRedemption) {
+	if p := requestPrincipal(r); !p.owner && (!p.valid() || !s.cfg().API.PairedDevices.AllowResetRedemption) {
 		writeJSON(w, http.StatusForbidden, problem{Error: "paired device reset redemption requires api.paired_devices.allow_reset_redemption: true"})
 		return
 	}
@@ -668,12 +684,12 @@ func (s *Server) redeemBankedReset(w http.ResponseWriter, r *http.Request) {
 // binds to that ID with expected_reset_id. Choosing by kind reads Claude's
 // resets fresh, so this is one provider request.
 func (s *Server) bankedResetChoice(w http.ResponseWriter, r *http.Request) {
-	if p := requestPrincipal(r); !p.owner && (!p.valid() || !s.config.API.PairedDevices.AllowResetRedemption) {
+	if p := requestPrincipal(r); !p.owner && (!p.valid() || !s.cfg().API.PairedDevices.AllowResetRedemption) {
 		writeJSON(w, http.StatusForbidden, problem{Error: "paired device reset redemption requires api.paired_devices.allow_reset_redemption: true"})
 		return
 	}
 	providerID := r.PathValue("provider")
-	provider, ok := s.config.Providers[providerID]
+	provider, ok := s.cfg().Providers[providerID]
 	if !ok {
 		writeJSON(w, http.StatusNotFound, problem{Error: "provider is not configured"})
 		return
@@ -714,7 +730,7 @@ func (s *Server) bankedResetChoice(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) bankedResetRedemptions(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("provider")
-	if _, ok := s.config.Providers[id]; !ok {
+	if _, ok := s.cfg().Providers[id]; !ok {
 		writeJSON(w, http.StatusNotFound, problem{Error: "provider is not configured"})
 		return
 	}
