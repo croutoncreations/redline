@@ -53,6 +53,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- **Grok Bot** is a first-class harness (`harness_type: grok-bot`) that dispatches async jobs to
+  Growth Bot’s automation webhook, waits for an authenticated
+  `POST /v1/external/grok-bot/callback` (or optional `callback_store` HTTP poll), and times out
+  if nothing returns. Runtime connections use `runtime: grok-bot` / `transport: webhook` with
+  env or `0600` file Bearer credentials (never YAML). Webhook, callback, and status URLs must be
+  HTTPS except on loopback. See [docs/grok-bot.md](docs/grok-bot.md) and
+  `examples/grok-bot-profile.yaml`.
 - A local Claude Code plugin packages Redline MCP with setup, capacity checks and job queueing skills. See [the plugin guide](docs/claude-code-plugin.md).
 
 - Claude Code jobs that stop because the account hit its usage limit now resume after the
@@ -150,7 +157,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - A recurring job whose minimum interval is under a minute (for example `30s`, set through the CLI or API) now shows that interval in the dashboard job list instead of rounding it to "1m" or "0m".
 - Saving an execution profile without changing it no longer makes jobs waiting on a usage limit
   start over. They keep their workspace and Claude Code session.
-
 - Banked reset reminders are no longer thrown off by a paused or not-yet-started reset. Holding one
   made reminders report every reset as expiring at the soonest deadline, and in automatic redemption
   mode asked you to redeem a reset that Redline was already going to use.
@@ -161,7 +167,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   unredeemed 30 minutes before it expires (or half of `redeem_lead`, if shorter), you now also get
   a "redeem it now" alert. When several are due,
   the one that expires first is used first.
-
 - OpenUsage allowances no longer read as full when a usage line arrives without its used amount; Redline now treats that response as incomplete and waits.
 - Cursor on-demand spend no longer shows as fully used when Cursor reports a limit and zero spend but no remaining amount.
 - `GET /v1/dashboard?fields=` can now select `reset_signal`, `host_os`, `listen_address` and `config_path`, so a trimmed client can read every dashboard member; the `fields` parameter is now documented in the API reference.
@@ -173,7 +178,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   read the five-hour window. Such pings are recorded as *unknown*, so they no longer raise a
   `primer.failed` alert or delay the next ping as a failure.
 - Window primer schedules no longer list one day twice in time zones that change clocks at midnight, such as America/Havana.
-
 - A Hermes job whose turn ends in an error or is interrupted is now marked failed, with the reason, instead of completed.
 - Run summaries no longer skip the first line of an output log that is exactly one byte larger than the 512 KiB summary window.
 - `redline demo serve` now refuses Redline's production port when it is written with leading zeros, such as `127.0.0.1:07436`.
@@ -181,8 +185,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Codex usage no longer reads as a full allowance when a usage window arrives without its used percentage; Redline now treats that response as incomplete and waits.
 - Codex jobs no longer pause an account when a failed run's command output or agent message says
   “not logged in” or “login required”. Redline checks Codex’s stderr and its own error events.
-
 - Detailed health and the dashboard no longer count a run that is queued to resume after a usage limit as a failed job.
+
+- Automatic scheduling no longer dispatches Grok Bot jobs. Those runs start only when an operator
+  dispatches the task, matching the Grok Bot guide. A callback that arrives while the webhook
+  acknowledgement is still stalled finishes the run immediately, and a callback accepted before a
+  failed webhook acknowledgement is kept. Only the owner can change a Grok Bot callback origin or
+  polling store, and a paired-device update cannot overwrite a concurrent owner change to those
+  routes. A Grok Bot connection must set `callback_base_url` or an HTTP `callback_store` status URL.
+  Status polling no longer blocks an arriving callback, the first poll runs immediately, and a
+  polling-only run can recover a result after an unreadable webhook acknowledgement. Webhook
+  redirects are refused, Hermes connections cannot store a Grok Bot completion destination, and a
+  paired-device update cannot restore an older concurrency limit. Status polling starts before
+  the webhook acknowledgement returns, a callback-only run keeps waiting after a webhook HTTP 5xx
+  or transport error, and an overlapping runtime-connection update returns HTTP 409 instead of
+  restoring an older callback destination.
+
+### Documentation
+
+- [Grok Bot webhook harness](docs/grok-bot.md): local MacBook smoke-test steps with cloudflared,
+  dispatch/callback JSON schemas, credential setup (`GROK_BOT_WEBHOOK_TOKEN`), and how to read a
+  dispatch `wait` response.
 
 ## [0.1.14] - 2026-12-21
 

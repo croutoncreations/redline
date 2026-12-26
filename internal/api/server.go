@@ -38,6 +38,7 @@ import (
 	"github.com/croutoncreations/redline/internal/domain"
 	"github.com/croutoncreations/redline/internal/duet"
 	"github.com/croutoncreations/redline/internal/execution"
+	"github.com/croutoncreations/redline/internal/grokbot"
 	"github.com/croutoncreations/redline/internal/harness"
 	"github.com/croutoncreations/redline/internal/hermes"
 	"github.com/croutoncreations/redline/internal/launchmetrics"
@@ -136,10 +137,13 @@ type Server struct {
 	// before a Cursor account's usage is read.
 	cursorAccounts cursorusage.AccountCheck
 	// antigravity reads provider: antigravity accounts through the agy CLI.
-	antigravity  *agyusage.UsageSource
-	primer       *primer.Service
-	hermes       HermesDiscoverer
-	usageSources *usage.Manager
+	antigravity *agyusage.UsageSource
+	primer      *primer.Service
+	hermes      HermesDiscoverer
+	// grokCallbacks completes in-flight grok-bot harness waits when Growth Bot
+	// POSTs /v1/external/grok-bot/callback with the per-job Bearer token.
+	grokCallbacks *grokbot.Registry
+	usageSources  *usage.Manager
 	// cursorUsage is display-only Cursor and Grok Bot tracking. It is kept
 	// apart from usageSources so it can never reach scheduling decisions.
 	cursorUsage *cursorusage.Tracker
@@ -205,13 +209,19 @@ const redeemedMemory = time.Minute
 
 func NewServer(cfg config.Config, database *store.DB, now func() time.Time) *Server {
 	notifier := configuredNotifier(cfg, database, now)
+	callbacks := grokbot.NewRegistry()
 	defaultExecutor := execution.Executor{
 		Store: database, Workspaces: workspace.Manager{OutputDirectory: cfg.ArtifactsDirectory()},
-		Harness:  &harness.Adapter{Contexts: database},
+		Harness: &harness.Adapter{
+			Contexts: database,
+			GrokBot:  grokbot.Client{Waiters: callbacks},
+		},
 		Notifier: notifier, UsageRecorder: tokenlog.RunUsageRecorder{Store: database},
 		OutputDirectory: cfg.ArtifactsDirectory(), Now: now,
 	}
-	return newServer(cfg, database, now, defaultExecutor, workspace.GitRevisionResolver{}, notifier)
+	server := newServer(cfg, database, now, defaultExecutor, workspace.GitRevisionResolver{}, notifier)
+	server.grokCallbacks = callbacks
+	return server
 }
 
 // NewServerWithRelayRuntime injects the service-owned resolved relay boundary.
@@ -399,6 +409,7 @@ func newServer(
 		artifacts:        artifacts.Reader{Root: cfg.ArtifactsDirectory()},
 		discovery:        discovery.Service{Now: now, AgyPath: configuredAgyPath(cfg)},
 		hermes:           hermes.Client{},
+		grokCallbacks:    grokbot.NewRegistry(),
 	}
 	if service, ok := notifier.(notification.Service); ok {
 		server.push = service.Push
@@ -543,6 +554,7 @@ func newServer(
 	mux.HandleFunc("POST /v1/runtime-connections/{connection}/discover", server.discoverRuntimeConnection)
 	mux.HandleFunc("GET /v1/runtime-connections/{connection}/jobs", server.listRuntimeJobs)
 	mux.HandleFunc("POST /v1/runtime-connections/{connection}/jobs/{job}/run", server.triggerRuntimeJob)
+	mux.HandleFunc("POST /v1/external/grok-bot/callback", server.grokBotCallback)
 	mux.HandleFunc("GET /v1/agent-contexts", server.listAgentContexts)
 	mux.HandleFunc("POST /v1/agent-contexts", server.createAgentContext)
 	mux.HandleFunc("GET /v1/agent-contexts/{context}", server.getAgentContext)
@@ -620,6 +632,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if loopbackHost(r.Host) && strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")) != "" {
 		writeJSON(w, http.StatusForbidden, problem{Error: "reverse proxies must preserve a configured trusted host"})
+		return
+	}
+	// Growth Bot callbacks arrive via a temporary public tunnel (cloudflared
+	// etc.) whose Host is not a Tailscale MagicDNS name. Auth is the per-job
+	// callback token only, so skip the trusted-host gate for this path.
+	if publicGrokBotCallback(r) {
+		s.mux.ServeHTTP(w, r)
 		return
 	}
 	if !allowedHost(r.Host, s.cfg().API.TrustedHosts) {
@@ -2021,6 +2040,9 @@ func (s *Server) validateProfileRuntime(ctx context.Context, profile domain.Exec
 	if profile.HarnessType == "hermes" && profile.AgentContextID == "" {
 		return fmt.Errorf("agent_context_id is required for a Hermes execution profile")
 	}
+	if profile.HarnessType == "grok-bot" && profile.AgentContextID == "" {
+		return fmt.Errorf("agent_context_id is required for a Grok Bot execution profile")
+	}
 	if profile.AgentContextID == "" {
 		return nil
 	}
@@ -2034,6 +2056,12 @@ func (s *Server) validateProfileRuntime(ctx context.Context, profile domain.Exec
 	}
 	if profile.HarnessType == "hermes" && connection.Runtime != "hermes" {
 		return fmt.Errorf("a Hermes runtime connection is required for a Hermes execution profile")
+	}
+	if profile.HarnessType == "grok-bot" && connection.Runtime != "grok-bot" {
+		return fmt.Errorf("a Grok Bot runtime connection is required for a Grok Bot execution profile")
+	}
+	if profile.HarnessType == "grok-bot" && profile.WorkspaceProvider != "runtime-owned" {
+		return fmt.Errorf("workspace_provider must be runtime-owned for Grok Bot execution profiles")
 	}
 	return nil
 }
@@ -2443,8 +2471,13 @@ func (s *Server) providerCandidates(w http.ResponseWriter, r *http.Request) {
 			writeError(w, evaluateErr)
 			return
 		}
+		eligible, reason := verdict.Eligible, verdict.Reason
+		if eligible && verdict.Profile.HarnessType == "grok-bot" {
+			eligible = false
+			reason = "Grok Bot jobs are dispatched manually"
+		}
 		view := candidateView{TaskID: task.ID, Name: task.Name, Priority: task.Priority,
-			Eligible: verdict.Eligible, Reason: verdict.Reason, EligibleAt: verdict.EligibleAt}
+			Eligible: eligible, Reason: reason, EligibleAt: verdict.EligibleAt}
 		response.Candidates = append(response.Candidates, view)
 		if response.DispatchAvailable && response.SelectedTaskID == "" && view.Eligible {
 			response.SelectedTaskID = task.ID
@@ -3105,6 +3138,12 @@ func (s *Server) selectTaskCached(
 		verdict, err := s.evaluateCandidate(ctx, provider, task, suppliedRevision, snapshot, base, revisions)
 		if err != nil {
 			return domain.Task{}, domain.ExecutionProfile{}, "", base, err
+		}
+		// Grok Bot weekly quota is not a scheduling signal. Automatic selection
+		// leaves those jobs queued until an operator dispatches them by hand.
+		if requestedTaskID == "" && verdict.Profile.HarnessType == "grok-bot" {
+			verdict.Eligible = false
+			verdict.Reason = "Grok Bot jobs are dispatched manually"
 		}
 		if !verdict.Eligible {
 			rejections = appendCandidateRejection(rejections, task.ID, verdict.Reason)

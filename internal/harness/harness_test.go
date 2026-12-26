@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/croutoncreations/redline/internal/domain"
+	"github.com/croutoncreations/redline/internal/grokbot"
 	"github.com/croutoncreations/redline/internal/harness"
 	"github.com/croutoncreations/redline/internal/hermes"
 	redprocess "github.com/croutoncreations/redline/internal/process"
@@ -348,6 +349,90 @@ func TestPromptFileMissingReportsReadFailure(t *testing.T) {
 	}
 }
 
+func TestGrokBotHarnessDispatchesAndRecordsResult(t *testing.T) {
+	contexts := fakeContexts{
+		context: domain.AgentContext{
+			ID: "grok-default", RuntimeConnectionID: "grok-main",
+		},
+		connection: domain.RuntimeConnection{
+			ID: "grok-main", Runtime: "grok-bot", Transport: "webhook",
+			URL: "https://webhook.example", CallbackBaseURL: "https://tunnel.example",
+		},
+	}
+	runner := &fakeGrokBotRunner{result: grokbot.RunResult{
+		RunUUID: "remote-1", Status: grokbot.StatusCompleted, Summary: "done",
+	}}
+	var external domain.ExternalRun
+	result, err := (harness.Adapter{Contexts: contexts, GrokBot: runner}).Run(t.Context(), harness.Request{
+		RunID: "run-grok", OutputDirectory: t.TempDir(),
+		Task: domain.Task{ID: "task", Prompt: "Reply OK."},
+		Profile: domain.ExecutionProfile{
+			AgentContextID: contexts.context.ID, HarnessType: "grok-bot",
+			WorkspaceProvider: "runtime-owned",
+		},
+		Workspace: domain.Workspace{Directory: t.TempDir()},
+		OnExternalStarted: func(value domain.ExternalRun) error {
+			external = value
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ExitCode != 0 || result.Metadata["external_session_id"] != "remote-1" {
+		t.Fatalf("result = %#v", result)
+	}
+	if external.SessionID != "remote-1" || runner.request.Prompt != "Reply OK." {
+		t.Fatalf("external=%#v request=%#v", external, runner.request)
+	}
+	data, err := os.ReadFile(result.OutputFile)
+	if err != nil || !strings.Contains(string(data), `"type":"grok-bot.result"`) ||
+		!strings.Contains(string(data), `"summary":"done"`) {
+		t.Fatalf("artifact=%s err=%v", data, err)
+	}
+}
+
+func TestGrokBotHarnessRejectsReboundConnection(t *testing.T) {
+	contexts := fakeContexts{
+		context:    domain.AgentContext{ID: "grok-default", RuntimeConnectionID: "grok-other"},
+		connection: domain.RuntimeConnection{ID: "grok-other", Runtime: "grok-bot", Transport: "webhook", URL: "https://w"},
+	}
+	runner := &fakeGrokBotRunner{result: grokbot.RunResult{RunUUID: "r", Status: grokbot.StatusCompleted}}
+	_, err := (harness.Adapter{Contexts: contexts, GrokBot: runner}).Run(t.Context(), harness.Request{
+		RunID: "run-rebind", OutputDirectory: t.TempDir(),
+		Task:                domain.Task{ID: "task", Prompt: "x"},
+		Profile:             domain.ExecutionProfile{AgentContextID: "grok-default", HarnessType: "grok-bot"},
+		Workspace:           domain.Workspace{Directory: t.TempDir()},
+		RuntimeConnectionID: "grok-main",
+	})
+	if err == nil || !strings.Contains(err.Error(), "no longer bound") {
+		t.Fatalf("err = %v", err)
+	}
+	if runner.request.RunID != "" {
+		t.Fatal("rebound connection was dispatched")
+	}
+}
+
+func TestGrokBotHarnessMapsBlockedToFailure(t *testing.T) {
+	contexts := fakeContexts{
+		context:    domain.AgentContext{ID: "grok-default", RuntimeConnectionID: "grok-main"},
+		connection: domain.RuntimeConnection{ID: "grok-main", Runtime: "grok-bot", Transport: "webhook", URL: "https://w"},
+	}
+	runner := &fakeGrokBotRunner{
+		result: grokbot.RunResult{RunUUID: "r", Status: grokbot.StatusBlocked, Summary: "needs login"},
+		err:    fmt.Errorf("grok-bot run blocked: needs login"),
+	}
+	result, err := (harness.Adapter{Contexts: contexts, GrokBot: runner}).Run(t.Context(), harness.Request{
+		RunID: "run-blocked", OutputDirectory: t.TempDir(),
+		Task:      domain.Task{ID: "task", Prompt: "x"},
+		Profile:   domain.ExecutionProfile{AgentContextID: "grok-default", HarnessType: "grok-bot"},
+		Workspace: domain.Workspace{Directory: t.TempDir()},
+	})
+	if err == nil || result.ExitCode != 1 || !strings.Contains(result.Failure, "blocked") {
+		t.Fatalf("result=%#v err=%v", result, err)
+	}
+}
+
 func TestHermesHarnessUsesAgentContextAndPersistsExternalSession(t *testing.T) {
 	contexts := fakeContexts{
 		context: domain.AgentContext{
@@ -507,6 +592,22 @@ func (f fakeContexts) GetAgentContext(context.Context, string) (domain.AgentCont
 
 func (f fakeContexts) GetRuntimeConnection(context.Context, string) (domain.RuntimeConnection, error) {
 	return f.connection, nil
+}
+
+type fakeGrokBotRunner struct {
+	request grokbot.RunRequest
+	result  grokbot.RunResult
+	err     error
+}
+
+func (f *fakeGrokBotRunner) Run(_ context.Context, request grokbot.RunRequest) (grokbot.RunResult, error) {
+	f.request = request
+	if request.OnExternalStarted != nil {
+		_ = request.OnExternalStarted(domain.ExternalRun{
+			RuntimeConnectionID: request.Connection.ID, RunID: request.RunID, SessionID: f.result.RunUUID,
+		})
+	}
+	return f.result, f.err
 }
 
 type fakeHermesRunner struct {

@@ -209,6 +209,35 @@ func TestHermesRuntimeAndContextToolsUseServiceAPI(t *testing.T) {
 	}
 }
 
+func TestRuntimeConnectionCreateAcceptsObjectCallbackStore(t *testing.T) {
+	mux := http.NewServeMux()
+	var got map[string]any
+	mux.HandleFunc("POST /v1/runtime-connections", func(w http.ResponseWriter, r *http.Request) {
+		decoder := json.NewDecoder(r.Body)
+		decoder.UseNumber()
+		if err := decoder.Decode(&got); err != nil {
+			t.Errorf("decode create: %v", err)
+		}
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "grok-main"})
+	})
+	session := connect(t, mux)
+	result := callTool(t, session, "redline_runtime_connection_create", map[string]any{
+		"id": "grok-main", "runtime": "grok-bot", "transport": "webhook",
+		"url": "https://webhook.example/hook", "credential_source": "environment",
+		"credential_ref": "GROK_BOT_WEBHOOK_TOKEN", "callback_base_url": "https://tunnel.example",
+		"callback_store":      map[string]any{"kind": "http", "status_url": "https://store.example/status", "id": json.Number("9007199254740993")},
+		"max_concurrent_runs": 1,
+	})
+	if result.IsError {
+		t.Fatalf("create rejected object callback_store: %s", contentText(result))
+	}
+	store, _ := got["callback_store"].(map[string]any)
+	if store["kind"] != "http" || store["status_url"] != "https://store.example/status" {
+		t.Fatalf("callback_store=%#v", got["callback_store"])
+	}
+}
+
 func TestRuntimeInventoryListsHonorDocumentedBounds(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/runtime-connections", func(w http.ResponseWriter, _ *http.Request) {

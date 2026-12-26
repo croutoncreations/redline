@@ -1,8 +1,8 @@
 # Execution profiles and tasks
 
 An **execution profile** describes *how* an agent runs: the provider account whose allowance it
-spends, the harness (Codex CLI, Claude Code, Pi, Hermes, or a custom command), the model, the
-repository, and how the workspace is prepared and cleaned up. A **task** (shown as a *job* in the
+spends, the harness (Codex CLI, Claude Code, Antigravity CLI, Pi, Hermes, Grok Bot, or a custom command), the model,
+the repository, and how the workspace is prepared and cleaned up. A **task** (shown as a *job* in the
 dashboard) is a prompt plus a profile, a dispatch tier, a priority, and optional recurrence.
 
 Both can be managed from the dashboard, the CLI, the HTTP API, or MCP. This guide covers the
@@ -117,10 +117,11 @@ A job runs only when the pool its model uses is itself on pace against the month
 and still holds more than a reserve: the larger of the policy's `rolling_reserve` and the
 account's `window_weekly_cost`. The account's overall monthly figure admitting work does not
 override a pool that says wait. On-demand spend, credits and Grok Bot's weekly allowance are never
-counted: when both pools are used up, Cursor jobs wait for the monthly reset rather than spend
-money. Redline decides before a run starts and cannot stop one partway, so a long run started
-near a pool's reserve can still go past it. Set Cursor's on-demand limit to $0 if you need that to
-be impossible.
+counted toward automatic scheduling: when both monthly pools are used up, Cursor jobs wait for the
+monthly reset rather than spend money. Dispatch Grok Bot jobs manually when you want to spend
+surplus weekly Grok Bot quota ([Grok Bot](grok-bot.md)). Redline decides before a run starts and
+cannot stop one partway, so a long run started near a pool's reserve can still go past it. Set
+Cursor's on-demand limit to $0 if you need that to be impossible.
 
 Jobs run through the Cursor CLI's headless mode, sandboxed:
 
@@ -473,6 +474,12 @@ or filesystem tools. Use a normal profile with only the customizations that task
 
 Redline can dispatch work to a remote [Hermes](https://github.com/nousresearch/hermes-agent)
 Gateway. See [Hermes integration](hermes.md).
+
+## Grok Bot
+
+Redline can dispatch async research or small tasks to Growth Bot / Grok Bot over a webhook and
+wait for an authenticated completion callback. See [Grok Bot integration](grok-bot.md) and
+`examples/grok-bot-profile.yaml`.
 
 ## Related
 

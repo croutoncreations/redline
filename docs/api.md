@@ -41,7 +41,8 @@ active device sessions survive restarts, and `last_used_at` updates at most once
 | Pause/resume providers; start/stop firesales | Allowed | Allowed |
 | Redeem banked resets (including dry runs) | Allowed | Only with `api.paired_devices.allow_reset_redemption: true` (default false) |
 | Change what happens when a banked reset is about to expire | Allowed | Only with `api.paired_devices.allow_reset_redemption: true`, or from the [local dashboard](#banked-reset-settings) |
-| Point a runtime connection at a new URL or credential (create, or change `transport`/`url`/`credential_*`/`desktop_config_path`) | Allowed | Forbidden (Hermes Desktop import excepted) |
+| Point a runtime connection at a new URL, credential, or Grok Bot callback destination (create, or change `transport`/`url`/`credential_*`/`desktop_config_path`/`callback_base_url`/`callback_store`) | Allowed | Forbidden (Hermes Desktop import excepted; the import cannot carry `callback_base_url` or `callback_store`) |
+| Update a runtime connection after another request changed that row | HTTP 409 | HTTP 409 |
 | Create pairing tokens (`POST /v1/pairing`) | Allowed | Forbidden |
 | List/revoke devices | Allowed | Forbidden |
 | List push registrations | Allowed | Forbidden |
@@ -235,6 +236,7 @@ GET|PATCH|DELETE /v1/runtime-connections/{id}
 POST /v1/runtime-connections/{id}/discover
 GET  /v1/runtime-connections/{id}/jobs
 POST /v1/runtime-connections/{id}/jobs/{job}/run
+POST /v1/external/grok-bot/callback
 GET|POST /v1/agent-contexts
 GET|PATCH|DELETE /v1/agent-contexts/{id}
 GET|POST /v1/tasks
@@ -283,6 +285,11 @@ in progress returns 409 from `run`. See [Window primer](scheduling.md#window-pri
 
 Run log responses are tail-bounded to 64 KiB and may only resolve regular files beneath the
 configured `run_artifacts_dir`; paths and symlinks that escape that root are rejected.
+
+`POST /v1/external/grok-bot/callback` is authenticated only by the per-job `callback_token`
+Growth Bot received at dispatch. It does not use the Redline API token, and it skips the
+trusted-host gate so a temporary public tunnel can deliver the callback. See
+[Grok Bot integration](grok-bot.md).
 
 ## Firesale task fields
 

@@ -68,7 +68,7 @@ func (s Service) Discover(ctx context.Context) Catalog {
 		{"pi", "Pi", "pi"},
 		{"hermes", "Hermes", "hermes"},
 	}
-	catalog := Catalog{GeneratedAt: s.now(), Harnesses: make([]Harness, len(specs)+1)}
+	catalog := Catalog{GeneratedAt: s.now(), Harnesses: make([]Harness, len(specs)+2)}
 	var versions sync.WaitGroup
 	for index, spec := range specs {
 		versions.Add(1)
@@ -82,7 +82,9 @@ func (s Service) Discover(ctx context.Context) Catalog {
 		}()
 	}
 	versions.Wait()
-	catalog.Harnesses[len(specs)] = Harness{ID: "command", Label: "Custom command", Installed: true}
+	// Grok Bot is a remote webhook harness; no local binary to inspect.
+	catalog.Harnesses[len(specs)] = Harness{ID: "grok-bot", Label: "Grok Bot", Installed: true}
+	catalog.Harnesses[len(specs)+1] = Harness{ID: "command", Label: "Custom command", Installed: true}
 	var piCodexModels, piClaudeModels []Model
 	if pi := catalogHarness(catalog, "pi"); pi != nil && pi.Installed {
 		piCodexModels = s.configuredPiModels("openai-codex", true)

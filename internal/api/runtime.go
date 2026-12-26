@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 
@@ -28,17 +29,45 @@ func (s *Server) listRuntimeConnections(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, items)
 }
 
+type runtimeConnectionCreate struct {
+	ID                string          `json:"id"`
+	Runtime           string          `json:"runtime"`
+	Transport         string          `json:"transport"`
+	URL               string          `json:"url"`
+	CredentialSource  string          `json:"credential_source"`
+	CredentialRef     string          `json:"credential_ref"`
+	DesktopConfigPath string          `json:"desktop_config_path"`
+	CallbackBaseURL   string          `json:"callback_base_url"`
+	TimeoutSeconds    int             `json:"timeout_seconds"`
+	CallbackStore     json.RawMessage `json:"callback_store"`
+	MaxConcurrentRuns int             `json:"max_concurrent_runs"`
+	// CreatedAt is accepted so Hermes Desktop import can POST the discovery
+	// object unchanged. The stored timestamp stays server-owned.
+	CreatedAt string `json:"created_at"`
+}
+
 func (s *Server) createRuntimeConnection(w http.ResponseWriter, r *http.Request) {
-	var item domain.RuntimeConnection
-	if err := decodeJSON(r, &item); err != nil {
+	var request runtimeConnectionCreate
+	if err := decodeJSON(r, &request); err != nil {
 		writeJSON(w, http.StatusBadRequest, problem{Error: err.Error()})
 		return
+	}
+	storeJSON, err := encodeCallbackStore(request.CallbackStore)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, problem{Error: "callback_store must be JSON"})
+		return
+	}
+	item := domain.RuntimeConnection{
+		ID: request.ID, Runtime: request.Runtime, Transport: request.Transport, URL: request.URL,
+		CredentialSource: request.CredentialSource, CredentialRef: request.CredentialRef,
+		DesktopConfigPath: request.DesktopConfigPath, CallbackBaseURL: request.CallbackBaseURL,
+		TimeoutSeconds: request.TimeoutSeconds, CallbackStore: storeJSON,
+		MaxConcurrentRuns: request.MaxConcurrentRuns, CreatedAt: s.now().UTC(),
 	}
 	if isPairedDevice(r) && !deviceMayCreateRuntimeConnection(item) {
 		writeJSON(w, http.StatusForbidden, problem{Error: runtimeCredentialOwnerOnly})
 		return
 	}
-	item.CreatedAt = s.now().UTC()
 	if item.MaxConcurrentRuns == 0 {
 		item.MaxConcurrentRuns = 1
 	}
@@ -59,13 +88,16 @@ func (s *Server) getRuntimeConnection(w http.ResponseWriter, r *http.Request) {
 }
 
 type runtimeConnectionUpdate struct {
-	Runtime           *string `json:"runtime"`
-	Transport         *string `json:"transport"`
-	URL               *string `json:"url"`
-	CredentialSource  *string `json:"credential_source"`
-	CredentialRef     *string `json:"credential_ref"`
-	DesktopConfigPath *string `json:"desktop_config_path"`
-	MaxConcurrentRuns *int    `json:"max_concurrent_runs"`
+	Runtime           *string         `json:"runtime"`
+	Transport         *string         `json:"transport"`
+	URL               *string         `json:"url"`
+	CredentialSource  *string         `json:"credential_source"`
+	CredentialRef     *string         `json:"credential_ref"`
+	DesktopConfigPath *string         `json:"desktop_config_path"`
+	CallbackBaseURL   *string         `json:"callback_base_url"`
+	TimeoutSeconds    *int            `json:"timeout_seconds"`
+	CallbackStore     json.RawMessage `json:"callback_store"`
+	MaxConcurrentRuns *int            `json:"max_concurrent_runs"`
 }
 
 // isPairedDevice reports a device-scoped principal. Requests that carry no
@@ -76,17 +108,23 @@ func isPairedDevice(r *http.Request) bool {
 }
 
 // runtimeCredentialOwnerOnly explains why a paired device cannot aim a
-// connection's stored credential somewhere new. A connection's URL together
-// with its credential source decides where a Gateway secret read from disk or
-// the environment is sent, so a lost or compromised paired device must not be
-// able to redirect it to a host it controls.
-const runtimeCredentialOwnerOnly = "pointing a runtime connection at a URL or credential requires the owner API bearer token"
+// connection's stored credential or completion route somewhere new. A
+// connection's URL together with its credential source decides where a Gateway
+// secret is sent. For Grok Bot, callback_base_url and callback_store decide
+// who may finish the run, so a lost or compromised paired device must not be
+// able to redirect either destination.
+const runtimeCredentialOwnerOnly = "pointing a runtime connection at a URL, credential, or callback destination requires the owner API bearer token"
 
 // deviceMayCreateRuntimeConnection allows a paired device to add only the
 // Hermes Desktop import, which carries no credential reference and is
 // resolved from the local Desktop configuration.
 func deviceMayCreateRuntimeConnection(item domain.RuntimeConnection) bool {
 	if item.CredentialSource != "hermes_desktop" || item.CredentialRef != "" {
+		return false
+	}
+	// A Hermes import must not park a Grok Bot completion destination that a
+	// later conversion could activate without the owner choosing it.
+	if strings.TrimSpace(item.CallbackBaseURL) != "" || strings.TrimSpace(item.CallbackStore) != "" {
 		return false
 	}
 	discovered, err := hermes.DiscoverDesktopConnection()
@@ -96,9 +134,14 @@ func deviceMayCreateRuntimeConnection(item domain.RuntimeConnection) bool {
 
 func (u runtimeConnectionUpdate) changesCredentialRouting(current domain.RuntimeConnection) bool {
 	changed := func(next *string, now string) bool { return next != nil && *next != now }
-	return changed(u.Transport, current.Transport) || changed(u.URL, current.URL) ||
+	if changed(u.Transport, current.Transport) || changed(u.URL, current.URL) ||
 		changed(u.CredentialSource, current.CredentialSource) || changed(u.CredentialRef, current.CredentialRef) ||
-		changed(u.DesktopConfigPath, current.DesktopConfigPath)
+		changed(u.DesktopConfigPath, current.DesktopConfigPath) ||
+		changed(u.CallbackBaseURL, current.CallbackBaseURL) {
+		return true
+	}
+	// A paired device may not set, replace, or clear the polling destination.
+	return len(u.CallbackStore) > 0 && string(u.CallbackStore) != "null"
 }
 
 func (s *Server) updateRuntimeConnection(w http.ResponseWriter, r *http.Request) {
@@ -112,6 +155,7 @@ func (s *Server) updateRuntimeConnection(w http.ResponseWriter, r *http.Request)
 		writeError(w, err)
 		return
 	}
+	checked := item
 	if isPairedDevice(r) && request.changesCredentialRouting(item) {
 		writeJSON(w, http.StatusForbidden, problem{Error: runtimeCredentialOwnerOnly})
 		return
@@ -134,13 +178,31 @@ func (s *Server) updateRuntimeConnection(w http.ResponseWriter, r *http.Request)
 	if request.DesktopConfigPath != nil {
 		item.DesktopConfigPath = *request.DesktopConfigPath
 	}
+	if request.CallbackBaseURL != nil {
+		item.CallbackBaseURL = *request.CallbackBaseURL
+	}
+	if request.TimeoutSeconds != nil {
+		item.TimeoutSeconds = *request.TimeoutSeconds
+	}
+	if len(request.CallbackStore) > 0 && string(request.CallbackStore) != "null" {
+		encoded, err := encodeCallbackStore(request.CallbackStore)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, problem{Error: "callback_store must be JSON"})
+			return
+		}
+		item.CallbackStore = encoded
+	}
 	if request.MaxConcurrentRuns != nil {
 		item.MaxConcurrentRuns = *request.MaxConcurrentRuns
 	}
 	if item.MaxConcurrentRuns == 0 {
 		item.MaxConcurrentRuns = 1
 	}
-	if err := s.store.UpdateRuntimeConnection(r.Context(), item); err != nil {
+	// Write only if the row still matches the copy this request read. Otherwise
+	// an overlapping update could restore an older callback destination or
+	// concurrency limit.
+	err = s.store.UpdateRuntimeConnectionIfRoutingUnchanged(r.Context(), item, checked)
+	if err != nil {
 		writeError(w, err)
 		return
 	}

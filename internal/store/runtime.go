@@ -3,35 +3,82 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/croutoncreations/redline/internal/domain"
+	"github.com/croutoncreations/redline/internal/grokbot"
 )
 
 func validateRuntimeConnection(item domain.RuntimeConnection) error {
 	if strings.TrimSpace(item.ID) == "" || strings.TrimSpace(item.Runtime) == "" || strings.TrimSpace(item.Transport) == "" {
 		return fmt.Errorf("runtime connection id, runtime, and transport are required")
 	}
-	if item.Runtime != "hermes" {
-		return fmt.Errorf("unsupported runtime %q", item.Runtime)
-	}
-	if item.Transport != "local" && item.Transport != "gateway" {
-		return fmt.Errorf("unsupported runtime transport %q", item.Transport)
-	}
-	if item.Transport == "gateway" && strings.TrimSpace(item.URL) == "" && item.CredentialSource != "hermes_desktop" {
-		return fmt.Errorf("gateway runtime connection requires a URL or Hermes Desktop import")
-	}
-	switch item.CredentialSource {
-	case "", "hermes_desktop":
-	case "environment", "file":
-		if strings.TrimSpace(item.CredentialRef) == "" {
-			return fmt.Errorf("credential_ref is required for %s credentials", item.CredentialSource)
+	switch item.Runtime {
+	case "hermes":
+		if strings.TrimSpace(item.CallbackBaseURL) != "" || strings.TrimSpace(item.CallbackStore) != "" {
+			return fmt.Errorf("callback_base_url and callback_store must be empty on a non-grok-bot runtime connection")
+		}
+		if item.Transport != "local" && item.Transport != "gateway" {
+			return fmt.Errorf("unsupported runtime transport %q", item.Transport)
+		}
+		if item.Transport == "gateway" && strings.TrimSpace(item.URL) == "" && item.CredentialSource != "hermes_desktop" {
+			return fmt.Errorf("gateway runtime connection requires a URL or Hermes Desktop import")
+		}
+		switch item.CredentialSource {
+		case "", "hermes_desktop":
+		case "environment", "file":
+			if strings.TrimSpace(item.CredentialRef) == "" {
+				return fmt.Errorf("credential_ref is required for %s credentials", item.CredentialSource)
+			}
+		default:
+			return fmt.Errorf("unsupported credential source %q", item.CredentialSource)
+		}
+	case "grok-bot":
+		if item.Transport != "webhook" {
+			return fmt.Errorf("grok-bot runtime transport must be webhook")
+		}
+		if strings.TrimSpace(item.URL) == "" {
+			return fmt.Errorf("webhook URL is required for a grok-bot runtime connection")
+		}
+		if err := grokbot.ValidateWebhookURL(item.URL); err != nil {
+			return err
+		}
+		switch item.CredentialSource {
+		case "environment", "file":
+			if strings.TrimSpace(item.CredentialRef) == "" {
+				return fmt.Errorf("credential_ref is required for %s credentials", item.CredentialSource)
+			}
+		default:
+			return fmt.Errorf("grok-bot credential_source must be environment or file")
+		}
+		if item.TimeoutSeconds < 0 {
+			return fmt.Errorf("timeout_seconds must be zero or positive")
+		}
+		if storeJSON := strings.TrimSpace(item.CallbackStore); storeJSON != "" {
+			config, _, err := grokbot.ParseCallbackStore(json.RawMessage(storeJSON))
+			if err != nil {
+				return fmt.Errorf("callback_store must be a JSON object with supported polling fields")
+			}
+			if config.Kind == "http" && strings.TrimSpace(config.StatusURL) != "" {
+				if err := grokbot.ValidateStatusURL(config.StatusURL); err != nil {
+					return err
+				}
+			}
+		}
+		if base := strings.TrimSpace(item.CallbackBaseURL); base != "" {
+			if err := grokbot.ValidateCallbackOrigin(base); err != nil {
+				return err
+			}
+		}
+		if !grokBotHasCompletionPath(item) {
+			return fmt.Errorf("grok-bot callback_base_url or an http callback_store status_url is required")
 		}
 	default:
-		return fmt.Errorf("unsupported credential source %q", item.CredentialSource)
+		return fmt.Errorf("unsupported runtime %q", item.Runtime)
 	}
 	if item.MaxConcurrentRuns < 0 {
 		return fmt.Errorf("runtime connection max_concurrent_runs cannot be negative")
@@ -48,9 +95,10 @@ func (d *DB) CreateRuntimeConnection(ctx context.Context, item domain.RuntimeCon
 	}
 	_, err := d.db.ExecContext(ctx, `INSERT INTO runtime_connections (
 id, runtime, transport, url, credential_source, credential_ref, desktop_config_path,
-max_concurrent_runs, created_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, item.ID, item.Runtime, item.Transport, item.URL,
-		item.CredentialSource, item.CredentialRef, item.DesktopConfigPath, item.MaxConcurrentRuns, formatTime(now))
+callback_base_url, timeout_seconds, callback_store, max_concurrent_runs, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, item.ID, item.Runtime, item.Transport, item.URL,
+		item.CredentialSource, item.CredentialRef, item.DesktopConfigPath, item.CallbackBaseURL,
+		item.TimeoutSeconds, item.CallbackStore, item.MaxConcurrentRuns, formatTime(now))
 	if err != nil {
 		return fmt.Errorf("create runtime connection: %w", err)
 	}
@@ -59,7 +107,8 @@ max_concurrent_runs, created_at
 
 func (d *DB) ListRuntimeConnections(ctx context.Context) ([]domain.RuntimeConnection, error) {
 	rows, err := d.db.QueryContext(ctx, `SELECT id, runtime, transport, url, credential_source,
-credential_ref, desktop_config_path, max_concurrent_runs, created_at FROM runtime_connections ORDER BY id`)
+credential_ref, desktop_config_path, callback_base_url, timeout_seconds, callback_store,
+max_concurrent_runs, created_at FROM runtime_connections ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("list runtime connections: %w", err)
 	}
@@ -79,7 +128,8 @@ func scanRuntimeConnection(row scanner) (domain.RuntimeConnection, error) {
 	var item domain.RuntimeConnection
 	var created string
 	if err := row.Scan(&item.ID, &item.Runtime, &item.Transport, &item.URL, &item.CredentialSource,
-		&item.CredentialRef, &item.DesktopConfigPath, &item.MaxConcurrentRuns, &created); err != nil {
+		&item.CredentialRef, &item.DesktopConfigPath, &item.CallbackBaseURL, &item.TimeoutSeconds,
+		&item.CallbackStore, &item.MaxConcurrentRuns, &created); err != nil {
 		return domain.RuntimeConnection{}, fmt.Errorf("scan runtime connection: %w", err)
 	}
 	var err error
@@ -89,7 +139,8 @@ func scanRuntimeConnection(row scanner) (domain.RuntimeConnection, error) {
 
 func (d *DB) GetRuntimeConnection(ctx context.Context, id string) (domain.RuntimeConnection, error) {
 	item, err := scanRuntimeConnection(d.db.QueryRowContext(ctx, `SELECT id, runtime, transport, url,
-credential_source, credential_ref, desktop_config_path, max_concurrent_runs, created_at
+credential_source, credential_ref, desktop_config_path, callback_base_url, timeout_seconds,
+callback_store, max_concurrent_runs, created_at
 FROM runtime_connections WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.RuntimeConnection{}, ErrNotFound
@@ -98,23 +149,59 @@ FROM runtime_connections WHERE id = ?`, id))
 }
 
 func (d *DB) UpdateRuntimeConnection(ctx context.Context, item domain.RuntimeConnection) error {
+	return d.updateRuntimeConnection(ctx, item, nil)
+}
+
+// UpdateRuntimeConnectionIfRoutingUnchanged writes item only when the stored
+// routing fields still equal expected. Runtime connection updates use this so a
+// concurrent change cannot be replaced by the copy read before the write.
+func (d *DB) UpdateRuntimeConnectionIfRoutingUnchanged(ctx context.Context, item, expected domain.RuntimeConnection) error {
+	return d.updateRuntimeConnection(ctx, item, &expected)
+}
+
+func (d *DB) updateRuntimeConnection(ctx context.Context, item domain.RuntimeConnection, expected *domain.RuntimeConnection) error {
 	if err := validateRuntimeConnection(item); err != nil {
 		return err
 	}
 	if item.MaxConcurrentRuns == 0 {
 		item.MaxConcurrentRuns = 1
 	}
-	result, err := d.db.ExecContext(ctx, `UPDATE runtime_connections SET runtime = ?, transport = ?,
+	query := `UPDATE runtime_connections SET runtime = ?, transport = ?,
 url = ?, credential_source = ?, credential_ref = ?, desktop_config_path = ?,
-max_concurrent_runs = ? WHERE id = ?`, item.Runtime, item.Transport, item.URL,
-		item.CredentialSource, item.CredentialRef, item.DesktopConfigPath, item.MaxConcurrentRuns, item.ID)
+callback_base_url = ?, timeout_seconds = ?, callback_store = ?,
+max_concurrent_runs = ? WHERE id = ?`
+	args := []any{item.Runtime, item.Transport, item.URL,
+		item.CredentialSource, item.CredentialRef, item.DesktopConfigPath, item.CallbackBaseURL,
+		item.TimeoutSeconds, item.CallbackStore, item.MaxConcurrentRuns, item.ID}
+	if expected != nil {
+		query += ` AND runtime = ? AND transport = ? AND url = ? AND credential_source = ?
+AND credential_ref = ? AND desktop_config_path = ? AND callback_base_url = ?
+AND timeout_seconds = ? AND callback_store = ? AND max_concurrent_runs = ?`
+		args = append(args, expected.Runtime, expected.Transport, expected.URL, expected.CredentialSource,
+			expected.CredentialRef, expected.DesktopConfigPath, expected.CallbackBaseURL,
+			expected.TimeoutSeconds, expected.CallbackStore, expected.MaxConcurrentRuns)
+	}
+	result, err := d.db.ExecContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("update runtime connection: %w", err)
 	}
 	if rows, _ := result.RowsAffected(); rows != 1 {
+		if expected != nil {
+			if _, getErr := d.GetRuntimeConnection(ctx, item.ID); getErr == nil {
+				return fmt.Errorf("%w: runtime connection %q changed during update", ErrConflict, item.ID)
+			}
+		}
 		return fmt.Errorf("%w: runtime connection %q", ErrNotFound, item.ID)
 	}
 	return nil
+}
+
+func grokBotHasCompletionPath(item domain.RuntimeConnection) bool {
+	if strings.TrimSpace(item.CallbackBaseURL) != "" {
+		return true
+	}
+	config, _, err := grokbot.ParseCallbackStore(json.RawMessage(strings.TrimSpace(item.CallbackStore)))
+	return err == nil && config.Kind == "http" && strings.TrimSpace(config.StatusURL) != ""
 }
 
 func (d *DB) DeleteRuntimeConnection(ctx context.Context, id string) error {
