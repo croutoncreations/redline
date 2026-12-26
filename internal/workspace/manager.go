@@ -225,6 +225,7 @@ func (m Manager) Cleanup(ctx context.Context, request CleanupRequest) error {
 		command = redprocess.Command{
 			Name: "devx", Args: []string{"session", "rm", request.Workspace.SessionID, "--force"},
 			Dir: request.Profile.Repository, Stdout: io.Discard, Stderr: &stderr,
+			Env: redprocess.ServiceEnvironment(),
 		}
 	case "git-worktree":
 		root := filepath.Join(request.Profile.Repository, ".redline", "worktrees")
@@ -379,6 +380,7 @@ func (m Manager) prepareDevX(
 	exitCode, err := m.runner().Run(ctx, redprocess.Command{
 		Name: "devx", Args: args,
 		Dir: profile.Repository, Stdout: io.Discard, Stderr: &stderr,
+		Env: redprocess.ServiceEnvironment(),
 	})
 	if err != nil {
 		return domain.Workspace{}, fmt.Errorf("create DevX session %s in %s: %w", session, profile.Repository, err)
