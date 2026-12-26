@@ -3,6 +3,14 @@ import XCTest
 
 @MainActor
 final class InboxTests: XCTestCase {
+    func testLauncherBadgeRequiresImportantUnread() async throws {
+        let quiet = try MobileJSON.decode(FollowupSummary.self, from: #"{"unread":3,"unread_high":0}"#)
+        XCTAssertEqual(quiet.unread, 3)
+        XCTAssertEqual(quiet.launcherBadge, 0)
+        let important = try MobileJSON.decode(FollowupSummary.self, from: #"{"unread":3,"unread_high":1}"#)
+        XCTAssertEqual(important.launcherBadge, 3)
+    }
+
     func testOpenDraftAndQueueLifecycle() async throws {
         let inbox = InboxModel(service: DemoInbox())
         await inbox.refresh()

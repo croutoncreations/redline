@@ -96,7 +96,7 @@ final class AppModel {
         } else if !hostedSession, let source = service as? any InboxService {
             inbox = InboxModel(service: source)
             inbox?.onBadge = { count in
-                if PushState.shared.enabled { UNUserNotificationCenter.current().setBadgeCount(count) { _ in } }
+                if PushState.shared.enabled && !PushState.shared.muted.contains(.followups) { UNUserNotificationCenter.current().setBadgeCount(count) { _ in } }
             }
         } else { inbox = nil }
         self.service = service; self.pairing = pairing; foregroundSuspended = false

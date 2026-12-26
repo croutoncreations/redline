@@ -38,6 +38,7 @@ final class PushState {
     func setTopic(_ topic: NotificationTopic, enabled: Bool) {
         guard self.enabled, supportsFilters else { return }
         if enabled { muted.remove(topic) } else { muted.insert(topic) }
+        if topic == .followups && !enabled { UNUserNotificationCenter.current().setBadgeCount(0) { _ in } }
         defaults.set(muted.map(\.rawValue), forKey: "mutedTopics")
         status = "Waiting for your Mac to confirm alert choices…"
         request = UUID()
@@ -110,6 +111,7 @@ final class PushState {
     func disable() {
         request = UUID()
         enabled = false
+        UNUserNotificationCenter.current().setBadgeCount(0) { _ in }
         token = nil
         defaults.set(false, forKey: "notificationsEnabled")
         defaults.set(true, forKey: "pushRemovalPending")

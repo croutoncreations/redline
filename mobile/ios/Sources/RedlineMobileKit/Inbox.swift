@@ -31,6 +31,8 @@ public struct Followup: Codable, Sendable, Identifiable {
 
 public struct FollowupSummary: Codable, Sendable {
     public let unread: Int
+    public var unreadHigh: Int?
+    var launcherBadge: Int { (unreadHigh ?? 0) > 0 ? unread : 0 }
 }
 public struct FollowupList: Codable, Sendable {
     public let items: [Followup]?
@@ -132,7 +134,7 @@ public final class InboxModel {
     }
     private func apply(_ summary: FollowupSummary) {
         unread = summary.unread
-        onBadge?(unread)
+        onBadge?(summary.launcherBadge)
     }
     public func refreshBadge() async {
         guard !loading, !working else { return }
