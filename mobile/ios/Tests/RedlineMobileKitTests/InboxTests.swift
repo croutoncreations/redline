@@ -4,13 +4,13 @@ import XCTest
 @MainActor
 final class InboxTests: XCTestCase {
     func testTabNeedsACompatibleDesktopOrLocalDemo() async {
-        let legacy = InboxModel(service: LegacyInbox())
-        await legacy.refreshBadge()
-        XCTAssertFalse(legacy.supported)
-        let modern = InboxModel(service: InboxStub())
-        XCTAssertFalse(modern.supported)
-        await modern.refresh()
-        XCTAssertTrue(modern.supported)
+        let desktop = InboxModel(service: DowngradedInbox())
+        XCTAssertFalse(desktop.supported)
+        await desktop.refreshBadge()
+        XCTAssertTrue(desktop.supported)
+        XCTAssertEqual(desktop.unread, 2)
+        await desktop.refresh()
+        XCTAssertFalse(desktop.supported)
         let demo = InboxModel(service: DemoInbox())
         XCTAssertTrue(demo.supported)
     }
@@ -132,7 +132,9 @@ extension InboxTests {
     }
 }
 
-
-private struct LegacyInbox: InboxService {
-    func inbox(_ request: InboxRequest) async throws -> String { throw InboxFailure.unsupported }
+private struct DowngradedInbox: InboxService {
+    func inbox(_ request: InboxRequest) async throws -> String {
+        if case .summary = request { return #"{"unread":2}"# }
+        throw InboxFailure.unsupported
+    }
 }
