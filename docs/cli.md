@@ -63,7 +63,7 @@ and `redline account edit <id>` accept
 a reported weekly cap. The reserve protects that fraction of every 5-hour window
 (`[0,1)`, default 0.50); it requires `session_only`. Other policy values are rejected;
 `--weekly-policy ''` restores the default hold and clears a saved session reserve.
-Changes require a service restart.
+Account changes apply to the running service immediately; no restart is needed.
 
 To read a specific OpenUsage card, run `redline account discover <claude|codex>` to list the
 cards on this Mac and which account reads each, then

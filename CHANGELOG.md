@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- Manage accounts in dashboard **Settings > Accounts**: add, rename, switch off, switch on and remove them. Account changes from the dashboard, Android and CLI now apply immediately, without a restart. Running jobs finish, and a reset already being used completes.
+
 - Choose what happens when a banked reset is about to expire, per account, in dashboard Settings: use it automatically, get a reminder, or do nothing. Changes apply without a restart and take priority over `banked_resets` in the config file. If Settings shows them as view only on your own computer, reopen the dashboard from the Mac app or with `redline dashboard`.
 
 - Choose which notifications you get. **Notifications…** in the macOS menu bar now has a switch for
@@ -75,6 +77,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   See "When a job hits the usage limit" in `docs/profiles-and-tasks.md`.
 
 ### Fixed
+
+- `redline account add`, `edit`, `add-profile`, `add-openai-credits` and `add-claude-credits` now
+  stop at a stray argument, such as the second word of an unquoted `--label`. Before, they reported
+  success but ignored every flag after it, including `--card` and `--dry-run`.
 
 - The MCP `redline_task_create` tool no longer says it created a queued task when it saved a disabled draft. It now says the task is disabled and will not run until enabled.
 

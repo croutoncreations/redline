@@ -137,6 +137,13 @@ to the network.
 General settings are in `redline.yaml`. Accounts are in `accounts.yaml` beside it, which Redline
 edits for you (`accounts_file:` in `redline.yaml` chooses another path).
 
+Add, rename, switch off and remove accounts in the dashboard under **Settings > Accounts**, in the
+Android app, or with `redline account`. Changes apply immediately. Switching an account off stops
+new jobs, usage checks and automatic banked resets on it; running jobs finish. An account can't be
+removed while an execution profile uses it or a job is running on it. API credits, Antigravity,
+Claude Duet and Claude Code profile accounts are added with `redline account` on the computer
+running Redline.
+
 You can still add an account under `providers:` in `redline.yaml`. When the service next starts, it
 moves accounts from there to `accounts.yaml` with all their settings, and removes the `providers:`
 section. Everything else in `redline.yaml` stays as written, but comments inside that section are

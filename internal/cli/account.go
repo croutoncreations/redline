@@ -52,8 +52,8 @@ add, edit and add-profile also accept --weekly-policy session_only and --session
 
 Accounts added to the main config file move to the accounts file when the service
 starts, and can then be changed here.
-Redline never signs in for you and stores no passwords or tokens. Changes apply
-when the Redline service restarts.`
+Redline never signs in for you and stores no passwords or tokens. Changes made
+here apply to the running service immediately.`
 
 type cliAccount struct {
 	WeeklyPolicy    string   `json:"weekly_policy,omitempty"`
@@ -199,6 +199,9 @@ func runAccount(client apiclient.Client, args []string, stdout, stderr io.Writer
 		if err := flags.Parse(args[2:]); err != nil {
 			return 1
 		}
+		if rejectStrayArguments(flags, stderr) {
+			return 1
+		}
 		set := map[string]bool{}
 		flags.Visit(func(f *flag.Flag) { set[f.Name] = true })
 		body := map[string]any{}
@@ -257,6 +260,17 @@ func runAccount(client apiclient.Client, args []string, stdout, stderr io.Writer
 		fmt.Fprintln(stderr, accountUsage)
 		return 1
 	}
+}
+
+// rejectStrayArguments reports an argument left after flag parsing. Parsing
+// stops there, so every flag after it (such as a card or --dry-run) would be
+// silently dropped.
+func rejectStrayArguments(flags *flag.FlagSet, stderr io.Writer) bool {
+	if flags.NArg() == 0 {
+		return false
+	}
+	fmt.Fprintf(stderr, "unexpected argument %q; quote values that contain spaces\n", flags.Arg(0))
+	return true
 }
 
 func accountChange(client apiclient.Client, method, path string, body any, id, verb string, jsonOutput bool, stdout, stderr io.Writer) int {
