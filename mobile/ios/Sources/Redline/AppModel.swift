@@ -34,6 +34,7 @@ final class AppModel {
     var runsLoading = false
     var pairingBusy = false
     var actionBusy = false
+    private(set) var schedulingUnconfirmed = false
     var pairingError: String?
     var usageError: String?
     var queueError: String?
@@ -147,6 +148,7 @@ final class AppModel {
         efficiencyModel?.invalidate(); efficiencyModel = nil
         let lease = hostedLease
         hostedLease = nil
+        schedulingUnconfirmed = false
         generation = UUID(); service = nil; pairing = nil; isDemo = false; hostedSession = false
         usageData = nil; queueData = nil; runData = nil; lastReceived = nil; selectedAccount = ""
         taskData = nil; firesaleData = nil; tasksError = nil; firesalesError = nil; readError = nil
@@ -234,6 +236,7 @@ final class AppModel {
         guard !Task.isCancelled, !foregroundSuspended, identity == generation, foreground == foregroundToken else { return }
         switch event {
         case .usage(let view):
+            guard view.canReplace(usageData) else { return }
             usageVersion += 1; acceptUsage(view); streamState = "live"
         case .state(let state):
             let wasLive = streamState == "live"
@@ -271,12 +274,48 @@ final class AppModel {
         defer { if identity == generation && request == usageRequest { usageLoading = false } }
         do {
             let view = try await service.usage()
-            guard !Task.isCancelled, !foregroundSuspended, identity == generation, request == usageRequest, version == usageVersion else { return }
+            guard !Task.isCancelled, !foregroundSuspended, identity == generation, request == usageRequest,
+                  view.canReplace(usageData) else { return }
+            // Only a provably newer poll may supersede a frame delivered during this request.
+            if version != usageVersion {
+                guard let incoming = DisplayTime.date(view.generatedAt),
+                      let current = DisplayTime.date(usageData?.generatedAt), incoming > current else { return }
+            }
             acceptUsage(view)
         } catch {
             guard !Task.isCancelled, !foregroundSuspended, identity == generation, request == usageRequest, version == usageVersion else { return }
             usageError = error.localizedDescription; fresh = false
         }
+    }
+    var supportsScheduling: Bool {
+        !hostedSession && service is any SchedulingService && usageData?.schedulingEnabled != nil
+    }
+    func canSetScheduling(_ enabled: Bool) -> Bool {
+        supportsScheduling && !snapshotStale && !actionBusy && !foregroundSuspended && usageData?.schedulingEnabled == !enabled
+    }
+    func checkScheduling() async {
+        let identity = generation
+        let previous = lastReceived
+        await refreshUsage()
+        if identity == generation, lastReceived != previous, !snapshotStale { schedulingUnconfirmed = false }
+    }
+    func setScheduling(_ enabled: Bool) async {
+        guard !Task.isCancelled, canSetScheduling(enabled), let scheduler = service as? any SchedulingService else { return }
+        let identity = generation
+        actionBusy = true
+        defer { if identity == generation { actionBusy = false } }
+        var failed = false
+        do { try await scheduler.setScheduling(enabled) }
+        catch { failed = true }
+        guard identity == generation else { return }
+        // An ambiguous write must never be retried automatically. Read the
+        // actual setting even if the desktop rejected the configuration edit.
+        schedulingUnconfirmed = true
+        fresh = false
+        await refreshUsage()
+        guard identity == generation else { return }
+        schedulingUnconfirmed = failed || snapshotStale || usageData?.schedulingEnabled != enabled
+        if tab == .queue { await refreshQueue() }
     }
     func refreshQueue() async {
         guard let service, !selectedAccount.isEmpty else { return }
@@ -308,12 +347,14 @@ final class AppModel {
             runsError = error.localizedDescription
         }
     }
-    func dispatch(_ task: QueueCandidate) async {
+    func dispatch(_ task: QueueCandidate, account: String) async {
+        guard account == selectedAccount, queueData?.providerAccountId == account,
+              queueData?.canDispatch(task: task.taskId) == true, queueError == nil, !queueLoading else { return }
         _ = await dispatch(task: task.taskId)
     }
     @discardableResult
     func dispatch(task: String, announce: Bool = true) async -> String? {
-        guard let service, !actionBusy else { return nil }
+        guard let service, !actionBusy, !snapshotStale, !Task.isCancelled else { return nil }
         if hostedDemoExpired {
             let message = "This demo session has ended. Start a new session from Settings."
             if announce { actionMessage = message }

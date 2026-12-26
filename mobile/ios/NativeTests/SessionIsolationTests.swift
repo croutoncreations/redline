@@ -262,7 +262,7 @@ private actor RegistrationSpy: PushRegistrationService {
     private(set) var tokens: [String] = []
     var delivery = "push_unavailable"
     private(set) var removals = 0
-    func registerPush(token: String, sandbox: Bool) throws -> String {
+    func registerPush(token: String, sandbox: Bool, muted: String) throws -> String {
         tokens.append(token)
         defer { delivery = "configured" }
         return delivery
@@ -355,5 +355,49 @@ extension SessionIsolationTests {
         let attempts = await desktop.removals
         XCTAssertEqual(attempts, 2)
         XCTAssertEqual(reopened.status, "Notifications are off")
+    }
+}
+
+extension SessionIsolationTests {
+    func testAutomaticSchedulingRequiresFreshStateAndRechecksAfterChanging() async throws {
+        let service = DemoService()
+        let model = AppModel(service: service)
+        XCTAssertFalse(model.canSetScheduling(false))
+        await model.refreshUsage()
+        XCTAssertTrue(model.canSetScheduling(false))
+        await model.setScheduling(false)
+        XCTAssertEqual(model.usageData?.schedulingEnabled, false)
+        XCTAssertFalse(model.schedulingUnconfirmed)
+        model.suspendForeground()
+        await model.setScheduling(true)
+        let actual = try await service.usage()
+        XCTAssertEqual(actual.schedulingEnabled, false)
+    }
+
+    func testRejectedSchedulingEditReloadsActualStateWithoutReportingAnOutage() async throws {
+        let service = ControlledService()
+        let model = AppModel(service: service)
+        let initial = Task { await model.refreshUsage() }
+        await service.waitForRequest()
+        try await service.returnScheduling(false)
+        await initial.value
+        let edit = Task { await model.setScheduling(true) }
+        await service.waitForRequest()
+        try await service.returnScheduling(false)
+        await edit.value
+        XCTAssertEqual(model.usageData?.schedulingEnabled, false)
+        XCTAssertTrue(model.schedulingUnconfirmed)
+        XCTAssertFalse(model.snapshotStale)
+        model.unpair()
+        XCTAssertFalse(model.schedulingUnconfirmed)
+    }
+}
+
+extension ControlledService: SchedulingService {
+    func setScheduling(_ enabled: Bool) throws { throw URLError(.badServerResponse) }
+    func returnScheduling(_ enabled: Bool) throws {
+        let view = try MobileJSON.decode(UsageView.self, from: "{\"providers\":[],\"scheduling_enabled\":\(enabled)}")
+        requests[requests.count - 1]?.resume(returning: view)
+        requests[requests.count - 1] = nil
     }
 }

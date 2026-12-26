@@ -48,6 +48,7 @@ struct UsageScreen: View {
                     .accessibilityLabel("Demo. All data and actions are simulated").accessibilityIdentifier("demo-banner")
             }
         }
+        SchedulingBanner(model: model)
         if let error = model.usageError { ErrorNotice(message: error) { Task { await model.refreshUsage() } } }
         if model.usageData == nil && model.usageError == nil {
             ProgressView("Loading capacity…").frame(maxWidth: .infinity).padding(50)
