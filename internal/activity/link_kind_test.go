@@ -1,0 +1,25 @@
+package activity
+
+import "testing"
+
+// git push prints a "/pull/new/<branch>" address when no pull request exists
+// yet, and "/issues/new" is an empty form. Neither names a pull request or an
+// issue, so neither may be reported as one.
+func TestLinksClassifiesOnlyNumberedPullRequestsAndIssues(t *testing.T) {
+	tests := []struct{ url, want string }{
+		{"https://github.com/o/r/pull/12", "pull_request"},
+		{"https://github.com/o/r/pull/12/files", "pull_request"},
+		{"https://github.com/o/r/pull/12#issuecomment-1", "pull_request"},
+		{"https://github.com/o/r/issues/7", "issue"},
+		{"https://github.com/o/r/pull/new/fix-cache", "link"},
+		{"https://github.com/o/r/pull/new/2024-cleanup", "link"},
+		{"https://github.com/o/r/issues/new", "link"},
+		{"https://github.com/o/r/issues/new/choose", "link"},
+	}
+	for _, test := range tests {
+		got := links("See " + test.url)
+		if len(got) != 1 || got[0].URL != test.url || got[0].Type != test.want {
+			t.Errorf("links(%q) = %#v, want one %q", test.url, got, test.want)
+		}
+	}
+}
