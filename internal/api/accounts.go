@@ -367,35 +367,39 @@ func (s *Server) updateAccount(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// checkAccountRemoval runs under accountsMu and accountGate so neither
+// a new profile nor a job admission can race the final check.
+func (s *Server) checkAccountRemoval(ctx context.Context, id string) error {
+	profiles, err := s.store.ListProfiles(ctx)
+	if err != nil {
+		return fmt.Errorf("%w: %v", errStore, err)
+	}
+	var referencing []string
+	for _, profile := range profiles {
+		if profile.ProviderAccountID == id {
+			referencing = append(referencing, profile.ID)
+		}
+	}
+	if len(referencing) > 0 {
+		sort.Strings(referencing)
+		return accountConflict("account %q is used by execution profiles %s; disable it instead, or move those profiles first",
+			id, strings.Join(referencing, ", "))
+	}
+	active, err := s.store.ActiveRunCount(ctx, id)
+	if err != nil {
+		return fmt.Errorf("%w: %v", errStore, err)
+	}
+	if active > 0 {
+		return accountConflict("account %q has a job running; wait for it to finish, or disable the account instead", id)
+	}
+	return nil
+}
+
 func (s *Server) deleteAccount(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("account")
 	s.mutateAccounts(w, http.StatusOK, func(saved []config.ManagedAccount) ([]config.ManagedAccount, error) {
 		if s.cfg().ConfigFileAccount(id) {
 			return nil, accountConflict("account %q is still in the config file; the service log says why it was not moved. Fix that and restart Redline to remove it here", id)
-		}
-		// Read under the accounts lock, so a profile created meanwhile
-		// through the API cannot slip in between the check and the write.
-		profiles, err := s.store.ListProfiles(r.Context())
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", errStore, err)
-		}
-		var referencing []string
-		for _, profile := range profiles {
-			if profile.ProviderAccountID == id {
-				referencing = append(referencing, profile.ID)
-			}
-		}
-		if len(referencing) > 0 {
-			sort.Strings(referencing)
-			return nil, accountConflict("account %q is used by execution profiles %s; disable it instead, or move those profiles first",
-				id, strings.Join(referencing, ", "))
-		}
-		active, err := s.store.ActiveRunCount(r.Context(), id)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", errStore, err)
-		}
-		if active > 0 {
-			return nil, accountConflict("account %q has a job running; wait for it to finish, or disable the account instead", id)
 		}
 		for index := range saved {
 			if saved[index].ID == id {

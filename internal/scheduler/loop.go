@@ -103,9 +103,11 @@ func (l *Loop) RunProvider(ctx context.Context, provider string, now time.Time) 
 		return
 	}
 	result := ProviderStatus{ProviderAccountID: provider, CheckedAt: now}
-	if err := l.dispatch(ctx, provider); err != nil {
+	err := l.dispatch(ctx, provider)
+	if err != nil {
 		result.Error = err.Error()
 	}
+	l.report(ctx, provider, err, now)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	results := slices.DeleteFunc(slices.Clone(l.status.Providers), func(other ProviderStatus) bool {

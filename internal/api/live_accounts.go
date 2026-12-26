@@ -37,7 +37,7 @@ func (s *Server) applyAccounts(next config.Config, save func() error) error {
 	// Waits for any admission or redemption that has passed its last check,
 	// so a reset request recorded just before this is seen here.
 	s.accountGate.Lock()
-	err := s.checkLeaving(leaving)
+	err := s.checkLeaving(leaving, next)
 	if err == nil && save != nil {
 		err = save()
 	}
@@ -114,8 +114,17 @@ func leavingLogins(before, next config.Config) []string {
 // checkLeaving refuses to drop a login while a reset request sent with it has
 // no confirmed result. Requests are stored by account ID, so a retry would
 // otherwise go out with whichever login the ID has next.
-func (s *Server) checkLeaving(ids []string) error {
+func (s *Server) checkLeaving(ids []string, next config.Config) error {
 	for _, id := range ids {
+		// Reloading the whole file (even for a label edit) can remove an
+		// account that was in memory. Disabling it keeps the profile valid.
+		_, running := next.Providers[id]
+		_, disabled := next.DisabledAccounts[id]
+		if !running && !disabled {
+			if err := s.checkAccountRemoval(context.Background(), id); err != nil {
+				return err
+			}
+		}
 		unresolved, err := s.unresolvedRedemption(context.Background(), id)
 		if err != nil {
 			return fmt.Errorf("%w: %v", errStore, err)
@@ -263,6 +272,12 @@ func (s *Server) reloadAccounts(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, problem{Error: err.Error()})
 		return
 	}
+	unlock, err := config.LockAccounts(path)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	defer unlock()
 	saved, err := config.ReadManagedAccounts(path)
 	if err != nil {
 		writeError(w, err)

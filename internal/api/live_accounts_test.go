@@ -551,3 +551,35 @@ func TestDisablingStopsAJobAboutToStart(t *testing.T) {
 		}
 	}
 }
+
+// A file reload and an unrelated API edit both apply the entire saved list.
+// They must respect the same profile guard as DELETE.
+func TestAccountReloadProtectsReferencedAccounts(t *testing.T) {
+	for _, method := range []string{http.MethodPost, http.MethodPatch} {
+		t.Run(method, func(t *testing.T) {
+			s, db, path := liveServer(t)
+			profile := domain.ExecutionProfile{ID: "retain-me", ProviderAccountID: "main", HarnessType: "claude-code", Model: "haiku", WorkspaceProvider: "devx", Repository: "/repo"}
+			if err := db.CreateProfile(t.Context(), profile, s.now()); err != nil {
+				t.Fatal(err)
+			}
+			if err := config.WriteManagedAccounts(path, []config.ManagedAccount{{ID: "other", Provider: "codex", UsageSource: "native"}}); err != nil {
+				t.Fatal(err)
+			}
+			target, body := "/v1/accounts/reload", ""
+			if method == http.MethodPatch {
+				target, body = "/v1/accounts/other", `{"label":"Changed"}`
+			}
+			response := send(t, s, method, target, body)
+			if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "retain-me") {
+				t.Fatalf("expected profile conflict, got %d %s", response.Code, response.Body)
+			}
+			if len(s.cfg().Providers) != 2 || s.cfg().Providers["other"].Label != "" {
+				t.Fatal("applied part of a rejected change")
+			}
+			saved, err := config.ReadManagedAccounts(path)
+			if err != nil || len(saved) != 1 || saved[0].Label != "" {
+				t.Fatalf("wrote a rejected change: %v", err)
+			}
+		})
+	}
+}
