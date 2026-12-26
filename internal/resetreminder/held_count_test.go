@@ -54,3 +54,34 @@ func TestCheckerKeepsItemizedDeadlinesBesideHeldResets(t *testing.T) {
 		}
 	}
 }
+
+// A cached report can be counted after the snapshot was observed. A reset
+// that started in between is in the count, so the itemized list still matches.
+func TestCheckerJudgesHeldResetsWhenTheReportWasCounted(t *testing.T) {
+	now := time.Date(2026, 10, 22, 12, 0, 0, 0, time.UTC)
+	observed, started := now.Add(-time.Hour), now.Add(-30*time.Minute)
+	soon, later := now.Add(30*time.Minute), now.Add(12*time.Hour)
+	db, err := store.Open(filepath.Join(t.TempDir(), "notices.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	n := &resetNotifier{}
+	r := resetreminder.Checker{Enabled: true, Store: db, Notifier: n}
+	p := config.Provider{Provider: "claude", BankedResets: config.BankedResets{OnExpiry: "notify", RemindBefore: []string{}}}
+	snapshot := decision.UsageSnapshot{ObservedAt: observed}
+	snapshot.ApplyBankedResets(&decision.BankedResets{Available: 2, NextExpiresAt: &soon, ObservedAt: now,
+		Details: []decision.BankedReset{
+			{ID: "soon", ExpiresAt: &soon, ResetsLeft: 1},
+			{ID: "later", ExpiresAt: &later, ResetsLeft: 1, StartsAt: &started},
+		}})
+	if got := snapshot.BankedResetsCountedAt(); !got.Equal(now) {
+		t.Fatalf("BankedResetsCountedAt = %v, want %v", got, now)
+	}
+	if err := r.Check(t.Context(), "claude-main", p, snapshot, now); err != nil {
+		t.Fatal(err)
+	}
+	if len(n.events) != 1 || n.events[0].Data["reset_id"] != "soon" || n.events[0].Data["count"] != "1" {
+		t.Fatalf("events=%+v", n.events)
+	}
+}
