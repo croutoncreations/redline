@@ -52,6 +52,10 @@ public struct FollowupTargets: Decodable, Sendable {
     }
     public let targets: [Target]?
     public let defaultProfileId, defaultError, defaultTarget: String?
+    public func canQueue(on profile: String) -> Bool {
+        let selection = profile.isEmpty ? defaultProfileId : profile
+        return targets?.contains { $0.id == selection && $0.available == true } == true
+    }
     public var defaultTitle: String {
         switch defaultTarget {
         case "source": "Same account as the source run"

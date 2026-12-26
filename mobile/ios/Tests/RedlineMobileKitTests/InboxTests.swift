@@ -49,4 +49,17 @@ final class InboxTests: XCTestCase {
         let stale = await inbox.perform(.dismiss(id))
         XCTAssertFalse(stale)
     }
+
+    func testUnavailableDefaultRequiresAnExplicitAvailableProfile() throws {
+        let options = try MobileJSON.decode(FollowupTargets.self, from: """
+        {"default_target":"source","default_error":"Offline","targets":[
+          {"profile_id":"a","available":false,"reason":"Offline"},
+          {"profile_id":"b","available":true,"known":true,"weekly_remaining":0.3}]}
+        """)
+        XCTAssertFalse(options.canQueue(on: ""))
+        XCTAssertFalse(options.canQueue(on: "a"))
+        XCTAssertFalse(options.canQueue(on: "missing"))
+        XCTAssertTrue(options.canQueue(on: "b"))
+        XCTAssertEqual(options.defaultDetail, "Offline")
+    }
 }

@@ -5,7 +5,8 @@ import RedlineMobileKit
 
 @MainActor @Observable
 final class AppModel {
-    enum Tab: String, CaseIterable { case usage = "Usage", efficiency = "Efficiency", queue = "Queue", runs = "Runs" }
+    enum Tab: String, CaseIterable { case usage = "Usage", efficiency = "Efficiency", queue = "Queue", runs = "Runs", inbox = "Inbox" }
+    private(set) var inbox: InboxModel?
     private(set) var service: (any MobileService)?
     private(set) var accountsModel: AccountsModel?
     private(set) var efficiencyModel: EfficiencyModel?
@@ -89,6 +90,15 @@ final class AppModel {
     func enterDemo() { attach(DemoService(), pairing: nil); isDemo = true; fresh = true }
     private func attach(_ service: any MobileService, pairing: PairingConfiguration?) {
         accountsModel?.invalidate(); efficiencyModel?.invalidate()
+        inbox?.invalidate()
+        if service is DemoService {
+            inbox = InboxModel(service: DemoInbox())
+        } else if !hostedSession, let source = service as? any InboxService {
+            inbox = InboxModel(service: source)
+            inbox?.onBadge = { count in
+                if PushState.shared.enabled { UNUserNotificationCenter.current().setBadgeCount(count) { _ in } }
+            }
+        } else { inbox = nil }
         self.service = service; self.pairing = pairing; foregroundSuspended = false
         generation = UUID(); pairingError = nil
         accountsModel = !hostedSession ? (service as? any AccountService).map { AccountsModel(service: $0) } : nil
@@ -140,10 +150,12 @@ final class AppModel {
         let unregister = realPairing && PushState.shared.needsRemoteRemoval
         if realPairing {
             PushState.shared.forgetPairing()
+            UNUserNotificationCenter.current().setBadgeCount(0) { _ in }
             UNUserNotificationCenter.current().removeAllDeliveredNotifications()
             UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
         }
         let previous = service
+        inbox?.invalidate(); inbox = nil
         accountsModel?.invalidate(); accountsModel = nil
         efficiencyModel?.invalidate(); efficiencyModel = nil
         let lease = hostedLease
@@ -174,8 +186,13 @@ final class AppModel {
         guard !isDemo, let core = service as? CoreService, pairing != nil else { return }
         await PushState.shared.synchronize(with: core)
     }
-    /// A tapped notification opens Runs for job events and Usage otherwise.
-    func openNotification(kind: String?) { tab = kind == "job" ? .runs : .usage }
+    func openNotification(kind: String?) {
+        if kind == "followup" {
+            inbox?.filter = .open
+            tab = .inbox
+            Task { [weak inbox] in await inbox?.refresh() }
+        } else { tab = kind == "job" ? .runs : .usage }
+    }
     func suspendForeground() {
         foregroundSuspended = true
         foregroundToken = UUID()
@@ -200,6 +217,9 @@ final class AppModel {
         if visibleTab == .usage { await refreshFiresales() }
         guard !Task.isCancelled, identity == generation, token == foregroundToken else { return }
         await withTaskGroup(of: Void.self) { group in
+            if visibleTab != .inbox, let inbox {
+                group.addTask { await inbox.refreshBadge() }
+            }
             if visibleTab == .usage {
                 group.addTask { [weak self] in
                     await self?.followUsage(service, identity: identity, foreground: token, pollInterval: pollInterval)
@@ -258,6 +278,9 @@ final class AppModel {
         if tab == .usage { await refreshFiresales() }
         if tab == .queue { await refreshQueue() }
         if tab == .runs { await refreshRuns() }
+        guard !Task.isCancelled, identity == generation, foreground == foregroundToken else { return }
+        if tab == .inbox { await inbox?.refresh() }
+        else { await inbox?.refreshBadge() }
     }
     private func acceptUsage(_ view: UsageView) {
         usageData = view; usageError = nil; fresh = true; lastReceived = Date()
