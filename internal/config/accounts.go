@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -17,10 +18,12 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// AccountsFileVersion is the schema version written to the managed accounts
-// file. A file from a newer Redline with a higher version is refused rather
-// than half-read and then rewritten without the fields it did not know.
-const AccountsFileVersion = 1
+// AccountsFileVersion is the newest accounts file schema this Redline reads.
+// A file with a higher version is refused rather than half-read and then
+// rewritten without the fields it did not know. Files are written with the
+// lowest version that holds their settings (see accountsFileVersion), so a
+// downgrade only fails when it would lose something.
+const AccountsFileVersion = 2
 
 // ManagedAccount is one account configured from Redline itself. It carries
 // only what Redline needs to meter and label the account. There is no field
@@ -51,6 +54,12 @@ type ManagedAccount struct {
 	// model group it tracks, and the agy CLI to read it with.
 	AntigravityPool string `yaml:"antigravity_pool,omitempty" json:"antigravity_pool,omitempty"`
 	AgyPath         string `yaml:"agy_path,omitempty" json:"agy_path,omitempty"`
+	// Scheduling settings, as in Provider. Files using them are version 2.
+	MaxConcurrentRuns         int                   `yaml:"max_concurrent_runs,omitempty" json:"-"`
+	FiresaleMaxConcurrentRuns int                   `yaml:"firesale_max_concurrent_runs,omitempty" json:"-"`
+	PoolConcurrency           map[string]int        `yaml:"pool_concurrency,omitempty" json:"-"`
+	ModelGroups               map[string]ModelGroup `yaml:"model_groups,omitempty" json:"-"`
+	BankedResets              BankedResets          `yaml:"banked_resets,omitempty" json:"-"`
 	// Disabled keeps the account on file but out of scheduling, monitoring
 	// and the usage screens. It is the safe alternative to removing an
 	// account that tasks still reference.
@@ -402,8 +411,20 @@ func ReadManagedAccounts(path string) ([]ManagedAccount, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read accounts file: %w", err)
 	}
+	return decodeManagedAccounts(data, path)
+}
+
+func decodeManagedAccounts(data []byte, path string) ([]ManagedAccount, error) {
+	// The version is checked first, so a newer file is reported as newer
+	// rather than as having an unknown field.
+	var header struct {
+		Version int `yaml:"version"`
+	}
+	if err := yaml.Unmarshal(data, &header); err == nil && header.Version > AccountsFileVersion {
+		return nil, fmt.Errorf("accounts file %s has version %d, newer than this Redline supports (%d)", path, header.Version, AccountsFileVersion)
+	}
 	var file accountsFile
-	decoder := yaml.NewDecoder(strings.NewReader(string(data)))
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&file); err != nil {
 		// Empty or comments only: no accounts, not a broken file.
@@ -412,10 +433,107 @@ func ReadManagedAccounts(path string) ([]ManagedAccount, error) {
 		}
 		return nil, fmt.Errorf("decode accounts file %s: %w", path, err)
 	}
-	if file.Version > AccountsFileVersion {
-		return nil, fmt.Errorf("accounts file %s has version %d, newer than this Redline supports (%d)", path, file.Version, AccountsFileVersion)
-	}
 	return file.Accounts, nil
+}
+
+// accountsFileVersion is the lowest schema version that holds accounts.
+func accountsFileVersion(accounts []ManagedAccount) int {
+	for _, a := range accounts {
+		if a.MaxConcurrentRuns != 0 || a.FiresaleMaxConcurrentRuns != 0 || len(a.PoolConcurrency) > 0 ||
+			len(a.ModelGroups) > 0 || !a.BankedResets.IsZero() {
+			return 2
+		}
+	}
+	return 1
+}
+
+func encodeManagedAccounts(accounts []ManagedAccount) ([]byte, error) {
+	sorted := append([]ManagedAccount(nil), accounts...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].ID < sorted[j].ID })
+	data, err := yaml.Marshal(accountsFile{Version: accountsFileVersion(sorted), Accounts: sorted})
+	if err != nil {
+		return nil, fmt.Errorf("encode accounts file: %w", err)
+	}
+	return append([]byte("# Managed by Redline (`redline account …`). Holds no credentials.\n"), data...), nil
+}
+
+// LockAccounts holds the accounts file against other Redline processes until
+// the returned function is called. The lock is a separate file because the
+// accounts file itself is replaced on every write.
+func LockAccounts(path string) (func(), error) {
+	if path == "" {
+		return nil, fmt.Errorf("accounts file location is unknown")
+	}
+	path = resolveLink(path)
+	directory := filepath.Dir(path)
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		return nil, fmt.Errorf("create accounts directory: %w", err)
+	}
+	file, err := os.OpenFile(filepath.Join(directory, "."+filepath.Base(path)+".lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open accounts lock: %w", err)
+	}
+	if err := lockFile(file); err != nil {
+		file.Close()
+		return nil, fmt.Errorf("lock accounts file: %w", err)
+	}
+	// Closing the file releases the lock.
+	return func() { file.Close() }, nil
+}
+
+// SaveManagedAccounts writes next only if the file still holds saved, the
+// accounts the caller read and checked its change against.
+func SaveManagedAccounts(path string, saved, next []ManagedAccount) error {
+	unlock, err := LockAccounts(path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	current, err := ReadManagedAccounts(path)
+	if err != nil {
+		return err
+	}
+	before, err := encodeManagedAccounts(saved)
+	if err != nil {
+		return err
+	}
+	now, err := encodeManagedAccounts(current)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(before, now) {
+		return fmt.Errorf("accounts changed while this command was running; nothing was saved, so run it again")
+	}
+	return WriteManagedAccounts(path, next)
+}
+
+// Older versions read only the first YAML document. Keep loading them,
+// but never replace a file with content the encoder cannot preserve.
+func checkAccountsDestination(path string, data []byte, exists bool) error {
+	if !exists {
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("cannot resolve accounts file %s", path)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o222 == 0 {
+		return fmt.Errorf("accounts file %s is not writable", path)
+	}
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	var doc yaml.Node
+	if err := decoder.Decode(&doc); errors.Is(err, io.EOF) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if err := decoder.Decode(&doc); !errors.Is(err, io.EOF) {
+		return fmt.Errorf("cannot safely rewrite accounts file %s with more than one YAML document", path)
+	}
+	return nil
 }
 
 // WriteManagedAccounts replaces the accounts file atomically with owner-only
@@ -424,40 +542,65 @@ func WriteManagedAccounts(path string, accounts []ManagedAccount) error {
 	if path == "" {
 		return fmt.Errorf("accounts file location is unknown")
 	}
-	sorted := append([]ManagedAccount(nil), accounts...)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i].ID < sorted[j].ID })
-	data, err := yaml.Marshal(accountsFile{Version: AccountsFileVersion, Accounts: sorted})
+	data, err := encodeManagedAccounts(accounts)
 	if err != nil {
-		return fmt.Errorf("encode accounts file: %w", err)
+		return err
 	}
-	header := []byte("# Managed by Redline (`redline account …`). Holds no credentials.\n")
-	directory := filepath.Dir(path)
-	if err := os.MkdirAll(directory, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("create accounts directory: %w", err)
 	}
-	temporary, err := os.CreateTemp(directory, ".accounts-*.yaml")
-	if err != nil {
-		return fmt.Errorf("create accounts file: %w", err)
+	current, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
-	temporaryPath := temporary.Name()
-	defer os.Remove(temporaryPath)
-	if err := temporary.Chmod(0o600); err != nil {
-		temporary.Close()
-		return fmt.Errorf("protect accounts file: %w", err)
+	if err := checkAccountsDestination(path, current, err == nil); err != nil {
+		return err
 	}
-	if _, err := temporary.Write(append(header, data...)); err != nil {
-		temporary.Close()
+	if err := replaceFile(path, data, 0o600); err != nil {
 		return fmt.Errorf("write accounts file: %w", err)
 	}
-	if err := temporary.Sync(); err != nil {
-		temporary.Close()
-		return fmt.Errorf("sync accounts file: %w", err)
+	return nil
+}
+
+// resolveLink follows a symlink to an existing file, so writing replaces the
+// file it points to rather than the link.
+func resolveLink(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
 	}
-	if err := temporary.Close(); err != nil {
-		return fmt.Errorf("close accounts file: %w", err)
+	return path
+}
+
+// replaceFile swaps in new contents atomically and flushes them to disk.
+func replaceFile(path string, data []byte, mode os.FileMode) error {
+	path = resolveLink(path)
+	directory := filepath.Dir(path)
+	temporary, err := os.CreateTemp(directory, ".redline-*.tmp")
+	if err != nil {
+		return err
 	}
-	if err := os.Rename(temporaryPath, path); err != nil {
-		return fmt.Errorf("replace accounts file: %w", err)
+	defer os.Remove(temporary.Name())
+	err = temporary.Chmod(mode)
+	if err == nil {
+		_, err = temporary.Write(data)
+	}
+	if err == nil {
+		err = temporary.Sync()
+	}
+	if closeErr := temporary.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(temporary.Name(), path); err != nil {
+		return err
+	}
+	// Best effort, since not every platform can sync a directory: it keeps
+	// two replacements in order if the power fails between them.
+	if handle, err := os.Open(directory); err == nil {
+		_ = handle.Sync()
+		handle.Close()
 	}
 	return nil
 }
@@ -473,9 +616,10 @@ func (a ManagedAccount) ProviderConfig() Provider {
 		cost = 0.10
 	}
 	openUsageURL := a.OpenUsageURL
-	if strings.TrimSpace(openUsageURL) == "" && (strings.EqualFold(strings.TrimSpace(a.UsageSource), "openusage") || a.OpenUsageCard != "") {
-		// The conventional local OpenUsage address, which is also what an
-		// empty URL means everywhere else.
+	if strings.TrimSpace(openUsageURL) == "" && strings.EqualFold(strings.TrimSpace(a.UsageSource), "openusage") {
+		// Validation wants a URL for this source. Elsewhere an empty URL
+		// already means this address, and filling it in would make
+		// CursorOpenUsageURL pick it over another account's custom one.
 		openUsageURL = DefaultOpenUsageURL
 	}
 	return Provider{
@@ -485,7 +629,43 @@ func (a ManagedAccount) ProviderConfig() Provider {
 		WeeklyPolicy: a.WeeklyPolicy, SessionReserve: a.SessionReserve,
 		APICredits:      a.APICredits,
 		AntigravityPool: a.AntigravityPool, AgyPath: a.AgyPath,
+		MaxConcurrentRuns: a.MaxConcurrentRuns, FiresaleMaxConcurrentRuns: a.FiresaleMaxConcurrentRuns,
+		PoolConcurrency: a.PoolConcurrency, ModelGroups: a.ModelGroups, BankedResets: a.BankedResets,
 	}
+}
+
+// managedAccount is the inverse of ProviderConfig. Every Provider field must
+// be carried here; TestManagedAccountHoldsEveryProviderField checks that.
+func managedAccount(id string, p Provider) ManagedAccount {
+	return ManagedAccount{
+		ID: id, DuetIdentity: p.DuetIdentity, Provider: p.Provider, UsageSource: p.UsageSource,
+		OpenUsageURL: p.OpenUsageURL, OpenUsageCard: p.OpenUsageCard, ClaudeConfigDir: p.ClaudeConfigDir, Label: p.Label,
+		WindowWeeklyCost: p.WindowWeeklyCost, Policy: p.Policy,
+		WeeklyPolicy: p.WeeklyPolicy, SessionReserve: p.SessionReserve,
+		APICredits:      p.APICredits,
+		AntigravityPool: p.AntigravityPool, AgyPath: p.AgyPath,
+		MaxConcurrentRuns: p.MaxConcurrentRuns, FiresaleMaxConcurrentRuns: p.FiresaleMaxConcurrentRuns,
+		PoolConcurrency: p.PoolConcurrency, ModelGroups: p.ModelGroups, BankedResets: p.BankedResets,
+	}
+}
+
+// SameAccountSettings reports whether two provider entries behave the same,
+// ignoring different spellings of one setting. Comparing the encoded form
+// covers every field and treats an absent list like the empty one it means.
+func SameAccountSettings(a, b Provider) bool {
+	encode := func(p Provider) ([]byte, error) {
+		p = managedAccount("", p).ProviderConfig()
+		p.ClaudeConfigDir = NormalizeClaudeConfigDir(p.ClaudeConfigDir)
+		reserve := p.EffectiveSessionReserve()
+		p.SessionReserve = &reserve
+		return yaml.Marshal(managedAccount("", p))
+	}
+	first, err := encode(a)
+	if err != nil {
+		return false
+	}
+	second, err := encode(b)
+	return err == nil && bytes.Equal(first, second)
 }
 
 // NormalizeClaudeConfigDir is the one spelling of a Claude Code profile
@@ -555,9 +735,10 @@ func validateClaudeConfigDir(provider Provider) error {
 }
 
 // mergeManagedAccounts adds the accounts file to the configured providers.
-// Accounts defined in the main config always win and stay read-only from
-// Redline's account commands; an accounts-file entry with the same ID is a
-// conflict rather than a silent override.
+// Accounts still in the main config stay read-only from Redline's account
+// commands until MoveConfigAccounts moves them. An accounts-file entry with the
+// same ID and settings is what an interrupted move leaves, so it loads; one
+// with other settings is a conflict rather than a silent override.
 func (c *Config) mergeManagedAccounts() error {
 	accounts, err := ReadManagedAccounts(c.AccountsFilePath())
 	if err != nil {
@@ -577,15 +758,21 @@ func (c *Config) applyManagedAccounts(accounts []ManagedAccount) error {
 	c.DisabledAccounts = make(map[string]ManagedAccount)
 	seen := make(map[string]bool, len(accounts))
 	for _, account := range accounts {
-		if err := ValidateAccountID(account.ID); err != nil {
-			return fmt.Errorf("accounts file: %w", err)
+		// Only new accounts need ValidateAccountID's stricter alphabet: one
+		// moved from the main config file keeps the ID its history uses.
+		if strings.TrimSpace(account.ID) == "" {
+			return fmt.Errorf("accounts file: an account has no id")
 		}
 		if seen[account.ID] {
 			return fmt.Errorf("accounts file: %w: account %q is listed twice", ErrAccountConflict, account.ID)
 		}
 		seen[account.ID] = true
-		if _, defined := c.Providers[account.ID]; defined {
-			return fmt.Errorf("accounts file: %w: account %q is already defined in the config file", ErrAccountConflict, account.ID)
+		if configured, defined := c.Providers[account.ID]; defined {
+			if !account.Disabled && SameAccountSettings(configured, account.ProviderConfig()) {
+				continue
+			}
+			return fmt.Errorf("%w: account %q is in both the config file and %s with different settings; delete it from one of them (config files that should not share accounts each need their own accounts_file)",
+				ErrAccountConflict, account.ID, c.AccountsFilePath())
 		}
 		if err := account.ProviderConfig().validateWeeklyPolicy(); err != nil {
 			return fmt.Errorf("account %q: %w", account.ID, err)
@@ -636,8 +823,8 @@ func (c Config) WithManagedAccounts(accounts []ManagedAccount) (Config, error) {
 	return next, nil
 }
 
-// ConfigFileAccount reports whether id is defined in the main config file,
-// which Redline's account commands never rewrite.
+// ConfigFileAccount reports whether id is still defined in the main config
+// file. Account commands leave it alone; the service moves it at startup.
 func (c Config) ConfigFileAccount(id string) bool {
 	_, ok := c.Providers[id]
 	return ok && !c.ManagedAccounts[id]

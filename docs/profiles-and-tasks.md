@@ -99,9 +99,9 @@ Some providers expose separate model-specific allowance pools. Claude's Fable po
 example: Fable tasks require both shared Claude capacity and the Fable weekly pool, while Haiku,
 Sonnet, and Opus use shared pools only.
 
-Fable profiles may set `budget_model_group: fable`; Redline also recognizes `fable`,
-`claude-fable-5`, and `claude-fable-latest` model aliases. Provider-qualified Pi Fable IDs are
-inferred automatically.
+Fable profiles may set `budget_model_group: fable`; Redline also recognizes the `fable` alias and
+any model ID starting `claude-fable-`, such as `claude-fable-5-2` or `claude-fable-latest`.
+Provider-qualified Pi Fable IDs are inferred automatically.
 
 ### Cursor
 
@@ -213,7 +213,8 @@ On the Mac running Redline, `redline account add-antigravity` checks that `agy` 
 Google account and can read both groups. It then adds one account per group
 (`antigravity-gemini`, `antigravity-partner`) with the path of the `agy` it checked, so the
 service runs the same CLI. `--pools`, `--prefix`, `--label`, `--agy-path` and `--dry-run` adjust
-it; restart Redline to apply. Or write the accounts in the config file:
+it; restart Redline to apply. Or write the accounts in the config file, and Redline
+[moves them](getting-started.md#where-accounts-live) to its accounts file when it starts:
 
 ```yaml
 providers:

@@ -474,6 +474,14 @@ func newServer(
 	server.scheduler = autoscheduler.NewLoop(cfg.Scheduler.Enabled, interval, providers, server.dispatchAutomatic)
 	monitorInterval, _ := cfg.UsageMonitorInterval()
 	server.usageMonitor = autoscheduler.NewLoop(cfg.UsageMonitor.Enabled, monitorInterval, providers, server.monitorProvider)
+	server.scheduler.LogFailures(autoscheduler.FailureLog{Name: "scheduler", Redact: openusage.RedactEmails,
+		Hint: func(account string) string {
+			return "check dispatch history: `redline scheduler attempts --provider " + account + "`"
+		}})
+	server.usageMonitor.LogFailures(autoscheduler.FailureLog{Name: "usage monitor", Redact: openusage.RedactEmails,
+		Hint: func(account string) string {
+			return "to retry usage collection now: `redline usage refresh --provider " + account + "`"
+		}})
 	server.primer = server.newPrimerService()
 	resetInterval, _ := cfg.ResetSignalsInterval()
 	server.resetSignalFetcher = resetsignal.Fetcher{Now: now}
@@ -1603,15 +1611,37 @@ func (s *Server) monitorProvider(ctx context.Context, providerID string) error {
 	if usageErr == nil {
 		s.handleExpiringBankedResets(ctx, providerID, configured, snapshot)
 	}
+	// The three steps run regardless of each other, so each error names its own.
+	if usageErr != nil {
+		usageErr = fmt.Errorf("collect usage: %w", usageErr)
+	}
 	_, tokenErr := s.syncTokens(ctx, providerID)
-	return errors.Join(usageErr, tokenErr, s.reconcileManualFiresales(ctx))
+	if tokenErr != nil {
+		tokenErr = fmt.Errorf("sync token usage: %w", tokenErr)
+	}
+	firesaleErr := s.reconcileManualFiresales(ctx)
+	if firesaleErr != nil {
+		firesaleErr = fmt.Errorf("reconcile manual firesales: %w", firesaleErr)
+	}
+	return errors.Join(usageErr, tokenErr, firesaleErr)
 }
 
-// handleExpiringBankedResets sends due reminders, then spends a due reset if
-// the account's settings say so. If the settings cannot be read it does
-// neither, and the next monitor cycle tries again.
+// handleExpiringBankedResets spends a due reset if the account's settings say
+// so, then sends due reminders for whatever is still unspent. Spending comes
+// first so a reminder never asks for a reset this cycle is about to use. If the
+// settings cannot be read it does neither, and the next monitor cycle tries again.
 func (s *Server) handleExpiringBankedResets(ctx context.Context, providerID string, configured config.Provider, snapshot decision.UsageSnapshot) {
 	effective, _, err := s.effectiveBankedResets(ctx, providerID, configured)
+	if err != nil {
+		log.Printf("redline %s banked reset settings failed: %v", providerID, err)
+		return
+	}
+	if err := s.redeemExpiringBankedReset(ctx, providerID, effective, snapshot); err != nil {
+		log.Printf("redline %s automatic banked reset redemption failed: %v", providerID, err)
+	}
+	// A redemption can take a while. Read the settings again so reminders
+	// respect a change saved meanwhile.
+	effective, _, err = s.effectiveBankedResets(ctx, providerID, configured)
 	if err != nil {
 		log.Printf("redline %s banked reset settings failed: %v", providerID, err)
 		return
@@ -1622,24 +1652,42 @@ func (s *Server) handleExpiringBankedResets(ctx context.Context, providerID stri
 	if err != nil {
 		log.Printf("redline %s automatic banked reset selection failed: %v", providerID, err)
 	}
+	attempts, err := s.store.AutomaticBankedResetRedemptions(ctx, providerID)
+	if err != nil {
+		log.Printf("redline %s automatic banked reset history failed: %v", providerID, err)
+	}
+	completed, err := s.store.RedeemedBankedResetRedemptions(ctx, providerID)
+	if err != nil {
+		log.Printf("redline %s spent banked reset lookup failed: %v", providerID, err)
+	}
+	spent := spentBankedResets(completed, snapshot.BankedResetDetails, snapshot.ObservedAt, attempts)
+	now := s.now()
 	reminders := resetreminder.Checker{
 		Enabled: s.resetRemindersEnabled(),
 		Store:   s.store, Notifier: s.notifier,
-		AutoRedeems: func(reset decision.BankedReset) bool { return handled[reset.ID] },
+		CountOutdated: redeemedSince(completed, snapshot.ObservedAt),
+		Spent:         func(reset decision.BankedReset) bool { return spent[reset.ID] },
+		AutoRedeems: func(reset decision.BankedReset) bool {
+			return handled[reset.ID] && !s.automaticRedemptionOverdue(effective, reset, now)
+		},
 	}
-	if err := reminders.Check(ctx, providerID, effective, snapshot, s.now()); err != nil {
+	if err := reminders.Check(ctx, providerID, effective, snapshot, now); err != nil {
 		log.Printf("redline %s banked reset reminders failed: %v", providerID, err)
 	}
-	// Notification hooks can take a while. Read the settings again so a
-	// change saved meanwhile, such as turning this off, is respected.
-	effective, _, err = s.effectiveBankedResets(ctx, providerID, configured)
-	if err != nil {
-		log.Printf("redline %s banked reset settings failed: %v", providerID, err)
-		return
+}
+
+// automaticRedemptionOverdue reports whether a reset is close enough to expiry
+// that automatic redemption should already have used it. Retries continue, but
+// the owner is told while there is still time to redeem it by hand: 30 minutes
+// before expiry, or half the redeem lead if that is shorter, and always by the
+// last monitor cycle expected before expiry.
+func (s *Server) automaticRedemptionOverdue(provider config.Provider, reset decision.BankedReset, now time.Time) bool {
+	margin := min(provider.BankedResetRedeemLead()/2, 30*time.Minute)
+	if interval, err := s.config.UsageMonitorInterval(); err == nil {
+		// Allow a minute for the next cycle to start and reach this account.
+		margin = max(margin, interval+time.Minute)
 	}
-	if err := s.redeemExpiringBankedReset(ctx, providerID, effective, snapshot); err != nil {
-		log.Printf("redline %s automatic banked reset redemption failed: %v", providerID, err)
-	}
+	return reset.ExpiresAt != nil && !now.Before(reset.ExpiresAt.Add(-margin))
 }
 
 func (s *Server) providerDecision(w http.ResponseWriter, r *http.Request) {
@@ -1680,6 +1728,11 @@ type providerPolicySelection struct {
 	Source     string        `json:"source"`
 	Definition config.Policy `json:"-"`
 }
+
+// errPolicyNotConfigured marks a selection that names a policy the config no
+// longer defines, which a stored override does after that policy is renamed or
+// removed. The selection still carries the name and its source.
+var errPolicyNotConfigured = errors.New("is not configured")
 
 type providerConcurrencySelection struct {
 	MaxConcurrentRuns        int    `json:"max_concurrent_runs"`
@@ -1760,7 +1813,8 @@ func (s *Server) effectiveProviderPolicy(ctx context.Context, providerID string)
 	}
 	policy, ok := s.config.Policies[name]
 	if !ok {
-		return providerPolicySelection{}, fmt.Errorf("policy %q is not configured", name)
+		return providerPolicySelection{Policy: name, Source: source},
+			fmt.Errorf("policy %q %w", name, errPolicyNotConfigured)
 	}
 	return providerPolicySelection{Policy: name, Source: source, Definition: policy}, nil
 }

@@ -41,8 +41,8 @@ type accountView struct {
 	ClaudeConfigDir string `json:"claude_config_dir,omitempty"`
 	// AntigravityPool is the Antigravity model group the account tracks.
 	AntigravityPool string `json:"antigravity_pool,omitempty"`
-	// Origin is "config" for accounts in the main config file (edit that
-	// file to change them) and "managed" for accounts added from Redline.
+	// Origin is "managed" for accounts Redline can edit, and "config" for
+	// ones it could not move out of the main config file at startup.
 	Origin string `json:"origin"`
 	// Disabled is the saved setting; for a running account it can be true
 	// while Pending is "disable" (switched off, restart not yet applied).
@@ -184,7 +184,7 @@ func (s *Server) accountsSnapshot() (accountsResponse, error) {
 				// before the restart applies it.
 				view.Pending = "disable"
 				view.Disabled = true
-			case !sameManagedFields(account.ProviderConfig(), provider):
+			case !config.SameAccountSettings(account.ProviderConfig(), provider):
 				view.Pending = "change"
 			}
 		}
@@ -225,16 +225,6 @@ func (s *Server) accountsSnapshot() (accountsResponse, error) {
 	}
 	sort.Slice(response.Accounts, func(i, j int) bool { return response.Accounts[i].ID < response.Accounts[j].ID })
 	return response, nil
-}
-
-// sameManagedFields compares the fields a managed account can set, so a
-// running provider matches the file entry it was built from.
-func sameManagedFields(saved, running config.Provider) bool {
-	return saved.DuetIdentity == running.DuetIdentity && saved.Provider == running.Provider && saved.Label == running.Label && saved.UsageSource == running.UsageSource &&
-		saved.OpenUsageURL == running.OpenUsageURL && saved.OpenUsageCard == running.OpenUsageCard &&
-		config.NormalizeClaudeConfigDir(saved.ClaudeConfigDir) == config.NormalizeClaudeConfigDir(running.ClaudeConfigDir) &&
-		saved.WindowWeeklyCost == running.WindowWeeklyCost && saved.Policy == running.Policy &&
-		saved.WeeklyPolicy == running.WeeklyPolicy && saved.EffectiveSessionReserve() == running.EffectiveSessionReserve()
 }
 
 func (s *Server) liveAccountStatus(id string, provider config.Provider, reason, lastError string) string {
@@ -363,7 +353,7 @@ func (s *Server) updateAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mutateAccounts(w, http.StatusOK, func(saved []config.ManagedAccount) ([]config.ManagedAccount, error) {
 		if s.config.ConfigFileAccount(id) {
-			return nil, accountConflict("account %q is defined in the config file; edit that file to change it", id)
+			return nil, accountConflict("account %q is still in the config file; the service log says why it was not moved. Fix that and restart Redline to change it here", id)
 		}
 		for index := range saved {
 			if saved[index].ID == id {
@@ -379,7 +369,7 @@ func (s *Server) deleteAccount(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("account")
 	s.mutateAccounts(w, http.StatusOK, func(saved []config.ManagedAccount) ([]config.ManagedAccount, error) {
 		if s.config.ConfigFileAccount(id) {
-			return nil, accountConflict("account %q is defined in the config file; edit that file to remove it", id)
+			return nil, accountConflict("account %q is still in the config file; the service log says why it was not moved. Fix that and restart Redline to remove it here", id)
 		}
 		// Read under the accounts lock, so a profile created meanwhile
 		// through the API cannot slip in between the check and the write.
@@ -426,6 +416,13 @@ func (s *Server) mutateAccounts(w http.ResponseWriter, status int,
 		writeJSON(w, http.StatusServiceUnavailable, problem{Error: err.Error()})
 		return
 	}
+	// accountsMu covers this process; the file lock covers CLI commands.
+	unlock, err := config.LockAccounts(path)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	defer unlock()
 	saved, err := config.ReadManagedAccounts(path)
 	if err != nil {
 		writeError(w, err)
@@ -574,8 +571,12 @@ func disabledDuplicates(cfg config.Config, accounts []config.ManagedAccount) err
 		}
 	}
 	for _, account := range accounts {
+		// Cursor accounts all share one identity and are allowed to.
+		if strings.EqualFold(strings.TrimSpace(account.Provider), "cursor") {
+			continue
+		}
 		identity := config.MeteringIdentity(account.ProviderConfig())
-		if other, taken := owners[identity]; taken {
+		if other, taken := owners[identity]; taken && other != account.ID {
 			return accountConflict("accounts %q and %q would read the same usage when both are on", other, account.ID)
 		}
 		owners[identity] = account.ID

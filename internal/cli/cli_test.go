@@ -371,6 +371,39 @@ func TestDemoServeRefusesUnsafeListeners(t *testing.T) {
 	}
 }
 
+func TestDemoServeErrorsNameTheFailingValue(t *testing.T) {
+	occupied, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer occupied.Close()
+	busy := occupied.Addr().String()
+	cases := []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{"port in use", []string{"--listen", busy}, []string{"redline demo serve: cannot listen on " + busy, "another process holds " + busy}},
+		{"production port", []string{"--listen", "127.0.0.1:7436"}, []string{`--listen "127.0.0.1:7436"`, "production port", "127.0.0.1:7446"}},
+		{"non-loopback", []string{"--listen", "0.0.0.0:7446"}, []string{`host "0.0.0.0"`, "loopback"}},
+		{"unknown scenario", []string{"--listen", "127.0.0.1:0", "--scenario", "nope"}, []string{`scenario "nope"`, "redline demo list"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			args := append([]string{"demo", "serve"}, tc.args...)
+			if exit := cli.Run(args, &stdout, &stderr, time.Now); exit != 1 {
+				t.Fatalf("exit=%d stderr=%s", exit, stderr.String())
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(stderr.String(), want) {
+					t.Fatalf("stderr missing %q:\n%s", want, stderr.String())
+				}
+			}
+		})
+	}
+}
+
 func TestDemoServeRefusesNonEmptyStateDirectory(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "keep.txt"), []byte("do not touch"), 0o600); err != nil {
@@ -439,6 +472,9 @@ policies:
 	}
 	if _, err := os.Stat(filepath.Join(root, "relay-state.json")); !os.IsNotExist(err) {
 		t.Fatalf("managed relay state was touched before listener ownership was established: %v", err)
+	}
+	if data, err := os.ReadFile(configPath); err != nil || string(data) != config {
+		t.Fatalf("accounts were moved before listener ownership was established: %v", err)
 	}
 }
 
@@ -1315,6 +1351,13 @@ policies:
 	want := "redline serve: open database " + database + " (from config " + configPath + ")"
 	if exit != 1 || !strings.Contains(stderr.String(), want) {
 		t.Fatalf("exit=%d stderr=%s want %q", exit, stderr.String(), want)
+	}
+	// By then serve has moved the account to the accounts file.
+	if !strings.Contains(stderr.String(), "moved accounts codex-main from "+configPath) {
+		t.Fatalf("stderr does not report the move: %s", stderr.String())
+	}
+	if saved, err := os.ReadFile(filepath.Join(root, "accounts.yaml")); err != nil || !strings.Contains(string(saved), "id: codex-main") {
+		t.Fatalf("accounts file = %s, %v", saved, err)
 	}
 }
 

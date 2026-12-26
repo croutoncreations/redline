@@ -132,4 +132,32 @@ under:
 The HTTP API listens only on `127.0.0.1` and requires a local credential. Redline does not proxy it
 to the network.
 
+### Where accounts live
+
+General settings are in `redline.yaml`. Accounts are in `accounts.yaml` beside it, which Redline
+edits for you (`accounts_file:` in `redline.yaml` chooses another path).
+
+You can still add an account under `providers:` in `redline.yaml`. When the service next starts, it
+moves accounts from there to `accounts.yaml` with all their settings, and removes the `providers:`
+section. Everything else in `redline.yaml` stays as written, but comments inside that section are
+kept only in the backup. Backups of both files are saved beside them, named
+`redline.yaml.backup-<time>` and `accounts.yaml.backup-<time>`.
+
+If the accounts can't be moved safely, neither file changes, Redline starts as before, and the
+service log says why. Common reasons are two accounts reading the same login, or an account setting
+this version doesn't know.
+
+Before upgrading, give each config in the same folder its own `accounts_file:` path. Otherwise
+they share one list of accounts. Redline skips the move when it detects a second config using the
+same file. This check covers nearby regular YAML files up to 1 MiB, excluding `config.example.yaml`.
+If several configs already use a shared accounts file, copy it to each chosen location before
+restarting. Keep the original until you have verified all the accounts. If `redline.yaml` is a link to a file in another folder, set `accounts_file:` to an
+absolute path; until you do, Redline leaves its accounts where they are.
+
+To go back to a version of Redline that keeps accounts in `redline.yaml`, stop the service and
+save a copy of the current files. Restore the backups from **before the first move**, using the
+paths printed in the service log. If the accounts file did not exist then, move it aside. Check the
+account list before enabling scheduling. Later account changes need to be reapplied manually. Without this, an older version stops
+with an error if it can't read every account setting.
+
 Next: [Troubleshooting](troubleshooting.md) · [MCP and agent access](mcp.md)

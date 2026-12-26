@@ -102,6 +102,10 @@ redline --config redline.yaml dashboard # opens and authenticates your browser
 redline status --provider codex-main
 ```
 
+If `serve` stops with `relay state directory permissions ... are invalid` (release 0.1.14 and
+earlier, common on Linux where new folders are group-writable), run `chmod go-w .` in that
+directory and start it again.
+
 The dashboard needs the `api-token` that `serve` creates beside `redline.yaml`. Run one of these
 from that directory to sign the browser in once (the bare URL returns `401`):
 
