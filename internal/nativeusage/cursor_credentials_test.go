@@ -114,3 +114,24 @@ func TestCursorStateDBReadsWithoutWriting(t *testing.T) {
 		t.Fatalf("absent database: value=%q err=%v", value, err)
 	}
 }
+
+// The database is opened by file URI, where a path that does not start with
+// "/" is read as the URI's authority and rejected. A Windows path (C:\...)
+// does not start with one; a relative path shows the same on every platform.
+func TestCursorStateDBReadsPathWithoutLeadingSlash(t *testing.T) {
+	t.Chdir(t.TempDir())
+	database, err := sql.Open("sqlite", "state.vscdb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = database.Exec(`CREATE TABLE ItemTable (key TEXT, value BLOB);
+		INSERT INTO ItemTable VALUES ('cursorAuth/cachedEmail', 'dev@example.test');`)
+	database.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := CursorStateDB{Path: "state.vscdb"}.Value(context.Background(), "cursorAuth/cachedEmail")
+	if err != nil || value != "dev@example.test" {
+		t.Fatalf("value=%q err=%v", value, err)
+	}
+}
