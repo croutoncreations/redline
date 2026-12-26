@@ -312,7 +312,7 @@ private fun RunRow(run: RunSummary, onSelect: (RunSummary) -> Unit) {
             // inline rather than hidden behind a tap.
             if (run.error.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
-                Text(run.error, color = Danger, fontSize = 12.sp, maxLines = 2)
+                Text(run.error, color = statusTone(run), fontSize = 12.sp, maxLines = 2)
             }
             if (run.pullRequestUrl.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
@@ -335,15 +335,17 @@ private fun StatusDot(run: RunSummary) {
     )
 }
 
-private fun statusLabel(run: RunSummary): String = when {
+internal fun statusLabel(run: RunSummary): String = when {
     run.running -> "Running"
     run.succeeded -> "Succeeded"
+    run.waiting -> "Paused at usage limit"
     else -> "Failed"
 }
 
-private fun statusTone(run: RunSummary): Color = when {
+internal fun statusTone(run: RunSummary): Color = when {
     run.running -> Warn
     run.succeeded -> Good
+    run.waiting -> Warn
     else -> Danger
 }
 
@@ -389,9 +391,9 @@ private fun RunDetail(
 
         if (run.error.isNotBlank()) {
             Spacer(Modifier.height(14.dp))
-            Text("Error", color = TextMuted, fontSize = 12.sp)
+            Text(if (run.waiting) "Reason" else "Error", color = TextMuted, fontSize = 12.sp)
             Spacer(Modifier.height(4.dp))
-            Text(run.error, color = Danger, fontSize = 14.sp)
+            Text(run.error, color = statusTone(run), fontSize = 14.sp)
         }
 
         // The timeline shows where a run spent its time, and where it stopped
