@@ -65,24 +65,6 @@ func (c *controllerCache) SaveContext(_ context.Context, value relay.CachedEntit
 	return err
 }
 
-// blockingLicenseStore blocks Load until release is closed, letting a test
-// hold the controller's startup credential read open while a concurrent
-// generation change (PrepareGeneration/CommitGeneration) commits underneath
-// it.
-type blockingLicenseStore struct {
-	value   string
-	started chan struct{}
-	release chan struct{}
-}
-
-func (s *blockingLicenseStore) Load(context.Context) (string, error) {
-	close(s.started)
-	<-s.release
-	return s.value, nil
-}
-func (*blockingLicenseStore) Replace(context.Context, string) error { return nil }
-func (*blockingLicenseStore) Clear(context.Context) error           { return nil }
-
 // generationRaceLicenseStore blocks its first Load (simulating the startup
 // read) until release is closed, and always returns "before" from that first
 // call regardless of how much later it unblocks. Every subsequent Load
@@ -253,23 +235,6 @@ func (c *blockingControllerCache) SaveContext(ctx context.Context, value relay.C
 	c.current = value
 	c.mu.Unlock()
 	c.persisted <- value
-	return nil
-}
-
-type uncancellableControllerCache struct {
-	started  chan relay.CachedEntitlement
-	release  chan struct{}
-	returned chan struct{}
-}
-
-func (c *uncancellableControllerCache) Load(string, string, time.Time) (relay.CachedEntitlement, bool, error) {
-	return relay.CachedEntitlement{}, false, nil
-}
-
-func (c *uncancellableControllerCache) SaveContext(_ context.Context, value relay.CachedEntitlement) error {
-	c.started <- value
-	<-c.release // Models an OS sync syscall that cannot observe context cancellation.
-	close(c.returned)
 	return nil
 }
 

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
@@ -1136,6 +1137,8 @@ func (g *gatewayClient) waitForCompletion(ctx context.Context, sessionID string)
 				Payload   struct {
 					Text    string `json:"text"`
 					Message string `json:"message"`
+					Status  string `json:"status"`
+					Error   string `json:"error"`
 				} `json:"payload"`
 			}
 			if json.Unmarshal(frame.Params, &event) != nil || event.SessionID != sessionID {
@@ -1143,6 +1146,14 @@ func (g *gatewayClient) waitForCompletion(ctx context.Context, sessionID string)
 			}
 			switch event.Type {
 			case "message.complete":
+				// Hermes closes a failed or stopped turn with this event too.
+				switch status := event.Payload.Status; status {
+				case "error", "interrupted":
+					// "error" is absent when the turn returned a failure; its
+					// account is then the text.
+					detail := emptyFallback(event.Payload.Error, emptyFallback(event.Payload.Text, status))
+					return "", fmt.Errorf("hermes run ended with %s: %s", status, boundedDetail(detail))
+				}
 				return event.Payload.Text, nil
 			case "error":
 				return "", fmt.Errorf("hermes run failed: %s", event.Payload.Message)
@@ -1153,6 +1164,20 @@ func (g *gatewayClient) waitForCompletion(ctx context.Context, sessionID string)
 			return "", ctx.Err()
 		}
 	}
+}
+
+// boundedDetail keeps a failure's account short enough for a run error: the
+// text of a failed turn can be a long partial reply.
+func boundedDetail(detail string) string {
+	const limit = 500
+	if len(detail) <= limit {
+		return detail
+	}
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(detail[cut]) {
+		cut--
+	}
+	return detail[:cut] + "..."
 }
 
 func (g *gatewayClient) readLoop() {

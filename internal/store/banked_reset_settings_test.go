@@ -9,11 +9,12 @@ import (
 	"time"
 
 	"github.com/croutoncreations/redline/internal/store"
+	"github.com/croutoncreations/redline/internal/store/storetest"
 )
 
 func TestBankedResetSettingsSurviveReopenAndClear(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "redline.db")
-	db, err := store.Open(path)
+	db, err := storetest.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +33,7 @@ func TestBankedResetSettingsSurviveReopenAndClear(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if db, err = store.Open(path); err != nil {
+	if db, err = storetest.Open(path); err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
