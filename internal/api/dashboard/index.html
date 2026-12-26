@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
+  <link rel="icon" type="image/png" sizes="192x192" href="/assets/mobile/icon-192.png">
   <title>Redline control room</title>
   <link rel="stylesheet" href="/assets/dashboard.css">
   <link rel="stylesheet" href="/assets/efficiency.css">
@@ -123,31 +124,43 @@
 
   <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-title">
     <form method="dialog">
-      <button class="settings-close" aria-label="Close settings">×</button>
-      <h2 id="settings-title">Settings</h2>
-      <p>Automatic scheduling is <strong id="scheduling-state"></strong></p>
-      <button type="button" class="quiet-button" id="scheduler-stop" hidden>Disable scheduling…</button>
-      <section id="notification-location" hidden>
-        <h3>Notifications</h3>
-        <p>To choose which alerts appear on this Mac, click Redline in the menu bar and select <strong>Notifications…</strong></p>
-      </section>
-      <section id="account-settings">
-        <div class="accounts-heading"><h3>Accounts</h3>
+      <header class="settings-head">
+        <h2 id="settings-title">Settings</h2>
+        <button class="settings-close" aria-label="Close settings">×</button>
+      </header>
+      <div class="schedule-line">
+        <span>Automatic scheduling <strong id="scheduling-state"></strong></span>
+        <button type="button" class="quiet-button" id="scheduler-stop" hidden>Disable scheduling…</button>
+      </div>
+      <nav id="settings-nav" aria-label="Settings sections">
+        <button type="button" aria-controls="account-settings" aria-pressed="true">Accounts</button>
+        <button type="button" aria-controls="notification-settings" aria-pressed="false" hidden>Notifications</button>
+        <button type="button" aria-controls="primer-settings" aria-pressed="false" hidden>Window primer</button>
+        <button type="button" aria-controls="reset-settings" aria-pressed="false" hidden>Banked resets</button>
+      </nav>
+      <section id="account-settings" aria-label="Accounts">
+        <div class="accounts-heading">
+          <input id="account-search" type="search" placeholder="Find an account…" aria-label="Search accounts" autocomplete="off">
           <button type="button" class="quiet-button" id="add-account">Add account…</button>
         </div>
-        <input id="account-search" type="search" placeholder="Search by name, ID or provider" aria-label="Search accounts" autocomplete="off" hidden>
         <p id="account-settings-note" role="status">Loading accounts…</p>
         <div id="account-list"></div>
         <p id="accounts-empty" role="status" hidden>No matching accounts</p>
       </section>
-      <section id="primer-settings" hidden>
-        <h3>Window primer</h3>
-        <p>Start a five-hour window with a small message. Uses allowance even when job scheduling is off.</p>
+      <section id="notification-settings" aria-label="Notifications" hidden>
+        <p id="notification-scope">Choose which alerts Redline shows on this Mac. Changes save automatically.</p>
+        <p id="alert-feedback" role="status"></p>
+        <div id="alert-options"></div>
+        <details><summary>Missing an alert?</summary>
+          <p>Allow Redline in System Settings → Notifications. For alerts other than job updates, also enable notifications and the corresponding events in <code>redline.yaml</code>. Phone preferences are separate.</p>
+        </details>
+      </section>
+      <section id="primer-settings" aria-label="Window primer" hidden>
+        <p>Schedule a small message to start a five-hour window. It uses allowance even when automatic scheduling is off.</p>
         <div id="primer-accounts"></div>
       </section>
-      <section id="reset-settings" hidden>
-        <h3>Banked resets</h3>
-        <p>What Redline does when a banked reset is about to expire.</p>
+      <section id="reset-settings" aria-label="Banked resets" hidden>
+        <p>Choose what happens before a banked reset expires for each account.</p>
         <div id="reset-accounts"></div>
       </section>
     </form>

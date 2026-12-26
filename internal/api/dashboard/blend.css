@@ -1290,38 +1290,6 @@ dialog::backdrop {
   border-color: var(--muted);
   color: var(--text);
 }
-#settings-dialog {
-  width: min(460px, 94vw);
-  max-height: 90dvh;
-  padding: 24px;
-  border-radius: 18px;
-}
-#settings-dialog section {
-  margin-top: 22px;
-  padding-top: 18px;
-}
-#settings-dialog h3 {
-  margin: 0;
-}
-#settings-dialog p {
-  margin: 10px 0 14px;
-  line-height: 1.5;
-}
-#settings-dialog section button {
-  padding: 12px;
-  background: var(--panel-2);
-  min-width: 0;
-  height: auto;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-#settings-dialog section b {
-  color: #a0dccd;
-  font-size: 12px;
-}
-#settings-dialog section button:hover {
-  border-color: var(--muted);
-}
 #task-schedule-field {
   padding: 12px;
   border: 1px solid #694e33;
@@ -1391,17 +1359,6 @@ dialog::backdrop {
 }
 #manageAccount {
   margin-top: 15px;
-}
-#account-list {
-  max-height: 36dvh;
-  overflow-y: auto;
-}
-#account-list button:focus-visible {
-  outline-offset: -3px;
-}
-#account-list b {
-  flex-shrink: 0;
-  max-width: 40%;
 }
 @media (max-width: 480px) {
   #manageAccounts {

@@ -121,9 +121,6 @@ th{position:sticky;top:0;background:#171b20;z-index:2}
 .job-badge.failed{background:#41262a;color:#ffaba6}
 .job-badge.wait{background:#3c301d;color:#ffcf80}
 .job-badge.disabled path{stroke-width:3}
-#notification-location{margin-top:18px;padding-top:14px;border-top:1px solid var(--line)}
-#notification-location h3{margin:0;font-size:14px}
-#notification-location p{line-height:1.5;color:var(--muted)}
 .activity-meta{display:block;color:#747c82;font:8px ui-monospace,monospace;margin-top:3px}
 .result-summary{color:#c3c7c9;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .activity-artifacts{display:flex;gap:9px;flex-wrap:wrap;padding:0 0 9px 26px}
@@ -305,25 +302,80 @@ button:focus-visible,select:focus-visible,summary:focus-visible{outline:2px soli
 }
 #onboarding-next:disabled{background:var(--line);color:var(--muted);cursor:not-allowed}
 
-.settings-dialog { background: var(--panel); color: var(--text); width: min(360px, 90vw); height: fit-content; padding: 20px; border: 1px solid var(--line); border-radius: var(--radius); }
-.settings-dialog::backdrop { background: #0009; }
-.settings-dialog h2 { margin: 0; font-size: 20px; }
-.settings-dialog p { font-size: 15px; margin: 20px 0 14px; }
-.settings-close { float: right; background: transparent; border: none; color: inherit; font-size: 24px; padding: 8px 12px; margin: -10px; cursor: pointer; }
-
-#account-settings,#primer-settings,#reset-settings{margin-top:18px;padding-top:14px;border-top:1px solid var(--line)}
-#account-settings h3,#primer-settings h3,#reset-settings h3{margin:0;font-size:14px}
-#account-settings p,#primer-settings p,#reset-settings p{line-height:1.5;color:var(--muted)}
-#account-list,#primer-accounts,#reset-accounts{display:grid;gap:8px}
-#account-list button,#primer-accounts button,#reset-accounts button{display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left;white-space:normal;overflow-wrap:anywhere;padding:12px}
-#account-list small,#primer-accounts small,#reset-accounts small{display:block;margin-top:4px;color:var(--muted)}
-#account-list b,#primer-accounts b,#reset-accounts b{font-weight:500;text-align:right}
-#account-list b.problem{color:#ff8f89}
-#account-list{margin-top:14px}
-.accounts-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
-#account-search{width:100%;margin-top:12px}
-#account-list button[hidden]{display:none}
-#add-account{padding:10px 12px}
+#settings-dialog {
+  width: min(650px, 95vw);
+  height: min(720px, 91dvh);
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  font: 14px/1.4 system-ui, sans-serif;
+  box-shadow: 0 22px 70px #0006;
+}
+#settings-dialog::backdrop { background: #0009 }
+#settings-dialog [hidden] { display: none }
+#settings-dialog form { height:100%; display:grid; grid-template-rows:auto auto auto minmax(0,1fr); grid-template-columns:minmax(0,1fr) }
+.settings-head,.schedule-line,.accounts-heading { display:flex; align-items:center; justify-content:space-between; gap:12px }
+.settings-head { padding:20px 24px 14px }
+.settings-head h2 { margin:0; font-size:23px; letter-spacing:-.035em }
+.settings-close { background:none; border:none; color:var(--muted); font-size:24px; width:36px; height:36px; cursor:pointer; margin-right:-6px }
+.settings-close:hover { color:var(--text) }
+.schedule-line { margin:0 24px; border:1px solid var(--line); background:#111619; border-radius:11px; padding:9px 14px; font-weight:550 }
+#scheduling-state { text-transform:capitalize; color:var(--muted); margin-left:5px }
+#scheduling-state.enabled { color:#81dabe }
+#settings-dialog .schedule-line button { font-size:12px; padding:7px 10px; height:auto; white-space:normal }
+#settings-nav { display:flex; gap:6px; padding:14px 20px 0; border-bottom:1px solid var(--line) }
+#settings-nav button {
+  font:600 13px system-ui; flex:auto; color:var(--muted); padding:12px 5px;
+  cursor:pointer; background:none; border:0; border-bottom:2px solid transparent;
+}
+#settings-nav button:hover { color:var(--text) }
+#settings-nav button[aria-pressed=true] { color:var(--text); border-color:var(--accent) }
+#settings-dialog section { min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:0 24px 18px; scrollbar-width:thin }
+#settings-dialog section p { margin:16px 0; color:var(--muted); font-size:13px; line-height:1.55 }
+.accounts-heading { position:sticky; top:0; padding:16px 0 12px; background:var(--panel); z-index:1 }
+#account-search { background:#101417; border:1px solid #38424b; padding:9px 12px; border-radius:9px; min-width:0; flex:1; color:var(--text); font:inherit; height:40px }
+#account-search::placeholder { color:var(--muted) }
+#add-account { margin-left:auto; padding:9px 13px; height:40px; font-size:13px; white-space:nowrap }
+#account-list,#primer-accounts,#reset-accounts { display:grid; grid-template-columns:minmax(0,1fr) }
+#settings-dialog :is(#account-list,#reset-accounts,#primer-accounts) button {
+  display:flex; align-items:center; gap:14px; background:none; border:0; border-bottom:1px solid var(--line); border-radius:0;
+  color:var(--text); font:550 14px/1.4 system-ui; width:100%; height:auto; padding:13px 6px;
+  white-space:normal; text-align:left; overflow-wrap:anywhere; scroll-margin-top:70px;
+}
+#settings-dialog #account-list button[hidden] { display:none }
+#settings-dialog :is(#account-list,#reset-accounts,#primer-accounts) button:hover { background:#ffffff06 }
+#settings-dialog section button::after { content:"›"; color:var(--muted); font:19px/1 system-ui }
+#settings-dialog #add-account::after { content:none }
+#settings-dialog section button b { font-size:12px; color:var(--muted); margin-left:auto; text-align:right; font-weight:500; max-width:42%; flex-shrink:0 }
+#account-list b.on { color:#88d9c1 }
+#account-list b.problem { color:#ff9892 }
+#settings-dialog section small { display:block; color:var(--muted); margin-top:3px; font-size:12px; font-weight:400 }
+#alert-options fieldset { margin:18px 0; padding:0; min-width:0; border:0 }
+#alert-options legend { font-size:12px; font-weight:650; color:var(--muted); padding:0 0 6px }
+#alert-options label { display:flex; justify-content:space-between; align-items:center; gap:12px; cursor:pointer; padding:10px 0; border-top:1px solid var(--line); font-weight:500 }
+#alert-options input {
+  appearance:none; margin:0; width:38px; height:22px; flex:none; border-radius:99px; padding:3px;
+  border:0; background:#49535d; cursor:pointer;
+}
+#alert-options input::before { content:""; display:block; width:16px; height:16px; border-radius:50%; background:white }
+#alert-options input:checked { background:#248470 }
+#alert-options input:checked::before { transform:translateX(16px) }
+#alert-options input:focus-visible { outline:2px solid #9ecbff; outline-offset:3px }
+#alert-feedback:empty { display:none }
+#notification-settings summary { cursor:pointer; color:var(--muted); font-size:13px }
+@media(max-width:560px) {
+  .settings-head { padding:12px 16px 8px }
+  .schedule-line { margin:0 16px; padding:8px; font-size:13px }
+  #settings-nav { display:grid; grid-template-columns:1fr 1fr; gap:4px; padding:10px 12px }
+  #settings-nav button { font-size:12px; padding:8px; border:none; border-radius:7px }
+  #settings-nav button[aria-pressed=true] { background:#303942 }
+  #settings-dialog section { padding-inline:16px }
+  #settings-dialog .schedule-line button { max-width:46% }
+}
 #account-form .field{align-content:start}
 #account-form p{margin:0;overflow-wrap:anywhere}
 #account-form [hidden]{display:none}

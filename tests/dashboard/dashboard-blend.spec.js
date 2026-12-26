@@ -595,5 +595,5 @@ test('status icons distinguish job state from unread activity', async ({ page })
   await page.setViewportSize({ width: 375, height: 800 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
   await page.click('#settings');
-  await expect(page.locator('#notification-location')).toContainText('menu bar');
+  await expect(page.locator('[aria-controls=notification-settings]')).toBeVisible();
 });

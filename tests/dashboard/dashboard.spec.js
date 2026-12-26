@@ -1992,6 +1992,7 @@ test('Settings offers a per-account primer for the Antigravity partner pool', as
   account.primer.settings.model = 'claude-sonnet-5-5-medium';
   await loadDashboard(page, { dashboard });
   await page.locator('#settings').click();
+  await page.click('[aria-controls="primer-settings"]');
   await expect(page.locator('[data-primer-account]')).toHaveCount(1);
   await page.locator('[data-primer-account="partner"]').click();
   await expect(page.locator('#primer-intro')).toContainText('shared Claude and GPT');
@@ -2016,6 +2017,7 @@ function withResetSettings(dashboard, overrides = {}) {
 test('Settings changes and clears what happens to an expiring banked reset', async ({ page }) => {
   const state = await loadDashboard(page, { dashboard: withResetSettings(dashboardFixture()) });
   await page.locator('#settings').click();
+  await page.click('[aria-controls="reset-settings"]');
   await expect(page.locator('[data-reset-account]')).toHaveCount(1);
   const account = page.locator('[data-reset-account="claude-main"]'), dialog = page.locator('#reset-dialog');
   await expect(account).toContainText('Remind me 1h before');
@@ -2065,6 +2067,7 @@ test('explains why automatic use of a banked reset is unavailable', async ({ pag
     automatic_available: false, automatic_unavailable_reason: 'The usage monitor is off.', reminders_enabled: false,
   }) });
   await page.locator('#settings').click();
+  await page.click('[aria-controls="reset-settings"]');
   await page.locator('[data-reset-account="claude-main"]').click();
   const dialog = page.locator('#reset-dialog');
   await expect(dialog.locator('#reset-unavailable')).toContainText('The usage monitor is off.');
@@ -2078,6 +2081,7 @@ test('locks banked reset settings while loading, after a failed load, and for a 
   let release;
   state.resetSettingsGate = new Promise(resolve => { release = resolve; });
   await page.locator('#settings').click();
+  await page.click('[aria-controls="reset-settings"]');
   const account = page.locator('[data-reset-account="claude-main"]'), dialog = page.locator('#reset-dialog');
   await account.click();
   await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();

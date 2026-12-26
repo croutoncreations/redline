@@ -165,3 +165,27 @@ test('Usage opens searchable settings and the selected account directly', async 
   await page.keyboard.press('Escape');
   await expect(page.locator('[data-account="claude-main"]')).toBeFocused();
 });
+
+test('Mac alerts save per switch, revert on error and stay separate from account search', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  dashboard.host_os = 'darwin';
+  await page.setViewportSize({ width: 375, height: 740 });
+  const state = await openSettings(page, { dashboard });
+  const tab = page.locator('[aria-controls=notification-settings]');
+  await tab.click();
+  await expect(page.locator('#account-settings')).toBeHidden();
+  await expect(page.getByRole('switch')).toHaveCount(8);
+  const failed = page.getByRole('switch', { name: 'Job failures' });
+  await expect(failed).toBeChecked();
+  await failed.click();
+  await expect.poll(() => state.alerts.job_failed).toBe(false);
+  await page.click('[aria-controls=account-settings]');
+  await tab.click();
+  await expect(failed).not.toBeChecked();
+  state.alertError = 'Local session required';
+  await failed.click();
+  await expect(page.locator('#alert-feedback')).toHaveText(state.alertError);
+  await expect(failed).not.toBeChecked();
+  expect(await page.locator('#settings-dialog').evaluate(d => d.scrollWidth - d.clientWidth)).toBe(0);
+  await expect(page.locator('link[rel=icon]')).toHaveAttribute('href','/assets/mobile/icon-192.png');
+});

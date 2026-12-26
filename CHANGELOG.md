@@ -8,7 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
-- Queue and Activity now show job status with icons and labels. A blue New marker identifies unread runs. On macOS, Settings also explains where to choose notification preferences.
+- Dashboard Settings separates accounts, Mac notifications, five-hour window schedules and banked resets. Local Mac dashboards can change the same eight alert preferences as the menu app. Browser tabs now show the Redline gauge.
+
+- Queue and Activity now show job status with icons and labels. A blue New marker identifies unread runs.
 
 - Open account settings from Usage or an individual usage card in the new queue. Search larger account lists by name, ID or provider.
 

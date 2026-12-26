@@ -348,6 +348,16 @@ async function loadDashboard(page, options = {}) {
       const report = typeof state.efficiency === 'function' ? state.efficiency(params) : efficiencyFixture({ ...state.efficiency, range: params.range, excludeEarly: params.exclude_early === 'true' });
       return json(200, report);
     }
+    if (url.pathname === '/v1/notifications/mac') {
+      state.alerts ||= { job_failed: true, scheduler_errors: false };
+      if (method === 'PATCH') {
+        const body = request.postDataJSON();
+        state.requests.push({method, path:url.pathname, body});
+        if (state.alertError) return json(403,{error:state.alertError});
+        state.alerts[body.category] = body.enabled;
+      }
+      return json(200, state.alerts);
+    }
     if (url.pathname.startsWith('/v1/accounts')) {
       state.accounts ||= [];
       const view = () => ({ accounts: state.accounts, restart_required: Boolean(state.accountsRestart) });

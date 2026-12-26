@@ -1360,16 +1360,18 @@ function render(data) {
   $('#policy').textContent = policies.size > 1 ? 'per provider' : ([...policies][0] || data.active_policy || '—');
   $('#next-check').textContent = data.scheduler.next_cycle_at ? relative(data.scheduler.next_cycle_at) : data.scheduler.enabled ? 'starting' : 'disabled';
   $('#settings').hidden = false;
-  $('#notification-location').hidden = data.host_os !== 'darwin';
+  settingsButton('notification-settings').hidden = data.host_os !== 'darwin' && !data.demo?.synthetic;
   const eligible = data.providers.filter(item => item.primer);
-  $('#primer-settings').hidden = !eligible.length;
+  settingsButton('primer-settings').hidden = !eligible.length;
   $('#primer-accounts').innerHTML = eligible.map(item => {
     const { settings, supported, antigravity_partner } = item.primer;
     const state = supported === false ? 'Unavailable' : !settings.enabled ? 'Off' : settings.mode === 'reset' ? 'After every reset' : settings.times.join(', ');
     const name = antigravity_partner ? 'Antigravity · Claude and GPT' : 'Claude Code';
-    return `<button type="button" class="quiet-button" data-primer-account="${escapeHTML(item.id)}"><span>${name}<small>${escapeHTML(item.label || item.id)}</small></span><b>${escapeHTML(state)} ›</b></button>`;
+    return `<button type="button" class="quiet-button" data-primer-account="${escapeHTML(item.id)}"><span>${escapeHTML(item.label || item.id)}<small>${name}</small></span><b>${escapeHTML(state)}</b></button>`;
   }).join('');
   renderResetAccounts(data.providers);
+  if ($('#settings-nav [aria-pressed=true]').hidden) selectSettings('account-settings');
+  $('#scheduling-state').classList.toggle('enabled', data.scheduler.enabled);
   $('#scheduling-state').textContent = data.scheduler.enabled ? 'on' : 'off';
   $('#scheduler-stop').hidden = !data.scheduler.enabled;
   $('#scheduler-banner').hidden = data.scheduler.enabled;
@@ -1655,11 +1657,11 @@ const resetAction = values => `${RESET_ACTIONS[values.on_expiry] || values.on_ex
 let editingReset = '', resetLoadSeq = 0, resetSettings = null, savingReset = false;
 function renderResetAccounts(providers) {
   const accounts = providers.filter(item => item.banked_reset_settings);
-  $('#reset-settings').hidden = !accounts.length;
+  settingsButton('reset-settings').hidden = !accounts.length;
   $('#reset-accounts').innerHTML = accounts.map(item => {
     const settings = item.banked_reset_settings;
     const blocked = settings.on_expiry === 'redeem' && !settings.automatic_available;
-    return `<button type="button" class="quiet-button" data-reset-account="${escapeHTML(item.id)}"><span>${escapeHTML(title(item.provider))}<small>${escapeHTML(item.label || item.id)}</small></span><b>${escapeHTML(blocked ? 'Automatic use unavailable' : resetAction(settings))} ›</b></button>`;
+    return `<button type="button" class="quiet-button" data-reset-account="${escapeHTML(item.id)}"><span>${escapeHTML(item.label || item.id)}<small>${escapeHTML(title(item.provider))}</small></span><b>${escapeHTML(blocked ? 'Automatic use unavailable' : resetAction(settings))}</b></button>`;
   }).join('');
 }
 function showResetError(message) {
@@ -1743,6 +1745,86 @@ function saveResetSettings(event) {
   })});
 }
 const ACCOUNT_STATES = { ok:'On', stale:'Out of date', signed_out:'Signed out', error:"Can't read usage", no_data:'Waiting for first reading' };
+const settingsButton = id => $(`#settings-nav [aria-controls="${id}"]`);
+function selectSettings(id) {
+  for (const button of document.querySelectorAll('#settings-nav button')) {
+    const panel = document.getElementById(button.getAttribute('aria-controls'));
+    panel.hidden = panel.id !== id;
+    button.setAttribute('aria-pressed', String(!panel.hidden));
+    if (!panel.hidden) panel.scrollTop = 0;
+  }
+  if (id === 'notification-settings') loadMacAlerts();
+}
+$('#settings-nav').addEventListener('click', event => {
+  const target = event.target.closest('button');
+  if (target) selectSettings(target.getAttribute('aria-controls'));
+});
+
+const alertGroups = [
+  ['Jobs', [
+    ['job_started', 'Jobs starting'],
+    ['job_completed', 'Jobs completing', 'Includes pauses at a usage limit'],
+    ['job_failed', 'Job failures'],
+  ]],
+  ['Usage and resets', [
+    ['banked_resets', 'Banked resets', 'Expiring, redeemed or unsuccessful'],
+    ['reset_announcements', 'Reset announcements', 'Changes to upcoming Codex resets'],
+    ['firesales', 'Firesales', 'When a firesale starts or ends'],
+  ]],
+  ['Needs attention', [
+    ['accounts', 'Account problems', 'Signed out or an expired session key'],
+    ['scheduler_errors', 'Scheduler and primer errors', 'May repeat until resolved'],
+  ]],
+];
+const alertPath = '/v1/notifications/mac';
+let alertLoad = 0, savingAlert = false;
+async function loadMacAlerts() {
+  if (savingAlert) return;
+  const seq = ++alertLoad;
+  const options = $('#alert-options'), feedback = $('#alert-feedback');
+  $('#notification-scope').textContent = latestDashboard?.demo?.synthetic
+    ? 'Demo alerts only. Changes here won’t affect your Mac.'
+    : 'Choose which alerts Redline shows on this Mac. Changes save automatically.';
+  options.replaceChildren();
+  feedback.textContent = 'Loading preferences…';
+  try {
+    const values = await apiRequest(alertPath);
+    if (seq !== alertLoad) return;
+    options.innerHTML = alertGroups.map(([group, rows]) =>
+      `<fieldset><legend>${group}</legend>${rows.map(([key, name, detail]) =>
+        `<label><span>${name}${detail ? `<small>${detail}</small>` : ''}</span><input type="checkbox" role="switch" aria-label="${name}" data-alert="${key}" ${values[key] ? 'checked' : ''}></label>`
+      ).join('')}</fieldset>`
+    ).join('');
+    feedback.textContent = '';
+  } catch (error) {
+    if (seq === alertLoad) feedback.textContent = error.message;
+  }
+}
+$('#alert-options').addEventListener('change', async event => {
+  const input = event.target;
+  if (!input.dataset.alert) return;
+  const feedback = $('#alert-feedback');
+  const inputs = document.querySelectorAll('#alert-options input');
+  savingAlert = true;
+  inputs.forEach(el => { el.disabled = true; });
+  feedback.textContent = '';
+  try {
+    const values = await apiRequest(alertPath, {
+      method:'PATCH', body:JSON.stringify({category:input.dataset.alert, enabled:input.checked}),
+    });
+    inputs.forEach(el => { el.checked = values[el.dataset.alert]; });
+    feedback.textContent = '';
+  } catch (error) {
+    input.checked = !input.checked;
+    feedback.textContent = error.message;
+    feedback.scrollIntoView({block:'nearest'});
+  } finally {
+    savingAlert = false;
+    inputs.forEach(el => { el.disabled = false; });
+    if (document.activeElement === document.body || document.activeElement === $('#settings-dialog')) input.focus({preventScroll:true});
+  }
+});
+
 let accountsView = { accounts:[] }, accountsLoadSeq = 0, editingAccount = null, savingAccount = false, cardLoadSeq = 0, confirmedChange = null, confirmOpener = null;
 const accountName = account => account.label || account.id;
 function accountState(account) {
@@ -1770,14 +1852,14 @@ function renderAccountList(view) {
   note.hidden = !note.textContent;
   $('#account-list').innerHTML = view.accounts.map(account => {
     const problem = !account.disabled && ['signed_out','error'].includes(account.status);
-    return `<button type="button" class="quiet-button" data-settings-account="${escapeHTML(account.id)}"><span>${escapeHTML(accountName(account))}<small>${escapeHTML(title(account.provider))}${account.label ? ` · ${escapeHTML(account.id)}` : ''}</small></span><b${problem ? ' class="problem"' : ''}>${escapeHTML(accountState(account))} ›</b></button>`;
+    return `<button type="button" class="quiet-button" data-settings-account="${escapeHTML(account.id)}"><span>${escapeHTML(accountName(account))}<small>${escapeHTML(title(account.provider))}${account.label ? ` · ${escapeHTML(account.id)}` : ''}</small></span><b class="${problem ? 'problem' : account.disabled ? 'off' : account.status === 'ok' ? 'on' : ''}">${escapeHTML(accountState(account))}</b></button>`;
   }).join('');
   filterAccounts();
 }
 async function showAccountSettings(id) {
   const dialog = $('#settings-dialog');
+  selectSettings('account-settings');
   dialog.showModal();
-  dialog.scrollTop = 0;
   const token = ++accountsLoadSeq;
   renderAccountList({accounts: []});
   const note = $('#account-settings-note');
@@ -1787,7 +1869,7 @@ async function showAccountSettings(id) {
     const view = await apiRequest('/v1/accounts');
     if (token !== accountsLoadSeq || !dialog.open) return;
     renderAccountList(view);
-    if (id === undefined) return;
+    if (id === undefined || $('#account-settings').hidden) return;
     const row = id && accountRow(id);
     if (row) {
       row.focus();
