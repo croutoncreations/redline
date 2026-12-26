@@ -173,6 +173,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Detailed health and the dashboard no longer count a run that is queued to resume after a usage limit as a failed job.
 
+### Security
+
+- Updated the relay's Wrangler and Cloudflare test tooling to clear high-severity `ws` and `zod`
+  advisories. Self-hosting the relay now needs Node.js 22.19 or later on the 22.x line, or 24 or
+  later.
+
 ## [0.1.14] - 2026-12-21
 
 ### Highlights

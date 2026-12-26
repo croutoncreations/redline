@@ -7,7 +7,7 @@ phone admission, and up to five phones may use one session by default.
 ## Requirements
 
 - A Cloudflare account with Workers enabled.
-- Node.js and npm.
+- Node.js 22.19+ on the 22.x line, or 24 or later, and npm.
 - The Workers Free plan is sufficient for a small personal relay and supports
   the SQLite-backed Durable Object used here. Cloudflare usage limits still
   apply; choose a paid Workers plan if your traffic exceeds the current Free
