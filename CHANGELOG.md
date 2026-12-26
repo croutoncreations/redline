@@ -88,6 +88,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Editing a job while its Hermes host is unavailable now keeps the saved Hermes job selection.
+
 - Failed job actions wrap on narrow dashboard windows in both layouts.
 
 - `redline account add`, `edit`, `add-profile`, `add-openai-credits` and `add-claude-credits` now

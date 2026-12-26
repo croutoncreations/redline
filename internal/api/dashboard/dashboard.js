@@ -2168,13 +2168,15 @@ async function updateTaskRuntimeJobs(selected='') {
     field.hidden=true; select.innerHTML='<option value="">Not a Hermes profile</option>'; return;
   }
   field.hidden=false;
+  // Changing profiles clears the old host's jobs. Editing a saved job keeps
+  // its binding even if this host cannot list jobs right now.
+  select.replaceChildren(new Option('New Hermes session from prompt', ''));
+  if (selected) select.add(new Option(selected + ' - unavailable', selected, false, true));
   const context=agentContexts.find(item => item.id === profile.agent_context_id);
   if (!context?.runtime_connection_id) {
-    select.innerHTML='<option value="">New Hermes session from prompt</option>';
     status.textContent='This profile has no Hermes connection.';
     return;
   }
-  select.innerHTML='<option value="">New Hermes session from prompt</option>';
   status.textContent='Discovering existing Hermes jobs…';
   try {
     const jobs=await apiRequest(`/v1/runtime-connections/${encodeURIComponent(context.runtime_connection_id)}/jobs`);
@@ -2190,7 +2192,6 @@ async function updateTaskRuntimeJobs(selected='') {
     status.textContent=`${jobs.length} existing job${jobs.length === 1 ? '' : 's'} available from ${context.runtime_connection_id}.`;
   } catch(error) {
     if (request !== runtimeJobsRequest) return;
-    select.innerHTML='<option value="">New Hermes session from prompt</option>';
     status.textContent=`Could not load Hermes jobs: ${error.message}`;
   }
 }
