@@ -122,3 +122,10 @@ test("deployment preflight checks routing, credential names and beta verifier", 
   assert.throws(() => validate({ ...beta, vars: { ...beta.vars, ENTITLEMENT_PUBLIC_KEY: "" } }));
   assert.throws(() => validate({ ...beta, vars: { ...beta.vars, ALLOW_UNENTITLED: "true" } }));
 });
+
+test("broker image uses the Go version required by the repository", async () => {
+  const { readFileSync } = await import("node:fs");
+  const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
+  const version = read("../../go.mod").match(/^go (\S+)$/m)[1];
+  assert.equal(read("Dockerfile").split("\n")[0], `FROM golang:${version}-bookworm AS build`);
+});
