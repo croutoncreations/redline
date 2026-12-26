@@ -131,3 +131,16 @@ func TestOperationalHealthTreatsJobFailureAsWorkloadHistory(t *testing.T) {
 		t.Fatalf("health = %#v", health)
 	}
 }
+
+// A run that stopped at the usage limit and is queued to continue is not a
+// failed job: the dashboard would report "1 agent job failed" for it.
+func TestOperationalHealthDoesNotCountRunsWaitingForAUsageLimit(t *testing.T) {
+	db, _, _, after := usageLimitedTask(t)
+	health, err := db.OperationalHealth(context.Background(), after, 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if health.FailedRuns != 0 || health.CompletedRuns != 0 {
+		t.Fatalf("health = %#v", health)
+	}
+}

@@ -32,6 +32,8 @@ data class RunSummary(
     @SerialName("exit_code") val exitCode: Int = 0,
     val running: Boolean = false,
     val succeeded: Boolean = false,
+    /** Stopped at the usage limit and queued to resume: not a failure. */
+    val waiting: Boolean = false,
     @SerialName("relative_label") val relativeLabel: String = "",
     @SerialName("duration_label") val durationLabel: String = "",
     val summary: String = "",
