@@ -63,9 +63,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
-- The Android run timeline now describes usage-limit stops, resumes, paused accounts and usage
-  recording failures in words instead of showing identifiers such as `usage_limit.reached`.
-
+- A run summary that links a pull request as `[https://…](https://…)` now saves
+  that link correctly instead of joining both copies into one broken address.
+- An OpenUsage 5-hour line with no `limit` now holds dispatch as unreadable, instead of being read
+  as a plan with no 5-hour limit and leaving the weekly window to decide alone.
+- Launch metrics no longer count a run paused at a usage limit, and queued to continue, as a failed job, so it no longer lowers the completion rate.
 - Jobs on a Claude Code profile account no longer inherit `CLAUDE_CODE_USE_FOUNDRY` and other cloud
   switches, or `ANTHROPIC_CUSTOM_HEADERS`, from the Redline service. Only the Bedrock and Vertex
   switches were removed, so a job could be billed to a cloud account instead of the profile's
@@ -73,6 +75,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - The usage-limit hook and notification command no longer inherit Redline's service-only variables (`REDLINE_OPENAI_SESSION_KEY` and the API-credit run markers), matching every other hook Redline starts.
 - The MCP run list no longer reports one more than the requested limit as the total number of runs (for example, "20 of 21"); it now says that more are available.
+- The Android run timeline now describes usage-limit stops, resumes, paused accounts and usage
+  recording failures in words instead of showing identifiers such as `usage_limit.reached`.
 - The Android Runs screen no longer shows a run that is queued to resume after a usage limit as failed, or counts it in the failed total.
 - The Android app no longer shows a made-up start time ("jobs from 6:09 PM if usage stays flat") for a waiting account when the desktop projects no start. It shows the weekly floor or the reason for waiting instead.
 - Antigravity usage checks now enforce their 256 KiB limit on `agy` output instead of reading all of it into memory.
@@ -91,6 +95,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   a "redeem it now" alert. When several are due,
   the one that expires first is used first.
 
+- OpenUsage allowances no longer read as full when a usage line arrives without its used amount; Redline now treats that response as incomplete and waits.
 - Cursor on-demand spend no longer shows as fully used when Cursor reports a limit and zero spend but no remaining amount.
 
 - A Claude usage reply whose Fable limit has no percentage is now rejected instead of being read as unused, so Redline waits rather than treating that allowance as full.
