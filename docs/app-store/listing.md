@@ -24,7 +24,7 @@ Character limits are App Store Connect's; counts are noted where tight.
 | --- | --- |
 | Marketing URL | https://croutonhq.com/redline |
 | Support URL | https://github.com/croutoncreations/redline/issues |
-| Privacy Policy URL | https://croutonhq.com/redline/privacy (publish and verify before submission) |
+| Privacy Policy URL | https://croutonhq.com/redline/privacy (verify before submission) |
 
 ## Promotional text (170)
 
@@ -55,7 +55,7 @@ FOLLOW YOUR AGENTS
 • With push delivery set up on your Mac, get alerts when a job finishes or a reset is coming. Notification text is generic until the app fetches the details from your Mac.
 
 PRIVATE BY DESIGN
-• No account, no sign-up, no analytics, no ads.
+• No account required for local use. Optional hosted relay access requires an account. No in-app analytics or ads.
 • Your usage data stays on your Mac. The app reads it directly over your private network, or through an end-to-end encrypted relay that cannot read it.
 • Pairing credentials are stored only in this device's Keychain.
 

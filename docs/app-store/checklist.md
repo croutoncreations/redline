@@ -24,9 +24,9 @@ In order. Items in **bold** need the account owner.
    uses them is in this PR.
 3. **Create the App Store Connect app record** (name, bundle ID, SKU `redline-ios`, primary
    language English (U.S.)).
-4. **Publish the separately reviewed policy** and verify the link from onboarding and
+4. The [privacy policy](https://croutonhq.com/redline/privacy) is live. Recheck it from onboarding and
    Settings. Check that the support URL accepts reports. Review [data flows](privacy.md).
-5. **Prepare the [dedicated hosted review account](../../deploy/ios-beta/README.md).** Check seat availability and expiry through the entire review period. With deployment approval, switch the broker to account mode. Verify one real lease, busy fallback, release, a clean second pairing, and force-quit expiry. Check retained network data and service availability. Only then select `hosted_demo` and repeat on the signed archive on a fresh phone install. Keep Explore demo available. Match the [review notes](review-notes.md) to the actual build.
+5. **Prepare the [dedicated hosted review account](../../deploy/ios-beta/README.md).** Check seat availability and expiry through the entire review period. The public broker runs in account mode. Verify one real lease, busy fallback, release, a clean second pairing, and force-quit expiry. Check retained network data and service availability. Only then select `hosted_demo` and repeat on the signed archive on a fresh phone install. Keep Explore demo available. Match the [review notes](review-notes.md) to the actual build.
    Confirm compatibility with the desktop shipping at submission. Test Inbox against a follow-ups desktop and an older desktop, and verify alert selection with a real device token before advertising those features.
 6. **Encryption review.** Document the use of Noise and its algorithms in the app and
    extension. Complete the [export questionnaire](https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance/)

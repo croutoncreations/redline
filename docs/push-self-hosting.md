@@ -72,7 +72,11 @@ empty/invalid digest list returns `501 {"code":"push_not_configured"}`. Missing
 or wrong bearer returns `401 {"code":"unauthorized"}`. No push-specific vars or
 credentials belong in the checked-in Wrangler configuration.
 
-For the existing hosted production Worker, consult the
+For the CroutonHQ hosted relay, use the [HQ deployment instructions](../relay/README.md#croutonhq-hosted-relay).
+Only authorized operators should update this Worker. Every secret operation must target
+`--env hq`. Preserve existing bearer digests when adding a trusted desktop.
+
+For the separate legacy production Worker, consult the
 [relay deployment notes](../relay/README.md#production-worker-identity). It is
 named `redline-relay` and code updates must use
 `npx wrangler deploy --env production --name redline-relay`, retaining production
@@ -144,8 +148,9 @@ npx wrangler secret put APNS_TEAM_ID
 npx wrangler secret put APNS_TOPIC
 ```
 
-For the existing production Worker add the exact production flags described
-above to every command; this does not bypass its entitlement deployment guard.
+These unqualified examples are for self-hosting. For hosted deployments use the
+matching environment flags above on every command. Check the entitlement guard
+before deploying.
 The APNs token-signing key is an Apple-issued P-256 `.p8` private key. For Redline,
 the team is `VALSDN267N` and topic is `com.croutoncreations.redline`. Create/verify
 the key in the Apple developer account and store it outside the repo. The app ID
