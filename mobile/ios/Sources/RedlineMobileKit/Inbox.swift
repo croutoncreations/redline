@@ -92,6 +92,11 @@ public protocol InboxService: Sendable {
 }
 public enum InboxFailure: LocalizedError {
     case unsupported, reviewRequired, unavailable
+
+    public static func needsReview(_ reason: String) -> Bool {
+        reason.hasPrefix("review required") ||
+            reason.hasPrefix("record conflicts with current state: review required")
+    }
     public var errorDescription: String? {
         switch self {
         case .unsupported: "Update Redline on your Mac to use the follow-up inbox."
@@ -128,7 +133,11 @@ public final class InboxModel {
         return items.compactMap { seen.insert($0.runId).inserted ? grouped[$0.runId] : nil }
     }
 
-    public init(service: any InboxService) { self.service = service }
+    public private(set) var supported: Bool
+    public init(service: any InboxService) {
+        self.service = service
+        supported = service is DemoInbox
+    }
     public func invalidate() { valid = false; items = []; onBadge = nil }
 
     private func fetch<T: Decodable>(_ request: InboxRequest) async throws -> T {
@@ -138,6 +147,7 @@ public final class InboxModel {
         return try MobileJSON.decode(T.self, from: raw)
     }
     private func apply(_ summary: FollowupSummary) {
+        supported = true
         unread = summary.unread
         onBadge?(summary.launcherBadge)
     }
@@ -164,7 +174,10 @@ public final class InboxModel {
                 _ = try? await targets(queued.id)
             }
         } catch {
-            if token == request, valid, !Task.isCancelled { self.error = error.localizedDescription }
+            if token == request, valid, !Task.isCancelled {
+                if error as? InboxFailure == .unsupported { supported = false }
+                self.error = error.localizedDescription
+            }
         }
     }
     public func targets(_ id: String) async throws -> FollowupTargets {

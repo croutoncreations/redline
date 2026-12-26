@@ -184,6 +184,7 @@ final class RedlineUITests: XCTestCase {
         // a rendered account so a loading screen cannot pass this walkthrough.
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "account-")).firstMatch.waitForExistence(timeout: 20))
         XCTAssertTrue(app.navigationBars["Capacity"].exists)
+        XCTAssertFalse(app.tabBars.buttons["Inbox"].exists)
         saveScreenshot("hosted-demo")
         app.tabBars.buttons["Queue"].tap()
         app.buttons["manage-tasks"].tap()
@@ -226,7 +227,7 @@ final class RedlineUITests: XCTestCase {
         let studio = app.buttons["account-studio"]
         XCTAssertTrue(studio.waitForExistence(timeout: 5))
         XCTAssertTrue(studio.label.hasPrefix("Studio, Claude Max 20x. Eligible. 3 banked resets, one expires in 20h. Weekly 68 percent left"))
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "LOWEST STILL RUNNING")).firstMatch.exists)
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "LOWEST ELIGIBLE BALANCE")).firstMatch.exists)
         XCTAssertFalse(app.buttons["filter-all"].exists, "Six accounts do not earn filter chips")
         saveScreenshot("rings-overview")
         app.swipeUp()

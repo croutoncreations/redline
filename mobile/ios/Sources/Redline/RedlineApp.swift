@@ -30,9 +30,14 @@ struct SessionView: View {
             NavigationStack { RunsScreen(model: model).toolbar { settingsButton } }
                 .tabItem { Label("Runs", systemImage: "terminal") }.tag(AppModel.Tab.runs)
                 .badge(model.runData?.runs.filter { $0.unread == true }.count ?? 0)
-            NavigationStack { InboxScreen(model: model).toolbar { settingsButton } }
-                .tabItem { Label("Inbox", systemImage: "tray") }.tag(AppModel.Tab.inbox)
-                .badge(model.inbox?.unread ?? 0)
+            if let inbox = model.inbox, inbox.supported {
+                NavigationStack { InboxScreen(model: model).toolbar { settingsButton } }
+                    .tabItem { Label("Inbox", systemImage: "tray") }.tag(AppModel.Tab.inbox)
+                    .badge(inbox.unread)
+            }
+        }
+        .onChange(of: model.inbox?.supported) { _, supported in
+            if supported != true && model.tab == .inbox { model.tab = .usage }
         }
         .sheet(isPresented: $settings) { SettingsScreen(model: model) }
         .alert("Redline", isPresented: Binding(get: { model.actionMessage != nil }, set: { if !$0 { model.actionMessage = nil } })) {

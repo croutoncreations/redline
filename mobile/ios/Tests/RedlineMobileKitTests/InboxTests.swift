@@ -3,6 +3,24 @@ import XCTest
 
 @MainActor
 final class InboxTests: XCTestCase {
+    func testTabNeedsACompatibleDesktopOrLocalDemo() async {
+        let legacy = InboxModel(service: LegacyInbox())
+        await legacy.refreshBadge()
+        XCTAssertFalse(legacy.supported)
+        let modern = InboxModel(service: InboxStub())
+        XCTAssertFalse(modern.supported)
+        await modern.refresh()
+        XCTAssertTrue(modern.supported)
+        let demo = InboxModel(service: DemoInbox())
+        XCTAssertTrue(demo.supported)
+    }
+
+    func testReviewGateRecognizesDesktopConflictEnvelope() {
+        XCTAssertTrue(InboxFailure.needsReview("record conflicts with current state: review required: open the follow-up and queue it from its review"))
+        XCTAssertTrue(InboxFailure.needsReview("review required: open the follow-up"))
+        XCTAssertFalse(InboxFailure.needsReview("record conflicts with current state: follow-up is queued"))
+    }
+
     func testLauncherBadgeRequiresImportantUnread() async throws {
         let quiet = try MobileJSON.decode(FollowupSummary.self, from: #"{"unread":3,"unread_high":0}"#)
         XCTAssertEqual(quiet.unread, 3)
@@ -112,4 +130,9 @@ extension InboxTests {
         XCTAssertTrue(inbox.requireReview)
         XCTAssertEqual(inbox.groups.map { $0.map(\.id) }, [["0", "2"], ["1"]])
     }
+}
+
+
+private struct LegacyInbox: InboxService {
+    func inbox(_ request: InboxRequest) async throws -> String { throw InboxFailure.unsupported }
 }

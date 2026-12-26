@@ -28,7 +28,7 @@ extension CoreService: InboxService {
         } catch {
             let failure = error as NSError
             if case .list = request, CoreIsNotFound(failure) { throw InboxFailure.unsupported }
-            if CoreAccountRefusalReason(failure).hasPrefix("review required") { throw InboxFailure.reviewRequired }
+            if InboxFailure.needsReview(CoreAccountRefusalReason(failure)) { throw InboxFailure.reviewRequired }
             throw CoreFailure(failure)
         }
     }

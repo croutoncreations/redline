@@ -187,10 +187,16 @@ final class AppModel {
         await PushState.shared.synchronize(with: core)
     }
     func openNotification(kind: String?) {
-        if kind == "followup" {
-            inbox?.filter = .open
-            tab = .inbox
-            Task { [weak inbox] in await inbox?.refresh() }
+        if kind == "followup", let inbox {
+            inbox.filter = .open
+            if inbox.supported { tab = .inbox }
+            else {
+                let previous = tab
+                Task {
+                    await inbox.refresh()
+                    if self.inbox === inbox, inbox.supported, tab == previous { tab = .inbox }
+                }
+            }
         } else { tab = kind == "job" ? .runs : .usage }
     }
     func suspendForeground() {

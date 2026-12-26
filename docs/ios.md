@@ -154,7 +154,7 @@ to review firesale UI and an ordinarily paired desktop for real scheduling.
 | Pairing, usage rings/details, queue dispatch, run logs, pause/resume | Implemented |
 | Scheduling | Disable in Settings and enable from Usage after confirmation. Requires a fresh snapshot. |
 | Alert categories | Configurable in Settings with a compatible desktop. Times use the phone’s locale. |
-| Follow-ups | Inbox supports review, editing, queuing, snoozing, dismissal, restore and undo. Requires the pending desktop follow-ups API (jf-followups d27cc471 or compatible). Test in Explore demo without that API. |
+| Follow-ups | Inbox supports review, editing, queuing, snoozing, dismissal, restore and undo. Appears in Explore demo and when the paired desktop confirms support. Hidden on older desktops and in the hosted demo. |
 | Account firesale start/stop and duration selection | Implemented |
 | Task enable/disable and dispatch | Implemented |
 | Run event timeline and read markers | Implemented |
