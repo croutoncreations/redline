@@ -498,3 +498,24 @@ func TestDeviceCategoryFilters(t *testing.T) {
 		t.Fatalf("woken: %v", transport.tokens)
 	}
 }
+
+// The list sees the original preference. A wake may wait in the queue while
+// the user mutes its category, so the worker must check the current preference.
+type newlyMutedStore struct{ *memoryStore }
+
+func (s newlyMutedStore) ActivePushRegistration(ctx context.Context, issuer, id string) (store.PushRegistration, bool, error) {
+	r, active, err := s.memoryStore.ActivePushRegistration(ctx, issuer, id)
+	r.Muted = "jobs"
+	return r, active, err
+}
+
+func TestMutedWhileQueuedDoesNotWakeDevice(t *testing.T) {
+	transport := &recordingTransport{gate: make(chan struct{})}
+	close(transport.gate)
+	data := newlyMutedStore{&memoryStore{registrations: []store.PushRegistration{{DeviceSessionID: "phone", Token: "phone"}}}}
+	d := NewDispatcher(data, "", transport, nil)
+	defer d.Close()
+	if result := d.Dispatch(t.Context(), 42, "run.started", true); result.Woken != 0 || len(transport.tokens) != 0 {
+		t.Fatalf("sent a muted wake: %+v", result)
+	}
+}
