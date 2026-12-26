@@ -68,6 +68,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- `redline later` and `redline task add --profile auto` run with `GIT_DIR` or `GIT_WORK_TREE` set (for
+  example from a Git hook) no longer match the profile against the wrong directory, which could queue
+  the job for another repository.
 - A service started with `GIT_DIR`, `GIT_WORK_TREE` or similar set (for example from a Git hook) no longer passes them to agent runs, workspace hooks or DevX. An agent's commits could land in that other repository instead of its workspace.
 - Disabling a running job, or retrying a job that isn't waiting for a retry, now answers 409
   conflict and names the job's state, instead of saying the job was not found.
