@@ -11,6 +11,7 @@ import (
 	"github.com/croutoncreations/redline/internal/capacity"
 	"github.com/croutoncreations/redline/internal/decision"
 	"github.com/croutoncreations/redline/internal/store"
+	"github.com/croutoncreations/redline/internal/store/storetest"
 )
 
 func claudeSnapshot(account string, at time.Time, weekly float64) decision.UsageSnapshot {
@@ -23,7 +24,7 @@ func claudeSnapshot(account string, at time.Time, weekly float64) decision.Usage
 // Two accounts of one provider must never read each other's numbers, even
 // when one was sampled more recently.
 func TestTwoAccountsOfOneProviderStayIsolated(t *testing.T) {
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +60,7 @@ func TestTwoAccountsOfOneProviderStayIsolated(t *testing.T) {
 }
 
 func TestTokenObservationsAreScopedToAccount(t *testing.T) {
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +172,7 @@ INSERT INTO token_observations (
 // accounts they stay unowned, since nothing says whose they were.
 func TestLegacyUsageIsAdoptedOnlyByASoleAccount(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "redline.db")
-	db, err := store.Open(path)
+	db, err := storetest.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +215,7 @@ func TestLegacyUsageIsAdoptedOnlyByASoleAccount(t *testing.T) {
 	}
 	db.Close()
 	// Restart: the migration is recorded and data persists.
-	reopened, err := store.Open(path)
+	reopened, err := storetest.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}

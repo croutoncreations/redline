@@ -10,7 +10,7 @@ import (
 	"github.com/croutoncreations/redline/internal/harness"
 )
 
-func claudeEnv(t *testing.T, profileDir string) []string {
+func claudeRunEnvironment(t *testing.T, profileDir string) []string {
 	t.Helper()
 	// A CLAUDE_CONFIG_DIR inherited from the service's own environment.
 	t.Setenv("CLAUDE_CONFIG_DIR", "/inherited/should-not-leak")
@@ -24,8 +24,13 @@ func claudeEnv(t *testing.T, profileDir string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return runner.command.Env
+}
+
+func claudeEnv(t *testing.T, profileDir string) []string {
+	t.Helper()
 	var found []string
-	for _, entry := range runner.command.Env {
+	for _, entry := range claudeRunEnvironment(t, profileDir) {
 		if strings.HasPrefix(entry, "CLAUDE_CONFIG_DIR=") {
 			found = append(found, entry)
 		}
