@@ -47,7 +47,13 @@ reset time. When a five-hour limit exists, Redline shows that too.
 Open **Usage** to see every account. On subscription cards, the outer ring shows weekly
 capacity remaining and the inner ring shows the five-hour window. The white marks show
 even pacing. Select a card for reset times, the scheduler's decision, and account controls.
-Choose **Bars** for a linear view.
+Choose **Bars** for a linear view. Antigravity lists Gemini and Claude & GPT separately.
+Claude Duet shows its reported balance alongside the weekly allowance.
+
+Select **Settings** to review automatic scheduling, window primers and banked reset
+preferences. An enabled primer can spend allowance even while scheduling is off.
+After a usage limit, **Queue** shows whether the job will resume the same session or
+start over when capacity returns.
 
 Usage monitoring does not enable automatic dispatch.
 

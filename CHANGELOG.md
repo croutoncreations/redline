@@ -24,8 +24,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Changed
 
 - The desktop dashboard now opens on a searchable job queue with editable templates,
-  profile search and grouped usage rings. Switch to Classic to keep the previous
-  layout in this browser.
+  profile search and grouped usage rings. The queue shows when a job can resume or
+  restart after a usage limit. Settings includes scheduling, window primers and banked
+  resets. Switch to Classic to keep the previous layout in this browser.
 
 - `redline demo serve` errors now start with the command and name the failing value: the address that is already in use (with a hint to pick another), the state directory that is not empty, or the scenario that does not exist.
 

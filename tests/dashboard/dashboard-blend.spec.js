@@ -328,3 +328,179 @@ test('refreshing profiles preserves a chosen account or clears a removed one', a
   await expect(picker).toHaveValue('');
   await expect(page.locator('#task-profile')).toHaveValue('');
 });
+
+test('queued jobs distinguish continuing and restarting after a limit, including scheduler holds', async ({
+  page,
+}) => {
+  const dashboard = dashboardFixture();
+  const task = dashboard.tasks[0];
+  task.retry_not_before = '2026-07-20T22:00:00Z';
+  task.resume_run_id = 'run-limited';
+  await open(page, { dashboard });
+  const row = page.locator('.jobLive');
+  await expect(row).toContainText('Resumes in 3 hrs');
+  await expect(row).toContainText('continues after reset');
+  delete task.resume_run_id;
+  await emit(page, dashboard);
+  await expect(row).toContainText('Retry after');
+  await expect(row).toContainText('restarts after reset');
+  dashboard.scheduler.enabled = false;
+  await emit(page, dashboard);
+  await expect(row).toContainText('Scheduler off');
+  await expect(row).not.toContainText('Retry after');
+});
+
+test('scheduling changes require confirmation from the new header and settings', async ({
+  page,
+}) => {
+  const dashboard = dashboardFixture();
+  dashboard.scheduler.enabled = false;
+  const state = await open(page, { dashboard });
+  await page.click('#scheduleState');
+  await page.click('#settingsEnable');
+  expect(state.requests).toEqual([]);
+  await page.click('#scheduler-enable');
+  await expect(page.locator('#scheduleState')).toHaveText('Auto-run on');
+  await page.click('#settings');
+  await page.click('#scheduler-stop');
+  await page.click('#scheduler-stop-dialog [value=cancel]');
+  expect(dashboard.scheduler.enabled).toBe(true);
+  await page.click('#settings');
+  await page.click('#scheduler-stop');
+  await page.click('#scheduler-stop-dialog [value=disable]');
+  await expect(page.locator('#scheduleState')).toHaveText('Auto-run off');
+});
+
+for (const start of [true, false])
+  test(
+    'first job ' +
+      (start ? 'starts only that job' : 'stays queued') +
+      ' after explicit review',
+    async ({ page }) => {
+      const dashboard = dashboardFixture();
+      dashboard.tasks = [];
+      dashboard.runs = [];
+      dashboard.scheduler.enabled = false;
+      const state = await open(page, { dashboard, waitForReady: false });
+      await page.waitForSelector('#quickProfile option:nth-child(2)', {
+        state: 'attached',
+      });
+      await page.fill('#draftPrompt', 'First task');
+      await page.click('#quickProfileSearch');
+      await page.press('#quickProfileSearch', 'Enter');
+      await page.click('#composeLive .primary-button');
+      await expect(page.locator('#task-schedule')).toBeVisible();
+      await page.locator('#task-schedule').setChecked(start);
+      await page.click('#save-task');
+      await expect(page.locator('#task-dialog')).toBeHidden();
+      await expect.poll(() => dashboard.scheduler.enabled).toBe(start);
+      expect(
+        state.requests.find((r) => r.path === '/v1/tasks').body
+          .require_scheduler_off,
+      ).toBe(true);
+      expect(
+        state.requests
+          .filter((r) => r.path === '/v1/scheduler/enable')
+          .map((r) => r.onlyTask),
+      ).toEqual(start ? ['created-task'] : []);
+      await expect(page.locator('#draftPrompt')).toHaveValue('');
+    },
+  );
+
+test('usage labels Antigravity model groups, active primers and fresh Duet balances', async ({
+  page,
+}) => {
+  const dashboard = dashboardFixture();
+  const base = dashboard.providers[0];
+  const partner = {
+    ...base,
+    id: 'partner',
+    label: 'Work',
+    provider: 'antigravity',
+    antigravity_pool: 'partner',
+    primer: {
+      supported: true,
+      antigravity_partner: true,
+      timezone: 'UTC',
+      settings: {
+        enabled: true,
+        mode: 'reset',
+        model: 'claude',
+        times: [],
+        days: [],
+      },
+    },
+  };
+  const duet = {
+    ...base,
+    id: 'duet',
+    provider: 'duet',
+    display_balance: '123 credits left',
+  };
+  dashboard.providers.push(
+    partner,
+    {
+      ...base,
+      id: 'gemini',
+      label: 'Work',
+      provider: 'antigravity',
+      antigravity_pool: 'gemini',
+    },
+    duet,
+  );
+  await open(page, { dashboard });
+  await page.click('a[data-view=Usage]');
+  for (const style of ['rings', 'bars']) {
+    await page.click('[data-style=' + style + ']');
+    await expect(page.locator('[data-account=partner]')).toContainText(
+      'Work · Claude & GPT',
+    );
+    await expect(page.locator('[data-account=gemini]')).toContainText(
+      'Work · Gemini',
+    );
+    await expect(page.locator('[data-account=duet]')).toContainText(
+      '123 credits left',
+    );
+    await expect(page.locator('[data-account=partner]')).toContainText(
+      'Window primer on',
+    );
+  }
+  duet.snapshot_stale = true;
+  await emit(page, dashboard);
+  await expect(page.locator('[data-account=duet]')).not.toContainText(
+    '123 credits left',
+  );
+  await page.click('[data-account=partner]');
+  await expect(page.locator('#accountName')).toContainText('Claude & GPT');
+  await page.click('#sheetBody [data-primer-configure]');
+  await expect(page.locator('#primer-intro')).toContainText(
+    'shared Claude and GPT',
+  );
+});
+
+test('banked reset preferences are accessible directly from the account on a phone', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 820 });
+  const dashboard = dashboardFixture();
+  dashboard.providers[0].banked_reset_settings = {
+    provider_account_id: 'claude-main',
+    on_expiry: 'notify',
+    redeem_lead: '1h',
+    remind_before: [],
+    source: 'default',
+    automatic_available: true,
+    reminders_enabled: true,
+  };
+  await open(page, { dashboard });
+  await page.click('[data-account="claude-main"]');
+  await expect(page.locator('#accountReset')).toContainText(
+    'Remind me 1h before',
+  );
+  await page.click('#accountReset');
+  await expect(
+    page.locator('#reset-dialog').getByLabel('Remind me', { exact: true }),
+  ).toBeChecked();
+  await page.click('#cancel-reset');
+  await expect(page.locator('#accountSheet')).toBeVisible();
+});

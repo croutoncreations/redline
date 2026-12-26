@@ -11,6 +11,7 @@ function createDashboardLayout() {
     Activity: "M2 12h5l3-9 4 18 3-9h5",
     Decisions: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2",
     Efficiency: "M3 17l7-7 4 4 7-9m-6 0h6v6",
+    Settings: "M4 7h6m4 0h6M4 17h10m4 0h2M10 5v4h4V5zM14 15v4h4v-4z",
     Profiles: "M3 7h18M3 17h18M8 4v6m8 4v6",
   };
   const icon = (k) =>
@@ -24,14 +25,27 @@ function createDashboardLayout() {
 <dialog id="accountSheet" aria-labelledby="accountName"><div class="dialog-head"><h2 id="accountName"></h2><button id="closeSheet" aria-label="Close">×</button></div><div id="account-error" role="alert" class="error-banner" hidden></div><div id="sheetBody"></div></dialog>`,
   );
   $("#side").prepend($(".brand"));
-  $("#side").append($("#layout-switch"));
+  const settings = $("#settings");
+  settings.classList.remove("refresh");
+  settings.innerHTML = icon("Settings") + "<span>Settings</span>";
+  $("#side").append(settings, $("#layout-switch"));
+  $("#scheduler-stop").insertAdjacentHTML(
+    "afterend",
+    '<button type="button" id="settingsEnable" class="quiet-button" hidden>Enable scheduling…</button>',
+  );
+  click("#settingsEnable", () => {
+    $("#settings-dialog").close();
+    showSchedulerSetup();
+  });
   if (!eff) $(".brand").href = "#Queue";
   click("#profilesLink", () => $("#manage-profiles").click());
   add(
     ".topbar",
     "afterbegin",
-    (eff ? '<span id="pageTitle"></span>' : '<h1 id="pageTitle"></h1>') + '<span id="scheduleState"></span>',
+    (eff ? '<span id="pageTitle"></span>' : '<h1 id="pageTitle"></h1>') +
+      '<button type="button" id="scheduleState" aria-haspopup="dialog" title="Scheduling settings" disabled></button>',
   );
+  click("#scheduleState", () => settings.click());
   add(
     ".summary-rail",
     "beforebegin",
@@ -311,7 +325,8 @@ function createDashboardLayout() {
     "repo-change",
   ])
     advanced.lastChild.append($("#task-" + name).closest("label"));
-  $("#task-enabled-field").before(advanced);
+  $("#task-schedule-field").before(advanced);
+  $("#task-enabled-field").after($("#task-schedule-field"));
   $("#task-prompt").closest("label").before($("#task-name").closest("label"));
   const templateNote = document.createElement("small");
   templateNote.className = "field-note";
@@ -616,28 +631,24 @@ function createDashboardLayout() {
       filtered
         .slice(start, start + pageSize)
         .map((t) => {
-          const status =
-            !latestDashboard.scheduler.enabled &&
-            t.enabled &&
-            t.state === "queued"
-              ? "Scheduler off"
+          const schedule = taskSchedule(t);
+          const status = schedule.schedulerOff
+            ? "Scheduler off"
+            : schedule.retryNotBefore
+              ? schedule.status
               : title(t.state);
-          const cycle =
-            t.type === "recurring" ? duration(t.min_interval) : "Once";
+          const waiting = schedule.retryNotBefore && !schedule.schedulerOff;
           const details = [
             t.provider_account_id,
             t.execution_profile_id,
             t.model || t.harness_type,
-            cycle,
+            schedule.recurrence,
             t.require_repo_change ? "Code changes only" : "",
-            t.type === "recurring" && t.firesale_min_interval
-              ? "Firesale " + duration(t.firesale_min_interval)
-              : "",
           ]
             .filter(Boolean)
             .join(" · ");
           const tier = html(dispatchTierLabel(t.dispatch_tier || "behind"));
-          return `<button class="jobLive" title="${html(t.id + " · " + details)}" data-job="${html(t.id)}"><span class="priority">P${html(t.priority)}</span><span class="jobTitle"><strong>${html(t.name)}</strong><small>${html(details)}</small><small class="compactRule"><span>P${html(t.priority)} · </span>${tier}</small></span><span class="timeRule">${tier}</span><span class="status ${html(t.state)}">${html(status)}</span><span>›</span></button>`;
+          return `<button class="jobLive${waiting ? " held" : ""}" title="${html(t.id + " · " + details)}" data-job="${html(t.id)}"><span class="sr-only">Manage </span><span class="priority">P${html(t.priority)}</span><span class="jobTitle"><strong>${html(t.name)}</strong><small>${html(details)}</small><small class="compactRule"><span>P${html(t.priority)} · </span>${tier}</small></span><span class="timeRule">${tier}</span><span class="status ${html(schedule.statusClass)}"${waiting ? ' data-testid="usage-limit-hold"' : ""}>${html(status)}</span><span>›</span></button>`;
         })
         .join("") || '<p class="empty">No matching jobs.</p>',
     );
@@ -682,9 +693,19 @@ function createDashboardLayout() {
     const el = all("#usage-strip [data-provider-id]:not(.cursor-compact)").find(
       (el) => el.dataset.providerId === p.id,
     );
-    const standard =
-      el?.querySelector(".provider-trigger")?.innerHTML || html(p.id);
     const ring = chart === "rings" && !extra(p);
+    const summary = ring
+      ? null
+      : el?.querySelector(".provider-trigger")?.cloneNode(true);
+    if (summary) {
+      if (antigravityPool(p))
+        summary.querySelector(".provider-account").textContent =
+          accountTitle(p);
+      summary
+        .querySelector(".provider-summary")
+        ?.insertAdjacentHTML("beforeend", accountNotes(p));
+    }
+    const standard = summary?.innerHTML || html(p.id);
     return `<button type="button" data-account="${html(p.id)}" class="liveAccount ${ring ? "radial" : "linear"}">${ring ? ringSummary(p) : standard}<span aria-hidden="true">›</span></button>`;
   }
   function creditRow(p) {
@@ -805,6 +826,12 @@ function createDashboardLayout() {
         .map((c) => `<div class="accountColumn">${c.join("")}</div>`)
         .join("") || '<p class="empty">Waiting for account data.</p>',
     );
+    for (const trigger of all(
+      "#families [data-account],#families [data-cursor]",
+    )) {
+      trigger.setAttribute("aria-haspopup", "dialog");
+      trigger.setAttribute("aria-controls", "accountSheet");
+    }
   }
   function sheetContent() {
     const p = latestDashboard.providers.find((item) => item.id === selected);
@@ -830,7 +857,7 @@ function createDashboardLayout() {
       : [];
     const index = peers.indexOf(p);
     $("#accountName").textContent = p
-      ? providerName(p.provider) + " · " + (p.label || p.id)
+      ? providerName(p.provider) + " · " + accountTitle(p)
       : "Grok · Cursor usage";
     const hero =
       p && !extra(p)
@@ -839,7 +866,7 @@ function createDashboardLayout() {
     if (p) loadCapacityEvidence(card);
     body.innerHTML =
       (peers.length > 1
-        ? `<div class="switchAccount"><button type="button" aria-label="Previous account" ${index === 0 ? "disabled" : ""}>‹</button><select aria-label="Select account">${peers.map((item) => `<option value="${html(item.id)}" ${item.id === selected ? "selected" : ""}>${html(item.label || item.id)}</option>`).join("")}</select><small>${index + 1} / ${peers.length}</small><button type="button" aria-label="Next account" ${index === peers.length - 1 ? "disabled" : ""}>›</button></div>`
+        ? `<div class="switchAccount"><button type="button" aria-label="Previous account" ${index === 0 ? "disabled" : ""}>‹</button><select aria-label="Select account">${peers.map((item) => `<option value="${html(item.id)}" ${item.id === selected ? "selected" : ""}>${html(accountTitle(item))}</option>`).join("")}</select><small>${index + 1} / ${peers.length}</small><button type="button" aria-label="Next account" ${index === peers.length - 1 ? "disabled" : ""}>›</button></div>`
         : "") + hero;
     if (peers.length > 1) {
       const jump = (id) => {
@@ -856,6 +883,20 @@ function createDashboardLayout() {
         jump(peers[index + 1].id);
     }
     body.append(detail);
+    if (p?.banked_reset_settings) {
+      const reset = document.createElement("button");
+      reset.id = "accountReset";
+      reset.className = "quiet-button";
+      const rule = p.banked_reset_settings;
+      reset.textContent =
+        "Banked resets · " +
+        (rule.on_expiry === "redeem" && !rule.automatic_available
+          ? "Automatic use unavailable"
+          : resetAction(rule)) +
+        " ›";
+      reset.onclick = () => openResetSettings(p.id);
+      body.append(reset);
+    }
 
     if (p) {
       const count = latestDashboard.tasks.filter(
@@ -943,6 +984,9 @@ function createDashboardLayout() {
         error(e.message);
       });
     }
+    $("#settingsEnable").hidden = data.scheduler.enabled;
+    $("#scheduleState").classList.toggle("enabled", data.scheduler.enabled);
+    $("#scheduleState").disabled = false;
     $("#scheduleState").textContent = data.scheduler.enabled
       ? "Auto-run on"
       : "Auto-run off";

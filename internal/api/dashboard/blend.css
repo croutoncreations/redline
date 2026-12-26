@@ -1259,3 +1259,120 @@ dialog::backdrop {
     right: -38px;
   }
 }
+
+/* Scheduling changes still go through the shared confirmation dialogs. */
+#side #settings {
+  width: auto;
+  height: auto;
+  justify-content: flex-start;
+  margin-block: 0 4px;
+}
+#scheduleState {
+  font-family: inherit;
+  cursor: pointer;
+  background: var(--panel);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+#scheduleState::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  background: var(--muted);
+  border-radius: 50%;
+}
+#scheduleState.enabled::before {
+  background: var(--green);
+}
+#scheduleState:hover {
+  border-color: var(--muted);
+  color: var(--text);
+}
+#settings-dialog {
+  width: min(460px, 94vw);
+  max-height: 90dvh;
+  padding: 24px;
+  border-radius: 18px;
+}
+#settings-dialog section {
+  margin-top: 22px;
+  padding-top: 18px;
+}
+#settings-dialog h3 {
+  margin: 0;
+}
+#settings-dialog p {
+  margin: 10px 0 14px;
+  line-height: 1.5;
+}
+#settings-dialog section button {
+  padding: 12px;
+  background: var(--panel-2);
+  min-width: 0;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#settings-dialog section b {
+  color: #a0dccd;
+  font-size: 12px;
+}
+#settings-dialog section button:hover {
+  border-color: var(--muted);
+}
+#task-schedule-field {
+  padding: 12px;
+  border: 1px solid #694e33;
+  border-radius: 10px;
+  background: #2b241e;
+  color: #f3d4a8;
+  line-height: 1.5;
+}
+#accountReset {
+  display: flex;
+  margin-top: 15px;
+  white-space: normal;
+  height: auto;
+  text-align: left;
+}
+.liveAccount .primerOn,
+.liveAccount .duetBalance,
+.heroRing .duetBalance {
+  color: #93d7cc;
+  margin-top: 5px;
+}
+.jobLive.held .status {
+  white-space: normal;
+  max-width: 150px;
+  line-height: 1.4;
+}
+.jobLive.held .jobTitle small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 940px) {
+  #side #settings {
+    margin: 0 0 0 auto;
+    padding: 9px;
+  }
+  #side #layout-switch {
+    margin-left: 0;
+  }
+}
+@media (max-width: 730px) {
+  #side #settings span {
+    display: none;
+  }
+  .jobLive.held .status {
+    max-width: 94px;
+  }
+  #task-form .form-footer {
+    flex-wrap: wrap;
+  }
+  #task-form #save-task {
+    white-space: normal;
+    height: auto;
+    min-height: 38px;
+  }
+}

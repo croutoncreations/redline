@@ -111,10 +111,29 @@ function windowsFor(p) {
 function paceLine(label, d) {
   return `<span class="paceLine"><span>${label}</span>${d ? `<span class="${d.state}">${d.label}</span><span>↻ ${d.reset}</span>` : "<span>Unavailable</span>"}</span>`;
 }
+function accountTitle(p) {
+  const pool = antigravityPool(p);
+  const name = p.label || p.id;
+  return pool && pool !== name ? name + " · " + pool : name;
+}
+function accountNotes(p) {
+  const balance =
+    p.display_balance &&
+    !p.snapshot_stale &&
+    !signedOut(p) &&
+    p.account_status !== "signed_out" &&
+    p.snapshot?.weekly
+      ? `<small class="duetBalance">${escapeHTML(p.display_balance)}</small>`
+      : "";
+  const primer = p.primer?.settings?.enabled
+    ? '<small class="primerOn">Window primer on</small>'
+    : "";
+  return balance + primer;
+}
 function ringSummary(p, large = false) {
   const [week, short] = windowsFor(p);
   const pressure = providerPressure(p);
-  const name = p.label || p.id;
+  const name = accountTitle(p);
   const warning = p.snapshot_stale || p.account_status === "signed_out";
   const status = warning
     ? p.account_status === "signed_out"
@@ -132,7 +151,7 @@ function ringSummary(p, large = false) {
           ? paceLine("5-hour", short)
           : '<span class="paceLine"><span>5-hour</span><span>Not reported</span></span>')
       : `<small class="behind">${escapeHTML(status)}</small>`;
-  return `${capacityRing(week, short)}<span class="ringCopy"><strong title="${escapeHTML(name)}">${escapeHTML(name)}</strong>${info}${large ? "" : pendingResetNote(p)}${large ? "" : `<small>${escapeHTML([p.snapshot?.plan, !week && !short ? "" : p.paused ? "Paused" : p.active_runs ? p.active_runs + " running" : pressure.label].filter(Boolean).join(" · "))}</small>`}</span>`;
+  return `${capacityRing(week, short)}<span class="ringCopy"><strong title="${escapeHTML(name)}">${escapeHTML(name)}</strong>${info}${accountNotes(p)}${large ? "" : pendingResetNote(p)}${large ? "" : `<small>${escapeHTML([p.snapshot?.plan, !week && !short ? "" : p.paused ? "Paused" : p.active_runs ? p.active_runs + " running" : pressure.label].filter(Boolean).join(" · "))}</small>`}</span>`;
 }
 
 // Same order as the labeled model pool rows. No denominator means no ring.
