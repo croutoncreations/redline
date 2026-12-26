@@ -58,6 +58,15 @@ final class InboxTests: XCTestCase {
         XCTAssertFalse(stale)
     }
 
+    func testDefaultCanQueueWhileWaitingForCapacity() throws {
+        let options = try MobileJSON.decode(FollowupTargets.self, from: """
+        {"default_profile_id":"studio","targets":[
+          {"profile_id":"studio","available":true,"runs_now":false,"waiting":"Waiting for capacity"}]}
+        """)
+        XCTAssertTrue(options.canQueue(on: ""))
+        XCTAssertEqual(options.defaultDetail, "studio · Waiting for capacity")
+    }
+
     func testUnavailableDefaultRequiresAnExplicitAvailableProfile() throws {
         let options = try MobileJSON.decode(FollowupTargets.self, from: """
         {"default_target":"source","default_error":"Offline","targets":[

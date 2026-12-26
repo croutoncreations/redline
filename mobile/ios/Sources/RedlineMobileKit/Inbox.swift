@@ -44,10 +44,15 @@ public struct FollowupTargets: Decodable, Sendable {
         public let profileId: String
         public let accountLabel, accountId, reason, model, harnessType: String?
         public let weeklyRemaining: Double?
-        public let available, known, source: Bool?
+        public let available, known, source, runsNow: Bool?
+        public let waiting: String?
         public var label: String { [accountLabel, accountId, profileId].compactMap { $0 }.first { !$0.isEmpty } ?? profileId }
         public var detail: String {
             guard available == true else { return reason ?? "Unavailable" }
+            if runsNow == false {
+                if let waiting, !waiting.isEmpty { return waiting }
+                return "Waiting"
+            }
             guard known == true, let weeklyRemaining else { return "Usage unknown" }
             return weeklyRemaining.formatted(.percent.precision(.fractionLength(0))) + " left"
         }
@@ -66,8 +71,8 @@ public struct FollowupTargets: Decodable, Sendable {
         }
     }
     public var defaultDetail: String {
-        if let target = targets?.first(where: { $0.id == defaultProfileId }) { return "\(target.label) right now" }
-        return defaultError ?? "No account can run it now"
+        if let target = targets?.first(where: { $0.id == defaultProfileId }) { return "\(target.label) · \(target.detail)" }
+        return defaultError ?? "No default account available"
     }
 }
 public struct FollowupSettings: Decodable, Sendable { public let requireReview: Bool }
