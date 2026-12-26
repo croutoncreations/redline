@@ -471,7 +471,7 @@ func (d *DefaultCredentials) codex(ctx context.Context, readOnly bool) (Credenti
 func (d *DefaultCredentials) request(ctx context.Context, method, endpoint, contentType string, body []byte) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, errors.New("invalid token endpoint URL")
 	}
 	req.Header.Set("Content-Type", contentType)
 	client := d.HTTPClient
@@ -480,7 +480,15 @@ func (d *DefaultCredentials) request(ctx context.Context, method, endpoint, cont
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		// url.Error includes the full request URL, which can carry secrets.
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		var transport *url.Error
+		if errors.As(err, &transport) && transport.Timeout() {
+			return nil, fmt.Errorf("%s %s: %w", method, endpointLabel(endpoint), context.DeadlineExceeded)
+		}
+		return nil, fmt.Errorf("%s %s failed; check connectivity and TLS settings", method, endpointLabel(endpoint))
 	}
 	defer resp.Body.Close()
 	response, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -497,32 +505,33 @@ func (d *DefaultCredentials) request(ctx context.Context, method, endpoint, cont
 	return response, nil
 }
 
-// endpointLabel names an endpoint by host and path only, so a URL that
-// carries userinfo or a query never reaches an error message.
+// Show only the host and known token paths. Custom paths may carry secrets.
 func endpointLabel(endpoint string) string {
 	parsed, err := url.Parse(endpoint)
 	if err != nil || parsed.Host == "" {
 		return "the token endpoint"
 	}
-	return parsed.Host + parsed.Path
+	switch parsed.Path {
+	case "/v1/oauth/token", "/oauth/token":
+		return parsed.Host + parsed.Path
+	}
+	return parsed.Host
 }
 
-// oauthErrorCode returns the RFC 6749 "error" code (invalid_grant,
-// invalid_client, ...) from a failed token response when it is a short
-// identifier. Anything else in the body is dropped: it could echo a token.
+// OAuth error values can contain arbitrary provider text. Only show known codes.
 func oauthErrorCode(body []byte) string {
 	var parsed struct {
 		Error string `json:"error"`
 	}
-	if json.Unmarshal(body, &parsed) != nil || parsed.Error == "" || len(parsed.Error) > 40 {
-		return ""
-	}
-	for _, r := range parsed.Error {
-		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_') {
-			return ""
+	if json.Unmarshal(body, &parsed) == nil {
+		switch parsed.Error {
+		case "invalid_request", "invalid_client", "invalid_grant", "unauthorized_client",
+			"unsupported_grant_type", "invalid_scope", "access_denied", "server_error",
+			"temporarily_unavailable", "refresh_token_reused", "refresh_token_expired":
+			return parsed.Error
 		}
 	}
-	return parsed.Error
+	return ""
 }
 
 // describeJSONError says where decoding failed without quoting the
@@ -534,7 +543,7 @@ func describeJSONError(err error) string {
 	}
 	var typed *json.UnmarshalTypeError
 	if errors.As(err, &typed) {
-		return fmt.Sprintf("field %q should be %s but is %s", typed.Field, typed.Type, typed.Value)
+		return fmt.Sprintf("field %q should be %s at byte %d", typed.Field, typed.Type, typed.Offset)
 	}
 	return "truncated or unreadable"
 }

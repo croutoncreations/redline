@@ -518,3 +518,25 @@ func TestFirstFileStoreErrorsNamePaths(t *testing.T) {
 		t.Fatalf("err = %v, want errCredentialsChanged naming %s", err, present)
 	}
 }
+
+func TestRefreshDiagnosticsRedactUntrustedValues(t *testing.T) {
+	if got := oauthErrorCode([]byte(`{"error":"secret123","error_description":"expired"}`)); got != "" {
+		t.Errorf("echoed an unknown error value")
+	}
+	if got := endpointLabel("https://user:secret@example.org/secret?key=secret"); got != "example.org" {
+		t.Errorf("expected only the host for a custom endpoint")
+	}
+	var doc struct {
+		Count int `json:"count"`
+	}
+	err := json.Unmarshal([]byte(`{"count":9999999999999999999999999}`), &doc)
+	if err == nil || strings.Contains(describeJSONError(err), "99999") {
+		t.Error("numeric contents appeared in the diagnostic")
+	}
+	d := &DefaultCredentials{}
+	for _, address := range []string{"://secret", "invalid://example.org/oauth/token?key=secret"} {
+		if _, err := d.request(t.Context(), http.MethodPost, address, "application/json", nil); err == nil || strings.Contains(err.Error(), "secret") {
+			t.Error("invalid endpoint or transport error not redacted")
+		}
+	}
+}
