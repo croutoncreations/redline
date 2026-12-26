@@ -404,7 +404,7 @@ func (m Manager) prepareCommand(
 		return domain.Workspace{}, fmt.Errorf("workspace_provider \"command\" requires prepare_command to be set, got empty value")
 	}
 	var stdout bytes.Buffer
-	_, stderr, closeLogs, err := m.artifactWriters(runID, "prepare")
+	stdoutLog, stderr, closeLogs, err := m.artifactWriters(runID, "prepare")
 	if err != nil {
 		return domain.Workspace{}, err
 	}
@@ -420,11 +420,19 @@ func (m Manager) prepareCommand(
 		),
 		Stdout: &stdout, Stderr: stderr,
 	})
+	// A successful command returns structured workspace metadata. Keep it out
+	// of the log stream, even if validation of the returned directory fails.
+	failed := func(cause error) (domain.Workspace, error) {
+		if _, writeErr := stdoutLog.Write(stdout.Bytes()); writeErr != nil {
+			return domain.Workspace{}, fmt.Errorf("%w (write prepare stdout log: %w)", cause, writeErr)
+		}
+		return domain.Workspace{}, fmt.Errorf("%w%s", cause, m.hookLogHint(runID, "prepare"))
+	}
 	if err != nil {
-		return domain.Workspace{}, fmt.Errorf("run prepare command in %s: %w", profile.Repository, err)
+		return failed(fmt.Errorf("run prepare command in %s: %w", profile.Repository, err))
 	}
 	if exitCode != 0 {
-		return domain.Workspace{}, fmt.Errorf("prepare command exited with code %d in %s%s", exitCode, profile.Repository, m.hookLogHint(runID, "prepare"))
+		return failed(fmt.Errorf("prepare command exited with code %d in %s", exitCode, profile.Repository))
 	}
 	var result struct {
 		WorkingDirectory string            `json:"working_directory"`
@@ -433,7 +441,7 @@ func (m Manager) prepareCommand(
 		Metadata         map[string]string `json:"metadata"`
 	}
 	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
-		return domain.Workspace{}, fmt.Errorf("decode prepare command output as JSON with working_directory (%s; contents are not echoed because they may hold secrets)", describeOutput(stdout.String()))
+		return failed(fmt.Errorf("decode prepare command output as JSON with working_directory (%s; contents are not echoed because they may hold secrets)", describeOutput(stdout.String())))
 	}
 	if err := requireDirectory(result.WorkingDirectory); err != nil {
 		return domain.Workspace{}, fmt.Errorf("prepare command returned an unusable working_directory: %w", err)

@@ -521,11 +521,14 @@ func (s *Server) dashboardData(ctx context.Context) (dashboardResponse, error) {
 			WeeklyPolicy: configured.WeeklyPolicy, SessionReserve: configured.EffectiveSessionReserve(),
 			AntigravityPool: configured.EffectiveAntigravityPool()}
 		selection, selectionErr := s.effectiveProviderPolicy(ctx, id)
-		if selectionErr != nil {
+		// A removed policy holds only this account. The dashboard stays up,
+		// because it is where the override gets changed.
+		policyMissing := errors.Is(selectionErr, errPolicyNotConfigured)
+		if selectionErr != nil && !policyMissing {
 			return dashboardResponse{}, selectionErr
 		}
 		item.Policy, item.PolicySource = selection.Policy, selection.Source
-		if thresholds, thresholdsErr := selection.Definition.DecisionThresholds(); thresholdsErr == nil {
+		if thresholds, thresholdsErr := selection.Definition.DecisionThresholds(); thresholdsErr == nil && !policyMissing {
 			scheduling := &dashboardScheduling{
 				RollingReserve: selection.Definition.RollingReserve,
 				TriggerMargin:  selection.Definition.TriggerMargin,
@@ -623,7 +626,7 @@ func (s *Server) dashboardData(ctx context.Context) (dashboardResponse, error) {
 		if decisionsErr != nil {
 			return dashboardResponse{}, decisionsErr
 		}
-		if len(decisions) > 0 {
+		if len(decisions) > 0 && !policyMissing {
 			var latest decisionResponse
 			if unmarshalErr := json.Unmarshal(decisions[0].DecisionJSON, &latest); unmarshalErr == nil {
 				item.LatestDecision = &dashboardDecision{
@@ -641,6 +644,9 @@ func (s *Server) dashboardData(ctx context.Context) (dashboardResponse, error) {
 				createdAt := decisions[0].CreatedAt
 				item.LatestDecisionAt = &createdAt
 			}
+		}
+		if policyMissing {
+			item.Error = fmt.Sprintf("Dispatch held: %v. Choose another dispatch policy.", selectionErr)
 		}
 		item.PendingReset = pendingResetFor(result.ResetSignal, id, configured.Provider, s.now())
 		item.AccountStatus = accountStatus(item)

@@ -36,6 +36,23 @@ test('an OpenUsage card with no local login says dispatch is held and why', asyn
   await expect(card).toContainText('redline account add-profile');
 });
 
+test('an override naming a removed policy stays selected so Default can replace it', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  const [claude] = dashboard.providers;
+  claude.policy = 'removed';
+  claude.policy_source = 'override';
+  claude.error = 'Dispatch held: policy "removed" is not configured. Choose another dispatch policy.';
+  await loadDashboard(page, { dashboard });
+  await page.getByRole('button', { name: 'Show Claude usage details' }).click();
+  const card = page.locator('[data-provider-id="claude-main"]');
+  await expect(card.locator('.source-error').first()).toContainText('not configured');
+  const select = card.locator('[data-provider-policy]');
+  await expect(select).toHaveValue('removed');
+  const patched = page.waitForRequest(request => request.method() === 'PATCH' && request.url().endsWith('/claude-main/policy'));
+  await select.selectOption('');
+  expect((await patched).postDataJSON()).toEqual({ policy: '' });
+});
+
 test('an unreadable active five-hour window is unavailable, never unrestricted', async ({ page }) => {
   const dashboard = dashboardFixture();
   const [claude] = dashboard.providers;
@@ -577,15 +594,17 @@ test('edits and clears an existing firesale interval', async ({ page }) => {
   await expect(page.locator('#task-tier')).toHaveValue('firesale');
   await expect(page.locator('#task-firesale-interval')).toHaveValue('10m');
   await page.locator('#task-firesale-interval').fill('');
+  const patch = page.waitForRequest(request => request.method() === 'PATCH' && request.url().endsWith('/v1/tasks/audit-auth'));
   await page.getByRole('button', { name: 'Save changes' }).click();
-  expect(state.requests.find(item => item.path === '/v1/tasks/audit-auth' && item.method === 'PATCH').body).toMatchObject({ dispatch_tier: 'firesale', firesale_min_interval: '' });
+  expect((await patch).postDataJSON()).toMatchObject({ dispatch_tier: 'firesale', firesale_min_interval: '' });
 });
 
 test('saving an ordinary job omits the firesale interval for older daemons', async ({ page }) => {
-  const state = await loadDashboard(page);
+  await loadDashboard(page);
   await page.locator('[data-task="audit-auth"]').click();
+  const patch = page.waitForRequest(request => request.method() === 'PATCH' && request.url().endsWith('/v1/tasks/audit-auth'));
   await page.getByRole('button', { name: 'Save changes' }).click();
-  const body = state.requests.find(item => item.path === '/v1/tasks/audit-auth' && item.method === 'PATCH').body;
+  const body = (await patch).postDataJSON();
   expect(body).not.toHaveProperty('firesale_min_interval');
 });
 
