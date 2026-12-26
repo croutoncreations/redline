@@ -109,6 +109,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - A Hermes job whose turn ends in an error or is interrupted is now marked failed, with the reason, instead of completed.
 - Run summaries no longer skip the first line of an output log that is exactly one byte larger than the 512 KiB summary window.
+- `redline demo serve` now refuses Redline's production port when it is written with leading zeros, such as `127.0.0.1:07436`.
 - Usage history now keeps both accounts’ token counts when two accounts share a source ID.
 - Codex usage no longer reads as a full allowance when a usage window arrives without its used percentage; Redline now treats that response as incomplete and waits.
 - Codex jobs no longer pause an account when a failed run's command output or agent message says
