@@ -210,6 +210,10 @@ type fixtureRepo struct {
 
 func newFixtureRepo(t *testing.T) *fixtureRepo {
 	t.Helper()
+	// Each fixture is a private temp repo and the tests share no process
+	// state, so they run concurrently; each spends ~1s in git and go test
+	// subprocesses.
+	t.Parallel()
 	for _, tool := range []string{"git", "go"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skipf("%s not available", tool)
