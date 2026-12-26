@@ -535,3 +535,16 @@ test('banked reset preferences are accessible directly from the account on a pho
   await page.click('#cancel-reset');
   await expect(page.locator('#accountSheet')).toBeVisible();
 });
+
+test('account filters follow renames and keep historical jobs after removal', async ({ page }) => {
+  const { dashboard } = await open(page);
+  const filter = page.locator('#accountFilter');
+  await filter.selectOption('codex-main');
+  dashboard.providers.find(p => p.id === 'codex-main').label = 'Studio';
+  await emit(page, dashboard);
+  await expect(filter.locator('option:checked')).toHaveText('Studio · codex-main');
+  dashboard.providers = dashboard.providers.filter(p => p.id !== 'codex-main');
+  await emit(page, dashboard);
+  await expect(filter).toHaveValue('codex-main');
+  await expect(page.locator('.jobLive').first()).toBeVisible();
+});

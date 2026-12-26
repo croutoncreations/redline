@@ -592,7 +592,13 @@ function createDashboardLayout() {
     ]);
     options($("#accountFilter"), [
       ["", "All accounts"],
-      ...providerCatalog.map((p) => [p.id, p.id]),
+      ...latestDashboard.providers.map((p) => [
+        p.id,
+        p.label ? p.label + " · " + p.id : p.id,
+      ]),
+      ...[...new Set(tasks.map((t) => t.provider_account_id))]
+        .filter((id) => id && !providerAccounts.includes(id))
+        .map((id) => [id, id]),
     ]);
     const query = $("#query").value.toLowerCase().trim(),
       account = $("#accountFilter").value,
@@ -921,6 +927,10 @@ function createDashboardLayout() {
       );
       click("#manageAccount", () => {
         sheet.close();
+        $("#settings-dialog").addEventListener("close", () => {
+          const card = $(`#families [data-account="${CSS.escape(p.id)}"]`);
+          (card || $("#manageAccounts")).focus();
+        }, { once: true });
         showAccountSettings(p.id);
       });
       click("#seeJobs", () => {

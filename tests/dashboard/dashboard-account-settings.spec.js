@@ -27,6 +27,7 @@ test('lists every account with its state', async ({ page }) => {
   await expect(row(page, 'claude-old')).toContainText('Off');
   await expect(row(page, 'codex-main')).toContainText('Signed out');
   await expect(page.locator('#account-settings-note')).toBeHidden();
+  await expect(page.locator('#account-search')).toBeHidden();
 });
 
 test('renames an account and shows why a name was refused', async ({ page }) => {
@@ -148,6 +149,11 @@ test('Usage opens searchable settings and the selected account directly', async 
   await search.fill('work-7');
   await search.press('Enter');
   await expect(row(page, 'work-7')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await page.fill('#account-label', 'Business');
+  await page.click('#save-account');
+  await expect(search).toHaveValue('work-7');
+  await expect(row(page, 'work-7')).toContainText('Business');
   await page.keyboard.press('Escape');
   await page.click('[data-account="claude-main"]');
   await page.click('#manageAccount');
@@ -156,4 +162,6 @@ test('Usage opens searchable settings and the selected account directly', async 
   await page.locator('#account-dialog').getByRole('button', { name: 'Save' }).click();
   await expect(row(page, 'claude-main')).toBeFocused();
   await expect(row(page, 'claude-main')).toContainText('Home');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-account="claude-main"]')).toBeFocused();
 });

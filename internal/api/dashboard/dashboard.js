@@ -1744,8 +1744,8 @@ function filterAccounts() {
   $('#accounts-empty').hidden = !query || matches > 0;
 }
 function renderAccountList(view) {
-  $('#account-search').hidden = view.accounts.length < 5;
-  $('#account-search').value = '';
+  $('#account-search').hidden = view.accounts.length < 4;
+  if ($('#account-search').hidden) $('#account-search').value = '';
   $('#accounts-empty').hidden = true;
   accountsView = view;
   const note = $('#account-settings-note');
@@ -1755,6 +1755,7 @@ function renderAccountList(view) {
     const problem = !account.disabled && ['signed_out','error'].includes(account.status);
     return `<button type="button" class="quiet-button" data-settings-account="${escapeHTML(account.id)}"><span>${escapeHTML(accountName(account))}<small>${escapeHTML(title(account.provider))}${account.label ? ` · ${escapeHTML(account.id)}` : ''}</small></span><b${problem ? ' class="problem"' : ''}>${escapeHTML(accountState(account))} ›</b></button>`;
   }).join('');
+  filterAccounts();
 }
 async function showAccountSettings(id) {
   const dialog = $('#settings-dialog');
@@ -1777,12 +1778,12 @@ async function showAccountSettings(id) {
     } else {
       if (id) {
         note.hidden = false;
-        note.textContent = 'This account is no longer listed. ' + note.textContent;
+        note.textContent = 'This account is unavailable in Settings. ' + note.textContent;
       }
       ($('#account-search').hidden ? $('#add-account') : $('#account-search')).focus();
     }
   } catch (error) {
-    if (token !== accountsLoadSeq) return;
+    if (token !== accountsLoadSeq || !dialog.open) return;
     $('#account-settings-note').hidden = false;
     $('#account-settings-note').textContent = `Could not load accounts: ${error.message}`;
   }
@@ -1848,7 +1849,12 @@ async function changeAccount(path, options) {
   // The list was rebuilt, so the button that opened the dialog is gone.
   if ($('#settings-dialog').open && !$('#account-dialog').open) {
     const id = account ? account.id : JSON.parse(options.body).id;
-    (accountRow(id) || $('#add-account')).focus();
+    const row = accountRow(id);
+    if (row?.hidden) {
+      $('#account-search').value = '';
+      filterAccounts();
+    }
+    (row || $('#add-account')).focus();
   }
   await refresh();
 }
@@ -2551,6 +2557,11 @@ const accountRow = id => document.querySelector(`[data-settings-account="${CSS.e
 $('#settings').addEventListener('click', () => showAccountSettings());
 $('#account-search').addEventListener('input', filterAccounts);
 $('#account-search').addEventListener('keydown', event => {
+  if (event.key === 'Escape' && event.target.value) {
+    event.preventDefault();
+    event.target.value = '';
+    filterAccounts();
+  }
   if (event.key === 'Enter') {
     event.preventDefault();
     $('#account-list button:not([hidden])')?.focus();
