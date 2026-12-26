@@ -70,3 +70,5 @@ deploy/ios-beta/.wrangler/
 # actionlint binary downloaded by CI
 actionlint
 .gstack/
+
+**/REDLINE_DEMO_ACCOUNT_*

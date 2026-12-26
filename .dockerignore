@@ -20,3 +20,5 @@ redline.yaml
 **/*.p12
 **/*.mobileprovision
 **/*.seed
+
+**/REDLINE_DEMO_ACCOUNT_*
