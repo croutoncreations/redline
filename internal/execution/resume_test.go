@@ -78,10 +78,9 @@ func (h *recordingHarness) Run(_ context.Context, request harness.Request) (harn
 
 type countingWorkspaces struct {
 	fakeWorkspaces
-	prepared   int
-	finalizes  int
-	cleanups   int
-	lastPolicy string
+	prepared  int
+	finalizes int
+	cleanups  int
 }
 
 func (c *countingWorkspaces) Prepare(ctx context.Context, runID, name string, profile domain.ExecutionProfile) (domain.Workspace, error) {

@@ -223,6 +223,10 @@ func diagnoseFailure(harnessType string, paths ...string) string {
 	for i, path := range paths {
 		data, err := artifacts.ReadFileTail(path, 64*1024)
 		if err == nil {
+			// The Codex transcript carries the task's own output too.
+			if harnessType == "codex-cli" && i == 0 {
+				data = codexErrorMessages(data)
+			}
 			if harnessType == "claude-code" && i == 1 {
 				stderr = strings.ToLower(string(data))
 			}
@@ -255,6 +259,27 @@ func diagnoseFailure(harnessType string, paths ...string) string {
 		}
 	}
 	return ""
+}
+
+// codexErrorMessages returns the messages of Codex CLI's own error events in a
+// `codex exec --json` transcript, leaving out agent and command output.
+func codexErrorMessages(transcript []byte) []byte {
+	var messages []byte
+	eachJSONLine(transcript, func(line map[string]json.RawMessage) bool {
+		switch jsonString(line["type"]) {
+		case "error":
+			messages = append(messages, jsonString(line["message"])+"\n"...)
+		case "turn.failed":
+			var failure struct {
+				Message string `json:"message"`
+			}
+			if json.Unmarshal(line["error"], &failure) == nil {
+				messages = append(messages, failure.Message+"\n"...)
+			}
+		}
+		return true
+	})
+	return messages
 }
 
 func (a Adapter) runHermesJob(
@@ -647,11 +672,11 @@ func buildHarnessCommand(
 			// take precedence over the profile's login; drop them so the
 			// run spends only this profile's allowance.
 			// The routing variables would send the profile's token to
-			// another host or bill another cloud account.
-			for _, name := range []string{"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
-				"ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"} {
-				base.Env = withoutVariable(base.Env, name)
-			}
+			// another host or bill another cloud account. Every cloud
+			// switch goes, by prefix, as the window primer drops them.
+			base.Env = redprocess.WithoutPrefixes(runtime.GOOS, base.Env, "CLAUDE_CODE_USE_")
+			base.Env = redprocess.WithoutVariables(runtime.GOOS, base.Env, "CLAUDE_CODE_OAUTH_TOKEN",
+				"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS")
 			base.Env = append(base.Env, "CLAUDE_CONFIG_DIR="+dir)
 		}
 		base.Args = []string{"--print", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto"}

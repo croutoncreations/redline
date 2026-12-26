@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/croutoncreations/redline/internal/domain"
 )
 
 // defaultRunLimit keeps the phone payload small. The runs screen is for
@@ -35,6 +37,9 @@ type RunSummary struct {
 
 	Running   bool `json:"running"`
 	Succeeded bool `json:"succeeded"`
+	// Waiting marks a run that stopped at the account's usage limit and is
+	// queued to resume: neither a success nor a failure.
+	Waiting bool `json:"waiting"`
 
 	StartedAt     time.Time `json:"started_at"`
 	RelativeLabel string    `json:"relative_label"`
@@ -100,7 +105,7 @@ func (c *Client) FetchRuns() (string, error) {
 		view.TotalCount++
 		if summary.Running {
 			view.RunningCount++
-		} else if !summary.Succeeded {
+		} else if !summary.Succeeded && !summary.Waiting {
 			view.FailedCount++
 		}
 	}
@@ -149,6 +154,7 @@ func summariseRun(record runRecord, now time.Time) RunSummary {
 		ExitCode:      record.ExitCode,
 		Running:       running,
 		Succeeded:     !running && isSuccessfulRun(record),
+		Waiting:       !running && record.State == "failed" && record.Outcome == domain.RunOutcomeUsageLimited,
 		StartedAt:     record.StartedAt,
 		RelativeLabel: relativeLabel(record.StartedAt, now),
 		DurationLabel: durationLabel(end.Sub(record.StartedAt)),

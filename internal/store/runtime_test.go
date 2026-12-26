@@ -291,3 +291,92 @@ func TestUpdateAgentContextPersistsValidatesAndReportsMissing(t *testing.T) {
 		t.Fatalf("list = %#v err=%v, want [a-ctx b-ctx]", list, err)
 	}
 }
+
+// TestRuntimeConnectionUpdateListAndDeleteEdges covers the paths the happy-path
+// round trip skips: a rejected edit must not alter the stored connection, an
+// unknown id is ErrNotFound for update and delete, a zero concurrency limit
+// defaults to 1, and the list is ordered by id.
+func TestRuntimeConnectionUpdateListAndDeleteEdges(t *testing.T) {
+	t.Parallel()
+	db := openTaskDB(t)
+	now := time.Date(2026, 7, 24, 12, 0, 0, 0, time.UTC)
+	if list, err := db.ListRuntimeConnections(t.Context()); err != nil || len(list) != 0 {
+		t.Fatalf("empty list = %#v err=%v", list, err)
+	}
+	b := domain.RuntimeConnection{ID: "b-conn", Runtime: "hermes", Transport: "gateway", URL: "https://b.example", MaxConcurrentRuns: 2}
+	a := domain.RuntimeConnection{ID: "a-conn", Runtime: "hermes", Transport: "local"}
+	for _, c := range []domain.RuntimeConnection{b, a} {
+		if err := db.CreateRuntimeConnection(t.Context(), c, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list, err := db.ListRuntimeConnections(t.Context())
+	if err != nil || len(list) != 2 || list[0].ID != "a-conn" || list[1].ID != "b-conn" ||
+		list[0].MaxConcurrentRuns != 1 || list[1].URL != "https://b.example" || !list[1].CreatedAt.Equal(now) {
+		t.Fatalf("list = %#v err=%v", list, err)
+	}
+
+	bad := b
+	bad.URL = ""
+	if err := db.UpdateRuntimeConnection(t.Context(), bad); err == nil {
+		t.Fatal("expected gateway without URL to be rejected")
+	}
+	if got, err := db.GetRuntimeConnection(t.Context(), "b-conn"); err != nil || got != list[1] {
+		t.Fatalf("rejected update changed stored row: got %#v, want %#v, err=%v", got, list[1], err)
+	}
+
+	b.MaxConcurrentRuns = 0
+	if err := db.UpdateRuntimeConnection(t.Context(), b); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := db.GetRuntimeConnection(t.Context(), "b-conn"); got.MaxConcurrentRuns != 1 {
+		t.Fatalf("zero concurrency stored as %d, want 1", got.MaxConcurrentRuns)
+	}
+
+	missing := b
+	missing.ID = "nope"
+	if err := db.UpdateRuntimeConnection(t.Context(), missing); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("update missing error = %v, want ErrNotFound", err)
+	}
+	if err := db.DeleteRuntimeConnection(t.Context(), "nope"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("delete missing error = %v, want ErrNotFound", err)
+	}
+	if err := db.CreateRuntimeConnection(t.Context(), a, now); err == nil {
+		t.Fatal("expected duplicate connection id to be rejected")
+	}
+}
+
+// TestDeleteAgentContextRefusesWhileAProfileUsesIt guards against deleting a
+// context that an execution profile still points at, which would leave the
+// profile dispatching to a runtime target that no longer exists.
+func TestDeleteAgentContextRefusesWhileAProfileUsesIt(t *testing.T) {
+	t.Parallel()
+	db := openTaskDB(t)
+	now := time.Date(2026, 7, 24, 12, 0, 0, 0, time.UTC)
+	if err := db.CreateRuntimeConnection(t.Context(), domain.RuntimeConnection{
+		ID: "hermes-pi", Runtime: "hermes", Transport: "local",
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateAgentContext(t.Context(), domain.AgentContext{
+		ID: "ctx", RuntimeConnectionID: "hermes-pi", SessionMode: "isolated",
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	profile := domain.ExecutionProfile{
+		ID: "p1", ProviderAccountID: "codex-main", HarnessType: "codex-cli",
+		WorkspaceProvider: "existing-directory", AgentContextID: "ctx",
+	}
+	if err := db.CreateProfile(t.Context(), profile, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteAgentContext(t.Context(), "ctx"); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("delete referenced context error = %v, want ErrConflict", err)
+	}
+	if _, err := db.GetAgentContext(t.Context(), "ctx"); err != nil {
+		t.Fatalf("referenced context was removed: %v", err)
+	}
+	if err := db.DeleteAgentContext(t.Context(), "missing"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("delete missing context error = %v, want ErrNotFound", err)
+	}
+}
