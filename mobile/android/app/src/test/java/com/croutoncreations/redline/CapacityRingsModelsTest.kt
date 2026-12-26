@@ -129,11 +129,14 @@ class CapacityRingsModelsTest {
         assertEquals("Claude", ringProviderName("claude"))
         // The classic layout and other screens keep the provider's own name.
         assertEquals("Cursor", providerDisplayName("cursor"))
+        assertEquals("Antigravity", providerDisplayName("antigravity"))
+        assertEquals("Antigravity", ringProviderName("antigravity"))
+        assertEquals("Ag", providerGlyph("antigravity"))
     }
 
     @Test
     fun statusFollowsDispatchNotUsage() {
-        assertEquals("Dispatching", tileStatus(account("a", weekly = 5)).label)
+        assertEquals("Eligible", tileStatus(account("a", weekly = 5)).label)
         assertEquals("Held · used up", tileStatus(account("a", weekly = 0, decision = "WAIT")).label)
         assertEquals("Waiting", tileStatus(account("a", decision = "WAIT")).label)
         assertEquals("Out of date", tileStatus(account("a").copy(stale = true)).label)
@@ -201,7 +204,7 @@ class CapacityRingsModelsTest {
         val paused = account("p", decision = "RUN", paused = true)
         assertEquals("Paused · no new jobs start until you resume", ringSchedulingLine(paused, paused.scheduling!!))
         val running = account("r", decision = "RUN")
-        assertTrue(ringSchedulingLine(running, running.scheduling!!).startsWith("Dispatching"))
+        assertTrue(ringSchedulingLine(running, running.scheduling!!).startsWith("Eligible"))
         val none = account("n", decision = "", paused = true)
         assertEquals("", ringSchedulingLine(none, none.scheduling!!))
     }

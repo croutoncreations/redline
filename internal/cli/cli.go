@@ -87,7 +87,7 @@ func RunWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer, now 
 	}
 	remaining := global.Args()
 	if len(remaining) == 0 {
-		fmt.Fprintln(stderr, "usage: redline [--api URL] <serve|dashboard|demo|mcp|health|decision|status|calibration|capacity|metrics|token|usage|task|later|profile|scheduler|run|notification|reset|firesale|candidates|pause|resume|pair|devices|relay|account|version>")
+		fmt.Fprintln(stderr, "usage: redline [--api URL] <serve|dashboard|demo|mcp|health|decision|status|calibration|capacity|metrics|token|usage|task|later|profile|scheduler|primer|run|notification|reset|firesale|candidates|pause|resume|pair|devices|relay|account|version>")
 		return 1
 	}
 	// The public reset preview is standalone and unauthenticated. Handle it
@@ -155,6 +155,8 @@ func RunWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer, now 
 		return runResource(client, "profiles", remaining[1:], stdout, stderr)
 	case "scheduler":
 		return runScheduler(client, remaining[1:], stdout, stderr)
+	case "primer":
+		return runPrimer(client, remaining[1:], stdout, stderr)
 	case "run":
 		if len(remaining) > 1 && remaining[1] == "watch" {
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -181,6 +183,9 @@ func RunWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer, now 
 		}
 		if len(remaining) > 1 && remaining[1] == "add-profile" {
 			return runAccountAddProfile(remaining[2:], *configPath, stdout, stderr)
+		}
+		if len(remaining) > 1 && remaining[1] == "add-antigravity" {
+			return runAccountAddAntigravity(remaining[2:], *configPath, stdout, stderr)
 		}
 		// API credits accounts and their keys are set up locally: keys never
 		// pass through the HTTP API.
@@ -211,11 +216,12 @@ func writeHelp(output io.Writer) {
 	fmt.Fprintln(output, "usage: redline [--api URL] [--config FILE] <command>")
 	fmt.Fprintln(output, "")
 	fmt.Fprintln(output, "commands: serve, dashboard, demo, mcp, health, decision, status, calibration, capacity, metrics, token,")
-	fmt.Fprintln(output, "          usage, task, later, profile, scheduler, run, notification, reset, candidates, pause, resume,")
+	fmt.Fprintln(output, "          usage, task, later, profile, scheduler, primer, run, notification, reset, candidates, pause, resume,")
 	fmt.Fprintln(output, "          firesale, pair, devices, relay, account, version")
 	fmt.Fprintln(output, "")
 	fmt.Fprintln(output, `later "<text>"       queue a one-off task for this repository; it runs only when usage`)
 	fmt.Fprintln(output, "                     is behind pace and above your reserve")
+	fmt.Fprintln(output, "primer set ...       start Claude's 5-hour window at chosen times or after every reset")
 	fmt.Fprintln(output, "token rotate --yes   replace the API token and sign out every paired device")
 	fmt.Fprintln(output, "firesale start       --provider ACCOUNT (--for DURATION | --until-reset)")
 	fmt.Fprintln(output, "firesale stop        --provider ACCOUNT; firesale status prints JSON")
@@ -226,7 +232,7 @@ func writeHelp(output io.Writer) {
 
 func runResetPreview(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 	if len(args) == 0 || args[0] != "preview" {
-		fmt.Fprintln(stderr, "usage: redline reset preview [--timeout 5s]")
+		fmt.Fprintln(stderr, "usage: redline reset preview [--timeout 5s]\n       redline reset signals\n       redline reset firesale <start|stop> [--announcement KEY]\n       redline reset redeem --provider ID [--kind KIND] [--dry-run] [--json] [--yes]")
 		return 1
 	}
 	flags := flag.NewFlagSet("reset preview", flag.ContinueOnError)
@@ -282,18 +288,21 @@ func runDemo(args []string, stdout, stderr io.Writer, now func() time.Time) int 
 		return 1
 	}
 	if err := validateDemoListen(*listen); err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline demo serve: --listen %q: %v\n", *listen, err)
 		return 1
 	}
 	listener, err := net.Listen("tcp", *listen)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline demo serve: cannot listen on %s: %v\n", *listen, err)
+		if addressInUse(err, runtime.GOOS) {
+			fmt.Fprintf(stderr, "another process holds %s; stop it or pass --listen with a different loopback address, e.g. 127.0.0.1:0 for any free port\n", *listen)
+		}
 		return 1
 	}
 	defer listener.Close()
 	root, temporary, err := prepareDemoState(*stateDir)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline demo serve: prepare state directory (--state-dir %q): %v\n", *stateDir, err)
 		return 1
 	}
 	if temporary && !*keep {
@@ -301,7 +310,7 @@ func runDemo(args []string, stdout, stderr io.Writer, now func() time.Time) int 
 	}
 	env, err := demo.CreateForProvider(context.Background(), *scenario, *provider, root, now())
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline demo serve: create scenario %q for provider %q in %s: %v\n", *scenario, *provider, root, err)
 		return 1
 	}
 	defer env.Close()
@@ -331,7 +340,7 @@ func runDemo(args []string, stdout, stderr io.Writer, now func() time.Time) int 
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := server.Shutdown(shutdown); err != nil {
-			fmt.Fprintln(stderr, err)
+			fmt.Fprintf(stderr, "redline demo serve: HTTP shutdown on %s: %v\n", address, err)
 			return 1
 		}
 	}
@@ -361,10 +370,11 @@ func validateDemoListen(address string) error {
 	}
 	ip := net.ParseIP(host)
 	if ip == nil || !ip.IsLoopback() {
-		return fmt.Errorf("demo mode only listens on an explicit loopback IP")
+		return fmt.Errorf("host %q is not an explicit loopback IP; demo mode only listens on one such as 127.0.0.1", host)
 	}
-	if port == "7436" {
-		return fmt.Errorf("demo mode refuses Redline's production port 7436")
+	// Compare numerically: "07436" binds the same port as "7436".
+	if number, err := strconv.Atoi(port); err == nil && number == 7436 {
+		return fmt.Errorf("port 7436 is Redline's production port and demo mode refuses it; use 127.0.0.1:7446 or 127.0.0.1:0")
 	}
 	return nil
 }
@@ -372,11 +382,14 @@ func validateDemoListen(address string) error {
 func prepareDemoState(requested string) (string, bool, error) {
 	if requested == "" {
 		root, err := os.MkdirTemp("", "redline-demo-")
-		return root, true, err
+		if err != nil {
+			return "", false, fmt.Errorf("create temporary demo directory: %w", err)
+		}
+		return root, true, nil
 	}
 	root, err := filepath.Abs(requested)
 	if err != nil {
-		return "", false, err
+		return "", false, fmt.Errorf("resolve %s: %w", requested, err)
 	}
 	if production, prodErr := appdir.Default(); prodErr == nil {
 		// Windows paths are case-insensitive; filepath.Abs does not
@@ -386,21 +399,21 @@ func prepareDemoState(requested string) (string, bool, error) {
 			sameDirectory = strings.EqualFold(root, production)
 		}
 		if sameDirectory {
-			return "", false, fmt.Errorf("demo state cannot use Redline's production state directory")
+			return "", false, fmt.Errorf("%s is Redline's production state directory; pass a different empty directory", root)
 		}
 	}
 	entries, err := os.ReadDir(root)
 	if os.IsNotExist(err) {
 		if err := os.MkdirAll(root, 0o700); err != nil {
-			return "", false, err
+			return "", false, fmt.Errorf("create %s: %w", root, err)
 		}
 		return root, false, nil
 	}
 	if err != nil {
-		return "", false, err
+		return "", false, fmt.Errorf("read %s: %w", root, err)
 	}
 	if len(entries) != 0 {
-		return "", false, fmt.Errorf("demo state directory must be empty: %s", root)
+		return "", false, fmt.Errorf("%s must be empty but holds %d entries; pass a new or empty directory", root, len(entries))
 	}
 	return root, false, nil
 }
@@ -563,7 +576,7 @@ func runNotifications(client apiclient.Client, args []string, stdout, stderr io.
 		return runNotificationTest(client, args[1:], stdout, stderr)
 	}
 	if len(args) != 1 || args[0] != "list" {
-		fmt.Fprintln(stderr, "usage: redline notification <list|test [--event TYPE|all] [--provider ID] [--json]>")
+		fmt.Fprintln(stderr, "usage: redline notification <list|test [--event TYPE|all] [--provider ID] [--push] [--json]>")
 		return 1
 	}
 	var deliveries []domain.NotificationDelivery
@@ -924,12 +937,13 @@ func explainNoSnapshot(client apiclient.Client, provider string, stderr io.Write
 			state = "unknown"
 		}
 		fmt.Fprintf(stderr, "%s: no usage snapshot yet (account state: %s", provider, state)
-		if account.LastError != "" {
-			fmt.Fprintf(stderr, " - %s", account.LastError)
+		message, hint := account.diagnostic()
+		if message != "" {
+			fmt.Fprintf(stderr, " - %s", message)
 		}
 		fmt.Fprintln(stderr, ")")
-		if account.SignIn != "" {
-			fmt.Fprintf(stderr, "  %s\n", account.SignIn)
+		if hint != "" {
+			fmt.Fprintf(stderr, "  %s\n", hint)
 		}
 		return true
 	}
@@ -1021,6 +1035,10 @@ func runResource(
 		}
 		return 0
 	case "delete":
+		if resource == "tasks" && len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
+			fmt.Fprintln(stdout, "usage: redline task delete <id>")
+			return 0
+		}
 		if resource != "tasks" || len(args) != 2 || args[1] == "" {
 			fmt.Fprintln(stderr, "usage: redline task delete <id>")
 			return 1
@@ -1036,10 +1054,22 @@ func runResource(
 			fmt.Fprintf(stderr, "usage: redline task %s <id> [--json]\n", args[0])
 			return 1
 		}
+		if args[1] == "--help" || args[1] == "-h" {
+			fmt.Fprintf(stdout, "usage: redline task %s <id> [--json]\n", args[0])
+			return 0
+		}
+		if args[1] == "" || args[1] == "--json" {
+			fmt.Fprintf(stderr, "usage: redline task %s <id> [--json]\n", args[0])
+			return 1
+		}
 		flags := flag.NewFlagSet("task "+args[0], flag.ContinueOnError)
 		flags.SetOutput(stderr)
 		jsonOutput := flags.Bool("json", false, "emit JSON")
 		if err := flags.Parse(args[2:]); err != nil {
+			return 1
+		}
+		if flags.NArg() != 0 {
+			fmt.Fprintf(stderr, "usage: redline task %s <id> [--json]\n", args[0])
 			return 1
 		}
 		var task domain.Task
@@ -1100,7 +1130,7 @@ func runCandidates(client apiclient.Client, args []string, stdout, stderr io.Wri
 
 func runRelay(client apiclient.Client, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: redline relay <status|activate|devices|device deactivate|setup|off|deactivate>")
+		fmt.Fprintln(stderr, "usage: redline relay <status|signin|activate|devices|device deactivate|setup|off|deactivate>")
 		return 1
 	}
 	requestStatus := func(method, path string, body any) int {
@@ -1119,6 +1149,15 @@ func runRelay(client apiclient.Client, args []string, stdout, stderr io.Writer) 
 			return 1
 		}
 		return requestStatus(http.MethodGet, "/v1/relay/status", nil)
+	case "signin":
+		flags := flag.NewFlagSet("relay signin", flag.ContinueOnError)
+		flags.SetOutput(stderr)
+		label := flags.String("label", "", "name shown for this Mac on your Crouton HQ account")
+		noBrowser := flags.Bool("no-browser", false, "print the sign-in link instead of opening it")
+		if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
+			return 1
+		}
+		return runRelaySignIn(client, *label, !*noBrowser, stdout, stderr, relaySignInPollInterval)
 	case "activate":
 		if len(args) < 2 || args[1] == "" {
 			fmt.Fprintln(stderr, "usage: redline relay activate <key> [--label LABEL]")
@@ -1195,6 +1234,47 @@ func runRelay(client apiclient.Client, args []string, stdout, stderr io.Writer) 
 		fmt.Fprintf(stderr, "unknown relay command %q\n", args[0])
 		return 1
 	}
+}
+
+var relaySignInPollInterval = 2 * time.Second
+
+// runRelaySignIn asks the service to start "Sign in on this Mac", opens the
+// Crouton HQ approval page, and waits while the service finishes in the
+// background. The CLI never sees the device code or the issued credential.
+func runRelaySignIn(client apiclient.Client, label string, openBrowser bool, stdout, stderr io.Writer, interval time.Duration) int {
+	var status config.RelaySignInStatus
+	if err := client.Do(context.Background(), http.MethodPost, "/v1/relay/signin", map[string]string{"label": label}, &status); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "Confirm this code in your browser: %s\n%s\n", status.UserCode, status.VerificationURL)
+	if openBrowser && status.VerificationURL != "" {
+		if err := openInBrowser(status.VerificationURL); err != nil {
+			fmt.Fprintln(stderr, "Couldn't open a browser; open the link above.")
+		}
+	}
+	for status.Phase == config.RelaySignInWaiting {
+		time.Sleep(interval)
+		if err := client.Do(context.Background(), http.MethodGet, "/v1/relay/signin", nil, &status); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+	}
+	if status.Phase != config.RelaySignInComplete {
+		message := status.Error
+		if message == "" {
+			message = "sign-in did not finish"
+		}
+		fmt.Fprintln(stderr, message)
+		return 1
+	}
+	if status.Email != "" {
+		fmt.Fprintf(stdout, "Signed in as %s.\n", status.Email)
+	}
+	if status.Relay != nil {
+		writeJSON(stdout, *status.Relay)
+	}
+	return 0
 }
 
 func validCLIActivationID(id string) bool {
@@ -1335,8 +1415,21 @@ func runProviderControl(
 
 func runScheduler(client apiclient.Client, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: redline scheduler <evaluate|execute|history|attempts|status>")
+		fmt.Fprintln(stderr, "usage: redline scheduler <enable|disable|evaluate|execute|history|attempts|status>")
 		return 1
+	}
+	if args[0] == "enable" || args[0] == "disable" {
+		if len(args) != 1 {
+			fmt.Fprintln(stderr, "usage: redline scheduler enable|disable (applies to all enabled tasks)")
+			return 1
+		}
+		var status autoscheduler.Status
+		if err := client.Do(context.Background(), http.MethodPost, "/v1/scheduler/"+args[0], nil, &status); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		writeJSON(stdout, status)
+		return 0
 	}
 	if args[0] == "status" {
 		var status autoscheduler.Status
@@ -1465,7 +1558,7 @@ func runRuns(client apiclient.Client, args []string, stdout, stderr io.Writer) i
 		}
 		flags := flag.NewFlagSet("run logs", flag.ContinueOnError)
 		flags.SetOutput(stderr)
-		stream := flags.String("stream", "stdout", "stdout, stderr, prepare_stdout, prepare_stderr, finalize_stdout, or finalize_stderr")
+		stream := flags.String("stream", "stdout", "stdout, stderr, prepare_stdout, prepare_stderr, finalize_stdout, finalize_stderr, usage_limit_stdout, or usage_limit_stderr")
 		tailBytes := flags.Int64("tail-bytes", 32*1024, "maximum bytes from the end of the log")
 		jsonOutput := flags.Bool("json", false, "emit JSON metadata and content")
 		if err := flags.Parse(args[2:]); err != nil || !validRunLogStream(*stream) || *tailBytes <= 0 {
@@ -1498,7 +1591,8 @@ func runRuns(client apiclient.Client, args []string, stdout, stderr io.Writer) i
 
 func validRunLogStream(stream string) bool {
 	switch stream {
-	case "stdout", "stderr", "prepare_stdout", "prepare_stderr", "finalize_stdout", "finalize_stderr":
+	case "stdout", "stderr", "prepare_stdout", "prepare_stderr", "finalize_stdout", "finalize_stderr",
+		"usage_limit_stdout", "usage_limit_stderr":
 		return true
 	default:
 		return false

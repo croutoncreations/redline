@@ -267,7 +267,8 @@ func sanitizeText(text string, limit int) string {
 	if len(chars) > limit {
 		chars = chars[:limit]
 	}
-	return string(chars)
+	// Truncating can leave the space that separated the cut word.
+	return strings.TrimRight(string(chars), " ")
 }
 
 func (a Announcement) Notification(now time.Time, retracted bool) domain.NotificationEvent {
@@ -292,6 +293,7 @@ func (a Announcement) Notification(now time.Time, retracted bool) domain.Notific
 		status = "scheduled"
 	}
 	if a.Kind != KindCompleted && a.WindowEnd != nil {
+		// The apps localize this exact format; see notification.WithMessage.
 		status += " by " + a.WindowEnd.UTC().Format("Mon 15:04 MST")
 		if a.WindowCertainty != WindowExplicitPrimary {
 			status += " (tracker's reading)"

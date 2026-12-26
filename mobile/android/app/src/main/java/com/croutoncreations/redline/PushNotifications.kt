@@ -6,22 +6,24 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.text.format.DateFormat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import java.time.ZoneId
 
 class PushNotifications(private val context: Context) {
     private val manager = context.getSystemService(NotificationManager::class.java)
 
     fun channels() {
-        manager.createNotificationChannels(listOf(
-            NotificationChannel("resets", "Resets", NotificationManager.IMPORTANCE_HIGH),
-            NotificationChannel("firesale", "Firesale", NotificationManager.IMPORTANCE_HIGH),
-            NotificationChannel("jobs", "Jobs", NotificationManager.IMPORTANCE_DEFAULT),
-        ))
+        manager.createNotificationChannels(PushChannel.entries.map {
+            NotificationChannel(it.id, it.label, if (it.urgent) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_DEFAULT)
+                .apply { description = it.description }
+        })
     }
 
     fun post(delivery: PushDelivery, pairingIdentity: String) {
-        val builder = builder(delivery.id, delivery.channel, delivery.displayTitle, delivery.message)
+        val message = delivery.localizedMessage(ZoneId.systemDefault(), DateFormat.is24HourFormat(context))
+        val builder = builder(delivery.id, delivery.channel, delivery.displayTitle, message)
         val action = delivery.firesaleAction
         // The policy's ordering is shared with the JVM tests and the renderer.
         for (label in delivery.actionLabels) {

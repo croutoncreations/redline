@@ -9,10 +9,12 @@ import (
 	"log"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/croutoncreations/redline/internal/decision"
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 var (
@@ -20,7 +22,14 @@ var (
 	ErrConflict = errors.New("record conflicts with current state")
 )
 
-type DB struct{ db *sql.DB }
+type DB struct {
+	db               *sql.DB
+	snapshotRevision atomic.Uint64
+}
+
+// SnapshotRevision changes after this store commits usage history changes.
+// Display caches can invalidate without querying or scanning the history.
+func (d *DB) SnapshotRevision() uint64 { return d.snapshotRevision.Load() }
 
 func Open(path string) (*DB, error) {
 	if path == "" {
@@ -860,10 +869,139 @@ CREATE UNIQUE INDEX IF NOT EXISTS manual_firesales_active ON manual_firesales(pr
 			return err
 		}
 	}
+	// Migration 47. Version 30 made token-observation reads account-scoped,
+	// but retained the old provider-wide UNIQUE identity. INSERT OR IGNORE then
+	// silently dropped account B's record when account A had the same source ID.
+	// Repair stamped schemas too, since sibling branches may also claim a version.
+	if err := migrateTokenObservationIdentityV47(ctx, tx); err != nil {
+		return err
+	}
+	if err := recordMigration(ctx, tx, 47, "account token observation identity"); err != nil {
+		return err
+	}
+	// Migration 48 repairs by column existence, like 41–43.
+	for _, column := range []struct{ table, name, definition string }{
+		{"execution_profiles", "on_usage_limit_command", "TEXT NOT NULL DEFAULT ''"},
+		{"execution_profiles", "retry_after_usage_limit", "INTEGER NOT NULL DEFAULT 0"},
+		{"tasks", "retry_not_before", "TEXT"},
+		{"tasks", "usage_limit_retries", "INTEGER NOT NULL DEFAULT 0"},
+	} {
+		if err := addColumnIfMissing(ctx, tx, column.table, column.name, column.definition); err != nil {
+			return err
+		}
+	}
+	if err := recordMigration(ctx, tx, 48, "usage limit recovery"); err != nil {
+		return err
+	}
+
+	// Migration 49: a task whose run stopped at a usage limit waits for the
+	// reset and then continues that run. Schema-guarded like 41–43.
+	for _, column := range []struct{ name, definition string }{
+		{"resume_run_id", "TEXT NOT NULL DEFAULT ''"},
+		{"resume_fresh", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		if err := addColumnIfMissing(ctx, tx, "tasks", column.name, column.definition); err != nil {
+			return err
+		}
+	}
+	if err := recordMigration(ctx, tx, 49, "usage-limit resume"); err != nil {
+		return err
+	}
+	if err := ensureStatusIndexes(ctx, tx); err != nil {
+		return err
+	}
+	if err := recordMigration(ctx, tx, 50, "status query indexes"); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, primerSchema); err != nil {
+		return fmt.Errorf("ensure window primer schema: %w", err)
+	}
+	if err := recordMigration(ctx, tx, 51, "window primer"); err != nil {
+		return err
+	}
+	// The table is ensured on every start, not only when 52 is unrecorded, so
+	// a database another branch already stamped 52 still gets it.
+	if _, err := tx.ExecContext(ctx, bankedResetSettingsSchema); err != nil {
+		return fmt.Errorf("ensure banked reset settings schema: %w", err)
+	}
+	// Existing sessions stay unmarked: nothing records how they were opened.
+	if err := addColumnIfMissing(ctx, tx, "device_sessions", "local_dashboard", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	if err := recordMigration(ctx, tx, 52, "banked reset settings"); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit migration: %w", err)
 	}
 	return nil
+}
+
+func migrateTokenObservationIdentityV47(ctx context.Context, tx *sql.Tx) error {
+	exists, err := tableExists(ctx, tx, "token_observations")
+	if err != nil || !exists {
+		return err
+	}
+	scoped, err := tokenObservationIdentityScoped(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if scoped {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `
+CREATE TABLE token_observations_v47 (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    provider TEXT NOT NULL,
+    source TEXT NOT NULL,
+    source_id TEXT NOT NULL,
+    observed_at TEXT NOT NULL,
+    model TEXT NOT NULL DEFAULT '',
+    input_tokens INTEGER NOT NULL DEFAULT 0 CHECK(input_tokens >= 0),
+    output_tokens INTEGER NOT NULL DEFAULT 0 CHECK(output_tokens >= 0),
+    cache_read_tokens INTEGER NOT NULL DEFAULT 0 CHECK(cache_read_tokens >= 0),
+    cache_creation_tokens INTEGER NOT NULL DEFAULT 0 CHECK(cache_creation_tokens >= 0),
+    confidence TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    provider_account_id TEXT NOT NULL DEFAULT '',
+    UNIQUE(provider, source, source_id, provider_account_id)
+);
+INSERT INTO token_observations_v47 (
+    id, provider, source, source_id, observed_at, model, input_tokens, output_tokens,
+    cache_read_tokens, cache_creation_tokens, confidence, created_at, provider_account_id
+)
+SELECT id, provider, source, source_id, observed_at, model, input_tokens, output_tokens,
+    cache_read_tokens, cache_creation_tokens, confidence, created_at, provider_account_id
+FROM token_observations;
+DROP TABLE token_observations;
+ALTER TABLE token_observations_v47 RENAME TO token_observations;
+CREATE INDEX idx_token_observations_provider_observed
+ON token_observations(provider, observed_at, id);
+CREATE INDEX idx_token_observations_account_observed
+ON token_observations(provider_account_id, provider, observed_at, id);
+`); err != nil {
+		return fmt.Errorf("scope token observation identity to account: %w", err)
+	}
+	return nil
+}
+
+func tokenObservationIdentityScoped(ctx context.Context, tx *sql.Tx) (bool, error) {
+	var tableSQL string
+	if err := tx.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'token_observations'`).Scan(&tableSQL); err != nil {
+		return false, fmt.Errorf("inspect token observation identity: %w", err)
+	}
+	identifier := `"?[[:alnum:]_]+"?`
+	unique := regexp.MustCompile(`(?i)UNIQUE\s*\(\s*(` + identifier + `(?:\s*,\s*` + identifier + `)*)\s*\)`)
+	for _, match := range unique.FindAllStringSubmatch(tableSQL, -1) {
+		columns := strings.NewReplacer(`"`, "", " ", "", "\t", "", "\n", "", "\r", "").Replace(match[1])
+		if columns == "provider,source,source_id" {
+			return false, nil
+		}
+		if columns == "provider,source,source_id,provider_account_id" {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func rebuildAllowanceWindowsV29(ctx context.Context, tx *sql.Tx) error {
@@ -1033,11 +1171,64 @@ func rewriteTimestampColumn(ctx context.Context, tx *sql.Tx, table, column strin
 		if normalized == row.value {
 			continue
 		}
-		if _, err := update.ExecContext(ctx, normalized, row.rowID); err != nil {
+		_, err = update.ExecContext(ctx, normalized, row.rowID)
+		// This upgrade once failed before it could record v24 (or v26 on
+		// mobile). A later migration cannot repair a database stuck here.
+		var sqliteErr *sqlite.Error
+		if table == "usage_snapshots" && column == "observed_at" && errors.As(err, &sqliteErr) && sqliteErr.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE {
+			err = resolveSnapshotCollision(ctx, tx, update, row.rowID, normalized, err)
+		}
+		if err != nil {
 			return fmt.Errorf("normalize %s.%s timestamps: %w", table, column, err)
 		}
 	}
 	return nil
+}
+
+// Only two shipped identity indexes can collapse different spellings of
+// the same instant. Leave other constraint failures to roll back the upgrade.
+// Match migration 15 by retaining the highest ID and its allowance windows.
+func resolveSnapshotCollision(ctx context.Context, tx *sql.Tx, update *sql.Stmt, id int64, normalized string, conflict error) error {
+	// Only a full unique index with ordinary binary key columns guarantees
+	// that the equality lookup below identifies the conflicting row.
+	// Expression keys have NULL names, which group_concat would skip.
+	var identity string
+	if err := tx.QueryRowContext(ctx, `
+SELECT COALESCE(group_concat(key_name), '') FROM (
+ SELECT CASE WHEN cid >= 0 AND coll = 'BINARY' AND "desc" = 0
+                  AND name IN ('provider_account_id','provider','observed_at','source')
+             THEN name ELSE '?' END AS key_name
+ FROM pragma_index_xinfo('idx_usage_snapshots_identity')
+ WHERE "key" = 1 AND EXISTS (
+  SELECT 1 FROM pragma_index_list('usage_snapshots')
+  WHERE name = 'idx_usage_snapshots_identity' AND "unique" = 1 AND partial = 0
+ )
+ ORDER BY seqno
+)`).Scan(&identity); err != nil {
+		return err
+	}
+	query := `SELECT other.id FROM usage_snapshots current JOIN usage_snapshots other
+ ON other.provider = current.provider AND other.source = current.source
+ WHERE current.id = ? AND other.observed_at = ? AND other.id != current.id`
+	switch identity {
+	case "provider,observed_at,source":
+	case "provider_account_id,provider,observed_at,source":
+		query += " AND other.provider_account_id = current.provider_account_id"
+	default:
+		return conflict
+	}
+	var other int64
+	if err := tx.QueryRowContext(ctx, query, id, normalized).Scan(&other); err != nil {
+		return errors.Join(conflict, err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM usage_snapshots WHERE id = ?`, min(id, other)); err != nil {
+		return err
+	}
+	if id < other {
+		return nil
+	}
+	_, err := update.ExecContext(ctx, normalized, id)
+	return err
 }
 
 func migrateOperationsV3(ctx context.Context, tx *sql.Tx) error {
@@ -1292,6 +1483,9 @@ WHERE provider_account_id = '' AND provider = ?`, accounts[0], strings.ToLower(p
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("commit legacy usage adoption: %w", err)
 	}
+	if adopted > 0 {
+		d.snapshotRevision.Add(1)
+	}
 	return adopted, nil
 }
 
@@ -1421,6 +1615,7 @@ banked_resets_expiries, plan, source_stale, weekly_unavailable, banked_reset_det
 		return fmt.Errorf("count saved usage snapshot: %w", err)
 	}
 	if inserted == 0 {
+		var staleChanged bool
 		// The same observation saved again can only learn that its report
 		// has since expired (a fixed fetchedAt outlives its expiresAt), so
 		// that one fact is carried onto the stored row; nothing else changes.
@@ -1433,7 +1628,12 @@ WHERE provider_account_id = ? AND provider = ? AND observed_at = ? AND source = 
 			}
 			// A summarised reading no longer counts: rebuild on next refresh.
 			// Re-saving one already marked stale changes nothing.
-			if changed, _ := marked.RowsAffected(); changed > 0 {
+			changed, err := marked.RowsAffected()
+			if err != nil {
+				return fmt.Errorf("count stale usage snapshots: %w", err)
+			}
+			staleChanged = changed > 0
+			if staleChanged {
 				if err := markRolloversDirty(ctx, tx, s.Account, s.Provider); err != nil {
 					return err
 				}
@@ -1441,6 +1641,9 @@ WHERE provider_account_id = ? AND provider = ? AND observed_at = ? AND source = 
 		}
 		if err := tx.Commit(); err != nil {
 			return fmt.Errorf("commit duplicate snapshot save: %w", err)
+		}
+		if staleChanged {
+			d.snapshotRevision.Add(1)
 		}
 		return nil
 	}
@@ -1461,6 +1664,7 @@ snapshot_id, pool_key, source_label, scope, role, remaining, resets_at, period_d
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit snapshot save: %w", err)
 	}
+	d.snapshotRevision.Add(1)
 	return nil
 }
 
@@ -1634,29 +1838,6 @@ FROM usage_allowance_windows WHERE snapshot_id = ? ORDER BY pool_key`, snapshotI
 		return nil, fmt.Errorf("list allowance windows: %w", err)
 	}
 	return allowances, nil
-}
-
-// columnExists reports whether a table already has a column.
-//
-// Needed because a fresh database gets its columns from the current schema
-// while an existing one gets them from migrations, so an ALTER that is correct
-// for the second is a duplicate-column error for the first.
-func columnExists(ctx context.Context, tx *sql.Tx, table, column string) (bool, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT name FROM pragma_table_info(?)`, table)
-	if err != nil {
-		return false, fmt.Errorf("inspect %s columns: %w", table, err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return false, fmt.Errorf("scan %s column: %w", table, err)
-		}
-		if name == column {
-			return true, nil
-		}
-	}
-	return false, rows.Err()
 }
 
 // scanCredits decodes a stored API credits balance; NULL is none.

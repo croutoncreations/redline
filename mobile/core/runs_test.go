@@ -160,6 +160,57 @@ func TestRunListViewCountsFailures(t *testing.T) {
 	}
 }
 
+// A result manifest names its own outcome, so a successful run need not say
+// "completed". Only the run state says whether it worked, unless
+// the manifest itself reports failure.
+func TestFetchRunsAcceptsCustomOutcomeOnSuccessfulRun(t *testing.T) {
+	body := `[
+	  {"id":"a1111111","task_id":"t","state":"completed","outcome":"changes_proposed","exit_code":0,"started_at":"2026-09-02T11:00:00Z","completed_at":"2026-09-02T11:01:00Z"},
+	  {"id":"b2222222","task_id":"t","state":"completed","outcome":"failed","exit_code":0,"started_at":"2026-09-02T10:00:00Z","completed_at":"2026-09-02T10:01:00Z"}
+	]`
+	server, _ := runsServer(t, body, http.StatusOK)
+
+	raw, err := NewClient(server.URL, "token").FetchRuns()
+	if err != nil {
+		t.Fatalf("FetchRuns: %v", err)
+	}
+	var view RunListView
+	if err := json.Unmarshal([]byte(raw), &view); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if !view.Runs[0].Succeeded {
+		t.Error("a completed run with a custom outcome must read as succeeded")
+	}
+	if view.Runs[1].Succeeded {
+		t.Error("a run that reports a failed outcome must not read as succeeded")
+	}
+	if view.FailedCount != 1 {
+		t.Errorf("failed count = %d, want 1", view.FailedCount)
+	}
+}
+
+// A run that on_usage_limit_command finished is stored as completed, but keeps
+// the exit code of the harness that stopped at the usage limit.
+func TestFetchRunsShowsHandedOffRunAsSucceeded(t *testing.T) {
+	body := `[
+	  {"id":"a1111111","task_id":"t","state":"completed","outcome":"handed_off","exit_code":1,"started_at":"2026-09-02T11:00:00Z","completed_at":"2026-09-02T11:01:00Z"}
+	]`
+	server, _ := runsServer(t, body, http.StatusOK)
+
+	raw, err := NewClient(server.URL, "token").FetchRuns()
+	if err != nil {
+		t.Fatalf("FetchRuns: %v", err)
+	}
+	var view RunListView
+	if err := json.Unmarshal([]byte(raw), &view); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if !view.Runs[0].Succeeded || view.FailedCount != 0 {
+		t.Errorf("succeeded = %v, failed count = %d; a handed-off run must read as succeeded",
+			view.Runs[0].Succeeded, view.FailedCount)
+	}
+}
+
 func TestFetchRunsRejectsUnauthorized(t *testing.T) {
 	server, _ := runsServer(t, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 	client := NewClient(server.URL, "bad")
@@ -832,5 +883,48 @@ func TestRunEventLabelsCoverFailures(t *testing.T) {
 		if runEventLabels[eventType] == "" {
 			t.Errorf("no readable label for %q", eventType)
 		}
+	}
+}
+
+func TestRenderLogsHidesUserEntryWithStringContent(t *testing.T) {
+	log := `{"type":"user","message":{"role":"user","content":"fix the bug"}}` + "\n" +
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"On it."}]}}`
+	if got := renderLogs(log); got != "On it." {
+		t.Fatalf("renderLogs = %q, want only the assistant text", got)
+	}
+}
+
+// Claude Code's error results (max turns, budget, execution errors) carry no
+// "result" text, only a subtype and an errors list. The entry that says why
+// the run ended must still be on screen.
+func TestRenderLogsShowsWhyAClaudeRunEndedWithAnError(t *testing.T) {
+	assistant := `{"type":"assistant","message":{"content":[{"type":"text","text":"On it."}]}}` + "\n"
+	for _, test := range []struct{ name, result, want string }{
+		{
+			name:   "errors listed",
+			result: `{"type":"result","subtype":"error_max_turns","is_error":true,"errors":["Reached maximum number of turns (30)"]}`,
+			want:   "On it.\nReached maximum number of turns (30)",
+		},
+		{
+			name:   "several errors",
+			result: `{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["first","second"]}`,
+			want:   "On it.\nfirst\nsecond",
+		},
+		{
+			name:   "subtype only",
+			result: `{"type":"result","subtype":"error_max_budget_usd","is_error":true,"errors":[]}`,
+			want:   "On it.\n— run ended: error_max_budget_usd —",
+		},
+		{
+			name:   "successful run with no text",
+			result: `{"type":"result","subtype":"success","is_error":false,"result":""}`,
+			want:   "On it.",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := renderLogs(assistant + test.result); got != test.want {
+				t.Fatalf("renderLogs = %q, want %q", got, test.want)
+			}
+		})
 	}
 }

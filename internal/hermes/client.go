@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
@@ -359,7 +360,11 @@ func (c Client) RunJob(ctx context.Context, request JobRunRequest) (JobRunResult
 		known[run.ID] = struct{}{}
 	}
 	job, err := c.TriggerJob(ctx, request.Connection, request.JobID)
-	if err != nil {
+	// An oversized 2xx acknowledgement still means the POST was accepted.
+	// Monitor the requested job without trusting the body or repeating the POST.
+	if errors.Is(err, errResponseTooLarge) {
+		job = Job{ID: request.JobID}
+	} else if err != nil {
 		return JobRunResult{}, err
 	}
 	interval := c.PollInterval
@@ -370,6 +375,14 @@ func (c Client) RunJob(ctx context.Context, request JobRunRequest) (JobRunResult
 	for {
 		runs, err := listJobRuns(ctx, httpClient, baseURL, request.JobID)
 		if err != nil {
+			if errors.Is(err, errResponseTooLarge) {
+				if tracked.ID == "" && request.OnExternalStarted != nil {
+					if recordErr := request.OnExternalStarted(domain.ExternalRun{RuntimeConnectionID: request.Connection.ID, RunID: job.ID}); recordErr != nil {
+						err = errors.Join(err, fmt.Errorf("record Hermes job: %w", recordErr))
+					}
+				}
+				return JobRunResult{Job: job, Run: tracked}, fmt.Errorf("Hermes accepted job %q but monitoring stopped; check its status before retrying: %w", job.ID, err)
+			}
 			return JobRunResult{}, fmt.Errorf("monitor Hermes job %q: %w", request.JobID, err)
 		}
 		if tracked.ID == "" {
@@ -826,7 +839,18 @@ func (t sessionTokenTransport) RoundTrip(request *http.Request) (*http.Response,
 }
 
 func seedDesktopCookies(path, baseURL string, jar http.CookieJar) error {
-	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	// Escape the path: "#", "?" and "%" in a directory name are URI syntax.
+	// Make it absolute first: a relative path would become the URI authority.
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return fmt.Errorf("open Hermes Desktop session: %w", err)
+	}
+	uriPath := filepath.ToSlash(absolute)
+	if !strings.HasPrefix(uriPath, "/") {
+		uriPath = "/" + uriPath
+	}
+	dsn := (&url.URL{Scheme: "file", Path: uriPath, RawQuery: "mode=ro"}).String()
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return fmt.Errorf("open Hermes Desktop session: %w", err)
 	}
@@ -879,6 +903,30 @@ func normalizeBaseURL(raw string) (string, error) {
 	return strings.TrimRight(parsed.String(), "/"), nil
 }
 
+// maxGatewayResponseBytes bounds one Gateway HTTP response. The Gateway URL is
+// editable through the API and the Gateway is a remote party, so an unbounded
+// decode would let a hostile or compromised endpoint exhaust the service's
+// memory. The WebSocket side applies the same idea with SetReadLimit.
+const maxGatewayResponseBytes = 16 << 20
+
+var errResponseTooLarge = fmt.Errorf("response exceeds %d bytes", maxGatewayResponseBytes)
+
+func decodeBoundedJSON(body io.Reader, result any) error {
+	limited := &io.LimitedReader{R: body, N: maxGatewayResponseBytes + 1}
+	err := json.NewDecoder(limited).Decode(result)
+	if err == nil {
+		// The decoder can stop after the first JSON value, leaving trailing
+		// bytes unread. Drain them through the same limiter so they count
+		// toward the bound; reading stops at the cap, so memory stays bounded.
+		// A read error here is irrelevant: only the byte count matters.
+		_, _ = io.Copy(io.Discard, limited)
+	}
+	if limited.N <= 0 {
+		return errResponseTooLarge
+	}
+	return err
+}
+
 func getJSON(ctx context.Context, client *http.Client, target string, result any) error {
 	request, _ := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	response, err := client.Do(request)
@@ -889,7 +937,7 @@ func getJSON(ctx context.Context, client *http.Client, target string, result any
 	if response.StatusCode/100 != 2 {
 		return newHTTPStatusError(http.MethodGet, target, response)
 	}
-	if err := json.NewDecoder(response.Body).Decode(result); err != nil {
+	if err := decodeBoundedJSON(response.Body, result); err != nil {
 		return fmt.Errorf("decode response from GET %s: %w", target, err)
 	}
 	return nil
@@ -905,7 +953,7 @@ func postJSON(ctx context.Context, client *http.Client, target string, result an
 	if response.StatusCode/100 != 2 {
 		return newHTTPStatusError(http.MethodPost, target, response)
 	}
-	if err := json.NewDecoder(response.Body).Decode(result); err != nil {
+	if err := decodeBoundedJSON(response.Body, result); err != nil {
 		return fmt.Errorf("decode response from POST %s: %w", target, err)
 	}
 	return nil
@@ -993,7 +1041,7 @@ func dialGateway(
 		var ticket struct {
 			Ticket string `json:"ticket"`
 		}
-		if decodeErr := json.NewDecoder(response.Body).Decode(&ticket); decodeErr != nil {
+		if decodeErr := decodeBoundedJSON(response.Body, &ticket); decodeErr != nil {
 			return nil, fmt.Errorf("decode Hermes WebSocket ticket: %w", decodeErr)
 		}
 		if ticket.Ticket == "" {
@@ -1089,6 +1137,8 @@ func (g *gatewayClient) waitForCompletion(ctx context.Context, sessionID string)
 				Payload   struct {
 					Text    string `json:"text"`
 					Message string `json:"message"`
+					Status  string `json:"status"`
+					Error   string `json:"error"`
 				} `json:"payload"`
 			}
 			if json.Unmarshal(frame.Params, &event) != nil || event.SessionID != sessionID {
@@ -1096,6 +1146,14 @@ func (g *gatewayClient) waitForCompletion(ctx context.Context, sessionID string)
 			}
 			switch event.Type {
 			case "message.complete":
+				// Hermes closes a failed or stopped turn with this event too.
+				switch status := event.Payload.Status; status {
+				case "error", "interrupted":
+					// "error" is absent when the turn returned a failure; its
+					// account is then the text.
+					detail := emptyFallback(event.Payload.Error, emptyFallback(event.Payload.Text, status))
+					return "", fmt.Errorf("hermes run ended with %s: %s", status, boundedDetail(detail))
+				}
 				return event.Payload.Text, nil
 			case "error":
 				return "", fmt.Errorf("hermes run failed: %s", event.Payload.Message)
@@ -1106,6 +1164,20 @@ func (g *gatewayClient) waitForCompletion(ctx context.Context, sessionID string)
 			return "", ctx.Err()
 		}
 	}
+}
+
+// boundedDetail keeps a failure's account short enough for a run error: the
+// text of a failed turn can be a long partial reply.
+func boundedDetail(detail string) string {
+	const limit = 500
+	if len(detail) <= limit {
+		return detail
+	}
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(detail[cut]) {
+		cut--
+	}
+	return detail[:cut] + "..."
 }
 
 func (g *gatewayClient) readLoop() {

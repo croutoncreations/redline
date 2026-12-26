@@ -320,6 +320,12 @@ async function loadDashboard(page, options = {}) {
       return route.fulfill({ status: 200, body, contentType, headers });
     }
     const json = (status, body) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+    if (method === 'POST' && ['/v1/scheduler/enable','/v1/scheduler/disable'].includes(url.pathname)) {
+      state.requests.push({method,path:url.pathname,onlyTask:url.searchParams.get('only_task_id')});
+      if (state.schedulerError) return json(409,{error:state.schedulerError});
+      state.dashboard.scheduler.enabled = url.pathname.endsWith('/enable');
+      return json(200,state.dashboard.scheduler);
+    }
     if (url.pathname === '/v1/dashboard') {
 		if (state.dashboardGate) { await state.dashboardGate; state.dashboardGate = null; }
       return state.dashboardError ? json(500, { error: 'dashboard unavailable' }) : json(200, state.dashboard);
@@ -402,6 +408,53 @@ async function loadDashboard(page, options = {}) {
       provider.policy_source = body.policy ? 'override' : 'global';
       return json(200, { policy: provider.policy, source: provider.policy_source });
     }
+    const resetSettingsMatch = url.pathname.match(/^\/v1\/providers\/([^/]+)\/banked-resets\/settings$/);
+    if (resetSettingsMatch) {
+      const provider = state.dashboard.providers.find(item => item.id === decodeURIComponent(resetSettingsMatch[1]));
+      const settings = provider?.banked_reset_settings;
+      if (!settings) return json(404, { error: 'provider is not configured' });
+      if (method === 'GET') {
+        if (state.resetSettingsGate) { await state.resetSettingsGate; state.resetSettingsGate = null; }
+        if (state.resetSettingsError) return json(500, { error: 'database is locked' });
+      }
+      if (method === 'PUT') {
+        const body = request.postDataJSON(); state.requests.push({ method, path: url.pathname, body });
+        if (state.resetSaveGate) { await state.resetSaveGate; state.resetSaveGate = null; }
+        if (!/^\d+[dhm]$/.test(body.redeem_lead)) return json(400, { error: `banked_resets redeem_lead "${body.redeem_lead}" is not a valid duration` });
+        Object.assign(settings, body, { source: 'override' });
+      }
+      if (method === 'DELETE') {
+        state.requests.push({ method, path: url.pathname });
+        Object.assign(settings, settings.configured);
+      }
+      return json(200, { ...settings, editable: state.resetSettingsEditable !== false });
+    }
+    const primerMatch = url.pathname.match(/^\/v1\/providers\/([^/]+)\/primer(\/run|\/history)?$/);
+    if (primerMatch) {
+      const id = decodeURIComponent(primerMatch[1]);
+      const provider = state.dashboard.providers.find(item => item.id === id);
+      if (!provider?.primer) return json(404, { error: 'provider is not configured' });
+      if (state.primerGate && method === 'GET' && !primerMatch[2]) { await state.primerGate; state.primerGate = null; }
+      if (state.primerError && method === 'GET') return json(500, { error: 'primer unavailable' });
+      state.primerHistory ||= [];
+      if (primerMatch[2] === '/history') return json(200, state.primerHistory);
+      if (primerMatch[2] === '/run' && method === 'POST') {
+        state.requests.push({ method, path: url.pathname });
+        if (state.primerRunGate) { await state.primerRunGate; state.primerRunGate = null; }
+        const attempt = { id: state.primerHistory.length + 1, provider_account_id: id, trigger: 'manual', outcome: 'fired',
+          verification: 'pending', reason: 'Ping sent; checking that a new window opened.', started_at: FIXTURE_NOW, completed_at: FIXTURE_NOW };
+        state.primerHistory.unshift(attempt);
+        provider.primer.last_attempt = attempt;
+        return json(200, attempt);
+      }
+      if (method === 'PATCH') {
+        const body = request.postDataJSON(); state.requests.push({ method, path: url.pathname, body });
+        if (body.mode === 'schedule' && body.enabled && !(body.times || []).length) return json(400, { error: 'schedule mode requires at least one time' });
+        Object.assign(provider.primer.settings, body);
+        provider.primer.configured = true;
+      }
+      return json(200, provider.primer);
+    }
     const providerRefreshMatch = url.pathname.match(/^\/v1\/providers\/([^/]+)\/refresh$/);
     if (providerRefreshMatch && method === 'POST') {
       const id = decodeURIComponent(providerRefreshMatch[1]);
@@ -440,7 +493,8 @@ async function loadDashboard(page, options = {}) {
     if (url.pathname === '/v1/tasks' && method === 'GET') return json(200, Object.values(state.tasks));
     if (url.pathname === '/v1/tasks' && method === 'POST') {
       const body = request.postDataJSON(); state.requests.push({ method, path: url.pathname, body });
-		if (state.taskCreateError) return json(400, { error: state.taskCreateError });
+      if (body.require_scheduler_off && state.dashboard.scheduler.enabled) return json(409, {error:'Scheduling was turned on'});
+      if (state.taskCreateError) return json(400, { error: state.taskCreateError });
       const enabled = body.enabled !== false;
       const task = { ...body, id: 'created-task', enabled, state: enabled ? 'queued' : 'disabled' }; state.tasks[task.id] = task; return json(201, task);
     }
@@ -532,6 +586,12 @@ async function loadMobileDashboard(page, options = {}) {
 
     const json = (status, body) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
+    if (method === 'POST' && ['/v1/scheduler/enable','/v1/scheduler/disable'].includes(url.pathname)) {
+      state.requests.push({method,path:url.pathname,onlyTask:url.searchParams.get('only_task_id')});
+      if (state.schedulerError) return json(409,{error:state.schedulerError});
+      state.dashboard.scheduler.enabled = url.pathname.endsWith('/enable');
+      return json(200,state.dashboard.scheduler);
+    }
     if (url.pathname === '/v1/dashboard') {
       state.requests.push({ method, path: url.pathname });
       if (state.sessionExpired) return json(401, { error: 'Redline API authentication is required' });

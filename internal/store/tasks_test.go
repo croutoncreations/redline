@@ -13,6 +13,7 @@ import (
 
 	"github.com/croutoncreations/redline/internal/domain"
 	"github.com/croutoncreations/redline/internal/store"
+	"github.com/croutoncreations/redline/internal/store/storetest"
 )
 
 func TestDispatchCandidatesOrdersByPriorityThenQueueSequence(t *testing.T) {
@@ -126,7 +127,7 @@ func TestExecutionProfileRoundTripsWorkspaceAndHarnessConfiguration(t *testing.T
 		WorkspaceProvider: "git-worktree", Repository: "/repo", BaseBranch: "main",
 		WorkspaceArgs: []string{"--target", "host"},
 		RequireClean:  true, CleanupPolicy: "on_success",
-		PrepareCommand: "setup", FinalizeCommand: "finalize",
+		PrepareCommand: "setup", FinalizeCommand: "finalize", OnUsageLimitCommand: "./overflow.sh",
 	}
 	if err := db.CreateProfile(context.Background(), want, now); err != nil {
 		t.Fatal(err)
@@ -138,8 +139,15 @@ func TestExecutionProfileRoundTripsWorkspaceAndHarnessConfiguration(t *testing.T
 	got := profiles[0]
 	if got.BudgetModelGroup != "premium" || got.HarnessCommand != want.HarnessCommand || strings.Join(got.HarnessArgs, " ") != "--strict-config" ||
 		strings.Join(got.WorkspaceArgs, " ") != "--target host" ||
-		!got.RequireClean || got.CleanupPolicy != "on_success" {
+		!got.RequireClean || got.CleanupPolicy != "on_success" || got.OnUsageLimitCommand != "./overflow.sh" {
 		t.Fatalf("profile = %#v", got)
+	}
+	got.OnUsageLimitCommand = ""
+	if err := db.UpdateProfile(context.Background(), got); err != nil {
+		t.Fatal(err)
+	}
+	if cleared, err := db.GetProfile(context.Background(), "codex"); err != nil || cleared.OnUsageLimitCommand != "" {
+		t.Fatalf("cleared=%#v err=%v", cleared, err)
 	}
 }
 
@@ -765,7 +773,7 @@ func TestRestartRecoveryPreservesWorkspaceAndIsIdempotent(t *testing.T) {
 	t.Parallel()
 	databasePath := filepath.Join(t.TempDir(), "redline.db")
 	now := time.Date(2026, 7, 16, 18, 0, 0, 0, time.UTC)
-	db, err := store.Open(databasePath)
+	db, err := storetest.Open(databasePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -793,7 +801,7 @@ func TestRestartRecoveryPreservesWorkspaceAndIsIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	db, err = store.Open(databasePath)
+	db, err = storetest.Open(databasePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -837,7 +845,7 @@ func TestRestartRecoveryPreservesWorkspaceAndIsIdempotent(t *testing.T) {
 // SetTaskControl.  It covers three previously untested branches:
 //   - retry on a failed task succeeds and re-enters it behind all queued tasks
 //     (queue_sequence > every other task's sequence, so it won't jump the queue)
-//   - retry on a non-failed task returns ErrNotFound (state guard prevents misuse)
+//   - retry on a non-failed task returns ErrConflict (state guard prevents misuse)
 //   - an unknown action string returns an error immediately
 func TestRetryControlRequeuesFailedTaskAtQueueBottom(t *testing.T) {
 	db := openTaskDB(t)
@@ -910,9 +918,9 @@ func TestRetryControlRequeuesFailedTaskAtQueueBottom(t *testing.T) {
 		t.Fatalf("eligible order = %v; want %v (retried tasks go to queue bottom)", ids, want)
 	}
 
-	// --- retry on a non-failed (queued) task must return ErrNotFound ---
-	if err := db.SetTaskControl(ctx, "ahead-1", "retry", now.Add(3*time.Minute)); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("retry queued task: got %v, want ErrNotFound", err)
+	// --- retry on a non-failed (queued) task must be refused as a conflict ---
+	if err := db.SetTaskControl(ctx, "ahead-1", "retry", now.Add(3*time.Minute)); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("retry queued task: got %v, want ErrConflict", err)
 	}
 
 	// --- unknown action must return an error ---
@@ -1015,10 +1023,152 @@ func TestCreateTaskRejectsInvalidDefinitions(t *testing.T) {
 
 func openTaskDB(t *testing.T) *store.DB {
 	t.Helper()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	return db
+}
+
+func TestUsageLimitHoldIsClearedByManualRetryAndSuccess(t *testing.T) {
+	t.Parallel()
+	db := openTaskDB(t)
+	now := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
+	profile := domain.ExecutionProfile{ID: "p", ProviderAccountID: "codex-main", HarnessType: "codex-cli", WorkspaceProvider: "devx", RetryAfterUsageLimit: true}
+	if err := db.CreateProfile(t.Context(), profile, now); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := db.GetProfile(t.Context(), "p"); !got.RetryAfterUsageLimit {
+		t.Fatal("retry_after_usage_limit was not stored")
+	}
+	if err := db.CreateTask(t.Context(), domain.Task{ID: "t", Name: "T", Prompt: "p", Priority: 1, ExecutionProfileID: "p", Type: domain.OneOff}, now); err != nil {
+		t.Fatal(err)
+	}
+	hold := now.Add(3 * time.Hour)
+	complete := func(runID string, completion domain.RunCompletion) {
+		t.Helper()
+		if _, err := db.AdmitTask(t.Context(), runID, "t", "codex-main", "", now); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.CompleteRun(t.Context(), runID, completion, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	complete("r1", domain.RunCompletion{State: domain.RunFailed, ExitCode: 1, Resume: &domain.ResumePlan{After: hold}})
+	task, _ := db.GetTask(t.Context(), "t")
+	if task.State != domain.Queued || task.RetryNotBefore == nil || !task.RetryNotBefore.Equal(hold) || task.UsageLimitRetries != 1 {
+		t.Fatalf("held task = %#v", task)
+	}
+	candidates, _ := db.DispatchCandidates(t.Context(), "codex-main")
+	if len(candidates) != 1 {
+		t.Fatalf("held task should stay visible as a candidate: %#v", candidates)
+	}
+	if err := db.SetTaskControl(t.Context(), "t", "retry", now); err != nil {
+		t.Fatalf("manual retry of a held task: %v", err)
+	}
+	task, _ = db.GetTask(t.Context(), "t")
+	if task.RetryNotBefore != nil || task.UsageLimitRetries != 0 {
+		t.Fatalf("manual retry kept the hold: %#v", task)
+	}
+	complete("r2", domain.RunCompletion{State: domain.RunFailed, ExitCode: 1, Resume: &domain.ResumePlan{After: hold}})
+	if err := db.SetTaskControl(t.Context(), "t", "retry", now); err != nil {
+		t.Fatal(err)
+	}
+	complete("r3", domain.RunCompletion{State: domain.RunCompleted})
+	task, _ = db.GetTask(t.Context(), "t")
+	if task.State != domain.Completed || task.RetryNotBefore != nil || task.UsageLimitRetries != 0 {
+		t.Fatalf("completed task = %#v", task)
+	}
+	// An ordinary queued task is not "retried".
+	if err := db.CreateTask(t.Context(), domain.Task{ID: "q", Name: "Q", Prompt: "p", Priority: 1, ExecutionProfileID: "p", Type: domain.OneOff}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetTaskControl(t.Context(), "q", "retry", now); err == nil {
+		t.Fatal("retry of an ordinary queued task should be refused")
+	}
+}
+
+func TestListTasksReturnsEmptySliceThenAllProfilesInQueueOrder(t *testing.T) {
+	t.Parallel()
+	db := openTaskDB(t)
+	ctx := context.Background()
+	now := time.Date(2026, 7, 16, 18, 0, 0, 0, time.UTC)
+
+	empty, err := db.ListTasks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if empty == nil || len(empty) != 0 {
+		t.Fatalf("empty ListTasks = %#v, want non-nil empty slice (serializes as [] not null)", empty)
+	}
+
+	for _, profile := range []domain.ExecutionProfile{
+		{ID: "codex-devx", ProviderAccountID: "codex-main", HarnessType: "codex-cli", WorkspaceProvider: "devx"},
+		{ID: "claude-devx", ProviderAccountID: "claude-main", HarnessType: "claude-code", WorkspaceProvider: "devx"},
+	} {
+		if err := db.CreateProfile(ctx, profile, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, task := range []domain.Task{
+		{ID: "low-codex", Name: "Low", Priority: 10, ExecutionProfileID: "codex-devx", Type: domain.OneOff},
+		{ID: "first-high-claude", Name: "First", Priority: 90, ExecutionProfileID: "claude-devx", Type: domain.OneOff},
+		{ID: "second-high-codex", Name: "Second", Priority: 90, ExecutionProfileID: "codex-devx", Type: domain.OneOff},
+	} {
+		if err := db.CreateTask(ctx, task, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A mid-priority task on another profile must interleave by priority.
+	if err := db.CreateTask(ctx, domain.Task{ID: "mid-claude", Name: "Mid", Priority: 50, ExecutionProfileID: "claude-devx", Type: domain.OneOff}, now); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := db.ListTasks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, task := range got {
+		ids = append(ids, task.ID)
+	}
+	want := []string{"first-high-claude", "second-high-codex", "mid-claude", "low-codex"}
+	if !slices.Equal(ids, want) {
+		t.Fatalf("ListTasks IDs = %v, want %v", ids, want)
+	}
+}
+
+func TestDuetRestartPausesAccount(t *testing.T) {
+	t.Parallel()
+	db := openTaskDB(t)
+	ctx := context.Background()
+	now := time.Date(2026, 7, 16, 18, 0, 0, 0, time.UTC)
+	if err := db.CreateProfile(ctx, domain.ExecutionProfile{
+		ID: "profile", ProviderAccountID: "duet-mac", HarnessType: "duet", WorkspaceProvider: "devx",
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateTask(ctx, domain.Task{
+		ID: "task", Name: "task", Priority: 50, ExecutionProfileID: "profile", Type: domain.OneOff,
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.AdmitTask(ctx, "run", "task", "duet-mac", "abc", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.MarkRunRunning(ctx, "run", domain.Workspace{Directory: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecoverInterruptedRuns(ctx, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if paused, err := db.ProviderPaused(ctx, "duet-mac"); err != nil || !paused {
+		t.Fatalf("paused=%v err=%v", paused, err)
+	}
+	run, _ := db.GetRun(ctx, "run")
+	task, _ := db.GetTask(ctx, "task")
+	if run.State != domain.RunFailed || task.State != domain.Failed {
+		t.Fatalf("run=%s task=%s", run.State, task.State)
+	}
 }

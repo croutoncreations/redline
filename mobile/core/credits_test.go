@@ -223,6 +223,20 @@ func TestCreditsDecisionWordingMatchesTheDashboards(t *testing.T) {
 	}
 }
 
+// A sample just under a unit boundary rounds up into the next unit rather
+// than reading "60 mins ago" or "24 hrs ago".
+func TestCreditsAgoRollsRoundedUnitsOver(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		59*time.Minute + 45*time.Second: "1 hr ago",
+		23*time.Hour + 45*time.Minute:   "1 day ago",
+		89 * time.Minute:                "1 hr ago",
+	} {
+		if got := creditsAgo(d); got != want {
+			t.Errorf("creditsAgo(%v) = %q, want %q", d, got, want)
+		}
+	}
+}
+
 // Grants lapse at 00:00 UTC. The view carries the instant in UTC whatever the
 // host's zone, so the phone can show the UTC date (Dec 13), never the US
 // Pacific one (Dec 12).

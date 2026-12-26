@@ -161,6 +161,12 @@ public struct RunArtifactSummary: Codable, Sendable, Identifiable {
     public let label: String
     public let url: String?
     public let path: String?
+
+    /// The artifact's address when it is safe to open with a click.
+    public var webURL: URL? {
+        guard let url, let parsed = URL(string: url), parsed.isWebLink else { return nil }
+        return parsed
+    }
 }
 
 public struct AttemptSummary: Codable, Sendable, Identifiable {
@@ -427,6 +433,9 @@ public struct ProviderSummary: Codable, Sendable, Identifiable {
     /// so and names the fix, rather than leaving it in a hover tooltip.
     public var staleSummary: String {
         if accountMismatch {
+            if provider.lowercased() == "antigravity" {
+                return "agy switched Google accounts · sign it back in to the original account"
+            }
             return "Cursor CLI and app accounts differ · sign both in to the same account"
         }
         if signedOut && isAPICredits {
@@ -439,6 +448,7 @@ public struct ProviderSummary: Codable, Sendable, Identifiable {
             let tool = switch provider.lowercased() {
             case "claude": "Claude Code"
             case "cursor": "Cursor CLI"
+            case "antigravity": "Antigravity CLI"
             default: displayName
             }
             return "\(tool) is signed out · run \(login)"
@@ -451,6 +461,7 @@ public struct ProviderSummary: Codable, Sendable, Identifiable {
         case "claude": "Claude"
         case "codex": "Codex"
         case "cursor": "Cursor"
+        case "antigravity": "Antigravity"
         case "openai-api-credits": "OpenAI API credits"
         case "anthropic-api-credits": "Claude API credits"
         default: provider.capitalized
@@ -492,6 +503,12 @@ public struct RunNotificationEvent: Sendable, Equatable {
     public let providerAccountID: String
     public let state: String
     public let error: String?
+    /// "usage_limit_waiting" when the run stopped at the account's usage limit and
+    /// its task will resume after the reset.
+    public var outcome: String? = nil
+
+    /// A usage-limited run is recorded as failed but needs no action.
+    public var isUsageLimited: Bool { state == "failed" && outcome == "usage_limit_waiting" }
 }
 
 public struct RunNotificationTracker: Sendable {
@@ -511,13 +528,14 @@ public struct RunNotificationTracker: Sendable {
             hasEstablishedBaseline = true
         }
         guard hasEstablishedBaseline else {
-            guard let run = observable.first(where: { $0.state == "failed" }) else { return [] }
+            guard let run = observable.first(where: { $0.state == "failed" && $0.outcome != "usage_limit_waiting" }) else { return [] }
             return [RunNotificationEvent(
                 runID: run.id,
                 taskID: run.taskID,
                 providerAccountID: run.providerAccountID,
                 state: run.state,
-                error: run.error
+                error: run.error,
+                outcome: run.outcome
             )]
         }
         return observable.compactMap { run in
@@ -527,7 +545,8 @@ public struct RunNotificationTracker: Sendable {
                 taskID: run.taskID,
                 providerAccountID: run.providerAccountID,
                 state: run.state,
-                error: run.error
+                error: run.error,
+                outcome: run.outcome
             )
         }
     }
@@ -611,17 +630,21 @@ public struct UsageSnapshot: Codable, Sendable {
         case credits
     }
 
-    /// Counts banked resets by kind ("full", "fable", ...), in display order.
-    /// Empty unless the unexpired details account for the whole aggregate
-    /// count, so a partial or stale breakdown is never shown.
-    public func bankedResetKinds(now: Date = Date()) -> [(kind: String, count: Int)] {
-        guard let total = bankedResets, total > 0 else { return [] }
-        let live = bankedResetDetails.filter { detail in
+    func activeResetGrants(now: Date) -> [BankedResetDetail] {
+        bankedResetDetails.filter { detail in
             guard detail.resetsLeft > 0, !detail.paused else { return false }
             if let starts = detail.startsAt.flatMap(parseRFC3339), starts > now { return false }
             guard let expires = detail.expiresAt.flatMap(parseRFC3339) else { return true }
             return expires > now
         }
+    }
+
+    /// Counts banked resets by kind ("full", "fable", ...), in display order.
+    /// Empty unless the unexpired details account for the whole aggregate
+    /// count, so a partial or stale breakdown is never shown.
+    public func bankedResetKinds(now: Date = Date()) -> [(kind: String, count: Int)] {
+        guard let total = bankedResets, total > 0 else { return [] }
+        let live = activeResetGrants(now: now)
         guard live.reduce(0, { $0 + $1.resetsLeft }) == total else { return [] }
         var counts: [String: Int] = [:]
         for detail in live { counts[detail.kind ?? "", default: 0] += detail.resetsLeft }

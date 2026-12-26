@@ -68,6 +68,7 @@ type Notifications struct {
 }
 
 var knownNotificationEvents = map[string]bool{
+	"primer.failed":   true,
 	"reset.announced": true,
 	"run.started":     true, "run.completed": true, "run.failed": true, "scheduler.error": true,
 	"reset.expiring": true, "reset.redeemed": true, "reset.redeem_failed": true, "firesale.started": true, "firesale.ended": true,
@@ -205,9 +206,12 @@ func (c Config) ResetSignalsInterval() (time.Duration, error) {
 	if c.ResetSignals.PollInterval == "" {
 		return 10 * time.Minute, nil
 	}
-	interval, err := time.ParseDuration(c.ResetSignals.PollInterval)
-	if err != nil || interval < 5*time.Minute {
-		return 0, fmt.Errorf("reset_signals poll_interval must be at least 5m")
+	interval, err := positiveDuration("reset_signals poll_interval", c.ResetSignals.PollInterval)
+	if err != nil {
+		return 0, err
+	}
+	if interval < 5*time.Minute {
+		return 0, fmt.Errorf("reset_signals poll_interval %q must be at least 5m", c.ResetSignals.PollInterval)
 	}
 	return interval, nil
 }
@@ -253,6 +257,7 @@ func (c Config) SchedulerInterval() (time.Duration, error) {
 }
 
 type Provider struct {
+	DuetIdentity string `yaml:"duet_identity,omitempty" json:"-"`
 	WeeklyPolicy string `yaml:"weekly_policy"`
 	// A pointer distinguishes an explicit zero from the conservative default.
 	SessionReserve            *float64     `yaml:"session_reserve"`
@@ -282,6 +287,11 @@ type Provider struct {
 	ModelGroups       map[string]ModelGroup `yaml:"model_groups"`
 	// APICredits configures an API credits account; nil elsewhere.
 	APICredits *APICredits `yaml:"api_credits,omitempty"`
+	// AntigravityPool selects which Antigravity model group an antigravity
+	// account tracks: gemini or partner (Claude and GPT models).
+	AntigravityPool string `yaml:"antigravity_pool,omitempty"`
+	// AgyPath is the Antigravity CLI to run; empty finds `agy` on PATH.
+	AgyPath string `yaml:"agy_path,omitempty"`
 }
 
 type BankedResets struct {
@@ -306,6 +316,37 @@ func (p Provider) BankedResetOnExpiry() string {
 		return "notify"
 	}
 	return p.BankedResets.OnExpiry
+}
+
+// ValidateBankedResets checks the banked_resets values. Settings saved from
+// the dashboard use it too, so both routes accept the same values.
+func (p Provider) ValidateBankedResets(usageMonitorEnabled bool) error {
+	for i, raw := range p.BankedResets.RemindBefore {
+		if _, err := positiveDuration(fmt.Sprintf("banked_resets remind_before[%d]", i), raw); err != nil {
+			return err
+		}
+	}
+	if raw := p.BankedResets.RedeemLead; raw != "" {
+		if _, err := positiveDuration("banked_resets redeem_lead", raw); err != nil {
+			return err
+		}
+	}
+	switch p.BankedResetOnExpiry() {
+	case "off", "notify", "redeem":
+	default:
+		return fmt.Errorf("banked_resets on_expiry %q must be off, notify, or redeem", p.BankedResetOnExpiry())
+	}
+	// Redeem mode replaces the redeem-now notification, so reject it where
+	// automatic redemption could never run instead of silently missing expiry.
+	if p.BankedResetOnExpiry() == "redeem" {
+		if !usageMonitorEnabled {
+			return fmt.Errorf("banked_resets on_expiry: redeem requires usage_monitor.enabled: true; use on_expiry: notify otherwise")
+		}
+		if p.EffectiveUsageSource() == "openusage" {
+			return fmt.Errorf("banked_resets on_expiry: redeem needs native reset telemetry and is unavailable with usage_source: openusage; use on_expiry: notify")
+		}
+	}
+	return nil
 }
 
 func (p Provider) BankedResetRedeemLead() time.Duration {
@@ -334,20 +375,20 @@ func (p Provider) EffectiveSessionReserve() float64 {
 
 func (p Provider) validateWeeklyPolicy() error {
 	if p.WeeklyPolicy != "" && p.WeeklyPolicy != "session_only" {
-		return fmt.Errorf("weekly_policy must be empty or session_only")
+		return fmt.Errorf("weekly_policy %q must be empty or session_only", p.WeeklyPolicy)
 	}
 	if p.WeeklyPolicy == "session_only" && !strings.EqualFold(p.Provider, "claude") {
-		return fmt.Errorf("weekly_policy session_only is only for claude accounts")
+		return fmt.Errorf("weekly_policy session_only is only for claude accounts, but provider is %q", p.Provider)
 	}
 	if p.SessionReserve != nil {
 		if p.WeeklyPolicy != "session_only" {
-			return fmt.Errorf("session_reserve requires weekly_policy session_only")
+			return fmt.Errorf("session_reserve %v requires weekly_policy session_only, but weekly_policy is %q", *p.SessionReserve, p.WeeklyPolicy)
 		}
 		if err := fraction("session_reserve", *p.SessionReserve); err != nil {
 			return err
 		}
 		if *p.SessionReserve == 1 {
-			return fmt.Errorf("session_reserve must be less than 1")
+			return fmt.Errorf("session_reserve must be less than 1, got %v", *p.SessionReserve)
 		}
 	}
 	return nil
@@ -360,6 +401,8 @@ func (p Provider) EffectiveMaxConcurrentRuns() int {
 	return p.MaxConcurrentRuns
 }
 
+func (p Provider) IsDuet() bool { return strings.EqualFold(strings.TrimSpace(p.Provider), "duet") }
+
 func (p Provider) EffectiveUsageSource() string {
 	if source := strings.ToLower(strings.TrimSpace(p.UsageSource)); source != "" {
 		return source
@@ -370,7 +413,8 @@ func (p Provider) EffectiveUsageSource() string {
 		return "native"
 	}
 	// API credits come only from the vendor's console; OpenUsage has none.
-	if p.IsAPICredits() {
+	// Antigravity comes only from the agy CLI; OpenUsage has no card for it.
+	if p.IsDuet() || p.IsAPICredits() || p.IsAntigravity() {
 		return "native"
 	}
 	return "auto"
@@ -461,6 +505,12 @@ func (p Provider) ResolveModelGroup(model, explicit string) (group, routing stri
 			return CursorModelsGroup, "cursor_pool", nil
 		}
 		return CursorOtherModelsGroup, "cursor_pool", nil
+	}
+	// Fable releases and dated IDs (claude-fable-5-2, claude-fable-5-20260701)
+	// all draw on the Fable pool. An ID missing from the aliases must not skip
+	// that pool and run on shared allowance alone.
+	if strings.EqualFold(p.Provider, "claude") && strings.HasPrefix(normalizedModel, "claude-fable-") {
+		return "fable", "model_family", nil
 	}
 	return "", "account_only_unmatched", nil
 }
@@ -570,7 +620,7 @@ func load(path string, validateBootstrapRelay bool) (Config, error) {
 	}
 	cfg.SourcePath, err = filepath.Abs(path)
 	if err != nil {
-		return Config{}, fmt.Errorf("resolve config path: %w", err)
+		return Config{}, fmt.Errorf("resolve config path %s: %w", path, err)
 	}
 	cfg.Warnings = warnings
 	cfg.ConfigPath = path
@@ -710,7 +760,13 @@ func validateAccountFields(name string, provider Provider) error {
 	if err := validateAPICredits(provider); err != nil {
 		return fmt.Errorf("provider %q: %w", name, err)
 	}
+	if err := validateAntigravity(provider); err != nil {
+		return fmt.Errorf("provider %q: %w", name, err)
+	}
 	source := provider.EffectiveUsageSource()
+	if provider.IsDuet() && (provider.DuetIdentity == "" || source != "native" || provider.OpenUsageURL != "" || provider.EffectiveMaxConcurrentRuns() != 1) {
+		return fmt.Errorf("Duet requires one native login and one concurrent run. Use redline account add ID --provider duet --duet-beta")
+	}
 	if source != "auto" && source != "openusage" && source != "native" {
 		return fmt.Errorf("provider %q usage_source %q must be auto, openusage, or native", name, provider.UsageSource)
 	}
@@ -734,16 +790,16 @@ func validateAccountFields(name string, provider Provider) error {
 
 func (cfg *Config) validate(validateBootstrapRelay bool) error {
 	if cfg.Database == "" {
-		return fmt.Errorf("database is required")
+		return fmt.Errorf("database is required: set database to the SQLite file path")
 	}
 	if cfg.ActivePolicy == "" {
-		return fmt.Errorf("active_policy is required")
+		return fmt.Errorf("active_policy is required: set it to one of the policies defined under policies")
 	}
 	if _, ok := cfg.Policies[cfg.ActivePolicy]; !ok {
-		return fmt.Errorf("active_policy %q is not defined under policies", cfg.ActivePolicy)
+		return fmt.Errorf("active_policy %q is not defined under policies (defined: %s)", cfg.ActivePolicy, sortedKeys(cfg.Policies))
 	}
 	if len(cfg.Providers) == 0 {
-		return fmt.Errorf("at least one provider is required")
+		return fmt.Errorf("at least one provider is required: add an entry under providers")
 	}
 	if validateBootstrapRelay {
 		bootstrap, err := ResolveRelayBootstrap(cfg.Relay)
@@ -786,30 +842,8 @@ func (cfg *Config) validate(validateBootstrapRelay bool) error {
 				return fmt.Errorf("provider %q: policy %q is not defined under policies", name, provider.Policy)
 			}
 		}
-		for i, raw := range provider.BankedResets.RemindBefore {
-			if _, err := positiveDuration(fmt.Sprintf("banked_resets remind_before[%d]", i), raw); err != nil {
-				return fmt.Errorf("provider %q: %w", name, err)
-			}
-		}
-		if raw := provider.BankedResets.RedeemLead; raw != "" {
-			if _, err := positiveDuration("banked_resets redeem_lead", raw); err != nil {
-				return fmt.Errorf("provider %q: %w", name, err)
-			}
-		}
-		switch provider.BankedResetOnExpiry() {
-		case "off", "notify", "redeem":
-		default:
-			return fmt.Errorf("provider %q: banked_resets on_expiry must be off, notify, or redeem", name)
-		}
-		// Redeem mode replaces the redeem-now notification, so reject it where
-		// automatic redemption could never run instead of silently missing expiry.
-		if provider.BankedResetOnExpiry() == "redeem" {
-			if !cfg.UsageMonitor.Enabled {
-				return fmt.Errorf("provider %q: banked_resets on_expiry: redeem requires usage_monitor.enabled: true; use on_expiry: notify otherwise", name)
-			}
-			if provider.EffectiveUsageSource() == "openusage" {
-				return fmt.Errorf("provider %q: banked_resets on_expiry: redeem needs native reset telemetry and is unavailable with usage_source: openusage; use on_expiry: notify", name)
-			}
+		if err := provider.ValidateBankedResets(cfg.UsageMonitor.Enabled); err != nil {
+			return fmt.Errorf("provider %q: %w", name, err)
 		}
 		if provider.FiresaleMaxConcurrentRuns < 0 {
 			return fmt.Errorf("provider %q: firesale_max_concurrent_runs must not be negative", name)
@@ -900,10 +934,10 @@ func (cfg *Config) validate(validateBootstrapRelay bool) error {
 	case "", "off":
 	case "notify", "auto":
 		if !cfg.ResetSignals.Enabled {
-			return fmt.Errorf("reset_signals firesale requires reset_signals.enabled")
+			return fmt.Errorf("reset_signals firesale %q requires reset_signals.enabled: true", cfg.ResetSignals.Firesale)
 		}
 	default:
-		return fmt.Errorf("reset_signals firesale must be off, notify, or auto")
+		return fmt.Errorf("reset_signals firesale %q must be off, notify, or auto", cfg.ResetSignals.Firesale)
 	}
 	if _, err := cfg.UsageMonitorInterval(); err != nil {
 		return err
@@ -923,7 +957,7 @@ func (cfg *Config) validate(validateBootstrapRelay bool) error {
 	}
 	for _, event := range cfg.Notifications.Events {
 		if !knownNotificationEvents[event] {
-			return fmt.Errorf("notifications event %q is not recognized (want one of run.started, run.completed, run.failed, scheduler.error, reset.announced, reset.expiring, reset.redeemed, reset.redeem_failed, firesale.started, firesale.ended)", event)
+			return fmt.Errorf("notifications event %q is not recognized (want one of run.started, run.completed, run.failed, scheduler.error, primer.failed, reset.announced, reset.expiring, reset.redeemed, reset.redeem_failed, firesale.started, firesale.ended)", event)
 		}
 	}
 	return cfg.Push.Validate()
@@ -1002,4 +1036,16 @@ func fraction(name string, value float64) error {
 		return fmt.Errorf("%s must be between 0 and 1, got %v", name, value)
 	}
 	return nil
+}
+
+func sortedKeys[V any](m map[string]V) string {
+	keys := make([]string, 0, len(m))
+	for key := range m {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	if len(keys) == 0 {
+		return "none"
+	}
+	return strings.Join(keys, ", ")
 }

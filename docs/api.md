@@ -40,6 +40,8 @@ active device sessions survive restarts, and `last_used_at` updates at most once
 | View data; create/edit/manage jobs and profiles; start runs | Allowed | Allowed |
 | Pause/resume providers; start/stop firesales | Allowed | Allowed |
 | Redeem banked resets (including dry runs) | Allowed | Only with `api.paired_devices.allow_reset_redemption: true` (default false) |
+| Change what happens when a banked reset is about to expire | Allowed | Only with `api.paired_devices.allow_reset_redemption: true`, or from the [local dashboard](#banked-reset-settings) |
+| Point a runtime connection at a new URL or credential (create, or change `transport`/`url`/`credential_*`/`desktop_config_path`) | Allowed | Forbidden (Hermes Desktop import excepted) |
 | Create pairing tokens (`POST /v1/pairing`) | Allowed | Forbidden |
 | List/revoke devices | Allowed | Forbidden |
 | List push registrations | Allowed | Forbidden |
@@ -177,6 +179,10 @@ POST /v1/providers/{account}/decision
 PATCH /v1/providers/{account}/policy
 PATCH /v1/providers/{account}/concurrency
 POST /v1/providers/{account}/pause|resume
+GET|PUT|DELETE /v1/providers/{account}/banked-resets/settings
+GET|PATCH /v1/providers/{account}/primer
+POST /v1/providers/{account}/primer/run?force={true|false}
+GET  /v1/providers/{account}/primer/history?limit={n}
 GET|POST /v1/profiles
 GET  /v1/profile-options?refresh={true|false}
 GET|PATCH|DELETE /v1/profiles/{id}
@@ -197,6 +203,8 @@ POST /v1/scheduler/evaluate
 POST /v1/scheduler/execute
 GET  /v1/scheduler/decisions?provider={account}
 GET  /v1/scheduler/status
+POST /v1/scheduler/enable
+POST /v1/scheduler/disable
 GET  /v1/usage-monitor/status
 GET  /v1/scheduler/attempts?provider={account}
 GET  /v1/metrics/launch?days={n}&provider={account}
@@ -223,6 +231,13 @@ transactionally allocated completion sequence, not a wall clock; it covers tied 
 delayed commits, and service-recovered failed runs. A client
 that restarts without saving its cursor should request a new baseline; it won't replay old runs.
 
+`PATCH /v1/providers/{account}/primer` is a partial update of the window primer: send only the
+fields to change (`enabled`, `mode` = `schedule`|`reset`, `times` as `HH:MM`, `days`,
+`timezone` as an IANA name or `""` for the service's zone, `prompt`, `model`,
+`catch_up_seconds`). It returns the same status document as `GET`; invalid settings and
+unsupported accounts (`supported: false` with `unsupported_reason`) return 400, and a ping already
+in progress returns 409 from `run`. See [Window primer](scheduling.md#window-primer).
+
 Run log responses are tail-bounded to 64 KiB and may only resolve regular files beneath the
 configured `run_artifacts_dir`; paths and symlinks that escape that root are rejected.
 
@@ -235,6 +250,37 @@ both intervals as integer nanoseconds. Decision results expose `firesale`, `effe
 and `effective_reset_source`; automatic scheduler records also retain `provider_firesale` when
 provider usage was evaluated, independently of model-pool tier unlocks.
 
+## Banked reset settings
+
+`GET /v1/providers/{id}/banked-resets/settings` returns what applies to a Claude or Codex account
+now: `on_expiry` (`redeem`, `notify` or `off`), `redeem_lead`, `remind_before`, and `source`:
+`override` (saved through this API), `config` (the config file) or `default`. `configured` holds the
+values that apply without an override. `automatic_available` and `automatic_unavailable_reason` say
+whether `redeem` can work for the account, `reminders_enabled` whether `reset.expiring`
+notifications are on, and `editable` whether the caller may change the settings.
+
+`PUT` saves an override. All three fields are required:
+
+```json
+{"on_expiry":"redeem","redeem_lead":"1h","remind_before":["24h"]}
+```
+
+It applies immediately, survives restarts, and replaces the account's whole `banked_resets` block.
+Durations also accept days (`2d`). `remind_before: []` means no early reminders. Invalid values
+return **400**, and `redeem` returns **409** with the reason where automatic use is unavailable.
+`DELETE` removes the override, so the config file or the defaults apply again. An override belongs to
+where the account signs in: the provider's default login, a Claude Code profile directory, or an
+OpenUsage card. An account that later reuses the ID with a different one doesn't get the override. One
+with the same one does, even after the account was removed. As with the config file, Redline doesn't
+notice a different vendor account signing in at the same place, so review the setting if you do that.
+
+`PUT` and `DELETE` need the owner token, a device when `api.paired_devices.allow_reset_redemption`
+is `true`, or the local dashboard: a browser session opened with the owner token on the computer
+running Redline (the Mac app or `redline dashboard`). Such sessions
+show `local_dashboard: true` in `GET /v1/devices`. Unless `allow_reset_redemption` is `true`, they
+can't change these settings through a trusted host or redeem a reset directly.
+Sessions opened before this was added must be reopened that way once.
+
 ## Banked reset redemption
 
 Redemption POSTs require the owner, or a device when `api.paired_devices.allow_reset_redemption`
@@ -243,7 +289,7 @@ history route accepts both owner and device authentication.
 
 - `POST /v1/providers/{id}/banked-resets/redeem` with `{"dry_run": true}` validates the provider
   request using a nonexistent reset ID. `{"dry_run": false}` spends the selected one-time reset.
-  Automatic redemption is opt-in via `banked_resets.on_expiry: redeem`
+  Automatic redemption is opt-in in dashboard Settings or via `banked_resets.on_expiry: redeem`
   ([setup](scheduling.md#redeeming-banked-resets)); this endpoint always performs a manual or
   dry-run redemption. An optional `expected_reset_id` binds real redemption to
   a previously confirmed ID; a different current selection returns **409**, names both IDs, and
@@ -270,7 +316,9 @@ Example result:
 ```
 
 Outcomes are `redeemed`, `nothing_to_reset`, `unavailable`, `cooldown`, `gone`, `failed`, and
-`dry_run_ok`. `cooldown_until` is an optional RFC3339 timestamp; `resets_left` is optional.
+`dry_run_ok`. The redemption history can also show `unknown` if the reset expires before Redline
+can confirm whether the provider honored the request. Check the provider for the result.
+`cooldown_until` is an optional RFC3339 timestamp. `resets_left` is optional.
 Refill verification compares weekly remaining allowance and the reset boundary after a usage
 refresh. Unverified redemption still returns `redeemed` with a note. HTTP errors cover invalid
 requests, unknown providers, transport/storage failures, and **409** for an in-progress redemption
@@ -280,7 +328,8 @@ refuse both real and dry-run redemption with **409**, without reading credential
 
 Attempts include `id`, `provider_account_id`, `reset_id`, `request_id`, `trigger`
 (`manual`, `automatic`, or `dry_run`), `state` (`pending` or `done`), `outcome`, `code`, `reason`,
-`created_at`, and optional `completed_at`. Transport failures remain pending with failure details
+`created_at`, and optional `completed_at`. A new pending attempt starts with an empty
+`outcome` (`""`). A transport failure sets `outcome` to `failed` and leaves `state` as `pending`
 so retries reuse the original key. Provider endpoints are fixed, not user-configurable, to prevent
 sending bearer tokens to another host. See [redemption safety and caveats](scheduling.md#redeeming-banked-resets).
 
@@ -368,3 +417,11 @@ persistence, lifecycle, and notification data.
 - [MCP and agent interface](mcp.md)
 - [CLI reference](cli.md)
 - [Architecture](architecture.md)
+
+### Automatic scheduling
+
+Enable and disable persist `scheduler.enabled` in the loaded configuration and return
+scheduler status. Enabling immediately evaluates eligible jobs across providers. Disabling
+leaves active jobs running. The first-job wizard passes `?only_task_id=<id>` when enabling.
+If there is another job, prior run history, or a configuration write conflict, the service
+returns HTTP 409 and keeps scheduling off. Job creation remains a separate operation.

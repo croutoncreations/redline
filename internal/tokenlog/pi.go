@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,7 +39,7 @@ func LoadGatepostPi(ctx context.Context, databasePath, targetProvider string, af
 	if _, err := os.Stat(resolved); err != nil {
 		return nil, fmt.Errorf("open Gatepost Pi index: %w", err)
 	}
-	db, err := sql.Open("sqlite", resolved)
+	db, err := openReadOnly(resolved)
 	if err != nil {
 		return nil, fmt.Errorf("open Gatepost Pi index: %w", err)
 	}
@@ -104,19 +103,29 @@ func loadPiFile(ctx context.Context, sessionID, path, targetProvider string, aft
 		return nil, fmt.Errorf("open Pi session %q: %w", path, err)
 	}
 	defer file.Close()
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 64*1024), 64*1024*1024)
+	reader := bufio.NewReaderSize(file, 64*1024)
 	transport, ok := piProviderTransport[targetProvider]
 	if !ok {
 		return nil, nil
 	}
 	providerNeedle := []byte(`"provider":"` + transport + `"`)
 	var result []capacity.TokenObservation
-	for scanner.Scan() {
+	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		line := scanner.Bytes()
+		line, tooLong, err := readPiLine(ctx, reader)
+		if err != nil {
+			if err != io.EOF {
+				return nil, fmt.Errorf("read Pi session %q: %w", path, err)
+			}
+			break
+		}
+		// A line over the limit (a tool result embedding a file) is not a
+		// usage record; skip it rather than lose the rest of the session.
+		if tooLong {
+			continue
+		}
 		// Pi writes compact JSONL. Most lines are user/tool events or use an
 		// unrelated provider; reject those without paying the JSON decode cost.
 		if !bytes.Contains(line, providerNeedle) {
@@ -158,10 +167,41 @@ func loadPiFile(ctx context.Context, sessionID, path, targetProvider string, aft
 			CacheCreationTokens: cacheCreation, Confidence: "high",
 		})
 	}
-	if err := scanner.Err(); err != nil && err != io.EOF {
-		return nil, fmt.Errorf("read Pi session %q: %w", path, err)
-	}
 	return result, nil
+}
+
+const maxPiLineBytes = 64 * 1024 * 1024
+
+// readPiLine returns the next line without its newline. A line longer than
+// maxPiLineBytes is consumed and reported as tooLong. A final line with no
+// newline is returned normally; io.EOF is returned only once nothing is left.
+func readPiLine(ctx context.Context, reader *bufio.Reader) (line []byte, tooLong bool, err error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		chunk, err := reader.ReadSlice('\n')
+		if err != nil && err != bufio.ErrBufferFull && (err != io.EOF || (len(chunk) == 0 && len(line) == 0 && !tooLong)) {
+			return nil, false, err
+		}
+		if !tooLong {
+			// Allow space for CRLF, including when split across reads.
+			if len(chunk) > maxPiLineBytes+2-len(line) {
+				line, tooLong = nil, true
+			} else if len(line) == 0 && err != bufio.ErrBufferFull {
+				line = chunk
+			} else {
+				line = append(line, chunk...)
+			}
+		}
+		if err != bufio.ErrBufferFull {
+			line = bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))
+			if tooLong || len(line) > maxPiLineBytes {
+				return nil, true, nil
+			}
+			return line, false, nil
+		}
+	}
 }
 
 func piRecordTime(values ...json.RawMessage) (time.Time, bool) {

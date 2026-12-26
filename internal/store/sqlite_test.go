@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
@@ -12,12 +13,13 @@ import (
 
 	"github.com/croutoncreations/redline/internal/decision"
 	"github.com/croutoncreations/redline/internal/store"
+	"github.com/croutoncreations/redline/internal/store/storetest"
 	_ "modernc.org/sqlite"
 )
 
 func TestSQLiteSavesAndReturnsLatestSnapshot(t *testing.T) {
 	t.Parallel()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +52,7 @@ func TestSQLiteSavesAndReturnsLatestSnapshot(t *testing.T) {
 // "…:00Z" and a later one in the same second to "…:00.5Z"; '.' < 'Z' so the
 // stale whole-second row would win and the scheduler would act on old usage.
 func TestSQLiteLatestSnapshotOrdersChronologicallyNotLexicographically(t *testing.T) {
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +82,7 @@ func TestSQLiteLatestSnapshotOrdersChronologicallyNotLexicographically(t *testin
 // Variable-width fractions are the second failure mode: 120ms encodes to
 // ".12Z" and 123ms to ".123Z", and ".12Z" > ".123Z" byte-wise.
 func TestSQLiteLatestSnapshotOrdersAcrossVariableWidthFractions(t *testing.T) {
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -391,7 +393,7 @@ VALUES ('codex-main', 0, '2026-09-18 13:45:01');`); err != nil {
 
 func TestSQLiteDeduplicatesSnapshotIdentity(t *testing.T) {
 	t.Parallel()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -411,7 +413,7 @@ func TestSQLiteDeduplicatesSnapshotIdentity(t *testing.T) {
 
 func TestSQLiteReturnsLatestSnapshotForSelectedSource(t *testing.T) {
 	t.Parallel()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -444,7 +446,7 @@ func TestContradictoryStoredShortWindowLoadsAsAValidSnapshot(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "redline.db")
-			db, err := store.Open(path)
+			db, err := storetest.Open(path)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -565,7 +567,7 @@ FROM usage_snapshots LIMIT 1;`); err != nil {
 
 func TestSQLiteRoundTripsSupplementalAllowancePools(t *testing.T) {
 	t.Parallel()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -598,6 +600,82 @@ func TestSQLiteRoundTripsSupplementalAllowancePools(t *testing.T) {
 	}
 }
 
+func TestOpenMigratesVersionOneSnapshotWithoutLosingData(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "redline.db")
+	legacy, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	observedAt := time.Date(2026, 7, 16, 18, 2, 3, 456000000, time.UTC)
+	shortReset := observedAt.Add(4 * time.Hour)
+	weeklyReset := observedAt.Add(7 * 24 * time.Hour)
+	rawPayload := []byte(`{"legacy":true,"sequence":7}`)
+	if _, err := legacy.Exec(`CREATE TABLE schema_migrations (
+version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+INSERT INTO schema_migrations(version) VALUES (1);
+CREATE TABLE usage_snapshots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    provider TEXT NOT NULL,
+    observed_at TEXT NOT NULL,
+    short_remaining REAL NOT NULL,
+    short_resets_at TEXT NOT NULL,
+    weekly_remaining REAL NOT NULL,
+    weekly_resets_at TEXT NOT NULL,
+    source TEXT NOT NULL,
+    confidence TEXT NOT NULL DEFAULT '',
+    raw_payload BLOB,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+INSERT INTO usage_snapshots (
+    id, provider, observed_at, short_remaining, short_resets_at,
+    weekly_remaining, weekly_resets_at, source, confidence, raw_payload, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		7, "claude", observedAt.Format(time.RFC3339Nano), 0.25, shortReset.Format(time.RFC3339Nano),
+		0.75, weeklyReset.Format(time.RFC3339Nano), "openusage", "high", rawPayload,
+		observedAt.Add(time.Second).Format(time.RFC3339Nano)); err != nil {
+		legacy.Close()
+		t.Fatal(err)
+	}
+	if err := legacy.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err := store.Open(path)
+	if err != nil {
+		t.Fatalf("migrate v1 database: %v", err)
+	}
+	defer db.Close()
+
+	got, raw, err := db.LatestSnapshot(t.Context(), "", "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.ObservedAt.Equal(observedAt) || got.Source != "openusage" || got.Confidence != "high" {
+		t.Fatalf("migrated snapshot metadata = %#v", got)
+	}
+	if got.Short == nil || got.Short.Remaining != 0.25 || !got.Short.ResetsAt.Equal(shortReset) {
+		t.Fatalf("migrated short window = %#v", got.Short)
+	}
+	if got.Weekly.Remaining != 0.75 || !got.Weekly.ResetsAt.Equal(weeklyReset) {
+		t.Fatalf("migrated weekly window = %#v", got.Weekly)
+	}
+	if !bytes.Equal(raw, rawPayload) {
+		t.Fatalf("migrated raw payload = %q, want %q", raw, rawPayload)
+	}
+	// Allowance can derive both windows from legacy fields even when
+	// the backfill failed. Check only rows loaded from the allowance table.
+	persisted := make(map[string]decision.AllowanceWindow)
+	for _, window := range got.Allowances {
+		persisted[window.Key] = window
+	}
+	if session, ok := persisted["session"]; !ok || session.Remaining != 0.25 || !session.ResetsAt.Equal(shortReset) {
+		t.Fatalf("migrated session allowance = %#v, found=%t", session, ok)
+	}
+	if weekly, ok := persisted["weekly"]; !ok || weekly.Remaining != 0.75 || !weekly.ResetsAt.Equal(weeklyReset) {
+		t.Fatalf("migrated weekly allowance = %#v, found=%t", weekly, ok)
+	}
+}
+
 func TestOpenMigratesExistingVersionTwoDatabase(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "redline.db")
@@ -623,7 +701,7 @@ INSERT INTO schema_migrations(version) VALUES (2);`); err != nil {
 
 func TestSQLitePreservesSnapshotWithoutShortWindow(t *testing.T) {
 	t.Parallel()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -646,7 +724,7 @@ func TestSQLitePreservesSnapshotWithoutShortWindow(t *testing.T) {
 
 func TestListSnapshotsReturnsRecentHistoryChronologically(t *testing.T) {
 	t.Parallel()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -674,7 +752,7 @@ func TestListSnapshotsReturnsRecentHistoryChronologically(t *testing.T) {
 
 func TestSQLiteReportsMissingProvider(t *testing.T) {
 	t.Parallel()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -709,7 +787,7 @@ func usageSnapshot(observed time.Time, weekly float64) decision.UsageSnapshot {
 // symptom is subtle: the API's refresh endpoint returns the value, the
 // dashboard does not, and the two disagree for no visible reason.
 func TestSQLiteRoundTripsBankedResets(t *testing.T) {
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -742,7 +820,7 @@ func TestSQLiteRoundTripsBankedResets(t *testing.T) {
 // Zero and absent are different answers and must stay different across a
 // round trip: none banked versus not reported.
 func TestSQLiteKeepsZeroAndAbsentBankedResetsDistinct(t *testing.T) {
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -789,7 +867,7 @@ func TestSQLiteKeepsZeroAndAbsentBankedResetsDistinct(t *testing.T) {
 // one query. Nothing failed, because no current caller renders it -- which is
 // exactly how the same field went missing end to end earlier in this work.
 func TestListSnapshotsCarriesBankedResets(t *testing.T) {
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -836,7 +914,7 @@ func TestListSnapshotsCarriesBankedResets(t *testing.T) {
 // field, the fix is a column, a migration, and a scan -- in SaveSnapshot,
 // latestSnapshot, AND ListSnapshots.
 func TestEverySnapshotFieldSurvivesTheStore(t *testing.T) {
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -916,7 +994,7 @@ func TestEverySnapshotFieldSurvivesTheStore(t *testing.T) {
 		t.Error("ListSnapshots dropped ShortWindowNotStarted or WeeklyUnavailable: set on write, came back false")
 	}
 	// LatestSnapshot scans separately; give it a not-started row to return.
-	notStartedOnly, err := store.Open(filepath.Join(t.TempDir(), "not-started.db"))
+	notStartedOnly, err := storetest.Open(filepath.Join(t.TempDir(), "not-started.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -970,7 +1048,7 @@ func TestEverySnapshotFieldSurvivesTheStore(t *testing.T) {
 // changing. Saving it again must carry the expiry onto the stored row, or
 // readers keep treating it as fresh; a fresh re-save never un-stales it.
 func TestResavedObservationKeepsItsLatestStaleness(t *testing.T) {
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

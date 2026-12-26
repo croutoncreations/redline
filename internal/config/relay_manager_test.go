@@ -402,6 +402,73 @@ func TestRelayManagerDeactivationCompletesIdempotentlyWhenIssuerHasNoCurrentActi
 	}
 }
 
+func TestRelayManagerDeactivationCompletesWhenCredentialWasRevokedRemotely(t *testing.T) {
+	licenses := &managerLicenseStore{value: "revoked-mac-key"}
+	issuer := &managerIssuer{
+		entitlement: func(context.Context, string, string, string) (relay.ReceivedEntitlement, error) {
+			return relay.ReceivedEntitlement{}, &relay.IssuerError{Kind: relay.IssuerInvalidKey, Status: http.StatusUnauthorized}
+		},
+		activationsErr: &relay.IssuerError{Kind: relay.IssuerInvalidKey, Status: http.StatusUnauthorized},
+	}
+	initial := ResolvedRelay{
+		RelayManagedState: RelayManagedState{Mode: RelayModeHosted, URL: DefaultHostedRelayURL, IssuerURL: DefaultIssuerURL, SessionID: "managed-session-abcdefghij", Generation: 2},
+		Readiness:         RelayReadinessInvalidKey,
+	}
+	manager, cancel := newTestRelayManager(t, initial, licenses, issuer, false)
+	defer cancel()
+
+	status, err := manager.Deactivate(context.Background())
+	if err != nil {
+		t.Fatalf("deactivate after remote sign-out: %v", err)
+	}
+	if status.State != RelayReadinessOff || status.Mode != RelayModeOff || status.Connection != RelayDisconnected {
+		t.Fatalf("status = %#v", status)
+	}
+	if licenses.value != "" {
+		t.Fatalf("revoked license was not cleared: %q", licenses.value)
+	}
+	state, exists, err := manager.state.Load()
+	if err != nil || !exists || state.Mode != RelayModeOff || state.Deactivation != nil {
+		t.Fatalf("final state = %#v exists=%v err=%v", state, exists, err)
+	}
+	// Subsequent `relay off` and reconfiguration must not fail with deactivation_pending.
+	if offStatus, err := manager.Configure(context.Background(), RelayConfigureRequest{Mode: RelayModeOff}); err != nil || offStatus.Mode != RelayModeOff {
+		t.Fatalf("configure off after revoked deactivation: status=%#v err=%v", offStatus, err)
+	}
+	if _, err := manager.Configure(context.Background(), RelayConfigureRequest{Mode: RelayModeSelfHosted, URL: "https://relay.example"}); err != nil {
+		t.Fatalf("reconfigure after revoked deactivation: %v", err)
+	}
+}
+
+func TestRelayManagerDeactivationDeleteCompletesWhenCredentialWasRevokedRemotely(t *testing.T) {
+	licenses := &managerLicenseStore{value: "revoked-mac-key"}
+	issuer := &managerIssuer{
+		entitlement: func(context.Context, string, string, string) (relay.ReceivedEntitlement, error) {
+			return relay.ReceivedEntitlement{}, &relay.IssuerError{Kind: relay.IssuerInvalidKey, Status: http.StatusUnauthorized}
+		},
+		devices:   []relay.Activation{{ID: "current-device", Current: true, FirstSeen: time.Unix(1, 0)}},
+		deleteErr: &relay.IssuerError{Kind: relay.IssuerInvalidKey, Status: http.StatusUnauthorized},
+	}
+	initial := ResolvedRelay{
+		RelayManagedState: RelayManagedState{Mode: RelayModeHosted, URL: DefaultHostedRelayURL, IssuerURL: DefaultIssuerURL, SessionID: "managed-session-abcdefghij", Generation: 3},
+		Readiness:         RelayReadinessActive, Dial: true, Connected: true,
+	}
+	manager, cancel := newTestRelayManager(t, initial, licenses, issuer, false)
+	defer cancel()
+
+	status, err := manager.Deactivate(context.Background())
+	if err != nil {
+		t.Fatalf("deactivate delete after remote sign-out: %v", err)
+	}
+	if status.State != RelayReadinessOff || status.Mode != RelayModeOff || licenses.value != "" {
+		t.Fatalf("status=%#v license=%q", status, licenses.value)
+	}
+	state, exists, err := manager.state.Load()
+	if err != nil || !exists || state.Mode != RelayModeOff || state.Deactivation != nil {
+		t.Fatalf("final state = %#v exists=%v err=%v", state, exists, err)
+	}
+}
+
 // TestRelayManagerRunGatesControllerBeforeResolvingPendingDeactivation proves
 // a pending durable deactivation intent blocks the controller from making any
 // entitlement/issuer call even when Deactivate's own credential/state load
@@ -722,6 +789,7 @@ func TestRelayManagerConfigureNeverReusesCredentialAcrossIssuerChangeWithoutKey(
 func TestRelayManagerConfigurePreservesIssuerOnPresentationOnlyReuse(t *testing.T) {
 	var mu sync.Mutex
 	var seenIssuer string
+	issuerSeen := make(chan struct{}, 1)
 	customIssuer := &managerIssuer{entitlement: func(context.Context, string, string, string) (relay.ReceivedEntitlement, error) {
 		return relay.ReceivedEntitlement{}, &relay.IssuerError{Kind: relay.IssuerInvalidKey, Status: http.StatusUnauthorized}
 	}}
@@ -729,6 +797,10 @@ func TestRelayManagerConfigurePreservesIssuerOnPresentationOnlyReuse(t *testing.
 		mu.Lock()
 		seenIssuer = issuerURL
 		mu.Unlock()
+		select {
+		case issuerSeen <- struct{}{}:
+		default:
+		}
 		return customIssuer, nil
 	})
 	const customIssuerURL = "https://custom-issuer.example"
@@ -762,8 +834,22 @@ func TestRelayManagerConfigurePreservesIssuerOnPresentationOnlyReuse(t *testing.
 	if _, err := manager.Configure(ctx, RelayConfigureRequest{Mode: RelayModeHosted, Label: "relabel"}); err != nil {
 		t.Fatal(err)
 	}
+	// Discard anything recorded during setup/Configure so the assertion below
+	// observes the issuer chosen by Run, and wait for that signal instead of
+	// guessing how long the Run goroutine needs to be scheduled.
+	mu.Lock()
+	seenIssuer = ""
+	mu.Unlock()
+	select {
+	case <-issuerSeen:
+	default:
+	}
 	go manager.Run(ctx)
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-issuerSeen:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run never selected an issuer")
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	if seenIssuer != customIssuerURL {

@@ -11,7 +11,36 @@ import (
 	"github.com/croutoncreations/redline/internal/domain"
 )
 
+// defaultTitle names events whose senders set only a message, so phones and
+// the Mac app never show a blank heading or a raw event type.
+func defaultTitle(event domain.NotificationEvent) string {
+	title := ""
+	switch event.Type {
+	case domain.EventRunStarted:
+		title = "Redline job started"
+	case domain.EventRunCompleted:
+		title = "Redline job completed"
+	case domain.EventRunFailed:
+		title = "Redline job failed"
+		if event.Data["outcome"] == domain.RunOutcomeUsageLimited {
+			title = "Redline job paused at usage limit"
+		}
+	case domain.EventSchedulerError:
+		title = "Redline scheduler error"
+	case domain.EventPrimerFailed:
+		title = "Redline window primer failing"
+	default:
+		return ""
+	}
+	if event.ProviderAccountID != "" {
+		title += " · " + event.ProviderAccountID
+	}
+	return title
+}
+
 // WithMessage renders reset and firesale events without changing their data.
+// The Mac and Android apps find the "Mon 15:04 UTC" text of the matching data
+// timestamp and replace it with the device's local time, so keep that format.
 func WithMessage(event domain.NotificationEvent, provider string) domain.NotificationEvent {
 	name := event.ProviderAccountID
 	switch strings.ToLower(provider) {
@@ -61,8 +90,9 @@ func WithMessage(event domain.NotificationEvent, provider string) domain.Notific
 		expires, _ := time.Parse(time.RFC3339, d["expires_at"])
 		duration := expires.Sub(event.OccurredAt)
 		relative := fmt.Sprintf("%dh", int(math.Ceil(duration.Hours())))
-		if duration < time.Hour {
-			relative = fmt.Sprintf("%dm", max(0, int(math.Ceil(duration.Minutes()))))
+		// Round minutes up first so 59m30s reads "1h", not "60m".
+		if minutes := int(math.Ceil(duration.Minutes())); minutes < 60 {
+			relative = fmt.Sprintf("%dm", max(0, minutes))
 		}
 		event.Message = fmt.Sprintf("%d %s %s in %s (%s).", count, noun, verb, relative, expires.UTC().Format("Mon 15:04 UTC"))
 		if d["action"] == "redeem_now" {

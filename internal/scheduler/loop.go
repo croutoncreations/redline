@@ -25,7 +25,6 @@ type Status struct {
 }
 
 type Loop struct {
-	enabled   bool
 	interval  time.Duration
 	providers []string
 	dispatch  DispatchFunc
@@ -34,6 +33,9 @@ type Loop struct {
 	mu      sync.RWMutex
 	cycleMu sync.Mutex
 	status  Status
+
+	failureLog *FailureLog
+	failures   map[string]failureState
 }
 
 func NewLoop(enabled bool, interval time.Duration, providers []string, dispatch DispatchFunc) *Loop {
@@ -43,15 +45,38 @@ func NewLoop(enabled bool, interval time.Duration, providers []string, dispatch 
 	ordered := append([]string(nil), providers...)
 	sort.Strings(ordered)
 	return &Loop{
-		enabled: enabled, interval: interval, providers: ordered, dispatch: dispatch,
+		interval: interval, providers: ordered, dispatch: dispatch,
 		trigger: make(chan struct{}, 1),
 		status:  Status{Enabled: enabled, PollInterval: interval.String(), Providers: make([]ProviderStatus, 0)},
 	}
 }
 
+// SetEnabled wakes the loop immediately on opt-in. Disabling waits for the
+// current admission cycle to finish, without cancelling already launched jobs.
+func (l *Loop) SetEnabled(enabled bool) {
+	l.cycleMu.Lock()
+	defer l.cycleMu.Unlock()
+	l.mu.Lock()
+	changed := l.status.Enabled != enabled
+	l.status.Enabled = enabled
+	if !enabled {
+		l.status.NextCycleAt = nil
+	}
+	l.mu.Unlock()
+	if changed && enabled {
+		l.Trigger()
+	}
+}
+
+func (l *Loop) isEnabled() bool {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return l.status.Enabled
+}
+
 // Trigger requests a cycle in Run's goroutine. Pending requests coalesce.
 func (l *Loop) Trigger() {
-	if !l.enabled {
+	if !l.isEnabled() {
 		return
 	}
 	select {
@@ -61,10 +86,15 @@ func (l *Loop) Trigger() {
 }
 
 func (l *Loop) Run(ctx context.Context) {
-	if !l.enabled {
-		return
+	if l.isEnabled() {
+		l.RunControllable(ctx)
 	}
-	l.RunCycle(ctx, time.Now().UTC())
+}
+
+// RunControllable stays available for a later opt-in, even when disabled
+// at startup. Fixed configuration workers use Run and exit when disabled.
+func (l *Loop) RunControllable(ctx context.Context) {
+	l.Trigger()
 	ticker := time.NewTicker(l.interval)
 	defer ticker.Stop()
 	for {
@@ -83,11 +113,11 @@ func (l *Loop) Run(ctx context.Context) {
 }
 
 func (l *Loop) RunCycle(ctx context.Context, now time.Time) {
-	if !l.enabled {
-		return
-	}
 	l.cycleMu.Lock()
 	defer l.cycleMu.Unlock()
+	if !l.isEnabled() || ctx.Err() != nil {
+		return
+	}
 	l.mu.Lock()
 	l.status.Running = true
 	l.mu.Unlock()
@@ -98,9 +128,11 @@ func (l *Loop) RunCycle(ctx context.Context, now time.Time) {
 			break
 		}
 		result := ProviderStatus{ProviderAccountID: provider, CheckedAt: now}
-		if err := l.dispatch(ctx, provider); err != nil {
+		err := l.dispatch(ctx, provider)
+		if err != nil {
 			result.Error = err.Error()
 		}
+		l.report(ctx, provider, err, now)
 		results = append(results, result)
 	}
 	next := now.Add(l.interval)

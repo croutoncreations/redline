@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/croutoncreations/redline/internal/domain"
-	"github.com/croutoncreations/redline/internal/store"
+	"github.com/croutoncreations/redline/internal/store/storetest"
 	"github.com/croutoncreations/redline/internal/tokenlog"
 )
 
@@ -38,7 +38,7 @@ func TestRunUsageRecorderPersistsOwnedRunExactlyOnce(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"type":"result","usage":{"input_tokens":12,"output_tokens":3}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,6 +225,35 @@ func TestLoadRunArtifactReadsExistingHermesJobUsage(t *testing.T) {
 		item.InputTokens != 120 || item.OutputTokens != 8 ||
 		item.CacheReadTokens != 400 || item.CacheCreationTokens != 5 {
 		t.Fatalf("observation=%#v", item)
+	}
+}
+
+// Recorded agy stream-json run. Only the terminal result counts; the
+// per-step usage on the agent_response step is the same turn.
+func TestLoadRunArtifactReadsAgyResultUsage(t *testing.T) {
+	observations, err := tokenlog.LoadRunArtifact(filepath.Join("testdata", "agy-stream.jsonl"),
+		"antigravity", "run-agy", "gemini-4-hydrogen-low", time.Now())
+	if err != nil || len(observations) != 1 {
+		t.Fatalf("observations = %#v err = %v", observations, err)
+	}
+	got := observations[0]
+	if got.Provider != "antigravity" || got.Model != "gemini-4-hydrogen-low" || got.InputTokens != 12442 ||
+		got.OutputTokens != 32 || got.CacheReadTokens != 0 || got.SourceID != "run-agy" {
+		t.Fatalf("observation = %#v", got)
+	}
+}
+
+// Cache reads are reported apart from input (a live run: 17293 input and
+// 21441 cache reads, total 17711 = input + output), so input is kept whole.
+func TestLoadRunArtifactKeepsAgyInputApartFromCacheReads(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agy.jsonl")
+	if err := os.WriteFile(path, []byte(`{"event":"result","result":{"status":"SUCCESS","usage":{"input_tokens":17293,"output_tokens":418,"thinking_tokens":193,"cache_read_tokens":21441,"total_tokens":17711}}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	observations, err := tokenlog.LoadRunArtifact(path, "antigravity", "run", "gemini-4-hydrogen-low", time.Now())
+	if err != nil || len(observations) != 1 || observations[0].InputTokens != 17293 ||
+		observations[0].OutputTokens != 418 || observations[0].CacheReadTokens != 21441 {
+		t.Fatalf("observations = %#v err = %v", observations, err)
 	}
 }
 

@@ -45,6 +45,15 @@ var runEventLabels = map[string]string{
 	"finalize.completed":        "Finalised",
 	"cleanup.started":           "Cleaning up",
 	"cleanup.completed":         "Cleaned up",
+	"runtime.external_started":  "External run started",
+	"usage_limit.reached":       "Usage limit reached",
+	"usage_limit.hook_started":  "Running usage limit command",
+	"usage_limit.handed_off":    "Usage limit command finished the job",
+	// Also recorded when no retry is scheduled, so it says neither.
+	"usage_limit.retry":    "Usage limit retry",
+	"run.resume_scheduled": "Resume scheduled",
+	"run.resume_fallback":  "Kept workspace not resumed",
+	"provider.paused":      "Account paused",
 
 	// The failure vocabulary matters most: on a failed run these are the
 	// lines being looked for, so leaving them as raw identifiers would show
@@ -53,6 +62,8 @@ var runEventLabels = map[string]string{
 	"workspace.prepare_failed": "Workspace preparation failed",
 	"finalize.failed":          "Finalising failed",
 	"cleanup.failed":           "Cleanup failed",
+	"usage.failed":             "Recording usage failed",
+	"usage_limit.hook_failed":  "Usage limit command failed",
 }
 
 // FetchRunEvents returns a run's timeline.
@@ -156,13 +167,20 @@ func (h healthPayload) render() HealthView {
 		parts = append(parts, fmt.Sprintf("%d failed", h.FailedRuns))
 	}
 	if h.DispatchErrors > 0 {
-		parts = append(parts, fmt.Sprintf("%d dispatch errors", h.DispatchErrors))
+		parts = append(parts, fmt.Sprintf("%d dispatch %s", h.DispatchErrors, plural(h.DispatchErrors, "error", "errors")))
 	}
 	if h.NotificationFailures > 0 {
-		parts = append(parts, fmt.Sprintf("%d notification failures", h.NotificationFailures))
+		parts = append(parts, fmt.Sprintf("%d notification %s", h.NotificationFailures, plural(h.NotificationFailures, "failure", "failures")))
 	}
 	view.Detail = strings.Join(parts, " \u00b7 ")
 	return view
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }
 
 // FetchHealth returns the scheduler's operational health.
