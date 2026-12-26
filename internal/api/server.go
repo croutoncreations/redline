@@ -476,7 +476,7 @@ func newServer(
 	server.usageMonitor = autoscheduler.NewLoop(cfg.UsageMonitor.Enabled, monitorInterval, providers, server.monitorProvider)
 	server.scheduler.LogFailures(autoscheduler.FailureLog{Name: "scheduler", Redact: openusage.RedactEmails,
 		Hint: func(account string) string {
-			return "no job was started; history: `redline scheduler attempts --provider " + account + "`"
+			return "check dispatch history: `redline scheduler attempts --provider " + account + "`"
 		}})
 	server.usageMonitor.LogFailures(autoscheduler.FailureLog{Name: "usage monitor", Redact: openusage.RedactEmails,
 		Hint: func(account string) string {

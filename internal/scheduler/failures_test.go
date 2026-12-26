@@ -75,3 +75,19 @@ func TestLoopDoesNotLogShutdownCancellation(t *testing.T) {
 		t.Fatalf("log = %q, want nothing", output.String())
 	}
 }
+
+func TestLoopOmitsSensitiveDetailsAtReminderBoundary(t *testing.T) {
+	output := captureLog(t)
+	loop := scheduler.NewLoop(true, time.Minute, []string{"codex-main"}, func(context.Context, string) error {
+		return errors.New("fetch https://localhost/data?key=private-url failed\r\nBearer private-header token=private-value")
+	})
+	loop.LogFailures(scheduler.FailureLog{Name: "scheduler"})
+	start := time.Now()
+	for _, elapsed := range []time.Duration{0, 6*time.Hour - time.Second, 6 * time.Hour} {
+		loop.RunCycle(t.Context(), start.Add(elapsed))
+	}
+	text := output.String()
+	if strings.Contains(text, "private-") || strings.Contains(text, "\r") || strings.Count(text, "\n") != 2 || !strings.Contains(text, "still failing after 3 checks") {
+		t.Fatalf("unexpected reminder log: %q", text)
+	}
+}

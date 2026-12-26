@@ -34,6 +34,18 @@ type failureState struct {
 // failure when only the time moves.
 var timestampPattern = regexp.MustCompile(`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})`)
 
+// Transport errors can include the request URL (including query parameters)
+// or authorization headers. Neither belongs in the service log.
+var privateDetail = regexp.MustCompile(`(?i)https?://[^\s"<>]+|bearer\s+[^\s,;]+|(?:api[_-]?key|(?:access[_-]?|refresh[_-]?)?token|secret|password)\s*[:=]\s*[^\s,;]+`)
+
+func (f *FailureLog) clean(text string) string {
+	text = privateDetail.ReplaceAllString(text, "[redacted]")
+	if f.Redact != nil {
+		text = f.Redact(text)
+	}
+	return strings.NewReplacer("\r\n", "; ", "\n", "; ", "\r", "; ").Replace(text)
+}
+
 // LogFailures turns on failure logging. Call it before the loop starts.
 func (l *Loop) LogFailures(failures FailureLog) {
 	l.cycleMu.Lock()
@@ -50,23 +62,21 @@ func (l *Loop) report(ctx context.Context, account string, err error, now time.T
 		return
 	}
 	name := l.failureLog.Name
+	displayAccount := l.failureLog.clean(account)
 	state, failing := l.failures[account]
 	if err == nil {
 		if failing {
 			log.Printf("redline %s: account %s recovered after %d failed checks since %s",
-				name, account, state.checks, state.since.Format(time.RFC3339))
+				name, displayAccount, state.checks, state.since.Format(time.RFC3339))
 			delete(l.failures, account)
 		}
 		return
 	}
 	// errors.Join separates causes with newlines; one failure is one line.
-	text := strings.ReplaceAll(err.Error(), "\n", "; ")
-	if l.failureLog.Redact != nil {
-		text = l.failureLog.Redact(text)
-	}
+	text := l.failureLog.clean(err.Error())
 	hint := ""
 	if l.failureLog.Hint != nil {
-		hint = "; " + l.failureLog.Hint(account)
+		hint = "; " + l.failureLog.clean(l.failureLog.Hint(account))
 	}
 	key := timestampPattern.ReplaceAllString(text, "<time>")
 	if !failing {
@@ -75,11 +85,11 @@ func (l *Loop) report(ctx context.Context, account string, err error, now time.T
 	state.checks++
 	switch {
 	case !failing || state.key != key:
-		log.Printf("redline %s: account %s failed: %s%s", name, account, text, hint)
+		log.Printf("redline %s: account %s failed: %s%s", name, displayAccount, text, hint)
 		state.lastLogged = now
 	case now.Sub(state.lastLogged) >= failureReminderInterval:
 		log.Printf("redline %s: account %s still failing after %d checks since %s: %s%s",
-			name, account, state.checks, state.since.Format(time.RFC3339), text, hint)
+			name, displayAccount, state.checks, state.since.Format(time.RFC3339), text, hint)
 		state.lastLogged = now
 	}
 	state.key = key
