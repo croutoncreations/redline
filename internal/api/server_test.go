@@ -1596,6 +1596,11 @@ func TestListAndTaskControlEndpoints(t *testing.T) {
 	}
 	requestStatus(t, http.MethodPost, server.URL+"/v1/tasks/missing/disable", `{}`, http.StatusNotFound)
 	requestStatus(t, http.MethodPost, server.URL+"/v1/tasks/controlled-task/archive", `{}`, http.StatusNotFound)
+	// The task exists, so refusing a control because of its state is a
+	// conflict, as editing or deleting it would be, not "not found".
+	requestStatus(t, http.MethodPost, server.URL+"/v1/tasks/controlled-task/retry", `{}`, http.StatusConflict)
+	requestStatus(t, http.MethodPost, server.URL+"/v1/tasks/missing/retry", `{}`, http.StatusNotFound)
+	requestStatus(t, http.MethodPost, server.URL+"/v1/tasks/missing/enable", `{}`, http.StatusNotFound)
 }
 
 func TestProfileAndTaskValidationErrorsOverServiceAPI(t *testing.T) {
