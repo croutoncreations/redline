@@ -371,6 +371,39 @@ func TestDemoServeRefusesUnsafeListeners(t *testing.T) {
 	}
 }
 
+func TestDemoServeErrorsNameTheFailingValue(t *testing.T) {
+	occupied, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer occupied.Close()
+	busy := occupied.Addr().String()
+	cases := []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{"port in use", []string{"--listen", busy}, []string{"redline demo serve: cannot listen on " + busy, "another process holds " + busy}},
+		{"production port", []string{"--listen", "127.0.0.1:7436"}, []string{`--listen "127.0.0.1:7436"`, "production port", "127.0.0.1:7446"}},
+		{"non-loopback", []string{"--listen", "0.0.0.0:7446"}, []string{`host "0.0.0.0"`, "loopback"}},
+		{"unknown scenario", []string{"--listen", "127.0.0.1:0", "--scenario", "nope"}, []string{`scenario "nope"`, "redline demo list"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			args := append([]string{"demo", "serve"}, tc.args...)
+			if exit := cli.Run(args, &stdout, &stderr, time.Now); exit != 1 {
+				t.Fatalf("exit=%d stderr=%s", exit, stderr.String())
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(stderr.String(), want) {
+					t.Fatalf("stderr missing %q:\n%s", want, stderr.String())
+				}
+			}
+		})
+	}
+}
+
 func TestDemoServeRefusesNonEmptyStateDirectory(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "keep.txt"), []byte("do not touch"), 0o600); err != nil {

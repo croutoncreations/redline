@@ -100,12 +100,18 @@ func MoveConfigAccounts(path string, now time.Time) (AccountsMove, error) {
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0o222 == 0 {
 		return move, fmt.Errorf("config file %s is not writable", configPath)
 	}
+	if err := cfg.checkSharedAccounts(configPath); err != nil {
+		return move, err
+	}
 	oldAccounts, err := os.ReadFile(accountsPath)
 	hadAccounts := err == nil
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return move, fmt.Errorf("read accounts file: %w", err)
 	}
 
+	if err := checkAccountsDestination(accountsPath, oldAccounts, hadAccounts); err != nil {
+		return move, err
+	}
 	newConfig, err := removeProviders(oldConfig)
 	if err != nil {
 		return move, err
@@ -140,10 +146,19 @@ func MoveConfigAccounts(path string, now time.Time) (AccountsMove, error) {
 		return discard(err)
 	}
 
+	// The file lock serializes Redline commands, but an editor may have
+	// written either file since the backups were made.
+	if err := unchangedAccounts(accountsPath, oldAccounts, hadAccounts); err != nil {
+		return discard(err)
+	}
 	if err := replaceFile(accountsPath, newAccounts, 0o600); err != nil {
 		return discard(fmt.Errorf("write accounts file: %w", err))
 	}
 	err = moveCheckpoint("accounts written")
+	// Never undo someone else's edit. Keep the backups for recovery.
+	if changed := unchangedAccounts(accountsPath, newAccounts, true); changed != nil {
+		return move, errors.Join(err, fmt.Errorf("%w; original providers and backups retained", changed))
+	}
 	if err == nil {
 		var current []byte
 		if current, err = os.ReadFile(configPath); err == nil && !bytes.Equal(current, oldConfig) {
@@ -167,6 +182,69 @@ func MoveConfigAccounts(path string, now time.Time) (AccountsMove, error) {
 		return discard(err)
 	}
 	return AccountsMove{Accounts: moved, AccountsFile: accountsPath, Backups: backups}, nil
+}
+
+func unchangedAccounts(path string, want []byte, existed bool) error {
+	data, err := os.ReadFile(path)
+	if !existed && errors.Is(err, os.ErrNotExist) {
+		if _, linkErr := os.Lstat(path); errors.Is(linkErr, os.ErrNotExist) {
+			return nil
+		}
+	}
+	if existed && err == nil && bytes.Equal(want, data) {
+		return nil
+	}
+	return fmt.Errorf("accounts file %s changed while accounts were being moved", path)
+}
+
+// A second service in this directory would silently start using the moved
+// logins on its next restart. Only inspect regular, nearby YAML configs.
+func (c Config) checkSharedAccounts(configPath string) error {
+	dir := filepath.Dir(configPath)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("check for shared accounts: %w", err)
+	}
+	target, err := filepath.Abs(c.AccountsFilePath())
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		ext := strings.ToLower(filepath.Ext(name))
+		if name == filepath.Base(configPath) || name == "config.example.yaml" || (ext != ".yaml" && ext != ".yml") || !entry.Type().IsRegular() {
+			continue
+		}
+		sibling := filepath.Join(dir, name)
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() || info.Size() > 1<<20 {
+			continue
+		}
+		data, err := os.ReadFile(sibling)
+		if err != nil || !bytes.Contains(data, []byte("policies:")) {
+			continue
+		}
+		var other Config
+		if yaml.Unmarshal(data, &other) != nil || len(other.Policies) == 0 || other.ActivePolicy == "" {
+			continue
+		}
+		other.ConfigPath = sibling
+		path, err := filepath.Abs(other.AccountsFilePath())
+		if err != nil {
+			return err
+		}
+		if accountDestination(path) == accountDestination(target) {
+			return fmt.Errorf("another config %s uses the same accounts file; set separate accounts_file paths before moving accounts", name)
+		}
+	}
+	return nil
+}
+
+// Resolve the parent too. The destination may not exist yet, and e.g.
+// /var and /private/var can refer to the same directory.
+func accountDestination(path string) string {
+	path = resolveLink(path)
+	return filepath.Join(resolveLink(filepath.Dir(path)), filepath.Base(path))
 }
 
 func (c Config) hasConfigFileAccounts() bool {

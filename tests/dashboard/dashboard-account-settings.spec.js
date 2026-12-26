@@ -97,7 +97,7 @@ test('adds an account from an OpenUsage card', async ({ page }) => {
   const dialog = page.locator('#account-dialog');
   await page.getByRole('button', { name: 'Add account…' }).click();
   await expect(dialog.locator('#account-card option')).toHaveCount(3);
-  await expect(dialog.locator('#account-card option[value="claude@00ff00ff"]')).toBeDisabled();
+  await expect(dialog.locator('#account-card option[value="claude@00ff00ff"]')).toHaveJSProperty('disabled', true);
   await expect(dialog.getByRole('button', { name: 'Remove…' })).toBeHidden();
   await dialog.getByRole('button', { name: 'Add account' }).click();
   await expect(dialog.locator('#account-form-error')).toContainText('Enter an ID');

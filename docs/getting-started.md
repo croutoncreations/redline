@@ -154,13 +154,17 @@ If the accounts can't be moved safely, neither file changes, Redline starts as b
 service log says why. Common reasons are two accounts reading the same login, or an account setting
 this version doesn't know.
 
-If several config files share a folder, give each its own `accounts_file:`. Otherwise they share one
-list of accounts. If `redline.yaml` is a link to a file in another folder, set `accounts_file:` to an
+Before upgrading, give each config in the same folder its own `accounts_file:` path. Otherwise
+they share one list of accounts. Redline skips the move when it detects a second config using the
+same file. This check covers nearby regular YAML files up to 1 MiB, excluding `config.example.yaml`.
+If several configs already use a shared accounts file, copy it to each chosen location before
+restarting. Keep the original until you have verified all the accounts. If `redline.yaml` is a link to a file in another folder, set `accounts_file:` to an
 absolute path; until you do, Redline leaves its accounts where they are.
 
 To go back to a version of Redline that keeps accounts in `redline.yaml`, stop the service and
-restore both backups from the same time. If there is no `accounts.yaml` backup from then, delete
-`accounts.yaml`. Account changes made since the move are lost. Without this, an older version stops
+save a copy of the current files. Restore the backups from **before the first move**, using the
+paths printed in the service log. If the accounts file did not exist then, move it aside. Check the
+account list before enabling scheduling. Later account changes need to be reapplied manually. Without this, an older version stops
 with an error if it can't read every account setting.
 
 Next: [Troubleshooting](troubleshooting.md) · [MCP and agent access](mcp.md)

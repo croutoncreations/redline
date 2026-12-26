@@ -55,7 +55,7 @@ func beginRelayStateOperation(path string) (*relayStateOperation, error) {
 		return failure(fmt.Errorf("relay state directory must be owned by uid %d", os.Geteuid()))
 	}
 	if stat.Mode&0o022 != 0 {
-		return failure(fmt.Errorf("relay state directory permissions %#o are invalid; group and other write access is forbidden", stat.Mode&0o777))
+		return failure(fmt.Errorf("relay state directory permissions %#o are invalid; group and other write access is forbidden (remove group and other write access from %q)", stat.Mode&0o777, directoryPath))
 	}
 
 	base := filepath.Base(path)

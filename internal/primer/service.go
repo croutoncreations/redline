@@ -550,7 +550,9 @@ func (s *Service) verifyPending(ctx context.Context, provider string, now time.T
 				snapshot, err = s.fresh(ctx, provider)
 			}
 		}
-		if err == nil && !snapshot.ObservedAt.Before(settled) {
+		// A sample whose window could not be read cannot say whether the
+		// ping opened one, so it counts as no sample.
+		if err == nil && !snapshot.ObservedAt.Before(settled) && !snapshot.ShortWindowUnavailable {
 			// A sample still showing no window may just be early; keep
 			// waiting until the give-up deadline before calling it.
 			if snapshot.Short != nil || now.Sub(attempt.CompletedAt) >= verifyGiveUp {
@@ -560,7 +562,7 @@ func (s *Service) verifyPending(ctx context.Context, provider string, now time.T
 		}
 		if now.Sub(attempt.CompletedAt) >= verifyGiveUp {
 			s.verify(ctx, attempt, domain.PrimerVerifyUnknown, nil,
-				"Ping sent, but no usage sample arrived to confirm the window.", now)
+				"Ping sent, but no readable usage sample arrived to confirm the window.", now)
 		}
 	}
 }

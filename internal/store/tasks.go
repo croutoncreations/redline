@@ -62,6 +62,26 @@ func (d *DB) UpdateProfile(ctx context.Context, p domain.ExecutionProfile) error
 	if running > 0 {
 		return fmt.Errorf("%w: execution profile %q is used by a running task", ErrConflict, p.ID)
 	}
+	// A kept workspace was prepared under the old settings (branch, hooks,
+	// repository); continuing it or cleaning it up under new ones is unsafe.
+	// Saving the same settings again changes nothing, so this compares them,
+	// before they are overwritten. No list is stored as "null" or "[]", and an
+	// unset model and "default" launch the same way.
+	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET resume_fresh = 'profile'
+WHERE execution_profile_id = ? AND resume_run_id <> '' AND NOT EXISTS (
+SELECT 1 FROM execution_profiles WHERE id = ? AND
+provider_account_id = ? AND agent_context_id = ? AND harness_type = ? AND
+COALESCE(NULLIF(model, 'default'), '') = COALESCE(NULLIF(?, 'default'), '') AND harness_command = ? AND
+COALESCE(NULLIF(harness_args_json, 'null'), '[]') = COALESCE(NULLIF(?, 'null'), '[]') AND
+budget_model_group = ? AND workspace_provider = ? AND
+COALESCE(NULLIF(workspace_args_json, 'null'), '[]') = COALESCE(NULLIF(?, 'null'), '[]') AND
+repository = ? AND base_branch = ? AND require_clean = ? AND cleanup_policy = ? AND
+prepare_command = ? AND finalize_command = ? AND on_usage_limit_command = ? AND retry_after_usage_limit = ?)`,
+		p.ID, p.ID, p.ProviderAccountID, p.AgentContextID, p.HarnessType, p.Model, p.HarnessCommand, string(argsJSON),
+		p.BudgetModelGroup, p.WorkspaceProvider, string(workspaceArgsJSON), p.Repository, p.BaseBranch, p.RequireClean,
+		p.CleanupPolicy, p.PrepareCommand, p.FinalizeCommand, p.OnUsageLimitCommand, p.RetryAfterUsageLimit); err != nil {
+		return fmt.Errorf("mark waiting tasks fresh: %w", err)
+	}
 	result, err := tx.ExecContext(ctx, `UPDATE execution_profiles SET
 provider_account_id = ?, agent_context_id = ?, harness_type = ?, model = ?, harness_command = ?, harness_args_json = ?,
 budget_model_group = ?, workspace_provider = ?, workspace_args_json = ?, repository = ?, base_branch = ?,
@@ -72,12 +92,6 @@ retry_after_usage_limit = ? WHERE id = ?`,
 		p.CleanupPolicy, p.PrepareCommand, p.FinalizeCommand, p.OnUsageLimitCommand, p.RetryAfterUsageLimit, p.ID)
 	if err != nil {
 		return fmt.Errorf("update execution profile: %w", err)
-	}
-	// A kept workspace was prepared under the old settings (branch, hooks,
-	// repository); continuing it or cleaning it up under new ones is unsafe.
-	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET resume_fresh = 'profile'
-WHERE execution_profile_id = ? AND resume_run_id <> ''`, p.ID); err != nil {
-		return fmt.Errorf("mark waiting tasks fresh: %w", err)
 	}
 	if rows, err := result.RowsAffected(); err != nil {
 		return fmt.Errorf("read execution profile update result: %w", err)
@@ -374,7 +388,14 @@ queue_sequence = ?, updated_at = ? WHERE id = ? AND (state = 'failed' OR (state 
 		return fmt.Errorf("read task control result: %w", err)
 	}
 	if rows == 0 {
-		return fmt.Errorf("%w: task %q cannot be %s", ErrNotFound, id, action)
+		// The task is missing, or it exists and its state refuses the control.
+		var state domain.TaskState
+		if err := tx.QueryRowContext(ctx, `SELECT state FROM tasks WHERE id = ?`, id).Scan(&state); errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: task %q", ErrNotFound, id)
+		} else if err != nil {
+			return fmt.Errorf("read task state: %w", err)
+		}
+		return fmt.Errorf("%w: cannot %s %s task %q", ErrConflict, action, state, id)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit task control: %w", err)

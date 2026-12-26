@@ -99,9 +99,9 @@ Some providers expose separate model-specific allowance pools. Claude's Fable po
 example: Fable tasks require both shared Claude capacity and the Fable weekly pool, while Haiku,
 Sonnet, and Opus use shared pools only.
 
-Fable profiles may set `budget_model_group: fable`; Redline also recognizes `fable`,
-`claude-fable-5`, and `claude-fable-latest` model aliases. Provider-qualified Pi Fable IDs are
-inferred automatically.
+Fable profiles may set `budget_model_group: fable`; Redline also recognizes the `fable` alias and
+any model ID starting `claude-fable-`, such as `claude-fable-5-2` or `claude-fable-latest`.
+Provider-qualified Pi Fable IDs are inferred automatically.
 
 ### Cursor
 

@@ -251,3 +251,74 @@ func TestSettleKeptWorkspaceRecordsFinalizeError(t *testing.T) {
 		t.Fatalf("run = %#v err=%v", stored, err)
 	}
 }
+
+// Saving a profile without changing it (the dashboard sends every field on
+// each save) must not abandon the workspaces its waiting jobs kept.
+func TestUnchangedProfileSaveKeepsResume(t *testing.T) {
+	for name, resave := range map[string]func(*domain.ExecutionProfile){
+		"same values":                func(*domain.ExecutionProfile) {},
+		"empty lists for none":       func(p *domain.ExecutionProfile) { p.HarnessArgs, p.WorkspaceArgs = []string{}, []string{} },
+		"default for an unset model": func(p *domain.ExecutionProfile) { p.Model = "default" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			db, task, run, _ := usageLimitedTask(t)
+			profile, err := db.GetProfile(t.Context(), task.ExecutionProfileID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resave(&profile)
+			if err := db.UpdateProfile(t.Context(), profile); err != nil {
+				t.Fatal(err)
+			}
+			stored, err := db.GetTask(t.Context(), task.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stored.ResumeFresh != "" || stored.ResumeRunID != run.ID {
+				t.Fatalf("resume_fresh = %q, resume_run_id = %q", stored.ResumeFresh, stored.ResumeRunID)
+			}
+		})
+	}
+}
+
+// Every stored profile setting still counts as a change.
+func TestEachProfileSettingChangeStartsAfresh(t *testing.T) {
+	for name, change := range map[string]func(*domain.ExecutionProfile){
+		"provider_account_id":     func(p *domain.ExecutionProfile) { p.ProviderAccountID = "other" },
+		"agent_context_id":        func(p *domain.ExecutionProfile) { p.AgentContextID = "other" },
+		"harness_type":            func(p *domain.ExecutionProfile) { p.HarnessType = "other" },
+		"model":                   func(p *domain.ExecutionProfile) { p.Model = "other" },
+		"budget_model_group":      func(p *domain.ExecutionProfile) { p.BudgetModelGroup = "other" },
+		"harness_command":         func(p *domain.ExecutionProfile) { p.HarnessCommand = "other" },
+		"harness_args":            func(p *domain.ExecutionProfile) { p.HarnessArgs = []string{"other"} },
+		"workspace_provider":      func(p *domain.ExecutionProfile) { p.WorkspaceProvider = "other" },
+		"workspace_args":          func(p *domain.ExecutionProfile) { p.WorkspaceArgs = []string{"other"} },
+		"repository":              func(p *domain.ExecutionProfile) { p.Repository = "other" },
+		"base_branch":             func(p *domain.ExecutionProfile) { p.BaseBranch = "other" },
+		"require_clean":           func(p *domain.ExecutionProfile) { p.RequireClean = !p.RequireClean },
+		"cleanup_policy":          func(p *domain.ExecutionProfile) { p.CleanupPolicy = "other" },
+		"prepare_command":         func(p *domain.ExecutionProfile) { p.PrepareCommand = "other" },
+		"finalize_command":        func(p *domain.ExecutionProfile) { p.FinalizeCommand = "other" },
+		"on_usage_limit_command":  func(p *domain.ExecutionProfile) { p.OnUsageLimitCommand = "other" },
+		"retry_after_usage_limit": func(p *domain.ExecutionProfile) { p.RetryAfterUsageLimit = !p.RetryAfterUsageLimit },
+	} {
+		t.Run(name, func(t *testing.T) {
+			db, task, _, _ := usageLimitedTask(t)
+			profile, err := db.GetProfile(t.Context(), task.ExecutionProfileID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			change(&profile)
+			if err := db.UpdateProfile(t.Context(), profile); err != nil {
+				t.Fatal(err)
+			}
+			stored, err := db.GetTask(t.Context(), task.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stored.ResumeFresh != domain.ResumeFreshProfile {
+				t.Fatalf("resume_fresh = %q", stored.ResumeFresh)
+			}
+		})
+	}
+}

@@ -1,6 +1,8 @@
 package duet
 
 import (
+	"context"
+	"github.com/croutoncreations/redline/internal/decision"
 	"runtime"
 	"strings"
 	"testing"
@@ -60,5 +62,57 @@ func TestDuetRequiresMac(t *testing.T) {
 	_, _, err := s.Fetch(t.Context(), config.Provider{Provider: "duet", DuetIdentity: "expected"})
 	if err == nil || !strings.Contains(err.Error(), "macOS") {
 		t.Fatal(err)
+	}
+}
+
+type recordingNext struct {
+	calls    int
+	provider config.Provider
+}
+
+func (r *recordingNext) Fetch(_ context.Context, p config.Provider) (decision.UsageSnapshot, []byte, error) {
+	r.calls++
+	r.provider = p
+	return decision.UsageSnapshot{Provider: p.Provider}, []byte("raw"), nil
+}
+
+func TestSourceFetchDelegatesOnlyNonDuetProviders(t *testing.T) {
+	next := &recordingNext{}
+	s := Source{Next: next, Now: func() time.Time { return time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC) }}
+	snap, raw, err := s.Fetch(t.Context(), config.Provider{Provider: "codex"})
+	if err != nil || next.calls != 1 || snap.Provider != "codex" || string(raw) != "raw" {
+		t.Fatalf("non-Duet provider not delegated: %+v %q %v calls=%d", snap, raw, err, next.calls)
+	}
+	// A Duet provider must never fall through to the next source, even when
+	// the promotion has ended; it fails closed with no snapshot.
+	snap, raw, err = s.Fetch(t.Context(), config.Provider{Provider: " Duet ", DuetIdentity: "me"})
+	if err == nil || !strings.Contains(err.Error(), "ended") || next.calls != 1 || snap.Provider != "" || raw != nil {
+		t.Fatalf("expired Duet fetch: %+v %v calls=%d", snap, err, next.calls)
+	}
+}
+
+func TestPrepareFailsClosedBeforeLaunchingTheBridge(t *testing.T) {
+	expired := func() time.Time { return time.Date(2027, 1, 9, 8, 0, 0, 0, time.UTC) }
+	if cmd, err := Prepare(t.Context(), "", "run-1", "prompt", expired); err == nil || !strings.Contains(err.Error(), "add the Duet account again") || cmd.Name != "" {
+		t.Fatalf("empty identity accepted: %+v %v", cmd, err)
+	}
+	if cmd, err := Prepare(t.Context(), "me", "run-1", "prompt", expired); err == nil || !strings.Contains(err.Error(), "ended") || cmd.Name != "" || cmd.Stdin != nil {
+		t.Fatalf("expired promotion produced a command: %+v %v", cmd, err)
+	}
+}
+
+func TestBalanceIgnoresNonDuetAndNonWeeklyAllowances(t *testing.T) {
+	snapshot := decision.UsageSnapshot{Allowances: []decision.AllowanceWindow{
+		{Key: "five_hour", SourceLabel: "Duet · $1.00 / $500 used"},
+		{Key: "weekly", SourceLabel: "Claude · $1.00 / $500 used"},
+		{Key: "weekly", SourceLabel: "Duet · garbage"},
+		{Key: "weekly", SourceLabel: "Duet · $501.00 / $500 used"},
+	}}
+	if got := Balance(snapshot); got != "" {
+		t.Fatalf("Balance = %q, want empty", got)
+	}
+	snapshot.Allowances = append(snapshot.Allowances, decision.AllowanceWindow{Key: "weekly", SourceLabel: "Duet · $0.05 / $1 used"})
+	if got := Balance(snapshot); got != "$0.95 left" {
+		t.Fatalf("Balance = %q", got)
 	}
 }

@@ -34,6 +34,9 @@ type Loop struct {
 	mu      sync.RWMutex
 	cycleMu sync.Mutex
 	status  Status
+
+	failureLog *FailureLog
+	failures   map[string]failureState
 }
 
 func NewLoop(enabled bool, interval time.Duration, providers []string, dispatch DispatchFunc) *Loop {
@@ -174,9 +177,11 @@ func (l *Loop) RunCycle(ctx context.Context, now time.Time) {
 			break
 		}
 		result := ProviderStatus{ProviderAccountID: provider, CheckedAt: now}
-		if err := l.dispatch(ctx, provider); err != nil {
+		err := l.dispatch(ctx, provider)
+		if err != nil {
 			result.Error = err.Error()
 		}
+		l.report(ctx, provider, err, now)
 		results = append(results, result)
 	}
 	next := now.Add(l.interval)
