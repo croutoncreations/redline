@@ -68,6 +68,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- The `command` workspace provider now resolves a relative `working_directory` from
+  `prepare_command` against the repository, where the command runs. It was resolved against the
+  service's own directory, so `"."` started the agent there and other relative paths failed.
 - Using a banked reset after restarting Redline no longer asks the provider for the reset list again
   while an earlier failed request (such as a rate limit) is still being waited out.
 - The mobile dashboard's Queue tab no longer shows another account's jobs when you switch accounts before the previous queue has loaded.

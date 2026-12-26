@@ -443,6 +443,12 @@ func (m Manager) prepareCommand(
 	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
 		return failed(fmt.Errorf("decode prepare command output as JSON with working_directory (%s; contents are not echoed because they may hold secrets)", describeOutput(stdout.String())))
 	}
+	// The command ran in the repository, so that is what a relative path is
+	// relative to. Left alone it would resolve against the service's own
+	// working directory, both here and when the harness starts.
+	if dir := result.WorkingDirectory; dir != "" && !filepath.IsAbs(dir) && !os.IsPathSeparator(dir[0]) {
+		result.WorkingDirectory = filepath.Join(profile.Repository, dir)
+	}
 	if err := requireDirectory(result.WorkingDirectory); err != nil {
 		return domain.Workspace{}, fmt.Errorf("prepare command returned an unusable working_directory: %w", err)
 	}
