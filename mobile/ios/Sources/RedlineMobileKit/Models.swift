@@ -37,6 +37,15 @@ public struct PairingConfiguration: Codable, Sendable, Equatable {
 
 public struct UsageView: Decodable, Sendable {
     public let generatedAt: String?
+    public let schedulingEnabled: Bool?
+
+    /// A poll and a stream frame can arrive in either order. Preserve the
+    /// newer desktop state, including the global scheduling switch.
+    public func canReplace(_ current: UsageView?) -> Bool {
+        guard let previous = DisplayTime.date(current?.generatedAt) else { return true }
+        guard let incoming = DisplayTime.date(generatedAt) else { return false }
+        return incoming >= previous
+    }
     public let providers: [ProviderUsage]
     public let relayed: Bool?
     public let sampledAgeSeconds: Int?
@@ -204,6 +213,10 @@ public struct QueueView: Decodable, Sendable {
     public let providerReason: String?
     public let dispatchAvailable: Bool
     public let candidates: [QueueCandidate]
+
+    public func canDispatch(task: String) -> Bool {
+        dispatchAvailable && snapshotStale == false && candidates.contains { $0.taskId == task && $0.eligible }
+    }
 }
 public struct QueueCandidate: Decodable, Sendable, Identifiable {
     public let taskId: String

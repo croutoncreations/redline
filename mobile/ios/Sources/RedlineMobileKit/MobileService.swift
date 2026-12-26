@@ -5,6 +5,10 @@ public enum UsageEvent: Sendable {
     case state(String)
 }
 
+public protocol SchedulingService: Sendable {
+    func setScheduling(_ enabled: Bool) async throws
+}
+
 public protocol MobileService: Sendable {
     func usage() async throws -> UsageView
     func queue(account: String) async throws -> QueueView
@@ -24,12 +28,14 @@ public protocol MobileService: Sendable {
 }
 
 /// Demo data uses the production core's JSON shape. Nothing in this service opens a network connection.
-public actor DemoService: MobileService, AccountService, EfficiencyService {
+public actor DemoService: MobileService, SchedulingService, AccountService, EfficiencyService {
     private let accountService = DemoAccountService()
     public func accounts() async throws -> AccountsView { try await accountService.accounts() }
     public func discoverAccounts(provider: AccountProvider) async throws -> AccountDiscovery { try await accountService.discoverAccounts(provider: provider) }
     public func changeAccount(_ change: AccountChange) async throws -> AccountsView { try await accountService.changeAccount(change) }
     public enum Scenario: Sendable { case overview, attention, empty, fleet }
+    private var schedulingEnabled = true
+    public func setScheduling(_ enabled: Bool) { schedulingEnabled = enabled }
     private let scenario: Scenario
     private var disabled: Set<String> = []
     private var dispatched: [(id: String, task: String)] = []
@@ -81,6 +87,7 @@ public actor DemoService: MobileService, AccountService, EfficiencyService {
         for i in providers.indices where disabled.contains(providers[i]["id"] as! String) {
             providers[i]["paused"] = true
         }
+        object["scheduling_enabled"] = schedulingEnabled
         object["providers"] = providers
         return try MobileJSON.decode(UsageView.self, from: String(decoding: JSONSerialization.data(withJSONObject: object), as: UTF8.self))
     }
