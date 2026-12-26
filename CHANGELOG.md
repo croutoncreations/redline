@@ -23,6 +23,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- `redline demo serve` errors now start with the command and name the failing value: the address that is already in use (with a hint to pick another), the state directory that is not empty, or the scenario that does not exist.
+
 - `redline reset` with no or an unknown subcommand now lists `signals`, `firesale` and `redeem`
   alongside `preview` in its usage message.
 
