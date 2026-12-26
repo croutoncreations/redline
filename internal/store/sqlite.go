@@ -13,7 +13,8 @@ import (
 	"time"
 
 	"github.com/croutoncreations/redline/internal/decision"
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 var (
@@ -1163,11 +1164,64 @@ func rewriteTimestampColumn(ctx context.Context, tx *sql.Tx, table, column strin
 		if normalized == row.value {
 			continue
 		}
-		if _, err := update.ExecContext(ctx, normalized, row.rowID); err != nil {
+		_, err = update.ExecContext(ctx, normalized, row.rowID)
+		// This upgrade once failed before it could record v24 (or v26 on
+		// mobile). A later migration cannot repair a database stuck here.
+		var sqliteErr *sqlite.Error
+		if table == "usage_snapshots" && column == "observed_at" && errors.As(err, &sqliteErr) && sqliteErr.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE {
+			err = resolveSnapshotCollision(ctx, tx, update, row.rowID, normalized, err)
+		}
+		if err != nil {
 			return fmt.Errorf("normalize %s.%s timestamps: %w", table, column, err)
 		}
 	}
 	return nil
+}
+
+// Only two shipped identity indexes can collapse different spellings of
+// the same instant. Leave other constraint failures to roll back the upgrade.
+// Match migration 15 by retaining the highest ID and its allowance windows.
+func resolveSnapshotCollision(ctx context.Context, tx *sql.Tx, update *sql.Stmt, id int64, normalized string, conflict error) error {
+	// Only a full unique index with ordinary binary key columns guarantees
+	// that the equality lookup below identifies the conflicting row.
+	// Expression keys have NULL names, which group_concat would skip.
+	var identity string
+	if err := tx.QueryRowContext(ctx, `
+SELECT COALESCE(group_concat(key_name), '') FROM (
+ SELECT CASE WHEN cid >= 0 AND coll = 'BINARY' AND "desc" = 0
+                  AND name IN ('provider_account_id','provider','observed_at','source')
+             THEN name ELSE '?' END AS key_name
+ FROM pragma_index_xinfo('idx_usage_snapshots_identity')
+ WHERE "key" = 1 AND EXISTS (
+  SELECT 1 FROM pragma_index_list('usage_snapshots')
+  WHERE name = 'idx_usage_snapshots_identity' AND "unique" = 1 AND partial = 0
+ )
+ ORDER BY seqno
+)`).Scan(&identity); err != nil {
+		return err
+	}
+	query := `SELECT other.id FROM usage_snapshots current JOIN usage_snapshots other
+ ON other.provider = current.provider AND other.source = current.source
+ WHERE current.id = ? AND other.observed_at = ? AND other.id != current.id`
+	switch identity {
+	case "provider,observed_at,source":
+	case "provider_account_id,provider,observed_at,source":
+		query += " AND other.provider_account_id = current.provider_account_id"
+	default:
+		return conflict
+	}
+	var other int64
+	if err := tx.QueryRowContext(ctx, query, id, normalized).Scan(&other); err != nil {
+		return errors.Join(conflict, err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM usage_snapshots WHERE id = ?`, min(id, other)); err != nil {
+		return err
+	}
+	if id < other {
+		return nil
+	}
+	_, err := update.ExecContext(ctx, normalized, id)
+	return err
 }
 
 func migrateOperationsV3(ctx context.Context, tx *sql.Tx) error {
