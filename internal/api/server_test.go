@@ -3046,8 +3046,11 @@ func TestDashboardSurvivesOverrideNamingARemovedPolicy(t *testing.T) {
 		} `json:"providers"`
 	}
 	getJSON(t, server.URL+"/v1/dashboard", &dashboard)
-	found := false
+	found, unaffected := false, false
 	for _, provider := range dashboard.Providers {
+		if provider.ID == "claude-main" {
+			unaffected = provider.Policy == "standard" && provider.Scheduling != nil
+		}
 		if provider.ID != "codex-main" {
 			continue
 		}
@@ -3062,7 +3065,7 @@ func TestDashboardSurvivesOverrideNamingARemovedPolicy(t *testing.T) {
 			t.Fatalf("scheduling = %s, latest_decision = %s", provider.Scheduling, provider.LatestDecision)
 		}
 	}
-	if !found {
+	if !found || !unaffected {
 		t.Fatalf("providers = %+v", dashboard.Providers)
 	}
 	// Dispatch still fails closed rather than falling back to another policy.
