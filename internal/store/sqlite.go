@@ -1182,9 +1182,22 @@ func rewriteTimestampColumn(ctx context.Context, tx *sql.Tx, table, column strin
 // the same instant. Leave other constraint failures to roll back the upgrade.
 // Match migration 15 by retaining the highest ID and its allowance windows.
 func resolveSnapshotCollision(ctx context.Context, tx *sql.Tx, update *sql.Stmt, id int64, normalized string, conflict error) error {
+	// Only a full unique index with ordinary binary key columns guarantees
+	// that the equality lookup below identifies the conflicting row.
+	// Expression keys have NULL names, which group_concat would skip.
 	var identity string
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(group_concat(name), '') FROM
- (SELECT name FROM pragma_index_info('idx_usage_snapshots_identity') ORDER BY seqno)`).Scan(&identity); err != nil {
+	if err := tx.QueryRowContext(ctx, `
+SELECT COALESCE(group_concat(key_name), '') FROM (
+ SELECT CASE WHEN cid >= 0 AND coll = 'BINARY' AND "desc" = 0
+                  AND name IN ('provider_account_id','provider','observed_at','source')
+             THEN name ELSE '?' END AS key_name
+ FROM pragma_index_xinfo('idx_usage_snapshots_identity')
+ WHERE "key" = 1 AND EXISTS (
+  SELECT 1 FROM pragma_index_list('usage_snapshots')
+  WHERE name = 'idx_usage_snapshots_identity' AND "unique" = 1 AND partial = 0
+ )
+ ORDER BY seqno
+)`).Scan(&identity); err != nil {
 		return err
 	}
 	query := `SELECT other.id FROM usage_snapshots current JOIN usage_snapshots other

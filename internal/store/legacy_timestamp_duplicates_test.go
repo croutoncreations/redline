@@ -74,10 +74,19 @@ INSERT INTO usage_allowance_windows(snapshot_id, pool_key, source_label, scope, 
 			t.Fatalf("snapshot %d observed_at = %q, want %q (all: %v)", id, got[id], at, got)
 		}
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	var windows int
 	if err := check.QueryRow(`SELECT COUNT(*) FROM usage_allowance_windows`).Scan(&windows); err != nil || windows != 1 {
 		t.Fatalf("allowance windows = %d, err=%v; want only the kept snapshot's", windows, err)
 	}
+	var snapshotID int64
+	var remaining float64
+	if err := check.QueryRow(`SELECT snapshot_id,remaining FROM usage_allowance_windows`).Scan(&snapshotID, &remaining); err != nil || snapshotID != 3 || remaining != .7 {
+		t.Fatalf("window for %d, remaining %v, error %v", snapshotID, remaining, err)
+	}
+
 }
 
 func TestLegacySnapshotIdentityKeepsNewerOffsetRow(t *testing.T) {
@@ -128,32 +137,41 @@ func TestLegacySnapshotIdentityKeepsNewerOffsetRow(t *testing.T) {
 }
 
 func TestLegacySnapshotUnknownIdentityRollsBack(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "legacy.db")
-	fresh, err := store.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fresh.Close()
-	raw, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer raw.Close()
-	if _, err = raw.Exec(`
+	for name, definition := range map[string]string{
+		"other":      "(observed_at)",
+		"partial":    "(provider,observed_at,source) WHERE provider = 'claude'",
+		"expression": "(provider,observed_at,source,lower(provider))",
+		"collation":  "(provider COLLATE NOCASE,observed_at,source)",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "legacy.db")
+			fresh, err := store.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fresh.Close()
+			raw, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer raw.Close()
+			if _, err = raw.Exec(`
  DELETE FROM schema_migrations WHERE version >= 24;
  DROP INDEX idx_usage_snapshots_identity;
- CREATE UNIQUE INDEX idx_usage_snapshots_identity ON usage_snapshots(observed_at);
+ CREATE UNIQUE INDEX idx_usage_snapshots_identity ON usage_snapshots` + definition + `;
  INSERT INTO usage_snapshots(id,provider,observed_at,weekly_remaining,weekly_resets_at,source) VALUES
  (1,'claude','2026-01-02T01:00:00Z',.9,'2026-01-08T00:00:00Z','s'),
- (2,'codex','2026-01-02T06:00:00+05:00',.7,'2026-01-08T00:00:00Z','s');`); err != nil {
-		t.Fatal(err)
-	}
-	if db, err := store.Open(path); err == nil {
-		db.Close()
-		t.Fatal("accepted an unknown identity index")
-	}
-	var count, version int
-	if err := raw.QueryRow(`SELECT count(*),(SELECT MAX(version) FROM schema_migrations) FROM usage_snapshots WHERE observed_at IN ('2026-01-02T01:00:00Z','2026-01-02T06:00:00+05:00')`).Scan(&count, &version); err != nil || count != 2 || version != 23 {
-		t.Fatalf("count=%d version=%d err=%v", count, version, err)
+ (2,'claude','2026-01-02T06:00:00+05:00',.7,'2026-01-08T00:00:00Z','s');`); err != nil {
+				t.Fatal(err)
+			}
+			if db, err := store.Open(path); err == nil {
+				db.Close()
+				t.Fatal("accepted an unknown identity index")
+			}
+			var count, version int
+			if err := raw.QueryRow(`SELECT count(*),(SELECT MAX(version) FROM schema_migrations) FROM usage_snapshots WHERE observed_at IN ('2026-01-02T01:00:00Z','2026-01-02T06:00:00+05:00')`).Scan(&count, &version); err != nil || count != 2 || version != 23 {
+				t.Fatalf("count=%d version=%d err=%v", count, version, err)
+			}
+		})
 	}
 }
