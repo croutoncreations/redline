@@ -118,8 +118,12 @@ public actor DemoService: MobileService, SchedulingService, AccountService, Effi
         object["runs"] = items
         return try MobileJSON.decode(RunList.self, from: String(decoding: JSONSerialization.data(withJSONObject: object), as: UTF8.self))
     }
-    public func logs(run: String, stream: String) -> String {
-        stream == "stderr" ? "No errors in this simulated run." : "Redline demo · synthetic output\n\n✓ Loaded example repository\n✓ Reviewed the requested changes\n✓ Completed the simulated job\n\nNo agent command was executed and no provider allowance was consumed."
+    public func logs(run: String, stream: String) throws -> String {
+        guard let item = try runs().runs.first(where: { $0.id == run }) else { throw DemoOperationError.unavailable }
+        if item.status == .failed {
+            return stream == "stderr" ? (item.error ?? "Simulated validation failed.") : "Redline demo · synthetic output\n\n✓ Loaded example repository\nChecking configuration…"
+        }
+        return stream == "stderr" ? "No errors in this simulated run." : "Redline demo · synthetic output\n\n✓ Loaded example repository\n✓ Reviewed the requested changes\n✓ Completed the simulated job\n\nNo agent command was executed and no provider allowance was consumed."
     }
     public func dispatch(task: String) throws -> DispatchResult {
         guard try tasks().tasks.contains(where: { $0.id == task && $0.canDispatch }) else { throw DemoOperationError.unavailable }

@@ -41,4 +41,18 @@ final class RunStatusTests: XCTestCase {
         let unknown = try MobileJSON.decode(RunEvent.self, from: #"{"type":"future.event","label":""}"#)
         XCTAssertEqual(unknown.displayLabel(for: handoff.status), "future.event")
     }
+
+    @MainActor
+    func testFailedDemoLogsAgreeWithTimelineAndRunCounts() async throws {
+        let demo = DemoService()
+        let history = try await demo.runs()
+        XCTAssertEqual(history.countsLabel, "2 recent · 1 failed")
+        let failed = try XCTUnwrap(history.runs.first { $0.status == .failed })
+        let output = try await demo.logs(run: failed.id, stream: "stdout")
+        let errors = try await demo.logs(run: failed.id, stream: "stderr")
+        let events = try await demo.runEvents(run: failed.id)
+        XCTAssertFalse(output.contains("Completed the simulated job"))
+        XCTAssertEqual(errors, failed.error)
+        XCTAssertEqual(events.events.last?.type, "run.failed")
+    }
 }
