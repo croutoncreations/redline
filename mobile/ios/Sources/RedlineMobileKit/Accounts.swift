@@ -58,8 +58,7 @@ public enum AccountForm {
     }
 }
 
-/// Account changes are staged, just like the Mac: usage remains unchanged until
-/// restart. No files, provider credentials, discovery process or network is used.
+/// The offline desktop applies account changes immediately and only in memory.
 public actor DemoAccountService: AccountService {
     private var changes: [String: [String: Any]] = [:]
     public init() {}
@@ -74,7 +73,7 @@ public actor DemoAccountService: AccountService {
             if let index = rows.firstIndex(where: { $0["id"] as? String == id }) { rows[index].merge(change) { _, new in new } }
             else { rows.append(change) }
         }
-        return try MobileJSON.decode(AccountsView.self, from: String(decoding: JSONSerialization.data(withJSONObject: ["accounts": rows, "restart_required": !changes.isEmpty]), as: UTF8.self))
+        return try MobileJSON.decode(AccountsView.self, from: String(decoding: JSONSerialization.data(withJSONObject: ["accounts": rows, "restart_required": false]), as: UTF8.self))
     }
     public func discoverAccounts(provider: AccountProvider) throws -> AccountDiscovery {
         let current = try accounts()
@@ -93,15 +92,17 @@ public actor DemoAccountService: AccountService {
             guard AccountForm.validID(id), !current.accounts.contains(where: { $0.id == id }),
                   let found = try discoverAccounts(provider: provider).cards.first(where: { $0.id == card }), !found.isLinked else { throw DemoAccountError.refused }
             changes[id] = ["id": id, "provider": provider.rawValue, "label": label.isEmpty ? id : label, "reads": "OpenUsage card \(card)",
-                           "editable": true, "disabled": false, "running": false, "pending": "add", "state": "Saved · restart Redline on the Mac to apply", "tone": "warn", "sign_in": "Sign in in OpenUsage on the Mac."]
+                           "editable": true, "disabled": false, "running": true, "state": "Waiting for first reading", "tone": "muted", "sign_in": "Sign in in OpenUsage on the Mac."]
         case let .rename(id, label):
             guard current.accounts.contains(where: { $0.id == id && $0.editable }) else { throw DemoAccountError.refused }
-            changes[id, default: [:]].merge(["label": label.isEmpty ? id : label, "pending": "change", "state": "Saved · restart Redline on the Mac to apply", "tone": "warn"]) { _, new in new }
+            changes[id, default: [:]].merge(["label": label.isEmpty ? id : label]) { _, new in new }
         case let .setDisabled(id, disabled):
             guard current.accounts.contains(where: { $0.id == id && $0.editable }) else { throw DemoAccountError.refused }
-            changes[id, default: [:]].merge(["disabled": disabled, "pending": disabled ? "disable" : "enable", "state": "Saved · restart Redline on the Mac to apply", "tone": "warn"]) { _, new in new }
+            let restored = id == "studio" ? "Up to date" : "Waiting for first reading"
+            changes[id, default: [:]].merge(["disabled": disabled, "running": !disabled,
+                "state": disabled ? "Off" : restored, "tone": !disabled && id == "studio" ? "good" : "muted"]) { _, new in new }
         case let .remove(id):
-            guard current.accounts.contains(where: { $0.id == id && $0.editable && !$0.running }) else { throw DemoAccountError.inUse }
+            guard id != "studio", current.accounts.contains(where: { $0.id == id && $0.editable }) else { throw DemoAccountError.inUse }
             changes.removeValue(forKey: id)
         }
         return try accounts()

@@ -32,7 +32,12 @@ public actor DemoService: MobileService, SchedulingService, AccountService, Effi
     private let accountService = DemoAccountService()
     public func accounts() async throws -> AccountsView { try await accountService.accounts() }
     public func discoverAccounts(provider: AccountProvider) async throws -> AccountDiscovery { try await accountService.discoverAccounts(provider: provider) }
-    public func changeAccount(_ change: AccountChange) async throws -> AccountsView { try await accountService.changeAccount(change) }
+    private var editedAccounts: [AccountEntry] = []
+    public func changeAccount(_ change: AccountChange) async throws -> AccountsView {
+        let result = try await accountService.changeAccount(change)
+        editedAccounts = result.accounts.filter(\.editable)
+        return result
+    }
     public enum Scenario: Sendable { case overview, attention, empty, fleet }
     private var schedulingEnabled = true
     public func setScheduling(_ enabled: Bool) { schedulingEnabled = enabled }
@@ -82,6 +87,15 @@ public actor DemoService: MobileService, SchedulingService, AccountService, Effi
                     if let session = item.session, var window = copy["session"] as? [String: Any] { window["remaining_percent"] = session; copy["session"] = window }
                 }
                 providers.append(copy)
+            }
+        }
+        for account in editedAccounts {
+            if let index = providers.firstIndex(where: { $0["id"] as? String == account.id }) {
+                if account.disabled { providers.remove(at: index) }
+                else { providers[index]["label"] = account.label }
+            } else if !account.disabled && account.id != "studio" {
+                providers.append(["id": account.id, "provider": account.provider, "label": account.label,
+                                  "stale": true, "stale_reason": "Waiting for first reading"])
             }
         }
         for i in providers.indices where disabled.contains(providers[i]["id"] as! String) {

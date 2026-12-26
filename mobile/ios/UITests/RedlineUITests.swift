@@ -90,7 +90,7 @@ final class RedlineUITests: XCTestCase {
         app.navigationBars["Settings"].buttons["Done"].tap()
     }
     @MainActor
-    func testAccountManagementRenameAndLinkShowsPendingRestart() throws {
+    func testAccountManagementRenameAndLinkApplyLive() throws {
         let app = XCUIApplication(); app.launchArguments = ["--demo", "-usageLayout", "rings"]; app.launch()
         app.buttons["manage-accounts"].tap()
         let rename = app.buttons["account-rename-studio"]
@@ -98,7 +98,8 @@ final class RedlineUITests: XCTestCase {
         let name = app.textFields["account-label"]
         XCTAssertTrue(name.waitForExistence(timeout: 3)); name.tap(); name.typeText(" iOS")
         app.buttons["account-save"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["accounts-restart"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Studio iOS"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["accounts-restart"].firstMatch.exists)
         saveScreenshot("account-management")
         app.buttons["account-discover"].tap()
         let card = app.buttons["discovered-claude@new-example"]

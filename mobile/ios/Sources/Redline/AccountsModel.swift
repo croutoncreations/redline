@@ -11,6 +11,7 @@ final class AccountsModel {
     var busy = false
     var error: String?
     var discoveryError: String?
+    var onApplied: (() -> Void)?
     private let service: any AccountService
     private var generation = UUID()
     private var request = UUID()
@@ -60,6 +61,7 @@ final class AccountsModel {
             let result = try await service.changeAccount(change)
             guard !Task.isCancelled, identity == generation else { return false }
             data = result; error = nil; closeDiscovery()
+            if !result.restartRequired { onApplied?() }
             return true
         } catch {
             guard identity == generation else { return false }

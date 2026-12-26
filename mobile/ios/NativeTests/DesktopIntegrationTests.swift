@@ -3,7 +3,7 @@ import RedlineMobileKit
 @testable import Redline
 
 final class DesktopIntegrationTests: XCTestCase {
-    func testRealPairedAccountChangesAreStagedInDisposableAccountsFile() async throws {
+    func testRealPairedAccountChangesAreAppliedInDisposableAccountsFile() async throws {
         let data: Data
         do { (data, _) = try await URLSession.shared.data(from: URL(string: "http://127.0.0.1:17446/fixture/pairing")!) }
         catch { throw XCTSkip("Run the synthetic desktop fixture") }
@@ -11,14 +11,16 @@ final class DesktopIntegrationTests: XCTestCase {
         let core = CoreService(configuration: try CoreService.pair(JSONDecoder().decode(Code.self, from: data).pairing_url))
         let id = "ios-managed-fixture"
         let added = try await core.changeAccount(.add(id: id, provider: .claude, label: "iOS fixture", card: "claude@e5f6a7b8"))
-        XCTAssertTrue(added.restartRequired)
+        XCTAssertFalse(added.restartRequired)
         XCTAssertEqual(added.accounts.first { $0.id == id }?.editable, true)
-        XCTAssertEqual(added.accounts.first { $0.id == id }?.running, false)
+        XCTAssertEqual(added.accounts.first { $0.id == id }?.running, true)
         let renamed = try await core.changeAccount(.rename(id: id, label: "Updated iOS fixture"))
         XCTAssertEqual(renamed.accounts.first { $0.id == id }?.label, "Updated iOS fixture")
         let disabled = try await core.changeAccount(.setDisabled(id: id, disabled: true))
         XCTAssertEqual(disabled.accounts.first { $0.id == id }?.disabled, true)
-        _ = try await core.changeAccount(.setDisabled(id: id, disabled: false))
+        XCTAssertEqual(disabled.accounts.first { $0.id == id }?.running, false)
+        let enabled = try await core.changeAccount(.setDisabled(id: id, disabled: false))
+        XCTAssertEqual(enabled.accounts.first { $0.id == id }?.running, true)
         let removed = try await core.changeAccount(.remove(id: id))
         XCTAssertFalse(removed.accounts.contains { $0.id == id })
         await core.close()

@@ -102,6 +102,9 @@ final class AppModel {
         self.service = service; self.pairing = pairing; foregroundSuspended = false
         generation = UUID(); pairingError = nil
         accountsModel = !hostedSession ? (service as? any AccountService).map { AccountsModel(service: $0) } : nil
+        accountsModel?.onApplied = { [weak self] in
+            Task { [weak self] in await self?.refreshUsage() }
+        }
         // The hosted demo broker does not serve metrics; its screen explains that instead.
         efficiencyModel = !hostedSession ? (service as? any EfficiencyService).map { EfficiencyModel(service: $0) } : nil
     }

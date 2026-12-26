@@ -93,12 +93,13 @@ paste the full pairing URL to test that path in the simulator instead.
 
 - **Usage → Accounts** or **Settings → Manage accounts** lists accounts on the
   paired Mac. Link Claude/Codex cards already available in OpenUsage there,
-  rename managed accounts, turn them on/off, or remove them. Changes are saved
-  but take effect after restarting Redline on the Mac. Accounts defined in the
-  Mac config remain read-only, and the Mac refuses removal while task profiles
-  use an account. Provider sign-in and credentials remain on the Mac. An older
-  desktop without the accounts API prompts an update; hosted demos keep this
-  API disabled. The offline demo simulates the workflow without writing files.
+  rename managed accounts, turn them on/off, or remove them. Current desktops
+  apply changes immediately. Restart only when the Mac reports pending changes.
+  Accounts the Mac could not migrate from its config remain read-only, and the
+  Mac refuses removal while task profiles use an account. Provider sign-in and
+  credentials remain on the Mac. Older desktops without the accounts API prompt
+  an update. Hosted demos keep this API disabled. The offline demo simulates
+  the workflow without writing files.
 - **Usage → Grok** shows one nested ring per allowance group, with up to three
   layers in the Mac's reported order. The centre shows the outer layer's
   remaining allowance; the legend names the layers from outside in. Tap a card
