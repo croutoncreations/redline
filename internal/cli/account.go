@@ -147,6 +147,9 @@ func runAccount(client apiclient.Client, args []string, stdout, stderr io.Writer
 		}
 		if *jsonOutput {
 			writeJSON(stdout, response)
+			if response.Error != "" {
+				return 1
+			}
 			return 0
 		}
 		if response.Error != "" {
