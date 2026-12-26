@@ -9,6 +9,10 @@ bin/
 # repo root, so they land here for anyone following the README. The token is a
 # bearer credential for the dashboard and HTTP API.
 /redline.yaml
+/redline.yaml.backup-*
+/accounts.yaml
+/accounts.yaml.backup-*
+/.accounts.yaml.lock
 /api-token
 .artifacts/
 .devx/*

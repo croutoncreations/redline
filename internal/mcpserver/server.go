@@ -539,7 +539,11 @@ func (s *server) taskCreate(ctx context.Context, _ *mcp.CallToolRequest, input t
 	if err := s.client.Do(ctx, http.MethodPost, "/v1/tasks", input, &item); err != nil {
 		return nil, Output{}, err
 	}
-	return nil, Output{Summary: fmt.Sprintf("Created queued task %s.", item.ID), Data: viewTask(item, true)}, nil
+	summary := fmt.Sprintf("Created queued task %s.", item.ID)
+	if item.State == domain.Disabled {
+		summary = fmt.Sprintf("Created disabled task %s. It will not run until enabled.", item.ID)
+	}
+	return nil, Output{Summary: summary, Data: viewTask(item, true)}, nil
 }
 
 func (s *server) taskUpdate(ctx context.Context, _ *mcp.CallToolRequest, input taskUpdateInput) (*mcp.CallToolResult, Output, error) {

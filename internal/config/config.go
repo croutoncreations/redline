@@ -300,6 +300,27 @@ type BankedResets struct {
 	RedeemLead   string   `yaml:"redeem_lead"`
 }
 
+// IsZero tells the YAML encoder when banked_resets can be left out. An empty
+// RemindBefore is a choice (no reminders) and nil is the default, so they must
+// not be confused.
+func (b BankedResets) IsZero() bool {
+	return b.RemindBefore == nil && b.OnExpiry == "" && b.RedeemLead == ""
+}
+
+// MarshalYAML writes only what is set. By default a nil RemindBefore would be
+// written as [], which turns reminders off.
+func (b BankedResets) MarshalYAML() (any, error) {
+	out := struct {
+		RemindBefore *[]string `yaml:"remind_before,omitempty"`
+		OnExpiry     string    `yaml:"on_expiry,omitempty"`
+		RedeemLead   string    `yaml:"redeem_lead,omitempty"`
+	}{OnExpiry: b.OnExpiry, RedeemLead: b.RedeemLead}
+	if b.RemindBefore != nil {
+		out.RemindBefore = &b.RemindBefore
+	}
+	return out, nil
+}
+
 func (p Provider) BankedResetRemindBefore() []time.Duration {
 	if p.BankedResets.RemindBefore == nil {
 		return []time.Duration{24 * time.Hour}
@@ -614,6 +635,11 @@ func load(path string, validateBootstrapRelay bool) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("read config: %w", err)
 	}
+	return loadData(path, data, validateBootstrapRelay)
+}
+
+// loadData is load for contents already read from path.
+func loadData(path string, data []byte, validateBootstrapRelay bool) (Config, error) {
 	cfg, warnings, err := decode(data)
 	if err != nil {
 		return Config{}, fmt.Errorf("decode config %s: %w", path, err)
@@ -799,7 +825,7 @@ func (cfg *Config) validate(validateBootstrapRelay bool) error {
 		return fmt.Errorf("active_policy %q is not defined under policies (defined: %s)", cfg.ActivePolicy, sortedKeys(cfg.Policies))
 	}
 	if len(cfg.Providers) == 0 {
-		return fmt.Errorf("at least one provider is required: add an entry under providers")
+		return fmt.Errorf("at least one provider is required: keep one account on, or add an entry under providers")
 	}
 	if validateBootstrapRelay {
 		bootstrap, err := ResolveRelayBootstrap(cfg.Relay)

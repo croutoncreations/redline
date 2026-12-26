@@ -91,3 +91,19 @@ func TestLoopOmitsSensitiveDetailsAtReminderBoundary(t *testing.T) {
 		t.Fatalf("unexpected reminder log: %q", text)
 	}
 }
+
+func TestRunProviderReportsImmediateFailureOnce(t *testing.T) {
+	output := captureLog(t)
+	now := time.Now()
+	loop := scheduler.NewLoop(true, time.Minute, []string{"new"}, func(context.Context, string) error { return errors.New("missing usage") })
+	loop.LogFailures(scheduler.FailureLog{Name: "usage monitor"})
+	loop.RunProvider(t.Context(), "new", now)
+	if !strings.Contains(output.String(), "account new failed: missing usage") {
+		t.Fatal("initial account check was silent")
+	}
+	output.Reset()
+	loop.RunCycle(t.Context(), now.Add(time.Minute))
+	if output.Len() != 0 {
+		t.Fatal("repeated the immediate failure at the next cycle")
+	}
+}

@@ -83,7 +83,7 @@ func describeBankedResets(provider config.Provider, source string) bankedResetVa
 // run for an account, or returns "". Demo mode never redeems anything, but it
 // shows the setting as a normal setup would, so its idle monitor is ignored.
 func (s *Server) automaticRedemptionUnavailable(provider config.Provider) string {
-	if !s.config.UsageMonitor.Enabled && !s.redemptionDisabled {
+	if !s.cfg().UsageMonitor.Enabled && !s.redemptionDisabled {
 		return "The usage monitor is off. Set usage_monitor.enabled: true in the config file and restart Redline."
 	}
 	if provider.EffectiveUsageSource() == "openusage" {
@@ -96,11 +96,11 @@ func (s *Server) automaticRedemptionUnavailable(provider config.Provider) string
 }
 
 func (s *Server) resetRemindersEnabled() bool {
-	return s.config.Notifications.Enabled && s.config.NotificationEvents()[domain.EventResetExpiring]
+	return s.cfg().Notifications.Enabled && s.cfg().NotificationEvents()[domain.EventResetExpiring]
 }
 
 func (s *Server) bankedResetSettingsStatus(ctx context.Context, providerID string) (bankedResetSettingsStatus, error) {
-	configured := s.config.Providers[providerID]
+	configured := s.cfg().Providers[providerID]
 	effective, source, err := s.effectiveBankedResets(ctx, providerID, configured)
 	if err != nil {
 		return bankedResetSettingsStatus{}, err
@@ -136,7 +136,7 @@ func (s *Server) mayChangeBankedResetSettings(r *http.Request) (bool, error) {
 	if !p.valid() {
 		return false, nil
 	}
-	if s.config.API.PairedDevices.AllowResetRedemption {
+	if s.cfg().API.PairedDevices.AllowResetRedemption {
 		return true, nil
 	}
 	if p.deviceID == "" || !loopbackHost(r.Host) {
@@ -152,7 +152,7 @@ const bankedResetSettingsForbidden = "changing banked reset settings requires th
 // names a configured account that can hold banked resets.
 func (s *Server) bankedResetAccount(w http.ResponseWriter, r *http.Request) (string, bool) {
 	id := r.PathValue("provider")
-	provider, ok := s.config.Providers[id]
+	provider, ok := s.cfg().Providers[id]
 	if !ok {
 		writeJSON(w, http.StatusNotFound, problem{Error: "provider is not configured"})
 		return "", false
@@ -222,7 +222,7 @@ func (s *Server) updateBankedResetSettings(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusBadRequest, problem{Error: "on_expiry, redeem_lead and remind_before are required"})
 		return
 	}
-	provider := s.config.Providers[id]
+	provider := s.cfg().Providers[id]
 	if body.OnExpiry == "redeem" {
 		if reason := s.automaticRedemptionUnavailable(provider); reason != "" {
 			writeJSON(w, http.StatusConflict, problem{Error: "automatic use is unavailable for this account: " + reason})
@@ -235,7 +235,7 @@ func (s *Server) updateBankedResetSettings(w http.ResponseWriter, r *http.Reques
 	for _, lead := range *body.RemindBefore {
 		provider.BankedResets.RemindBefore = append(provider.BankedResets.RemindBefore, daysToHours(lead))
 	}
-	if err := provider.ValidateBankedResets(s.config.UsageMonitor.Enabled || s.redemptionDisabled); err != nil {
+	if err := provider.ValidateBankedResets(s.cfg().UsageMonitor.Enabled || s.redemptionDisabled); err != nil {
 		writeJSON(w, http.StatusBadRequest, problem{Error: err.Error()})
 		return
 	}

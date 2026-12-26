@@ -174,7 +174,7 @@ can interrupt monitoring. Jobs can spill into your normal plan or paid usage cre
    Keep both open. You can hide the app with ⌘H. The bridge uses English UI labels and
    interprets the weekly reset in the Mac's local time.
 3. Run `redline account add duet-mac --provider duet --duet-beta`. Setup verifies the running app,
-   permissions, Tasks and a live credit refresh before saving. Restart the Redline service.
+   permissions, Tasks and a live credit refresh before saving.
 4. Create a profile for `duet-mac` with harness `duet` and model `default`. Start with a
    self-contained prompt. Duet chooses its model and tools. Only the prompt goes to Duet.
    Redline's local workspace and files aren't attached.
@@ -213,7 +213,8 @@ On the Mac running Redline, `redline account add-antigravity` checks that `agy` 
 Google account and can read both groups. It then adds one account per group
 (`antigravity-gemini`, `antigravity-partner`) with the path of the `agy` it checked, so the
 service runs the same CLI. `--pools`, `--prefix`, `--label`, `--agy-path` and `--dry-run` adjust
-it; restart Redline to apply. Or write the accounts in the config file:
+it, and a running service uses them immediately. Or write the accounts in the config file, and Redline
+[moves them](getting-started.md#where-accounts-live) to its accounts file when it starts:
 
 ```yaml
 providers:

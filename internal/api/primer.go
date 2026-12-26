@@ -25,11 +25,12 @@ func (p accountPingers) Ping(ctx context.Context, settings domain.PrimerSettings
 	return driver.Ping(ctx, settings)
 }
 
-func (s *Server) newPrimerService() *primer.Service {
-	providers := make(map[string]string, len(s.config.Providers))
-	drivers := accountPingers{}
-	logins := map[string]string{}
-	for id, configured := range s.config.Providers {
+// primerAccounts derives the window primer's view of the accounts.
+func primerAccounts(cfg config.Config) (providers, logins map[string]string, drivers accountPingers) {
+	providers = make(map[string]string, len(cfg.Providers))
+	drivers = accountPingers{}
+	logins = map[string]string{}
+	for id, configured := range cfg.Providers {
 		providers[id] = strings.ToLower(configured.Provider)
 		if configured.IsAPICredits() {
 			providers[id] = ""
@@ -50,6 +51,11 @@ func (s *Server) newPrimerService() *primer.Service {
 			}}
 		}
 	}
+	return providers, logins, drivers
+}
+
+func (s *Server) newPrimerService() *primer.Service {
+	providers, logins, drivers := primerAccounts(s.cfg())
 	return &primer.Service{
 		Store: s.store, Pinger: drivers, Login: logins, Paused: s.store.ProviderPaused, Providers: providers, Now: s.now,
 		Latest: s.latestPrimerSnapshot,
@@ -66,7 +72,7 @@ func (s *Server) newPrimerService() *primer.Service {
 }
 
 func (s *Server) latestPrimerSnapshot(ctx context.Context, provider string) (decision.UsageSnapshot, error) {
-	configured, ok := s.config.Providers[provider]
+	configured, ok := s.cfg().Providers[provider]
 	if !ok {
 		return decision.UsageSnapshot{}, errors.New("provider is not configured")
 	}
@@ -97,7 +103,7 @@ type primerUpdate struct {
 
 func (s *Server) updatePrimer(w http.ResponseWriter, r *http.Request) {
 	provider := r.PathValue("provider")
-	if _, ok := s.config.Providers[provider]; !ok {
+	if _, ok := s.cfg().Providers[provider]; !ok {
 		writeJSON(w, http.StatusNotFound, problem{Error: "provider is not configured"})
 		return
 	}
