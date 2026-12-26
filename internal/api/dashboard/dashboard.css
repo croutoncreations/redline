@@ -354,9 +354,9 @@ button:focus-visible,select:focus-visible,summary:focus-visible{outline:2px soli
 #account-list b.on { color:#88d9c1 }
 #account-list b.problem { color:#ff9892 }
 #settings-dialog section small { display:block; color:var(--muted); margin-top:3px; font-size:12px; font-weight:400 }
-#alert-options fieldset { margin:18px 0; padding:0; min-width:0; border:0 }
+#alert-options fieldset { margin:12px 0; padding:0; min-width:0; border:0 }
 #alert-options legend { font-size:12px; font-weight:650; color:var(--muted); padding:0 0 6px }
-#alert-options label { display:flex; justify-content:space-between; align-items:center; gap:12px; cursor:pointer; padding:10px 0; border-top:1px solid var(--line); font-weight:500 }
+#alert-options label { display:flex; justify-content:space-between; align-items:center; gap:12px; cursor:pointer; min-height:40px; padding:6px 0; border-top:1px solid var(--line); font-weight:500 }
 #alert-options input {
   appearance:none; margin:0; width:38px; height:22px; flex:none; border-radius:99px; padding:3px;
   border:0; background:#49535d; cursor:pointer;
@@ -365,6 +365,8 @@ button:focus-visible,select:focus-visible,summary:focus-visible{outline:2px soli
 #alert-options input:checked { background:#248470 }
 #alert-options input:checked::before { transform:translateX(16px) }
 #alert-options input:focus-visible { outline:2px solid #9ecbff; outline-offset:3px }
+#settings-dialog #notification-scope { margin:12px 0 }
+#settings-dialog #alert-options small { margin-top:0 }
 #alert-feedback:empty { display:none }
 #notification-settings summary { cursor:pointer; color:var(--muted); font-size:13px }
 @media(max-width:560px) {

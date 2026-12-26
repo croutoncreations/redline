@@ -569,7 +569,7 @@ test('failed job actions fit narrow screens in both layouts', async ({ page }) =
 
 test('status icons distinguish job state from unread activity', async ({ page }) => {
   const dashboard = dashboardFixture();
-  dashboard.host_os = 'darwin';
+  dashboard.mac_alerts = true;
   dashboard.scheduler.enabled = true;
   const states = ['queued', 'running', 'completed', 'failed', 'disabled'];
   dashboard.tasks = states.map(state => ({ ...dashboard.tasks[0], id: state, state, enabled: state !== 'disabled' }));

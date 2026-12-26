@@ -32,6 +32,7 @@ import (
 var dashboardFiles embed.FS
 
 type dashboardResponse struct {
+	MacAlerts     bool                     `json:"mac_alerts,omitempty"`
 	ResetSignal   *resetsignal.State       `json:"reset_signal,omitempty"`
 	ListenAddress string                   `json:"listen_address,omitempty"`
 	HostOS        string                   `json:"host_os"`
@@ -468,6 +469,7 @@ func (s *Server) buildDashboard(ctx context.Context) (dashboardResponse, error) 
 	}
 	result := dashboardResponse{
 		ConfigPath: s.cfg().SourcePath, ListenAddress: s.cfg().ListenAddress, HostOS: runtime.GOOS,
+		MacAlerts:   macAlertsAvailable || s.macAlertSettings.demo != nil,
 		GeneratedAt: s.now(), ActivePolicy: s.cfg().ActivePolicy,
 		Policies:  s.cfg().Policies,
 		Scheduler: s.scheduler.Status(), UsageMonitor: s.usageMonitor.Status(),

@@ -168,7 +168,7 @@ test('Usage opens searchable settings and the selected account directly', async 
 
 test('Mac alerts save per switch, revert on error and stay separate from account search', async ({ page }) => {
   const dashboard = dashboardFixture();
-  dashboard.host_os = 'darwin';
+  dashboard.mac_alerts = true;
   await page.setViewportSize({ width: 375, height: 740 });
   const state = await openSettings(page, { dashboard });
   const tab = page.locator('[aria-controls=notification-settings]');

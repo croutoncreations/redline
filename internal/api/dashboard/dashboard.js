@@ -1360,7 +1360,7 @@ function render(data) {
   $('#policy').textContent = policies.size > 1 ? 'per provider' : ([...policies][0] || data.active_policy || '—');
   $('#next-check').textContent = data.scheduler.next_cycle_at ? relative(data.scheduler.next_cycle_at) : data.scheduler.enabled ? 'starting' : 'disabled';
   $('#settings').hidden = false;
-  settingsButton('notification-settings').hidden = data.host_os !== 'darwin' && !data.demo?.synthetic;
+  settingsButton('notification-settings').hidden = !data.mac_alerts;
   const eligible = data.providers.filter(item => item.primer);
   settingsButton('primer-settings').hidden = !eligible.length;
   $('#primer-accounts').innerHTML = eligible.map(item => {

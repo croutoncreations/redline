@@ -35,6 +35,8 @@ func alertValue(category string, update C.int) C.int {
 	return C.alertValue(key, update)
 }
 
+const macAlertsAvailable = true
+
 func macPreferences(category string, enabled *bool) (map[string]bool, error) {
 	if C.alertSync() == 0 {
 		return nil, errors.New("Could not read Mac notification preferences.")
