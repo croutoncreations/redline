@@ -16,11 +16,9 @@ import (
 )
 
 // Account management. Accounts are written to the managed accounts file
-// beside the config (see config.ManagedAccount) and take effect when the
-// service next starts: the scheduler and usage monitor run a fixed set of
-// accounts, and swapping that set under a running dispatch is not worth the
-// risk for a change made a few times a year. Every response says whether a
-// restart is still needed.
+// beside the config (see config.ManagedAccount) and take effect at once (see
+// applyAccounts). A change made to the file behind the service's back shows as
+// pending until it is reloaded or the service restarts.
 //
 // Nothing here signs in, stores a credential, or reads one. Linking an account
 // to an OpenUsage card only records the card's opaque ID.
@@ -132,7 +130,7 @@ func signInGuidance(provider, card string, profileDir ...string) string {
 }
 
 func (s *Server) accountsPath() (string, error) {
-	path := s.config.AccountsFilePath()
+	path := s.cfg().AccountsFilePath()
 	if path == "" {
 		return "", fmt.Errorf("account management needs the service to be started with a config file")
 	}
@@ -154,7 +152,7 @@ func (s *Server) listAccounts(w http.ResponseWriter, r *http.Request) {
 // a saved-but-unapplied change is visible as pending. Callers hold accountsMu.
 func (s *Server) accountsSnapshot() (accountsResponse, error) {
 	response := accountsResponse{Accounts: []accountView{}}
-	path := s.config.AccountsFilePath()
+	path := s.cfg().AccountsFilePath()
 	response.AccountsFile = path
 	saved, err := config.ReadManagedAccounts(path)
 	if err != nil {
@@ -165,14 +163,14 @@ func (s *Server) accountsSnapshot() (accountsResponse, error) {
 		savedByID[account.ID] = account
 	}
 	seen := map[string]bool{}
-	for id, provider := range s.config.Providers {
+	for id, provider := range s.cfg().Providers {
 		seen[id] = true
 		view := accountView{ID: id, Provider: provider.Provider, Label: provider.Label, UsageSource: provider.EffectiveUsageSource(),
 			OpenUsageURL: provider.OpenUsageURL, OpenUsageCard: provider.OpenUsageCard, Origin: "config", Running: true,
 			ClaudeConfigDir: displayProfileDir(provider.ClaudeConfigDir), AntigravityPool: provider.EffectiveAntigravityPool(),
 			WeeklyPolicy: provider.WeeklyPolicy, SessionReserve: provider.SessionReserve,
 			SignIn: signInGuidance(provider.Provider, provider.OpenUsageCard, provider.ClaudeConfigDir)}
-		if s.config.ManagedAccounts[id] {
+		if s.cfg().ManagedAccounts[id] {
 			view.Origin = "managed"
 			account, stillSaved := savedByID[id]
 			switch {
@@ -203,7 +201,7 @@ func (s *Server) accountsSnapshot() (accountsResponse, error) {
 			ClaudeConfigDir: displayProfileDir(account.ClaudeConfigDir), AntigravityPool: provider.EffectiveAntigravityPool(),
 			WeeklyPolicy: account.WeeklyPolicy, SessionReserve: account.SessionReserve,
 			SignIn: signInGuidance(provider.Provider, account.OpenUsageCard, account.ClaudeConfigDir)}
-		_, wasDisabledAtStart := s.config.DisabledAccounts[account.ID]
+		_, wasDisabledAtStart := s.cfg().DisabledAccounts[account.ID]
 		switch {
 		case !account.Disabled && wasDisabledAtStart:
 			view.Pending = "enable"
@@ -218,7 +216,7 @@ func (s *Server) accountsSnapshot() (accountsResponse, error) {
 		}
 	}
 	// An account disabled at start and since removed from the file.
-	for id := range s.config.DisabledAccounts {
+	for id := range s.cfg().DisabledAccounts {
 		if _, stillSaved := savedByID[id]; !stillSaved {
 			response.RestartRequired = true
 		}
@@ -233,7 +231,7 @@ func (s *Server) liveAccountStatus(id string, provider config.Provider, reason, 
 	item.UsageSource.Reason, item.UsageSource.LastError = reason, lastError
 	if err == nil {
 		item.Snapshot = &snapshot
-		maxAge, _ := s.config.SnapshotAge()
+		maxAge, _ := s.cfg().SnapshotAge()
 		age := s.now().Sub(snapshot.ObservedAt)
 		item.SnapshotStale = age > maxAge || age < 0 || snapshot.SourceStale
 	}
@@ -283,6 +281,10 @@ func (s *Server) createAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if account.Provider == "duet" {
+		if s.cfg().DemoScenario != "" {
+			writeJSON(w, http.StatusConflict, problem{Error: "Claude Duet is unavailable in demo mode"})
+			return
+		}
 		_, identity, err := duet.Check(r.Context(), "", s.now)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, problem{Error: err.Error() + ". " + duet.Guidance})
@@ -291,7 +293,7 @@ func (s *Server) createAccount(w http.ResponseWriter, r *http.Request) {
 		account.DuetIdentity = identity
 	}
 	s.mutateAccounts(w, http.StatusCreated, func(saved []config.ManagedAccount) ([]config.ManagedAccount, error) {
-		if s.config.ConfigFileAccount(account.ID) {
+		if s.cfg().ConfigFileAccount(account.ID) {
 			return nil, accountConflict("account %q is defined in the config file", account.ID)
 		}
 		for _, existing := range saved {
@@ -352,7 +354,7 @@ func (s *Server) updateAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mutateAccounts(w, http.StatusOK, func(saved []config.ManagedAccount) ([]config.ManagedAccount, error) {
-		if s.config.ConfigFileAccount(id) {
+		if s.cfg().ConfigFileAccount(id) {
 			return nil, accountConflict("account %q is still in the config file; the service log says why it was not moved. Fix that and restart Redline to change it here", id)
 		}
 		for index := range saved {
@@ -365,28 +367,39 @@ func (s *Server) updateAccount(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// checkAccountRemoval runs under accountsMu and accountGate so neither
+// a new profile nor a job admission can race the final check.
+func (s *Server) checkAccountRemoval(ctx context.Context, id string) error {
+	profiles, err := s.store.ListProfiles(ctx)
+	if err != nil {
+		return fmt.Errorf("%w: %v", errStore, err)
+	}
+	var referencing []string
+	for _, profile := range profiles {
+		if profile.ProviderAccountID == id {
+			referencing = append(referencing, profile.ID)
+		}
+	}
+	if len(referencing) > 0 {
+		sort.Strings(referencing)
+		return accountConflict("account %q is used by execution profiles %s; disable it instead, or move those profiles first",
+			id, strings.Join(referencing, ", "))
+	}
+	active, err := s.store.ActiveRunCount(ctx, id)
+	if err != nil {
+		return fmt.Errorf("%w: %v", errStore, err)
+	}
+	if active > 0 {
+		return accountConflict("account %q has a job running; wait for it to finish, or disable the account instead", id)
+	}
+	return nil
+}
+
 func (s *Server) deleteAccount(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("account")
 	s.mutateAccounts(w, http.StatusOK, func(saved []config.ManagedAccount) ([]config.ManagedAccount, error) {
-		if s.config.ConfigFileAccount(id) {
+		if s.cfg().ConfigFileAccount(id) {
 			return nil, accountConflict("account %q is still in the config file; the service log says why it was not moved. Fix that and restart Redline to remove it here", id)
-		}
-		// Read under the accounts lock, so a profile created meanwhile
-		// through the API cannot slip in between the check and the write.
-		profiles, err := s.store.ListProfiles(r.Context())
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", errStore, err)
-		}
-		var referencing []string
-		for _, profile := range profiles {
-			if profile.ProviderAccountID == id {
-				referencing = append(referencing, profile.ID)
-			}
-		}
-		if len(referencing) > 0 {
-			sort.Strings(referencing)
-			return nil, accountConflict("account %q is used by execution profiles %s; disable it instead, or move those profiles first",
-				id, strings.Join(referencing, ", "))
 		}
 		for index := range saved {
 			if saved[index].ID == id {
@@ -429,11 +442,20 @@ func (s *Server) mutateAccounts(w http.ResponseWriter, status int,
 		return
 	}
 	next, err := change(append([]config.ManagedAccount(nil), saved...))
+	var applied config.Config
 	if err == nil {
-		_, err = s.config.WithManagedAccounts(next)
+		applied, err = s.cfg().WithManagedAccounts(next)
 	}
 	if err == nil {
-		err = disabledDuplicates(s.config, next)
+		err = disabledDuplicates(s.cfg(), next)
+	}
+	if err == nil {
+		err = s.applyAccounts(applied, func() error {
+			if err := config.WriteManagedAccounts(path, next); err != nil {
+				return fmt.Errorf("%w: %v", errStore, err)
+			}
+			return nil
+		})
 	}
 	switch {
 	case errors.Is(err, errAccountNotFound):
@@ -447,10 +469,6 @@ func (s *Server) mutateAccounts(w http.ResponseWriter, status int,
 		return
 	case err != nil:
 		writeJSON(w, http.StatusBadRequest, problem{Code: "invalid_account", Error: err.Error()})
-		return
-	}
-	if err := config.WriteManagedAccounts(path, next); err != nil {
-		writeError(w, err)
 		return
 	}
 	response, err := s.accountsSnapshot()
@@ -495,6 +513,11 @@ func (s *Server) discoverAccounts(w http.ResponseWriter, r *http.Request) {
 	}
 	response := discoverResponse{Provider: provider, Source: url, Cards: []discoveredCard{},
 		Hint: "Sign in to more " + provider + " accounts in OpenUsage on this Mac to see them here. Redline never signs in for you."}
+	if s.cfg().DemoScenario != "" {
+		// Never show this computer's real cards in a demo.
+		writeJSON(w, http.StatusOK, response)
+		return
+	}
 	cards, err := (openusage.Client{BaseURL: url}).ListCards(r.Context(), provider)
 	if err != nil {
 		response.Error = "OpenUsage is not reachable: " + openusage.RedactEmails(err.Error())
@@ -503,12 +526,12 @@ func (s *Server) discoverAccounts(w http.ResponseWriter, r *http.Request) {
 	}
 	accountsMu.Lock()
 	linked := map[string]string{}
-	for id, configured := range s.config.Providers {
+	for id, configured := range s.cfg().Providers {
 		if strings.EqualFold(configured.Provider, provider) {
 			linked[config.MeteringIdentity(configured)] = id
 		}
 	}
-	if saved, readErr := config.ReadManagedAccounts(s.config.AccountsFilePath()); readErr == nil {
+	if saved, readErr := config.ReadManagedAccounts(s.cfg().AccountsFilePath()); readErr == nil {
 		for _, account := range saved {
 			if strings.EqualFold(account.Provider, provider) {
 				identity := config.MeteringIdentity(account.ProviderConfig())
@@ -588,10 +611,14 @@ func disabledDuplicates(cfg config.Config, accounts []config.ManagedAccount) err
 // profile: it has been removed or switched off in the accounts file and goes
 // away at the next restart. Callers hold accountsMu. "" means it may.
 func (s *Server) accountLeaving(id string) string {
-	if !s.config.ManagedAccounts[id] {
+	cfg := s.cfg()
+	if _, running := cfg.Providers[id]; !running {
+		return fmt.Sprintf("account %q has been switched off or removed", id)
+	}
+	if !cfg.ManagedAccounts[id] {
 		return ""
 	}
-	saved, err := config.ReadManagedAccounts(s.config.AccountsFilePath())
+	saved, err := config.ReadManagedAccounts(s.cfg().AccountsFilePath())
 	if err != nil {
 		return "the accounts file cannot be read: " + err.Error()
 	}
@@ -603,5 +630,5 @@ func (s *Server) accountLeaving(id string) string {
 			return ""
 		}
 	}
-	return fmt.Sprintf("account %q has been removed and goes away when Redline restarts", id)
+	return fmt.Sprintf("account %q has been removed", id)
 }

@@ -125,6 +125,12 @@
       <h2 id="settings-title">Settings</h2>
       <p>Automatic scheduling is <strong id="scheduling-state"></strong></p>
       <button type="button" class="quiet-button" id="scheduler-stop" hidden>Disable scheduling…</button>
+      <section id="account-settings">
+        <h3>Accounts</h3>
+        <p id="account-settings-note" role="status">Loading accounts…</p>
+        <div id="account-list"></div>
+        <button type="button" class="quiet-button" id="add-account">Add account…</button>
+      </section>
       <section id="primer-settings" hidden>
         <h3>Window primer</h3>
         <p>Start a five-hour window with a small message. Uses allowance even when job scheduling is off.</p>
@@ -189,7 +195,7 @@
           <details class="field-note">
             <summary>Claude Duet · opt-in beta · macOS only</summary>
             <p>Install the native Claude Duet Mac app. Standalone CLI builds also need Xcode Command Line Tools. Grant Redline Accessibility access. <strong>Keep Duet running with Tasks and Settings → Usage → Claude Duet usage open.</strong> You can hide the app with ⌘H. Closing either window stops fresh readings and new launches.</p>
-            <p>Jobs can spill into your regular plan or paid credits. Verify the signed-in account before use. To opt in on the Mac, run <code>redline account add duet-mac --provider duet --duet-beta</code> and restart Redline.</p>
+            <p>Jobs can spill into your regular plan or paid credits. Verify the signed-in account before use. To opt in on the Mac, run <code>redline account add duet-mac --provider duet --duet-beta</code>.</p>
           </details>
           <div id="onboarding-accounts" class="onboarding-accounts"></div>
           <p id="onboarding-install-hint" role="status" hidden>Install a supported agent CLI on the computer running Redline, then select Refresh detection. You can also skip setup for now.</p>
@@ -323,6 +329,29 @@
         <div class="field field-wide"><span>Recent pings</span><ul id="primer-history" class="primer-history"></ul></div>
       </div>
       <div class="form-footer"><div><button id="run-primer" class="quiet-button" type="button" title="Uses saved settings and spends allowance even if the primer is off">Ping now</button></div><div><button id="cancel-primer" class="quiet-button" type="button">Cancel</button><button id="save-primer" class="primary-button" type="submit">Save</button></div></div>
+    </form>
+  </dialog>
+
+  <dialog id="account-dialog" class="task-dialog primer-dialog" aria-labelledby="account-dialog-title">
+    <form id="account-form" novalidate>
+      <div class="dialog-head"><div><p class="eyebrow">ACCOUNTS</p><h2 id="account-dialog-title">Account</h2></div><button id="close-account" type="button" aria-label="Close">×</button></div>
+      <div class="form-body">
+        <div id="account-form-error" class="form-error" role="alert" hidden></div>
+        <label class="field account-new"><span>Provider</span><select id="account-provider"><option value="claude">Claude</option><option value="codex">Codex</option></select></label>
+        <label class="field account-new"><span>Login to watch</span><select id="account-card" aria-describedby="account-card-note"></select></label>
+        <small id="account-card-note" class="field-note field-wide account-new" role="status"></small>
+        <label class="field"><span>Name</span><input id="account-label" maxlength="60" autocomplete="off" placeholder="Work" aria-describedby="account-label-note"><small id="account-label-note" class="field-note">Shown instead of the ID. Don't use an email address.</small></label>
+        <label class="field account-new"><span>ID <small>required</small></span><input id="account-id" maxlength="63" autocomplete="off" spellcheck="false" placeholder="claude-work" aria-describedby="account-id-note"><small id="account-id-note" class="field-note">Lowercase letters, digits, dots, dashes and underscores. Can't be changed later.</small></label>
+        <small class="field-note field-wide account-new">Add API credits, Antigravity, Claude Duet and Claude Code profile accounts on the computer running Redline. Run <code>redline account</code> there to see how.</small>
+        <p id="account-status" class="field-wide primer-intro"></p>
+        <p id="account-sign-in" class="field-wide primer-intro"></p>
+        <div id="account-confirm" class="field-wide account-confirm" role="alertdialog" aria-labelledby="account-confirm-text" hidden>
+          <p id="account-confirm-text"></p>
+          <button id="account-confirm-yes" class="danger-button" type="button"></button>
+          <button id="account-confirm-no" class="quiet-button" type="button">Keep it</button>
+        </div>
+      </div>
+      <div class="form-footer"><div><button id="toggle-account" class="quiet-button" type="button"></button><button id="remove-account" class="danger-button" type="button">Remove…</button></div><div><button id="cancel-account" class="quiet-button" type="button">Cancel</button><button id="save-account" class="primary-button" type="submit">Save</button></div></div>
     </form>
   </dialog>
 

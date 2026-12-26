@@ -52,8 +52,8 @@ add, edit and add-profile also accept --weekly-policy session_only and --session
 
 Accounts added to the main config file move to the accounts file when the service
 starts, and can then be changed here.
-Redline never signs in for you and stores no passwords or tokens. Changes apply
-when the Redline service restarts.`
+Redline never signs in for you and stores no passwords or tokens. Changes made
+here apply to the running service immediately.`
 
 type cliAccount struct {
 	WeeklyPolicy    string   `json:"weekly_policy,omitempty"`
