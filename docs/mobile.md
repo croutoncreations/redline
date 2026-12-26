@@ -50,11 +50,12 @@ continues to reject cross-origin requests.
 
 ## 2. The relay (optional)
 
-The desktop includes hosted entitlement acquisition, protected caching, automatic
-renewal, live relay refresh, and an authenticated local management API and CLI. The
-Pair a Device configuration UI is a later milestone and does not exist yet. YAML is only
-an optional bootstrap. Once `relay-state.json` exists, managed state wins and the service
-does not rewrite the YAML.
+The desktop includes hosted entitlement acquisition, protected caching, automatic renewal,
+live relay refresh, and an authenticated local management API and CLI. The menu-bar app's
+**Pair a Device…** window chooses the connection: tailnet only, the Crouton HQ hosted
+relay (**Sign in with Crouton HQ**), or your own relay. It asks on first use; **Change…**
+brings the choice back. YAML is only an optional bootstrap. Once `relay-state.json`
+exists, managed state wins and the service does not rewrite the YAML.
 
 ```yaml
 relay:
@@ -120,8 +121,8 @@ session id differs from the old one.
 
 Hosted licenses are generic-password items in macOS Keychain. The exact identifiers are
 service `ai.redline.mac.relay-license`, account `hosted`. Only the local service reads the
-item; the CLI calls authenticated service endpoints rather than accessing Keychain, and
-future UI code must do the same. Linux builds expose the same `LicenseStore` interface for fake-backed tests but
+item; the CLI and menu-bar app call authenticated service endpoints rather than accessing
+Keychain. Linux builds expose the same `LicenseStore` interface for fake-backed tests but
 do not provide plaintext file fallback.
 
 A closed relay verifies an entitlement only on the desktop `host` connection. Phone
@@ -169,6 +170,7 @@ Relay lifecycle commands all use the same authenticated local API:
 
 ```sh
 redline relay status
+redline relay signin --label "work mac"
 redline relay activate <license-key> --label "work mac"
 redline relay devices
 redline relay device deactivate <opaque-id>

@@ -28,7 +28,7 @@ func (s *Server) cfg() config.Config {
 
 // applyAccounts puts next, already validated, into effect without a restart.
 // Running jobs and reset requests already sent carry on. save, if set, writes
-// the change to disk; if it or a check fails, nothing changes. Callers hold
+// the change to disk. Failures leave the active configuration intact. Callers hold
 // accountsMu.
 func (s *Server) applyAccounts(next config.Config, save func() error) error {
 	before := s.cfg()
@@ -38,6 +38,21 @@ func (s *Server) applyAccounts(next config.Config, save func() error) error {
 	// so a reset request recorded just before this is seen here.
 	s.accountGate.Lock()
 	err := s.checkLeaving(leaving, next)
+	// A removal while stopped, or a previous cleanup failure, can leave
+	// saved automation behind. Never activate a newly added ID with it.
+	// Existing accounts (including disabled ones) keep their settings.
+	if err == nil {
+		for _, id := range leavingLogins(next, before) {
+			_, active := before.Providers[id]
+			_, disabled := before.DisabledAccounts[id]
+			if !active && !disabled {
+				if err = s.forgetSettings(id); err != nil {
+					err = fmt.Errorf("%w: clear previous settings for %s: %v", errStore, id, err)
+					break
+				}
+			}
+		}
+	}
 	if err == nil && save != nil {
 		err = save()
 	}
@@ -63,6 +78,15 @@ func (s *Server) applyAccounts(next config.Config, save func() error) error {
 		s.primer.SetAccounts(providers, logins, nil)
 	} else {
 		s.primer.SetAccounts(providers, logins, drivers)
+	}
+	// After the primer has dropped them, so it can't save one again.
+	for _, id := range leaving {
+		_, running := next.Providers[id]
+		if _, disabled := next.DisabledAccounts[id]; !running && !disabled {
+			if err := s.forgetSettings(id); err != nil {
+				log.Printf("redline %s: forget removed account: %v", id, err)
+			}
+		}
 	}
 	s.catalogMu.Lock()
 	if service, ok := s.discovery.(discovery.Service); ok && service.AgyPath != configuredAgyPath(next) {
@@ -260,6 +284,13 @@ func (s *Server) closeOldLogin(id string) {
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		log.Printf("redline %s: end firesale of old login: %v", id, err)
 	}
+}
+
+// forgetSettings deletes what was saved for a removed account that could act by
+// itself for a new one with the same ID: primer pings and automatic resets.
+func (s *Server) forgetSettings(id string) error {
+	ctx := context.Background()
+	return errors.Join(s.store.DeletePrimerSettings(ctx, id), s.store.ClearBankedResetSettings(ctx, id))
 }
 
 // reloadAccounts applies the accounts file after a command on this computer
