@@ -3,6 +3,40 @@ import RedlineMobileKit
 @testable import Redline
 
 final class HostedDemoIntegrationTests: XCTestCase {
+    // The public review broker has a single slot. Never require two concurrent leases.
+    func testConfiguredReviewBrokerRoundTrip() async throws {
+        guard let raw = Bundle.main.object(forInfoDictionaryKey: "RedlineDemoSessionURL") as? String,
+              raw == "https://redline-demo.croutonhq.com/v1/mobile/demo/session",
+              let endpoint = URL(string: raw) else { throw XCTSkip("Requires a configured review build") }
+        let lease = try await HostedDemoBootstrap().createSession(endpoint: endpoint)
+        do {
+            let pairing = try CoreService.pair(lease.pairingURL, requireRelayOnly: true)
+            let service = CoreService(configuration: pairing)
+            do {
+                let view = try await service.usage()
+                XCTAssertEqual(view.relayed, true)
+                let account = try XCTUnwrap(view.providers.first)
+                let queue = try await service.queue(account: account.id)
+                XCTAssertEqual(queue.providerAccountId, account.id)
+                let runs = try await service.runs()
+                XCTAssertFalse(runs.runs.isEmpty)
+                let tasks = try await service.tasks()
+                let task = try XCTUnwrap(tasks.tasks.first { $0.enabled })
+                try await service.setTaskEnabled(task: task.id, enabled: false)
+                let changed = try await service.tasks()
+                XCTAssertEqual(changed.tasks.first { $0.id == task.id }?.enabled, false)
+            } catch {
+                await service.close()
+                throw error
+            }
+            await service.close()
+        } catch {
+            await lease.release()
+            throw error
+        }
+        await lease.release()
+    }
+
     func testHTTPSBrokerPairsThroughActualNoiseRelayAndIsolatesSessions() async throws {
         guard let raw = Bundle.main.object(forInfoDictionaryKey: "RedlineDemoSessionURL") as? String,
               raw.contains("redline.localhost"), let endpoint = URL(string: raw) else {
