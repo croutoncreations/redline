@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- Manage accounts in dashboard **Settings > Accounts**: add, rename, switch off, switch on and remove them. Account changes from the dashboard, Android and CLI now apply immediately, without a restart. Running jobs finish, and a reset already being used completes.
+
 - Choose what happens when a banked reset is about to expire, per account, in dashboard Settings: use it automatically, get a reminder, or do nothing. Changes apply without a restart and take priority over `banked_resets` in the config file. If Settings shows them as view only on your own computer, reopen the dashboard from the Mac app or with `redline dashboard`.
 
 - Choose which notifications you get. **Notifications…** in the macOS menu bar now has a switch for
@@ -22,6 +24,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Start five-hour windows on a schedule or after each reset from the dashboard or CLI. The optional window primer supports Claude Code and Antigravity’s shared Claude and GPT pool.
 
 ### Changed
+
+- All accounts now live in `accounts.yaml`, so every account can be renamed, switched off or removed
+  from the apps and CLI, including ones first written in `redline.yaml`. When the service starts, it
+  backs up both files and moves accounts from `providers:` in `redline.yaml` with all their settings;
+  other settings and comments stay. Accounts you add there later move at the next start. If anything
+  is wrong, nothing changes and the service log says why. Paired devices can now edit these accounts
+  too. To downgrade, [restore the backups](docs/getting-started.md#where-accounts-live) first. Config
+  files that share a folder now need their own `accounts_file:`.
 
 - `redline demo serve` errors now start with the command and name the failing value: the address that is already in use (with a hint to pick another), the state directory that is not empty, or the scenario that does not exist.
 
@@ -68,9 +78,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
-- Usage from Claude Opus 5.6 and Sonnet 5.6 is now priced at their own
-  API rates instead of the higher Opus 5 and Sonnet 5 ones, which overstated
-  their cost in allowance and capacity estimates.
+- `redline account add`, `edit`, `add-profile`, `add-openai-credits` and `add-claude-credits` now
+  stop at a stray argument, such as the second word of an unquoted `--label`. Before, they reported
+  success but ignored every flag after it, including `--card` and `--dry-run`.
+
+- The MCP `redline_task_create` tool no longer says it created a queued task when it saved a disabled draft. It now says the task is disabled and will not run until enabled.
 
 - The Android app no longer shows a job as failed, or counts it under failures, when `on_usage_limit_command` finished it after the harness hit its usage limit.
 
@@ -95,6 +107,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   as a plan with no 5-hour limit and leaving the weekly window to decide alone.
 - The phone app's run log now shows why a Claude Code run ended with an error, such as reaching
   its turn or budget limit. That final line was left out.
+- Usage from Claude Opus 5.6 and Sonnet 5.6 is now priced at their own
+  API rates instead of the higher Opus 5 and Sonnet 5 ones, which overstated
+  their cost in allowance and capacity estimates.
 - Launch metrics no longer count a run paused at a usage limit, and queued to continue, as a failed job, so it no longer lowers the completion rate.
 - The dashboard no longer fails to load when an account's saved dispatch policy was
   renamed or removed from `redline.yaml`. That account is held, says why, and its
