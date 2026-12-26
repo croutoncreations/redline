@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- The native iPhone and iPad app shows usage rings, efficiency, account settings, queue controls, scheduling, firesales, run timelines and logs. It supports per-device notification preferences and an Inbox for desktops with the pending follow-ups API. Try the built-in demo or connect to a temporary synthetic computer through the optional hosted demo.
+- The review host can use one dedicated hosted relay account. Each visit gets fresh data and pairing credentials. Temporary network fingerprints limit demo requests.
+- The relay supports generic iOS notifications. Devices fetch details from the paired computer. Revoking a device removes its push registration.
+- Mobile clients switch to the relay sooner when a direct connection drops, avoid replaying commands and reconnect after stale usage streams.
+
 - Choose what happens when a banked reset is about to expire, per account, in dashboard Settings: use it automatically, get a reminder, or do nothing. Changes apply without a restart and take priority over `banked_resets` in the config file. If Settings shows them as view only on your own computer, reopen the dashboard from the Mac app or with `redline dashboard`.
 
 - Choose which notifications you get. **Notifications…** in the macOS menu bar now has a switch for
@@ -43,12 +48,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
-- A native **iPhone and iPad app** (`mobile/ios`), built on the same Go core as Android, matching its ring layout:
-  usage rings with pace, account details, the Efficiency tab, firesale, the queue and task controls, run history with timelines and
-  logs, account management on the paired Mac, a Classic layout, opt-in notifications with
-  firesale actions, an offline demo and a hosted demo. The relay can now deliver native APNs alerts
-  (generic text; details are fetched from the Mac). See `docs/ios.md` and the App Store
-  submission kit in `docs/app-store/`.
 - A local Claude Code plugin packages Redline MCP with setup, capacity checks and job queueing skills. See [the plugin guide](docs/claude-code-plugin.md).
 
 - Claude Code jobs that stop because the account hit its usage limit now resume after the
@@ -292,12 +291,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
-- The iPhone app's Usage tab now matches the Android ring layout: a "Dispatching / Lowest still
-  running" summary strip, tiles with the provider's mark, a banked-reset chip and a dispatch badge,
-  `Wk`/`5h` footers with the pace gap (+N, −N, on), wide tiles for a lone account, provider filter
-  chips for a mixed fleet of seven or more, "Needs attention" only for broken sessions, Grok tiles
-  side by side, and a ring key. Account details page between a provider's accounts and add
-  Refresh.
 - DevX sessions for this repo (contributors) start the agent picked at session creation
   (`devx session create --agent`; Pi by default) in a first window named after it. The old agent
   window is now a `shell` window with the session's ports, and the separate Codex window is
@@ -334,17 +327,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
-- Mobile clients no longer resend a command over the relay after connecting directly.
-  After 20 seconds without a valid usage snapshot they reconnect. The iOS app resumes
-  streaming when direct polling recovers.
-- The iOS app links to the privacy policy, uses provider initials and distinguishes desktop
-  alert setup from verified delivery. Unpair clears local alert state. Revoking a device
-  on the computer removes its push registration.
-- The optional hosted demo now limits sessions using temporary network fingerprints.
-  Release builds default to the built-in demo.
-- The phone apps fall back to the relay within a few seconds when the tailnet drops, instead of
-  sitting on "reconnecting" for up to a minute: direct connections time out after 5 seconds
-  when a relay is configured. Commands already sent wait for the original deadline.
 - The dashboard checks scheduling status after a lost activation response. It keeps the
   first-job draft open if another client enabled scheduling before a queue-only save.
 - Android keeps the latest scheduling status when refreshes and live updates arrive out of

@@ -2,7 +2,7 @@
 
 ## Sign-in information
 
-Sign-in required: **No**. The app has no accounts. Leave the username and password empty and
+Sign-in required: **No**. The phone needs no account credentials. Leave the username and password empty and
 explain the demo in the notes.
 
 ## Contact
@@ -15,8 +15,11 @@ explain the demo in the notes.
 Redline for iPhone and iPad is a companion to Redline, a free, open-source app for macOS (https://croutonhq.com/redline, source: https://github.com/croutoncreations/redline). The Mac app monitors the user's own AI coding subscriptions and runs coding-agent jobs the user has queued. The iOS app displays that Mac's data and sends it commands. No Redline account is required. Jobs are created and executed on the computer. The mobile app never downloads or executes job code. Our optional services relay encrypted traffic and deliver notifications.
 
 HOW TO REVIEW WITHOUT A MAC
-1. Launch the app. On the welcome screen, tap "Explore demo".
-2. The app opens with synthetic accounts. This built-in demo works offline. Commands and logs are simulated.
+1. Tap "Connect to hosted demo". A temporary computer with synthetic accounts is already signed in to our hosted relay. No credentials are needed. Open Usage, Queue and Runs. In Queue, open Tasks and toggle a simulated task.
+2. Choose Settings → Leave demo when finished. The session expires after ten minutes. One reviewer can connect at a time.
+3. If the host is busy or offline, or to try the features below, tap "Explore demo" on the welcome screen. This works offline with simulated commands and logs.
+   - Inbox: review a proposed follow-up, queue it, then undo.
+   - Settings: disable automatic scheduling, then enable it on Usage.
    - Usage: rings per account. Tap an account for details, firesale and pause/resume.
    - Efficiency: how much of each past allowance window was used.
    - Queue: tap "Simulate run", then confirm with "Simulate run".
@@ -45,12 +48,7 @@ personal data is visible.
 
 ## Guideline notes for the submitter
 
-- **2.1 / 4.2 (completeness, minimum functionality):** lead with the built-in demo. Include a pairing video and offer a live review path if requested.
-- **2.1 (hosted demo):** only for builds with this option, explain that the hosted demo
-  expires after 30 minutes and omits account management, efficiency, firesales and alerts.
-  The broker allows 2 live sessions and 5 creation attempts per 10 minutes per network
-  fingerprint (IPv4 address or IPv6 /64), with 8 hosts total. Reviewers may share a network. Consider raising
-  `--sessions-per-client` and `--max-sessions` during review, or rely only on the offline demo.
+- Use the hosted instructions only after verifying the account-backed deployment and exact archive. For an offline-only build remove steps 1 and 2, and begin with “Tap Explore demo.” The hosted environment excludes account management, scheduling changes, efficiency, follow-ups, firesales and alerts.
 - **3.1.1 / 3.1.3:** the app has no purchase UI, pricing, or calls to action. Relay error text
   is neutral ("Relay access is unavailable. Check the relay settings in Redline on your Mac.").
   Keep it that way.

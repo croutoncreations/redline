@@ -152,6 +152,9 @@ to review firesale UI and an ordinarily paired desktop for real scheduling.
 | Android feature | iOS status |
 | --- | --- |
 | Pairing, usage rings/details, queue dispatch, run logs, pause/resume | Implemented |
+| Scheduling | Disable in Settings and enable from Usage after confirmation. Requires a fresh snapshot. |
+| Alert categories | Configurable in Settings with a compatible desktop. Times use the phone’s locale. |
+| Follow-ups | Inbox supports review, editing, queuing, snoozing, dismissal, restore and undo. Requires the pending desktop follow-ups API (jf-followups d27cc471 or compatible). Test in Explore demo without that API. |
 | Account firesale start/stop and duration selection | Implemented |
 | Task enable/disable and dispatch | Implemented |
 | Run event timeline and read markers | Implemented |
@@ -222,7 +225,7 @@ HTTPS bootstrap, Noise pairing, usage/queue/runs, session isolation, and release
 This is a bounded testing service; load/availability checks are still needed
 before relying on it throughout App Review. A default development
 build leaves `REDLINE_DEMO_SESSION_URL` empty and offers the offline demo only.
-The release script selects the HQ endpoint. To override a simulator build:
+Release builds also require explicit opt-in. See the release instructions below. To override a simulator build:
 
 ```bash
 cd mobile/ios
@@ -245,13 +248,19 @@ an empty POST and expects a no-store HTTP 201 JSON response:
 
 The broker command (`go run ./cmd/redline-demo-broker --help`) wraps
 `api.NewDemoServer` and the safe demo executor. Each lease gets its own private
-state directory, SQLite database, owner credential, pairing code, Noise identity,
-and relay session. Creation waits for the real host socket to connect. The
-broker signs only short-lived, one-phone entitlements using a **dedicated demo
-issuer**, separate from the paid relay issuer. No host entitlement or paid seat
-is embedded in the app. Do not change the retired production issuer configuration.
+state directory, SQLite database, owner credential, pairing code and Noise identity.
+Creation waits for the host socket. The broker endpoint stays on the demo domain.
+The review configuration uses a dedicated account and one stable relay session
+on `https://redline-relay.croutonhq.com`. Only the broker holds the account
+credential and obtains a fresh entitlement before each lease. A stable session
+keeps the account at one activation. The broker holds the slot through teardown.
+Never use a personal pairing or run multiple brokers with that session.
 
-Defaults: 30-minute leases, eight hosts, two live sessions and five creations per IP per ten minutes,
+Provision the review credential using [the deployment runbook](../deploy/ios-beta/README.md).
+Account mode permits one ten-minute lease at a time. Leave demo releases it
+early. Force quitting can keep the slot busy until expiry. The separate legacy
+beta mode uses a dedicated signer and up to eight 30-minute leases.
+Both modes limit a network to five creations per ten minutes and enforce
 32 dispatch attempts and 256 mutations per lease, 16 simultaneous requests per
 host. Discovery, provider authentication, real harnesses, reset redemption, extra
 pairings, and push registration are denied. State and host sockets are removed

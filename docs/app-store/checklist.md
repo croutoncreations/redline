@@ -26,8 +26,8 @@ In order. Items in **bold** need the account owner.
    language English (U.S.)).
 4. **Publish the separately reviewed policy** and verify the link from onboarding and
    Settings. Check that the support URL accepts reports. Review [data flows](privacy.md).
-5. Keep the offline demo default unless the hosted service has passed a load and privacy
-   review. If enabled, confirm the endpoint in the archive and test it on a fresh install.
+5. **Prepare the [dedicated hosted review account](../../deploy/ios-beta/README.md).** Check seat availability and expiry through the entire review period. With deployment approval, switch the broker to account mode. Verify one real lease, busy fallback, release, a clean second pairing, and force-quit expiry. Check retained network data and service availability. Only then select `hosted_demo` and repeat on the signed archive on a fresh phone install. Keep Explore demo available. Match the [review notes](review-notes.md) to the actual build.
+   Confirm compatibility with the desktop shipping at submission. Test Inbox against a follow-ups desktop and an older desktop, and verify alert selection with a real device token before advertising those features.
 6. **Encryption review.** Document the use of Noise and its algorithms in the app and
    extension. Complete the [export questionnaire](https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance/)
    for the intended territories, including any additional documentation for France.
