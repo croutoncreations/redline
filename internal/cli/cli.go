@@ -232,7 +232,7 @@ func writeHelp(output io.Writer) {
 
 func runResetPreview(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 	if len(args) == 0 || args[0] != "preview" {
-		fmt.Fprintln(stderr, "usage: redline reset preview [--timeout 5s]")
+		fmt.Fprintln(stderr, "usage: redline reset preview [--timeout 5s]\n       redline reset signals\n       redline reset firesale <start|stop> [--announcement KEY]\n       redline reset redeem --provider ID [--kind KIND] [--dry-run] [--json] [--yes]")
 		return 1
 	}
 	flags := flag.NewFlagSet("reset preview", flag.ContinueOnError)
@@ -372,7 +372,8 @@ func validateDemoListen(address string) error {
 	if ip == nil || !ip.IsLoopback() {
 		return fmt.Errorf("host %q is not an explicit loopback IP; demo mode only listens on one such as 127.0.0.1", host)
 	}
-	if port == "7436" {
+	// Compare numerically: "07436" binds the same port as "7436".
+	if number, err := strconv.Atoi(port); err == nil && number == 7436 {
 		return fmt.Errorf("port 7436 is Redline's production port and demo mode refuses it; use 127.0.0.1:7446 or 127.0.0.1:0")
 	}
 	return nil
