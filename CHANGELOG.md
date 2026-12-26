@@ -68,6 +68,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- `redline primer` now rejects unexpected arguments. Before, it silently ignored them and every flag after them: `--at 06:00, 11:00` saved only 06:00, and `--enable false` turned the primer on.
+
 - `redline later` and `redline task add --profile auto` run with `GIT_DIR` or `GIT_WORK_TREE` set (for
   example from a Git hook) no longer match the profile against the wrong directory, which could queue
   the job for another repository.
