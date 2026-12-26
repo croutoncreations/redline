@@ -1980,7 +1980,11 @@ function syncNewTaskActivation() {
   }
   $('#save-task').textContent = creating ? ($('#task-enabled').checked ? 'Create enabled job' : 'Create disabled job') : 'Save changes';
 }
+// Only the latest call may fill the job list, so a slow host cannot replace the
+// jobs of the profile now selected.
+let runtimeJobsRequest=0;
 async function updateTaskRuntimeJobs(selected='') {
+  const request=++runtimeJobsRequest;
   const profile=profiles.find(item => item.id === $('#task-profile').value);
   const field=$('#task-runtime-job-field'), select=$('#task-runtime-job'), status=$('#task-runtime-job-status');
   if (profile?.harness_type !== 'hermes') {
@@ -1996,6 +2000,7 @@ async function updateTaskRuntimeJobs(selected='') {
   status.textContent='Discovering existing Hermes jobs…';
   try {
     const jobs=await apiRequest(`/v1/runtime-connections/${encodeURIComponent(context.runtime_connection_id)}/jobs`);
+    if (request !== runtimeJobsRequest) return;
     select.innerHTML='<option value="">New Hermes session from prompt</option>' + jobs.map(job => {
       const details=[job.provider,job.model,job.enabled ? '' : 'disabled'].filter(Boolean).join(' · ');
       return `<option value="${escapeHTML(job.id)}">${escapeHTML(job.name || job.id)}${details ? ` - ${escapeHTML(details)}` : ''}</option>`;
@@ -2006,6 +2011,7 @@ async function updateTaskRuntimeJobs(selected='') {
     select.value=selected || '';
     status.textContent=`${jobs.length} existing job${jobs.length === 1 ? '' : 's'} available from ${context.runtime_connection_id}.`;
   } catch(error) {
+    if (request !== runtimeJobsRequest) return;
     select.innerHTML='<option value="">New Hermes session from prompt</option>';
     status.textContent=`Could not load Hermes jobs: ${error.message}`;
   }
