@@ -87,8 +87,9 @@ requires this private container binding with its validated forwarding headers.
 Never expose the container listener directly.
 
 After deployment, check `curl --fail https://redline-demo.croutonhq.com/v1/mobile/demo/health`.
-In account mode, pair with the hosted demo, pause a synthetic account, leave,
-then connect again and verify a clean desktop. Confirm a second simultaneous
-request is refused. The original two-session smoke test
-(`go run ./tests/ios/hostedsmoke` from the repository root) requires beta mode.
-Avoid printing pairing or release credentials during testing.
+Then, from the repository root, run `go run ./tests/ios/hostedsmoke -mode account`
+for the default deployment. It checks that a second simultaneous lease is refused,
+then releases the first lease and verifies fresh pairing credentials and isolated
+synthetic data on the same relay seat. For the beta deployment, run
+`go run ./tests/ios/hostedsmoke -mode beta` to check concurrent isolation.
+Both tests use real demo capacity and avoid printing pairing or release credentials.

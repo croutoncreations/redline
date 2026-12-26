@@ -26,21 +26,34 @@ func (f fallback) DoFull(method, path, body string) (string, error) {
 	return f.connection.AnswerFull(method, path, body)
 }
 
+func validAccountPairing(code core.PairingRequest, prior *core.PairingRequest) bool {
+	if code.RelayURL != "https://redline-relay.croutonhq.com" || code.RelaySession == "" || code.DesktopKey == "" || code.PairingToken == "" {
+		return false
+	}
+	return prior == nil || (code.RelaySession == prior.RelaySession && code.DesktopKey != prior.DesktopKey && code.PairingToken != prior.PairingToken)
+}
+
 func main() {
 	endpoint := flag.String("endpoint", "https://redline-demo.croutonhq.com/v1/mobile/demo/session", "deployed HTTPS synthetic broker")
+	mode := flag.String("mode", "account", "account for sequential review leases or beta for concurrent desktops")
 	flag.Parse()
-	if err := check(*endpoint); err != nil {
+	if *mode != "account" && *mode != "beta" {
+		fmt.Fprintln(os.Stderr, "unknown broker mode")
+		os.Exit(2)
+	}
+	if err := check(*endpoint, *mode == "account"); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func check(endpoint string) error {
+func check(endpoint string, singleSeat bool) error {
 	u, err := url.Parse(endpoint)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != mobiledemo.SessionPath {
 		return errors.New("use an HTTPS demo session endpoint")
 	}
 	httpClient := &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	busy := errors.New("HTTPS bootstrap returned HTTP 503")
 	create := func() (mobiledemo.Lease, error) {
 		response, err := httpClient.Post(endpoint, "application/json", nil)
 		if err != nil {
@@ -48,6 +61,9 @@ func check(endpoint string) error {
 		}
 		defer response.Body.Close()
 		var lease mobiledemo.Lease
+		if response.StatusCode == 503 {
+			return lease, busy
+		}
 		if response.StatusCode != 201 {
 			return lease, fmt.Errorf("HTTPS bootstrap returned HTTP %d", response.StatusCode)
 		}
@@ -73,12 +89,13 @@ func check(endpoint string) error {
 	if err != nil {
 		return err
 	}
-	defer release(one)
-	two, err := create()
-	if err != nil {
-		return err
-	}
-	defer release(two)
+	released := false
+	defer func() {
+		if !released {
+			_ = release(one)
+		}
+	}()
+	var prior *core.PairingRequest
 	pair := func(lease mobiledemo.Lease) (*core.Client, *core.RelayClient, error) {
 		parsed, err := core.ParsePairingURL(lease.PairingURL)
 		if err != nil {
@@ -87,6 +104,12 @@ func check(endpoint string) error {
 		var code core.PairingRequest
 		if json.Unmarshal([]byte(parsed), &code) != nil || code.BaseURL != "" {
 			return nil, nil, errors.New("expected relay-only pairing")
+		}
+		if singleSeat {
+			if !validAccountPairing(code, prior) || time.Until(lease.ExpiresAt) > 11*time.Minute {
+				return nil, nil, errors.New("unexpected review seat, pairing or lifetime")
+			}
+			prior = &code
 		}
 		connection, err := core.DialRelay(code.RelayURL, code.RelaySession, code.DesktopKey)
 		if err != nil {
@@ -107,11 +130,6 @@ func check(endpoint string) error {
 		return err
 	}
 	defer firstConnection.Close()
-	second, secondConnection, err := pair(two)
-	if err != nil {
-		return err
-	}
-	defer secondConnection.Close()
 	usage := func(client *core.Client) (core.UsageView, error) {
 		raw, err := client.FetchUsage()
 		var view core.UsageView
@@ -125,9 +143,8 @@ func check(endpoint string) error {
 		return err
 	}
 	account := view.Providers[0].ID
-	baseline, err := usage(second)
-	if err != nil {
-		return err
+	if view.Providers[0].Paused {
+		return errors.New("expected an unpaused synthetic account")
 	}
 	if first.ControlProvider(account, "pause") != nil {
 		return errors.New("synthetic pause failed")
@@ -136,18 +153,8 @@ func check(endpoint string) error {
 	if err != nil {
 		return err
 	}
-	unaffected, err := usage(second)
-	if err != nil {
-		return err
-	}
-	if !changed.Providers[0].Paused || unaffected.Providers[0].Paused != baseline.Providers[0].Paused {
-		return errors.New("demo session isolation failed")
-	}
-	if _, err := second.FetchQueue(account); err != nil {
-		return errors.New("relay queue fetch failed")
-	}
-	if _, err := second.FetchRuns(); err != nil {
-		return errors.New("relay runs fetch failed")
+	if !changed.Providers[0].Paused {
+		return errors.New("synthetic pause did not persist")
 	}
 	var firstTasks, secondTasks core.TaskListView
 	raw, err := first.FetchTasks()
@@ -168,26 +175,14 @@ func check(endpoint string) error {
 	if err != nil || json.Unmarshal([]byte(raw), &firstTasks) != nil {
 		return errors.New("changed tasks fetch failed")
 	}
-	raw, err = second.FetchTasks()
-	if err != nil || json.Unmarshal([]byte(raw), &secondTasks) != nil {
-		return errors.New("isolated tasks fetch failed")
-	}
-	changedTask, unchangedTask := false, false
+	changedTask := false
 	for _, task := range firstTasks.Tasks {
 		if task.ID == taskID {
 			changedTask = !task.Enabled
 		}
 	}
-	for _, task := range secondTasks.Tasks {
-		if task.ID == taskID {
-			unchangedTask = task.Enabled
-		}
-	}
-	if !changedTask || !unchangedTask {
-		return errors.New("task controls are not isolated")
-	}
-	if first.ControlTask(taskID, "enable") != nil {
-		return errors.New("synthetic task enable failed")
+	if !changedTask || first.ControlTask(taskID, "enable") != nil || first.ControlTask(taskID, "disable") != nil {
+		return errors.New("synthetic task controls failed")
 	}
 	var runs core.RunListView
 	raw, err = first.FetchRuns()
@@ -210,11 +205,75 @@ func check(endpoint string) error {
 			return errors.New("run read marker was not persisted")
 		}
 	}
-	if err := release(one); err != nil {
+	releaseFirst := func() error {
+		if err := release(one); err != nil {
+			return err
+		}
+		released = true
+		if _, err := first.FetchUsage(); err == nil {
+			return errors.New("released demo remained reachable")
+		}
+		firstConnection.Close()
+		return nil
+	}
+	if singleSeat {
+		overlap, err := create()
+		if err == nil {
+			_ = release(overlap)
+			return errors.New("review broker admitted overlapping leases")
+		}
+		if !errors.Is(err, busy) {
+			return err
+		}
+		if err := releaseFirst(); err != nil {
+			return err
+		}
+	}
+	two, err := create()
+	if err != nil {
 		return err
 	}
-	if _, err := first.FetchUsage(); err == nil {
-		return errors.New("released demo remained reachable")
+	secondReleased := false
+	defer func() {
+		if !secondReleased {
+			_ = release(two)
+		}
+	}()
+	second, secondConnection, err := pair(two)
+	if err != nil {
+		return err
+	}
+	defer secondConnection.Close()
+	unaffected, err := usage(second)
+	if err != nil {
+		return err
+	}
+	if unaffected.Providers[0].ID != account || unaffected.Providers[0].Paused {
+		return errors.New("demo session isolation failed")
+	}
+	if _, err := second.FetchQueue(account); err != nil {
+		return errors.New("relay queue fetch failed")
+	}
+	if _, err := second.FetchRuns(); err != nil {
+		return errors.New("relay runs fetch failed")
+	}
+	raw, err = second.FetchTasks()
+	if err != nil || json.Unmarshal([]byte(raw), &secondTasks) != nil {
+		return errors.New("isolated tasks fetch failed")
+	}
+	unchangedTask := false
+	for _, task := range secondTasks.Tasks {
+		if task.ID == taskID {
+			unchangedTask = task.Enabled
+		}
+	}
+	if !unchangedTask {
+		return errors.New("task controls are not isolated")
+	}
+	if !singleSeat {
+		if err := releaseFirst(); err != nil {
+			return err
+		}
 	}
 	if _, err := usage(second); err != nil {
 		return err
@@ -222,6 +281,7 @@ func check(endpoint string) error {
 	if err := release(two); err != nil {
 		return err
 	}
+	secondReleased = true
 	fmt.Println("PASS: HTTPS bootstrap, Noise pairing, usage/queue/runs, task enable/disable, timelines/read markers, isolated state, and release revocation.")
 	return nil
 }
