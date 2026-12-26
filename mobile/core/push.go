@@ -23,7 +23,8 @@ func (c *Client) RegisterPushWithStatus(platform, provider, token string) (strin
 }
 
 // RegisterFilteredPush requests a comma-separated set of muted categories.
-// Older desktops accept the token but cannot confirm per-device filters.
+// The delivery status has an |unfiltered suffix if the desktop accepted
+// the token without confirming the requested category choices.
 func (c *Client) RegisterFilteredPush(platform, provider, token, muted string) (string, error) {
 	return c.pushStatus(platform, provider, token, &muted)
 }
@@ -40,15 +41,15 @@ func (c *Client) pushStatus(platform, provider, token string, muted *string) (st
 	if err := c.registerPush(platform, provider, token, query, &status); err != nil {
 		return "", err
 	}
-	if muted != nil && (status.Muted == nil || *status.Muted != *muted) {
-		return "unsupported", nil
-	}
 	switch status.Delivery {
 	case "configured", "push_unavailable", "notifications_disabled":
-		return status.Delivery, nil
 	default:
-		return "unknown", nil
+		status.Delivery = "unknown"
 	}
+	if muted != nil && (status.Muted == nil || *status.Muted != *muted) {
+		return status.Delivery + "|unfiltered", nil
+	}
+	return status.Delivery, nil
 }
 
 func (c *Client) registerPush(platform, provider, token, query string, output any) error {

@@ -173,9 +173,12 @@ func TestRegisterPushWithStatus(t *testing.T) {
 func TestFilteredPushRequiresDesktopAcknowledgement(t *testing.T) {
 	for _, tc := range []struct{ response, want string }{
 		{`{"delivery":"configured","muted":"errors,jobs"}`, "configured"},
-		{`{"delivery":"configured"}`, "unsupported"},
-		{"", "unsupported"},
-		{`{"delivery":"configured","muted":"jobs"}`, "unsupported"},
+		{`{"delivery":"configured"}`, "configured|unfiltered"},
+		{`{"delivery":"notifications_disabled"}`, "notifications_disabled|unfiltered"},
+		{`{"delivery":"push_unavailable"}`, "push_unavailable|unfiltered"},
+		{"", "unknown|unfiltered"},
+		{`{"delivery":"configured","muted":"jobs"}`, "configured|unfiltered"},
+		{`{"delivery":"other","muted":"errors,jobs"}`, "unknown"},
 	} {
 		client := NewClient("", "phone")
 		client.SetRelayFallback(RelayFallbackWithStatus(func(method, path, body string) (int, string, error) {

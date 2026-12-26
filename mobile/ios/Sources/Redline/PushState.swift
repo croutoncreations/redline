@@ -19,7 +19,7 @@ final class PushState {
     private(set) var lastActionResult: String?
     private(set) var request = UUID()
     private(set) var muted: Set<NotificationTopic>
-    private(set) var supportsFilters = false
+    private(set) var supportsFilters: Bool
     private var token: String?
     private var attempted: UUID?
     /// Each opened notification is a new event, so repeating the same kind still navigates.
@@ -29,6 +29,7 @@ final class PushState {
          unregister: @escaping @MainActor () -> Void = { UIApplication.shared.unregisterForRemoteNotifications() }) {
         self.defaults = defaults
         self.unregister = unregister
+        supportsFilters = defaults.bool(forKey: "supportsPushFilters")
         muted = Set((defaults.stringArray(forKey: "mutedTopics") ?? []).compactMap(NotificationTopic.init(rawValue:)))
         enabled = defaults.bool(forKey: "notificationsEnabled")
         lastActionResult = defaults.string(forKey: "lastNotificationActionResult")
@@ -41,7 +42,8 @@ final class PushState {
         if topic == .followups && !enabled { UNUserNotificationCenter.current().setBadgeCount(0) { _ in } }
         defaults.set(muted.map(\.rawValue), forKey: "mutedTopics")
         status = "Waiting for your Mac to confirm alert choices…"
-        request = UUID()
+        // A pending token request will pick up these choices when it finishes.
+        if token != nil { request = UUID() }
     }
 
     func actionResult(_ message: String) {
@@ -127,6 +129,7 @@ final class PushState {
         defaults.removeObject(forKey: "mutedTopics")
         muted = []
         supportsFilters = false
+        defaults.removeObject(forKey: "supportsPushFilters")
         defaults.removeObject(forKey: "lastNotificationActionResult")
         defaults.removeObject(forKey: "notificationActionClaims")
         lastActionResult = nil
@@ -159,12 +162,18 @@ final class PushState {
             let delivery = try await desktop.registerPush(token: token, sandbox: sandbox, muted: filters)
             guard identity == request else { return }
             defaults.removeObject(forKey: "pushRemovalPending")
-            supportsFilters = ["configured", "notifications_disabled", "push_unavailable"].contains(delivery)
-            switch delivery {
+            let fields = delivery.components(separatedBy: "|")
+            supportsFilters = fields.count == 1 && ["configured", "notifications_disabled", "push_unavailable", "unknown"].contains(delivery)
+            if supportsFilters { defaults.set(true, forKey: "supportsPushFilters") }
+            else { defaults.removeObject(forKey: "supportsPushFilters") }
+            switch fields.first {
             case "configured": status = "Alerts are configured on your Mac. Delivery is unverified."
             case "notifications_disabled": status = "Enable notifications on your Mac, then refresh registration."
             case "push_unavailable": status = "Set up push delivery on your Mac, then refresh registration."
-            default: status = "Device registered. Update Redline on your Mac to use category filters. All alert types may arrive."
+            default: status = "Device registered. Your Mac did not report delivery settings."
+            }
+            if !supportsFilters {
+                status += " Your Mac did not confirm category filters. Update Redline on your Mac before relying on them."
             }
         } catch {
             guard identity == request else { return }

@@ -283,7 +283,7 @@ extension SessionIsolationTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(true, forKey: "notificationsEnabled")
         let push = PushState(defaults: defaults, unregister: {})
-        let desktop = RegistrationSpy(delivery: "unsupported")
+        let desktop = RegistrationSpy(delivery: "unknown|unfiltered")
         push.receivedToken("a")
         await push.synchronize(with: desktop)
         XCTAssertFalse(push.supportsFilters)
@@ -300,6 +300,32 @@ extension SessionIsolationTests {
         XCTAssertEqual(PushState(defaults: defaults, unregister: {}).muted, [.jobs, .errors])
         push.forgetPairing()
         XCTAssertTrue(PushState(defaults: defaults, unregister: {}).muted.isEmpty)
+        XCTAssertFalse(PushState(defaults: defaults, unregister: {}).supportsFilters)
+    }
+
+    func testOfflineRelaunchAndFilterDowngradePreserveDeliveryStatus() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "notificationsEnabled")
+        let push = PushState(defaults: defaults, unregister: {})
+        push.receivedToken("a")
+        await push.synchronize(with: RegistrationSpy())
+        let reopened = PushState(defaults: defaults, unregister: {})
+        XCTAssertTrue(reopened.supportsFilters)
+        reopened.setTopic(.errors, enabled: false)
+        XCTAssertTrue(reopened.muted.contains(.errors))
+        for (delivery, hint) in [("push_unavailable", "Set up push"), ("notifications_disabled", "Enable notifications"), ("configured", "configured")] {
+            let older = RegistrationSpy(delivery: delivery + "|unfiltered")
+            reopened.receivedToken("a")
+            await reopened.synchronize(with: older)
+            let filters = await older.filters
+            XCTAssertEqual(filters, ["errors"])
+            XCTAssertTrue(reopened.status.contains(hint))
+            XCTAssertTrue(reopened.status.contains("filters"))
+            XCTAssertFalse(reopened.supportsFilters)
+            XCTAssertFalse(PushState(defaults: defaults, unregister: {}).supportsFilters)
+        }
     }
 
     func testRefreshWithSameTokenRechecksSettingsAndUnpairForgetsResults() async throws {
