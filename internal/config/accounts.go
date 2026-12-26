@@ -507,6 +507,35 @@ func SaveManagedAccounts(path string, saved, next []ManagedAccount) error {
 	return WriteManagedAccounts(path, next)
 }
 
+// Older versions read only the first YAML document. Keep loading them,
+// but never replace a file with content the encoder cannot preserve.
+func checkAccountsDestination(path string, data []byte, exists bool) error {
+	if !exists {
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("cannot resolve accounts file %s", path)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o222 == 0 {
+		return fmt.Errorf("accounts file %s is not writable", path)
+	}
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	var doc yaml.Node
+	if err := decoder.Decode(&doc); errors.Is(err, io.EOF) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if err := decoder.Decode(&doc); !errors.Is(err, io.EOF) {
+		return fmt.Errorf("cannot safely rewrite accounts file %s with more than one YAML document", path)
+	}
+	return nil
+}
+
 // WriteManagedAccounts replaces the accounts file atomically with owner-only
 // permissions. A crash leaves either the old file or the new one, never half.
 func WriteManagedAccounts(path string, accounts []ManagedAccount) error {
@@ -519,6 +548,13 @@ func WriteManagedAccounts(path string, accounts []ManagedAccount) error {
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("create accounts directory: %w", err)
+	}
+	current, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := checkAccountsDestination(path, current, err == nil); err != nil {
+		return err
 	}
 	if err := replaceFile(path, data, 0o600); err != nil {
 		return fmt.Errorf("write accounts file: %w", err)

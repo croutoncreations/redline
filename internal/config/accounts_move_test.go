@@ -524,3 +524,92 @@ func TestNewerAccountsFileIsReportedAsNewer(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestMoveConfigAccountsPreservesConcurrentAccountsEdit(t *testing.T) {
+	for _, step := range []string{"backed up", "accounts written"} {
+		t.Run(step, func(t *testing.T) {
+			path, accounts := moveFixture(t, moveProviders)
+			original := readText(t, path)
+			edited := "version: 1\naccounts: []\n# manual edit\n"
+			setMoveCheckpoint(t, func(at string) error {
+				if at == step {
+					return os.WriteFile(accounts, []byte(edited), 0o600)
+				}
+				return nil
+			})
+			if _, err := MoveConfigAccounts(path, moveTime); err == nil {
+				t.Fatal("migration committed over a manual edit")
+			}
+			if readText(t, path) != original || readText(t, accounts) != edited {
+				t.Fatal("lost an edit or removed the original providers")
+			}
+		})
+	}
+}
+
+func TestMoveConfigAccountsProtectsExistingFiles(t *testing.T) {
+	for _, name := range []string{"second document", "read-only", "dangling symlink", "shared directory"} {
+		t.Run(name, func(t *testing.T) {
+			path, accounts := moveFixture(t, moveProviders)
+			original := readText(t, path)
+			var saved string
+			switch name {
+			case "second document":
+				saved = "version: 1\naccounts: []\n---\nnotes: keep\n"
+				if err := os.WriteFile(accounts, []byte(saved), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			case "read-only":
+				saved = "version: 1\naccounts: []\n"
+				if err := os.WriteFile(accounts, []byte(saved), 0o400); err != nil {
+					t.Fatal(err)
+				}
+			case "dangling symlink":
+				if err := os.Symlink(filepath.Join(t.TempDir(), "missing"), accounts); err != nil {
+					t.Skip(err)
+				}
+			case "shared directory":
+				if err := os.WriteFile(filepath.Join(filepath.Dir(path), "other.yaml"), []byte(strings.ReplaceAll(original, "codex-main", "other-login")), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := mustLoad(t, path)
+			if _, err := MoveConfigAccounts(path, moveTime); err == nil {
+				t.Fatal("unexpected migration")
+			}
+			if readText(t, path) != original || len(backupsIn(t, path)) != 0 {
+				t.Fatal("config or backup changed")
+			}
+			if name == "dangling symlink" {
+				if _, err := os.Readlink(accounts); err != nil {
+					t.Fatal(err)
+				}
+			} else if saved != "" && readText(t, accounts) != saved {
+				t.Fatal("changed accounts file")
+			}
+			sameAccounts(t, before, mustLoad(t, path))
+		})
+	}
+}
+
+func TestMoveConfigAccountsExplicitPathsAreIndependent(t *testing.T) {
+	path, _ := moveFixture(t, moveProviders)
+	other := filepath.Join(filepath.Dir(path), "second.yaml")
+	if err := os.WriteFile(other, []byte("accounts_file: second-accounts.yaml\n"+readText(t, path)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{path, other} {
+		before := mustLoad(t, p)
+		move, err := MoveConfigAccounts(p, moveTime)
+		if err != nil || len(move.Accounts) != 3 {
+			t.Fatalf("move=%+v err=%v", move, err)
+		}
+		sameAccounts(t, before, mustLoad(t, p))
+		for _, file := range append(move.Backups, move.AccountsFile) {
+			info, err := os.Stat(file)
+			if err != nil || info.Mode().Perm()&0o077 != 0 {
+				t.Fatalf("not private: %s (%v)", file, err)
+			}
+		}
+	}
+}
