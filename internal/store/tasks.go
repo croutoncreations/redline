@@ -388,7 +388,14 @@ queue_sequence = ?, updated_at = ? WHERE id = ? AND (state = 'failed' OR (state 
 		return fmt.Errorf("read task control result: %w", err)
 	}
 	if rows == 0 {
-		return fmt.Errorf("%w: task %q cannot be %s", ErrNotFound, id, action)
+		// The task is missing, or it exists and its state refuses the control.
+		var state domain.TaskState
+		if err := tx.QueryRowContext(ctx, `SELECT state FROM tasks WHERE id = ?`, id).Scan(&state); errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: task %q", ErrNotFound, id)
+		} else if err != nil {
+			return fmt.Errorf("read task state: %w", err)
+		}
+		return fmt.Errorf("%w: cannot %s %s task %q", ErrConflict, action, state, id)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit task control: %w", err)
