@@ -20,6 +20,7 @@ import (
 
 	"github.com/croutoncreations/redline/internal/apiclient"
 	"github.com/croutoncreations/redline/internal/domain"
+	redprocess "github.com/croutoncreations/redline/internal/process"
 )
 
 // maxInlinePromptBytes bounds prompts read from flags or stdin so a runaway
@@ -317,6 +318,8 @@ func gitTopLevel(ctx context.Context, directory string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, "git", "-C", directory, "rev-parse", "--show-toplevel")
+	// Inherited GIT_DIR or GIT_WORK_TREE, as in a Git hook, outrank -C.
+	command.Env = redprocess.ServiceEnvironment()
 	output, err := command.Output()
 	if err != nil {
 		return "", fmt.Errorf("find git repository for %s: %w", directory, err)
