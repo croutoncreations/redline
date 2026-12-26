@@ -296,6 +296,9 @@ jobs:
         run: |
           $env:CGO_ENABLED = "0"
           go build -o redline.exe ./cmd/redline
+      - name: Read Cursor SQLite state on a Windows drive
+        shell: pwsh
+        run: go test -count=1 -run '^TestCursorStateDB' ./internal/nativeusage
       - name: Write minimal smoke config
         shell: pwsh
         run: |
