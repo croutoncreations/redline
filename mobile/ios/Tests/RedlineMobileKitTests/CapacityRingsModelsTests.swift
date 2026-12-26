@@ -3,6 +3,10 @@ import XCTest
 
 /// Ported from Android's CapacityRingsModelsTest so both apps keep the same rules.
 final class CapacityRingsModelsTests: XCTestCase {
+    func testAntigravityIdentity() {
+        XCTAssertEqual(providerDisplayName("antigravity"), "Antigravity")
+        XCTAssertEqual(providerGlyph("antigravity"), "Ag")
+    }
     private func account(_ id: String, provider: String = "claude", weekly: Int? = 60, session: Int? = 70,
                          decision: String = "RUN", paused: Bool = false, status: String = "ok", extra: [String: Any] = [:]) -> ProviderUsage {
         var object: [String: Any] = ["id": id, "provider": provider, "label": id, "account_status": status, "paused": paused,

@@ -173,6 +173,7 @@ public func providerDisplayName(_ provider: String) -> String {
     case "claude": "Claude"
     case "codex": "Codex"
     case "cursor": "Cursor"
+    case "antigravity": "Antigravity"
     case "openai-api-credits": "OpenAI API credits"
     case "anthropic-api-credits": "Claude API credits"
     default: provider.prefix(1).uppercased() + provider.dropFirst()
@@ -329,6 +330,7 @@ public func providerGlyph(_ provider: String) -> String {
     case "claude": return "Cl"
     case "codex": return "Cx"
     case "cursor": return "G"
+    case "antigravity": return "Ag"
     default: return provider.prefix(1).uppercased() + provider.dropFirst().prefix(1)
     }
 }
