@@ -43,3 +43,51 @@ final class NotificationPolicyTests: XCTestCase {
         XCTAssertFalse(NotificationPolicy.isFresh(delivery, now: at.addingTimeInterval(-301)))
     }
 }
+
+extension NotificationPolicyTests {
+    func testCategoryAndTestTitle() {
+        for (event, expected) in [("reset.announced", "reset_announcements"), ("reset.expiring", "resets"),
+                                  ("account.signed_out", "accounts"), ("firesale.started", "firesale"),
+                                  ("run.failed", "errors"), ("primer.failed", "errors"), ("scheduler.error", "errors"),
+                                  ("run.completed", "jobs")] {
+            let delivery = NotificationDelivery(id: 1, title: "Example", message: "", eventType: event, data: ["test": "true"], createdAt: nil)
+            XCTAssertEqual(delivery.topic.rawValue, expected)
+            XCTAssertEqual(delivery.displayTitle, "Test: Example")
+        }
+        let paused = NotificationDelivery(id: 2, title: "Test alert", message: "", eventType: "run.failed",
+                                          data: ["test": "true", "outcome": "usage_limit_waiting"], createdAt: nil)
+        XCTAssertEqual(paused.topic, .jobs)
+        XCTAssertEqual(paused.displayTitle, "Test alert")
+    }
+
+    func testLocalDayAndTimePreserveQuotedTimes() throws {
+        let zone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        let text = "Thu 02:10 UTC / Thu 02:10 UTC"
+        func local(_ data: [String: String]) -> String {
+            NotificationDelivery(id: 3, title: "", message: text, eventType: "reset.announced", data: data, createdAt: nil)
+                .localizedMessage(zone: zone, locale: Locale(identifier: "en_GB"))
+        }
+        let stamp = "2026-12-03T02:10:00Z"
+        for key in ["expires_at", "deadline", "effective_reset_at", "window_end"] {
+            let localized = local([key: stamp])
+            XCTAssertTrue(localized.contains("Wed") && localized.contains("18:10") && localized.hasSuffix(" / Thu 02:10 UTC"))
+        }
+        XCTAssertTrue(local(["window_end": stamp, "quote_source": "original_post"]).hasPrefix("Thu 02:10 UTC / Wed"))
+        XCTAssertEqual(local(["window_end": stamp, "kind": "COMPLETED"]), text)
+        XCTAssertEqual(local(["window_end": "bad"]), text)
+    }
+}
+
+extension NotificationPolicyTests {
+    func testQueueOnlyForOnePushWorthyFollowup() {
+        func proposal(_ push: String, _ count: String, _ id: String) -> NotificationDelivery {
+            NotificationDelivery(id: 1, title: "", message: "", eventType: "followup.proposed",
+                                 data: ["push": push, "count": count, "followup_id": id], createdAt: nil)
+        }
+        XCTAssertEqual(proposal("true", "1", "abc").topic, .followups)
+        XCTAssertEqual(proposal("true", "1", "abc").operation, .queue)
+        XCTAssertNil(proposal("true", "2", "abc").operation)
+        XCTAssertNil(proposal("false", "1", "abc").operation)
+        XCTAssertNil(proposal("true", "1", "").operation)
+    }
+}

@@ -302,6 +302,8 @@ func (d *Dispatcher) finish(device string) {
 // Keep these device-local names in sync with the mobile notification categories.
 func category(event, outcome string) string {
 	switch {
+	case event == "followup.proposed":
+		return "followups"
 	case event == "reset.announced":
 		return "reset_announcements"
 	case strings.HasPrefix(event, "reset."):
@@ -323,13 +325,13 @@ func ValidMuted(value string) bool {
 	if value == "" {
 		return true
 	}
-	if len(value) > 64 {
+	if len(value) > 96 {
 		return false
 	}
 	seen := map[string]bool{}
 	for _, name := range strings.Split(value, ",") {
 		switch name {
-		case "resets", "reset_announcements", "accounts", "firesale", "errors", "jobs":
+		case "resets", "reset_announcements", "accounts", "firesale", "errors", "jobs", "followups":
 			if seen[name] {
 				return false
 			}

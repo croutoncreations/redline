@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // NotificationActionGate is called synchronously after the delivery fetch and
@@ -19,7 +20,7 @@ type NotificationActionGate interface{ Allowed() bool }
 // its target locally. Push metadata never supplies an account, URL or command.
 // One eight-second push budget covers BOTH fetch and action, with no retry.
 func (c *Client) PerformNotificationAction(deliveryID int64, action string, gate NotificationActionGate) error {
-	if deliveryID <= 0 || deliveryID > 9007199254740991 || (action != "start" && action != "stop") || gate == nil || !gate.Allowed() {
+	if deliveryID <= 0 || deliveryID > 9007199254740991 || (action != "start" && action != "stop" && action != "queue") || gate == nil || !gate.Allowed() {
 		return errors.New("notification action unavailable")
 	}
 	ctx, cancel := pushContext()
@@ -44,10 +45,6 @@ func (c *Client) PerformNotificationAction(deliveryID int64, action string, gate
 	if json.Unmarshal(delivery.Payload, &payload) != nil {
 		return errors.New("invalid notification delivery")
 	}
-	actual, target, duration, manual := notificationFiresaleAction(delivery.EventType, payload.Data)
-	if actual != action || target == "" || !gate.Allowed() {
-		return errors.New("notification action unavailable")
-	}
 	// Use the route that fetched the delivery. A lost response to a mutation
 	// is uncertain; replaying it on the other route could start a second sale.
 	actionClient := *c
@@ -55,6 +52,22 @@ func (c *Client) PerformNotificationAction(deliveryID int64, action string, gate
 		actionClient.baseURL = ""
 	} else {
 		actionClient.relay, actionClient.relayFull = nil, nil
+	}
+	if action == "queue" {
+		// The Mac only supplies an ID for one important proposal that did
+		// not require review. Recheck the policy on the Mac by omitting
+		// "reviewed", "now" and all prompt/profile overrides.
+		id := payload.Data["followup_id"]
+		if delivery.EventType != "followup.proposed" || payload.Data["push"] != "true" || payload.Data["count"] != "1" ||
+			id == "" || id == "." || id == ".." || len(id) > 512 || strings.Contains(id, "/") ||
+			strings.IndexFunc(id, unicode.IsSpace) >= 0 || !gate.Allowed() {
+			return errors.New("notification action unavailable")
+		}
+		return actionClient.do(ctx, http.MethodPost, "/v1/followups/"+url.PathEscape(id)+"/queue", struct{}{}, nil)
+	}
+	actual, target, duration, manual := notificationFiresaleAction(delivery.EventType, payload.Data)
+	if actual != action || target == "" || !gate.Allowed() {
+		return errors.New("notification action unavailable")
 	}
 	if !manual {
 		return actionClient.do(ctx, http.MethodPost, "/v1/reset-signals/firesale", map[string]string{"announcement_key": target, "action": action}, nil)

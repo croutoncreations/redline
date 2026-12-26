@@ -181,3 +181,34 @@ func TestNotificationActionPinsTheReadRouteAndDoesNotReplayMutation(t *testing.T
 type notificationRoundTripper func(*http.Request) (*http.Response, error)
 
 func (f notificationRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestQueueOnlySingleAuthenticatedFollowup(t *testing.T) {
+	for _, tc := range []struct {
+		count, push, id string
+		allow           bool
+	}{
+		{"1", "true", "abc", true}, {"2", "true", "abc", false}, {"1", "false", "abc", false}, {"1", "true", "", false}, {"1", "true", "..", false},
+	} {
+		var mutations atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == "GET" {
+				payload, _ := json.Marshal(map[string]any{"data": map[string]string{"push": tc.push, "count": tc.count, "followup_id": tc.id}})
+				_ = json.NewEncoder(w).Encode([]pushDelivery{{ID: 42, EventType: "followup.proposed", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Payload: payload}})
+				return
+			}
+			mutations.Add(1)
+			body, _ := io.ReadAll(r.Body)
+			if r.Method != "POST" || r.URL.Path != "/v1/followups/abc/queue" || string(body) != "{}" {
+				t.Error("expected queue without review override or immediate start")
+			}
+			w.WriteHeader(200)
+		}))
+		gate := &testActionGate{}
+		gate.allowed.Store(true)
+		err := NewClient(server.URL, "phone-session").PerformNotificationAction(42, "queue", gate)
+		server.Close()
+		if tc.allow != (err == nil) || tc.allow != (mutations.Load() == 1) {
+			t.Errorf("allow=%v mutations=%d err=%v", tc.allow, mutations.Load(), err)
+		}
+	}
+}

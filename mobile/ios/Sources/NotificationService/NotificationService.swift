@@ -41,8 +41,8 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
                 let current = try KeychainPairingStore().load()
                 guard !Task.isCancelled, current == configuration,
                       let delivery = NotificationPolicy.matching(id, in: deliveries) else { self?.finish(generation: generation); return }
-                self?.finish(generation: generation, title: delivery.title, message: delivery.message,
-                             action: NotificationPolicy.isFresh(delivery) ? delivery.firesaleAction?.operation : nil,
+                self?.finish(generation: generation, title: delivery.displayTitle, message: delivery.localizedMessage(), topic: delivery.topic,
+                             action: NotificationPolicy.isFresh(delivery) ? delivery.operation : nil,
                              binding: NotificationPolicy.pairingBinding(configuration))
             } catch { self?.finish(generation: generation) }
         }
@@ -53,7 +53,7 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
         if !active { timer.cancel(); task.cancel() }
     }
     override func serviceExtensionTimeWillExpire() { finish() }
-    private func finish(generation expected: UUID? = nil, title: String? = nil, message: String? = nil,
+    private func finish(generation expected: UUID? = nil, title: String? = nil, message: String? = nil, topic: NotificationTopic? = nil,
                         action: NotificationOperation? = nil, binding: String? = nil) {
         lock.lock()
         // An earlier request may finish after cancellation. It must never consume
@@ -65,8 +65,17 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
         self.deadline = nil; self.work = nil
         if let title, !title.isEmpty { content.title = title }
         if let message, !message.isEmpty { content.body = message }
+        if let topic { content.threadIdentifier = "redline." + topic.rawValue }
+        if topic == .followups {
+            content.categoryIdentifier = NotificationPolicy.inboxCategory
+            content.userInfo["kind"] = "followup"
+        }
         if let action, let binding, !binding.isEmpty {
-            content.categoryIdentifier = action == .start ? NotificationPolicy.startCategory : NotificationPolicy.stopCategory
+            switch action {
+            case .queue: content.categoryIdentifier = NotificationPolicy.queueCategory
+            case .start: content.categoryIdentifier = NotificationPolicy.startCategory
+            case .stop: content.categoryIdentifier = NotificationPolicy.stopCategory
+            }
             content.userInfo["redline_pairing"] = binding
             content.userInfo["redline_action"] = action.rawValue
         }

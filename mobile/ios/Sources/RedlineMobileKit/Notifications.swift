@@ -2,6 +2,22 @@ import Foundation
 import CoreFoundation
 import CryptoKit
 
+public enum NotificationTopic: String, CaseIterable, Sendable {
+    case resets, announcements = "reset_announcements", accounts, errors, firesale, jobs, followups
+
+    public var label: String {
+        switch self {
+        case .resets: "Banked resets"
+        case .announcements: "Reset announcements"
+        case .accounts: "Accounts"
+        case .errors: "Errors"
+        case .firesale: "Firesales"
+        case .jobs: "Jobs"
+        case .followups: "Follow-ups"
+        }
+    }
+}
+
 public struct NotificationDelivery: Decodable, Sendable {
     public let id: Int64
     public let title: String
@@ -9,6 +25,53 @@ public struct NotificationDelivery: Decodable, Sendable {
     public let eventType: String?
     public let data: [String: String]?
     public let createdAt: String?
+    public var topic: NotificationTopic {
+        let event = eventType ?? ""
+        if event == "followup.proposed" { return .followups }
+        if event == "reset.announced" { return .announcements }
+        if event.hasPrefix("reset.") { return .resets }
+        if event.hasPrefix("firesale.") { return .firesale }
+        if event.hasPrefix("account.") { return .accounts }
+        if event == "run.failed", data?["outcome"] == "usage_limit_waiting" { return .jobs }
+        if ["run.failed", "scheduler.error", "primer.failed"].contains(event) { return .errors }
+        return .jobs
+    }
+
+    public var displayTitle: String {
+        data?["test"] == "true" && !title.lowercased().hasPrefix("test") ? "Test: \(title)" : title
+    }
+
+    public func localizedMessage(zone: TimeZone = .current, locale: Locale = .current) -> String {
+        guard let data else { return message }
+        for key in ["expires_at", "deadline", "effective_reset_at", "window_end"] {
+            if key == "window_end", data["kind"] == "COMPLETED" { continue }
+            guard let date = DisplayTime.date(data[key]) else { continue }
+            let utc = DateFormatter()
+            utc.locale = Locale(identifier: "en_US_POSIX")
+            utc.timeZone = TimeZone(secondsFromGMT: 0)
+            utc.dateFormat = "EEE HH:mm 'UTC'"
+            // Preserve a matching time inside the quoted post or tracker summary.
+            let options: String.CompareOptions = data["quote_source"] == "original_post" ? .backwards : []
+            guard let range = message.range(of: utc.string(from: date), options: options) else { continue }
+            let local = DateFormatter()
+            local.locale = locale
+            local.timeZone = zone
+            local.setLocalizedDateFormatFromTemplate("EEEjm")
+            return message.replacingCharacters(in: range, with: local.string(from: date))
+        }
+        return message
+    }
+
+    public var operation: NotificationOperation? {
+        if topic == .followups {
+            guard data?["push"] == "true", data?["count"] == "1", let id = data?["followup_id"],
+                  !id.isEmpty, id.utf8.count <= 512, !id.contains(where: { $0.isWhitespace || $0 == "/" }),
+                  id != ".", id != ".." else { return nil }
+            return .queue
+        }
+        return firesaleAction?.operation
+    }
+
     public var firesaleAction: NotificationFiresaleAction? {
         let data = data ?? [:]
         let action: NotificationFiresaleAction
@@ -29,7 +92,7 @@ public struct NotificationDelivery: Decodable, Sendable {
     }
 }
 
-public enum NotificationOperation: String, Sendable { case start, stop }
+public enum NotificationOperation: String, Sendable { case start, stop, queue }
 public struct NotificationFiresaleAction: Sendable, Equatable {
     public let operation: NotificationOperation
     public let target: String
@@ -50,6 +113,9 @@ public enum NotificationPolicy {
     public static let genericTitle = "Redline"
     public static let genericMessage = "A Redline update is available. Open the app to view it."
     public static let openCategory = "REDLINE_UPDATE"
+    public static let queueCategory = "REDLINE_FOLLOWUP_QUEUE"
+    public static let inboxCategory = "REDLINE_FOLLOWUP"
+    public static let queueAction = "QUEUE_REDLINE_FOLLOWUP"
     public static let startCategory = "REDLINE_FIRE_START"
     public static let stopCategory = "REDLINE_FIRE_STOP"
     public static let startAction = "START_REDLINE_FIRESALE"
@@ -63,6 +129,7 @@ public enum NotificationPolicy {
         let operation: NotificationOperation
         if actionIdentifier == startAction { operation = .start }
         else if actionIdentifier == stopAction { operation = .stop }
+        else if actionIdentifier == queueAction { operation = .queue }
         else { return nil }
         guard let id = deliveryID(info), let binding = info["redline_pairing"] as? String,
               binding == pairingBinding(pairing), info["redline_action"] as? String == operation.rawValue else { return nil }

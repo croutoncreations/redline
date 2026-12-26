@@ -477,7 +477,7 @@ func TestQueuedWakeFollowsTokenRefresh(t *testing.T) {
 
 func TestDeviceCategoryFilters(t *testing.T) {
 	for event, want := range map[string]string{
-		"reset.announced": "reset_announcements", "reset.expiring": "resets", "firesale.started": "firesale",
+		"followup.proposed": "followups", "reset.announced": "reset_announcements", "reset.expiring": "resets", "firesale.started": "firesale",
 		"account.signed_out": "accounts", "run.failed": "errors", "scheduler.error": "errors", "primer.failed": "errors", "run.completed": "jobs",
 	} {
 		if got := category(event, ""); got != want {

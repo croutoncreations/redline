@@ -174,3 +174,27 @@ The HQ synthetic beta Worker deliberately disables push and keeps demo phones
 unregistered. Validate real APNs with a normally paired, provisioned physical
 phone and a trusted desktop. Delivery, authorization denial, duplicate alerts,
 lock/first-unlock, desktop offline, disable, and unpair remain manual checks.
+
+### Per-device notification categories
+
+Open **Settings → Notifications → Alert categories** on a paired iPhone or iPad.
+The desktop filters events for that registration before sending a wake. Muting
+jobs leaves errors enabled, including failed jobs. A job waiting to resume after
+a usage limit belongs to Jobs. Settings on other devices and desktop event
+subscriptions stay unchanged. Test pushes respect the selected event’s category.
+An alert already handed to the delivery service may still arrive.
+
+The device requests `PUT /v1/push/registration?status=1&muted=errors,jobs` with
+the usual registration body. The optional comma-separated list accepts
+`resets`, `reset_announcements`, `accounts`, `errors`, `firesale`, `jobs` and
+`followups`. An empty list enables all categories the desktop sends. Registration
+without a list restores the default of receiving every category. The response
+echoes `muted` when supplied alongside `status=1`. Older desktops omit this
+confirmation, so the app hides the controls and asks for a desktop update.
+Changes made offline take effect after the desktop confirms registration.
+Unpairing clears the device’s preferences.
+
+Follow-up notifications require a desktop with inbox support. An authenticated
+proposal can offer **Queue** if the desktop flagged one item for that action.
+The app requests the default queue without overriding review or starting a job.
+Generic fallback alerts cannot offer actions until details are fetched.

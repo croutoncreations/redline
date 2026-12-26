@@ -260,9 +260,12 @@ private actor ControlledService: MobileService {
 
 private actor RegistrationSpy: PushRegistrationService {
     private(set) var tokens: [String] = []
-    var delivery = "push_unavailable"
+    var delivery: String
+    private(set) var filters: [String] = []
+    init(delivery: String = "push_unavailable") { self.delivery = delivery }
     private(set) var removals = 0
     func registerPush(token: String, sandbox: Bool, muted: String) throws -> String {
+        filters.append(muted)
         tokens.append(token)
         defer { delivery = "configured" }
         return delivery
@@ -274,6 +277,31 @@ private actor RegistrationSpy: PushRegistrationService {
 }
 
 extension SessionIsolationTests {
+    func testPushCategoriesRequireSupportAndResetAfterUnpair() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "notificationsEnabled")
+        let push = PushState(defaults: defaults, unregister: {})
+        let desktop = RegistrationSpy(delivery: "unsupported")
+        push.receivedToken("a")
+        await push.synchronize(with: desktop)
+        XCTAssertFalse(push.supportsFilters)
+        push.setTopic(.jobs, enabled: false)
+        XCTAssertTrue(push.muted.isEmpty)
+        push.receivedToken("a")
+        await push.synchronize(with: desktop)
+        XCTAssertTrue(push.supportsFilters)
+        push.setTopic(.jobs, enabled: false)
+        push.setTopic(.errors, enabled: false)
+        await push.synchronize(with: desktop)
+        let filters = await desktop.filters
+        XCTAssertEqual(filters, ["", "", "errors,jobs"])
+        XCTAssertEqual(PushState(defaults: defaults, unregister: {}).muted, [.jobs, .errors])
+        push.forgetPairing()
+        XCTAssertTrue(PushState(defaults: defaults, unregister: {}).muted.isEmpty)
+    }
+
     func testRefreshWithSameTokenRechecksSettingsAndUnpairForgetsResults() async throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
