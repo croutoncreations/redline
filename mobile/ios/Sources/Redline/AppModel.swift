@@ -140,8 +140,9 @@ final class AppModel {
             else { await lease.release() }
         } catch {
             pairingBusy = false
-            guard identity == generation else { return }
+            guard identity == generation, !Task.isCancelled, !(error is CancellationError) else { return }
             if let network = error as? URLError {
+                guard network.code != .cancelled else { return }
                 let reason = network.code == .timedOut ? "The hosted demo timed out." : "Couldn’t reach the hosted demo."
                 pairingError = reason + " Tap Explore demo to continue offline."
             } else {
