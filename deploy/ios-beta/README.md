@@ -1,91 +1,94 @@
-# Crouton HQ iOS beta deployment
+# Hosted iOS demo
 
-Live beta origin: **https://redline-demo.croutonhq.com**. This deployment is
-separate from the paid relay at `redline-relay.croutonhq.com` and its issuer.
-The configuration contains only the dedicated demo issuer's public verifier;
-the private seed is a runtime secret. `npm run deploy` refuses an empty verifier,
-an open relay, or the retired production issuer.
+The demo broker at `https://redline-demo.croutonhq.com` creates synthetic desktops.
+A phone creates or releases a lease with `POST` or `DELETE` on
+`/v1/mobile/demo/session`. Check the broker with `GET /v1/mobile/demo/health`.
+The health endpoint alone cannot verify that a relay will admit a new desktop.
 
-One Worker serves the existing Noise relay routes and forwards
-`POST/DELETE /v1/mobile/demo/session` to one private Go container. A fixed Durable
-Object name prevents caller-controlled container allocation. The broker allows
-eight concurrent synthetic desktops, one phone per desktop, five creations per
-IP per ten minutes, thirty-minute leases, and 32 dispatches/256 mutations per
-lease. No provider credentials, real harnesses, account discovery, reset
-redemption, or push registration are exposed.
-Task enable/disable, run timelines, and read markers operate only on that
-session's synthetic data. Firesale mutations remain blocked.
-`GET /v1/mobile/demo/health` checks the broker; `/health` checks only the relay.
+Choose `vars.DEMO_MODE` in `wrangler.jsonc` before deployment.
 
-The deployment uses the HQ Cloudflare account (`98a4c025049f138b40b32a83d52a088c`).
-It requires that account's Workers/Containers entitlement, the croutonhq.com zone,
-Docker running locally, and Wrangler authentication. No billing upgrade is
-performed by these scripts. Container restarts discard demo state; users can
-start another session. Rate limits are in memory and also restart with it.
+| Mode | Transport | Capacity | Runtime secrets |
+| --- | --- | --- | --- |
+| `account` (default) | Dedicated review account on `https://redline-relay.croutonhq.com` | One lease for up to ten minutes | `REDLINE_DEMO_ACCOUNT_KEY` and `REDLINE_DEMO_ACCOUNT_SESSION` |
+| `beta` | Closed relay on the demo origin with its own issuer | Eight concurrent leases for up to thirty minutes, two per client | `REDLINE_DEMO_SIGNING_SEED` |
 
-## Prepare and deploy
+Account mode serves only the broker endpoints. Relay routes, including the local
+relay's `/health`, return 404. The broker requests ordinary entitlements for one
+stable session. Each lease gets fresh pairing credentials and isolated synthetic
+data. Leaving the demo releases the seat. A force-quit can leave the seat busy
+until the lease expires. Use **Explore demo** while it is busy.
+
+Both modes use one private container per deployment, selected by a fixed name.
+The broker limits creation to five sessions per client in ten minutes, and
+limits each lease to 32 dispatches and 256 mutations. Jobs and logs are
+synthetic. Push registration, account discovery and firesale mutations are
+blocked. A container restart discards leases and in-memory rate limits.
+
+## Prepare a dedicated review account
+
+From the repository root, choose a new directory outside this checkout under a
+private parent. Approve the device authorization using only the review account.
+Keep both generated files private. Reuse the same session across redeployments
+to keep the same relay seat.
+
+```sh
+review_dir="$HOME/.config/redline/review-demo"
+mkdir -p "$HOME/.config/redline"
+go run ./cmd/redline-demo-broker --provision-account="$review_dir"
+```
+
+## Prepare and check the deployment
+
+The HQ account needs access to the demo domain, Workers and Containers. The
+build needs Docker, the repository's Go toolchain and authenticated Wrangler.
 
 ```sh
 cd deploy/ios-beta
 npm ci
 npm run check
-# For a NEW deployment only; never replace the current issuer casually:
-node create-issuer.js "$HOME/.config/redline/hq-demo-issuer.seed"
 ```
 
-For a new issuer, copy the **public** key printed above into
-`vars.ENTITLEMENT_PUBLIC_KEY` in `wrangler.jsonc`. Keep `ALLOW_UNENTITLED=false`. Store the private seed only as
-the Worker runtime secret, never as an image/build variable:
+Keep all credentials outside the checkout, build context, app, and plain
+configuration. Use only the demo Worker's runtime secrets. Switching modes
+requires an authorized maintenance window. Drain leases and back up the prior
+credentials securely before removing the previous mode's secrets. Secret
+changes can update the live Worker. Mixed or missing credentials cause a 503.
+
+For an authorized account-mode installation on the demo Worker, set the two
+runtime secrets from the private directory.
 
 ```sh
-npx wrangler secret put REDLINE_DEMO_SIGNING_SEED < "$HOME/.config/redline/hq-demo-issuer.seed"
-npm run deploy
-curl --fail https://redline-demo.croutonhq.com/v1/mobile/demo/health
+npx wrangler secret put REDLINE_DEMO_ACCOUNT_KEY < "$review_dir/REDLINE_DEMO_ACCOUNT_KEY"
+npx wrangler secret put REDLINE_DEMO_ACCOUNT_SESSION < "$review_dir/REDLINE_DEMO_ACCOUNT_SESSION"
 ```
 
-`create-issuer.js` refuses to overwrite an issuer or place it in this checkout.
-Back up the seed securely before deployment; changing it and the verifier must
-be coordinated. It cannot authorize the separate paid relay. The broker removes
-the runtime environment variable after loading it and never logs session data.
-The image runs without root, contains no private keys, and uses a temporary
-private state directory. Its permissive `--trusted-proxies` is safe **only**
-inside this private container binding: the Worker validates the public origin
-and forwards Cloudflare's client IP. Never expose that listener directly.
+For the original beta deployment, select `beta`, keep its existing matching
+verifier and signing seed, and remove both account secrets. For a **new**
+beta issuer only, run `node create-issuer.js "$HOME/.config/redline/hq-demo-issuer.seed"`.
+Set `vars.ENTITLEMENT_PUBLIC_KEY` to the printed public verifier, and load
+the private seed with `npx wrangler secret put REDLINE_DEMO_SIGNING_SEED < "$HOME/.config/redline/hq-demo-issuer.seed"`.
+Keep `ALLOW_UNENTITLED=false` in both modes. The beta issuer has no authority
+on the hosted relay.
 
-Docker build context is the repository root with `.dockerignore` excluding
-artifacts, credentials, and build output. To validate without publishing:
+## Deployment and verification
 
-```sh
-WRANGLER_DOCKER_BIN=/usr/local/bin/docker npx wrangler deploy --dry-run
-```
+`npm run check` validates local configuration and runs the ingress, isolation
+and mode tests. From the repository root, `go test ./internal/mobiledemo`
+covers the broker, including sequential reuse of a review seat and rejection
+of overlapping leases. To build the deployment without publishing, run
+`npx wrangler deploy --dry-run` in this directory with Docker running.
 
-This still builds the image and requires a working Docker engine. The singleton
-uses the `lite` instance type, a maximum of one running container, and a
-35-minute inactivity timeout, longer than a lease. The hostname passed live
-Noise/session-isolation/release smoke checks on December 2, 2026. Sustained load and long-term availability still need staging
-coverage. Review costs in the Cloudflare account before enabling a paid
-service. Do not reuse an open self-hosted relay configuration here.
+Only after deployment authorization, run `npm run deploy`. The remote preflight
+checks the demo Worker's secret names against the selected mode. It cannot
+verify their values or account entitlement. This command targets only the demo
+origin. The container image starts with no credentials. The Worker supplies
+the broker command and selected secrets at startup. The trusted-proxy setting
+requires this private container binding with its validated forwarding headers.
+Never expose the container listener directly.
 
-Container lifecycle/readiness uses the pinned official
-[@cloudflare/containers SDK](https://github.com/cloudflare/containers). Runtime
-secrets are passed to the container at startup, separately from image build
-variables.
-Wrangler is pinned separately here so the existing production deployment
-toolchain is unchanged.
-
-## Checks
-
-`npm run check` covers ingress host/origin/method rejection, singleton routing,
-header minimization, redacted failures, and delegation to the existing relay.
-`go test -race ./internal/mobiledemo ./mobile/core/...` from the repo root tests
-the host and real Noise protocol. `scripts/test-ios-hosted-demo.sh` additionally
-exercises native iOS through HTTPS and the actual closed relay Worker locally.
-To check the deployed broker without printing pairing or release credentials:
-
-```sh
-go run ./tests/ios/hostedsmoke
-```
-
-Run that command from the repository root. It creates two disposable sessions,
-checks live Noise pairing and isolation, and releases both. It counts against
-the public creation limit. None of these commands send an actual APNs notification.
+After deployment, check `curl --fail https://redline-demo.croutonhq.com/v1/mobile/demo/health`.
+In account mode, pair with the hosted demo, pause a synthetic account, leave,
+then connect again and verify a clean desktop. Confirm a second simultaneous
+request is refused. The original two-session smoke test
+(`go run ./tests/ios/hostedsmoke` from the repository root) requires beta mode.
+Avoid printing pairing or release credentials during testing.

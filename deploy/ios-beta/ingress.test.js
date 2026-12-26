@@ -1,12 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { brokerOptions } from "./deployment.js";
 import { handle } from "./ingress.js";
 
 const origin = "https://redline-demo.croutonhq.com";
 const endpoint = `${origin}/v1/mobile/demo/session`;
 function environment() {
   const requests = [], names = [];
-  return { requests, names, PUBLIC_ORIGIN: origin, BROKER: { getByName(name) {
+  return { requests, names, DEMO_MODE: "beta", REDLINE_DEMO_SIGNING_SEED: "beta-seed", PUBLIC_ORIGIN: origin, BROKER: { getByName(name) {
     names.push(name);
     return { async fetch(request) { requests.push(request); return new Response(null, { status: 204 }); } };
   } } };
@@ -57,4 +58,67 @@ test("relay routes are delegated intact to the existing relay handler", async ()
     assert.equal(request, socket); assert.equal(forwardedEnv, env); return response;
   }), response);
   assert.deepEqual(env.names, []);
+});
+
+test("account deployments never delegate relay routes or forward broker credentials", async () => {
+  const env = { ...environment(), REDLINE_DEMO_SIGNING_SEED: undefined, DEMO_MODE: "account", REDLINE_DEMO_ACCOUNT_KEY: "test-key", REDLINE_DEMO_ACCOUNT_SESSION: "test-session" };
+  const localRelay = () => assert.fail("unexpected local relay");
+  for (const path of ["/v1/session/ABCDEFGHIJKLMNOP?role=host", "/health", "/v1/push"]) {
+    assert.equal((await handle(new Request(origin + path), env, localRelay)).status, 404);
+  }
+  assert.equal((await handle(new Request(endpoint, { method: "POST" }), env, localRelay)).status, 204);
+  assert.equal(env.requests.length, 1);
+  assert.equal(env.names[0], "synthetic-mobile-account-v1");
+  assert.deepEqual([...env.requests[0].headers], []);
+});
+
+test("invalid mode and incomplete account configuration fail closed", async () => {
+  for (const config of [
+    { DEMO_MODE: "bad" },
+    { DEMO_MODE: "account" },
+    { DEMO_MODE: "account", REDLINE_DEMO_ACCOUNT_KEY: "test-key" },
+    { DEMO_MODE: "account", REDLINE_DEMO_ACCOUNT_SESSION: "test-session" },
+  ]) {
+    const env = { ...environment(), REDLINE_DEMO_SIGNING_SEED: undefined, ...config };
+    const response = await handle(new Request(endpoint, { method: "POST" }), env);
+    assert.equal(response.status, 503);
+    assert.deepEqual(env.names, []);
+  }
+});
+
+test("only the selected mode's credentials enter the container and never its command line", () => {
+  const secrets = { REDLINE_DEMO_ACCOUNT_KEY: "test-key", REDLINE_DEMO_ACCOUNT_SESSION: "test-session" };
+  const account = brokerOptions({ DEMO_MODE: "account", ...secrets });
+  assert.deepEqual(account.envVars, secrets);
+  assert.ok(account.entrypoint.includes("--relay-url=https://redline-relay.croutonhq.com"));
+  assert.ok(account.entrypoint.includes("--max-sessions=1"));
+  assert.ok(account.entrypoint.includes("--sessions-per-client=1"));
+  assert.ok(account.entrypoint.includes("--lifetime=10m"));
+  assert.doesNotMatch(account.entrypoint.join(" "), /test-key|test-session/);
+  assert.equal(brokerOptions({ ...environment(), ...secrets }), null);
+  assert.equal(brokerOptions({ ...environment(), ...secrets, DEMO_MODE: "account" }), null);
+  const beta = brokerOptions(environment());
+  assert.deepEqual(beta.envVars, { REDLINE_DEMO_SIGNING_SEED: "beta-seed" });
+  assert.ok(beta.entrypoint.includes("--relay-url=" + origin));
+  assert.ok(beta.entrypoint.includes("--max-sessions=8"));
+  assert.ok(beta.entrypoint.includes("--lifetime=30m"));
+});
+
+test("deployment preflight checks routing, credential names and beta verifier", async () => {
+  const { validate } = await import("./preflight.js");
+  const { readFileSync } = await import("node:fs");
+  const config = JSON.parse(readFileSync(new URL("./wrangler.jsonc", import.meta.url), "utf8"));
+  const account = { ...config, vars: { ...config.vars, DEMO_MODE: "account" } };
+  const beta = { ...config, vars: { ...config.vars, DEMO_MODE: "beta" } };
+  const seed = ["REDLINE_DEMO_SIGNING_SEED"];
+  const pair = ["REDLINE_DEMO_ACCOUNT_KEY", "REDLINE_DEMO_ACCOUNT_SESSION"];
+  validate(account, pair);
+  validate(beta, seed);
+  assert.throws(() => validate(account, []));
+  assert.throws(() => validate(account, [...pair, ...seed]));
+  assert.throws(() => validate(beta, pair));
+  assert.throws(() => validate({ ...account, routes: [{ pattern: "redline-relay.croutonhq.com", custom_domain: true }] }));
+  assert.throws(() => validate({ ...account, vars: { ...account.vars, REDLINE_DEMO_ACCOUNT_KEY: "inline" } }));
+  assert.throws(() => validate({ ...beta, vars: { ...beta.vars, ENTITLEMENT_PUBLIC_KEY: "" } }));
+  assert.throws(() => validate({ ...beta, vars: { ...beta.vars, ALLOW_UNENTITLED: "true" } }));
 });

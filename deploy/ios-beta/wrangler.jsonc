@@ -13,6 +13,7 @@
     }
   ],
   "vars": {
+    "DEMO_MODE": "account",
     "PUBLIC_ORIGIN": "https://redline-demo.croutonhq.com",
     "ALLOW_UNENTITLED": "false",
     "ENTITLEMENT_PUBLIC_KEY": "6AdNUToaGmituGtey+XjOjb7Y26rcyFG59Omp7A4F9c=",

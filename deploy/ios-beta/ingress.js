@@ -1,10 +1,14 @@
+import { brokerOptions } from "./deployment.js";
 const SESSION = "/v1/mobile/demo/session";
 const HEALTH = "/v1/mobile/demo/health";
 
 export async function handle(request, env, relayFetch) {
   const url = new URL(request.url);
   if (url.origin !== env.PUBLIC_ORIGIN) return problem(421, "untrusted_host");
+  if (!brokerOptions(env)) return problem(503, "demo_unavailable");
+  const account = env.DEMO_MODE === "account";
   if (url.pathname !== SESSION && url.pathname !== HEALTH) {
+    if (account) return problem(404, "not_found");
     // Hosted synthetic demos do not register push tokens or need a push bearer.
     if (url.pathname === "/v1/push") return problem(501, "push_not_configured");
     return relayFetch(request, env);
@@ -28,7 +32,7 @@ export async function handle(request, env, relayFetch) {
     // manual mode without an additional runtime compatibility flag.
     redirect: "manual",
   });
-  try { return await env.BROKER.getByName("synthetic-mobile-beta-v1").fetch(forwarded); }
+  try { return await env.BROKER.getByName(account ? "synthetic-mobile-account-v1" : "synthetic-mobile-beta-v1").fetch(forwarded); }
   catch { return problem(503, "demo_unavailable"); }
 }
 export function problem(status, code) {

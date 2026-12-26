@@ -1,4 +1,5 @@
 import { Container } from "@cloudflare/containers";
+import { brokerOptions } from "./deployment.js";
 import { handle, problem } from "./ingress.js";
 import relay from "../../relay/src/index.js";
 export { RelaySession } from "../../relay/src/session.js";
@@ -10,10 +11,12 @@ export class DemoBroker extends Container {
   enableInternet = true;
   constructor(ctx, env) {
     super(ctx, env);
-    this.envVars = { REDLINE_DEMO_SIGNING_SEED: env.REDLINE_DEMO_SIGNING_SEED };
+    const options = brokerOptions(env);
+    if (!options) throw new Error("Demo broker is not configured");
+    this.envVars = options.envVars;
+    this.entrypoint = options.entrypoint;
   }
   async fetch(request) {
-    if (!this.envVars.REDLINE_DEMO_SIGNING_SEED) throw new Error("Demo issuer is not configured");
     const url = new URL(request.url);
     url.protocol = "http:";
     url.host = "container";
@@ -32,7 +35,7 @@ export class DemoBroker extends Container {
 // relay's request path. (RelaySession objects still receive the Worker env from
 // the runtime; moving the broker to its own Worker would remove that too.)
 function relayEnv(env) {
-  const { REDLINE_DEMO_SIGNING_SEED: _seed, ...rest } = env;
+  const { REDLINE_DEMO_SIGNING_SEED: _seed, REDLINE_DEMO_ACCOUNT_KEY: _key, REDLINE_DEMO_ACCOUNT_SESSION: _session, ...rest } = env;
   return rest;
 }
 export default { fetch: (request, env) => handle(request, env, (req, e) => relay.fetch(req, relayEnv(e))) };
