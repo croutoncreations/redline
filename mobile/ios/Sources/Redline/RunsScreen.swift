@@ -11,23 +11,26 @@ struct RunsScreen: View {
                 if let error = model.runsError { ErrorNotice(message: error) { Task { await model.refreshRuns() } } }
                 if let error = model.readError { ErrorNotice(message: error) { Task { await model.retryMarkingRead() } } }
                 if model.runsLoading { ProgressView("Loading runs…").frame(maxWidth: .infinity) }
-                if let runs = model.runData?.runs {
+                if let history = model.runData {
+                    let runs = history.runs
+                    if !runs.isEmpty { Text(history.countsLabel).font(.subheadline).foregroundStyle(.secondary) }
                     if runs.isEmpty { ContentUnavailableView("No runs yet", systemImage: "terminal", description: Text("Runs appear here when your Mac starts a job.")) }
                     ForEach(runs) { run in
-                        NavigationLink { RunDetail(model: model, run: run) } label: {
+                        NavigationLink { RunDetail(model: model, initialRun: run) } label: {
                             Panel {
                                 VStack(alignment: .leading, spacing: 10) {
                                     HStack(alignment: .top) {
-                                        Image(systemName: run.running ? "circle.dotted" : run.succeeded ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                                            .foregroundStyle(run.succeeded || run.running ? Palette.good : Palette.amber)
-                                        Text(run.name).font(.headline)
+                                        Image(systemName: run.status.symbol).foregroundStyle(Palette.tone(run.status.tone))
+                                        Text(run.displayName).font(.headline)
                                         if run.unread == true { Text("NEW").font(.caption2.weight(.bold)).foregroundStyle(Palette.red).accessibilityIdentifier("unread-\(run.id)") }
                                         Spacer(minLength: 4)
                                         Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                                     }
                                     if let meta = run.metaLabel { Text(meta).font(.caption).foregroundStyle(.secondary) }
-                                    Text([run.state.capitalized, run.relativeLabel, run.durationLabel].joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                                    RunStatusLine(run: run)
                                     if let summary = run.summary, !summary.isEmpty { Text(summary).font(.subheadline).foregroundStyle(.secondary).lineLimit(3) }
+                                    if let reason = run.error, !reason.isEmpty { Text(reason).font(.subheadline).foregroundStyle(Palette.tone(run.status.tone)).lineLimit(2) }
+                                    if run.pullRequestLink != nil { Label("Pull request", systemImage: "link").font(.caption) }
                                 }
                             }
                         }.buttonStyle(.plain).accessibilityIdentifier("run-\(run.id)")
@@ -51,9 +54,39 @@ struct RunsScreen: View {
     }
 }
 
+private extension RunStatus {
+    var symbol: String {
+        switch self {
+        case .running: "circle.dotted"
+        case .waiting: "pause.circle.fill"
+        case .succeeded: "checkmark.circle.fill"
+        case .failed: "exclamationmark.circle.fill"
+        }
+    }
+}
+
+private extension RunSummary {
+    var pullRequestLink: URL? {
+        guard let raw = pullRequestUrl, let url = URL(string: raw), url.scheme == "https", url.host != nil else { return nil }
+        return url
+    }
+}
+
+private struct RunStatusLine: View {
+    let run: RunSummary
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(run.status.label).font(.subheadline.bold()).foregroundStyle(Palette.tone(run.status.tone))
+            Text([run.shortId, run.durationLabel, run.relativeLabel].compactMap { $0 }.joined(separator: " · "))
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
 private struct RunDetail: View {
     let model: AppModel
-    let run: RunSummary
+    let initialRun: RunSummary
+    private var run: RunSummary { model.runData?.runs.first { $0.id == initialRun.id } ?? initialRun }
     @State private var stream = "stdout"
     @State private var logs: String?
     @State private var error: String?
@@ -66,10 +99,16 @@ private struct RunDetail: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                Text(run.state.capitalized + " · " + run.durationLabel).foregroundStyle(run.succeeded ? Palette.good : Palette.amber)
+                RunStatusLine(run: run)
+                if let meta = run.metaLabel, !meta.isEmpty { Text(meta).font(.subheadline).foregroundStyle(.secondary) }
                 if let summary = run.summary, !summary.isEmpty { Text(summary).font(.body) }
-                if let failure = run.error, !failure.isEmpty { Text(failure).foregroundStyle(Palette.amber) }
-                if let raw = run.pullRequestUrl, let url = URL(string: raw), url.scheme == "https" { Link("Open pull request", destination: url) }
+                if let reason = run.error, !reason.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(run.status.detailHeading).font(.headline)
+                        Text(reason).foregroundStyle(Palette.tone(run.status.tone)).textSelection(.enabled)
+                    }
+                }
+                if let url = run.pullRequestLink { Link("Open pull request", destination: url) }
                 Panel {
                     VStack(alignment: .leading, spacing: 14) {
                         Text("Timeline").font(.headline)
@@ -79,10 +118,11 @@ private struct RunDetail: View {
                             if events.events.isEmpty { Text("No timeline events have been recorded.").font(.subheadline).foregroundStyle(.secondary) }
                             ForEach(Array(events.events.enumerated()), id: \.offset) { _, event in
                                 HStack(alignment: .top, spacing: 12) {
-                                    Image(systemName: event.type.contains("failed") ? "exclamationmark.circle" : "circle.fill")
-                                        .font(.caption).foregroundStyle(event.type.contains("failed") ? Palette.amber : Palette.good)
+                                    let tone = event.tone(for: run.status)
+                                    Image(systemName: tone == .danger ? "exclamationmark.circle" : "circle.fill")
+                                        .font(.caption).foregroundStyle(Palette.tone(tone))
                                     VStack(alignment: .leading, spacing: 4) {
-                                        Text(event.label.isEmpty ? event.type : event.label).font(.subheadline)
+                                        Text(event.displayLabel(for: run.status)).font(.subheadline)
                                         if let offset = event.sinceStartLabel, !offset.isEmpty { Text("+\(offset)").font(.caption).foregroundStyle(.secondary) }
                                         if let at = DisplayTime.date(event.occurredAt), !(event.occurredAt ?? "").hasPrefix("0001") { Text(at, style: .time).font(.caption2).foregroundStyle(.secondary) }
                                     }
@@ -97,25 +137,28 @@ private struct RunDetail: View {
                 if let error { ErrorNotice(message: error) { Task { await load() } } }
                 if let logs {
                     Panel {
-                        Text(logs.isEmpty ? "No output in this stream." : logs).font(.system(.caption, design: .monospaced))
-                            .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("run-logs")
+                        ScrollView(.horizontal) {
+                            Text(verbatim: logs.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "No output in this stream." : logs)
+                                .font(.system(.caption, design: .monospaced)).fixedSize()
+                                .textSelection(.enabled).accessibilityIdentifier("run-logs")
+                        }
                     }
                 }
             }.padding(20).frame(maxWidth: 900)
         }
         .frame(maxWidth: .infinity).background(Palette.background)
-        .navigationTitle(run.name).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(run.displayName).navigationBarTitleDisplayMode(.inline)
         .task(id: stream) { await load() }
         .task(id: run.id) {
             await loadEvents()
             // The Mac only records reads for finished runs; mark one once it ends.
-            while !Task.isCancelled && (model.runData?.runs.first { $0.id == run.id } ?? run).running {
+            while !Task.isCancelled && run.running {
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
                 await loadEvents(); await load()
             }
             if !Task.isCancelled { await model.markRunsRead(run: run.id) }
         }
-        .refreshable { await loadEvents(); await load() }
+        .refreshable { await model.refreshRuns(); await loadEvents(); await load() }
     }
     private func load() async {
         guard let service = model.service else { return }
