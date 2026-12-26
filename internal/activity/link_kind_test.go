@@ -15,6 +15,10 @@ func TestLinksClassifiesOnlyNumberedPullRequestsAndIssues(t *testing.T) {
 		{"https://github.com/o/r/pull/new/2024-cleanup", "link"},
 		{"https://github.com/o/r/issues/new", "link"},
 		{"https://github.com/o/r/issues/new/choose", "link"},
+		{"https://github.com/o/r/pull/new/artifacts/fix", "link"},
+		{"https://github.com/o/r/issues/new?next=/artifacts/log", "link"},
+		{"https://example.com/artifacts/report.html", "report"},
+		{"https://github.com/o/r/actions/runs/1/artifacts/2", "report"},
 	}
 	for _, test := range tests {
 		got := links("See " + test.url)

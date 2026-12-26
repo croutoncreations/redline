@@ -21,6 +21,7 @@ var urlPattern = regexp.MustCompile(`https?://[^\s<>"']+`)
 var (
 	pullRequestPattern = regexp.MustCompile(`github\.com/[^/?#]+/[^/?#]+/pull/[0-9]+`)
 	issuePattern       = regexp.MustCompile(`github\.com/[^/?#]+/[^/?#]+/issues/[0-9]+`)
+	creationPattern    = regexp.MustCompile(`^https?://(?:www\.)?github\.com/[^/?#]+/[^/?#]+/(?:pull|issues)/new(?:[/?#]|$)`)
 )
 
 type Input struct {
@@ -253,6 +254,9 @@ func links(summary string) []domain.RunArtifact {
 			artifactType, label = "pull_request", "Pull request"
 		case issuePattern.MatchString(url):
 			artifactType, label = "issue", "Issue"
+		case creationPattern.MatchString(url):
+			// A creation form stays a plain link, even if its branch or
+			// query mentions "/artifacts/".
 		case strings.Contains(url, "/artifacts/"):
 			artifactType, label = "report", "Report"
 		}
