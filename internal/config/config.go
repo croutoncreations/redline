@@ -506,6 +506,12 @@ func (p Provider) ResolveModelGroup(model, explicit string) (group, routing stri
 		}
 		return CursorOtherModelsGroup, "cursor_pool", nil
 	}
+	// Fable releases and dated IDs (claude-fable-5-2, claude-fable-5-20260701)
+	// all draw on the Fable pool. An ID missing from the aliases must not skip
+	// that pool and run on shared allowance alone.
+	if strings.EqualFold(p.Provider, "claude") && strings.HasPrefix(normalizedModel, "claude-fable-") {
+		return "fable", "model_family", nil
+	}
 	return "", "account_only_unmatched", nil
 }
 
