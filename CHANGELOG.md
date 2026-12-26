@@ -63,9 +63,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
-- Banked reset reminders are no longer thrown off by a paused or not-yet-started reset. Holding one
-  made reminders report every reset as expiring at the soonest deadline, and in automatic redemption
-  mode asked you to redeem a reset that Redline was already going to use.
+- A run summary that links a pull request as `[https://…](https://…)` now saves
+  that link correctly instead of joining both copies into one broken address.
+- An OpenUsage 5-hour line with no `limit` now holds dispatch as unreadable, instead of being read
+  as a plan with no 5-hour limit and leaving the weekly window to decide alone.
 - Launch metrics no longer count a run paused at a usage limit, and queued to continue, as a failed job, so it no longer lowers the completion rate.
 - Jobs on a Claude Code profile account no longer inherit `CLAUDE_CODE_USE_FOUNDRY` and other cloud
   switches, or `ANTHROPIC_CUSTOM_HEADERS`, from the Redline service. Only the Bedrock and Vertex
@@ -84,6 +85,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Saving an execution profile without changing it no longer makes jobs waiting on a usage limit
   start over. They keep their workspace and Claude Code session.
 
+- Banked reset reminders are no longer thrown off by a paused or not-yet-started reset. Holding one
+  made reminders report every reset as expiring at the soonest deadline, and in automatic redemption
+  mode asked you to redeem a reset that Redline was already going to use.
 - Redeeming a banked reset no longer shows a paused or not-yet-started reset's deadline as the next
   expiry of the resets you can still use.
 - Automatic redemption of expiring banked resets now runs. A timing bug meant it never attempted
