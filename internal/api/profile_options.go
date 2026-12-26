@@ -15,16 +15,24 @@ const harnessCatalogTTL = 5 * time.Minute
 
 func (s *Server) profileOptions(w http.ResponseWriter, r *http.Request) {
 	refresh := strings.EqualFold(r.URL.Query().Get("refresh"), "true")
+	// Discovery runs CLIs and can take a while. discoverMu keeps it to one at
+	// a time; catalogMu is not held meanwhile, because account changes need it.
+	s.discoverMu.Lock()
 	s.catalogMu.Lock()
-
-	if refresh || s.catalogAt.IsZero() || s.now().Sub(s.catalogAt) >= harnessCatalogTTL {
-		s.catalog = s.discovery.Discover(r.Context())
-		s.catalogAt = s.now()
-	}
-	catalog := s.catalog
+	catalog, discoverer, generation := s.catalog, s.discovery, s.catalogGeneration
+	stale := refresh || s.catalogAt.IsZero() || s.now().Sub(s.catalogAt) >= harnessCatalogTTL
 	s.catalogMu.Unlock()
+	if stale {
+		catalog = discoverer.Discover(r.Context())
+		s.catalogMu.Lock()
+		if s.catalogGeneration == generation {
+			s.catalog, s.catalogAt = catalog, s.now()
+		}
+		s.catalogMu.Unlock()
+	}
+	s.discoverMu.Unlock()
 	// Discovery must not interact with the app or refresh its usage.
-	for id, p := range s.config.Providers {
+	for id, p := range s.cfg().Providers {
 		if !p.IsDuet() || duet.Expired(s.now()) {
 			continue
 		}

@@ -87,7 +87,7 @@ func RunWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer, now 
 	}
 	remaining := global.Args()
 	if len(remaining) == 0 {
-		fmt.Fprintln(stderr, "usage: redline [--api URL] <serve|dashboard|demo|mcp|health|decision|status|calibration|capacity|metrics|token|usage|task|later|profile|scheduler|run|notification|reset|firesale|candidates|pause|resume|pair|devices|relay|account|version>")
+		fmt.Fprintln(stderr, "usage: redline [--api URL] <serve|dashboard|demo|mcp|health|decision|status|calibration|capacity|metrics|token|usage|task|later|profile|scheduler|primer|run|notification|reset|firesale|candidates|pause|resume|pair|devices|relay|account|version>")
 		return 1
 	}
 	// The public reset preview is standalone and unauthenticated. Handle it
@@ -155,6 +155,8 @@ func RunWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer, now 
 		return runResource(client, "profiles", remaining[1:], stdout, stderr)
 	case "scheduler":
 		return runScheduler(client, remaining[1:], stdout, stderr)
+	case "primer":
+		return runPrimer(client, remaining[1:], stdout, stderr)
 	case "run":
 		if len(remaining) > 1 && remaining[1] == "watch" {
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -180,19 +182,19 @@ func RunWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer, now 
 			return runAccountProfiles(remaining[2:], *configPath, stdout, stderr)
 		}
 		if len(remaining) > 1 && remaining[1] == "add-profile" {
-			return runAccountAddProfile(remaining[2:], *configPath, stdout, stderr)
+			return runAccountAddProfile(client, remaining[2:], *configPath, stdout, stderr)
 		}
 		if len(remaining) > 1 && remaining[1] == "add-antigravity" {
-			return runAccountAddAntigravity(remaining[2:], *configPath, stdout, stderr)
+			return runAccountAddAntigravity(client, remaining[2:], *configPath, stdout, stderr)
 		}
 		// API credits accounts and their keys are set up locally: keys never
 		// pass through the HTTP API.
 		if len(remaining) > 1 {
 			switch remaining[1] {
 			case "add-openai-credits":
-				return runAccountAddOpenAICredits(remaining[2:], *configPath, stdin, stdout, stderr)
+				return runAccountAddCredits(client, config.APICreditsVendorOpenAI, remaining[2:], *configPath, stdin, stdout, stderr)
 			case "add-claude-credits":
-				return runAccountAddClaudeCredits(remaining[2:], *configPath, stdin, stdout, stderr)
+				return runAccountAddCredits(client, config.APICreditsVendorAnthropic, remaining[2:], *configPath, stdin, stdout, stderr)
 			case "set-session-key":
 				return runAccountSetKey(apicredits.SecretSessionKey, remaining[2:], *configPath, stdin, stdout, stderr)
 			case "set-api-key":
@@ -214,11 +216,12 @@ func writeHelp(output io.Writer) {
 	fmt.Fprintln(output, "usage: redline [--api URL] [--config FILE] <command>")
 	fmt.Fprintln(output, "")
 	fmt.Fprintln(output, "commands: serve, dashboard, demo, mcp, health, decision, status, calibration, capacity, metrics, token,")
-	fmt.Fprintln(output, "          usage, task, later, profile, scheduler, run, notification, reset, candidates, pause, resume,")
+	fmt.Fprintln(output, "          usage, task, later, profile, scheduler, primer, run, notification, reset, candidates, pause, resume,")
 	fmt.Fprintln(output, "          firesale, pair, devices, relay, account, version")
 	fmt.Fprintln(output, "")
 	fmt.Fprintln(output, `later "<text>"       queue a one-off task for this repository; it runs only when usage`)
 	fmt.Fprintln(output, "                     is behind pace and above your reserve")
+	fmt.Fprintln(output, "primer set ...       start Claude's 5-hour window at chosen times or after every reset")
 	fmt.Fprintln(output, "token rotate --yes   replace the API token and sign out every paired device")
 	fmt.Fprintln(output, "firesale start       --provider ACCOUNT (--for DURATION | --until-reset)")
 	fmt.Fprintln(output, "firesale stop        --provider ACCOUNT; firesale status prints JSON")
@@ -229,7 +232,7 @@ func writeHelp(output io.Writer) {
 
 func runResetPreview(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 	if len(args) == 0 || args[0] != "preview" {
-		fmt.Fprintln(stderr, "usage: redline reset preview [--timeout 5s]")
+		fmt.Fprintln(stderr, "usage: redline reset preview [--timeout 5s]\n       redline reset signals\n       redline reset firesale <start|stop> [--announcement KEY]\n       redline reset redeem --provider ID [--kind KIND] [--dry-run] [--json] [--yes]")
 		return 1
 	}
 	flags := flag.NewFlagSet("reset preview", flag.ContinueOnError)
@@ -285,18 +288,21 @@ func runDemo(args []string, stdout, stderr io.Writer, now func() time.Time) int 
 		return 1
 	}
 	if err := validateDemoListen(*listen); err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline demo serve: --listen %q: %v\n", *listen, err)
 		return 1
 	}
 	listener, err := net.Listen("tcp", *listen)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline demo serve: cannot listen on %s: %v\n", *listen, err)
+		if addressInUse(err, runtime.GOOS) {
+			fmt.Fprintf(stderr, "another process holds %s; stop it or pass --listen with a different loopback address, e.g. 127.0.0.1:0 for any free port\n", *listen)
+		}
 		return 1
 	}
 	defer listener.Close()
 	root, temporary, err := prepareDemoState(*stateDir)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline demo serve: prepare state directory (--state-dir %q): %v\n", *stateDir, err)
 		return 1
 	}
 	if temporary && !*keep {
@@ -304,7 +310,7 @@ func runDemo(args []string, stdout, stderr io.Writer, now func() time.Time) int 
 	}
 	env, err := demo.CreateForProvider(context.Background(), *scenario, *provider, root, now())
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "redline demo serve: create scenario %q for provider %q in %s: %v\n", *scenario, *provider, root, err)
 		return 1
 	}
 	defer env.Close()
@@ -334,7 +340,7 @@ func runDemo(args []string, stdout, stderr io.Writer, now func() time.Time) int 
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := server.Shutdown(shutdown); err != nil {
-			fmt.Fprintln(stderr, err)
+			fmt.Fprintf(stderr, "redline demo serve: HTTP shutdown on %s: %v\n", address, err)
 			return 1
 		}
 	}
@@ -364,10 +370,11 @@ func validateDemoListen(address string) error {
 	}
 	ip := net.ParseIP(host)
 	if ip == nil || !ip.IsLoopback() {
-		return fmt.Errorf("demo mode only listens on an explicit loopback IP")
+		return fmt.Errorf("host %q is not an explicit loopback IP; demo mode only listens on one such as 127.0.0.1", host)
 	}
-	if port == "7436" {
-		return fmt.Errorf("demo mode refuses Redline's production port 7436")
+	// Compare numerically: "07436" binds the same port as "7436".
+	if number, err := strconv.Atoi(port); err == nil && number == 7436 {
+		return fmt.Errorf("port 7436 is Redline's production port and demo mode refuses it; use 127.0.0.1:7446 or 127.0.0.1:0")
 	}
 	return nil
 }
@@ -375,11 +382,14 @@ func validateDemoListen(address string) error {
 func prepareDemoState(requested string) (string, bool, error) {
 	if requested == "" {
 		root, err := os.MkdirTemp("", "redline-demo-")
-		return root, true, err
+		if err != nil {
+			return "", false, fmt.Errorf("create temporary demo directory: %w", err)
+		}
+		return root, true, nil
 	}
 	root, err := filepath.Abs(requested)
 	if err != nil {
-		return "", false, err
+		return "", false, fmt.Errorf("resolve %s: %w", requested, err)
 	}
 	if production, prodErr := appdir.Default(); prodErr == nil {
 		// Windows paths are case-insensitive; filepath.Abs does not
@@ -389,21 +399,21 @@ func prepareDemoState(requested string) (string, bool, error) {
 			sameDirectory = strings.EqualFold(root, production)
 		}
 		if sameDirectory {
-			return "", false, fmt.Errorf("demo state cannot use Redline's production state directory")
+			return "", false, fmt.Errorf("%s is Redline's production state directory; pass a different empty directory", root)
 		}
 	}
 	entries, err := os.ReadDir(root)
 	if os.IsNotExist(err) {
 		if err := os.MkdirAll(root, 0o700); err != nil {
-			return "", false, err
+			return "", false, fmt.Errorf("create %s: %w", root, err)
 		}
 		return root, false, nil
 	}
 	if err != nil {
-		return "", false, err
+		return "", false, fmt.Errorf("read %s: %w", root, err)
 	}
 	if len(entries) != 0 {
-		return "", false, fmt.Errorf("demo state directory must be empty: %s", root)
+		return "", false, fmt.Errorf("%s must be empty but holds %d entries; pass a new or empty directory", root, len(entries))
 	}
 	return root, false, nil
 }
@@ -619,6 +629,19 @@ func runServe(args []string, configPath string, stdout, stderr io.Writer, now fu
 		return 1
 	}
 	defer listener.Close()
+	if move, err := config.MoveConfigAccounts(configPath, now()); err != nil {
+		fmt.Fprintf(stderr, "accounts stay in %s and cannot be edited from Redline: %v\n", configPath, err)
+	} else {
+		if len(move.Accounts) > 0 {
+			fmt.Fprintf(stderr, "moved accounts %s from %s to %s (backups: %s)\n",
+				strings.Join(move.Accounts, ", "), configPath, move.AccountsFile, strings.Join(move.Backups, ", "))
+		}
+		// Even when nothing moved here, another service may have just moved them.
+		if cfg, err = config.LoadForService(configPath); err != nil {
+			fmt.Fprintf(stderr, "redline serve: %v\n", err)
+			return 1
+		}
+	}
 	// From this boundary onward service components receive one deep owner, not
 	// separate state, Keychain, issuer, controller, or coordinator capabilities.
 	management, err := config.NewServiceRelayManager(context.Background(), cfg)

@@ -40,6 +40,7 @@ active device sessions survive restarts, and `last_used_at` updates at most once
 | View data; create/edit/manage jobs and profiles; start runs | Allowed | Allowed |
 | Pause/resume providers; start/stop firesales | Allowed | Allowed |
 | Redeem banked resets (including dry runs) | Allowed | Only with `api.paired_devices.allow_reset_redemption: true` (default false) |
+| Change what happens when a banked reset is about to expire | Allowed | Only with `api.paired_devices.allow_reset_redemption: true`, or from the [local dashboard](#banked-reset-settings) |
 | Point a runtime connection at a new URL or credential (create, or change `transport`/`url`/`credential_*`/`desktop_config_path`) | Allowed | Forbidden (Hermes Desktop import excepted) |
 | Create pairing tokens (`POST /v1/pairing`) | Allowed | Forbidden |
 | List/revoke devices | Allowed | Forbidden |
@@ -178,6 +179,10 @@ POST /v1/providers/{account}/decision
 PATCH /v1/providers/{account}/policy
 PATCH /v1/providers/{account}/concurrency
 POST /v1/providers/{account}/pause|resume
+GET|PUT|DELETE /v1/providers/{account}/banked-resets/settings
+GET|PATCH /v1/providers/{account}/primer
+POST /v1/providers/{account}/primer/run?force={true|false}
+GET  /v1/providers/{account}/primer/history?limit={n}
 GET|POST /v1/profiles
 GET  /v1/profile-options?refresh={true|false}
 GET|PATCH|DELETE /v1/profiles/{id}
@@ -226,6 +231,13 @@ transactionally allocated completion sequence, not a wall clock; it covers tied 
 delayed commits, and service-recovered failed runs. A client
 that restarts without saving its cursor should request a new baseline; it won't replay old runs.
 
+`PATCH /v1/providers/{account}/primer` is a partial update of the window primer: send only the
+fields to change (`enabled`, `mode` = `schedule`|`reset`, `times` as `HH:MM`, `days`,
+`timezone` as an IANA name or `""` for the service's zone, `prompt`, `model`,
+`catch_up_seconds`). It returns the same status document as `GET`; invalid settings and
+unsupported accounts (`supported: false` with `unsupported_reason`) return 400, and a ping already
+in progress returns 409 from `run`. See [Window primer](scheduling.md#window-primer).
+
 Run log responses are tail-bounded to 64 KiB and may only resolve regular files beneath the
 configured `run_artifacts_dir`; paths and symlinks that escape that root are rejected.
 
@@ -238,6 +250,37 @@ both intervals as integer nanoseconds. Decision results expose `firesale`, `effe
 and `effective_reset_source`; automatic scheduler records also retain `provider_firesale` when
 provider usage was evaluated, independently of model-pool tier unlocks.
 
+## Banked reset settings
+
+`GET /v1/providers/{id}/banked-resets/settings` returns what applies to a Claude or Codex account
+now: `on_expiry` (`redeem`, `notify` or `off`), `redeem_lead`, `remind_before`, and `source`:
+`override` (saved through this API), `config` (the config file) or `default`. `configured` holds the
+values that apply without an override. `automatic_available` and `automatic_unavailable_reason` say
+whether `redeem` can work for the account, `reminders_enabled` whether `reset.expiring`
+notifications are on, and `editable` whether the caller may change the settings.
+
+`PUT` saves an override. All three fields are required:
+
+```json
+{"on_expiry":"redeem","redeem_lead":"1h","remind_before":["24h"]}
+```
+
+It applies immediately, survives restarts, and replaces the account's whole `banked_resets` block.
+Durations also accept days (`2d`). `remind_before: []` means no early reminders. Invalid values
+return **400**, and `redeem` returns **409** with the reason where automatic use is unavailable.
+`DELETE` removes the override, so the config file or the defaults apply again. An override belongs to
+where the account signs in: the provider's default login, a Claude Code profile directory, or an
+OpenUsage card. An account that later reuses the ID with a different one doesn't get the override. One
+with the same one does, even after the account was removed. As with the config file, Redline doesn't
+notice a different vendor account signing in at the same place, so review the setting if you do that.
+
+`PUT` and `DELETE` need the owner token, a device when `api.paired_devices.allow_reset_redemption`
+is `true`, or the local dashboard: a browser session opened with the owner token on the computer
+running Redline (the Mac app or `redline dashboard`). Such sessions
+show `local_dashboard: true` in `GET /v1/devices`. Unless `allow_reset_redemption` is `true`, they
+can't change these settings through a trusted host or redeem a reset directly.
+Sessions opened before this was added must be reopened that way once.
+
 ## Banked reset redemption
 
 Redemption POSTs require the owner, or a device when `api.paired_devices.allow_reset_redemption`
@@ -246,7 +289,7 @@ history route accepts both owner and device authentication.
 
 - `POST /v1/providers/{id}/banked-resets/redeem` with `{"dry_run": true}` validates the provider
   request using a nonexistent reset ID. `{"dry_run": false}` spends the selected one-time reset.
-  Automatic redemption is opt-in via `banked_resets.on_expiry: redeem`
+  Automatic redemption is opt-in in dashboard Settings or via `banked_resets.on_expiry: redeem`
   ([setup](scheduling.md#redeeming-banked-resets)); this endpoint always performs a manual or
   dry-run redemption. An optional `expected_reset_id` binds real redemption to
   a previously confirmed ID; a different current selection returns **409**, names both IDs, and
@@ -296,9 +339,18 @@ sending bearer tokens to another host. See [redemption safety and caveats](sched
 (`""` for default hold, or `"session_only"` for Claude only) and `session_reserve`
 (a fraction in `[0,1)`, default 0.50 with `session_only`). A reserve without
 `session_only`, an unknown policy, or session-only on another provider is rejected.
-Both fields persist in `accounts.yaml` and appear in account responses; restart the
-service to apply changes. Setting `weekly_policy` to `""` clears a saved reserve.
-Main-config accounts remain read-only through this API.
+Both fields persist in `accounts.yaml` and appear in account responses.
+Setting `weekly_policy` to `""` clears a saved reserve.
+
+Account changes made through the API apply immediately. `DELETE /v1/accounts/{account}` returns
+**409** while an execution profile uses the account or a job is running on it. Removing an account
+or changing which login it reads returns **409** while a banked reset request it sent in the last 24
+hours has no confirmed result.
+`POST /v1/accounts/reload` applies changes made directly to `accounts.yaml`; if the file is invalid
+it returns an error and the current accounts keep running.
+Accounts have `origin: managed` and can be changed through this API. `origin: config` marks one the
+service could not [move out of the main config file](getting-started.md#where-accounts-live); it is
+read-only until that is fixed.
 
 Dashboard providers include `weekly_policy` and the effective `session_reserve`.
 For opted-in accounts whose snapshot has `weekly_unavailable`, scheduling uses the

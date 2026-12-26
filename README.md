@@ -102,6 +102,10 @@ redline --config redline.yaml dashboard # opens and authenticates your browser
 redline status --provider codex-main
 ```
 
+If `serve` stops with `relay state directory permissions ... are invalid` (release 0.1.14 and
+earlier, common on Linux where new folders are group-writable), run `chmod go-w .` in that
+directory and start it again.
+
 The dashboard needs the `api-token` that `serve` creates beside `redline.yaml`. Run one of these
 from that directory to sign the browser in once (the bare URL returns `401`):
 
@@ -214,6 +218,11 @@ with ⌘H. Jobs may use regular plan limits or paid credits when promotional cre
 
 → [Scheduling and the allowance model](docs/scheduling.md) explains policies, tiers, calibration,
 and the token-capacity estimates in depth.
+
+**Choose when Claude's 5-hour window resets.** The optional
+[window primer](docs/scheduling.md#window-primer) sends a small Claude message at the times you
+pick, or right after every reset, so the window starts on your schedule instead of whenever you
+happen to begin. Choose a Claude Code or Antigravity partner account under **Settings → Window primer**. It skips when a window is already open and checks that the new one opened.
 
 ## Give your agent access
 

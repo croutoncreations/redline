@@ -30,12 +30,16 @@ jobs:
           persist-credentials: false
       - name: Check for tracked Firebase secrets
         run: bash scripts/check-no-firebase-secrets.sh
-      - name: Download actionlint
+      - name: Install verified actionlint
+        working-directory: ${{ runner.temp }}
         run: |
-          bash <(curl -s https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
-          echo "$PWD" >> "$GITHUB_PATH"
+          curl --fail --silent --show-error --location --retry 4 --retry-all-errors \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
+            --output actionlint.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tar.gz" | sha256sum --check
+          tar -xzf actionlint.tar.gz actionlint
       - name: Run actionlint
-        run: actionlint
+        run: '"$RUNNER_TEMP/actionlint"'
 
   # Green Lane merge-queue gate (required once the merge queue is on). On
   # merge_group runs it re-decides whether the queued PR may land: full Green
@@ -145,7 +149,9 @@ jobs:
         uses: goreleaser/goreleaser-action@v6
         with:
           distribution: goreleaser
-          version: "~> v2"
+          # 2.20.7 writes formula caveats as <<~'EOS', which brew style
+          # rejects. Keep the pins in release.yml the same.
+          version: "v2.20.6"
           args: release --snapshot --clean --skip=publish,before
       - name: Render cask from a placeholder DMG
         run: |

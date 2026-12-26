@@ -73,7 +73,7 @@ func deviceTokenHash(token string) string {
 // sessionIssuer fingerprints the current master token. Sessions record it at
 // creation and only match while the same master token is loaded, so rotation
 // revokes them all. An HMAC keeps the master token unrecoverable from the DB.
-func (s *Server) sessionIssuer() string { return sessionIssuer(s.config.APIToken) }
+func (s *Server) sessionIssuer() string { return sessionIssuer(s.cfg().APIToken) }
 
 func sessionIssuer(token string) string {
 	mac := hmac.New(sha256.New, []byte(token))
@@ -82,13 +82,17 @@ func sessionIssuer(token string) string {
 }
 
 func (s *Server) newDeviceSession(r *http.Request, name, kind string) (string, string, error) {
+	return s.createDeviceSession(r, store.DeviceSession{Name: name, Kind: kind})
+}
+
+func (s *Server) createDeviceSession(r *http.Request, session store.DeviceSession) (string, string, error) {
 	bytes := make([]byte, 32)
 	if _, err := rand.Read(bytes); err != nil {
 		return "", "", fmt.Errorf("generate device token: %w", err)
 	}
 	token := base64.RawURLEncoding.EncodeToString(bytes)
 	at := s.now().UTC()
-	session := store.DeviceSession{ID: uuid.NewString(), Name: name, Kind: kind, CreatedAt: at, LastUsedAt: at}
+	session.ID, session.CreatedAt, session.LastUsedAt = uuid.NewString(), at, at
 	if err := s.store.CreateDeviceSession(r.Context(), session, deviceTokenHash(token), s.sessionIssuer()); err != nil {
 		return "", "", err
 	}
@@ -132,7 +136,7 @@ func (s *Server) authorized(r *http.Request) (principal, error) {
 	if token == "" {
 		return principal{}, nil
 	}
-	if secureTokenEqual(token, s.config.APIToken) {
+	if secureTokenEqual(token, s.cfg().APIToken) {
 		return principal{owner: !viaCookie, legacy: viaCookie, viaCookie: viaCookie, token: token}, nil
 	}
 	id, err := s.store.AuthenticateDeviceSession(r.Context(), deviceTokenHash(token), s.sessionIssuer(), s.now().UTC())

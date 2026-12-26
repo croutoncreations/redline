@@ -51,8 +51,9 @@ redline account enable <id>
 redline account remove <id>                            # refused while profiles use it
 ```
 
-`disable`, `enable` and `remove` only apply to Redline-managed accounts; main-config accounts
-are listed but changed by editing YAML. `add-antigravity` creates `<prefix>-gemini` and
+These work on every account, including ones first added to `redline.yaml`: the service
+[moves those](getting-started.md#where-accounts-live) to its accounts file when it starts. If it could
+not move one, the account stays read-only and the service log says why. `add-antigravity` creates `<prefix>-gemini` and
 `<prefix>-partner` accounts (see [Google Antigravity](profiles-and-tasks.md#google-antigravity)). Run
 `redline account` with no subcommand for the full usage text.
 
@@ -62,7 +63,7 @@ and `redline account edit <id>` accept
 a reported weekly cap. The reserve protects that fraction of every 5-hour window
 (`[0,1)`, default 0.50); it requires `session_only`. Other policy values are rejected;
 `--weekly-policy ''` restores the default hold and clears a saved session reserve.
-Changes require a service restart. Main-config accounts must be edited in YAML.
+Account changes apply to the running service immediately; no restart is needed.
 
 To read a specific OpenUsage card, run `redline account discover <claude|codex>` to list the
 cards on this Mac and which account reads each, then
@@ -287,6 +288,23 @@ redline scheduler history --provider codex-main
 redline scheduler attempts --provider codex-main
 redline pause --provider codex-main
 redline resume --provider codex-main
+```
+
+## Window primer
+
+Start Claude's 5-hour window at chosen times, or right after every reset. See
+[Window primer](scheduling.md#window-primer).
+
+```bash
+redline primer status --provider claude-main
+redline primer set --provider antigravity-partner --mode schedule --at 06:00 --enable
+redline primer set --provider claude-main --mode schedule --at 06:00,11:00 --days weekdays \
+  --tz America/Chicago --enable
+redline primer set --provider claude-main --mode reset --enable   # keep a window open 24/7
+redline primer set --provider claude-main --prompt "Reply with only: ok" --model haiku --catch-up 45m
+redline primer disable --provider claude-main
+redline primer run --provider claude-main            # skips if a window is open; --force to override
+redline primer history --provider claude-main --limit 20
 ```
 
 ## Runs

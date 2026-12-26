@@ -18,10 +18,50 @@ public struct NotificationDelivery: Decodable, Sendable {
 
     public var title: String { payload.title.flatMap { $0.isEmpty ? nil : $0 } ?? eventType }
     public var message: String { payload.message.flatMap { $0.isEmpty ? nil : $0 } ?? eventType }
-    public var identifier: String { "redline-event-\(id)" }
-    public var shouldNotify: Bool {
-        eventType.hasPrefix("reset.") || eventType.hasPrefix("firesale.") || eventType.hasPrefix("account.")
+
+    /// The service writes reset times as "Thu 19:19 UTC". Show this Mac's own
+    /// time first, then UTC unless the two are the same. macOS notifications
+    /// are plain text, so UTC cannot be set in smaller type.
+    /// A message without a recognised time is returned unchanged.
+    public func localizedMessage(timeZone: TimeZone = .current, locale: Locale = .current) -> String {
+        let utcZone = TimeZone(secondsFromGMT: 0)!
+        func format(_ date: Date, _ zone: TimeZone, _ configure: (DateFormatter) -> Void) -> String {
+            let formatter = DateFormatter()
+            formatter.locale = locale
+            formatter.timeZone = zone
+            configure(formatter)
+            return formatter.string(from: date)
+                .replacingOccurrences(of: "\u{202F}", with: " ")
+                .replacingOccurrences(of: "\u{00A0}", with: " ")
+        }
+        func written(_ date: Date, _ zone: TimeZone, _ pattern: String) -> String {
+            format(date, zone) {
+                $0.locale = Locale(identifier: "en_US_POSIX")
+                $0.dateFormat = pattern
+            }
+        }
+        let data = payload.data ?? [:]
+        for key in ["expires_at", "deadline", "effective_reset_at", "window_end"] {
+            // A completed announcement states no time; a match is quoted text.
+            if key == "window_end" && data["kind"] == "COMPLETED" { continue }
+            guard let date = TrayTime.parse(data[key]) else { continue }
+            // Leave the quoted post alone: it comes before the time when it is
+            // the original post, and after it when it is a tracker's summary.
+            let options: String.CompareOptions = data["quote_source"] == "original_post" ? .backwards : []
+            guard let range = message.range(of: written(date, utcZone, "EEE HH:mm 'UTC'"), options: options) else { continue }
+            var time = format(date, timeZone) { $0.setLocalizedDateFormatFromTemplate("EEE") }
+                + " " + format(date, timeZone) { $0.setLocalizedDateFormatFromTemplate("jmm") }
+            if timeZone.secondsFromGMT(for: date) != 0 {
+                let sameDay = written(date, timeZone, "EEE") == written(date, utcZone, "EEE")
+                time += " · " + written(date, utcZone, sameDay ? "HH:mm 'UTC'" : "EEE HH:mm 'UTC'")
+            }
+            return message.replacingCharacters(in: range, with: time)
+        }
+        return message
     }
+
+    public var identifier: String { "redline-event-\(id)" }
+    public var category: NotificationCategory? { NotificationCategory(deliveryEventType: eventType) }
     public var hasSound: Bool {
         // A seat that needs signing in, or a credits account that needs a
         // fresh session key, holds its work until someone acts.

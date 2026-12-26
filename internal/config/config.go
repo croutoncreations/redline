@@ -68,6 +68,7 @@ type Notifications struct {
 }
 
 var knownNotificationEvents = map[string]bool{
+	"primer.failed":   true,
 	"reset.announced": true,
 	"run.started":     true, "run.completed": true, "run.failed": true, "scheduler.error": true,
 	"reset.expiring": true, "reset.redeemed": true, "reset.redeem_failed": true, "firesale.started": true, "firesale.ended": true,
@@ -299,6 +300,27 @@ type BankedResets struct {
 	RedeemLead   string   `yaml:"redeem_lead"`
 }
 
+// IsZero tells the YAML encoder when banked_resets can be left out. An empty
+// RemindBefore is a choice (no reminders) and nil is the default, so they must
+// not be confused.
+func (b BankedResets) IsZero() bool {
+	return b.RemindBefore == nil && b.OnExpiry == "" && b.RedeemLead == ""
+}
+
+// MarshalYAML writes only what is set. By default a nil RemindBefore would be
+// written as [], which turns reminders off.
+func (b BankedResets) MarshalYAML() (any, error) {
+	out := struct {
+		RemindBefore *[]string `yaml:"remind_before,omitempty"`
+		OnExpiry     string    `yaml:"on_expiry,omitempty"`
+		RedeemLead   string    `yaml:"redeem_lead,omitempty"`
+	}{OnExpiry: b.OnExpiry, RedeemLead: b.RedeemLead}
+	if b.RemindBefore != nil {
+		out.RemindBefore = &b.RemindBefore
+	}
+	return out, nil
+}
+
 func (p Provider) BankedResetRemindBefore() []time.Duration {
 	if p.BankedResets.RemindBefore == nil {
 		return []time.Duration{24 * time.Hour}
@@ -315,6 +337,37 @@ func (p Provider) BankedResetOnExpiry() string {
 		return "notify"
 	}
 	return p.BankedResets.OnExpiry
+}
+
+// ValidateBankedResets checks the banked_resets values. Settings saved from
+// the dashboard use it too, so both routes accept the same values.
+func (p Provider) ValidateBankedResets(usageMonitorEnabled bool) error {
+	for i, raw := range p.BankedResets.RemindBefore {
+		if _, err := positiveDuration(fmt.Sprintf("banked_resets remind_before[%d]", i), raw); err != nil {
+			return err
+		}
+	}
+	if raw := p.BankedResets.RedeemLead; raw != "" {
+		if _, err := positiveDuration("banked_resets redeem_lead", raw); err != nil {
+			return err
+		}
+	}
+	switch p.BankedResetOnExpiry() {
+	case "off", "notify", "redeem":
+	default:
+		return fmt.Errorf("banked_resets on_expiry %q must be off, notify, or redeem", p.BankedResetOnExpiry())
+	}
+	// Redeem mode replaces the redeem-now notification, so reject it where
+	// automatic redemption could never run instead of silently missing expiry.
+	if p.BankedResetOnExpiry() == "redeem" {
+		if !usageMonitorEnabled {
+			return fmt.Errorf("banked_resets on_expiry: redeem requires usage_monitor.enabled: true; use on_expiry: notify otherwise")
+		}
+		if p.EffectiveUsageSource() == "openusage" {
+			return fmt.Errorf("banked_resets on_expiry: redeem needs native reset telemetry and is unavailable with usage_source: openusage; use on_expiry: notify")
+		}
+	}
+	return nil
 }
 
 func (p Provider) BankedResetRedeemLead() time.Duration {
@@ -474,6 +527,12 @@ func (p Provider) ResolveModelGroup(model, explicit string) (group, routing stri
 		}
 		return CursorOtherModelsGroup, "cursor_pool", nil
 	}
+	// Fable releases and dated IDs (claude-fable-5-2, claude-fable-5-20260701)
+	// all draw on the Fable pool. An ID missing from the aliases must not skip
+	// that pool and run on shared allowance alone.
+	if strings.EqualFold(p.Provider, "claude") && strings.HasPrefix(normalizedModel, "claude-fable-") {
+		return "fable", "model_family", nil
+	}
 	return "", "account_only_unmatched", nil
 }
 
@@ -576,6 +635,11 @@ func load(path string, validateBootstrapRelay bool) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("read config: %w", err)
 	}
+	return loadData(path, data, validateBootstrapRelay)
+}
+
+// loadData is load for contents already read from path.
+func loadData(path string, data []byte, validateBootstrapRelay bool) (Config, error) {
 	cfg, warnings, err := decode(data)
 	if err != nil {
 		return Config{}, fmt.Errorf("decode config %s: %w", path, err)
@@ -761,7 +825,7 @@ func (cfg *Config) validate(validateBootstrapRelay bool) error {
 		return fmt.Errorf("active_policy %q is not defined under policies (defined: %s)", cfg.ActivePolicy, sortedKeys(cfg.Policies))
 	}
 	if len(cfg.Providers) == 0 {
-		return fmt.Errorf("at least one provider is required: add an entry under providers")
+		return fmt.Errorf("at least one provider is required: keep one account on, or add an entry under providers")
 	}
 	if validateBootstrapRelay {
 		bootstrap, err := ResolveRelayBootstrap(cfg.Relay)
@@ -804,30 +868,8 @@ func (cfg *Config) validate(validateBootstrapRelay bool) error {
 				return fmt.Errorf("provider %q: policy %q is not defined under policies", name, provider.Policy)
 			}
 		}
-		for i, raw := range provider.BankedResets.RemindBefore {
-			if _, err := positiveDuration(fmt.Sprintf("banked_resets remind_before[%d]", i), raw); err != nil {
-				return fmt.Errorf("provider %q: %w", name, err)
-			}
-		}
-		if raw := provider.BankedResets.RedeemLead; raw != "" {
-			if _, err := positiveDuration("banked_resets redeem_lead", raw); err != nil {
-				return fmt.Errorf("provider %q: %w", name, err)
-			}
-		}
-		switch provider.BankedResetOnExpiry() {
-		case "off", "notify", "redeem":
-		default:
-			return fmt.Errorf("provider %q: banked_resets on_expiry %q must be off, notify, or redeem", name, provider.BankedResetOnExpiry())
-		}
-		// Redeem mode replaces the redeem-now notification, so reject it where
-		// automatic redemption could never run instead of silently missing expiry.
-		if provider.BankedResetOnExpiry() == "redeem" {
-			if !cfg.UsageMonitor.Enabled {
-				return fmt.Errorf("provider %q: banked_resets on_expiry: redeem requires usage_monitor.enabled: true; use on_expiry: notify otherwise", name)
-			}
-			if provider.EffectiveUsageSource() == "openusage" {
-				return fmt.Errorf("provider %q: banked_resets on_expiry: redeem needs native reset telemetry and is unavailable with usage_source: openusage; use on_expiry: notify", name)
-			}
+		if err := provider.ValidateBankedResets(cfg.UsageMonitor.Enabled); err != nil {
+			return fmt.Errorf("provider %q: %w", name, err)
 		}
 		if provider.FiresaleMaxConcurrentRuns < 0 {
 			return fmt.Errorf("provider %q: firesale_max_concurrent_runs must not be negative", name)
@@ -941,7 +983,7 @@ func (cfg *Config) validate(validateBootstrapRelay bool) error {
 	}
 	for _, event := range cfg.Notifications.Events {
 		if !knownNotificationEvents[event] {
-			return fmt.Errorf("notifications event %q is not recognized (want one of run.started, run.completed, run.failed, scheduler.error, reset.announced, reset.expiring, reset.redeemed, reset.redeem_failed, firesale.started, firesale.ended)", event)
+			return fmt.Errorf("notifications event %q is not recognized (want one of run.started, run.completed, run.failed, scheduler.error, primer.failed, reset.announced, reset.expiring, reset.redeemed, reset.redeem_failed, firesale.started, firesale.ended)", event)
 		}
 	}
 	return cfg.Push.Validate()

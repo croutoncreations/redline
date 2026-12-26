@@ -17,15 +17,15 @@ import (
 
 // Accounts here have person-chosen labels (e.g. Joe); fall back to the ID.
 func (s *Server) firesaleAccountLabel(id string) string {
-	if label := strings.TrimSpace(s.config.Providers[id].Label); label != "" {
+	if label := strings.TrimSpace(s.cfg().Providers[id].Label); label != "" {
 		return label
 	}
 	return id
 }
 
 func (s *Server) firesaleAccountUsable(id string) error {
-	if _, ok := s.config.Providers[id]; !ok {
-		if _, disabled := s.config.DisabledAccounts[id]; disabled {
+	if _, ok := s.cfg().Providers[id]; !ok {
+		if _, disabled := s.cfg().DisabledAccounts[id]; disabled {
 			return fmt.Errorf("%w: account %s is disabled", store.ErrConflict, id)
 		}
 		return store.ErrNotFound
@@ -89,7 +89,7 @@ func (s *Server) reconcileManualFiresalesLocked(ctx context.Context) ([]manualFi
 		if !sale.Deadline.After(s.now()) {
 			reason = "deadline_passed"
 		} else if sale.BaselineWeeklyResetsAt != nil {
-			provider, ok := s.config.Providers[sale.ProviderAccountID]
+			provider, ok := s.cfg().Providers[sale.ProviderAccountID]
 			if ok {
 				snapshot, _, err := s.store.LatestSnapshot(ctx, sale.ProviderAccountID, provider.Provider)
 				if err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -132,8 +132,8 @@ func (s *Server) manualFiresales(w http.ResponseWriter, r *http.Request) {
 		ReasonUnavailable *string    `json:"reason_unavailable"`
 	}
 	eligible := []eligibleAccount{}
-	ids := make([]string, 0, len(s.config.Providers))
-	for id := range s.config.Providers {
+	ids := make([]string, 0, len(s.cfg().Providers))
+	for id := range s.cfg().Providers {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
@@ -141,7 +141,7 @@ func (s *Server) manualFiresales(w http.ResponseWriter, r *http.Request) {
 		if s.firesaleAccountUsable(id) != nil {
 			continue
 		}
-		provider := s.config.Providers[id]
+		provider := s.cfg().Providers[id]
 		item := eligibleAccount{Account: id, Label: s.firesaleAccountLabel(id), Provider: provider.Provider}
 		snapshot, _, err := s.store.LatestSnapshot(r.Context(), id, provider.Provider)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -230,13 +230,20 @@ func (s *Server) startManualFiresale(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.manualFiresaleMu.Lock()
-	snapshot, _, err := s.store.LatestSnapshot(r.Context(), body.Account, s.config.Providers[body.Account].Provider)
+	// Notification hooks above can take a while. Removing an account ends its
+	// firesale under this lock, so one started after that would be left over.
+	if err := s.firesaleAccountUsable(body.Account); err != nil {
+		s.manualFiresaleMu.Unlock()
+		writeError(w, err)
+		return
+	}
+	snapshot, _, err := s.store.LatestSnapshot(r.Context(), body.Account, s.cfg().Providers[body.Account].Provider)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		s.manualFiresaleMu.Unlock()
 		writeError(w, err)
 		return
 	}
-	if err == nil && snapshot.WeeklyUnavailable && !s.config.Providers[body.Account].SessionOnlyApplies(true) {
+	if err == nil && snapshot.WeeklyUnavailable && !s.cfg().Providers[body.Account].SessionOnlyApplies(true) {
 		s.manualFiresaleMu.Unlock()
 		writeError(w, fmt.Errorf("%w: weekly usage not reported", store.ErrConflict))
 		return

@@ -403,6 +403,11 @@ func (s *server) providerStatus(ctx context.Context, _ *mcp.CallToolRequest, inp
 	short := "no short-window limit"
 	if snapshot.Short != nil {
 		short = fmt.Sprintf("%.1f%% short-window remaining", snapshot.Short.Remaining*100)
+	} else if snapshot.ShortWindowNotStarted {
+		// Full: the provider starts the clock on first use.
+		short = "100.0% short-window remaining (starts on first use)"
+	} else if snapshot.ShortWindowUnavailable {
+		short = "an unreadable short window (dispatch held)"
 	}
 	summary := fmt.Sprintf("%s has %.1f%% weekly remaining and %s.",
 		input.ProviderAccountID, snapshot.Weekly.Remaining*100, short)
@@ -471,7 +476,12 @@ func (s *server) runsList(ctx context.Context, _ *mcp.CallToolRequest, input lis
 	if err := s.client.Do(ctx, http.MethodGet, path, nil, &items); err != nil {
 		return nil, Output{}, err
 	}
-	return listOutput("run", items, input.Limit)
+	result, output, err := listOutput("run", items, input.Limit)
+	if output.Truncated {
+		// The extra row only shows that more exist; it is not the total.
+		output.Summary = fmt.Sprintf("Returned the %d most recent run(s); more are available.", output.Count)
+	}
+	return result, output, err
 }
 
 func (s *server) runGet(ctx context.Context, _ *mcp.CallToolRequest, input runInput) (*mcp.CallToolResult, Output, error) {
@@ -529,7 +539,11 @@ func (s *server) taskCreate(ctx context.Context, _ *mcp.CallToolRequest, input t
 	if err := s.client.Do(ctx, http.MethodPost, "/v1/tasks", input, &item); err != nil {
 		return nil, Output{}, err
 	}
-	return nil, Output{Summary: fmt.Sprintf("Created queued task %s.", item.ID), Data: viewTask(item, true)}, nil
+	summary := fmt.Sprintf("Created queued task %s.", item.ID)
+	if item.State == domain.Disabled {
+		summary = fmt.Sprintf("Created disabled task %s. It will not run until enabled.", item.ID)
+	}
+	return nil, Output{Summary: summary, Data: viewTask(item, true)}, nil
 }
 
 func (s *server) taskUpdate(ctx context.Context, _ *mcp.CallToolRequest, input taskUpdateInput) (*mcp.CallToolResult, Output, error) {
@@ -762,20 +776,43 @@ func (s *server) controlScheduling(ctx context.Context, _ *mcp.CallToolRequest, 
 }
 
 func (s *server) schedulerEvaluate(ctx context.Context, _ *mcp.CallToolRequest, input schedulerInput) (*mcp.CallToolResult, Output, error) {
-	return s.scheduler(ctx, "/v1/scheduler/evaluate", input, "Evaluated")
+	response, err := s.scheduler(ctx, "/v1/scheduler/evaluate", input)
+	if err != nil {
+		return nil, Output{}, err
+	}
+	return nil, Output{Summary: fmt.Sprintf("Evaluated scheduler for %s.", input.ProviderAccountID), Data: response}, nil
 }
 
 func (s *server) schedulerDispatch(ctx context.Context, _ *mcp.CallToolRequest, input schedulerInput) (*mcp.CallToolResult, Output, error) {
-	return s.scheduler(ctx, "/v1/scheduler/execute", input, "Dispatched")
+	response, err := s.scheduler(ctx, "/v1/scheduler/execute", input)
+	if err != nil {
+		return nil, Output{}, err
+	}
+	return nil, Output{Summary: dispatchSummary(input.ProviderAccountID, response), Data: response}, nil
 }
 
-func (s *server) scheduler(ctx context.Context, path string, input schedulerInput, verb string) (*mcp.CallToolResult, Output, error) {
+func (s *server) scheduler(ctx context.Context, path string, input schedulerInput) (map[string]any, error) {
 	var response map[string]any
 	body := map[string]string{"provider_account_id": input.ProviderAccountID, "current_revision": input.CurrentRevision}
 	if err := s.client.Do(ctx, http.MethodPost, path, body, &response); err != nil {
-		return nil, Output{}, err
+		return nil, err
 	}
-	return nil, Output{Summary: fmt.Sprintf("%s scheduler for %s.", verb, input.ProviderAccountID), Data: response}, nil
+	return response, nil
+}
+
+// dispatchSummary reports whether anything launched. The execute request also
+// succeeds when the scheduler holds back, and only a launch carries a run.
+func dispatchSummary(provider string, response map[string]any) string {
+	if run, ok := response["run"].(map[string]any); ok {
+		return fmt.Sprintf("Dispatched run %v for %s.", run["id"], provider)
+	}
+	result, _ := response["result"].(map[string]any)
+	reason := result["reason"]
+	// Set when capacity allows a run but no task could take it.
+	if selection, _ := result["task_selection_reason"].(string); selection != "" && result["decision"] == string(decision.Admit) {
+		reason = selection
+	}
+	return fmt.Sprintf("No job launched for %s: %v, %v.", provider, result["decision"], reason)
 }
 
 func readTool(name, title, description string) *mcp.Tool {

@@ -67,7 +67,7 @@
     </section>
 
     <section id="scheduler-banner" class="scheduler-banner" aria-live="polite" hidden>
-      <strong>Scheduler off</strong><span>Automatic dispatch is off. Configure jobs now, then review how to enable scheduling.</span><button id="scheduler-setup" class="quiet-button" type="button">Enable scheduling…</button>
+      <strong>Scheduler off</strong><span>Automatic dispatch is off. Configure jobs now, then review how to enable scheduling.</span><span id="scheduler-banner-primer" hidden> The window primer is on and runs independently.</span><button id="scheduler-setup" class="quiet-button" type="button">Enable scheduling…</button>
     </section>
 
     <section class="summary-rail" aria-label="Current capacity">
@@ -125,6 +125,22 @@
       <h2 id="settings-title">Settings</h2>
       <p>Automatic scheduling is <strong id="scheduling-state"></strong></p>
       <button type="button" class="quiet-button" id="scheduler-stop" hidden>Disable scheduling…</button>
+      <section id="account-settings">
+        <h3>Accounts</h3>
+        <p id="account-settings-note" role="status">Loading accounts…</p>
+        <div id="account-list"></div>
+        <button type="button" class="quiet-button" id="add-account">Add account…</button>
+      </section>
+      <section id="primer-settings" hidden>
+        <h3>Window primer</h3>
+        <p>Start a five-hour window with a small message. Uses allowance even when job scheduling is off.</p>
+        <div id="primer-accounts"></div>
+      </section>
+      <section id="reset-settings" hidden>
+        <h3>Banked resets</h3>
+        <p>What Redline does when a banked reset is about to expire.</p>
+        <div id="reset-accounts"></div>
+      </section>
     </form>
   </dialog>
   <dialog id="scheduler-stop-dialog" class="onboarding-dialog" aria-labelledby="scheduler-stop-title">
@@ -179,7 +195,7 @@
           <details class="field-note">
             <summary>Claude Duet · opt-in beta · macOS only</summary>
             <p>Install the native Claude Duet Mac app. Standalone CLI builds also need Xcode Command Line Tools. Grant Redline Accessibility access. <strong>Keep Duet running with Tasks and Settings → Usage → Claude Duet usage open.</strong> You can hide the app with ⌘H. Closing either window stops fresh readings and new launches.</p>
-            <p>Jobs can spill into your regular plan or paid credits. Verify the signed-in account before use. To opt in on the Mac, run <code>redline account add duet-mac --provider duet --duet-beta</code> and restart Redline.</p>
+            <p>Jobs can spill into your regular plan or paid credits. Verify the signed-in account before use. To opt in on the Mac, run <code>redline account add duet-mac --provider duet --duet-beta</code>.</p>
           </details>
           <div id="onboarding-accounts" class="onboarding-accounts"></div>
           <p id="onboarding-install-hint" role="status" hidden>Install a supported agent CLI on the computer running Redline, then select Refresh detection. You can also skip setup for now.</p>
@@ -284,6 +300,80 @@
         <div class="form-footer"><button id="delete-profile" class="danger-button" type="button" hidden>Delete</button><div><button id="reset-profile" class="quiet-button" type="button">Reset</button><button id="save-profile" class="primary-button" type="submit">Save profile</button></div></div>
       </form>
     </div>
+  </dialog>
+
+  <dialog id="primer-dialog" class="task-dialog primer-dialog" aria-labelledby="primer-dialog-title">
+    <form id="primer-form" novalidate>
+      <div class="dialog-head"><div><p class="eyebrow">5-HOUR WINDOW</p><h2 id="primer-dialog-title">Window primer</h2></div><button id="close-primer" type="button" aria-label="Close">×</button></div>
+      <div class="form-body">
+        <div id="primer-form-error" class="form-error" hidden></div>
+        <p id="primer-intro" class="field-wide primer-intro">Claude's 5-hour window starts with your first message. The primer sends one tiny message at a time you choose, so the window resets when it suits you. It never pings while a window is already open or a Redline job is running on this account.</p>
+        <label class="check-field field-wide"><input id="primer-enabled" type="checkbox"><span>Enable the window primer</span></label>
+        <fieldset class="field field-wide primer-modes"><legend>When to ping</legend>
+          <label class="check-field"><input id="primer-mode-schedule" type="radio" name="primer-mode" value="schedule" checked><span>At scheduled times</span></label>
+          <label class="check-field"><input id="primer-mode-reset" type="radio" name="primer-mode" value="reset"><span>After every reset (24/7)</span></label>
+          <small id="primer-mode-note" class="field-note"></small>
+        </fieldset>
+        <div id="primer-schedule-fields" class="field-wide primer-schedule">
+          <div class="field"><span>Times <i class="help" tabindex="0" data-help="Each time is when you want a window to start. Redline pings one minute later so the ping cannot land inside the previous window.">?</i></span><div id="primer-times" class="primer-times"></div><button id="add-primer-time" class="inline-button" type="button">+ Add time</button></div>
+        <label class="field"><span>Time zone</span><select id="primer-timezone"></select></label>
+          <fieldset class="field primer-days"><legend>Days</legend><div>
+            <label><input type="checkbox" data-primer-day value="mon"><span>Mon</span></label><label><input type="checkbox" data-primer-day value="tue"><span>Tue</span></label><label><input type="checkbox" data-primer-day value="wed"><span>Wed</span></label><label><input type="checkbox" data-primer-day value="thu"><span>Thu</span></label><label><input type="checkbox" data-primer-day value="fri"><span>Fri</span></label><label><input type="checkbox" data-primer-day value="sat"><span>Sat</span></label><label><input type="checkbox" data-primer-day value="sun"><span>Sun</span></label>
+          </div></fieldset>
+          <label class="field primer-catch-up"><span>Catch up after sleep (minutes) <i class="help" tabindex="0" data-help="If this Mac was asleep at a scheduled time, Redline still pings on wake within this many minutes. Later than that, the slot is skipped so the window does not start at the wrong time.">?</i></span><input id="primer-catch-up" type="number" min="0" max="360" step="5" value="45"></label>
+        </div>
+        <details class="advanced-fields field-wide"><summary>Message and model</summary><div class="advanced-grid">
+          <label class="field field-wide"><span>Prompt</span><input id="primer-prompt" maxlength="500" autocomplete="off" placeholder="Reply with only: ok"></label>
+          <label class="field"><span>Model <i class="help" tabindex="0" data-help="Choose a model available through the account’s CLI. For Antigravity, use a Claude model ID from agy models.">?</i></span><input id="primer-model" autocomplete="off" placeholder="haiku"></label>
+        </div></details>
+        <div class="field field-wide"><span>Recent pings</span><ul id="primer-history" class="primer-history"></ul></div>
+      </div>
+      <div class="form-footer"><div><button id="run-primer" class="quiet-button" type="button" title="Uses saved settings and spends allowance even if the primer is off">Ping now</button></div><div><button id="cancel-primer" class="quiet-button" type="button">Cancel</button><button id="save-primer" class="primary-button" type="submit">Save</button></div></div>
+    </form>
+  </dialog>
+
+  <dialog id="account-dialog" class="task-dialog primer-dialog" aria-labelledby="account-dialog-title">
+    <form id="account-form" novalidate>
+      <div class="dialog-head"><div><p class="eyebrow">ACCOUNTS</p><h2 id="account-dialog-title">Account</h2></div><button id="close-account" type="button" aria-label="Close">×</button></div>
+      <div class="form-body">
+        <div id="account-form-error" class="form-error" role="alert" hidden></div>
+        <label class="field account-new"><span>Provider</span><select id="account-provider"><option value="claude">Claude</option><option value="codex">Codex</option></select></label>
+        <label class="field account-new"><span>Login to watch</span><select id="account-card" aria-describedby="account-card-note"></select></label>
+        <small id="account-card-note" class="field-note field-wide account-new" role="status"></small>
+        <label class="field"><span>Name</span><input id="account-label" maxlength="60" autocomplete="off" placeholder="Work" aria-describedby="account-label-note"><small id="account-label-note" class="field-note">Shown instead of the ID. Don't use an email address.</small></label>
+        <label class="field account-new"><span>ID <small>required</small></span><input id="account-id" maxlength="63" autocomplete="off" spellcheck="false" placeholder="claude-work" aria-describedby="account-id-note"><small id="account-id-note" class="field-note">Lowercase letters, digits, dots, dashes and underscores. Can't be changed later.</small></label>
+        <small class="field-note field-wide account-new">Add API credits, Antigravity, Claude Duet and Claude Code profile accounts on the computer running Redline. Run <code>redline account</code> there to see how.</small>
+        <p id="account-status" class="field-wide primer-intro"></p>
+        <p id="account-sign-in" class="field-wide primer-intro"></p>
+        <div id="account-confirm" class="field-wide account-confirm" role="alertdialog" aria-labelledby="account-confirm-text" hidden>
+          <p id="account-confirm-text"></p>
+          <button id="account-confirm-yes" class="danger-button" type="button"></button>
+          <button id="account-confirm-no" class="quiet-button" type="button">Keep it</button>
+        </div>
+      </div>
+      <div class="form-footer"><div><button id="toggle-account" class="quiet-button" type="button"></button><button id="remove-account" class="danger-button" type="button">Remove…</button></div><div><button id="cancel-account" class="quiet-button" type="button">Cancel</button><button id="save-account" class="primary-button" type="submit">Save</button></div></div>
+    </form>
+  </dialog>
+
+  <dialog id="reset-dialog" class="task-dialog primer-dialog" aria-labelledby="reset-dialog-title">
+    <form id="reset-form" novalidate>
+      <div class="dialog-head"><div><p class="eyebrow">BANKED RESETS</p><h2 id="reset-dialog-title">Before a reset expires</h2></div><button id="close-reset" type="button" aria-label="Close">×</button></div>
+      <div class="form-body">
+        <div id="reset-form-error" class="form-error" role="alert" hidden></div>
+        <p id="reset-source" class="field-wide primer-intro"></p>
+        <fieldset id="reset-actions" class="field field-wide primer-modes"><legend>When a banked reset is about to expire</legend>
+          <label class="check-field"><input type="radio" name="reset-action" value="redeem"><span>Use it automatically</span></label>
+          <label class="check-field"><input type="radio" name="reset-action" value="notify"><span>Remind me</span></label>
+          <label class="check-field"><input type="radio" name="reset-action" value="off"><span>Do nothing</span></label>
+          <small id="reset-unavailable" class="field-note" hidden></small>
+          <small id="reset-action-note" class="field-note"></small>
+        </fieldset>
+        <label id="reset-lead-field" class="field"><span id="reset-lead-label">Time before expiry</span><input id="reset-lead" autocomplete="off" placeholder="1h" aria-describedby="reset-lead-note"><small id="reset-lead-note" class="field-note">For example 1h, 90m or 2d.</small></label>
+        <label class="field"><span>Early reminders</span><input id="reset-remind" autocomplete="off" placeholder="None" aria-describedby="reset-remind-note"><small id="reset-remind-note" class="field-note">Time before expiry, separated by commas, such as 3d, 24h. Leave blank for none.</small></label>
+        <small id="reset-notifications-note" class="field-note field-wide" hidden>Reminders won't be sent: notifications are off, or <code>reset.expiring</code> isn't in <code>notifications.events</code> in the config file.</small>
+      </div>
+      <div class="form-footer"><div><button id="clear-reset" class="quiet-button" type="button" hidden>Undo override</button></div><div><button id="cancel-reset" class="quiet-button" type="button">Cancel</button><button id="save-reset" class="primary-button" type="submit">Save</button></div></div>
+    </form>
   </dialog>
 
   <dialog id="runtime-dialog" class="task-dialog" aria-labelledby="runtime-dialog-title">

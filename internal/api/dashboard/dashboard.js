@@ -21,7 +21,13 @@ const duration = (nanos) => {
   const hours = nanos / 3.6e12;
   if (hours >= 24 && hours % 24 === 0) return `${hours/24}d minimum`;
   // Only whole hours read as hours; 90 minutes is "90m", not a rounded "2h".
-  return Number.isInteger(hours) ? `${hours}h minimum` : `${Math.round(nanos/6e10)}m minimum`;
+  if (Number.isInteger(hours)) return `${hours}h minimum`;
+  // The API accepts any positive duration, so name the interval in the largest
+  // unit that divides it exactly instead of rounding it to whole minutes.
+  for (const [unit, size] of [['m', 6e10], ['s', 1e9], ['ms', 1e6], ['us', 1e3]]) {
+    if (nanos % size === 0) return `${nanos/size}${unit} minimum`;
+  }
+  return `${nanos}ns minimum`;
 };
 const title = (value) => String(value || "").replace(/[_-]/g," ").replace(/\b\w/g,c=>c.toUpperCase());
 const dispatchTierLabel = (value) => ({behind:'Standard surplus',well_behind:'High surplus',expiring:'Near expiry',firesale:'Firesale (lots expiring)'}[value] || title(value));
@@ -402,15 +408,17 @@ async function considerFirstRun(data) {
   onboardingEvaluated = true;
   if (!data.tasks.length && !profiles.length && !onboardingStorage.get('dismissed') && !onboardingStorage.get('completed')) await openOnboarding(1);
 }
-function meter(label, remaining, reset) {
+// name is the window's accessible name when the visible label does not say
+// which window it is (a Duet balance such as "$5.00 left").
+function meter(label, remaining, reset, name = label) {
   const value = percent(remaining), tone = value < 15 ? "danger" : value < 35 ? "warn" : "";
-  return `<div><div class="meter-head"><span>${escapeHTML(label)}</span><b>${value}% left</b></div><progress class="meter-progress ${tone}" max="100" value="${value}" aria-label="${value}% remaining"></progress><div class="reset">Resets ${escapeHTML(relative(reset))} · ${escapeHTML(shortTime(reset))}</div></div>`;
+  return `<div><div class="meter-head"><span>${escapeHTML(label)}</span><b>${value}% left</b></div><progress class="meter-progress ${tone}" max="100" value="${value}" aria-label="${escapeHTML(name)}: ${value}% remaining"></progress><div class="reset">Resets ${escapeHTML(relative(reset))} · ${escapeHTML(shortTime(reset))}</div></div>`;
 }
 // A window whose clock has not started: full, with no reset time yet because
 // the provider starts the countdown on first use. Says how the clock runs
 // rather than showing a made-up reset.
 function notStartedMeter(label) {
-  return `<div data-testid="short-window-not-started"><div class="meter-head"><span>${escapeHTML(label)}</span><b>100% left</b></div><progress class="meter-progress" max="100" value="100" aria-label="100% remaining"></progress><div class="reset">Starts on first use · resets 5h after</div></div>`;
+  return `<div data-testid="short-window-not-started"><div class="meter-head"><span>${escapeHTML(label)}</span><b>100% left</b></div><progress class="meter-progress" max="100" value="100" aria-label="${escapeHTML(label)}: 100% remaining"></progress><div class="reset">Starts on first use · resets 5h after</div></div>`;
 }
 // Banked resets are on-demand refills of an exhausted window. Absent means the
 // provider did not report them, which is not the same as zero, so the row is
@@ -539,9 +547,41 @@ function policyControl(item, provider) {
   const options = Object.keys(policyCatalog).sort().map(name =>
     `<option value="${escapeHTML(name)}"${selected === name ? ' selected' : ''}>${escapeHTML(title(name))}</option>`
   ).join('');
+  // Without its own option a removed override would read as Default, and
+  // picking Default would then not register as a change.
+  const missing = selected && !policyCatalog[selected]
+    ? `<option value="${escapeHTML(selected)}" selected disabled>${escapeHTML(title(selected))} · not configured</option>` : '';
   const configured = policyCatalog[item.policy] || {};
   const reserve = configured.rolling_reserve == null ? '' : ` · preserves ${percent(configured.rolling_reserve)}% of the current window`;
-  return `<span class="policy-control"><label><span>Dispatch policy <i class="help" tabindex="0" data-help="Policies control how early Redline admits background work and how much short-window capacity it protects. Choose Default to follow YAML configuration.">?</i></span><select data-provider-policy="${escapeHTML(item.id)}" aria-label="${escapeHTML(title(provider))} dispatch policy"><option value=""${selected === '' ? ' selected' : ''}>Default · ${escapeHTML(title(defaultPolicy))}</option>${options}</select></label><small>Using ${escapeHTML(title(item.policy))} via ${escapeHTML(item.policy_source)}${escapeHTML(reserve)}</small></span>`;
+  return `<span class="policy-control"><label><span>Dispatch policy <i class="help" tabindex="0" data-help="Policies control how early Redline admits background work and how much short-window capacity it protects. Choose Default to follow YAML configuration.">?</i></span><select data-provider-policy="${escapeHTML(item.id)}" aria-label="${escapeHTML(title(provider))} dispatch policy"><option value=""${selected === '' ? ' selected' : ''}>Default · ${escapeHTML(title(defaultPolicy))}</option>${missing}${options}</select></label><small>Using ${escapeHTML(title(item.policy))} via ${escapeHTML(item.policy_source)}${escapeHTML(reserve)}</small></span>`;
+}
+const primerTime = (value, zone, weekday) => {
+  if (!value) return '—';
+  try { return new Intl.DateTimeFormat(undefined,{...(weekday ? {weekday:'short'} : {}),hour:'numeric',minute:'2-digit',timeZone:zone || undefined}).format(new Date(value)); }
+  catch { return shortTime(value); }
+};
+const primerClock = (value, zone) => primerTime(value, zone, true);
+const primerHour = (value, zone) => primerTime(value, zone, false);
+function primerOutcome(attempt) {
+  if (!attempt) return '';
+  if (attempt.outcome === 'fired') {
+    return {verified:'✓ opened a window',unverified:'⚠ sent, but no window opened',unknown:'sent, not confirmed',pending:'sent, confirming…'}[attempt.verification] || 'sent';
+  }
+  return {skipped:'skipped',failed:'✕ failed',running:'sending…'}[attempt.outcome] || attempt.outcome;
+}
+function primerSummary(item) {
+  const status = item.primer;
+  if (!status) return item.primer_error ? `<span class="primer-summary"><span class="primer-head"><span><b>Window primer</b><em>Unavailable</em></span></span><small class="primer-last failed">${escapeHTML(item.primer_error)}</small></span>` : '';
+  const settings = status.settings || {}, zone = status.timezone;
+  const on = settings.enabled;
+  const mode = settings.mode === 'reset' ? 'After every reset' : `At ${(settings.times || []).join(', ') || '—'}${settings.days?.length ? ` · ${settings.days.map(title).join(' ')}` : ''}`;
+  const next = on && status.next_ping_at ? `Next ping ${primerClock(status.next_ping_at, zone)}` : on ? 'No ping scheduled' : 'Off';
+  const unsupported = status.supported === false ? `<small class="primer-last unverified">${escapeHTML(status.unsupported_reason || 'Unsupported for this account.')}</small>` : '';
+  const forecast = on && status.forecast?.length
+    ? `<small class="primer-forecast">${status.forecast.slice(0,4).map(window => `${escapeHTML(primerHour(window.start, zone))}–${escapeHTML(primerHour(window.end, zone))}`).join(' · ')}</small>` : '';
+  const last = status.last_attempt;
+  const lastLine = last ? `<small class="primer-last ${escapeHTML(last.outcome)} ${escapeHTML(last.verification || '')}">Last ${escapeHTML(relative(last.started_at))}: ${escapeHTML(primerOutcome(last))}${last.reason ? ` — ${escapeHTML(last.reason)}` : ''}</small>` : '';
+  return `<span class="primer-summary${on ? ' on' : ''}"><span class="primer-head"><span><b>Window primer <i class="help" tabindex="0" data-help="Sends one tiny message so Claude's 5-hour window starts when you want it to. It skips when a window is already open or a Redline job is running on this account.">?</i></b><em>${escapeHTML(on ? mode : 'Off')}</em></span><button type="button" class="inline-button" data-primer-configure="${escapeHTML(item.id)}">Configure</button></span>${on ? `<small>${escapeHTML(next)} · ${escapeHTML(zone)}</small>` : ''}${unsupported}${forecast}${lastLine}</span>`;
 }
 function concurrencyStatus(item) {
   const active = item.active_runs || 0, maximum = item.max_concurrent_runs || 1;
@@ -817,18 +857,20 @@ function providerCompact(item) {
     else if (snap.short_window_not_started) windows.push(notStartedMeter(`${lastKnown}5-hour window`));
     else if (snap.short_window_unavailable) windows.push('<div data-testid="short-window-unavailable"><div class="meter-head"><span>5-hour window</span><b>unavailable</b></div><div class="reset">Reset time unavailable · dispatch holds until readable</div></div>');
     const duetCredit = item.display_balance;
-    if (snap.weekly) windows.push(meter(`${lastKnown}${duetCredit || (monthly ? 'monthly subscription' : 'weekly allowance')}`,snap.weekly.remaining,snap.weekly.resets_at));
+    const accountWindow = monthly ? 'monthly subscription' : 'weekly allowance';
+    if (snap.weekly) windows.push(meter(`${lastKnown}${duetCredit || accountWindow}`,snap.weekly.remaining,snap.weekly.resets_at,`${lastKnown}${accountWindow}${duetCredit ? ` (${duetCredit})` : ''}`));
     else if (snap.weekly_unavailable) windows.push(`<div data-testid="weekly-not-reported"><div class="meter-head"><span>weekly allowance</span><b>not reported</b></div><div class="reset">Weekly limit not reported for this account · ${item.weekly_policy === 'session_only' ? 'session-only scheduling' : 'dispatch holds'}</div></div>`);
     (snap.allowances || []).filter(window => window.scope === 'model').forEach(window => {
-      const label = `${lastKnown}${window.source_label || title(window.key)}${window.reset_inferred ? ' · reset inferred' : ''}`;
-      windows.push(meter(label,window.remaining,window.resets_at));
+      const model = `${lastKnown}${window.source_label || title(window.key)}`, inferred = window.reset_inferred ? ' · reset inferred' : '';
+      const period = { weekly: ' weekly allowance', monthly: ' monthly allowance' }[window.role] || '';
+      windows.push(meter(`${model}${inferred}`,window.remaining,window.resets_at,`${model}${period}${inferred}`));
     });
     const resets = bankedResets(snap);
     if (resets) windows.push(resets);
     const pending = pendingResetDetail(item);
     if (pending) windows.push(pending);
     const decisionDetail = `<span class="decision-detail ${escapeHTML(pressure.tone)}"><b>${escapeHTML(pressure.label)}</b><span>${escapeHTML(pressure.detail)}${item.latest_decision_at ? ` · checked ${escapeHTML(relative(item.latest_decision_at))}` : ''}</span></span>`;
-    details = `${decisionDetail}${policyControl(item, provider)}${concurrencyStatus(item)}<div class="meters">${windows.join('')}</div>`;
+    details = `${decisionDetail}${policyControl(item, provider)}${primerSummary(item)}${concurrencyStatus(item)}<div class="meters">${windows.join('')}</div>`;
   }
   const cached = capacityCache.get(item.id);
   // Empirical capacity is estimated per weekly window; it has no meaning for
@@ -1059,6 +1101,12 @@ function wireProviderDetails() {
       }
     });
   });
+  document.querySelectorAll('[data-primer-configure]').forEach(button => {
+    button.addEventListener('click', event => {
+      event.stopPropagation();
+      openPrimer(event.currentTarget.dataset.primerConfigure);
+    });
+  });
   document.querySelectorAll('[data-provider-concurrency-reset]').forEach(button => {
     button.addEventListener('click', async event => {
       event.stopPropagation();
@@ -1284,9 +1332,19 @@ function render(data) {
   $('#policy').textContent = policies.size > 1 ? 'per provider' : ([...policies][0] || data.active_policy || '—');
   $('#next-check').textContent = data.scheduler.next_cycle_at ? relative(data.scheduler.next_cycle_at) : data.scheduler.enabled ? 'starting' : 'disabled';
   $('#settings').hidden = false;
+  const eligible = data.providers.filter(item => item.primer);
+  $('#primer-settings').hidden = !eligible.length;
+  $('#primer-accounts').innerHTML = eligible.map(item => {
+    const { settings, supported, antigravity_partner } = item.primer;
+    const state = supported === false ? 'Unavailable' : !settings.enabled ? 'Off' : settings.mode === 'reset' ? 'After every reset' : settings.times.join(', ');
+    const name = antigravity_partner ? 'Antigravity · Claude and GPT' : 'Claude Code';
+    return `<button type="button" class="quiet-button" data-primer-account="${escapeHTML(item.id)}"><span>${name}<small>${escapeHTML(item.label || item.id)}</small></span><b>${escapeHTML(state)} ›</b></button>`;
+  }).join('');
+  renderResetAccounts(data.providers);
   $('#scheduling-state').textContent = data.scheduler.enabled ? 'on' : 'off';
   $('#scheduler-stop').hidden = !data.scheduler.enabled;
   $('#scheduler-banner').hidden = data.scheduler.enabled;
+  $('#scheduler-banner-primer').hidden = !data.providers.some(provider => provider.primer?.settings?.enabled);
   $('#scheduler-banner span').textContent = data.tasks.some(task => task.enabled && task.state === 'queued')
     ? 'Automatic dispatch is off. Queued jobs will wait until you enable scheduling.'
     : 'Automatic dispatch is off. Configure jobs now, then review how to enable scheduling.';
@@ -1553,6 +1611,338 @@ async function deleteRuntimeConnection() {
     $('#profile-runtime-profile').innerHTML=''; $('#profile-runtime-project').innerHTML='';
     $('#profile-hermes-status').textContent='Choose or import a connection to discover profiles, projects, and models.';
   } catch(error) { showRuntimeError(error.message); }
+}
+const RESET_ACTIONS = { redeem:'Use automatically', notify:'Remind me', off:'Do nothing' };
+const resetAction = values => `${RESET_ACTIONS[values.on_expiry] || values.on_expiry}${values.on_expiry === 'off' ? '' : ` ${values.redeem_lead} before`}`;
+let editingReset = '', resetLoadSeq = 0, resetSettings = null, savingReset = false;
+function renderResetAccounts(providers) {
+  const accounts = providers.filter(item => item.banked_reset_settings);
+  $('#reset-settings').hidden = !accounts.length;
+  $('#reset-accounts').innerHTML = accounts.map(item => {
+    const settings = item.banked_reset_settings;
+    const blocked = settings.on_expiry === 'redeem' && !settings.automatic_available;
+    return `<button type="button" class="quiet-button" data-reset-account="${escapeHTML(item.id)}"><span>${escapeHTML(title(item.provider))}<small>${escapeHTML(item.label || item.id)}</small></span><b>${escapeHTML(blocked ? 'Automatic use unavailable' : resetAction(settings))} ›</b></button>`;
+  }).join('');
+}
+function showResetError(message) {
+  $('#reset-form-error').hidden = !message; $('#reset-form-error').textContent = message || '';
+}
+const selectedResetAction = () => document.querySelector('[name="reset-action"]:checked')?.value || '';
+function syncResetAction() {
+  const action = selectedResetAction();
+  $('#reset-lead-field').hidden = action === 'off';
+  $('#reset-lead-label').textContent = action === 'redeem' ? 'Use it this long before expiry' : 'Remind me this long before expiry';
+  $('#reset-action-note').textContent = {
+    redeem:'Redline uses the reset even if you have plenty of allowance left, and even if the account is paused. A reset already this close to expiry is used at the next usage check. Redline also plans around the earlier refill, so jobs may run sooner.',
+    notify:'Redline tells you to use the reset yourself. It never uses it for you.',
+    off:'The reset expires unless you use it. Early reminders are still sent.',
+  }[action] || '';
+}
+function lockResetForm(locked) {
+  document.querySelectorAll('#reset-form input, #save-reset, #clear-reset').forEach(control => { control.disabled = locked; });
+}
+function unlockResetForm() {
+  lockResetForm(!resetSettings.editable);
+  if (!resetSettings.automatic_available) document.querySelector('[name="reset-action"][value="redeem"]').disabled = true;
+}
+function fillResetForm(settings) {
+  resetSettings = settings;
+  const from = { override:'Saved here. This replaces the config file for this account.', config:'Set in the config file.', default:'Using the default.' };
+  $('#reset-source').textContent = from[settings.source] || '';
+  const choice = [...document.querySelectorAll('[name="reset-action"]')].find(input => input.value === settings.on_expiry);
+  if (choice) choice.checked = true;
+  $('#reset-lead').value = settings.redeem_lead;
+  $('#reset-remind').value = settings.remind_before.join(', ');
+  $('#reset-notifications-note').hidden = settings.reminders_enabled;
+  $('#clear-reset').hidden = settings.source !== 'override';
+  $('#clear-reset').textContent = `Go back to ${settings.configured.source === 'config' ? 'config file' : 'default'} (${resetAction(settings.configured)})`;
+  unlockResetForm();
+  $('#reset-unavailable').hidden = settings.automatic_available;
+  $('#reset-unavailable').textContent = settings.automatic_available ? '' : `Automatic use is unavailable. ${settings.automatic_unavailable_reason}`;
+  if (!settings.editable) showResetError('View only. To change this, open the dashboard on the computer running Redline from the Mac app or with "redline dashboard". If this is that computer, reopen it that way once.');
+  syncResetAction();
+}
+const resetSettingsPath = id => `/v1/providers/${encodeURIComponent(id)}/banked-resets/settings`;
+async function openResetSettings(providerID) {
+  // As with the primer, nothing can be saved until this account has loaded.
+  const token = ++resetLoadSeq;
+  editingReset = providerID; showResetError(''); lockResetForm(true);
+  $('#reset-form').reset();
+  $('#reset-source').textContent = 'Loading…';
+  $('#clear-reset').hidden = true; $('#reset-unavailable').hidden = true; $('#reset-notifications-note').hidden = true;
+  syncResetAction();
+  const account = latestDashboard?.providers.find(item => item.id === providerID);
+  $('#reset-dialog-title').textContent = `Before a reset expires · ${account?.label || providerID}`;
+  $('#reset-dialog').showModal();
+  try {
+    const settings = await apiRequest(resetSettingsPath(providerID));
+    if (token === resetLoadSeq) fillResetForm(settings);
+  } catch (error) {
+    if (token !== resetLoadSeq) return;
+    $('#reset-source').textContent = '';
+    showResetError(`Could not load banked reset settings: ${error.message}`);
+  }
+}
+async function changeResetSettings(options) {
+  // A sent change can't be taken back, so Cancel waits for its result.
+  const setSaving = saving => { savingReset = saving; $('#cancel-reset').disabled = saving; $('#close-reset').disabled = saving; };
+  showResetError(''); lockResetForm(true); setSaving(true);
+  try {
+    await apiRequest(resetSettingsPath(editingReset), options);
+  } catch (error) { showResetError(error.message); unlockResetForm(); return; }
+  finally { setSaving(false); }
+  $('#reset-dialog').close();
+  await refresh();
+}
+function saveResetSettings(event) {
+  event.preventDefault();
+  // "Do nothing" hides this field, so keep the loaded value.
+  const lead = selectedResetAction() === 'off' ? resetSettings.redeem_lead : $('#reset-lead').value.trim();
+  if (!lead) { showResetError('Enter how long before expiry, for example 1h.'); return; }
+  changeResetSettings({method:'PUT', body:JSON.stringify({
+    on_expiry:selectedResetAction(), redeem_lead:lead,
+    remind_before:$('#reset-remind').value.split(',').map(value => value.trim()).filter(Boolean),
+  })});
+}
+const ACCOUNT_STATES = { ok:'On', stale:'Out of date', signed_out:'Signed out', error:"Can't read usage", no_data:'Waiting for first reading' };
+let accountsView = { accounts:[] }, accountsLoadSeq = 0, editingAccount = null, savingAccount = false, cardLoadSeq = 0, confirmedChange = null, confirmOpener = null;
+const accountName = account => account.label || account.id;
+function accountState(account) {
+  if (account.pending) return 'Restart needed';
+  return account.disabled ? 'Off' : ACCOUNT_STATES[account.status] || 'On';
+}
+function renderAccountList(view) {
+  accountsView = view;
+  const note = $('#account-settings-note');
+  note.textContent = view.restart_required ? 'The accounts file was changed outside Redline. Restart Redline to apply that.' : '';
+  note.hidden = !note.textContent;
+  $('#account-list').innerHTML = view.accounts.map(account => {
+    const problem = !account.disabled && ['signed_out','error'].includes(account.status);
+    return `<button type="button" class="quiet-button" data-account="${escapeHTML(account.id)}"><span>${escapeHTML(accountName(account))}<small>${escapeHTML(title(account.provider))}${account.label ? ` · ${escapeHTML(account.id)}` : ''}</small></span><b${problem ? ' class="problem"' : ''}>${escapeHTML(accountState(account))} ›</b></button>`;
+  }).join('');
+}
+async function loadAccounts() {
+  const token = ++accountsLoadSeq;
+  try {
+    const view = await apiRequest('/v1/accounts');
+    if (token === accountsLoadSeq) renderAccountList(view);
+  } catch (error) {
+    if (token !== accountsLoadSeq) return;
+    $('#account-settings-note').hidden = false;
+    $('#account-settings-note').textContent = `Could not load accounts: ${error.message}`;
+  }
+}
+function showAccountError(message) {
+  $('#account-form-error').hidden = !message; $('#account-form-error').textContent = message || '';
+}
+function closeAccountConfirm() {
+  confirmedChange = null; $('#account-confirm').hidden = true;
+}
+function openAccount(account) {
+  editingAccount = account;
+  const adding = !account, locked = !adding && account.origin !== 'managed';
+  $('#account-form').reset(); showAccountError(''); closeAccountConfirm();
+  $('#account-dialog-title').textContent = adding ? 'Add account' : accountName(account);
+  document.querySelectorAll('.account-new').forEach(element => { element.hidden = !adding; });
+  $('#account-status').hidden = $('#account-sign-in').hidden = adding;
+  $('#toggle-account').hidden = $('#remove-account').hidden = adding || locked;
+  $('#save-account').hidden = locked; $('#account-label').disabled = locked;
+  $('#save-account').textContent = adding ? 'Add account' : 'Save';
+  if (adding) loadAccountCards();
+  else {
+    $('#account-label').value = account.label || '';
+    $('#toggle-account').textContent = account.disabled ? 'Turn on' : 'Turn off…';
+    const error = !account.disabled && account.last_error ? ` · ${account.last_error}` : '';
+    $('#account-status').textContent = `${title(account.provider)} · ${account.id} · ${accountState(account)}${error}`;
+    $('#account-sign-in').textContent = account.sign_in || '';
+    if (locked) showAccountError('View only. This account is still in the config file. The Redline service log says why it could not be moved.');
+  }
+  $('#account-dialog').showModal();
+}
+async function loadAccountCards() {
+  const token = ++cardLoadSeq, provider = $('#account-provider').value, select = $('#account-card'), note = $('#account-card-note');
+  const defaultLogin = `<option value="">Default ${escapeHTML(title(provider))} login</option>`;
+  select.innerHTML = defaultLogin; note.textContent = 'Looking for more logins in OpenUsage…';
+  let found;
+  try { found = await apiRequest(`/v1/accounts/discover/${provider}`); }
+  catch (error) { found = { error:error.message }; }
+  if (token !== cardLoadSeq) return;
+  const chosen = select.value;
+  // OpenUsage's bare provider card is the default login, listed above.
+  const cards = (found.cards || []).filter(card => card.id !== provider);
+  select.innerHTML = defaultLogin + cards.map(card => `<option value="${escapeHTML(card.id)}"${card.linked_account ? ' disabled' : ''}>${escapeHTML(card.id)}${card.plan ? ` · ${escapeHTML(card.plan)}` : ''}${card.linked_account ? ` · used by ${escapeHTML(card.linked_account)}` : ''}</option>`).join('');
+  select.value = chosen;
+  note.textContent = found.error || (cards.length ? '' : found.hint || '');
+}
+async function changeAccount(path, options) {
+  // A sent change can't be taken back, so closing waits for its result.
+  const controls = document.querySelectorAll('#account-form button, #account-form input, #account-form select');
+  const setSaving = saving => { savingAccount = saving; controls.forEach(control => { control.disabled = saving; }); };
+  const account = editingAccount, focused = confirmedChange ? confirmOpener : document.activeElement;
+  showAccountError(''); setSaving(true);
+  let view;
+  try { view = await apiRequest(path, options); }
+  catch (error) { showAccountError(error.message); return; }
+  finally {
+    setSaving(false); closeAccountConfirm();
+    if (!view) focused?.focus();
+  }
+  accountsLoadSeq++; // an older list must not replace this one
+  renderAccountList(view);
+  if (editingAccount === account) $('#account-dialog').close();
+  // The list was rebuilt, so the button that opened the dialog is gone.
+  if ($('#settings-dialog').open && !$('#account-dialog').open) {
+    const id = account ? account.id : JSON.parse(options.body).id;
+    (document.querySelector(`[data-account="${CSS.escape(id)}"]`) || $('#add-account')).focus();
+  }
+  await refresh();
+}
+const accountPath = () => `/v1/accounts/${encodeURIComponent(editingAccount.id)}`;
+function saveAccount(event) {
+  event.preventDefault();
+  const label = $('#account-label').value.trim();
+  if (editingAccount) { changeAccount(accountPath(), {method:'PATCH', body:JSON.stringify({label})}); return; }
+  const id = $('#account-id').value.trim(), card = $('#account-card').value;
+  if (!id) { showAccountError('Enter an ID, for example claude-work.'); return; }
+  changeAccount('/v1/accounts', {method:'POST', body:JSON.stringify({
+    id, provider:$('#account-provider').value, ...(label && {label}), ...(card && {openusage_card:card, usage_source:'openusage'}),
+  })});
+}
+function confirmAccountChange(opener, text, action, change) {
+  confirmedChange = change; confirmOpener = opener;
+  $('#account-confirm-text').textContent = text; $('#account-confirm-yes').textContent = action;
+  $('#account-confirm').hidden = false; $('#account-confirm-no').focus();
+}
+function lostResetsWarning() {
+  const resets = latestDashboard?.providers.find(item => item.id === editingAccount.id)?.banked_reset_settings;
+  return resets?.on_expiry === 'redeem' ? ' Banked resets on this account will expire unused unless you use them yourself.' : '';
+}
+function toggleAccount() {
+  const path = accountPath(), send = disabled => changeAccount(path, {method:'PATCH', body:JSON.stringify({disabled})});
+  if (editingAccount.disabled) { send(false); return; }
+  confirmAccountChange($('#toggle-account'), `Redline will stop checking usage and starting jobs on this account.${lostResetsWarning()} Running jobs finish. You can turn it back on at any time.`, 'Turn off', () => send(true));
+}
+function removeAccount() {
+  const path = accountPath();
+  confirmAccountChange($('#remove-account'), `Redline will forget this account and its settings here.${lostResetsWarning()} Past jobs and usage history are kept, and you stay signed in to the provider.`, 'Remove account', () => changeAccount(path, {method:'DELETE'}));
+}
+let editingPrimer = '', editingPrimerZone = '', primerLoadSeq = 0;
+const PRIMER_DAYS = ['mon','tue','wed','thu','fri','sat','sun'];
+function showPrimerError(message) {
+  $('#primer-form-error').hidden = !message; $('#primer-form-error').textContent = message || '';
+}
+function primerTimezones(selected) {
+  const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  let zones = [];
+  try { zones = Intl.supportedValuesOf('timeZone'); } catch { zones = []; }
+  const choices = new Set([local, selected, 'UTC', ...zones].filter(Boolean));
+  return [`<option value="">Service local time</option>`,
+    ...[...choices].map(zone => `<option value="${escapeHTML(zone)}"${zone === selected ? ' selected' : ''}>${escapeHTML(zone)}${zone === local ? ' (this browser)' : ''}</option>`)].join('');
+}
+function syncPrimerMode() {
+  const reset = $('#primer-mode-reset').checked;
+  $('#primer-schedule-fields').hidden = reset;
+  $('#primer-mode-note').textContent = reset
+    ? 'Starts now if no window is open, then pings one minute after each reset, including overnight.'
+    : 'Pings a minute after each time so a window starts then. Times that fall inside an open window are skipped.';
+}
+function renderPrimerTimes(times) {
+  const rows = (times.length ? times : ['06:00']).map((value, index) =>
+    `<span class="primer-time-row"><input type="time" value="${escapeHTML(value)}" data-primer-time aria-label="Ping time ${index + 1}" required><button type="button" class="quiet-button" data-primer-remove-time aria-label="Remove time"${times.length <= 1 ? ' disabled' : ''}>×</button></span>`
+  ).join('');
+  $('#primer-times').innerHTML = rows;
+  $('#primer-times').querySelectorAll('[data-primer-remove-time]').forEach((button, index) => button.addEventListener('click', () => {
+    renderPrimerTimes(primerTimeRows().filter((_, i) => i !== index));
+  }));
+}
+// Rows keep blanks so indexes line up with what is on screen; saving drops them.
+const primerTimeRows = () => [...document.querySelectorAll('[data-primer-time]')].map(input => input.value);
+const currentPrimerTimes = () => primerTimeRows().filter(Boolean);
+function renderPrimerHistory(attempts, zone) {
+  $('#primer-history').innerHTML = attempts.length
+    ? attempts.map(attempt => `<li class="${escapeHTML(attempt.outcome)} ${escapeHTML(attempt.verification || '')}"><b>${escapeHTML(primerClock(attempt.started_at, zone))}</b><span>${escapeHTML(title(attempt.trigger))} · ${escapeHTML(primerOutcome(attempt))}</span><small>${escapeHTML(attempt.reason || '')}</small></li>`).join('')
+    : '<li class="empty">No pings yet.</li>';
+}
+async function openPrimer(providerID) {
+  // Saving is only allowed once this provider's settings have loaded, so a
+  // failed or stale load can never be written back as if it were real.
+  const token = ++primerLoadSeq;
+  editingPrimer = providerID; showPrimerError('');
+  $('#save-primer').disabled = true; $('#run-primer').disabled = true;
+  $('#primer-dialog-title').textContent = `Window primer · ${providerID}`;
+  $('#primer-dialog').showModal();
+  try {
+    const [status, history] = await Promise.all([
+      apiRequest(`/v1/providers/${encodeURIComponent(providerID)}/primer`),
+      apiRequest(`/v1/providers/${encodeURIComponent(providerID)}/primer/history?limit=10`),
+    ]);
+    if (token !== primerLoadSeq) return;
+    const settings = status.settings || {};
+    editingPrimerZone = status.timezone || '';
+    $('#primer-intro').textContent = (status.antigravity_partner
+      ? 'Antigravity uses a Claude message to start the shared Claude and GPT window. First use can also start the weekly clock.'
+      : 'Claude Code sends a small message to start your five-hour window.') +
+      ' This uses allowance even when job scheduling is off. Redline skips open windows and active jobs.';
+    $('#primer-prompt').readOnly = !!status.antigravity_partner;
+    $('#primer-model').placeholder = status.antigravity_partner ? 'Claude model ID from agy models' : 'haiku';
+    $('#primer-enabled').disabled = status.supported === false && !settings.enabled;
+    $('#primer-enabled').checked = !!settings.enabled;
+    $(settings.mode === 'reset' ? '#primer-mode-reset' : '#primer-mode-schedule').checked = true;
+    renderPrimerTimes(settings.times || []);
+    const days = settings.days?.length ? settings.days : PRIMER_DAYS;
+    document.querySelectorAll('[data-primer-day]').forEach(box => { box.checked = days.includes(box.value); });
+    $('#primer-timezone').innerHTML = primerTimezones(settings.timezone || '');
+    $('#primer-prompt').value = settings.prompt || '';
+    $('#primer-model').value = settings.model || '';
+    $('#primer-catch-up').value = Math.round((settings.catch_up_seconds || 0) / 60);
+    syncPrimerMode();
+    renderPrimerHistory(history || [], status.timezone);
+    if (status.supported === false) showPrimerError(status.unsupported_reason || 'The window primer is unsupported for this account.');
+    $('#save-primer').disabled = false; $('#run-primer').disabled = status.supported === false;
+  } catch (error) {
+    if (token === primerLoadSeq) showPrimerError(`Could not load primer settings: ${error.message}`);
+  }
+}
+function primerPayload() {
+  const days = [...document.querySelectorAll('[data-primer-day]:checked')].map(box => box.value);
+  return {
+    enabled:$('#primer-enabled').checked,
+    mode:$('#primer-mode-reset').checked ? 'reset' : 'schedule',
+    times:currentPrimerTimes(), days,
+    timezone:$('#primer-timezone').value,
+    prompt:$('#primer-prompt').value, model:$('#primer-model').value,
+    catch_up_seconds:Math.max(0,Math.round(Number($('#primer-catch-up').value || 0) * 60)),
+  };
+}
+async function savePrimer(event) {
+  event.preventDefault(); showPrimerError('');
+  const payload = primerPayload();
+  if (payload.mode === 'schedule' && !payload.days.length) { showPrimerError('Choose at least one day.'); return; }
+  if (payload.mode === 'schedule' && !payload.times.length) { showPrimerError('Add at least one time.'); return; }
+  // Requests belong to the dialog as opened; once it is reopened (token
+  // changed) their results must not touch the new form.
+  const token = primerLoadSeq, provider = editingPrimer;
+  $('#save-primer').disabled = true;
+  try {
+    await apiRequest(`/v1/providers/${encodeURIComponent(provider)}/primer`, {method:'PATCH', body:JSON.stringify(payload)});
+    if (token === primerLoadSeq) $('#primer-dialog').close();
+    await refresh();
+  } catch (error) { if (token === primerLoadSeq) showPrimerError(error.message); }
+  finally { if (token === primerLoadSeq) $('#save-primer').disabled = false; }
+}
+async function runPrimerNow() {
+  showPrimerError(''); $('#run-primer').disabled = true;
+  const token = primerLoadSeq, provider = editingPrimer, zone = editingPrimerZone;
+  try {
+    const attempt = await apiRequest(`/v1/providers/${encodeURIComponent(provider)}/primer/run`, {method:'POST', body:'{}'});
+    const history = await apiRequest(`/v1/providers/${encodeURIComponent(provider)}/primer/history?limit=10`);
+    if (token === primerLoadSeq) {
+      renderPrimerHistory(history || [], zone);
+      if (attempt?.outcome === 'failed') showPrimerError(attempt.reason || 'The ping failed.');
+    }
+    await refresh();
+  } catch (error) { if (token === primerLoadSeq) showPrimerError(error.message); }
+  finally { if (token === primerLoadSeq) $('#run-primer').disabled = false; }
 }
 function showTaskError(message, field) {
   $('#task-form-error').hidden = !message; $('#task-form-error').textContent = message || '';
@@ -2027,6 +2417,12 @@ $('#task-template').addEventListener('change',applyTaskTemplate);
 $('#task-type').addEventListener('change',syncIntervalField);
 $('#task-schedule').addEventListener('change',syncNewTaskActivation);
 $('#task-enabled').addEventListener('change',syncNewTaskActivation);
+$('#primer-form').addEventListener('submit', savePrimer);
+$('#close-primer').addEventListener('click',() => $('#primer-dialog').close());
+$('#cancel-primer').addEventListener('click',() => $('#primer-dialog').close());
+$('#run-primer').addEventListener('click', runPrimerNow);
+$('#add-primer-time').addEventListener('click',() => renderPrimerTimes([...primerTimeRows(), '']));
+document.querySelectorAll('[name="primer-mode"]').forEach(input => input.addEventListener('change', syncPrimerMode));
 $('#close-task').addEventListener('click',() => $('#task-dialog').close());
 $('#cancel-task').addEventListener('click',() => $('#task-dialog').close());
 $('#toggle-task').addEventListener('click',toggleTask);
@@ -2075,7 +2471,36 @@ $('#scheduler-enable').addEventListener('click',async () => {
   } catch (error) { schedulerError(error.message); }
   finally { button.disabled = false; }
 });
-$('#settings').addEventListener('click', () => $('#settings-dialog').showModal());
+$('#primer-accounts').addEventListener('click', event => {
+  const button = event.target.closest('[data-primer-account]');
+  if (button) openPrimer(button.dataset.primerAccount);
+});
+$('#reset-accounts').addEventListener('click', event => {
+  const button = event.target.closest('[data-reset-account]');
+  if (button) openResetSettings(button.dataset.resetAccount);
+});
+$('#reset-form').addEventListener('submit', saveResetSettings);
+$('#clear-reset').addEventListener('click',() => changeResetSettings({method:'DELETE'}));
+$('#close-reset').addEventListener('click',() => $('#reset-dialog').close());
+$('#cancel-reset').addEventListener('click',() => $('#reset-dialog').close());
+$('#reset-dialog').addEventListener('cancel', event => { if (savingReset) event.preventDefault(); });
+document.querySelectorAll('[name="reset-action"]').forEach(input => input.addEventListener('change', syncResetAction));
+$('#settings').addEventListener('click', () => { $('#settings-dialog').showModal(); loadAccounts(); });
+$('#account-list').addEventListener('click', event => {
+  const button = event.target.closest('[data-account]');
+  const account = button && accountsView.accounts.find(item => item.id === button.dataset.account);
+  if (account) openAccount(account);
+});
+$('#add-account').addEventListener('click',() => openAccount(null));
+$('#account-form').addEventListener('submit', saveAccount);
+$('#account-provider').addEventListener('change', loadAccountCards);
+$('#toggle-account').addEventListener('click', toggleAccount);
+$('#remove-account').addEventListener('click', removeAccount);
+$('#account-confirm-yes').addEventListener('click',() => confirmedChange?.());
+$('#account-confirm-no').addEventListener('click',() => { closeAccountConfirm(); confirmOpener?.focus(); });
+$('#close-account').addEventListener('click',() => $('#account-dialog').close());
+$('#cancel-account').addEventListener('click',() => $('#account-dialog').close());
+$('#account-dialog').addEventListener('cancel', event => { if (savingAccount) event.preventDefault(); });
 $('#scheduler-stop').addEventListener('click',() => {
   $('#settings-dialog').close();
   $('#scheduler-stop-dialog').returnValue = '';
