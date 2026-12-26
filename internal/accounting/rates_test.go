@@ -184,6 +184,11 @@ func TestClaudeFiveXRateCard(t *testing.T) {
 		{"claude-opus-5-5", 4, 5, 8, .2, 20},
 		{"anthropic-cli/claude-opus-5-5", 4, 5, 8, .2, 20},
 		{"claude-sonnet-5-5", 2, 2.5, 4, .1, 10},
+		{"claude-opus-5-6", 4, 5, 8, .2, 20},
+		{"anthropic-cli/claude-opus-5-6", 4, 5, 8, .2, 20},
+		{"claude-opus-5-60", 5, 6.25, 10, .5, 25},
+		{"claude-sonnet-5-6", 2, 2.5, 4, .1, 10},
+		{"claude-sonnet-5-6-20261224", 2, 2.5, 4, .1, 10},
 		{"claude-opus-5", 5, 6.25, 10, .5, 25},
 		{"claude-fable-5-1", 10, 12.5, 20, 1, 50},
 		// A dated base ID must not be read as a 5.2 point release.

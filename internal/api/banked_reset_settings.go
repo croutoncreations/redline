@@ -202,6 +202,7 @@ func (s *Server) authorizeBankedResetChange(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) updateBankedResetSettings(w http.ResponseWriter, r *http.Request) {
+	before := s.live.Load()
 	if !s.authorizeBankedResetChange(w, r) {
 		return
 	}
@@ -220,6 +221,14 @@ func (s *Server) updateBankedResetSettings(w http.ResponseWriter, r *http.Reques
 	}
 	if body.OnExpiry == "" || body.RedeemLead == "" || body.RemindBefore == nil {
 		writeJSON(w, http.StatusBadRequest, problem{Error: "on_expiry, redeem_lead and remind_before are required"})
+		return
+	}
+	// Serialize the write with removal, but never hold the lock while
+	// reading a request body. The ID could now name a new account.
+	accountsMu.Lock()
+	defer accountsMu.Unlock()
+	if before != s.live.Load() {
+		writeJSON(w, http.StatusConflict, problem{Error: "accounts changed, reload and try again"})
 		return
 	}
 	provider := s.cfg().Providers[id]
@@ -251,6 +260,8 @@ func (s *Server) updateBankedResetSettings(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) clearBankedResetSettings(w http.ResponseWriter, r *http.Request) {
+	accountsMu.Lock()
+	defer accountsMu.Unlock()
 	if !s.authorizeBankedResetChange(w, r) {
 		return
 	}

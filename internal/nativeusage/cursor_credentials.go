@@ -131,7 +131,17 @@ func (s CursorStateDB) Value(ctx context.Context, key string) (string, error) {
 	if _, err := os.Stat(s.Path); err != nil {
 		return "", nil
 	}
-	dsn := (&url.URL{Scheme: "file", Path: s.Path, RawQuery: "mode=ro&_pragma=busy_timeout(2000)&_pragma=query_only(1)"}).String()
+	// A file URI path must start with "/", or SQLite reads what comes first
+	// (a Windows drive letter) as the URI's authority and rejects it.
+	absolute, err := filepath.Abs(s.Path)
+	if err != nil {
+		return "", fmt.Errorf("open Cursor state database: %w", err)
+	}
+	uriPath := filepath.ToSlash(absolute)
+	if !strings.HasPrefix(uriPath, "/") {
+		uriPath = "/" + uriPath
+	}
+	dsn := (&url.URL{Scheme: "file", Path: uriPath, RawQuery: "mode=ro&_pragma=busy_timeout(2000)&_pragma=query_only(1)"}).String()
 	database, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return "", fmt.Errorf("open Cursor state database: %w", err)
