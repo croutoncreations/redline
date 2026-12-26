@@ -235,6 +235,9 @@ func summaryFromJSON(value any) string {
 
 func links(summary string) []domain.RunArtifact {
 	var result []domain.RunArtifact
+	// A markdown link whose text is a URL, "[url](url)", has no space between
+	// the two, so separate them or they are read as one broken URL.
+	summary = strings.ReplaceAll(summary, "](", "] (")
 	for _, raw := range urlPattern.FindAllString(summary, -1) {
 		url := trimLinkPunctuation(raw)
 		artifactType, label := "link", "Link"
