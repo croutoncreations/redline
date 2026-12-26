@@ -241,6 +241,8 @@ func (s *Server) dashboardAsset(w http.ResponseWriter, r *http.Request) {
 		s.serveDashboardFile(w, "dashboard/efficiency.css", "text/css; charset=utf-8")
 	case "efficiency.js":
 		s.serveDashboardFile(w, "dashboard/efficiency.js", "text/javascript; charset=utf-8")
+	case "speedometer.svg":
+		s.serveDashboardFile(w, "dashboard/speedometer.svg", "image/svg+xml")
 	case "claude.svg":
 		s.serveDashboardFile(w, "dashboard/claude.svg", "image/svg+xml")
 	case "codex.svg":

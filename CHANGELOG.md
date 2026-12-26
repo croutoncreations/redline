@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
-- Dashboard Settings separates accounts, Mac notifications, five-hour window schedules and banked resets. Local Mac dashboards can change the same eight alert preferences as the menu app. Browser tabs now show the Redline gauge.
+- Dashboard Settings separates accounts, Mac notifications, five-hour window schedules and banked resets. Local Mac dashboards can change the same eight alert preferences as the menu app. Browser tabs now show a transparent speedometer matching the dashboard logo.
 
 - Queue and Activity now show job status with icons and labels. A blue New marker identifies unread runs.
 

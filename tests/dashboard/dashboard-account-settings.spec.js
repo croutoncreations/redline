@@ -187,5 +187,5 @@ test('Mac alerts save per switch, revert on error and stay separate from account
   await expect(page.locator('#alert-feedback')).toHaveText(state.alertError);
   await expect(failed).not.toBeChecked();
   expect(await page.locator('#settings-dialog').evaluate(d => d.scrollWidth - d.clientWidth)).toBe(0);
-  await expect(page.locator('link[rel=icon]')).toHaveAttribute('href','/assets/mobile/icon-192.png');
+  await expect(page.locator('link[rel=icon]')).toHaveAttribute('href','/assets/speedometer.svg');
 });

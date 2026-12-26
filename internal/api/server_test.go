@@ -176,6 +176,7 @@ func TestDashboardPageAndAssetsAreServed(t *testing.T) {
 		{path: "/assets/dashboard.js", contentType: "text/javascript", contains: "/concurrency"},
 		{path: "/", contentType: "text/html", contains: "profile-context-concurrency"},
 		{path: "/assets/claude.svg", contentType: "image/svg+xml", contains: "<title>Claude</title>"},
+		{path: "/assets/speedometer.svg", contentType: "image/svg+xml", contains: "<title>Redline speedometer</title>"},
 		{path: "/assets/codex.svg", contentType: "image/svg+xml", contains: "<title>Codex</title>"},
 	} {
 		resp, err := http.Get(server.URL + test.path)

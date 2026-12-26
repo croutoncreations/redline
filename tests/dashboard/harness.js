@@ -14,6 +14,7 @@ const assets = {
   '/assets/dashboard.js': [fs.readFileSync(path.join(dashboardRoot, 'dashboard.js')), 'text/javascript'],
   '/assets/dashboard.css': [fs.readFileSync(path.join(dashboardRoot, 'dashboard.css')), 'text/css'],
   '/assets/claude.svg': [fs.readFileSync(path.join(dashboardRoot, 'claude.svg')), 'image/svg+xml'],
+  '/assets/speedometer.svg': [fs.readFileSync(path.join(dashboardRoot, 'speedometer.svg')), 'image/svg+xml'],
   '/assets/codex.svg': [fs.readFileSync(path.join(dashboardRoot, 'codex.svg')), 'image/svg+xml'],
   '/m': [fs.readFileSync(path.join(dashboardRoot, 'mobile.html')), 'text/html'],
   '/pair': [fs.readFileSync(path.join(dashboardRoot, 'pair.html')), 'text/html'],
