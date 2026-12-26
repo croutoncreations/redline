@@ -86,3 +86,23 @@ func assertLoadsGatepostObservation(t *testing.T, path string) {
 		t.Fatalf("observations = %#v", got)
 	}
 }
+
+func TestLoadGatepostReadsLiveWAL(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "viewer.db")
+	writeGatepostDatabase(t, path)
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; UPDATE messages SET context_tokens=321"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path + "-wal"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := tokenlog.LoadGatepost(t.Context(), path, "claude", time.Time{})
+	if err != nil || len(got) != 1 || got[0].InputTokens != 321 {
+		t.Fatalf("reading a committed WAL update returned %+v, err %v", got, err)
+	}
+}
