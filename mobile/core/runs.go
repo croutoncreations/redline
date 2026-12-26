@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/croutoncreations/redline/internal/domain"
 )
 
 // defaultRunLimit keeps the phone payload small. The runs screen is for
@@ -35,6 +37,9 @@ type RunSummary struct {
 
 	Running   bool `json:"running"`
 	Succeeded bool `json:"succeeded"`
+	// Waiting marks a run that stopped at the account's usage limit and is
+	// queued to resume: neither a success nor a failure.
+	Waiting bool `json:"waiting"`
 
 	StartedAt     time.Time `json:"started_at"`
 	RelativeLabel string    `json:"relative_label"`
@@ -100,7 +105,7 @@ func (c *Client) FetchRuns() (string, error) {
 		view.TotalCount++
 		if summary.Running {
 			view.RunningCount++
-		} else if !summary.Succeeded {
+		} else if !summary.Succeeded && !summary.Waiting {
 			view.FailedCount++
 		}
 	}
@@ -149,6 +154,7 @@ func summariseRun(record runRecord, now time.Time) RunSummary {
 		ExitCode:      record.ExitCode,
 		Running:       running,
 		Succeeded:     !running && isSuccessfulRun(record),
+		Waiting:       !running && record.State == "failed" && record.Outcome == domain.RunOutcomeUsageLimited,
 		StartedAt:     record.StartedAt,
 		RelativeLabel: relativeLabel(record.StartedAt, now),
 		DurationLabel: durationLabel(end.Sub(record.StartedAt)),
@@ -360,6 +366,8 @@ type transcriptEntry struct {
 	Type    string `json:"type"`
 	Subtype string `json:"subtype"`
 	Result  string `json:"result"`
+	// Errors replaces Result on Claude's error results.
+	Errors  []string `json:"errors"`
 	Message struct {
 		Content messageContent `json:"content"`
 	} `json:"message"`
@@ -416,7 +424,14 @@ func (e transcriptEntry) render() (string, bool) {
 	case "result":
 		// A failing run's final error usually arrives here, so this is the
 		// most important line on the screen rather than something to hide.
-		return strings.TrimSpace(e.Result), true
+		text := strings.TrimSpace(e.Result)
+		if text == "" && strings.HasPrefix(e.Subtype, "error") {
+			text = strings.TrimSpace(strings.Join(e.Errors, "\n"))
+			if text == "" {
+				text = "— run ended: " + e.Subtype + " —"
+			}
+		}
+		return text, true
 	case "system":
 		if e.Subtype == "task_started" {
 			return "— task started —", true

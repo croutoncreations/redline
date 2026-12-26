@@ -851,3 +851,38 @@ func TestRenderLogsHidesUserEntryWithStringContent(t *testing.T) {
 		t.Fatalf("renderLogs = %q, want only the assistant text", got)
 	}
 }
+
+// Claude Code's error results (max turns, budget, execution errors) carry no
+// "result" text, only a subtype and an errors list. The entry that says why
+// the run ended must still be on screen.
+func TestRenderLogsShowsWhyAClaudeRunEndedWithAnError(t *testing.T) {
+	assistant := `{"type":"assistant","message":{"content":[{"type":"text","text":"On it."}]}}` + "\n"
+	for _, test := range []struct{ name, result, want string }{
+		{
+			name:   "errors listed",
+			result: `{"type":"result","subtype":"error_max_turns","is_error":true,"errors":["Reached maximum number of turns (30)"]}`,
+			want:   "On it.\nReached maximum number of turns (30)",
+		},
+		{
+			name:   "several errors",
+			result: `{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["first","second"]}`,
+			want:   "On it.\nfirst\nsecond",
+		},
+		{
+			name:   "subtype only",
+			result: `{"type":"result","subtype":"error_max_budget_usd","is_error":true,"errors":[]}`,
+			want:   "On it.\n— run ended: error_max_budget_usd —",
+		},
+		{
+			name:   "successful run with no text",
+			result: `{"type":"result","subtype":"success","is_error":false,"result":""}`,
+			want:   "On it.",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := renderLogs(assistant + test.result); got != test.want {
+				t.Fatalf("renderLogs = %q, want %q", got, test.want)
+			}
+		})
+	}
+}

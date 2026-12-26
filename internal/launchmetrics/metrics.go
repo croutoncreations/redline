@@ -177,6 +177,11 @@ func Build(in Input) Report {
 			}
 		case domain.RunFailed:
 			if run.CompletedAt != nil && !run.CompletedAt.Before(in.Since) && run.CompletedAt.Before(in.Until) {
+				// A run queued to continue after a usage limit resets is stored
+				// as failed, but its job has not failed.
+				if run.Outcome == domain.RunOutcomeUsageLimited {
+					continue
+				}
 				report.Jobs.Failed++
 				item.metrics.Jobs.Failed++
 				if harness.IsAntigravityShortLimitFailure(run.Error) {

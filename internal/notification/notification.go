@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"time"
 
@@ -140,7 +139,7 @@ func (s CommandSink) Deliver(ctx context.Context, event domain.NotificationEvent
 	shellName, shellArgs := redprocess.ShellCommand(s.Command)
 	exitCode, err := s.runner().Run(ctx, redprocess.Command{
 		Name: shellName, Args: shellArgs, Stdin: strings.NewReader(string(payload)),
-		Env: append(os.Environ(),
+		Env: append(redprocess.ServiceEnvironment(),
 			"REDLINE_EVENT_TYPE="+event.Type,
 			"REDLINE_PROVIDER_ACCOUNT_ID="+event.ProviderAccountID,
 			"REDLINE_TASK_ID="+event.TaskID,
