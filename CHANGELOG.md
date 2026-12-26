@@ -82,6 +82,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The Android app no longer shows a made-up start time ("jobs from 6:09 PM if usage stays flat") for a waiting account when the desktop projects no start. It shows the weekly floor or the reason for waiting instead.
 - Antigravity usage checks now enforce their 256 KiB limit on `agy` output instead of reading all of it into memory.
 - Antigravity window primer pings no longer fail with "did not confirm a successful ping" when `agy` prints a long event stream.
+- Screen readers now announce which window each meter in an expanded dashboard usage card belongs to (for example "5-hour window: 45% remaining") instead of an unnamed "45% remaining".
 - The macOS run log window only makes `http` and `https` links clickable in a run's
   result and artifacts, as the web dashboard does. An agent could previously put a
   link there that opened a local file or another app.
