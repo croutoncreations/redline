@@ -548,3 +548,21 @@ test('account filters follow renames and keep historical jobs after removal', as
   await expect(filter).toHaveValue('codex-main');
   await expect(page.locator('.jobLive').first()).toBeVisible();
 });
+
+test('failed job actions fit narrow screens in both layouts', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 810 });
+  const dashboard = dashboardFixture();
+  dashboard.tasks[0].state = 'failed';
+  dashboard.runs.unshift({
+    id: 'failure', task_id: dashboard.tasks[0].id, state: 'failed',
+    started_at: new Date().toISOString(), completed_at: new Date().toISOString(),
+    provider_account_id: dashboard.tasks[0].provider_account_id,
+  });
+  await open(page, { dashboard });
+  for (const layout of ['Switch to Classic', 'Use new dashboard']) {
+    await expect(page.locator('#layout-switch')).toHaveText(layout);
+    await expect(page.locator('[data-failure-retry]')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+    if (layout === 'Switch to Classic') await page.click('#layout-switch');
+  }
+});

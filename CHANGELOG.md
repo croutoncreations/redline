@@ -84,6 +84,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Failed job actions wrap on narrow dashboard windows in both layouts.
+
 - `redline account add`, `edit`, `add-profile`, `add-openai-credits` and `add-claude-credits` now
   stop at a stray argument, such as the second word of an unquoted `--label`. Before, they reported
   success but ignored every flag after it, including `--card` and `--dry-run`.
