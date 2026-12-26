@@ -2097,3 +2097,43 @@ test('locks banked reset settings while loading, after a failed load, and for a 
   await expect(dialog.getByLabel('Use it automatically')).toBeDisabled();
   await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
 });
+
+for (const [outcome, late] of [
+  ['job list', { status: 200, body: JSON.stringify([{ id: 'job-slow', name: 'Slow host job', enabled: true }]) }],
+  ['failure', { status: 502, body: JSON.stringify({ error: 'slow host unreachable' }) }],
+]) {
+  test(`a late Hermes ${outcome} from a previously selected profile leaves the current job list alone`, async ({ page }) => {
+    const hermes = name => ({
+      profile: { id: `hermes-${name}`, provider_account_id: 'claude-main', agent_context_id: `${name}-context`, harness_type: 'hermes', workspace_provider: 'runtime-owned', repository: '/home/tester/site' },
+      context: { id: `${name}-context`, runtime_connection_id: `${name}-host`, session_mode: 'isolated' },
+    });
+    const slow = hermes('slow'), fast = hermes('fast');
+    await loadDashboard(page, {
+      profiles: [...profileFixture(), slow.profile, fast.profile],
+      agentContexts: [slow.context, fast.context],
+      runtimeJobs: { 'fast-host': [{ id: 'job-fast', name: 'Fast host job', enabled: true }] },
+    });
+    let release;
+    const released = new Promise(resolve => { release = resolve; });
+    await page.route('**/v1/runtime-connections/slow-host/jobs', async route => {
+      await released;
+      await route.fulfill({ contentType: 'application/json', ...late });
+    });
+    await page.getByRole('button', { name: 'New job' }).click();
+    const requested = page.waitForRequest('**/v1/runtime-connections/slow-host/jobs');
+    await page.locator('#task-profile').selectOption('hermes-slow');
+    await requested;
+    await page.locator('#task-profile').selectOption('hermes-fast');
+    await expect(page.locator('#task-runtime-job')).toContainText('Fast host job');
+    await page.locator('#task-runtime-job').selectOption('job-fast');
+
+    const answered = page.waitForResponse('**/v1/runtime-connections/slow-host/jobs');
+    release();
+    await (await answered).finished();
+    // Give the page's continuation of that response a turn before asserting.
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+
+    await expect(page.locator('#task-runtime-job')).toHaveValue('job-fast');
+    await expect(page.locator('#task-runtime-job-status')).toHaveText('1 existing job available from fast-host.');
+  });
+}

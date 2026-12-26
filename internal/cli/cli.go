@@ -182,19 +182,19 @@ func RunWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer, now 
 			return runAccountProfiles(remaining[2:], *configPath, stdout, stderr)
 		}
 		if len(remaining) > 1 && remaining[1] == "add-profile" {
-			return runAccountAddProfile(remaining[2:], *configPath, stdout, stderr)
+			return runAccountAddProfile(client, remaining[2:], *configPath, stdout, stderr)
 		}
 		if len(remaining) > 1 && remaining[1] == "add-antigravity" {
-			return runAccountAddAntigravity(remaining[2:], *configPath, stdout, stderr)
+			return runAccountAddAntigravity(client, remaining[2:], *configPath, stdout, stderr)
 		}
 		// API credits accounts and their keys are set up locally: keys never
 		// pass through the HTTP API.
 		if len(remaining) > 1 {
 			switch remaining[1] {
 			case "add-openai-credits":
-				return runAccountAddOpenAICredits(remaining[2:], *configPath, stdin, stdout, stderr)
+				return runAccountAddCredits(client, config.APICreditsVendorOpenAI, remaining[2:], *configPath, stdin, stdout, stderr)
 			case "add-claude-credits":
-				return runAccountAddClaudeCredits(remaining[2:], *configPath, stdin, stdout, stderr)
+				return runAccountAddCredits(client, config.APICreditsVendorAnthropic, remaining[2:], *configPath, stdin, stdout, stderr)
 			case "set-session-key":
 				return runAccountSetKey(apicredits.SecretSessionKey, remaining[2:], *configPath, stdin, stdout, stderr)
 			case "set-api-key":
@@ -629,6 +629,19 @@ func runServe(args []string, configPath string, stdout, stderr io.Writer, now fu
 		return 1
 	}
 	defer listener.Close()
+	if move, err := config.MoveConfigAccounts(configPath, now()); err != nil {
+		fmt.Fprintf(stderr, "accounts stay in %s and cannot be edited from Redline: %v\n", configPath, err)
+	} else {
+		if len(move.Accounts) > 0 {
+			fmt.Fprintf(stderr, "moved accounts %s from %s to %s (backups: %s)\n",
+				strings.Join(move.Accounts, ", "), configPath, move.AccountsFile, strings.Join(move.Backups, ", "))
+		}
+		// Even when nothing moved here, another service may have just moved them.
+		if cfg, err = config.LoadForService(configPath); err != nil {
+			fmt.Fprintf(stderr, "redline serve: %v\n", err)
+			return 1
+		}
+	}
 	// From this boundary onward service components receive one deep owner, not
 	// separate state, Keychain, issuer, controller, or coordinator capabilities.
 	management, err := config.NewServiceRelayManager(context.Background(), cfg)
@@ -879,6 +892,14 @@ func runStatus(client apiclient.Client, args []string, stdout, stderr io.Writer)
 	}
 	if jsonOutput {
 		writeJSON(stdout, snapshot)
+	} else if snapshot.Credits != nil {
+		// A dollar balance has no 5-hour or weekly window to describe.
+		var balance []string
+		for _, row := range creditsRows(*snapshot.Credits) {
+			balance = append(balance, strings.ToLower(row[0])+" "+row[1])
+		}
+		fmt.Fprintf(stdout, "%s: %s (observed %s)\n",
+			snapshot.Provider, strings.Join(balance, ", "), snapshot.ObservedAt.Format(time.RFC3339))
 	} else {
 		short := "unrestricted"
 		if snapshot.Short != nil {
@@ -1679,7 +1700,10 @@ func writeDecisionText(w io.Writer, response decisionResponse) {
 	if s.WeeklyUnavailable {
 		rows[2], rows[3] = [2]string{"Weekly remaining", "not reported"}, [2]string{"Weekly reset", "not reported"}
 	}
-	if s.Short == nil && s.ShortWindowNotStarted {
+	if s.Credits != nil {
+		rows = append(rows[:2:2], creditsRows(*s.Credits)...)
+		rows = append(rows, [2]string{"Decision mode", string(r.Mode)})
+	} else if s.Short == nil && s.ShortWindowNotStarted {
 		rows = append(rows, [2]string{"5-hour window", "100% remaining (starts on first use)"})
 	} else if s.Short == nil && s.ShortWindowUnavailable {
 		rows = append(rows, [2]string{"5-hour window", "unavailable (dispatch held until readable)"})
@@ -1706,6 +1730,15 @@ func writeDecisionText(w io.Writer, response decisionResponse) {
 	for _, row := range rows {
 		fmt.Fprintf(w, "%-29s %s\n", row[0]+":", row[1])
 	}
+}
+
+// creditsRows describes an API credits balance as label and value pairs.
+func creditsRows(c decision.CreditsBalance) [][2]string {
+	rows := [][2]string{{"Promotional credit", fmt.Sprintf("$%.2f of $%.2f remaining", c.PromoRemaining, c.PromoGranted)}}
+	if c.ExpiresAt != nil {
+		rows = append(rows, [2]string{"Next expiry", fmt.Sprintf("$%.2f expires %s", c.NextExpiring, c.ExpiresAt.Format(time.RFC3339))})
+	}
+	return append(rows, [2]string{"Paid credit", fmt.Sprintf("$%.2f", c.PaidAvailable)})
 }
 
 func percent(value float64) string { return fmt.Sprintf("%.1f%%", value*100) }

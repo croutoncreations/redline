@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The review host can use one dedicated hosted relay account. Each visit gets fresh data and pairing credentials. Temporary network fingerprints limit demo requests. The welcome screen points to Explore demo for offline use if the hosted session times out or the network reaches its limit.
 - The relay supports generic iOS notifications. Devices fetch details from the paired computer. Revoking a device removes its push registration.
 - Mobile clients switch to the relay sooner when a direct connection drops, avoid replaying commands and reconnect after stale usage streams.
+- Manage accounts in dashboard **Settings > Accounts**: add, rename, switch off, switch on and remove them. Account changes from the dashboard, Android and CLI now apply immediately, without a restart. Running jobs finish, and a reset already being used completes.
 
 - Choose what happens when a banked reset is about to expire, per account, in dashboard Settings: use it automatically, get a reminder, or do nothing. Changes apply without a restart and take priority over `banked_resets` in the config file. If Settings shows them as view only on your own computer, reopen the dashboard from the Mac app or with `redline dashboard`.
 
@@ -29,6 +30,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Start five-hour windows on a schedule or after each reset from the dashboard or CLI. The optional window primer supports Claude Code and Antigravity’s shared Claude and GPT pool.
 
 ### Changed
+
+- All accounts now live in `accounts.yaml`, so every account can be renamed, switched off or removed
+  from the apps and CLI, including ones first written in `redline.yaml`. When the service starts, it
+  backs up both files and moves accounts from `providers:` in `redline.yaml` with all their settings;
+  other settings and comments stay. Accounts you add there later move at the next start. If anything
+  is wrong, nothing changes and the service log says why. Paired devices can now edit these accounts
+  too. To downgrade, [restore the backups](docs/getting-started.md#where-accounts-live) first. Config
+  files that share a folder now need their own `accounts_file:`.
 
 - `redline demo serve` errors now start with the command and name the failing value: the address that is already in use (with a hint to pick another), the state directory that is not empty, or the scenario that does not exist.
 
@@ -75,20 +84,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- `redline account add`, `edit`, `add-profile`, `add-openai-credits` and `add-claude-credits` now
+  stop at a stray argument, such as the second word of an unquoted `--label`. Before, they reported
+  success but ignored every flag after it, including `--card` and `--dry-run`.
+
+- Removing an account now forgets its saved window primer and banked reset settings. An account
+  added later under the same ID started pinging again, and with the same login it could use banked
+  resets automatically, without being asked. Switching an account off still keeps both.
+- The MCP `redline_task_create` tool no longer says it created a queued task when it saved a disabled draft. It now says the task is disabled and will not run until enabled.
+
 - The Android app no longer shows a job as failed, or counts it under failures, when `on_usage_limit_command` finished it after the harness hit its usage limit.
 
 - The MCP `redline_scheduler_dispatch` tool no longer says "Dispatched" when nothing was launched. Its summary now names the new run, or says no job was launched and why.
 
+- `redline account discover --json` now exits with status 1 when OpenUsage cannot be read, as it
+  already did without `--json`, so scripts no longer take a failed discovery for an empty one.
 - `redline primer` now rejects unexpected arguments. Before, it silently ignored them and every flag after them: `--at 06:00, 11:00` saved only 06:00, and `--enable false` turned the primer on.
 
 - `redline later` and `redline task add --profile auto` run with `GIT_DIR` or `GIT_WORK_TREE` set (for
   example from a Git hook) no longer match the profile against the wrong directory, which could queue
   the job for another repository.
+- The `command` workspace provider now resolves a relative `working_directory` from
+  `prepare_command` against the repository, where the command runs. It was resolved against the
+  service's own directory, so `"."` started the agent there and other relative paths failed.
 - A service started with `GIT_DIR`, `GIT_WORK_TREE` or similar set (for example from a Git hook) no longer passes them to agent runs, workspace hooks or DevX. An agent's commits could land in that other repository instead of its workspace.
 - Disabling a running job, or retrying a job that isn't waiting for a retry, now answers 409
   conflict and names the job's state, instead of saying the job was not found.
 - Using a banked reset after restarting Redline no longer asks the provider for the reset list again
   while an earlier failed request (such as a rate limit) is still being waited out.
+- The dashboard job dialog no longer lets a slow Hermes host, asked about a previously selected profile, replace or clear the existing-job list of the profile now selected.
 - The mobile dashboard's Queue tab no longer shows another account's jobs when you switch accounts before the previous queue has loaded.
 - Importing a Hermes Desktop session no longer fails or reads the wrong file when the Hermes Cookies path contains `#` or `%`.
 - A run summary that links a pull request as `[https://…](https://…)` now saves
@@ -110,6 +134,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `redline serve` now starts from a group-writable folder, such as a fresh clone on Ubuntu, when the relay is off and has never been set up. Turning the relay on still requires removing group write access, and the error now shows the `chmod` command.
 - The usage-limit hook and notification command no longer inherit Redline's service-only variables (`REDLINE_OPENAI_SESSION_KEY` and the API-credit run markers), matching every other hook Redline starts.
 - A failed workspace preparation now saves command diagnostics in `prepare_stdout` when the command fails or returns invalid JSON. Successful workspace metadata stays out of the log.
+- `redline status` and `redline decision` now show an API credits account's dollar balance (promotional credit, next expiry and paid credit) instead of 5-hour and weekly windows it does not have.
 - The MCP `redline_provider_status` summary no longer says an account has no short-window limit when its five-hour window has not started yet or cannot be read.
 - The MCP run list no longer reports one more than the requested limit as the total number of runs (for example, "20 of 21"); it now says that more are available.
 - Android no longer repeats old notifications after push is set up when an earlier notification finished, or was recovered after a restart, later than newer ones.
@@ -145,6 +170,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - OpenUsage allowances no longer read as full when a usage line arrives without its used amount; Redline now treats that response as incomplete and waits.
 - Cursor on-demand spend no longer shows as fully used when Cursor reports a limit and zero spend but no remaining amount.
+- `GET /v1/dashboard?fields=` can now select `reset_signal`, `host_os`, `listen_address` and `config_path`, so a trimmed client can read every dashboard member; the `fields` parameter is now documented in the API reference.
 
 - Jobs using a newer or dated Fable model ID, such as `claude-fable-5-2`, now wait for the Fable weekly
   allowance. Before, they could start on shared allowance with the Fable allowance used up.

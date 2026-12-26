@@ -50,9 +50,10 @@ API credits (run on the machine running Redline; keys are read from standard inp
 add, edit and add-profile also accept --weekly-policy session_only and --session-reserve 0.50
 (Claude seats without reported weekly usage only; the reserve must be in [0,1)).
 
-Accounts in the main config file are listed but are changed by editing that file.
-Redline never signs in for you and stores no passwords or tokens. Changes apply
-when the Redline service restarts.`
+Accounts added to the main config file move to the accounts file when the service
+starts, and can then be changed here.
+Redline never signs in for you and stores no passwords or tokens. Changes made
+here apply to the running service immediately.`
 
 type cliAccount struct {
 	WeeklyPolicy    string   `json:"weekly_policy,omitempty"`
@@ -147,6 +148,9 @@ func runAccount(client apiclient.Client, args []string, stdout, stderr io.Writer
 		}
 		if *jsonOutput {
 			writeJSON(stdout, response)
+			if response.Error != "" {
+				return 1
+			}
 			return 0
 		}
 		if response.Error != "" {
@@ -196,6 +200,9 @@ func runAccount(client apiclient.Client, args []string, stdout, stderr io.Writer
 		sessionReserve := flags.Float64("session-reserve", 0.50, "fraction of each 5-hour window protected by session_only (0 <= reserve < 1)")
 		jsonOutput := flags.Bool("json", false, "emit JSON")
 		if err := flags.Parse(args[2:]); err != nil {
+			return 1
+		}
+		if rejectStrayArguments(flags, stderr) {
 			return 1
 		}
 		set := map[string]bool{}
@@ -256,6 +263,17 @@ func runAccount(client apiclient.Client, args []string, stdout, stderr io.Writer
 		fmt.Fprintln(stderr, accountUsage)
 		return 1
 	}
+}
+
+// rejectStrayArguments reports an argument left after flag parsing. Parsing
+// stops there, so every flag after it (such as a card or --dry-run) would be
+// silently dropped.
+func rejectStrayArguments(flags *flag.FlagSet, stderr io.Writer) bool {
+	if flags.NArg() == 0 {
+		return false
+	}
+	fmt.Fprintf(stderr, "unexpected argument %q; quote values that contain spaces\n", flags.Arg(0))
+	return true
 }
 
 func accountChange(client apiclient.Client, method, path string, body any, id, verb string, jsonOutput bool, stdout, stderr io.Writer) int {
