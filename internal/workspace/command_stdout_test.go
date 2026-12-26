@@ -2,6 +2,7 @@ package workspace_test
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"testing"
@@ -41,5 +42,20 @@ func TestCommandWorkspaceKeepsPrepareStdoutLog(t *testing.T) {
 				t.Errorf("prepare stdout log = %q, want %q", got, test.printed)
 			}
 		})
+	}
+}
+
+func TestPrepareStdoutOmitsWorkspaceMetadata(t *testing.T) {
+	output, repo := t.TempDir(), t.TempDir()
+	runner := &fakeRunner{run: func(command redprocess.Command) (int, error) {
+		return 0, json.NewEncoder(command.Stdout).Encode(map[string]any{"working_directory": repo, "metadata": map[string]string{"private": "do-not-log"}})
+	}}
+	got, err := workspace.Manager{Runner: runner, OutputDirectory: output}.Prepare(t.Context(), "run-1", "Task", domain.ExecutionProfile{WorkspaceProvider: "command", Repository: repo, PrepareCommand: "prepare-workspace"})
+	if err != nil || got.Metadata["private"] != "do-not-log" {
+		t.Fatalf("workspace metadata not returned: %v", err)
+	}
+	data, err := os.ReadFile(workspace.ArtifactPath(output, "run-1", "prepare", "stdout"))
+	if err != nil || len(data) != 0 {
+		t.Fatalf("prepare log contains %d bytes, err=%v", len(data), err)
 	}
 }
