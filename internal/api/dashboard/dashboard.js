@@ -1184,6 +1184,19 @@ function taskSchedule(task, now = Date.now()) {
   const statusClass = schedulerOff || retryNotBefore ? 'wait' : task.state;
   return { recurrence, status, statusClass, retryNotBefore, schedulerOff };
 }
+const statusIcons = new Map([
+  ['queued', 'M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13 M8 4v4l3 1.5'],
+  ['running', 'M4 2.5v11L13 8Z'],
+  ['completed', 'M2 8l4 4 8-8'],
+  ['failed', 'M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13 M8 4.5v4 M8 11.3v.2'],
+  ['disabled', 'M5.5 3v10 M10.5 3v10'],
+  ['wait', 'M3 2h10 M3 14h10 M4 2v2q0 2 4 4-4 2-4 4v2 M12 2v2q0 2-4 4 4 2 4 4v2'],
+]);
+function statusBadge(state, label, held = false) {
+  const kind = statusIcons.has(state) ? state : 'unknown';
+  const path = statusIcons.get(kind) || 'M3 8h10';
+  return `<span class="status job-badge ${kind}"${held ? ' data-testid="usage-limit-hold"' : ''}><svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>${escapeHTML(label)}</span>`;
+}
 function renderTasks(tasks) {
   if (layout) return layout.queue(tasks);
   const byState = (state) => tasks.filter(task => task.state === state).length;
@@ -1196,7 +1209,7 @@ function renderTasks(tasks) {
   $('#task-count').classList.toggle('count-attention', failed > 0);
   $('#tasks-body').innerHTML = tasks.length ? tasks.map(task => {
     const { recurrence, status, statusClass, retryNotBefore } = taskSchedule(task);
-    return `<tr class="task-row" data-task-row="${escapeHTML(task.id)}" tabindex="0"><td><span class="priority">P${task.priority}</span></td><td><span class="job-name">${escapeHTML(task.name)}</span><span class="subtle">${escapeHTML(task.id)}</span></td><td><span class="tier tier-${escapeHTML(task.dispatch_tier || 'behind')}">${escapeHTML(dispatchTierLabel(task.dispatch_tier || 'behind'))}</span></td><td><span class="tag">${escapeHTML(task.provider_account_id)}</span><span class="tag">${escapeHTML(task.model || task.harness_type)}</span></td><td><span class="job-name">${escapeHTML(task.type === 'one_off' ? 'One-off' : title(task.type))}</span><span class="subtle">${escapeHTML(recurrence)}${task.require_repo_change ? ' · repo change required' : ''}</span></td><td><span class="status ${escapeHTML(statusClass)}"${retryNotBefore ? ' data-testid="usage-limit-hold"' : ''}>${escapeHTML(status)}</span></td><td><button class="manage-button" type="button" data-task="${escapeHTML(task.id)}" aria-label="Manage ${escapeHTML(task.name)}">Manage</button></td></tr>`;
+    return `<tr class="task-row" data-task-row="${escapeHTML(task.id)}" tabindex="0"><td><span class="priority">P${task.priority}</span></td><td><span class="job-name">${escapeHTML(task.name)}</span><span class="subtle">${escapeHTML(task.id)}</span></td><td><span class="tier tier-${escapeHTML(task.dispatch_tier || 'behind')}">${escapeHTML(dispatchTierLabel(task.dispatch_tier || 'behind'))}</span></td><td><span class="tag">${escapeHTML(task.provider_account_id)}</span><span class="tag">${escapeHTML(task.model || task.harness_type)}</span></td><td><span class="job-name">${escapeHTML(task.type === 'one_off' ? 'One-off' : title(task.type))}</span><span class="subtle">${escapeHTML(recurrence)}${task.require_repo_change ? ' · repo change required' : ''}</span></td><td>${statusBadge(statusClass, status === task.state ? title(status) : status, retryNotBefore)}</td><td><button class="manage-button" type="button" data-task="${escapeHTML(task.id)}" aria-label="Manage ${escapeHTML(task.name)}">Manage</button></td></tr>`;
   }).join('') : '<tr><td colspan="7" class="empty">No jobs are queued yet. Create one to start using spare capacity.</td></tr>';
   document.querySelectorAll('.manage-button').forEach(button => button.addEventListener('click',event => { event.stopPropagation(); openTask(button.dataset.task); }));
   document.querySelectorAll('[data-task-row]').forEach(row => {
@@ -1226,17 +1239,20 @@ function artifactLinks(artifacts = []) {
 function renderRuns(runs, unreadRuns = 0) {
   latestRuns = runs;
   $('#run-count').textContent = unreadRuns
-    ? `${unreadRuns} new · ${runs.length} total`
+    ? unreadRuns > runs.length ? `${unreadRuns} new` : `${unreadRuns} new · ${runs.length} total`
     : `${runs.length} run${runs.length === 1 ? '' : 's'}`;
-  $('#run-count').classList.toggle('count-attention', unreadRuns > 0);
+  $('#run-count').classList.toggle('has-unread', unreadRuns > 0);
   $('#mark-runs-read').hidden = unreadRuns === 0;
   const visible = showAllRuns ? runs : runs.slice(0, ACTIVITY_PREVIEW);
   $('#runs-list').innerHTML = runs.length
     ? visible.map(run => {
       const unread = (run.state === 'completed' || run.state === 'failed') && !run.activity_read_at;
       const route = [run.actual_provider || run.provider_account_id, run.actual_model].filter(Boolean).join(' · ');
+      const limited = run.outcome === 'usage_limit_waiting';
+      const badge = limited ? statusBadge('wait', 'Usage limit') : statusBadge(run.state, title(run.state));
+      const outcome = !limited && run.outcome && run.outcome !== run.state ? title(run.outcome) : '';
       const summary = run.summary || run.error || `${title(run.state)} run`;
-      return `<div class="activity-shell ${unread ? 'unread' : ''}"><button type="button" class="activity activity-action" data-run="${escapeHTML(run.id)}"><i class="activity-dot ${escapeHTML(run.state)}"></i><span class="activity-body"><strong>${escapeHTML(taskNames.get(run.task_id) || run.task_id)}${unread ? '<em class="new-label">New</em>' : ''}</strong><span class="activity-desc result-summary">${escapeHTML(summary)}</span><span class="activity-meta">${escapeHTML(route)} · ${escapeHTML(title(run.outcome || run.state))}</span></span><span class="activity-side"><time>${escapeHTML(relative(run.completed_at || run.started_at))}</time><span class="activity-open">View details →</span></span></button>${run.artifacts?.some(artifact => artifact.url) ? `<div class="activity-artifacts">${artifactLinks(run.artifacts)}</div>` : ''}</div>`;
+      return `<div class="activity-shell ${unread ? 'unread' : ''}"><button type="button" class="activity activity-action" data-run="${escapeHTML(run.id)}"><span class="activity-body"><strong>${escapeHTML(taskNames.get(run.task_id) || run.task_id)}${unread ? '<em class="new-label">New</em>' : ''}</strong><span class="activity-desc result-summary">${escapeHTML(summary)}</span><span class="activity-meta">${escapeHTML([route, outcome].filter(Boolean).join(' · '))}</span></span><span class="activity-side">${badge}<time>${escapeHTML(relative(run.completed_at || run.started_at))}</time><span class="activity-open">View details →</span></span></button>${run.artifacts?.some(artifact => artifact.url) ? `<div class="activity-artifacts">${artifactLinks(run.artifacts)}</div>` : ''}</div>`;
     }).join('') + showMoreButton(runs.length, 'runs', showAllRuns, 'runs')
     : '<p class="empty">No runs yet. Completed and failed runs will appear here.</p>';
   document.querySelectorAll('[data-run]').forEach(button => button.addEventListener('click', () => openLogs(button.dataset.run)));
@@ -1344,6 +1360,7 @@ function render(data) {
   $('#policy').textContent = policies.size > 1 ? 'per provider' : ([...policies][0] || data.active_policy || '—');
   $('#next-check').textContent = data.scheduler.next_cycle_at ? relative(data.scheduler.next_cycle_at) : data.scheduler.enabled ? 'starting' : 'disabled';
   $('#settings').hidden = false;
+  $('#notification-location').hidden = data.host_os !== 'darwin';
   const eligible = data.providers.filter(item => item.primer);
   $('#primer-settings').hidden = !eligible.length;
   $('#primer-accounts').innerHTML = eligible.map(item => {

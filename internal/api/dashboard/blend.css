@@ -464,8 +464,7 @@ body .primary-button:hover {
   color: var(--muted);
 }
 .jobLive .status {
-  font-size: 11px;
-  min-width: 78px;
+  min-width: 106px;
   text-align: center;
 }
 #pagination {
@@ -737,7 +736,9 @@ dialog::backdrop {
   }
   .jobLive .status {
     min-width: 0;
-    max-width: 92px;
+    max-width: 106px;
+    font-size: 11px;
+    padding: 5px 7px;
     white-space: normal;
   }
   .heroRing {
@@ -851,8 +852,8 @@ dialog::backdrop {
 @media (min-width: 941px) {
   a[data-unread]:not([data-unread=""])::after {
     content: attr(data-unread);
-    color: #ffaba4;
-    background: #392425;
+    color: #aecfff;
+    background: #222f40;
     font-size: 11px;
     border-radius: 20px;
     padding: 1px 6px;

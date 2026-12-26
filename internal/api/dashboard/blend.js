@@ -667,7 +667,7 @@ function createDashboardLayout() {
             .filter(Boolean)
             .join(" · ");
           const tier = html(dispatchTierLabel(t.dispatch_tier || "behind"));
-          return `<button class="jobLive${waiting ? " held" : ""}" title="${html(t.id + " · " + details)}" data-job="${html(t.id)}"><span class="sr-only">Manage </span><span class="priority">P${html(t.priority)}</span><span class="jobTitle"><strong>${html(t.name)}</strong><small>${html(details)}</small><small class="compactRule"><span>P${html(t.priority)} · </span>${tier}</small></span><span class="timeRule">${tier}</span><span class="status ${html(schedule.statusClass)}"${waiting ? ' data-testid="usage-limit-hold"' : ""}>${html(status)}</span><span>›</span></button>`;
+          return `<button class="jobLive${waiting ? " held" : ""}" title="${html(t.id + " · " + details)}" data-job="${html(t.id)}"><span class="sr-only">Manage </span><span class="priority">P${html(t.priority)}</span><span class="jobTitle"><strong>${html(t.name)}</strong><small>${html(details)}</small><small class="compactRule"><span>P${html(t.priority)} · </span>${tier}</small></span><span class="timeRule">${tier}</span>${statusBadge(schedule.statusClass, status, waiting)}<span>›</span></button>`;
         })
         .join("") || '<p class="empty">No matching jobs.</p>',
     );

@@ -566,3 +566,34 @@ test('failed job actions fit narrow screens in both layouts', async ({ page }) =
     if (layout === 'Switch to Classic') await page.click('#layout-switch');
   }
 });
+
+test('status icons distinguish job state from unread activity', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  dashboard.host_os = 'darwin';
+  dashboard.scheduler.enabled = true;
+  const states = ['queued', 'running', 'completed', 'failed', 'disabled'];
+  dashboard.tasks = states.map(state => ({ ...dashboard.tasks[0], id: state, state, enabled: state !== 'disabled' }));
+  dashboard.runs = ['completed', 'failed', 'running', 'usage_limit_waiting'].map(outcome => ({
+    ...dashboard.runs[0], id: outcome, outcome, state: outcome === 'usage_limit_waiting' ? 'failed' : outcome,
+    activity_read_at: outcome === 'failed' ? dashboard.runs[0].started_at : null,
+  }));
+  dashboard.unread_runs = 100;
+  await open(page, { dashboard });
+  for (const state of states) {
+    const badge = page.locator(`[data-job="${state}"] .job-badge.${state}`);
+    await expect(badge).toHaveText(new RegExp(state, 'i'));
+    await expect(badge.locator('svg')).toBeVisible();
+  }
+  await page.click('a[data-view=Activity]');
+  await expect(page.locator('#run-count')).toHaveText('100 new');
+  await expect(page.locator('[data-run=completed] .new-label')).toBeVisible();
+  await expect(page.locator('[data-run=completed] .job-badge')).toHaveText('Completed');
+  await expect(page.locator('[data-run=failed] .new-label')).toHaveCount(0);
+  await expect(page.locator('[data-run=failed] .job-badge')).toHaveText('Failed');
+  await expect(page.locator('[data-run=usage_limit_waiting] .job-badge')).toHaveText('Usage limit');
+  await expect(page.locator('.activity-shell.unread').first()).toHaveCSS('background-image', 'none');
+  await page.setViewportSize({ width: 375, height: 800 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  await page.click('#settings');
+  await expect(page.locator('#notification-location')).toContainText('menu bar');
+});
