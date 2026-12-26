@@ -12,6 +12,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/croutoncreations/redline/internal/apiclient"
 	"github.com/croutoncreations/redline/internal/config"
 	"github.com/croutoncreations/redline/internal/nativeusage"
 )
@@ -132,7 +133,7 @@ func claudeProfileRows(ctx context.Context, home, prefix, configPath string) ([]
 	return rows, nil
 }
 
-func runAccountAddProfile(args []string, configPath string, stdout, stderr io.Writer) int {
+func runAccountAddProfile(client apiclient.Client, args []string, configPath string, stdout, stderr io.Writer) int {
 	if len(args) < 1 || strings.HasPrefix(args[0], "-") {
 		fmt.Fprintln(stderr, "usage: redline account add-profile <id> --dir ~/.claude-cc-NAME [--label L] [--dry-run]")
 		return 1
@@ -147,6 +148,9 @@ func runAccountAddProfile(args []string, configPath string, stdout, stderr io.Wr
 	dryRun := flags.Bool("dry-run", false, "check everything and show the change without saving it")
 	jsonOutput := flags.Bool("json", false, "emit JSON")
 	if err := flags.Parse(args[1:]); err != nil {
+		return 1
+	}
+	if rejectStrayArguments(flags, stderr) {
 		return 1
 	}
 	if strings.TrimSpace(*dir) == "" {
@@ -217,10 +221,11 @@ func runAccountAddProfile(args []string, configPath string, stdout, stderr io.Wr
 	result := map[string]any{"id": id, "label": account.Label, "claude_config_dir": config.DisplayClaudeConfigDir(account.ClaudeConfigDir),
 		"plan": profile.Plan, "login_stored": profile.LoginStored, "accounts_file": path, "saved": !*dryRun}
 	if !*dryRun {
-		if err := config.WriteManagedAccounts(path, next); err != nil {
+		if err := config.SaveManagedAccounts(path, saved, next); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
+		result["service"] = reloadAccounts(client, path)
 	}
 	if *jsonOutput {
 		writeJSON(stdout, result)
@@ -236,7 +241,7 @@ func runAccountAddProfile(args []string, configPath string, stdout, stderr io.Wr
 			config.DisplayClaudeConfigDir(account.ClaudeConfigDir))
 	}
 	if !*dryRun {
-		fmt.Fprintln(stdout, "\nRestart the Redline service to apply account changes.")
+		fmt.Fprintf(stdout, "\n%s\n", result["service"])
 	}
 	return 0
 }
