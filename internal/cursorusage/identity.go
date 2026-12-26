@@ -147,20 +147,32 @@ func cursorCLIAccount(ctx context.Context) (string, error) {
 // pretty-prints across lines, possibly after progress text.
 func parseCLIAccount(output []byte) (string, error) {
 	text := string(output)
-	if start := strings.Index(text, "{"); start >= 0 {
-		text = text[start:]
+	// Progress or update text around the JSON can contain braces or even whole
+	// JSON objects, so try the first object on each line. A progress prefix
+	// may share a line with the status object.
+	for offset := 0; offset < len(text); {
+		line := text[offset:]
+		prefix, _, _ := strings.Cut(line, "\n")
+		if start := strings.IndexByte(prefix, '{'); start >= 0 {
+			candidate := line[start:]
+			var status struct {
+				IsAuthenticated *bool `json:"isAuthenticated"`
+				UserInfo        struct {
+					Email string `json:"email"`
+				} `json:"userInfo"`
+			}
+			if json.NewDecoder(strings.NewReader(candidate)).Decode(&status) == nil && status.IsAuthenticated != nil {
+				if !*status.IsAuthenticated {
+					return "", nil
+				}
+				return status.UserInfo.Email, nil
+			}
+		}
+		next := strings.IndexByte(line, '\n')
+		if next < 0 {
+			break
+		}
+		offset += next + 1
 	}
-	var status struct {
-		IsAuthenticated bool `json:"isAuthenticated"`
-		UserInfo        struct {
-			Email string `json:"email"`
-		} `json:"userInfo"`
-	}
-	if err := json.Unmarshal([]byte(strings.TrimSpace(text)), &status); err != nil {
-		return "", errors.New("cursor-agent status was not JSON")
-	}
-	if !status.IsAuthenticated {
-		return "", nil
-	}
-	return status.UserInfo.Email, nil
+	return "", errors.New("cursor-agent status was not JSON")
 }

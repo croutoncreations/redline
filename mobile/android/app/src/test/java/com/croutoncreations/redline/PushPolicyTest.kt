@@ -1,11 +1,16 @@
 package com.croutoncreations.redline
 
+import java.time.ZoneId
+import java.util.Locale
 import org.junit.Assert.*
 import org.junit.Test
 
 class PushPolicyTest {
     @Test fun channelsFollowEventEvenForTests() {
-        for ((event, channel) in listOf("reset.expiring" to "resets", "firesale.ended" to "firesale", "run.failed" to "jobs", "other" to "jobs")) {
+        for ((event, channel) in listOf("reset.expiring" to "resets", "reset.redeemed" to "resets",
+            "reset.redeem_failed" to "resets", "reset.announced" to "reset_announcements", "firesale.ended" to "firesale", "other" to "jobs",
+            "run.started" to "jobs", "run.completed" to "jobs", "run.failed" to "errors", "scheduler.error" to "errors", "primer.failed" to "errors",
+            "account.needs_login" to "accounts", "account.session_key_needed" to "accounts")) {
             val delivery = PushDelivery(1, event, "Title", "Message", mapOf("test" to "true"))
             assertEquals(channel, delivery.channel)
             assertEquals("Test: Title", delivery.displayTitle)
@@ -13,6 +18,56 @@ class PushPolicyTest {
         }
         assertEquals("Test reset", PushDelivery(1, "reset.expiring", "Test reset", "", mapOf("test" to "true")).displayTitle)
         assertEquals("Title", PushDelivery(1, "run.failed", "Title", "").displayTitle)
+    }
+
+    private fun localized(event: String, message: String, data: Map<String, String>, zone: String = "America/Los_Angeles", hour24: Boolean = false) =
+        PushDelivery(1, event, "", message, data).localizedMessage(ZoneId.of(zone), hour24, Locale.US)
+
+    @Test fun resetTimesUseThePhonesZone() {
+        val message = "1 reset expires in 24h (Thu 19:19 UTC)."
+        val data = mapOf("expires_at" to "2026-07-16T19:19:00Z")
+        val pacific = localized("reset.expiring", message, data)
+        assertEquals("1 reset expires in 24h (Thu 12:19 PM).", pacific)
+        assertEquals("1 reset expires in 24h (Thu 12:19).", localized("reset.expiring", message, data, hour24 = true))
+        assertEquals("1 reset expires in 24h (Fri 4:19 AM).", localized("reset.expiring", message, data, "Asia/Tokyo"))
+    }
+
+    @Test fun timesAreRewrittenEvenWhereLocalTimeIsUtc() {
+        for ((zone, at, written) in listOf(
+            Triple("UTC", "2026-07-16T19:19:00Z", "Thu 19:19 UTC"),
+            Triple("Europe/London", "2026-01-15T19:19:00Z", "Thu 19:19 UTC"),
+        )) {
+            assertEquals("Expires Thu 7:19 PM.", localized("reset.expiring", "Expires $written.", mapOf("expires_at" to at), zone))
+        }
+    }
+
+    @Test fun everyMessageWithATimeIsLocalized() {
+        val both = mapOf("deadline" to "2026-07-19T08:15:00.123456789Z", "effective_reset_at" to "2026-07-17T17:41:00Z")
+        assertEquals("Tibo announced a reset by Sun 1:15 AM. Running.",
+            localized("firesale.started", "Tibo announced a reset by Sun 08:15 UTC. Running.", both))
+        assertEquals("38% unused before Fri 10:41 AM.",
+            localized("firesale.started", "38% unused before Fri 17:41 UTC.", both))
+    }
+
+    @Test fun quotedPostsKeepTheirOwnWords() {
+        val end = "window_end" to "2026-07-19T08:15:00Z"
+        assertEquals("Tibo: \"by Sun 08:15 UTC\". Promised by Sun 1:15 AM.",
+            localized("reset.announced", "Tibo: \"by Sun 08:15 UTC\". Promised by Sun 08:15 UTC.", mapOf(end, "quote_source" to "original_post")))
+        assertEquals("Promised by Sun 1:15 AM (tracker: \"by Sun 08:15 UTC\").",
+            localized("reset.announced", "Promised by Sun 08:15 UTC (tracker: \"by Sun 08:15 UTC\").", mapOf(end, "quote_source" to "tracker_summary")))
+        val completed = "Tibo: \"by Sun 08:15 UTC\". Reported complete."
+        assertEquals(completed, localized("reset.announced", completed, mapOf(end, "kind" to "COMPLETED")))
+    }
+
+    @Test fun messagesWithoutARecognisedTimeAreUnchanged() {
+        for (data in listOf(emptyMap(), mapOf("expires_at" to "soon"), mapOf("window_end" to ""), mapOf("expires_at" to "2026-07-16T19:20:00Z"))) {
+            assertEquals("Expires Thu 19:19 UTC.", localized("reset.expiring", "Expires Thu 19:19 UTC.", data))
+        }
+    }
+
+    @Test fun aRunWaitingForItsUsageLimitIsJobProgressNotAnError() {
+        assertEquals("jobs", PushDelivery(1, "run.failed", "", "", mapOf("outcome" to "usage_limit_waiting")).channel)
+        assertEquals("errors", PushDelivery(1, "run.failed", "", "", mapOf("outcome" to "")).channel)
     }
 
     @Test fun startOnlyForActivePromisedOrScheduledAnnouncements() {

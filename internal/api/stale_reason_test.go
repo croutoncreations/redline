@@ -11,7 +11,7 @@ import (
 	"github.com/croutoncreations/redline/internal/config"
 	"github.com/croutoncreations/redline/internal/decision"
 	"github.com/croutoncreations/redline/internal/nativeusage"
-	"github.com/croutoncreations/redline/internal/store"
+	"github.com/croutoncreations/redline/internal/store/storetest"
 	"github.com/croutoncreations/redline/internal/usage"
 )
 
@@ -36,7 +36,7 @@ func TestStaleUsageSaysWhyCollectionIsFailing(t *testing.T) {
 		Provider: "claude", Account: "claude-main", ObservedAt: now.Add(-8 * time.Hour), Source: "openusage", Confidence: "high",
 		Weekly: decision.UsageWindow{Remaining: .22, ResetsAt: now.Add(13 * time.Hour)},
 	}
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

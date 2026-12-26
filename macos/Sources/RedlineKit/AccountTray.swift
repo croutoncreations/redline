@@ -137,16 +137,16 @@ public struct AccountTrayRow: Sendable, Equatable, Identifiable {
     /// "2 · Wed" (count · soonest deadline), "Last known 2 · Wed", or nil
     /// when the account does not report banked resets.
     public let credits: String?
-    /// The row's full state: "Dispatching", "Signed out · run claude auth login".
+    /// The row's full state: "Eligible", "Signed out · run claude auth login".
     public let stateLine: String
-    /// A word or two for the compact row: "Dispatching", "Out of date".
+    /// A word or two for the compact row: "Eligible", "Out of date".
     public let compactState: String
     /// Everything VoiceOver reads for the row.
     public let spoken: String
     /// Lines for the expanded detail, in reading order.
     public let details: [AccountTrayDetail]
 
-    init(account: ProviderSummary, now: Date, calendar: Calendar, locale: Locale) {
+    public init(account: ProviderSummary, now: Date, calendar: Calendar = .current, locale: Locale = .current) {
         id = account.id
         let label = account.label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         title = label.isEmpty ? account.id : label
@@ -185,7 +185,9 @@ public struct AccountTrayRow: Sendable, Equatable, Identifiable {
             )
         }
 
-        let creditInfo = Self.credits(snapshot, outOfDate: outOfDate, time: time)
+        let deadlines = snapshot?.resetDeadlines(now: now) ?? []
+        let staleCredits = outOfDate || (deadlines.first.map { $0 <= now } ?? false)
+        let creditInfo = Self.credits(snapshot, deadlines: deadlines, outOfDate: staleCredits, time: time)
         credits = creditInfo?.compact
 
         if account.paused && status == .ok {
@@ -194,7 +196,7 @@ public struct AccountTrayRow: Sendable, Equatable, Identifiable {
             switch status {
             case .ok:
                 let decided: String = switch decision {
-                case "RUN", "ADMIT": "Dispatching"
+                case "RUN", "ADMIT": "Eligible"
                 case "WAIT": "Waiting"
                 case "UNKNOWN": "Dispatch held"
                 default: "No scheduler decision yet"
@@ -249,6 +251,14 @@ public struct AccountTrayRow: Sendable, Equatable, Identifiable {
             details.append(AccountTrayDetail(label: allowance.displayName, value: value))
         }
         details.append(AccountTrayDetail(label: "Banked resets", value: creditInfo?.full ?? "Not reported"))
+        if !staleCredits, let snapshot, !snapshot.bankedResetKinds(now: now).isEmpty {
+            let labels = ["full": "Full", "weekly": "Weekly", "session": "5-hour", "fable": "Fable", "opus": "Opus", "sonnet": "Sonnet"]
+            for grant in snapshot.activeResetGrants(now: now) {
+                let kind = labels[grant.kind ?? ""] ?? "Quota"
+                let expiry = TrayTime.parse(grant.expiresAt).map { " · expires " + time.fixed($0) } ?? ""
+                details.append(AccountTrayDetail(label: kind + " reset", value: String(grant.resetsLeft) + expiry))
+            }
+        }
         details.append(AccountTrayDetail(label: "Scheduler", value: fullState))
         self.details = details
     }
@@ -324,15 +334,11 @@ public struct AccountTrayRow: Sendable, Equatable, Identifiable {
 
     private static func credits(
         _ snapshot: UsageSnapshot?,
+        deadlines: [Date],
         outOfDate: Bool,
         time: TrayTime
     ) -> (compact: String, spoken: String, full: String)? {
         guard let snapshot, let count = snapshot.bankedResets else { return nil }
-        var deadlines = snapshot.bankedResetsExpiries.compactMap(TrayTime.parse)
-        if deadlines.isEmpty, let single = TrayTime.parse(snapshot.bankedResetsExpireAt) {
-            deadlines = [single]
-        }
-        deadlines.sort()
         let upcoming = deadlines.filter { $0 > time.now }
         let expired = deadlines.count - upcoming.count
         let prefix = outOfDate ? "Last known " : ""

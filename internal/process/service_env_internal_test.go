@@ -16,3 +16,25 @@ func TestServiceEnvironmentDropsMixedCaseMarkersOnWindows(t *testing.T) {
 		t.Fatalf("darwin dropped %v", got)
 	}
 }
+
+// Windows environment names are case-insensitive, so a mixed-case Cursor or
+// Google credential is the same variable the CLI reads and must be dropped
+// there. Reproduces the leak: these scrubbers matched names exactly.
+func TestCredentialScrubbersMatchCaseOnlyOnWindows(t *testing.T) {
+	cursor := []string{"Cursor_Api_Key=k", "cursor_auth_token=t", "KEEP=yes"}
+	google := []string{"Gemini_Api_Key=k", "google_application_credentials=p", "KEEP=yes"}
+	for _, tc := range []struct {
+		goos      string
+		scrub     func(string, []string) []string
+		env, want []string
+	}{
+		{"windows", withoutCursorCredentials, cursor, []string{"KEEP=yes"}},
+		{"linux", withoutCursorCredentials, cursor, cursor},
+		{"windows", withoutGoogleCredentials, google, []string{"KEEP=yes"}},
+		{"linux", withoutGoogleCredentials, google, google},
+	} {
+		if got := tc.scrub(tc.goos, tc.env); !slices.Equal(got, tc.want) {
+			t.Errorf("%s kept %v, want %v", tc.goos, got, tc.want)
+		}
+	}
+}

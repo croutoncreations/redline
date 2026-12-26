@@ -64,7 +64,11 @@ func (c Client) Do(ctx context.Context, method, path string, body, output any) e
 		}
 		_ = json.NewDecoder(resp.Body).Decode(&problem)
 		if problem.Error == "" {
-			problem.Error = resp.Status
+			// resp.Status already starts with the code, which StatusError prints.
+			problem.Error = http.StatusText(resp.StatusCode)
+			if problem.Error == "" {
+				problem.Error = "unexpected status"
+			}
 		}
 		return &StatusError{Method: method, Path: path, Code: resp.StatusCode, Message: problem.Error}
 	}

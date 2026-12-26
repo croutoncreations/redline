@@ -79,7 +79,7 @@ func TestPushEndpointsDirectAndRelay(t *testing.T) {
 				t.Fatalf("notifications: %+v", items)
 			}
 			id, err := client.LatestNotificationID()
-			if err != nil || id != 42 || path != "/v1/notifications?limit=1" {
+			if err != nil || id != 42 || path != "/v1/notifications?limit=50" {
 				t.Fatalf("latest: %d %v %s", id, err, path)
 			}
 			for _, action := range []string{"start", "stop"} {

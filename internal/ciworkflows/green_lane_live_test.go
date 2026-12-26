@@ -84,7 +84,7 @@ func TestGreenLaneLiveTrustBoundary(t *testing.T) {
 				}
 			}
 		}
-		if step.Uses == "actions/checkout@v4" {
+		if step.Uses == "actions/checkout@v5" {
 			checkout = true
 			if step.With["ref"] != "${{ github.sha }}" || step.With["persist-credentials"] != "false" {
 				t.Fatal("must checkout trusted immutable event SHA without stored credentials")

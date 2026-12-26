@@ -28,6 +28,7 @@ const AccountsFileVersion = 1
 // authentication stays with the provider's own CLI or app (and with OpenUsage,
 // which reads those logins), and Redline only names which account to watch.
 type ManagedAccount struct {
+	DuetIdentity   string   `yaml:"duet_identity,omitempty" json:"-"`
 	WeeklyPolicy   string   `yaml:"weekly_policy,omitempty" json:"weekly_policy,omitempty"`
 	SessionReserve *float64 `yaml:"session_reserve,omitempty" json:"session_reserve,omitempty"`
 	ID             string   `yaml:"id" json:"id"`
@@ -46,6 +47,10 @@ type ManagedAccount struct {
 	// platform session key is never one of them: it stays in the platform
 	// secret store (or the file the settings name).
 	APICredits *APICredits `yaml:"api_credits,omitempty" json:"api_credits,omitempty"`
+	// AntigravityPool and AgyPath configure an antigravity account: which
+	// model group it tracks, and the agy CLI to read it with.
+	AntigravityPool string `yaml:"antigravity_pool,omitempty" json:"antigravity_pool,omitempty"`
+	AgyPath         string `yaml:"agy_path,omitempty" json:"agy_path,omitempty"`
 	// Disabled keeps the account on file but out of scheduling, monitoring
 	// and the usage screens. It is the safe alternative to removing an
 	// account that tasks still reference.
@@ -129,6 +134,11 @@ func MeteringIdentity(provider Provider) string {
 	family := strings.ToLower(strings.TrimSpace(provider.Provider))
 	if provider.IsAPICredits() {
 		return apiCreditsIdentity(provider)
+	}
+	// The agy CLI holds one Google login at a time, so an Antigravity
+	// account is identified by the model group it reads from that login.
+	if provider.IsAntigravity() {
+		return "antigravity:" + provider.EffectiveAntigravityPool()
 	}
 	// A Claude Code profile directory is its own login, keyed by Claude Code
 	// on the directory's path, so the cleaned absolute path is the identity.
@@ -223,18 +233,23 @@ func accountIdentityConflicts(providers map[string]Provider, managed map[string]
 				err = fmt.Errorf("%w: accounts %q and %q both read API credits for organization %s", ErrAccountConflict, other, id, org)
 			} else if org, isCredits := strings.CutPrefix(identity, "anthropic-org:"); isCredits {
 				err = fmt.Errorf("%w: accounts %q and %q both read Claude API credits for Console organization %s", ErrAccountConflict, other, id, org)
+			} else if provider.IsDuet() {
+				err = fmt.Errorf("%w: accounts %q and %q would both use the same Claude Duet app", ErrAccountConflict, other, id)
 			} else if strings.HasPrefix(identity, "default:") {
 				err = fmt.Errorf("%w: accounts %q and %q would both read the default %s login on this Mac; give each extra account its own openusage_card or claude_config_dir",
 					ErrAccountConflict, other, id, provider.Provider)
+			} else if pool, isAntigravity := strings.CutPrefix(identity, "antigravity:"); isAntigravity {
+				err = fmt.Errorf("%w: accounts %q and %q both read the Antigravity %s pool of the agy login on this Mac", ErrAccountConflict, other, id, pool)
 			} else if dir, isProfile := strings.CutPrefix(identity, "claude-profile:"); isProfile {
 				err = fmt.Errorf("%w: accounts %q and %q both read Claude Code profile %s", ErrAccountConflict, other, id, DisplayClaudeConfigDir(dir))
 			} else {
 				err = fmt.Errorf("%w: accounts %q and %q both read OpenUsage card %q", ErrAccountConflict, other, id, provider.OpenUsageCard)
 			}
 			// The leniency is for configs accepted before accounts were
-			// isolated; credits accounts are newer than that and are
-			// always refused, since a doubled balance would be spent twice.
-			if managed != nil && !managed[id] && !managed[other] && !provider.IsAPICredits() {
+			// isolated; credits and Antigravity accounts are newer than that
+			// and are always refused, since a doubled balance or pool would
+			// be spent twice.
+			if managed != nil && !managed[id] && !managed[other] && !provider.IsAPICredits() && !provider.IsAntigravity() && !provider.IsDuet() {
 				warnings = append(warnings, err.Error()+" (both show the same numbers)")
 				continue
 			}
@@ -464,11 +479,12 @@ func (a ManagedAccount) ProviderConfig() Provider {
 		openUsageURL = DefaultOpenUsageURL
 	}
 	return Provider{
-		Provider: strings.ToLower(strings.TrimSpace(a.Provider)), UsageSource: a.UsageSource,
+		DuetIdentity: a.DuetIdentity, Provider: strings.ToLower(strings.TrimSpace(a.Provider)), UsageSource: a.UsageSource,
 		OpenUsageURL: openUsageURL, OpenUsageCard: a.OpenUsageCard, ClaudeConfigDir: a.ClaudeConfigDir, Label: a.Label,
 		WindowWeeklyCost: cost, Policy: a.Policy,
 		WeeklyPolicy: a.WeeklyPolicy, SessionReserve: a.SessionReserve,
-		APICredits: a.APICredits,
+		APICredits:      a.APICredits,
+		AntigravityPool: a.AntigravityPool, AgyPath: a.AgyPath,
 	}
 }
 

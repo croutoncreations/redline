@@ -1,6 +1,6 @@
 package process
 
-import "slices"
+import "runtime"
 
 // cursorCredentialVariables would make the Cursor CLI authenticate as
 // something other than its own `agent login`: a key for another account, or
@@ -11,9 +11,12 @@ var cursorCredentialVariables = []string{"CURSOR_API_KEY", "CURSOR_AUTH_TOKEN", 
 // WithoutCursorCredentials returns environment without the Cursor credential
 // variables. Used for every Cursor CLI invocation: runs and discovery.
 //
-// Names match exactly on every platform, unlike WithoutVariables.
+// Names match like WithoutVariables: ignoring case on Windows, where a
+// mixed-case Cursor_Api_Key is the same variable the CLI reads.
 func WithoutCursorCredentials(environment []string) []string {
-	return withoutMatching(environment, func(name string) bool {
-		return slices.Contains(cursorCredentialVariables, name)
-	})
+	return withoutCursorCredentials(runtime.GOOS, environment)
+}
+
+func withoutCursorCredentials(goos string, environment []string) []string {
+	return WithoutVariables(goos, environment, cursorCredentialVariables...)
 }

@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"testing"
 	"time"
+
+	"github.com/croutoncreations/redline/internal/keychaintest"
 )
 
 // The platform store keeps secrets in the Keychain on macOS and in private
@@ -16,6 +18,9 @@ import (
 func TestPlatformSecretStoreLifecycle(t *testing.T) {
 	service := fmt.Sprintf("ai.redline.test.api-credits.%d.%d", os.Getpid(), time.Now().UnixNano())
 	store := newPlatformSecretStore(t.TempDir(), service)
+	if _, usesKeychain := store.(keychainSecretStore); usesKeychain {
+		keychaintest.Require(t)
+	}
 	ctx := context.Background()
 	t.Cleanup(func() {
 		_ = store.Clear(ctx, "acct", SecretSessionKey)

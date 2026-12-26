@@ -44,8 +44,10 @@ sid = base64url( sha256( session_id ) )
 ```
 
 `session_id` is the path segment from `/v1/session/{session_id}`, decoded
-exactly as the relay receives it — the same value used to derive the Durable
-Object name. The relay computes this itself from the path on every request;
+exactly as the relay receives it; the derived `sid` names the Durable Object
+so the issuer can revoke an active session over an internal Service Binding
+without ever learning `session_id`. The relay computes `sid` itself from the
+path on every request;
 it never trusts a caller-supplied session id independent of the URL. A
 validly signed token whose `sid` does not match the connecting session's
 derived `sid` is refused with `different_session` (see below) — it is not
@@ -90,11 +92,11 @@ Before forwarding a host request to the Durable Object, the relay:
 
 1. Strips the `X-Redline-Entitlement` header and any `?entitlement=` query
    parameter (defensively, on every request, not only successful ones).
-2. Strips any caller-supplied `X-Redline-Internal-Exp` and
-   `X-Redline-Internal-Max-Clients` headers.
+2. Strips any caller-supplied `X-Redline-Internal-Exp`,
+   `X-Redline-Internal-Max-Clients`, and `X-Redline-Internal-Token-Hash` headers.
 3. For a host request that just passed verification, injects trusted values
-   under those same two header names, taken from the claims the relay itself
-   verified — never from anything the caller sent.
+   under those same internal header names, taken from the claims and token
+   digest the relay itself computed — never from anything the caller sent.
 
 The Durable Object (`session.js`) reads only those two internal headers and
 never parses a token itself. This means a forged internal header can never
@@ -131,8 +133,12 @@ ping goes unanswered for 10 seconds, so a dead host socket is noticed from the
 desktop side within about 35 seconds.
 
 Close code `1008` with reason `entitlement expired` is sent to the host and
-every attached client when a Durable Object alarm fires at the stored `exp`.
-Host disconnect instead closes all clients with `1000 peer disconnected` and
+every attached client when a Durable Object alarm fires at the stored `exp`;
+close code `1008` with reason `entitlement revoked` is sent immediately when
+the accounts issuer revokes the session via the internal `RelayControl`
+WorkerEntrypoint (`revokeSession(sid, revokedTokens)`), which also records the
+revoked token hashes until their `exp` so the host cannot reconnect with the
+revoked token. Host disconnect instead closes all clients with `1000 peer disconnected` and
 clears the stored claims and alarm.
 
 `402` rather than `401` for every entitlement failure: nothing is wrong with

@@ -128,6 +128,10 @@ type RelayManagerOptions struct {
 	Coordinator    *RelayCoordinator
 	AttemptTimeout time.Duration
 	Now            func() time.Time
+	// SignInIssuerFactory and SignInInterval are test seams for "Sign in on
+	// this Mac"; the service uses the hosted issuer and its advertised interval.
+	SignInIssuerFactory func(string) (RelaySignInIssuer, error)
+	SignInInterval      time.Duration
 }
 
 type relayManagerLifecycle uint8
@@ -156,6 +160,9 @@ type RelayManager struct {
 	operations           sync.WaitGroup
 	connectionMu         sync.Mutex
 	connectionGeneration uint64
+	signIn               relaySignIn
+	signInFactory        func(string) (RelaySignInIssuer, error)
+	signInInterval       time.Duration
 }
 
 // NewServiceRelayManager constructs the complete production relay vertical
@@ -209,6 +216,7 @@ func NewRelayManager(opts RelayManagerOptions) *RelayManager {
 		state: opts.State, licenses: opts.Licenses, issuer: opts.Issuer, issuerFactory: opts.IssuerFactory,
 		controller: opts.Controller, coordinator: opts.Coordinator,
 		timeout: opts.AttemptTimeout, now: opts.Now,
+		signInFactory: opts.SignInIssuerFactory, signInInterval: opts.SignInInterval,
 	}
 }
 
@@ -268,6 +276,8 @@ func (m *RelayManager) CloseAdmission(ctx context.Context) error {
 	}
 	m.lifecycle = relayManagerClosing
 	m.lifecycleMu.Unlock()
+	// A sign-in waiting for browser approval must not hold shutdown open.
+	m.CancelSignIn()
 	done := make(chan struct{})
 	go func() { m.operations.Wait(); close(done) }()
 	select {
@@ -423,9 +433,32 @@ func (m *RelayManager) Configure(ctx context.Context, raw RelayConfigureRequest)
 		return RelayStatus{}, err
 	}
 	defer m.endOperation()
+	// Any explicit relay configuration supersedes a pending browser sign-in so
+	// a late approval cannot overwrite the user's newer choice.
+	m.CancelSignIn()
 	m.mutations.Lock()
 	defer m.mutations.Unlock()
 	return m.configureTransactionLocked(ctx, request, false)
+}
+
+// configureForSignIn runs Configure inside the serialized mutation lock only if
+// the sign-in attempt is still current and uncancelled when the lock is acquired.
+func (m *RelayManager) configureForSignIn(ctx context.Context, id uint64, raw RelayConfigureRequest) (RelayStatus, bool, error) {
+	request, err := ValidateRelayConfiguration(raw)
+	if err != nil {
+		return RelayStatus{}, false, err
+	}
+	if err := m.beginOperation(); err != nil {
+		return RelayStatus{}, false, err
+	}
+	defer m.endOperation()
+	m.mutations.Lock()
+	defer m.mutations.Unlock()
+	if !m.signInCurrent(id) || ctx.Err() != nil {
+		return RelayStatus{}, true, nil
+	}
+	status, err := m.configureTransactionLocked(ctx, request, false)
+	return status, false, err
 }
 
 func (m *RelayManager) configureTransactionLocked(ctx context.Context, request RelayConfigureRequest, clearLicense bool) (RelayStatus, error) {
@@ -466,9 +499,12 @@ func (m *RelayManager) configureTransactionLocked(ctx context.Context, request R
 		nextState.IssuerURL = DefaultIssuerURL
 		if request.LicenseKey == "" && previousState.Mode == RelayModeHosted && previousState.IssuerURL != "" {
 			// Reusing an existing credential must never silently move it to a
-			// different issuer. Preserve the issuer the credential is already
-			// bound to; only an explicit new key may change it.
+			// different issuer or relay. Preserve the endpoint pair the
+			// credential is already bound to; only an explicit new key moves it.
 			nextState.IssuerURL = previousState.IssuerURL
+			if previousState.URL == legacyHostedRelayURL {
+				nextState.URL = previousState.URL
+			}
 		}
 	} else if request.Mode == RelayModeSelfHosted {
 		nextState.URL = request.URL
@@ -761,6 +797,7 @@ func (m *RelayManager) Deactivate(ctx context.Context) (RelayStatus, error) {
 		return RelayStatus{}, err
 	}
 	defer m.endOperation()
+	m.CancelSignIn()
 	m.mutations.Lock()
 	defer m.mutations.Unlock()
 	state, exists, stateErr := m.state.Load()
@@ -791,6 +828,19 @@ func (m *RelayManager) Deactivate(ctx context.Context) (RelayStatus, error) {
 	}
 	activations, err := generation.issuer.Activations(ctx, generation.license)
 	if err != nil {
+		if issuerReportsRevokedKey(err) {
+			// The issuer already rejected this credential (for example, the
+			// Mac was signed out remotely from the account page), so the
+			// remote activation is already gone. Complete the durable off
+			// transition directly instead of leaving a permanently stuck
+			// deactivation intent that blocks subsequent reconfiguration.
+			generation.state.Generation++
+			generation.state.Deactivation = &RelayDeactivationIntent{StateGeneration: generation.state.Generation, RemoteDeleted: true}
+			if durable, _ := m.saveObservedState(generation.state); !durable {
+				return RelayStatus{}, &RelayManagementError{Code: "state_unavailable", Err: errors.New("could not persist relay deactivation absence")}
+			}
+			return m.finishDeactivationLocked(ctx, generation, "", prepared)
+		}
 		return RelayStatus{}, managementIssuerError(err)
 	}
 	currentID := ""
@@ -851,7 +901,7 @@ func (m *RelayManager) finishDeactivationLocked(ctx context.Context, generation 
 	failClosed := ResolvedRelay{RelayManagedState: state, Readiness: RelayReadinessUnavailable, UnavailableSince: m.now().UTC(), ControllerAttemptID: prepared.attemptID}
 	m.coordinator.Update(failClosed)
 	if !state.Deactivation.RemoteDeleted {
-		if err := generation.issuer.DeleteActivation(ctx, generation.license, state.Deactivation.ActivationID); err != nil && !issuerReportsMissingActivation(err) {
+		if err := generation.issuer.DeleteActivation(ctx, generation.license, state.Deactivation.ActivationID); err != nil && !issuerReportsMissingActivation(err) && !issuerReportsRevokedKey(err) {
 			return RelayStatus{}, managementIssuerError(err)
 		}
 		state.Deactivation.RemoteDeleted = true
@@ -915,6 +965,11 @@ func relayManagedStatesEqual(left, right RelayManagedState) bool {
 func issuerReportsMissingActivation(err error) bool {
 	var issuerError *relay.IssuerError
 	return errors.As(err, &issuerError) && issuerError.Status == http.StatusNotFound
+}
+
+func issuerReportsRevokedKey(err error) bool {
+	var issuerError *relay.IssuerError
+	return errors.As(err, &issuerError) && issuerError.Kind == relay.IssuerInvalidKey
 }
 
 func managementIssuerError(err error) error {

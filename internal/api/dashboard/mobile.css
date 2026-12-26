@@ -231,6 +231,15 @@ button { color: inherit; font: inherit; }
   cursor: pointer; border: 1px solid var(--line); background: var(--panel-2);
   color: var(--text); min-height: 44px; display: inline-flex; align-items: center; justify-content: center;
 }
+#m-scheduler-warning {
+  padding: 14px; border-radius: var(--radius); border: 1px solid var(--amber);
+  background: color-mix(in srgb, var(--amber) 12%, var(--panel));
+}
+#m-scheduler-warning strong { font-size: 17px; }
+#m-scheduler-warning p { margin: 5px 0 12px; font-size: 14px; line-height: 1.4; }
+#m-scheduler { width: 100%; font-size: 14px; font-weight: 700; background: var(--amber); color: #18120a; border: none; overflow-wrap: anywhere; }
+@media (prefers-color-scheme: light) { #m-scheduler { background: #ffc04d; } }
+.m-settings { width: 44px; height: 44px; margin-inline: -6px -10px; font-size: 22px; background: none; border: 0; cursor: pointer; }
 .m-btn.primary { border-color: #a33e3e; background: var(--accent); color: #fff; }
 .m-btn.muted { background:transparent; color:var(--muted); border-color:var(--line); }
 .m-btn.danger { border-color: #71383a; background: #2b191b; color: #ff8f89; }
@@ -244,6 +253,7 @@ button { color: inherit; font: inherit; }
 .m-cursor-card .m-provider-detail { padding-top: 10px; }
 .m-cursor-plan { margin-left: 6px; padding: 1px 6px; border: 1px solid var(--line); border-radius: 99px; color: var(--muted); font: 600 9px ui-monospace, monospace; vertical-align: 1px; }
 .m-provider-logo.cursor .m-provider-fallback { color: var(--text); }
+.m-provider-logo.antigravity .m-provider-fallback { color: #8ab4f8; }
 .m-cursor-group { margin-top: 12px; }
 .m-cursor-group .m-pools-label { margin-bottom: 8px; text-transform: uppercase; letter-spacing: .08em; }
 .m-cursor-group .m-meters { margin-bottom: 0; }
@@ -497,3 +507,9 @@ button { color: inherit; font: inherit; }
 .m-credits-fix em { font-style: normal; }
 .m-meter-bar.muted::-webkit-progress-value { background: var(--muted); }
 .m-meter-bar.muted::-moz-progress-bar { background: var(--muted); }
+
+.settings-dialog { background: var(--panel); color: var(--text); width: min(360px, 90vw); height: fit-content; padding: 20px; border: 1px solid var(--line); border-radius: var(--radius); }
+.settings-dialog::backdrop { background: #0009; }
+.settings-dialog h2 { margin: 0; font-size: 20px; }
+.settings-dialog p { font-size: 15px; margin: 20px 0 14px; }
+.settings-close { float: right; background: transparent; border: none; color: inherit; font-size: 24px; padding: 8px 12px; margin: -10px; cursor: pointer; }

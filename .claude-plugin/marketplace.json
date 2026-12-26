@@ -1,0 +1,24 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "redline",
+  "description": "Local marketplace catalog for the Redline Claude Code plugin. Not submitted to Anthropic's directory; use for local install and future self-hosted distribution.",
+  "owner": {
+    "name": "Crouton Creations",
+    "url": "https://www.croutoncreations.com/"
+  },
+  "plugins": [
+    {
+      "name": "redline",
+      "source": "./plugins/redline",
+      "description": "Local, budget-aware job dispatcher that puts expiring Claude and Codex subscription capacity to work on queued agent jobs.",
+      "version": "0.1.0",
+      "author": {
+        "name": "Crouton Creations",
+        "url": "https://www.croutoncreations.com/"
+      },
+      "homepage": "https://croutonhq.com/redline",
+      "category": "productivity",
+      "tags": ["mcp", "quota", "scheduling", "local"]
+    }
+  ]
+}

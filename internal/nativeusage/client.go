@@ -360,9 +360,9 @@ func (w claudeWindow) normalized(key, label, role string, period time.Duration) 
 }
 
 type claudeLimit struct {
-	Kind     string  `json:"kind"`
-	Percent  float64 `json:"percent"`
-	ResetsAt string  `json:"resets_at"`
+	Kind     string   `json:"kind"`
+	Percent  *float64 `json:"percent"`
+	ResetsAt string   `json:"resets_at"`
 	Scope    struct {
 		Model struct {
 			DisplayName string `json:"display_name"`
@@ -618,6 +618,9 @@ func parseClaude(body []byte, now time.Time) (decision.UsageSnapshot, error) {
 		if limit.Kind != "weekly_scoped" || !strings.EqualFold(limit.Scope.Model.DisplayName, "Fable") {
 			continue
 		}
+		if limit.Percent == nil {
+			return decision.UsageSnapshot{}, fmt.Errorf("native claude Fable limit percent is missing")
+		}
 		resetText := limit.ResetsAt
 		resetInferred := false
 		if strings.TrimSpace(resetText) == "" {
@@ -628,7 +631,7 @@ func parseClaude(body []byte, now time.Time) (decision.UsageSnapshot, error) {
 			resetInferred = true
 			snapshot.Confidence = "medium"
 		}
-		_, fable, err := normalizedWindow("model:fable:weekly", "Fable", "weekly", limit.Percent, resetText, 7*24*time.Hour)
+		_, fable, err := normalizedWindow("model:fable:weekly", "Fable", "weekly", *limit.Percent, resetText, 7*24*time.Hour)
 		if err != nil {
 			return decision.UsageSnapshot{}, err
 		}
@@ -645,10 +648,10 @@ func parseClaude(body []byte, now time.Time) (decision.UsageSnapshot, error) {
 }
 
 type codexWindow struct {
-	UsedPercent        float64 `json:"used_percent"`
-	LimitWindowSeconds int64   `json:"limit_window_seconds"`
-	ResetAt            float64 `json:"reset_at"`
-	ResetAfterSeconds  float64 `json:"reset_after_seconds"`
+	UsedPercent        *float64 `json:"used_percent"`
+	LimitWindowSeconds int64    `json:"limit_window_seconds"`
+	ResetAt            float64  `json:"reset_at"`
+	ResetAfterSeconds  float64  `json:"reset_after_seconds"`
 }
 type codexPayload struct {
 	RateLimit struct {
@@ -707,15 +710,22 @@ func parseCodex(body []byte, now time.Time) (decision.UsageSnapshot, error) {
 		if window.ResetAt == 0 && window.ResetAfterSeconds > 0 {
 			reset = now.Add(time.Duration(window.ResetAfterSeconds * float64(time.Second)))
 		}
+		recognized := window.LimitWindowSeconds == int64((5*time.Hour)/time.Second) ||
+			window.LimitWindowSeconds == int64((7*24*time.Hour)/time.Second)
+		// No reset time at all would otherwise read as the Unix epoch, a window
+		// that looks already over instead of a response that is incomplete.
+		if recognized && window.ResetAt <= 0 && window.ResetAfterSeconds <= 0 {
+			return decision.UsageSnapshot{}, fmt.Errorf("native codex usage window is missing its reset time")
+		}
 		if window.LimitWindowSeconds == int64((5*time.Hour)/time.Second) {
-			remaining, err := remaining(window.UsedPercent)
+			remaining, err := codexRemaining(window.UsedPercent)
 			if err != nil {
 				return decision.UsageSnapshot{}, err
 			}
 			snapshot.Short = &decision.UsageWindow{Remaining: remaining, ResetsAt: reset}
 			snapshot.Allowances = append(snapshot.Allowances, decision.AllowanceWindow{Key: "session", SourceLabel: "Session", Scope: "account", Role: "short", Remaining: remaining, ResetsAt: reset, PeriodDurationSeconds: window.LimitWindowSeconds})
 		} else if window.LimitWindowSeconds == int64((7*24*time.Hour)/time.Second) {
-			remaining, err := remaining(window.UsedPercent)
+			remaining, err := codexRemaining(window.UsedPercent)
 			if err != nil {
 				return decision.UsageSnapshot{}, err
 			}
@@ -749,6 +759,15 @@ func normalizedWindow(key, label, role string, used float64, resetText string, p
 	window := decision.UsageWindow{Remaining: remaining, ResetsAt: reset}
 	allowance := decision.AllowanceWindow{Key: key, SourceLabel: label, Scope: "account", Role: role, Remaining: remaining, ResetsAt: reset, PeriodDurationSeconds: int64(period / time.Second)}
 	return window, allowance, nil
+}
+
+// codexRemaining rejects a window with no used_percent: an absent field must
+// not decode as 0% used, which would report a full allowance.
+func codexRemaining(used *float64) (float64, error) {
+	if used == nil {
+		return 0, fmt.Errorf("native codex usage window is missing used_percent")
+	}
+	return remaining(*used)
 }
 
 func remaining(used float64) (float64, error) {

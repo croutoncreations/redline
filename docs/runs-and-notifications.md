@@ -31,30 +31,40 @@ See [Architecture](architecture.md#execution-lifecycle) for the lifecycle state 
 ## Notifications
 
 Native macOS alerts can be enabled from the Redline app and cover job starts, completions,
-failures, banked-reset reminders and redemption outcomes, and firesale starts/ends. Reset and
-firesale alerts come from the app itself, using recorded deliveries, not an external notifier.
+failures, banked-reset reminders and redemption outcomes, announced Codex resets, firesale
+starts/ends, and accounts that need a new Claude Code sign-in or session key. Reset, firesale and
+account alerts come from the app itself, using recorded deliveries, not an external notifier.
 The app polls on its 20-second refresh cadence using the local API token. It seeds existing
 history silently on first use and persists its highest delivery ID across restarts. Clicking a
-reset or firesale alert opens the dashboard. Only redeem-now reminders and failed redemptions
-play a sound (subject to macOS notification settings).
+reset, firesale or account alert opens the dashboard. Only failed runs, redeem-now reminders,
+failed redemptions and account alerts play a sound (subject to macOS notification settings).
+
+Choose **Notifications…** in the menu-bar app to switch each kind of alert on or off on that Mac:
+banked resets, reset announcements, accounts needing attention, job failures, scheduler and primer
+errors, firesales, jobs starting, and jobs completing (including runs paused at a usage limit). All
+are on except scheduler and primer errors, because scheduler errors can repeat on every pass until
+fixed. Job alerts come from run history, so these switches, not `notifications.events`, control
+them; the other kinds need both the switch and their events listed. Alerts muted here, or recorded
+while macOS blocks Redline, are not replayed later. The switches do not affect the notification hook
+or phones, which have [their own channels](mobile-push.md#behaviour).
 
 Notifications are disabled by default. Set `notifications.enabled: true` to record deliveries.
 An empty or omitted `command` enables **record-only mode**: deliveries are marked `delivered`
 without running an external hook, ready for the native Mac app to display. You must still list
-the desired reset/firesale events in `events` and authorize notifications in the app.
+the desired reset, firesale and account events in `events` and authorize notifications in the app.
 When `command` is set, Redline also invokes that trusted local command with a versioned event
-document on stdin. Reset/firesale payloads include an optional, human-readable `title` plus
+document on stdin. Payloads include a human-readable `title` and
 `message`; existing consumers can continue using the unchanged data fields. Supported events are `run.started`,
-`run.completed`, `run.failed`, `scheduler.error`, `reset.expiring`, `reset.redeemed`,
+`run.completed`, `run.failed`, `scheduler.error`, `primer.failed`, `reset.expiring`, `reset.redeemed`,
 `reset.redeem_failed`, `reset.announced`, `firesale.started`, `firesale.ended`, `account.needs_login`, and `account.session_key_needed`. When `events` is omitted or
 empty, only `run.started`, `run.completed`, `run.failed`, and `scheduler.error` are sent; list the
-`reset.*`, `firesale.*` and `account.*` events explicitly to receive them. Hooks should ignore event types they
+`primer.failed`, `reset.*`, `firesale.*` and `account.*` events explicitly to receive them. Hooks should ignore event types they
 do not recognize.
 
 ```yaml
 notifications:
   enabled: true
-  command: ./scripts/redline-notify
+  command: /absolute/path/to/your-notify-hook # your own script; Redline does not ship one
   timeout: 30s
   events: [run.started, run.completed, run.failed, scheduler.error, reset.expiring, reset.redeemed, reset.redeem_failed, firesale.started, firesale.ended, account.needs_login, account.session_key_needed]
 ```
@@ -90,6 +100,12 @@ per key, with `retracted: "true"`. Restarts and repeated polls do not duplicate 
 hooks are recorded by the notification service but not retried. Disabled/filtered notifications
 do not claim delivery. See [public reset signals](reset-signal-preview.md#optional-monitoring-and-announcement-alerts)
 for cached API/CLI access and interpretation limits.
+
+### Times in messages
+
+Payload messages give reset times and deadlines in UTC (`Thu 19:19 UTC`), which is what hooks and
+the API receive. The Mac and Android apps show the device's own time instead. Android
+shows local time only. The Mac app adds UTC after it, `Thu 12:19 PM · 19:19 UTC`, unless the two match.
 
 ### Firesale transitions
 
@@ -134,16 +150,22 @@ Disabled or filtered notifications do not claim it. See
 
 The usage monitor checks banked reset deadlines independently of `scheduler.enabled`.
 Per-provider `banked_resets` defaults are `remind_before: [24h]`, `on_expiry: notify`, and
-`redeem_lead: 1h`. Durations must be positive. `remind_before: []` disables ordinary reminders;
+`redeem_lead: 1h`. Values saved in dashboard Settings
+([how](scheduling.md#redeeming-banked-resets)) replace the config file's for that account.
+Durations must be positive. `remind_before: []` disables ordinary reminders;
 `on_expiry: off` disables the expiry action. `notify` asks the user to redeem at the action
-deadline; opt-in `redeem` automatically attempts redemption instead, without a `redeem_now`
-notification when automatic redemption is enabled. `redeem` is rejected at config load unless
-`usage_monitor.enabled: true`, and for providers pinned to `usage_source: openusage` (which has no
-itemized reset telemetry). Redeem mode suppresses `redeem_now` only for resets automatic
-redemption will actually attempt before they expire. Every other reset gets `redeem_now` as in
-notify mode, for example when automatic redemption cannot run at all (demo mode or multiple
-accounts of the provider type), or a Claude grant is unclaimable, not usable now, requires a
-limit, or stays in cooldown or retry backoff past its expiry.
+deadline; opt-in `redeem` automatically attempts redemption instead, and sends `redeem_now` only as
+a fallback, described below. `redeem` is rejected at config load unless `usage_monitor.enabled:
+true`, and for providers pinned to `usage_source: openusage` (which has no itemized reset
+telemetry). Redeem mode suppresses `redeem_now` only for resets automatic redemption will actually
+attempt before they expire. Every other reset gets `redeem_now` as in notify mode, for example when
+automatic redemption cannot run at all (demo mode or multiple accounts of the provider type), or a
+Claude grant is unclaimable, not usable now, requires a limit, or stays in cooldown or retry backoff
+past its expiry. If automatic redemption has still not used a reset 30 minutes before it expires (or
+half of `redeem_lead`, if shorter), or by the last check expected before expiry, `redeem_now` is
+sent for it too, while automatic retries continue. Each check attempts redemption before it sends
+reminders, and skips resets it knows were spent even if itemized telemetry still lists them. A reset
+count reported before the latest redemption is ignored, because it still includes the spent reset.
 Earlier ordinary reminders still send. Automatic redemption does not require notifications,
 scheduler enablement, or an unpaused provider.
 
@@ -176,15 +198,16 @@ redline notification test --event all --json
 `notification test` records and delivers a synthetic event through the same service and message
 builders without contacting providers or redeeming anything. It defaults to `reset.expiring` and
 the first Codex account (otherwise the first account, sorted by ID). `--event all` sends each of
-the ten supported event types about one second apart. Titles start with `Test: ` and data includes
+the twelve supported event types about one second apart. Titles start with `Test: ` and data includes
 `test: "true"`. Tests bypass the event subscription list, but disabled notifications return HTTP
 409 with instructions to enable them. The API is `POST /v1/notifications/test` with optional
 `event` and `provider` fields; it requires the bearer API token, not a pairing/browser cookie.
 It returns the delivery record, including `id`, `status`, and `last_error` on failure. Human CLI
 output includes the sent title/message and delivery status; `--json` prints the record (an array
 for `all`). A failed delivery exits non-zero. Native run alerts still use real run transitions;
-only reset/firesale test deliveries are displayed by the app. The `reset.announced` sample is a
-fake post with a placeholder link; it is global and ignores `--provider`.
+other test deliveries are displayed by the app if their kind is switched on. The `reset.announced`
+sample is a fake post with a placeholder link. Without `--provider` it reports a completed reset;
+with `--provider ID` it instead offers a [15-minute manual firesale on that account](api.md#manual-firesales-any-provider).
 
 ## Health
 

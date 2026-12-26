@@ -15,13 +15,28 @@ type DeviceSession struct {
 	CreatedAt  time.Time  `json:"created_at"`
 	LastUsedAt time.Time  `json:"last_used_at"`
 	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
+	// LocalDashboard marks a session opened on this machine with the owner
+	// token, as opposed to one made by pairing. It may change the settings
+	// that decide whether banked resets are spent automatically.
+	LocalDashboard bool `json:"local_dashboard,omitempty"`
 }
 
 // CreateDeviceSession stores a session issued under the master token whose
 // fingerprint is issuer; see AuthenticateDeviceSession.
 func (d *DB) CreateDeviceSession(ctx context.Context, session DeviceSession, tokenHash, issuer string) error {
-	_, err := d.db.ExecContext(ctx, `INSERT INTO device_sessions(id,token_hash,name,kind,created_at,last_used_at,issuer) VALUES(?,?,?,?,?,?,?)`, session.ID, tokenHash, session.Name, session.Kind, formatTime(session.CreatedAt), formatTime(session.LastUsedAt), issuer)
+	_, err := d.db.ExecContext(ctx, `INSERT INTO device_sessions(id,token_hash,name,kind,created_at,last_used_at,issuer,local_dashboard) VALUES(?,?,?,?,?,?,?,?)`, session.ID, tokenHash, session.Name, session.Kind, formatTime(session.CreatedAt), formatTime(session.LastUsedAt), issuer, session.LocalDashboard)
 	return err
+}
+
+// IsLocalDashboardSession reports whether an unrevoked session was opened on
+// this machine with the owner token.
+func (d *DB) IsLocalDashboardSession(ctx context.Context, id string) (bool, error) {
+	var local bool
+	err := d.db.QueryRowContext(ctx, `SELECT local_dashboard FROM device_sessions WHERE id=? AND revoked_at IS NULL`, id).Scan(&local)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return local, err
 }
 
 // AuthenticateDeviceSession accepts only unrevoked sessions issued under the
@@ -56,7 +71,7 @@ func (d *DB) AuthenticateDeviceSession(ctx context.Context, tokenHash, issuer st
 }
 
 func (d *DB) DeviceSessions(ctx context.Context) ([]DeviceSession, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT id,name,kind,created_at,last_used_at,revoked_at FROM device_sessions ORDER BY created_at,id`)
+	rows, err := d.db.QueryContext(ctx, `SELECT id,name,kind,created_at,last_used_at,revoked_at,local_dashboard FROM device_sessions ORDER BY created_at,id`)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +81,7 @@ func (d *DB) DeviceSessions(ctx context.Context) ([]DeviceSession, error) {
 		var session DeviceSession
 		var created, used string
 		var revoked sql.NullString
-		if err := rows.Scan(&session.ID, &session.Name, &session.Kind, &created, &used, &revoked); err != nil {
+		if err := rows.Scan(&session.ID, &session.Name, &session.Kind, &created, &used, &revoked, &session.LocalDashboard); err != nil {
 			return nil, err
 		}
 		if session.CreatedAt, err = time.Parse(time.RFC3339Nano, created); err != nil {

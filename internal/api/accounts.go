@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/croutoncreations/redline/internal/config"
+	"github.com/croutoncreations/redline/internal/duet"
 	"github.com/croutoncreations/redline/internal/openusage"
 )
 
@@ -38,6 +39,8 @@ type accountView struct {
 	// ClaudeConfigDir is the account's Claude Code profile directory, with
 	// the home folder shown as "~".
 	ClaudeConfigDir string `json:"claude_config_dir,omitempty"`
+	// AntigravityPool is the Antigravity model group the account tracks.
+	AntigravityPool string `json:"antigravity_pool,omitempty"`
 	// Origin is "config" for accounts in the main config file (edit that
 	// file to change them) and "managed" for accounts added from Redline.
 	Origin string `json:"origin"`
@@ -65,6 +68,7 @@ type accountsResponse struct {
 }
 
 type accountRequest struct {
+	DuetBeta       bool     `json:"duet_beta,omitempty"`
 	WeeklyPolicy   *string  `json:"weekly_policy,omitempty"`
 	SessionReserve *float64 `json:"session_reserve,omitempty"`
 	ID             string   `json:"id"`
@@ -89,6 +93,8 @@ var errProfileOverHTTP = "claude_config_dir can only be set on the Mac running R
 // signInGuidance is the owner-facing setup text for a provider account.
 func signInGuidance(provider, card string, profileDir ...string) string {
 	switch strings.ToLower(provider) {
+	case "duet":
+		return duet.Guidance
 	case "claude":
 		if len(profileDir) > 0 && strings.TrimSpace(profileDir[0]) != "" {
 			dir := config.DisplayClaudeConfigDir(profileDir[0])
@@ -105,6 +111,10 @@ func signInGuidance(provider, card string, profileDir ...string) string {
 			"Redline never asks for a password or token."
 	case "codex":
 		return "Uses the Codex login on the Mac running Redline. Sign in there yourself with `codex login`."
+	case config.ProviderAntigravity:
+		return "Reads Google Antigravity quota through the agy CLI signed in on the Mac running Redline (`agy usage --json`). " +
+			"Sign in there yourself with `agy login`; Redline never asks for a password or token and never calls Antigravity itself. " +
+			"Add accounts with `redline account add-antigravity` on that Mac."
 	case config.ProviderAPICredits:
 		return "Reads the OpenAI API credit grants of the linked organization with a platform session key, and runs pi and command jobs with " +
 			"that organization's API key. On the machine running Redline, paste the Authorization value of the credit_grants request from " +
@@ -159,8 +169,8 @@ func (s *Server) accountsSnapshot() (accountsResponse, error) {
 		seen[id] = true
 		view := accountView{ID: id, Provider: provider.Provider, Label: provider.Label, UsageSource: provider.EffectiveUsageSource(),
 			OpenUsageURL: provider.OpenUsageURL, OpenUsageCard: provider.OpenUsageCard, Origin: "config", Running: true,
-			ClaudeConfigDir: displayProfileDir(provider.ClaudeConfigDir),
-			WeeklyPolicy:    provider.WeeklyPolicy, SessionReserve: provider.SessionReserve,
+			ClaudeConfigDir: displayProfileDir(provider.ClaudeConfigDir), AntigravityPool: provider.EffectiveAntigravityPool(),
+			WeeklyPolicy: provider.WeeklyPolicy, SessionReserve: provider.SessionReserve,
 			SignIn: signInGuidance(provider.Provider, provider.OpenUsageCard, provider.ClaudeConfigDir)}
 		if s.config.ManagedAccounts[id] {
 			view.Origin = "managed"
@@ -190,8 +200,8 @@ func (s *Server) accountsSnapshot() (accountsResponse, error) {
 		provider := account.ProviderConfig()
 		view := accountView{ID: account.ID, Provider: provider.Provider, Label: account.Label, UsageSource: provider.EffectiveUsageSource(),
 			OpenUsageURL: account.OpenUsageURL, OpenUsageCard: account.OpenUsageCard, Origin: "managed", Disabled: account.Disabled,
-			ClaudeConfigDir: displayProfileDir(account.ClaudeConfigDir),
-			WeeklyPolicy:    account.WeeklyPolicy, SessionReserve: account.SessionReserve,
+			ClaudeConfigDir: displayProfileDir(account.ClaudeConfigDir), AntigravityPool: provider.EffectiveAntigravityPool(),
+			WeeklyPolicy: account.WeeklyPolicy, SessionReserve: account.SessionReserve,
 			SignIn: signInGuidance(provider.Provider, account.OpenUsageCard, account.ClaudeConfigDir)}
 		_, wasDisabledAtStart := s.config.DisabledAccounts[account.ID]
 		switch {
@@ -220,7 +230,7 @@ func (s *Server) accountsSnapshot() (accountsResponse, error) {
 // sameManagedFields compares the fields a managed account can set, so a
 // running provider matches the file entry it was built from.
 func sameManagedFields(saved, running config.Provider) bool {
-	return saved.Provider == running.Provider && saved.Label == running.Label && saved.UsageSource == running.UsageSource &&
+	return saved.DuetIdentity == running.DuetIdentity && saved.Provider == running.Provider && saved.Label == running.Label && saved.UsageSource == running.UsageSource &&
 		saved.OpenUsageURL == running.OpenUsageURL && saved.OpenUsageCard == running.OpenUsageCard &&
 		config.NormalizeClaudeConfigDir(saved.ClaudeConfigDir) == config.NormalizeClaudeConfigDir(running.ClaudeConfigDir) &&
 		saved.WindowWeeklyCost == running.WindowWeeklyCost && saved.Policy == running.Policy &&
@@ -261,8 +271,8 @@ func (s *Server) createAccount(w http.ResponseWriter, r *http.Request) {
 			Error: "Claude API credits accounts are added on the machine running Redline with `redline account add-claude-credits`, so their keys never pass through the API"})
 		return
 	}
-	if account.Provider != "claude" && account.Provider != "codex" {
-		writeJSON(w, http.StatusBadRequest, problem{Error: "provider must be claude or codex; other providers are configured in the config file"})
+	if account.Provider != "claude" && account.Provider != "codex" && account.Provider != "duet" {
+		writeJSON(w, http.StatusBadRequest, problem{Error: "provider must be claude or codex or duet; other providers are configured in the config file"})
 		return
 	}
 	if err := config.ValidateAccountID(account.ID); err != nil {
@@ -278,6 +288,18 @@ func (s *Server) createAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	applyAccountRequest(&account, request)
+	if request.DuetBeta != (account.Provider == "duet") {
+		writeJSON(w, http.StatusBadRequest, problem{Error: "Claude Duet requires explicit opt-in with duet_beta=true. " + duet.Guidance})
+		return
+	}
+	if account.Provider == "duet" {
+		_, identity, err := duet.Check(r.Context(), "", s.now)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, problem{Error: err.Error() + ". " + duet.Guidance})
+			return
+		}
+		account.DuetIdentity = identity
+	}
 	s.mutateAccounts(w, http.StatusCreated, func(saved []config.ManagedAccount) ([]config.ManagedAccount, error) {
 		if s.config.ConfigFileAccount(account.ID) {
 			return nil, accountConflict("account %q is defined in the config file", account.ID)

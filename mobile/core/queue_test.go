@@ -222,3 +222,40 @@ func TestFetchQueuePrefersTheStructuredCooldown(t *testing.T) {
 		t.Errorf("reason = %q, want the wait derived from eligible_at", view.Candidates[0].Reason)
 	}
 }
+
+// A cooldown with under a second left is still a cooldown; it must not read
+// "cooldown for 0s".
+func TestCooldownLabelRoundsSubSecondRemainderUp(t *testing.T) {
+	for remaining, want := range map[time.Duration]string{
+		400 * time.Millisecond: "cooldown for 1s",
+		time.Second:            "cooldown for 1s",
+		0:                      "cooldown just ended",
+	} {
+		if got := cooldownLabel(remaining); got != want {
+			t.Errorf("cooldownLabel(%v) = %q, want %q", remaining, got, want)
+		}
+	}
+}
+
+func TestSchedulingControls(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" {
+			fmtBody := `{"scheduler":{"enabled":false},"providers":[]}`
+			w.Write([]byte(fmtBody))
+			return
+		}
+		if r.Method != "POST" || r.URL.Path != "/v1/scheduler/enable" {
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+		}
+		w.Write([]byte("{}"))
+	}))
+	defer server.Close()
+	client := NewClient(server.URL, "token")
+	data, err := client.FetchUsage()
+	if err != nil || !strings.Contains(data, `"scheduling_enabled":false`) {
+		t.Fatalf("%s %v", data, err)
+	}
+	if err := client.SetScheduling(true); err != nil {
+		t.Fatal(err)
+	}
+}

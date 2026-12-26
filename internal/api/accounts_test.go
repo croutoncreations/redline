@@ -16,6 +16,7 @@ import (
 	"github.com/croutoncreations/redline/internal/config"
 	"github.com/croutoncreations/redline/internal/domain"
 	"github.com/croutoncreations/redline/internal/store"
+	"github.com/croutoncreations/redline/internal/store/storetest"
 )
 
 type accountsBody struct {
@@ -37,7 +38,7 @@ type accountsBody struct {
 func accountsServer(t *testing.T, usageURL string) (*httptest.Server, *store.DB, string) {
 	t.Helper()
 	directory := t.TempDir()
-	db, err := store.Open(filepath.Join(directory, "redline.db"))
+	db, err := storetest.Open(filepath.Join(directory, "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +246,7 @@ policies:
 	if _, running := cfg.Providers["claude-old"]; running {
 		t.Fatal("a disabled account must not run")
 	}
-	db, err := store.Open(cfg.Database)
+	db, err := storetest.Open(cfg.Database)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -386,7 +387,7 @@ func TestCardErrorEmailNeverReachesTheDashboard(t *testing.T) {
 	  "errors":[{"providerId":"claude@ab12cd34","message":"Token expired for leak-check@example.invalid; sign in again"}]}`
 	usage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(body)) }))
 	defer usage.Close()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -434,7 +435,7 @@ func TestProfilesCannotTargetALeavingAccount(t *testing.T) {
 	cfg.ConfigPath = filepath.Join(directory, "redline.yaml")
 	cfg.Providers["claude-a"] = config.ManagedAccount{ID: "claude-a", Provider: "claude", OpenUsageCard: "claude@ab12cd34"}.ProviderConfig()
 	cfg.ManagedAccounts = map[string]bool{"claude-a": true}
-	db, err := store.Open(filepath.Join(directory, "redline.db"))
+	db, err := storetest.Open(filepath.Join(directory, "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -454,5 +455,81 @@ func TestProfilesCannotTargetALeavingAccount(t *testing.T) {
 	response.Body.Close()
 	if response.StatusCode != http.StatusConflict || !strings.Contains(string(raw), "removed") {
 		t.Fatalf("profile on removed account = %d %s", response.StatusCode, raw)
+	}
+}
+
+// Opt in on a Mac with the Duet panels open. Refreshes usage without starting a job.
+func TestDuetNativeSetup(t *testing.T) {
+	if os.Getenv("REDLINE_TEST_DUET") != "1" {
+		t.Skip("requires a running Duet app")
+	}
+	server, db, path := accountsServer(t, "http://127.0.0.1:1")
+	code, body, raw := accountRequest(t, http.MethodPost, server.URL+"/v1/accounts", map[string]any{"id": "duet-mac", "provider": "duet", "duet_beta": true})
+	if code != http.StatusCreated || !body.RestartRequired || !strings.Contains(raw, "Keep Duet running") {
+		t.Fatalf("setup: %d %s", code, raw)
+	}
+	saved, err := config.ReadManagedAccounts(path)
+	if err != nil || len(saved) != 1 || saved[0].DuetIdentity == "" || strings.Contains(raw, saved[0].DuetIdentity) {
+		t.Fatalf("missing or exposed login binding: %v", err)
+	}
+
+	cfg, err := testConfig("http://127.0.0.1:1").WithManagedAccounts(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted := httptest.NewServer(api.NewServer(cfg, db, time.Now))
+	defer restarted.Close()
+	code, _, raw = accountRequest(t, http.MethodPost, restarted.URL+"/v1/providers/duet-mac/refresh", nil)
+	if code >= 400 {
+		t.Fatalf("refresh: %d %s", code, raw)
+	}
+	for _, p := range dashboardFor(t, restarted).Providers {
+		if p.ID == "duet-mac" && p.Snapshot != nil && !p.SnapshotStale && p.UsageSource.Active == "native" && len(p.Snapshot.Allowances) == 1 {
+			return
+		}
+	}
+	t.Fatalf("missing native snapshot after refresh: %s", raw)
+}
+
+func TestDuetCardExpiresWithPromotion(t *testing.T) {
+	_, db, _ := accountsServer(t, "http://127.0.0.1:1")
+	cfg := testConfig("http://127.0.0.1:1")
+	cfg.Providers["duet-mac"] = config.Provider{Provider: "duet", DuetIdentity: "test", WindowWeeklyCost: .10}
+	end := time.Date(2027, 1, 9, 8, 0, 0, 0, time.UTC)
+	for _, now := range []time.Time{end.Add(-time.Second), end} {
+		server := httptest.NewServer(api.NewServer(cfg, db, func() time.Time { return now }))
+		defer server.Close()
+		found := false
+		for _, p := range dashboardFor(t, server).Providers {
+			if p.ID == "duet-mac" {
+				found = true
+			}
+		}
+		if found != now.Before(end) {
+			t.Fatalf("visible=%v at %v", found, now)
+		}
+	}
+}
+
+func TestDuetRequiresExplicitConsentBeforeCheckingApp(t *testing.T) {
+	server, _, path := accountsServer(t, "http://127.0.0.1:1")
+	code, _, raw := accountRequest(t, http.MethodPost, server.URL+"/v1/accounts", map[string]string{"id": "duet-mac", "provider": "duet"})
+	if code != http.StatusBadRequest || !strings.Contains(raw, "duet_beta=true") || !strings.Contains(raw, "Keep Duet running") {
+		t.Fatalf("expected beta guidance, got %d %s", code, raw)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("unexpected accounts file")
+	}
+}
+
+func TestDuetEditPreservesBinding(t *testing.T) {
+	server, _, path := accountsServer(t, "http://127.0.0.1:1")
+	if err := config.WriteManagedAccounts(path, []config.ManagedAccount{{ID: "duet-mac", Provider: "duet", DuetIdentity: "original"}}); err != nil {
+		t.Fatal(err)
+	}
+	code, _, raw := accountRequest(t, http.MethodPatch, server.URL+"/v1/accounts/duet-mac", map[string]string{"label": "Personal"})
+	saved, err := config.ReadManagedAccounts(path)
+	if code != 200 || err != nil || len(saved) != 1 || saved[0].DuetIdentity != "original" || saved[0].Label != "Personal" {
+		t.Fatalf("%d %s %v", code, raw, err)
 	}
 }

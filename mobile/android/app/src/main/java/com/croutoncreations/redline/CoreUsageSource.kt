@@ -12,6 +12,10 @@ class CoreUsageSource(private val client: CoreClientHolder) : UsageSource {
     // methods, so nothing here has to know which route carried the request.
     override fun fetchUsageJson(): String = client.client().fetchUsage()
 
+    override fun setScheduling(enabled: Boolean) {
+        client.client().setScheduling(enabled)
+    }
+
     override fun controlProvider(providerAccountId: String, control: String) {
         client.client().controlProvider(providerAccountId, control)
     }

@@ -14,6 +14,7 @@ import (
 	"github.com/croutoncreations/redline/internal/execution"
 	"github.com/croutoncreations/redline/internal/harness"
 	"github.com/croutoncreations/redline/internal/store"
+	"github.com/croutoncreations/redline/internal/store/storetest"
 	"github.com/croutoncreations/redline/internal/workspace"
 )
 
@@ -305,7 +306,7 @@ func admittedRun(
 	taskType domain.TaskType,
 ) (*store.DB, domain.Run, domain.Task, domain.ExecutionProfile) {
 	t.Helper()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -403,5 +404,17 @@ func steppedClock(start time.Time) func() time.Time {
 	return func() time.Time {
 		current = current.Add(time.Minute)
 		return current
+	}
+}
+
+func TestDuetUnconfirmedSendPausesBeforeAnotherRun(t *testing.T) {
+	db, run, task, profile := admittedRun(t, domain.OneOff)
+	profile.HarnessType = "duet"
+	executor := execution.Executor{Store: db, Workspaces: &fakeWorkspaces{workspace: domain.Workspace{Directory: t.TempDir()}}, Harness: &fakeHarness{result: harness.Result{ExitCode: 1, Failure: "Duet completion unconfirmed"}}, OutputDirectory: t.TempDir(), Now: steppedClock(run.StartedAt)}
+	if err := executor.Execute(t.Context(), run, task, profile); err != nil {
+		t.Fatal(err)
+	}
+	if paused, err := db.ProviderPaused(t.Context(), run.ProviderAccountID); err != nil || !paused {
+		t.Fatalf("paused=%v err=%v", paused, err)
 	}
 }

@@ -78,20 +78,33 @@ Run Redline without the menu-bar app - on a Linux box that dispatches overnight,
 
 ```bash
 brew install croutoncreations/tap/redline          # macOS / Linux
+# or, with Go installed:
 go install github.com/croutoncreations/redline/cmd/redline@latest
 ```
+
+Add the directory printed by `go env GOBIN` to your `PATH`. If it prints nothing,
+`go install` uses `$(go env GOPATH)/bin` by default.
 
 Or grab a prebuilt archive from [Releases](https://github.com/croutoncreations/redline/releases/latest).
 Linux and Windows builds are exercised in CI; Windows is newer and less battle-tested, so please
 [report anything odd](https://github.com/croutoncreations/redline/issues).
 
+Start from the `config.example.yaml` that matches your release. The copy on `main` can contain
+settings that the released binary rejects. The release archives include a matching copy (on
+Windows, copy it from the zip to `redline.yaml`), or download the one for the latest release:
+
 ```bash
-curl -fsSLo redline.yaml https://raw.githubusercontent.com/croutoncreations/redline/main/config.example.yaml
+release=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/croutoncreations/redline/releases/latest)
+curl -fsSLo redline.yaml "https://raw.githubusercontent.com/croutoncreations/redline/${release##*/}/config.example.yaml"
 # edit providers and policy, then:
 redline --config redline.yaml serve   # leave running; in another terminal:
 redline --config redline.yaml dashboard # opens and authenticates your browser
 redline status --provider codex-main
 ```
+
+If `serve` stops with `relay state directory permissions ... are invalid` (release 0.1.14 and
+earlier, common on Linux where new folders are group-writable), run `chmod go-w .` in that
+directory and start it again.
 
 The dashboard needs the `api-token` that `serve` creates beside `redline.yaml`. Run one of these
 from that directory to sign the browser in once (the bare URL returns `401`):
@@ -143,6 +156,13 @@ configuration/database/logs, and how to pause all providers.
 See [Agent-assisted install](docs/agent-install.md) for what the agent must not do.
 
 </details>
+
+### Claude Duet (opt-in beta, macOS only)
+
+Requires the native Claude Duet Mac app and Accessibility access. Standalone CLI builds also need Xcode Command Line Tools.
+**Keep Duet running with Tasks and the Claude Duet usage detail open.** You can hide it
+with ⌘H. Jobs may use regular plan limits or paid credits when promotional credit runs out.
+[Opt in and configure Duet](docs/profiles-and-tasks.md#claude-duet-on-macos).
 
 ## How it works
 
@@ -199,6 +219,11 @@ See [Agent-assisted install](docs/agent-install.md) for what the agent must not 
 → [Scheduling and the allowance model](docs/scheduling.md) explains policies, tiers, calibration,
 and the token-capacity estimates in depth.
 
+**Choose when Claude's 5-hour window resets.** The optional
+[window primer](docs/scheduling.md#window-primer) sends a small Claude message at the times you
+pick, or right after every reset, so the window starts on your schedule instead of whenever you
+happen to begin. Choose a Claude Code or Antigravity partner account under **Settings → Window primer**. It skips when a window is already open and checks that the new one opened.
+
 ## Give your agent access
 
 Redline ships an MCP server so Codex, Claude Code, or Pi can check allowance, inspect the queue,
@@ -212,7 +237,25 @@ claude mcp add --scope user redline -- redline mcp
 codex mcp add redline -- redline mcp
 ```
 
+### Claude Code plugin (local)
+
+A Claude Code plugin packages the same `redline mcp` server with skills for capacity checks,
+queueing spare-capacity jobs, and setup. It is checked into this repo for local use and is **not**
+submitted to Anthropic’s directory from here.
+
+```bash
+claude plugin validate ./plugins/redline
+claude --plugin-dir ./plugins/redline
+```
+
+In the session: `/mcp`, then `/redline:setup`, `/redline:check-capacity`, or `/redline:queue-job`.
+
+→ [Claude Code plugin](docs/claude-code-plugin.md) · [plugin README](plugins/redline/README.md)
+
 Use `/Applications/Redline.app/Contents/Resources/bin/redline` if the CLI is not on your `PATH`.
+If your `redline.yaml` is not in the [standard location](docs/getting-started.md#where-data-lives),
+as after the headless steps above, register `redline --config /absolute/path/redline.yaml mcp`
+after the `--` instead (add `--api` if you changed the port). Otherwise tool calls fail with `401`.
 Read-only tools are the default; the single dispatch tool is annotated as mutating so hosts can
 gate it.
 
@@ -276,7 +319,7 @@ See [docs/green-lane-shadow.md](docs/green-lane-shadow.md) for:
 | [Scheduling and the allowance model](docs/scheduling.md) | [Architecture](docs/architecture.md) |
 | [Runs, logs, and notifications](docs/runs-and-notifications.md) | [Hermes integration](docs/hermes.md) |
 | [Public reset-signal preview](docs/reset-signal-preview.md) | [Scheduling and allowance model](docs/scheduling.md) |
-| [MCP and agent access](docs/mcp.md) | [Native macOS app](docs/native-macos.md) |
+| [MCP and agent access](docs/mcp.md) · [Claude Code plugin](docs/claude-code-plugin.md) | [Native macOS app](docs/native-macos.md) |
 | [Mobile dashboard](docs/mobile.md) · [launchd](docs/launchd.md) | [Outcome metrics](docs/launch-metrics.md) |
 | [Troubleshooting](docs/troubleshooting.md) | [Changelog](CHANGELOG.md) · [Releasing](docs/releasing.md) |
 | [Agent-assisted install](docs/agent-install.md) | [LLM and coding-agent index](llms.txt) |

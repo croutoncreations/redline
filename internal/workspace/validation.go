@@ -42,11 +42,20 @@ func repositoryValidationCommand(ctx context.Context, repository string, args ..
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", repository}, args...)...)
 	// A service launched from a Git hook or agent can inherit repository-local
 	// overrides. These read-only probes must inspect the selected directory.
-	cmd.Env = make([]string, 0, len(os.Environ()))
-	for _, entry := range os.Environ() {
+	cmd.Env = withoutGitEnvironment()
+	return cmd
+}
+
+// withoutGitEnvironment is the service environment minus GIT_* variables,
+// which override -C and would point git at a repository other than the one
+// the profile selected.
+func withoutGitEnvironment() []string {
+	environment := os.Environ()
+	kept := make([]string, 0, len(environment))
+	for _, entry := range environment {
 		if !strings.HasPrefix(strings.ToUpper(entry), "GIT_") {
-			cmd.Env = append(cmd.Env, entry)
+			kept = append(kept, entry)
 		}
 	}
-	return cmd
+	return kept
 }

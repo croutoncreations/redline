@@ -142,7 +142,7 @@ class CreditsModelsTest {
     fun `a live credits account dispatches like any other`() {
         val account = decode().providers[0]
         assertEquals("Live", providerStatus(account))
-        assertEquals("dispatching", accountDispatchState(account))
+        assertEquals("eligible", accountDispatchState(account))
         assertTrue(account.dispatching)
     }
 

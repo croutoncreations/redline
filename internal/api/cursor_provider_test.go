@@ -18,6 +18,7 @@ import (
 	"github.com/croutoncreations/redline/internal/decision"
 	"github.com/croutoncreations/redline/internal/domain"
 	"github.com/croutoncreations/redline/internal/store"
+	"github.com/croutoncreations/redline/internal/store/storetest"
 )
 
 // cursorLimitsCard is an openusage.limits.v1 Cursor card at apiNow. Pools are
@@ -49,7 +50,7 @@ func newCursorServer(t *testing.T, card string) (*httptest.Server, *store.DB) {
 		_, _ = fmt.Fprint(w, card)
 	}))
 	t.Cleanup(openUsage.Close)
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +266,7 @@ func TestCursorAccountMismatchStopsScheduling(t *testing.T) {
 		_, _ = fmt.Fprint(w, cursorLimitsCard(5, 5, 5, 15*24*time.Hour))
 	}))
 	t.Cleanup(openUsage.Close)
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

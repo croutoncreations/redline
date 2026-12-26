@@ -69,7 +69,7 @@ type runEventsInput struct {
 
 type runLogsInput struct {
 	RunID    string `json:"run_id" jsonschema:"Redline run ID"`
-	Stream   string `json:"stream,omitempty" jsonschema:"stdout, stderr, prepare_stdout, prepare_stderr, finalize_stdout, or finalize_stderr"`
+	Stream   string `json:"stream,omitempty" jsonschema:"stdout, stderr, prepare_stdout, prepare_stderr, finalize_stdout, finalize_stderr, usage_limit_stdout, or usage_limit_stderr"`
 	TailByte int64  `json:"tail_bytes,omitempty" jsonschema:"bytes to read from the end; defaults to 8192 and is capped at 32768"`
 }
 
@@ -119,47 +119,55 @@ type providerConcurrencyInput struct {
 	MaxConcurrentRuns int    `json:"max_concurrent_runs" jsonschema:"provider parallel run limit; use 0 to restore the configured default"`
 }
 
+type schedulingControl struct {
+	Action string `json:"action" jsonschema:"enable or disable automatic scheduling across all providers"`
+}
+
 type schedulerInput struct {
 	ProviderAccountID string `json:"provider_account_id" jsonschema:"configured Redline provider account ID"`
 	CurrentRevision   string `json:"current_revision,omitempty" jsonschema:"current repository commit SHA for repo-change eligibility"`
 }
 
 type profileCreateInput struct {
-	ID                string   `json:"id,omitempty" jsonschema:"optional stable profile ID"`
-	ProviderAccountID string   `json:"provider_account_id" jsonschema:"configured Redline provider account ID"`
-	AgentContextID    string   `json:"agent_context_id,omitempty" jsonschema:"Hermes agent context ID when harness_type is hermes"`
-	HarnessType       string   `json:"harness_type" jsonschema:"codex-cli, claude-code, pi, command, or another supported harness"`
-	Model             string   `json:"model,omitempty" jsonschema:"model identifier passed to the harness"`
-	BudgetModelGroup  string   `json:"budget_model_group,omitempty" jsonschema:"optional model-specific allowance routing override such as fable"`
-	HarnessCommand    string   `json:"harness_command,omitempty" jsonschema:"custom harness command when harness_type is command"`
-	HarnessArgs       []string `json:"harness_args,omitempty" jsonschema:"additional harness command arguments"`
-	WorkspaceProvider string   `json:"workspace_provider" jsonschema:"devx, git-worktree, existing-directory, or command"`
-	WorkspaceArgs     []string `json:"workspace_args,omitempty" jsonschema:"additional workspace-provider arguments"`
-	Repository        string   `json:"repository,omitempty" jsonschema:"absolute repository or working-directory path"`
-	BaseBranch        string   `json:"base_branch,omitempty" jsonschema:"base branch used for isolated workspaces"`
-	RequireClean      bool     `json:"require_clean,omitempty" jsonschema:"require a clean existing checkout"`
-	CleanupPolicy     string   `json:"cleanup_policy,omitempty" jsonschema:"never, on_success, always, or empty for the default"`
-	PrepareCommand    string   `json:"prepare_command,omitempty" jsonschema:"optional shell command run before the harness"`
-	FinalizeCommand   string   `json:"finalize_command,omitempty" jsonschema:"optional shell command run after the harness"`
+	ID                   string   `json:"id,omitempty" jsonschema:"optional stable profile ID"`
+	ProviderAccountID    string   `json:"provider_account_id" jsonschema:"configured Redline provider account ID"`
+	AgentContextID       string   `json:"agent_context_id,omitempty" jsonschema:"Hermes agent context ID when harness_type is hermes"`
+	HarnessType          string   `json:"harness_type" jsonschema:"codex-cli, claude-code, pi, command, or another supported harness"`
+	Model                string   `json:"model,omitempty" jsonschema:"model identifier passed to the harness"`
+	BudgetModelGroup     string   `json:"budget_model_group,omitempty" jsonschema:"optional model-specific allowance routing override such as fable"`
+	HarnessCommand       string   `json:"harness_command,omitempty" jsonschema:"custom harness command when harness_type is command"`
+	HarnessArgs          []string `json:"harness_args,omitempty" jsonschema:"additional harness command arguments"`
+	WorkspaceProvider    string   `json:"workspace_provider" jsonschema:"devx, git-worktree, existing-directory, or command"`
+	WorkspaceArgs        []string `json:"workspace_args,omitempty" jsonschema:"additional workspace-provider arguments"`
+	Repository           string   `json:"repository,omitempty" jsonschema:"absolute repository or working-directory path"`
+	BaseBranch           string   `json:"base_branch,omitempty" jsonschema:"base branch used for isolated workspaces"`
+	RequireClean         bool     `json:"require_clean,omitempty" jsonschema:"require a clean existing checkout"`
+	CleanupPolicy        string   `json:"cleanup_policy,omitempty" jsonschema:"never, on_success, always, or empty for the default"`
+	PrepareCommand       string   `json:"prepare_command,omitempty" jsonschema:"optional shell command run before the harness"`
+	FinalizeCommand      string   `json:"finalize_command,omitempty" jsonschema:"optional shell command run after the harness"`
+	OnUsageLimitCommand  string   `json:"on_usage_limit_command,omitempty" jsonschema:"optional shell command run in the kept workspace when the harness stops at its usage limit; the task prompt is on stdin, and exit 0 means it finished the job"`
+	RetryAfterUsageLimit bool     `json:"retry_after_usage_limit,omitempty" jsonschema:"re-queue a job that stopped at the usage limit, held until the limit resets (at most 3 retries in a row)"`
 }
 
 type profileUpdateInput struct {
-	ID                string    `json:"id" jsonschema:"execution profile ID"`
-	ProviderAccountID *string   `json:"provider_account_id,omitempty" jsonschema:"new configured provider account ID"`
-	AgentContextID    *string   `json:"agent_context_id,omitempty" jsonschema:"new Hermes agent context ID"`
-	HarnessType       *string   `json:"harness_type,omitempty" jsonschema:"new harness type"`
-	Model             *string   `json:"model,omitempty" jsonschema:"new model identifier; an empty string clears it"`
-	BudgetModelGroup  *string   `json:"budget_model_group,omitempty" jsonschema:"new allowance routing override; an empty string clears it"`
-	HarnessCommand    *string   `json:"harness_command,omitempty" jsonschema:"new custom harness command; an empty string clears it"`
-	HarnessArgs       *[]string `json:"harness_args,omitempty" jsonschema:"replacement harness argument list"`
-	WorkspaceProvider *string   `json:"workspace_provider,omitempty" jsonschema:"new workspace provider"`
-	WorkspaceArgs     *[]string `json:"workspace_args,omitempty" jsonschema:"replacement workspace-provider argument list"`
-	Repository        *string   `json:"repository,omitempty" jsonschema:"new repository path; an empty string clears it"`
-	BaseBranch        *string   `json:"base_branch,omitempty" jsonschema:"new base branch; an empty string clears it"`
-	RequireClean      *bool     `json:"require_clean,omitempty" jsonschema:"whether a clean existing checkout is required"`
-	CleanupPolicy     *string   `json:"cleanup_policy,omitempty" jsonschema:"new cleanup policy; an empty string clears it"`
-	PrepareCommand    *string   `json:"prepare_command,omitempty" jsonschema:"new prepare command; an empty string clears it"`
-	FinalizeCommand   *string   `json:"finalize_command,omitempty" jsonschema:"new finalize command; an empty string clears it"`
+	ID                   string    `json:"id" jsonschema:"execution profile ID"`
+	ProviderAccountID    *string   `json:"provider_account_id,omitempty" jsonschema:"new configured provider account ID"`
+	AgentContextID       *string   `json:"agent_context_id,omitempty" jsonschema:"new Hermes agent context ID"`
+	HarnessType          *string   `json:"harness_type,omitempty" jsonschema:"new harness type"`
+	Model                *string   `json:"model,omitempty" jsonschema:"new model identifier; an empty string clears it"`
+	BudgetModelGroup     *string   `json:"budget_model_group,omitempty" jsonschema:"new allowance routing override; an empty string clears it"`
+	HarnessCommand       *string   `json:"harness_command,omitempty" jsonschema:"new custom harness command; an empty string clears it"`
+	HarnessArgs          *[]string `json:"harness_args,omitempty" jsonschema:"replacement harness argument list"`
+	WorkspaceProvider    *string   `json:"workspace_provider,omitempty" jsonschema:"new workspace provider"`
+	WorkspaceArgs        *[]string `json:"workspace_args,omitempty" jsonschema:"replacement workspace-provider argument list"`
+	Repository           *string   `json:"repository,omitempty" jsonschema:"new repository path; an empty string clears it"`
+	BaseBranch           *string   `json:"base_branch,omitempty" jsonschema:"new base branch; an empty string clears it"`
+	RequireClean         *bool     `json:"require_clean,omitempty" jsonschema:"whether a clean existing checkout is required"`
+	CleanupPolicy        *string   `json:"cleanup_policy,omitempty" jsonschema:"new cleanup policy; an empty string clears it"`
+	PrepareCommand       *string   `json:"prepare_command,omitempty" jsonschema:"new prepare command; an empty string clears it"`
+	FinalizeCommand      *string   `json:"finalize_command,omitempty" jsonschema:"new finalize command; an empty string clears it"`
+	OnUsageLimitCommand  *string   `json:"on_usage_limit_command,omitempty" jsonschema:"new usage limit command; an empty string clears it"`
+	RetryAfterUsageLimit *bool     `json:"retry_after_usage_limit,omitempty" jsonschema:"whether to re-queue a job that stopped at the usage limit until the limit resets"`
 }
 
 type runtimeConnectionCreateInput struct {
@@ -235,6 +243,8 @@ type taskView struct {
 	LastStartedAt                *time.Time          `json:"last_started_at,omitempty"`
 	LastCompletedAt              *time.Time          `json:"last_completed_at,omitempty"`
 	LastSuccessfulSourceRevision string              `json:"last_successful_source_revision,omitempty"`
+	RetryNotBefore               *time.Time          `json:"retry_not_before,omitempty"`
+	UsageLimitRetries            int                 `json:"usage_limit_retries,omitempty"`
 }
 
 type runSummary struct {
@@ -332,6 +342,8 @@ func New(client apiclient.Client) *mcp.Server {
 		"Pause or resume automatic dispatch for a configured provider account.", false, true, false), s.providerControl)
 	mcp.AddTool(result, mutationTool("redline_provider_concurrency", "Set provider concurrency",
 		"Set the provider parallel-run limit, or use zero to restore its configured default.", false, true, false), s.providerConcurrency)
+	mcp.AddTool(result, mutationTool("redline_scheduler_control", "Control automatic scheduling",
+		"Persistently enable or disable scheduling for all enabled tasks. Enabling may launch jobs immediately. Use only when the user explicitly requests this change.", true, true, true), s.controlScheduling)
 	mcp.AddTool(result, mutationTool("redline_scheduler_evaluate", "Evaluate scheduler",
 		"Evaluate current usage and task eligibility without launching a task.", false, false, false), s.schedulerEvaluate)
 	mcp.AddTool(result, mutationTool("redline_scheduler_dispatch", "Dispatch scheduler task",
@@ -359,8 +371,10 @@ func (s *server) overview(ctx context.Context, _ *mcp.CallToolRequest, _ noInput
 	if err := s.client.Do(ctx, http.MethodGet, "/v1/dashboard", nil, &dashboard); err != nil {
 		return nil, Output{}, err
 	}
-	providersTruncated := len(dashboard.Providers) > maxOverviewItems
-	tasksTruncated := len(dashboard.Tasks) > maxOverviewItems
+	// Counted before bounding the lists, so the summary reports every item.
+	providerCount, taskCount := len(dashboard.Providers), len(dashboard.Tasks)
+	providersTruncated := providerCount > maxOverviewItems
+	tasksTruncated := taskCount > maxOverviewItems
 	dashboard.Providers = truncate(dashboard.Providers, maxOverviewItems)
 	dashboard.Tasks = truncate(dashboard.Tasks, maxOverviewItems)
 	dashboard.Runs = truncate(dashboard.Runs, 10)
@@ -377,7 +391,7 @@ func (s *server) overview(ctx context.Context, _ *mcp.CallToolRequest, _ noInput
 		"recent_runs": recentRuns, "recent_attempts": dashboard.Attempts,
 	}
 	summary := fmt.Sprintf("Redline is %s with %d provider(s), %d task(s), and %d active run(s).",
-		dashboard.Health.Status, len(dashboard.Providers), len(dashboard.Tasks), dashboard.Health.ActiveRuns)
+		dashboard.Health.Status, providerCount, taskCount, dashboard.Health.ActiveRuns)
 	return nil, Output{Summary: summary, Data: data}, nil
 }
 
@@ -389,6 +403,11 @@ func (s *server) providerStatus(ctx context.Context, _ *mcp.CallToolRequest, inp
 	short := "no short-window limit"
 	if snapshot.Short != nil {
 		short = fmt.Sprintf("%.1f%% short-window remaining", snapshot.Short.Remaining*100)
+	} else if snapshot.ShortWindowNotStarted {
+		// Full: the provider starts the clock on first use.
+		short = "100.0% short-window remaining (starts on first use)"
+	} else if snapshot.ShortWindowUnavailable {
+		short = "an unreadable short window (dispatch held)"
 	}
 	summary := fmt.Sprintf("%s has %.1f%% weekly remaining and %s.",
 		input.ProviderAccountID, snapshot.Weekly.Remaining*100, short)
@@ -403,8 +422,9 @@ func (s *server) providerCapacity(ctx context.Context, _ *mcp.CallToolRequest, i
 	if err := s.client.Do(ctx, http.MethodGet, providerPath(input.ProviderAccountID, "capacity"), nil, &estimate); err != nil {
 		return nil, Output{}, err
 	}
-	summary := fmt.Sprintf("%s capacity estimate confidence is %s from %d snapshots and %d token observations.",
-		input.ProviderAccountID, estimate.Confidence, estimate.SnapshotCount, estimate.TokenObservationCount)
+	summary := fmt.Sprintf("%s capacity estimate confidence is %s from %s and %s.",
+		input.ProviderAccountID, estimate.Confidence,
+		countNoun(estimate.SnapshotCount, "snapshot"), countNoun(estimate.TokenObservationCount, "token observation"))
 	return nil, Output{Summary: summary, Data: estimate}, nil
 }
 
@@ -456,7 +476,12 @@ func (s *server) runsList(ctx context.Context, _ *mcp.CallToolRequest, input lis
 	if err := s.client.Do(ctx, http.MethodGet, path, nil, &items); err != nil {
 		return nil, Output{}, err
 	}
-	return listOutput("run", items, input.Limit)
+	result, output, err := listOutput("run", items, input.Limit)
+	if output.Truncated {
+		// The extra row only shows that more exist; it is not the total.
+		output.Summary = fmt.Sprintf("Returned the %d most recent run(s); more are available.", output.Count)
+	}
+	return result, output, err
 }
 
 func (s *server) runGet(ctx context.Context, _ *mcp.CallToolRequest, input runInput) (*mcp.CallToolResult, Output, error) {
@@ -585,6 +610,8 @@ func (s *server) profileUpdate(ctx context.Context, _ *mcp.CallToolRequest, inpu
 	putOptional(body, "cleanup_policy", input.CleanupPolicy)
 	putOptional(body, "prepare_command", input.PrepareCommand)
 	putOptional(body, "finalize_command", input.FinalizeCommand)
+	putOptional(body, "on_usage_limit_command", input.OnUsageLimitCommand)
+	putOptional(body, "retry_after_usage_limit", input.RetryAfterUsageLimit)
 	var item domain.ExecutionProfile
 	if err := s.client.Do(ctx, http.MethodPatch, "/v1/profiles/"+url.PathEscape(input.ID), body, &item); err != nil {
 		return nil, Output{}, err
@@ -733,21 +760,55 @@ func (s *server) providerConcurrency(ctx context.Context, _ *mcp.CallToolRequest
 	}, nil
 }
 
+func (s *server) controlScheduling(ctx context.Context, _ *mcp.CallToolRequest, input schedulingControl) (*mcp.CallToolResult, Output, error) {
+	if input.Action != "enable" && input.Action != "disable" {
+		return nil, Output{}, fmt.Errorf("choose enable or disable")
+	}
+	var response map[string]any
+	if err := s.client.Do(ctx, http.MethodPost, "/v1/scheduler/"+input.Action, nil, &response); err != nil {
+		return nil, Output{}, err
+	}
+	return nil, Output{Summary: "Automatic scheduling " + input.Action + "d.", Data: response}, nil
+}
+
 func (s *server) schedulerEvaluate(ctx context.Context, _ *mcp.CallToolRequest, input schedulerInput) (*mcp.CallToolResult, Output, error) {
-	return s.scheduler(ctx, "/v1/scheduler/evaluate", input, "Evaluated")
+	response, err := s.scheduler(ctx, "/v1/scheduler/evaluate", input)
+	if err != nil {
+		return nil, Output{}, err
+	}
+	return nil, Output{Summary: fmt.Sprintf("Evaluated scheduler for %s.", input.ProviderAccountID), Data: response}, nil
 }
 
 func (s *server) schedulerDispatch(ctx context.Context, _ *mcp.CallToolRequest, input schedulerInput) (*mcp.CallToolResult, Output, error) {
-	return s.scheduler(ctx, "/v1/scheduler/execute", input, "Dispatched")
+	response, err := s.scheduler(ctx, "/v1/scheduler/execute", input)
+	if err != nil {
+		return nil, Output{}, err
+	}
+	return nil, Output{Summary: dispatchSummary(input.ProviderAccountID, response), Data: response}, nil
 }
 
-func (s *server) scheduler(ctx context.Context, path string, input schedulerInput, verb string) (*mcp.CallToolResult, Output, error) {
+func (s *server) scheduler(ctx context.Context, path string, input schedulerInput) (map[string]any, error) {
 	var response map[string]any
 	body := map[string]string{"provider_account_id": input.ProviderAccountID, "current_revision": input.CurrentRevision}
 	if err := s.client.Do(ctx, http.MethodPost, path, body, &response); err != nil {
-		return nil, Output{}, err
+		return nil, err
 	}
-	return nil, Output{Summary: fmt.Sprintf("%s scheduler for %s.", verb, input.ProviderAccountID), Data: response}, nil
+	return response, nil
+}
+
+// dispatchSummary reports whether anything launched. The execute request also
+// succeeds when the scheduler holds back, and only a launch carries a run.
+func dispatchSummary(provider string, response map[string]any) string {
+	if run, ok := response["run"].(map[string]any); ok {
+		return fmt.Sprintf("Dispatched run %v for %s.", run["id"], provider)
+	}
+	result, _ := response["result"].(map[string]any)
+	reason := result["reason"]
+	// Set when capacity allows a run but no task could take it.
+	if selection, _ := result["task_selection_reason"].(string); selection != "" && result["decision"] == string(decision.Admit) {
+		reason = selection
+	}
+	return fmt.Sprintf("No job launched for %s: %v, %v.", provider, result["decision"], reason)
 }
 
 func readTool(name, title, description string) *mcp.Tool {
@@ -811,7 +872,8 @@ func listOutput[T any](kind string, items []T, requested int) (*mcp.CallToolResu
 }
 
 func validLogStream(stream string) bool {
-	return oneOf(stream, "stdout", "stderr", "prepare_stdout", "prepare_stderr", "finalize_stdout", "finalize_stderr")
+	return oneOf(stream, "stdout", "stderr", "prepare_stdout", "prepare_stderr", "finalize_stdout", "finalize_stderr",
+		"usage_limit_stdout", "usage_limit_stderr")
 }
 
 func oneOf(value string, choices ...string) bool {
@@ -842,6 +904,7 @@ func viewTask(item domain.Task, includePrompt bool) taskView {
 		RequireRepoChange: item.RequireRepoChange, Enabled: item.Enabled, State: item.State,
 		LastStartedAt: item.LastStartedAt, LastCompletedAt: item.LastCompletedAt,
 		LastSuccessfulSourceRevision: item.LastSuccessfulSourceRevision,
+		RetryNotBefore:               item.RetryNotBefore, UsageLimitRetries: item.UsageLimitRetries,
 	}
 	if includePrompt {
 		result.Prompt, result.PromptTruncated = truncateString(item.Prompt, maxPromptBytes)
@@ -881,4 +944,12 @@ func truncateString(value string, limit int) (string, bool) {
 		limit--
 	}
 	return value[:limit], true
+}
+
+// countNoun words a count with the right singular or plural noun.
+func countNoun(count int, noun string) string {
+	if count == 1 {
+		return fmt.Sprintf("1 %s", noun)
+	}
+	return fmt.Sprintf("%d %ss", count, noun)
 }

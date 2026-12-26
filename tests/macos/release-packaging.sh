@@ -3,6 +3,7 @@ set -euo pipefail
 
 repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 source "${repository_root}/scripts/lib/macos-dmg.sh"
+python3 -B "${repository_root}/tests/macos/test_publish_release.py"
 test_root="$(mktemp -d "${TMPDIR:-/tmp}/redline-release-test.XXXXXX")"
 mount_path="${test_root}/mounted"
 cleanup() {
@@ -36,7 +37,7 @@ sparkle_public_key_hex="d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68
 printf '%s' "${sparkle_private_seed_hex}" | xxd -r -p | base64 | tr -d '\n' >"${sparkle_private_key}"
 sparkle_public_key="$(printf '%s' "${sparkle_public_key_hex}" | xxd -r -p | base64 | tr -d '\n')"
 
-REDLINE_APP_OUTPUT_DIR="${test_root}/build" \
+MACOSX_DEPLOYMENT_TARGET=14.0 REDLINE_APP_OUTPUT_DIR="${test_root}/build" \
 REDLINE_RELEASE_OUTPUT_DIR="${test_root}/release" \
 REDLINE_VERSION="9.8.7" \
 REDLINE_BUILD_NUMBER="42" \
@@ -66,9 +67,18 @@ test "$(plutil -extract SUFeedURL raw "${app_path}/Contents/Info.plist")" = "htt
 test "$(plutil -extract SUPublicEDKey raw "${app_path}/Contents/Info.plist")" = "${sparkle_public_key}"
 test "$(plutil -extract SUEnableAutomaticChecks raw "${app_path}/Contents/Info.plist")" = "true"
 test -s "${app_path}/Contents/Resources/AppIcon.icns"
+test "$(plutil -extract LSMinimumSystemVersion raw "${app_path}/Contents/Info.plist")" = "13.0"
 for executable in \
+  "${app_path}/Contents/MacOS/RedlineDuet" \
   "${app_path}/Contents/MacOS/RedlineMenuBar" \
   "${app_path}/Contents/Resources/bin/redline"; do
+  for architecture in arm64 x86_64; do
+    minimum="$(otool -arch "${architecture}" -l "${executable}" | awk '$1 == "minos" {print $2}')"
+    if [[ "${minimum}" != 13.0 ]]; then
+      echo "Unexpected macOS target ${minimum} for ${executable} (${architecture}), expected 13.0" >&2
+      exit 1
+    fi
+  done
   slices="$(lipo -archs "${executable}")"
   [[ " ${slices} " == *" arm64 "* ]]
   [[ " ${slices} " == *" x86_64 "* ]]
@@ -125,5 +135,12 @@ delta_signature="$(xmllint --xpath "string(//*[local-name()='item'][*[local-name
   --verify --ed-key-file "${sparkle_private_key}" "${new_dmg_path}" "${archive_signature}"
 "${repository_root}/macos/.build/artifacts/sparkle/Sparkle/bin/sign_update" \
   --verify --ed-key-file "${sparkle_private_key}" "${delta_path}" "${delta_signature}"
+
+swift "${repository_root}/scripts/verify-sparkle.swift" "${sparkle_public_key}" "${new_dmg_path}" "${archive_signature}"
+swift "${repository_root}/scripts/verify-sparkle.swift" "${sparkle_public_key}" "${delta_path}" "${delta_signature}"
+if swift "${repository_root}/scripts/verify-sparkle.swift" "${sparkle_public_key}" "${delta_path}" "${archive_signature}"; then
+  echo "Sparkle verification accepted a signature for a different file" >&2
+  exit 1
+fi
 
 printf 'macOS two-version release packaging and Sparkle delta test passed: %s\n' "${appcast_path}"

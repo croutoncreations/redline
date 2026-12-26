@@ -329,3 +329,23 @@ func TestCommentOnlyAccountsFileIsEmpty(t *testing.T) {
 		t.Fatalf("accounts = %v, %v", accounts, err)
 	}
 }
+
+func TestDuetNativeOnly(t *testing.T) {
+	cfg := config.Config{Database: "redline.db", ActivePolicy: "standard", Policies: map[string]config.Policy{"standard": {TriggerMargin: .02, RollingReserve: .25}}}
+	a := config.ManagedAccount{ID: "duet-mac", Provider: "duet", DuetIdentity: "account"}
+	if a.ProviderConfig().EffectiveUsageSource() != "native" {
+		t.Fatal("must read the app")
+	}
+	if _, err := cfg.WithManagedAccounts([]config.ManagedAccount{a}); err != nil {
+		t.Fatal(err)
+	}
+	b := a
+	b.ID = "second"
+	if _, err := cfg.WithManagedAccounts([]config.ManagedAccount{a, b}); !errors.Is(err, config.ErrAccountConflict) {
+		t.Fatalf("duplicate: %v", err)
+	}
+	a.UsageSource = "auto"
+	if _, err := cfg.WithManagedAccounts([]config.ManagedAccount{a}); err == nil {
+		t.Fatal("allowed fallback")
+	}
+}

@@ -144,7 +144,7 @@ data class TileStatus(val label: String, val tone: StatusTone)
 
 /**
  * The scheduling sentence for the ring layout. A paused account never says
- * "Dispatching", whatever decision the core last copied, so the text agrees
+ * "Eligible", whatever decision the core last copied, so the text agrees
  * with the tile's "Paused" badge.
  */
 fun ringSchedulingLine(account: ProviderUsage, scheduling: Scheduling): String = when {
@@ -158,7 +158,7 @@ fun tileStatus(account: ProviderUsage): TileStatus = when {
     account.paused -> TileStatus("Paused", StatusTone.MUTED)
     account.isOutOfDate -> TileStatus("Out of date", StatusTone.WARN)
     account.accountStatus == "error" -> TileStatus("No data", StatusTone.DANGER)
-    account.dispatching -> TileStatus("Dispatching", StatusTone.GOOD)
+    account.dispatching -> TileStatus("Eligible", StatusTone.GOOD)
     account.exhausted || account.session?.remainingPercent == 0 -> TileStatus("Held · used up", StatusTone.DANGER)
     account.accountStatus == "no_data" || (account.weekly == null && account.session == null && account.credits == null) ->
         TileStatus("No usage yet", StatusTone.MUTED)
@@ -331,6 +331,7 @@ fun providerGlyph(provider: String): String = when {
     provider.equals("claude", ignoreCase = true) -> "Cl"
     provider.equals("codex", ignoreCase = true) -> "Cx"
     provider.equals("cursor", ignoreCase = true) -> "G"
+    provider.equals("antigravity", ignoreCase = true) -> "Ag"
     else -> provider.take(2).replaceFirstChar { it.uppercase() }
 }
 

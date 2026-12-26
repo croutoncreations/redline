@@ -16,8 +16,8 @@ enum RelayStatusLine {
     ///
     /// Two strings here were not specified verbatim by the phase-3 spec text
     /// and are this file's own choice, made to match the tone of the six
-    /// that were: `needsLicense -> "Relay: license required"` and
-    /// `invalidKey -> "Relay: invalid key"`.
+    /// that were: `needsLicense -> "Relay: sign in required"` and
+    /// `invalidKey -> "Relay: signed out"` (the Mac's Crouton HQ sign-in was revoked).
     static func line(for status: RelayStatus) -> String {
         switch status.state {
         case .active:
@@ -41,9 +41,9 @@ enum RelayStatusLine {
         case .off:
             return "Relay off"
         case .needsLicense:
-            return "Relay: license required"
+            return "Relay: sign in required"
         case .invalidKey:
-            return "Relay: invalid key"
+            return "Relay: signed out"
         }
     }
 

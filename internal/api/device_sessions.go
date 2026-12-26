@@ -48,6 +48,11 @@ const maxDeviceNameRunes = 100
 // and caps the length of a name supplied by a pairing device.
 func cleanDeviceName(name string) string {
 	name = strings.Map(func(r rune) rune {
+		// Tab and newline are control characters but also word separators;
+		// keep them as spaces so strings.Fields collapses them below.
+		if unicode.IsSpace(r) {
+			return ' '
+		}
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return -1
 		}
@@ -57,7 +62,8 @@ func cleanDeviceName(name string) string {
 	if len(runes) > maxDeviceNameRunes {
 		runes = runes[:maxDeviceNameRunes]
 	}
-	return string(runes)
+	// Truncating can leave the space that separated the cut word.
+	return strings.TrimRight(string(runes), " ")
 }
 
 func deviceTokenHash(token string) string {
@@ -76,13 +82,17 @@ func sessionIssuer(token string) string {
 }
 
 func (s *Server) newDeviceSession(r *http.Request, name, kind string) (string, string, error) {
+	return s.createDeviceSession(r, store.DeviceSession{Name: name, Kind: kind})
+}
+
+func (s *Server) createDeviceSession(r *http.Request, session store.DeviceSession) (string, string, error) {
 	bytes := make([]byte, 32)
 	if _, err := rand.Read(bytes); err != nil {
 		return "", "", fmt.Errorf("generate device token: %w", err)
 	}
 	token := base64.RawURLEncoding.EncodeToString(bytes)
 	at := s.now().UTC()
-	session := store.DeviceSession{ID: uuid.NewString(), Name: name, Kind: kind, CreatedAt: at, LastUsedAt: at}
+	session.ID, session.CreatedAt, session.LastUsedAt = uuid.NewString(), at, at
 	if err := s.store.CreateDeviceSession(r.Context(), session, deviceTokenHash(token), s.sessionIssuer()); err != nil {
 		return "", "", err
 	}

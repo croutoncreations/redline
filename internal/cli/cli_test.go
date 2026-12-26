@@ -371,6 +371,39 @@ func TestDemoServeRefusesUnsafeListeners(t *testing.T) {
 	}
 }
 
+func TestDemoServeErrorsNameTheFailingValue(t *testing.T) {
+	occupied, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer occupied.Close()
+	busy := occupied.Addr().String()
+	cases := []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{"port in use", []string{"--listen", busy}, []string{"redline demo serve: cannot listen on " + busy, "another process holds " + busy}},
+		{"production port", []string{"--listen", "127.0.0.1:7436"}, []string{`--listen "127.0.0.1:7436"`, "production port", "127.0.0.1:7446"}},
+		{"non-loopback", []string{"--listen", "0.0.0.0:7446"}, []string{`host "0.0.0.0"`, "loopback"}},
+		{"unknown scenario", []string{"--listen", "127.0.0.1:0", "--scenario", "nope"}, []string{`scenario "nope"`, "redline demo list"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			args := append([]string{"demo", "serve"}, tc.args...)
+			if exit := cli.Run(args, &stdout, &stderr, time.Now); exit != 1 {
+				t.Fatalf("exit=%d stderr=%s", exit, stderr.String())
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(stderr.String(), want) {
+					t.Fatalf("stderr missing %q:\n%s", want, stderr.String())
+				}
+			}
+		})
+	}
+}
+
 func TestDemoServeRefusesNonEmptyStateDirectory(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "keep.txt"), []byte("do not touch"), 0o600); err != nil {
@@ -1359,5 +1392,55 @@ func TestStatusExplainsConfiguredAccountWithoutSnapshot(t *testing.T) {
 	exit = cli.Run([]string{"--api", server.URL, "status", "--provider", "claude-new"}, &stdout, &stderr, time.Now)
 	if exit != 1 || !strings.Contains(stderr.String(), "404 provider is not configured") || strings.Contains(stderr.String(), "no usage snapshot") {
 		t.Fatalf("not-running account: exit=%d stderr=%s", exit, stderr.String())
+	}
+}
+
+func TestTaskActionHelpNeverContactsService(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Errorf("unexpected request for help: %s", r.URL.Path) }))
+	defer server.Close()
+	for _, action := range []string{"dispatch", "retry", "enable", "disable", "delete"} {
+		for _, flag := range []string{"--help", "-h"} {
+			var stdout, stderr bytes.Buffer
+			exit := cli.Run([]string{"--api", server.URL, "task", action, flag}, &stdout, &stderr, time.Now)
+			if exit != 0 || !strings.Contains(stdout.String(), "task "+action+" <id>") {
+				t.Errorf("%s %s: %d %s %s", action, flag, exit, stdout.String(), stderr.String())
+			}
+		}
+	}
+}
+
+func TestOpenUsageConnectionGuidance(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/accounts" {
+			w.WriteHeader(404)
+			fmt.Fprint(w, `{"error":"record not found"}`)
+			return
+		}
+		fmt.Fprint(w, `{"accounts":[{"id":"codex-main","provider":"codex","running":true,"usage_source":"auto","status":"error","last_error":"fetch OpenUsage: dial tcp 127.0.0.1:6736: connect: connection refused","sign_in":"codex login"}]}`)
+	}))
+	defer server.Close()
+	for _, args := range [][]string{{"status", "--provider", "codex-main"}, {"account", "list"}} {
+		var out bytes.Buffer
+		cli.Run(append([]string{"--api", server.URL}, args...), &out, &out, time.Now)
+		if !strings.Contains(out.String(), "Start OpenUsage") || !strings.Contains(out.String(), "provider CLI") || strings.Contains(out.String(), "codex login") || strings.Contains(out.String(), "dial tcp") {
+			t.Errorf("%v: %s", args, out.String())
+		}
+	}
+}
+
+func TestLiveSchedulerControl(t *testing.T) {
+	for _, action := range []string{"enable", "disable"} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != "POST" || r.URL.Path != "/v1/scheduler/"+action {
+				t.Errorf("%s %s", r.Method, r.URL.Path)
+			}
+			fmt.Fprintf(w, `{"enabled":%t}`, action == "enable")
+		}))
+		var out bytes.Buffer
+		code := cli.Run([]string{"--api", server.URL, "scheduler", action}, &out, &out, time.Now)
+		server.Close()
+		if code != 0 || !strings.Contains(out.String(), "enabled") {
+			t.Fatal(out.String())
+		}
 	}
 }

@@ -252,7 +252,7 @@ private fun SummaryStrip(summary: CapacitySummary) {
             .semantics(mergeDescendants = true) {},
     ) {
         Column(Modifier.weight(1f).padding(14.dp)) {
-            Eyebrow("Dispatching")
+            Eyebrow("Eligible")
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.Bottom) {
                 Text("${summary.dispatching}", color = TextPrimary, fontSize = 26.sp, fontWeight = FontWeight.Bold)
@@ -262,13 +262,13 @@ private fun SummaryStrip(summary: CapacitySummary) {
         }
         Box(Modifier.width(1.dp).fillMaxHeight().background(Line))
         Column(Modifier.weight(1.3f).padding(14.dp)) {
-            Eyebrow("Lowest still running")
+            Eyebrow("Lowest eligible balance")
             Spacer(Modifier.height(4.dp))
             val lowest = summary.lowest
             if (lowest == null) {
                 Text("—", color = TextMuted, fontSize = 26.sp, fontWeight = FontWeight.Bold)
                 // Credits accounts can be dispatching with no 5-hour or weekly meter.
-                Text(if (summary.dispatching == 0) "Nothing dispatching" else "No usage meter to compare", color = TextMuted, fontSize = 12.sp)
+                Text(if (summary.dispatching == 0) "No eligible accounts" else "No usage meter to compare", color = TextMuted, fontSize = 12.sp)
             } else {
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text("${lowest.remainingPercent}%", color = toneFor(lowest.remainingPercent), fontSize = 26.sp, fontWeight = FontWeight.Bold)

@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -29,6 +29,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PushSettings(push: PushClient, newlyPaired: Boolean, open: Boolean, host: String, connection: String,
+                 schedulingEnabled: Boolean?, onDisableScheduling: () -> Unit,
                  onUnpair: () -> Unit, onClose: () -> Unit,
                  ringsLayout: Boolean = false, onRingsLayout: ((Boolean) -> Unit)? = null) {
     val scope = rememberCoroutineScope()
@@ -88,6 +89,20 @@ fun PushSettings(push: PushClient, newlyPaired: Boolean, open: Boolean, host: St
         ModalBottomSheet(onDismissRequest = onClose, containerColor = Panel, contentColor = TextPrimary) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Settings", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                if (schedulingEnabled == true) {
+                    var confirmDisable by remember { mutableStateOf(false) }
+                    TextButton(onClick = { confirmDisable = true }) { Text("Disable automatic scheduling…", color = TextPrimary) }
+                    if (confirmDisable) AlertDialog(
+                        onDismissRequest = { confirmDisable = false },
+                        title = { Text("Disable automatic scheduling?") },
+                        text = { Text("Queued jobs will wait. Active runs will continue.") },
+                        confirmButton = {
+                            TextButton(onClick = { confirmDisable = false; onClose(); onDisableScheduling() }) { Text("Disable") }
+                        },
+                        dismissButton = { TextButton(onClick = { confirmDisable = false }) { Text("Cancel") } },
+                    )
+                    HorizontalDivider(color = Line)
+                }
                 onRingsLayout?.let { set ->
                     Text("Display", color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     ListItem(
@@ -123,15 +138,15 @@ fun PushSettings(push: PushClient, newlyPaired: Boolean, open: Boolean, host: St
                     modifier = Modifier.clickable(enabled = available) { if (!permissionGranted) allow() else change(!enabled) },
                 )
                 if (BuildConfig.PUSH_ENABLED && enabled && permissionGranted) {
-                    listOf(Triple("resets", "Resets", "Reset announcements and reminders"), Triple("firesale", "Firesale", "Firesales starting and ending"), Triple("jobs", "Jobs", "Job progress and results")).forEach { (id, label, description) ->
-                        ListItem(headlineContent = { Text(label, color = TextPrimary, fontSize = 14.sp) },
-                            supportingContent = { Text(description, color = TextMuted, fontSize = 12.sp, maxLines = 1) },
+                    PushChannel.entries.forEach { channel ->
+                        ListItem(headlineContent = { Text(channel.label, color = TextPrimary, fontSize = 14.sp) },
+                            supportingContent = { Text(channel.description, color = TextMuted, fontSize = 12.sp, maxLines = 1) },
                             trailingContent = { Text("›", color = TextMuted, fontSize = 22.sp) },
                             colors = ListItemDefaults.colors(containerColor = PanelRaised),
                             modifier = Modifier.clickable {
                                 PushNotifications(context).channels()
                                 context.startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName).putExtra(Settings.EXTRA_CHANNEL_ID, id))
+                                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName).putExtra(Settings.EXTRA_CHANNEL_ID, channel.id))
                             })
                     }
                     if (testForbidden) Text("Send a test from your Mac: redline notification test --push", color = TextMuted, fontSize = 12.sp)

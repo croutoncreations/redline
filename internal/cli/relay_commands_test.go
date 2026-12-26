@@ -108,3 +108,60 @@ func TestRelayCLIUsesAuthenticatedManagementAPIAndNeverPrintsLicense(t *testing.
 		})
 	}
 }
+
+func TestRelayCLISignInWaitsForBrowserApprovalThroughTheService(t *testing.T) {
+	const apiToken = "local-api-token-that-is-long-enough"
+	t.Setenv("REDLINE_API_TOKEN", apiToken)
+	polls := 0
+	var started map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+apiToken || r.URL.Path != "/v1/relay/signin" {
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+		}
+		switch r.Method {
+		case http.MethodPost:
+			_ = json.NewDecoder(r.Body).Decode(&started)
+			_, _ = fmt.Fprint(w, `{"phase":"waiting","user_code":"BCDF-GHJK","verification_url":"https://account.croutonhq.com/device?code=BCDF-GHJK"}`)
+		case http.MethodGet:
+			polls++
+			if polls < 2 {
+				_, _ = fmt.Fprint(w, `{"phase":"waiting","user_code":"BCDF-GHJK"}`)
+				return
+			}
+			_, _ = fmt.Fprint(w, `{"phase":"complete","email":"a@example.com","relay":{"state":"active","mode":"hosted","connection":"connecting","renews_at":"2027-01-01T00:00:00Z","expires_at":"2027-01-08T00:00:00Z","seats":1,"seats_used":1,"max_clients":5}}`)
+		}
+	}))
+	defer server.Close()
+	var stdout, stderr bytes.Buffer
+	code := cli.Run([]string{"--api", server.URL, "relay", "signin", "--no-browser", "--label", "Studio Mac"}, &stdout, &stderr, time.Now)
+	if code != 0 {
+		t.Fatalf("exit %d stderr=%s", code, stderr.String())
+	}
+	if started["label"] != "Studio Mac" {
+		t.Fatalf("label = %v", started["label"])
+	}
+	for _, want := range []string{"BCDF-GHJK", "https://account.croutonhq.com/device?code=BCDF-GHJK", "Signed in as a@example.com", `"state": "active"`} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Fatalf("stdout missing %q:\n%s", want, stdout.String())
+		}
+	}
+}
+
+func TestRelayCLISignInReportsACancelledApproval(t *testing.T) {
+	t.Setenv("REDLINE_API_TOKEN", "local-api-token-that-is-long-enough")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			_, _ = fmt.Fprint(w, `{"phase":"waiting","user_code":"BCDF-GHJK","verification_url":"https://account.croutonhq.com/device"}`)
+			return
+		}
+		_, _ = fmt.Fprint(w, `{"phase":"denied","error":"Sign-in was cancelled in the browser."}`)
+	}))
+	defer server.Close()
+	var stdout, stderr bytes.Buffer
+	if code := cli.Run([]string{"--api", server.URL, "relay", "signin", "--no-browser"}, &stdout, &stderr, time.Now); code != 1 {
+		t.Fatalf("exit %d", code)
+	}
+	if !strings.Contains(stderr.String(), "cancelled in the browser") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+}

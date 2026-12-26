@@ -109,18 +109,36 @@ func (c *Client) FetchNotificationsAfter(afterID int64, limit int) (string, erro
 	return string(encoded), nil
 }
 
-// LatestNotificationID returns zero when the desktop has no deliveries.
+// LatestNotificationID returns the highest delivery ID, or zero when the
+// desktop has no deliveries.
 func (c *Client) LatestNotificationID() (int64, error) {
 	ctx, cancel := pushContext()
 	defer cancel()
-	var deliveries []pushDelivery
-	if err := c.get(ctx, "/v1/notifications?limit=1", &deliveries); err != nil {
-		return 0, err
+	// Start near the end of the history. The first page is ordered by
+	// update time, so a batch of late completions can hide newer IDs.
+	// Continue in ID order using the existing desktop pagination API.
+	const pageSize = 50
+	path := "/v1/notifications?limit=" + strconv.Itoa(pageSize)
+	var latest int64
+	for {
+		var page []struct {
+			ID int64 `json:"id"`
+		}
+		if err := c.get(ctx, path, &page); err != nil {
+			return 0, err
+		}
+		before := latest
+		for _, d := range page {
+			latest = max(latest, d.ID)
+		}
+		if len(page) < pageSize {
+			return latest, nil
+		}
+		if latest <= before {
+			return 0, fmt.Errorf("notification cursor did not advance after %d", before)
+		}
+		path = "/v1/notifications?after_id=" + strconv.FormatInt(latest, 10) + "&limit=" + strconv.Itoa(pageSize)
 	}
-	if len(deliveries) == 0 {
-		return 0, nil
-	}
-	return deliveries[0].ID, nil
 }
 
 // FiresaleAction starts or stops the firesale for an announcement.

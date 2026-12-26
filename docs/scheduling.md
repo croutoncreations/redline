@@ -359,7 +359,18 @@ only when weekly remaining increases or the weekly reset moves later. `verified:
 warning; do not rely on new capacity until usage confirms it. Provider telemetry is still stored,
 never replaced with an invented refill.
 
-After dry runs and a manual first redemption, opt in per provider:
+After dry runs and a manual first redemption, opt in per account. In the dashboard on the computer
+running Redline, open **Settings**, then choose the account under **Banked resets**:
+
+- **Use it automatically** (`redeem`), **Remind me** (`notify`) or **Do nothing** (`off`).
+- How long before expiry to do it, and when to send early reminders.
+
+Changes apply immediately and survive restarts. They are stored by the service, not written to the
+config file, and win over it until you choose **Go back to config file** (or **default**).
+Automatic use spends the reset even if you have plenty of allowance left. A paired phone or browser
+can view these settings but needs `api.paired_devices.allow_reset_redemption: true` to change them.
+
+You can also set them in the config file, which is read at startup:
 
 ```yaml
 banked_resets:
@@ -385,7 +396,7 @@ lower, positive remaining count; then its next use can be selected. Codex credit
 A provider acknowledgement alone never invents capacity: only refreshed, verified usage demonstrates
 a refill.
 
-Automatic attempts are limited to one per provider per five minutes. Transient errors retry on
+Automatic attempts are limited to about one per provider per five minutes. Transient errors retry on
 later successful monitor cycles before expiry, reusing pending request keys and respecting provider
 cooldowns and 429 lockouts. `nothing_to_reset` waits at least 30 minutes before trying again;
 `redeemed` and `gone` stop retries for that reset. Retry state survives daemon restarts. If a failed
@@ -394,7 +405,10 @@ even if the credit has disappeared from telemetry. Redeem mode suppresses `redee
 resets automatic redemption will attempt before they expire; those redemptions send their own
 outcome events. Any other reset (demo mode, multiple accounts of the provider type, or a Claude
 grant that is unclaimable, unusable, requires a limit, or stays in cooldown past expiry) still
-gets `redeem_now`.
+gets `redeem_now`, and so does a reset still unredeemed 30 minutes before expiry (or half of
+`redeem_lead`, if shorter) or on the last check expected before expiry. Keep `redeem_lead` longer
+than `usage_monitor.poll_interval`, so at least one check falls inside it. When several resets are
+due, the one that expires first is used first.
 
 If a request's response is lost, automatic retries adopt that pending request and reuse its key
 before considering another reset, even if it disappears from telemetry. At expiry an unresolved
@@ -684,6 +698,62 @@ model-pool exhaustion, saturated concurrency pools, and locked dispatch tiers. C
 scheduler requests are serialized at admission; requests exceeding a configured provider or pool
 limit record an `active_run` WAIT rather than degrading operational health. Different providers
 always have independent capacity.
+
+## Window primer
+
+Claude's 5-hour window starts with the first message after the previous window expires, so the
+reset time depends on when you happen to start. The window primer sends one tiny message
+("Reply with only: ok", Haiku by default) so the window starts when you choose. It does not add
+allowance, and weekly limits still apply; it only moves when resets happen.
+
+Open **Settings → Window primer** and choose an account. Each primer starts off. Once enabled,
+it can use allowance even with automatic job scheduling off. Paused accounts, missing or stale
+five-hour usage and exhausted weekly allowances hold pings.
+
+For Antigravity, only the shared **Claude and GPT** pool is eligible. Redline uses the configured
+`agy` binary with a fixed prompt and `claude-sonnet-5-5-medium` by default. Choose another
+`claude-` ID from `agy models` in **Message and model** if needed. First use can also start
+the weekly clock. Gemini and API credit accounts are excluded.
+
+Two modes are available per account:
+
+- **At scheduled times** pings a minute after each configured time on the selected days, in the
+  chosen time zone (daylight saving is handled; a time that does not exist on a spring-forward
+  day is skipped that day). A 06:00 time opens a window from about 06:00 to about 11:00.
+- **After every reset** pings a minute after each reset so a new window starts within a minute or
+  two of the old one ending.
+
+The one-minute delay matters: provider resets land within about a second of the boundary, and a
+ping that arrives even slightly early falls inside the expiring window and does nothing.
+
+A ping is skipped, with the reason recorded, when a window is already open or when a Redline run
+is active on the account (that run's next message opens the window itself). If the service was
+asleep or stopped at a scheduled time, it still pings on wake within the catch-up allowance (45
+minutes by default); later than that the slot is recorded as missed so a window does not start at
+the wrong time. A time saved after it has already passed today waits for its next occurrence.
+About 90 seconds after a ping, Redline checks the next usage sample and marks the attempt
+*verified* if a window resets about five hours after the ping, *unverified* if the sample shows
+otherwise, or *unknown* if no sample with a readable five-hour window arrives within 30 minutes
+(the ping is then presumed to have worked). After failed pings (signed out, CLI missing) and after pings that opened no window at
+all (the local Claude Code login may not be the monitored account), retries back off from 15
+minutes to 4 hours. When explicitly subscribed, one `primer.failed` notification is sent per run of failures: at the first
+hard failure, or the second ping in a row that opened no window. Attempt history is kept for 90
+days.
+
+The Claude Code ping runs `claude --print` from an empty temporary directory with `--safe-mode`,
+`--no-session-persistence`, no tools, and no MCP servers. `ANTHROPIC_API_KEY`,
+`ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_CUSTOM_HEADERS`, every `ANTHROPIC_*BASE_URL` override, and the
+`CLAUDE_CODE_USE_*` cloud switches are removed from its environment so it always uses the local
+Claude Code subscription login; an API key would bill API credits and leave the window untouched.
+A ping that hangs is killed after two minutes, along with any child processes on macOS and Linux
+(Windows kills only the `claude` process itself).
+
+Claude Code accounts can use separate configured profiles. Sharing a login between accounts disables priming for those accounts.
+
+The primer runs independently of automatic dispatch. Configure it from the **Window primer**
+section of the account usage card in the dashboard, with `redline primer` (see
+[CLI reference](cli.md#window-primer)), or through the HTTP API. A Mac must be awake to ping; for
+early-morning schedules, `sudo pmset repeat wakeorpoweron MTWRF 05:55:00` wakes it shortly before.
 
 ## Outcome metrics
 

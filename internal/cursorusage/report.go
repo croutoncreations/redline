@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Source names where a report came from.
@@ -180,7 +181,11 @@ func sanitizeMessage(message string) string {
 	message = homePathish.ReplaceAllString(message, "[path]")
 	message = strings.Join(strings.Fields(message), " ")
 	if len(message) > 200 {
-		message = strings.TrimSpace(message[:197]) + "..."
+		cut := 197
+		for cut > 0 && !utf8.RuneStart(message[cut]) {
+			cut--
+		}
+		message = strings.TrimSpace(message[:cut]) + "..."
 	}
 	return message
 }

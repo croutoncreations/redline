@@ -568,6 +568,23 @@ func TestClaudeModelRoutingAcceptsProviderQualifiedPiModel(t *testing.T) {
 	}
 }
 
+// A Fable ID that no alias names still belongs to the Fable pool, unless the
+// configuration gives that ID to another group.
+func TestClaudeModelRoutingKeepsUnlistedFableIDsInTheFableGroup(t *testing.T) {
+	provider := config.Provider{Provider: "claude"}
+	for _, model := range []string{"claude-fable-5-2", "Claude-Fable-5-20260701", "claude-fable-5[1m]"} {
+		group, routing, err := provider.ResolveModelGroup(model, "")
+		if err != nil || group != "fable" || routing != "model_family" {
+			t.Fatalf("model %q group=%q routing=%q err=%v", model, group, routing, err)
+		}
+	}
+	provider.ModelGroups = map[string]config.ModelGroup{"next": {Aliases: []string{"claude-fable-6"}}}
+	group, routing, err := provider.ResolveModelGroup("claude-fable-6", "")
+	if err != nil || group != "next" || routing != "alias" {
+		t.Fatalf("configured alias: group=%q routing=%q err=%v", group, routing, err)
+	}
+}
+
 func TestExplicitBudgetModelGroupMustExist(t *testing.T) {
 	provider := config.Provider{Provider: "claude"}
 	if _, _, err := provider.ResolveModelGroup("custom", "missing"); err == nil {
@@ -814,5 +831,30 @@ func TestLoadRecordsActualConfigurationPathForSetupInstructions(t *testing.T) {
 	}
 	if cfg.SourcePath != expected || cfg.ListenAddress != "" {
 		t.Fatalf("source=%q listen=%q", cfg.SourcePath, cfg.ListenAddress)
+	}
+}
+
+func TestLoadErrorsNameTheOffendingValue(t *testing.T) {
+	cases := []struct {
+		name, old, new string
+		want           []string
+	}{
+		{"unknown active policy", "active_policy: standard", "active_policy: nope", []string{`active_policy "nope"`, "defined: standard"}},
+		{"reset signals interval", "active_policy: standard", "active_policy: standard\nreset_signals:\n  poll_interval: 1m", []string{`poll_interval "1m"`, "at least 5m"}},
+		{"reset signals bad duration", "active_policy: standard", "active_policy: standard\nreset_signals:\n  poll_interval: soon", []string{`poll_interval "soon"`, "not a valid duration"}},
+		{"firesale mode", "active_policy: standard", "active_policy: standard\nreset_signals:\n  enabled: true\n  firesale: bogus", []string{`firesale "bogus"`}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := config.Load(writeConfig(t, strings.Replace(validConfig, tc.old, tc.new, 1)))
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("error %q missing %q", err, want)
+				}
+			}
+		})
 	}
 }
