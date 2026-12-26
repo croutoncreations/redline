@@ -404,7 +404,7 @@ func (m Manager) prepareCommand(
 		return domain.Workspace{}, fmt.Errorf("workspace_provider \"command\" requires prepare_command to be set, got empty value")
 	}
 	var stdout bytes.Buffer
-	_, stderr, closeLogs, err := m.artifactWriters(runID, "prepare")
+	stdoutLog, stderr, closeLogs, err := m.artifactWriters(runID, "prepare")
 	if err != nil {
 		return domain.Workspace{}, err
 	}
@@ -418,7 +418,7 @@ func (m Manager) prepareCommand(
 			"REDLINE_REPO="+profile.Repository,
 			"REDLINE_BASE_BRANCH="+profile.BaseBranch,
 		),
-		Stdout: &stdout, Stderr: stderr,
+		Stdout: io.MultiWriter(&stdout, stdoutLog), Stderr: stderr,
 	})
 	if err != nil {
 		return domain.Workspace{}, fmt.Errorf("run prepare command in %s: %w", profile.Repository, err)

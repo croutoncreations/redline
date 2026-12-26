@@ -66,6 +66,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- A `command` workspace's `prepare_command` output is now saved to the run's `prepare_stdout` log. The log was
+  left empty, even when a failure message pointed to it.
 - A run summary that links a pull request as `[https://…](https://…)` now saves
   that link correctly instead of joining both copies into one broken address.
 - An OpenUsage 5-hour line with no `limit` now holds dispatch as unreadable, instead of being read
