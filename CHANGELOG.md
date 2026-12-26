@@ -78,6 +78,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Removing an account now forgets its saved window primer and banked reset settings. An account
+  added later under the same ID started pinging again, and with the same login it could use banked
+  resets automatically, without being asked. Switching an account off still keeps both.
 - The MCP `redline_task_create` tool no longer says it created a queued task when it saved a disabled draft. It now says the task is disabled and will not run until enabled.
 
 - The Android app no longer shows a job as failed, or counts it under failures, when `on_usage_limit_command` finished it after the harness hit its usage limit.

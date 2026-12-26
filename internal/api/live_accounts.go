@@ -64,6 +64,13 @@ func (s *Server) applyAccounts(next config.Config, save func() error) error {
 	} else {
 		s.primer.SetAccounts(providers, logins, drivers)
 	}
+	// After the primer has dropped them, so it can't save one again.
+	for _, id := range leaving {
+		_, running := next.Providers[id]
+		if _, disabled := next.DisabledAccounts[id]; !running && !disabled {
+			s.forgetSettings(id)
+		}
+	}
 	s.catalogMu.Lock()
 	if service, ok := s.discovery.(discovery.Service); ok && service.AgyPath != configuredAgyPath(next) {
 		service.AgyPath = configuredAgyPath(next)
@@ -259,6 +266,18 @@ func (s *Server) closeOldLogin(id string) {
 	}
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		log.Printf("redline %s: end firesale of old login: %v", id, err)
+	}
+}
+
+// forgetSettings deletes what was saved for a removed account that could act by
+// itself for a new one with the same ID: primer pings and automatic resets.
+func (s *Server) forgetSettings(id string) {
+	ctx := context.Background()
+	if err := s.store.DeletePrimerSettings(ctx, id); err != nil {
+		log.Printf("redline %s: forget removed account: %v", id, err)
+	}
+	if err := s.store.ClearBankedResetSettings(ctx, id); err != nil {
+		log.Printf("redline %s: forget removed account: %v", id, err)
 	}
 }
 
