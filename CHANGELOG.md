@@ -83,6 +83,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   the webhook acknowledgement returns, a callback-only run keeps waiting after a webhook HTTP 5xx
   or transport error, and an overlapping runtime-connection update returns HTTP 409 instead of
   restoring an older callback destination.
+- A run summary that links a pull request as `[https://…](https://…)` now saves
+  that link correctly instead of joining both copies into one broken address.
 - An OpenUsage 5-hour line with no `limit` now holds dispatch as unreadable, instead of being read
   as a plan with no 5-hour limit and leaving the weekly window to decide alone.
 - Launch metrics no longer count a run paused at a usage limit, and queued to continue, as a failed job, so it no longer lowers the completion rate.
