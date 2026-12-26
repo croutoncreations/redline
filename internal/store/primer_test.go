@@ -136,7 +136,7 @@ func TestPrimerVerificationIsWrittenOnceAndOldAttemptsArePruned(t *testing.T) {
 }
 
 func TestPrimerPruneKeepsUnsettledAttemptsAndRecoveryLeavesSettledOnesAlone(t *testing.T) {
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,6 +195,9 @@ func TestPrimerPruneKeepsUnsettledAttemptsAndRecoveryLeavesSettledOnesAlone(t *t
 	}
 	if got := byID[settled.ID]; got.Outcome != domain.PrimerFired || got.Interrupted() {
 		t.Fatalf("settled attempt was rewritten by recovery: %#v", got)
+	}
+	if got := byID[skipped.ID]; got.Outcome != domain.PrimerFailed || got.Reason != "" || got.Interrupted() {
+		t.Fatalf("failed attempt was rewritten by recovery: %#v", got)
 	}
 
 	// Newest first.
