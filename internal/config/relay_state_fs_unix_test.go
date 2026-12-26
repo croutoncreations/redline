@@ -11,7 +11,7 @@ import (
 )
 
 func TestRelayStateInterruptedBeforeRenamePreservesOldState(t *testing.T) {
-	store := NewRelayStateStore(filepath.Join(t.TempDir(), "relay-state.json"))
+	store := NewRelayStateStore(filepath.Join(t.TempDir(), "private", "relay-state.json"))
 	original := RelayManagedState{Mode: RelayModeSelfHosted, URL: "https://old.example.com", SessionID: "session-abcdefghij0123"}
 	replacement := RelayManagedState{Mode: RelayModeSelfHosted, URL: "https://new.example.com", SessionID: original.SessionID}
 	if err := store.Save(original); err != nil {
@@ -30,7 +30,7 @@ func TestRelayStateInterruptedBeforeRenamePreservesOldState(t *testing.T) {
 }
 
 func TestRelayStateFailureAfterRenameReportsUncertainCommit(t *testing.T) {
-	store := NewRelayStateStore(filepath.Join(t.TempDir(), "relay-state.json"))
+	store := NewRelayStateStore(filepath.Join(t.TempDir(), "private", "relay-state.json"))
 	original := RelayManagedState{Mode: RelayModeSelfHosted, URL: "https://old.example.com", SessionID: "session-abcdefghij0123"}
 	replacement := RelayManagedState{Mode: RelayModeSelfHosted, URL: "https://new.example.com", SessionID: original.SessionID}
 	if err := store.Save(original); err != nil {
@@ -70,5 +70,20 @@ func TestResolveRelayInGroupWritableDirectory(t *testing.T) {
 	}
 	if _, err := resolver.Resolve(context.Background(), RelayBootstrap{}); err == nil {
 		t.Fatal("an existing state file must still get the directory checks")
+	}
+}
+
+func TestDisabledRelayRejectsDanglingStateSymlink(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "relay-state.json")
+	if err := os.Symlink(filepath.Join(dir, "missing"), path); err != nil {
+		t.Fatal(err)
+	}
+	resolver := NewRelayResolver(NewRelayStateStore(path), nil)
+	if _, err := resolver.Resolve(t.Context(), RelayBootstrap{}); err == nil {
+		t.Fatal("dangling state symlink treated as absent")
 	}
 }
