@@ -77,7 +77,7 @@ private struct RunLogView: View {
                     if !run.artifacts.isEmpty {
                         HStack {
                             ForEach(run.artifacts) { artifact in
-                                if let value = artifact.url, let url = URL(string: value) {
+                                if let url = artifact.webURL {
                                     Link(artifact.label, destination: url)
                                 } else {
                                     Text(artifact.label).foregroundStyle(.secondary)

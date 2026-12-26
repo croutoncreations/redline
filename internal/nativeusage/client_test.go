@@ -135,6 +135,22 @@ func TestClaudeNativeInfersMissingFableResetFromAccountWeeklyWindow(t *testing.T
 	}
 }
 
+func TestClaudeNativeRejectsFableLimitMissingPercent(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"five_hour":{"utilization":0,"resets_at":"2026-07-24T22:00:00Z"},"seven_day":{"utilization":0,"resets_at":"2026-07-31T17:00:00Z"},"limits":[{"kind":"weekly_scoped","resets_at":"2026-07-31T17:00:00Z","scope":{"model":{"display_name":"Fable"}}}]}`))
+	}))
+	defer server.Close()
+	client := nativeusage.Client{
+		HTTPClient: server.Client(), Credentials: staticCredentials{token: "claude-token"},
+		ClaudeUsageURL: server.URL, Now: func() time.Time { return time.Date(2026, 7, 24, 18, 0, 0, 0, time.UTC) },
+	}
+	got, _, err := client.Fetch(context.Background(), config.Provider{Provider: "claude"})
+	if err == nil {
+		fable, _ := got.Allowance("model:fable:weekly")
+		t.Fatalf("a Fable limit with no percent was accepted as remaining=%v", fable.Remaining)
+	}
+}
+
 func TestCodexNativeClassifiesWeeklyOnlyPrimaryWindowByDuration(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("ChatGPT-Account-Id") != "acct" {
@@ -231,6 +247,27 @@ func TestCodexNativeRejectsWindowWithoutResetTime(t *testing.T) {
 			got, _, err := client.Fetch(context.Background(), config.Provider{Provider: "codex"})
 			if err == nil {
 				t.Fatalf("snapshot=%#v, want an error for a window with no reset time", got)
+			}
+		})
+	}
+}
+
+// A window that omits used_percent must not decode as 0% used, which would
+// report a full allowance and let the scheduler dispatch on missing data.
+func TestCodexNativeRejectsWindowWithoutUsedPercent(t *testing.T) {
+	for name, body := range map[string]string{
+		"weekly":    `{"rate_limit":{"primary_window":{"limit_window_seconds":604800,"reset_at":1785259059}}}`,
+		"five hour": `{"rate_limit":{"primary_window":{"limit_window_seconds":18000,"reset_at":1785250000},"secondary_window":{"used_percent":40,"limit_window_seconds":604800,"reset_at":1785259059}}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(body))
+			}))
+			defer server.Close()
+			client := nativeusage.Client{HTTPClient: server.Client(), Credentials: staticCredentials{token: "token"}, CodexUsageURL: server.URL, Now: time.Now}
+			got, _, err := client.Fetch(context.Background(), config.Provider{Provider: "codex"})
+			if err == nil {
+				t.Fatalf("snapshot=%#v, want an error for a window with no used_percent", got)
 			}
 		})
 	}

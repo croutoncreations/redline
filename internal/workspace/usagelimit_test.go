@@ -56,3 +56,28 @@ func TestUsageLimitHookRunsInWorkspaceWithPromptAndContext(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestUsageLimitHookDoesNotInheritServiceOnlyVariables(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX shell")
+	}
+	t.Setenv("REDLINE_OPENAI_SESSION_KEY", "sk-dashboard-secret")
+	t.Setenv("REDLINE_OPENAI_API_CREDITS", "1")
+	t.Setenv("REDLINE_ANTHROPIC_API_CREDITS", "1")
+	dir := t.TempDir()
+	manager := workspace.Manager{}
+	request := workspace.UsageLimitRequest{
+		RunID: "run-1", TaskID: "task-1", Prompt: "p",
+		Profile: domain.ExecutionProfile{
+			OnUsageLimitCommand: `printf '%s|%s|%s' "$REDLINE_OPENAI_SESSION_KEY" "$REDLINE_OPENAI_API_CREDITS" "$REDLINE_ANTHROPIC_API_CREDITS" > env.txt`,
+		},
+		Workspace: domain.Workspace{Directory: dir},
+	}
+	if err := manager.RunUsageLimitHook(t.Context(), request); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(filepath.Join(dir, "env.txt"))
+	if string(got) != "||" {
+		t.Fatalf("hook inherited service-only variables: %q", got)
+	}
+}
