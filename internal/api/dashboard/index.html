@@ -128,10 +128,13 @@
       <p>Automatic scheduling is <strong id="scheduling-state"></strong></p>
       <button type="button" class="quiet-button" id="scheduler-stop" hidden>Disable scheduling…</button>
       <section id="account-settings">
-        <h3>Accounts</h3>
+        <div class="accounts-heading"><h3>Accounts</h3>
+          <button type="button" class="quiet-button" id="add-account">Add account…</button>
+        </div>
+        <input id="account-search" type="search" placeholder="Search by name, ID or provider" aria-label="Search accounts" autocomplete="off" hidden>
         <p id="account-settings-note" role="status">Loading accounts…</p>
         <div id="account-list"></div>
-        <button type="button" class="quiet-button" id="add-account">Add account…</button>
+        <p id="accounts-empty" role="status" hidden>No matching accounts</p>
       </section>
       <section id="primer-settings" hidden>
         <h3>Window primer</h3>

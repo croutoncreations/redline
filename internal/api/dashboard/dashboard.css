@@ -301,7 +301,10 @@ button:focus-visible,select:focus-visible,summary:focus-visible{outline:2px soli
 #account-list b,#primer-accounts b,#reset-accounts b{font-weight:500;text-align:right}
 #account-list b.problem{color:#ff8f89}
 #account-list{margin-top:14px}
-#add-account{margin-top:8px;padding:10px 12px}
+.accounts-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#account-search{width:100%;margin-top:12px}
+#account-list button[hidden]{display:none}
+#add-account{padding:10px 12px}
 #account-form .field{align-content:start}
 #account-form p{margin:0;overflow-wrap:anywhere}
 #account-form [hidden]{display:none}

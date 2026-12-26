@@ -1381,3 +1381,30 @@ dialog::backdrop {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+.blendHead {
+  flex-wrap: wrap;
+}
+#manageAccounts {
+  margin-left: auto;
+  font-size: 13px;
+}
+#manageAccount {
+  margin-top: 15px;
+}
+#account-list {
+  max-height: 36dvh;
+  overflow-y: auto;
+}
+#account-list button:focus-visible {
+  outline-offset: -3px;
+}
+#account-list b {
+  flex-shrink: 0;
+  max-width: 40%;
+}
+@media (max-width: 480px) {
+  #manageAccounts {
+    order: 1;
+    width: 100%;
+  }
+}

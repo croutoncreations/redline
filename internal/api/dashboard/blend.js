@@ -61,7 +61,7 @@ function createDashboardLayout() {
 </form>
 <dialog id="templatePicker" aria-labelledby="templatesTitle"><header class="dialog-head"><h2 id="templatesTitle">Choose a template</h2><button type="button" aria-label="Close">×</button></header><input type="search" id="templateSearch" aria-label="Search templates" placeholder="Search templates…" autocomplete="off" autofocus><p id="templateHint"></p><div></div></dialog>
 <section id="capacityView">
-<div class="blendHead"><h2>Usage</h2><div class="seg"><button data-style="rings">Rings</button><button data-style="bars">Bars</button></div></div>
+<div class="blendHead"><h2>Usage</h2><button class="quiet-button" id="manageAccounts">Manage accounts</button><div class="seg"><button data-style="rings">Rings</button><button data-style="bars">Bars</button></div></div>
 <div id="ringLegend">${ringKey}</div><div id="families"></div>
 </section>`,
   );
@@ -917,8 +917,12 @@ function createDashboardLayout() {
       ).length;
       body.insertAdjacentHTML(
         "beforeend",
-        `<button class="quiet-button" id="seeJobs">View ${count} jobs →</button>`,
+        `<button class="quiet-button" id="seeJobs">View ${count} jobs →</button> <button class="quiet-button" id="manageAccount">Manage account</button>`,
       );
+      click("#manageAccount", () => {
+        sheet.close();
+        showAccountSettings(p.id);
+      });
       click("#seeJobs", () => {
         sheet.close();
         $("#query").value = "";
@@ -950,6 +954,7 @@ function createDashboardLayout() {
   click("#capacityView", (e) => {
     const b = e.target.closest("button");
     if (!b) return;
+    if (b.id === "manageAccounts") return showAccountSettings(null);
     if (b.hasAttribute("data-account") || b.hasAttribute("data-cursor")) {
       selected = b.dataset.account ?? null;
       sheetContent();

@@ -6,7 +6,7 @@ const { efficiencyFixture, loadDashboard } = require('./harness');
 
 test.use({ timezoneId: 'UTC', locale: 'en-US' });
 
-const newLayout = () => test.info().project.name === 'queue-efficiency';
+const newLayout = () => test.info().project.name === 'queue';
 
 async function openEfficiency(page, options = {}) {
   const state = await loadDashboard(page, { newLayout: newLayout(), path: options.query ? `/efficiency?${options.query}` : '/efficiency', waitForReady: false, ...options });

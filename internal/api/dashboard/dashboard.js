@@ -1732,21 +1732,55 @@ function accountState(account) {
   if (account.pending) return 'Restart needed';
   return account.disabled ? 'Off' : ACCOUNT_STATES[account.status] || 'On';
 }
+function filterAccounts() {
+  const query = $('#account-search').value.trim().toLowerCase();
+  const rows = $('#account-list').children;
+  let matches = 0;
+  accountsView.accounts.forEach((account, index) => {
+    const text = [account.label, account.id, account.provider, title(account.provider)].join(' ');
+    rows[index].hidden = !text.toLowerCase().includes(query);
+    if (!rows[index].hidden) matches++;
+  });
+  $('#accounts-empty').hidden = !query || matches > 0;
+}
 function renderAccountList(view) {
+  $('#account-search').hidden = view.accounts.length < 5;
+  $('#account-search').value = '';
+  $('#accounts-empty').hidden = true;
   accountsView = view;
   const note = $('#account-settings-note');
   note.textContent = view.restart_required ? 'The accounts file was changed outside Redline. Restart Redline to apply that.' : '';
   note.hidden = !note.textContent;
   $('#account-list').innerHTML = view.accounts.map(account => {
     const problem = !account.disabled && ['signed_out','error'].includes(account.status);
-    return `<button type="button" class="quiet-button" data-account="${escapeHTML(account.id)}"><span>${escapeHTML(accountName(account))}<small>${escapeHTML(title(account.provider))}${account.label ? ` · ${escapeHTML(account.id)}` : ''}</small></span><b${problem ? ' class="problem"' : ''}>${escapeHTML(accountState(account))} ›</b></button>`;
+    return `<button type="button" class="quiet-button" data-settings-account="${escapeHTML(account.id)}"><span>${escapeHTML(accountName(account))}<small>${escapeHTML(title(account.provider))}${account.label ? ` · ${escapeHTML(account.id)}` : ''}</small></span><b${problem ? ' class="problem"' : ''}>${escapeHTML(accountState(account))} ›</b></button>`;
   }).join('');
 }
-async function loadAccounts() {
+async function showAccountSettings(id) {
+  const dialog = $('#settings-dialog');
+  dialog.showModal();
+  dialog.scrollTop = 0;
   const token = ++accountsLoadSeq;
+  renderAccountList({accounts: []});
+  const note = $('#account-settings-note');
+  note.hidden = false;
+  note.textContent = 'Loading accounts…';
   try {
     const view = await apiRequest('/v1/accounts');
-    if (token === accountsLoadSeq) renderAccountList(view);
+    if (token !== accountsLoadSeq || !dialog.open) return;
+    renderAccountList(view);
+    if (id === undefined) return;
+    const row = id && accountRow(id);
+    if (row) {
+      row.focus();
+      row.click();
+    } else {
+      if (id) {
+        note.hidden = false;
+        note.textContent = 'This account is no longer listed. ' + note.textContent;
+      }
+      ($('#account-search').hidden ? $('#add-account') : $('#account-search')).focus();
+    }
   } catch (error) {
     if (token !== accountsLoadSeq) return;
     $('#account-settings-note').hidden = false;
@@ -1814,7 +1848,7 @@ async function changeAccount(path, options) {
   // The list was rebuilt, so the button that opened the dialog is gone.
   if ($('#settings-dialog').open && !$('#account-dialog').open) {
     const id = account ? account.id : JSON.parse(options.body).id;
-    (document.querySelector(`[data-account="${CSS.escape(id)}"]`) || $('#add-account')).focus();
+    (accountRow(id) || $('#add-account')).focus();
   }
   await refresh();
 }
@@ -2513,10 +2547,18 @@ $('#close-reset').addEventListener('click',() => $('#reset-dialog').close());
 $('#cancel-reset').addEventListener('click',() => $('#reset-dialog').close());
 $('#reset-dialog').addEventListener('cancel', event => { if (savingReset) event.preventDefault(); });
 document.querySelectorAll('[name="reset-action"]').forEach(input => input.addEventListener('change', syncResetAction));
-$('#settings').addEventListener('click', () => { $('#settings-dialog').showModal(); loadAccounts(); });
+const accountRow = id => document.querySelector(`[data-settings-account="${CSS.escape(id)}"]`);
+$('#settings').addEventListener('click', () => showAccountSettings());
+$('#account-search').addEventListener('input', filterAccounts);
+$('#account-search').addEventListener('keydown', event => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    $('#account-list button:not([hidden])')?.focus();
+  }
+});
 $('#account-list').addEventListener('click', event => {
-  const button = event.target.closest('[data-account]');
-  const account = button && accountsView.accounts.find(item => item.id === button.dataset.account);
+  const button = event.target.closest('[data-settings-account]');
+  const account = button && accountsView.accounts.find(item => item.id === button.dataset.settingsAccount);
   if (account) openAccount(account);
 });
 $('#add-account').addEventListener('click',() => openAccount(null));

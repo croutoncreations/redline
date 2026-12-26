@@ -11,12 +11,12 @@ function accountsFixture() {
 }
 
 async function openSettings(page, options = {}) {
-  const state = await loadDashboard(page, { accounts: accountsFixture(), ...options });
+  const state = await loadDashboard(page, { newLayout: test.info().project.name === 'queue', accounts: accountsFixture(), ...options });
   await page.locator('#settings').click();
-  await expect(page.locator('[data-account]')).toHaveCount(state.accounts.length);
+  await expect(page.locator('[data-settings-account]')).toHaveCount(state.accounts.length);
   return state;
 }
-const row = (page, id) => page.locator(`[data-account="${id}"]`);
+const row = (page, id) => page.locator(`[data-settings-account="${id}"]`);
 const changes = state => state.requests.filter(request => request.path.startsWith('/v1/accounts'));
 
 test('lists every account with its state', async ({ page }) => {
@@ -129,4 +129,31 @@ test('fits a phone-width window', async ({ page }) => {
   await page.getByRole('button', { name: 'Add account…' }).click();
   const overflow = await page.locator('#account-dialog').evaluate(node => node.scrollWidth - node.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
+});
+
+test('Usage opens searchable settings and the selected account directly', async ({ page }) => {
+  test.skip(test.info().project.name !== 'queue');
+  const accounts = accountsFixture();
+  for (let i = 0; i < 8; i++) accounts.push({ ...accounts[1], id: 'work-' + i });
+  await loadDashboard(page, { newLayout: true, accounts });
+  await page.click('#manageAccounts');
+  const search = page.getByRole('searchbox', { name: 'Search accounts' });
+  await expect(search).toBeFocused();
+  for (const query of ['PERSONAL', 'claude-main', 'codex']) {
+    await search.fill(query);
+    await expect(page.locator('[data-settings-account]:visible')).toHaveCount(1);
+  }
+  await search.fill('missing');
+  await expect(page.locator('#accounts-empty')).toBeVisible();
+  await search.fill('work-7');
+  await search.press('Enter');
+  await expect(row(page, 'work-7')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await page.click('[data-account="claude-main"]');
+  await page.click('#manageAccount');
+  await expect(page.locator('#account-label')).toHaveValue('Personal');
+  await page.fill('#account-label', 'Home');
+  await page.locator('#account-dialog').getByRole('button', { name: 'Save' }).click();
+  await expect(row(page, 'claude-main')).toBeFocused();
+  await expect(row(page, 'claude-main')).toContainText('Home');
 });
