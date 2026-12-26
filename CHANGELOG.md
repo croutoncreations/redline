@@ -124,6 +124,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   the one that expires first is used first.
 - OpenUsage allowances no longer read as full when a usage line arrives without its used amount; Redline now treats that response as incomplete and waits.
 - Cursor on-demand spend no longer shows as fully used when Cursor reports a limit and zero spend but no remaining amount.
+- Jobs using a newer or dated Fable model ID, such as `claude-fable-5-2`, now wait for the Fable weekly
+  allowance. Before, they could start on shared allowance with the Fable allowance used up.
 - A Claude usage reply whose Fable limit has no percentage is now rejected instead of being read as unused, so Redline waits rather than treating that allowance as full.
 - The window primer no longer counts a ping as failed when the usage samples after it could not
   read the five-hour window. Such pings are recorded as *unknown*, so they no longer raise a
