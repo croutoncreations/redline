@@ -50,8 +50,9 @@ even pacing. Select a card for reset times, the scheduler's decision, and accoun
 Choose **Bars** for a linear view. Antigravity lists Gemini and Claude & GPT separately.
 Claude Duet shows its reported balance alongside the weekly allowance.
 
-Select **Settings** to review automatic scheduling, window primers and banked reset
-preferences. An enabled primer can spend allowance even while scheduling is off.
+Open **Settings** to manage accounts, automatic scheduling, window primers and banked
+resets. An enabled primer can spend allowance even while scheduling is off. The local
+Mac dashboard also has [notification preferences](runs-and-notifications.md#notifications).
 After a usage limit, **Queue** shows whether the job will resume the same session or
 start over when capacity returns.
 

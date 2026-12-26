@@ -39,9 +39,14 @@ history silently on first use and persists its highest delivery ID across restar
 reset, firesale or account alert opens the dashboard. Only failed runs, redeem-now reminders,
 failed redemptions and account alerts play a sound (subject to macOS notification settings).
 
-Choose **Notifications…** in the menu-bar app to switch each kind of alert on or off on that Mac:
-banked resets, reset announcements, accounts needing attention, job failures, scheduler and primer
-errors, firesales, jobs starting, and jobs completing (including runs paused at a usage limit). All
+On the Mac running Redline, open **Settings → Notifications** in the local dashboard or choose
+**Notifications…** in the menu-bar app. Both control the same eight switches and save changes
+immediately. Paired devices cannot change these preferences. If the tab is missing, check
+that the Mac app is running its bundled service.
+
+You can choose alerts for banked resets, reset announcements, accounts needing attention, job
+failures, scheduler and primer errors, firesales, jobs starting, and jobs completing (including
+runs paused at a usage limit). All
 are on except scheduler and primer errors, because scheduler errors can repeat on every pass until
 fixed. Job alerts come from run history, so these switches, not `notifications.events`, control
 them; the other kinds need both the switch and their events listed. Alerts muted here, or recorded
