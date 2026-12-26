@@ -268,7 +268,10 @@ test('switching between accounts stays live and missing session data is not labe
   dashboard.providers.push({ ...dashboard.providers[1], id: 'codex-extra' });
   await open(page, { dashboard });
   const account = page.locator('[data-account="codex-main"]');
-  await expect(account).toContainText('Not reported');
+  await expect(account).toContainText('No 5h limit');
+  dashboard.providers[1].snapshot.short_window_unavailable = true;
+  await emit(page, dashboard);
+  await expect(account).toContainText('Unavailable');
   await page.click('[data-style="bars"]');
   await expect(account).not.toContainText('No 5h limit');
   await account.click();
@@ -340,6 +343,15 @@ test('queued jobs distinguish continuing and restarting after a limit, including
   const row = page.locator('.jobLive');
   await expect(row).toContainText('Resumes in 3 hrs');
   await expect(row).toContainText('continues after reset');
+  dashboard.tasks.push({
+    ...task,
+    id: 'ready',
+    name: 'Ready job',
+    retry_not_before: null,
+  });
+  await emit(page, dashboard);
+  await page.selectOption('#statusFilter', 'waiting_for_reset');
+  await expect(row).toHaveCount(1);
   delete task.resume_run_id;
   await emit(page, dashboard);
   await expect(row).toContainText('Retry after');
@@ -466,10 +478,28 @@ test('usage labels Antigravity model groups, active primers and fresh Duet balan
       'Window primer on',
     );
   }
+  duet.label = 'Duet ' + duet.display_balance;
+  partner.primer.supported = false;
+  await emit(page, dashboard);
+  await expect(page.locator('[data-account=partner]')).toContainText(
+    'Primer unavailable',
+  );
+  await expect(page.locator('[data-account=duet] .duetBalance')).toHaveCount(0);
+  await page.click('[data-style=rings]');
+  await expect(page.locator('[data-account=duet]')).toContainText(
+    '123 credits left',
+  );
+  await expect(page.locator('[data-account=duet] .duetBalance')).toHaveCount(0);
+  delete duet.label;
+  dashboard.providers.find((p) => p.id === 'gemini').account_status =
+    'signed_out';
   duet.snapshot_stale = true;
   await emit(page, dashboard);
   await expect(page.locator('[data-account=duet]')).not.toContainText(
     '123 credits left',
+  );
+  await expect(page.locator('[data-account=gemini]')).toContainText(
+    'agy login',
   );
   await page.click('[data-account=partner]');
   await expect(page.locator('#accountName')).toContainText('Claude & GPT');

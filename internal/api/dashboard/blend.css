@@ -1376,3 +1376,8 @@ dialog::backdrop {
     min-height: 38px;
   }
 }
+
+.ringCopy small.loginHint {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

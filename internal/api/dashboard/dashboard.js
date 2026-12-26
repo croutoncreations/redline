@@ -848,7 +848,7 @@ function providerCompact(item) {
     ? `5h ${percent(snap.short.remaining)}% · resets ${relative(snap.short.resets_at)}`
     : snap?.short_window_not_started ? '5h 100% · starts on first use'
     : snap?.short_window_unavailable ? '5h unavailable · dispatch held'
-    : layout ? '5h not reported' : 'No 5h limit';
+    : snap ? 'No 5h limit' : '5h unavailable';
   let details = `<p class="no-data">${escapeHTML(item.error || 'Waiting for usage data.')}</p>`;
   if (snap) {
     const windows = [];
@@ -1165,14 +1165,19 @@ async function loadCapacityEvidence(card) {
     target.innerHTML = `<span class="capacity-loading error">Capacity evidence unavailable: ${escapeHTML(error.message)}</span>`;
   } finally { target.dataset.loading = 'false'; }
 }
-function taskSchedule(task) {
+function resetHold(task, now = Date.now()) {
+  if (task.state !== 'queued' || !task.retry_not_before) return null;
+  const retry = new Date(task.retry_not_before);
+  return retry.getTime() > now ? retry : null;
+}
+function taskSchedule(task, now = Date.now()) {
   const schedulerOff = !latestDashboard?.scheduler?.enabled && task.enabled && task.state === 'queued';
   const firesaleInterval = task.type === 'recurring' && task.firesale_min_interval > 0
     ? ` · ${duration(task.firesale_min_interval).replace(' minimum','')} in firesale` : '';
   // One-off jobs never re-run after success, so an interval has no effect on them.
   const interval = task.type === 'recurring' ? duration(task.min_interval) : 'Runs once';
   // A run that stopped at the usage limit leaves its task queued until the reset.
-  const retryNotBefore = task.state === 'queued' && task.retry_not_before && new Date(task.retry_not_before) > new Date() ? new Date(task.retry_not_before) : null;
+  const retryNotBefore = resetHold(task, now);
   const recurrence = (schedulerOff ? 'Waiting for global scheduling'
     : retryNotBefore ? `Usage limit reached · ${task.resume_run_id ? 'continues' : 'restarts'} after reset` : interval) + firesaleInterval;
   const status = schedulerOff ? 'Ready · scheduler off' : retryNotBefore ? (task.resume_run_id ? `Resumes ${relative(retryNotBefore)}` : `Retry after ${shortTime(retryNotBefore)}`) : task.state;

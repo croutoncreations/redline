@@ -572,13 +572,23 @@ function createDashboardLayout() {
 
   const pageSize = 25;
   function queue(tasks) {
+    const now = Date.now();
     const counts = new Map();
     for (const t of tasks) counts.set(t.state, (counts.get(t.state) || 0) + 1);
+    const held = tasks.filter((t) => resetHold(t, now)).length;
     const activeState = $("#statusFilter").value;
+    if (held || activeState === "waiting_for_reset")
+      counts.set("waiting_for_reset", held);
     if (activeState && !counts.has(activeState)) counts.set(activeState, 0);
     options($("#statusFilter"), [
       ["", "All states"],
-      ...[...counts].map(([s, n]) => [s, title(s) + " (" + n + ")"]),
+      ...[...counts].map(([s, n]) => [
+        s,
+        (s === "waiting_for_reset" ? "Waiting for reset" : title(s)) +
+          " (" +
+          n +
+          ")",
+      ]),
     ]);
     options($("#accountFilter"), [
       ["", "All accounts"],
@@ -590,7 +600,10 @@ function createDashboardLayout() {
     const filtered = tasks.filter(
       (t) =>
         (!account || t.provider_account_id === account) &&
-        (!state || t.state === state) &&
+        (!state ||
+          (state === "waiting_for_reset"
+            ? resetHold(t, now)
+            : t.state === state)) &&
         (!query ||
           [
             t.id,
@@ -631,7 +644,7 @@ function createDashboardLayout() {
       filtered
         .slice(start, start + pageSize)
         .map((t) => {
-          const schedule = taskSchedule(t);
+          const schedule = taskSchedule(t, now);
           const status = schedule.schedulerOff
             ? "Scheduler off"
             : schedule.retryNotBefore

@@ -119,15 +119,19 @@ function accountTitle(p) {
 function accountNotes(p) {
   const balance =
     p.display_balance &&
+    !(p.label || "").includes(p.display_balance) &&
     !p.snapshot_stale &&
     !signedOut(p) &&
     p.account_status !== "signed_out" &&
     p.snapshot?.weekly
       ? `<small class="duetBalance">${escapeHTML(p.display_balance)}</small>`
       : "";
-  const primer = p.primer?.settings?.enabled
-    ? '<small class="primerOn">Window primer on</small>'
-    : "";
+  const primer =
+    p.primer_error || p.primer?.supported === false
+      ? '<small class="behind">Primer unavailable</small>'
+      : p.primer?.settings?.enabled
+        ? '<small class="primerOn">Window primer on</small>'
+        : "";
   return balance + primer;
 }
 function ringSummary(p, large = false) {
@@ -135,11 +139,15 @@ function ringSummary(p, large = false) {
   const pressure = providerPressure(p);
   const name = accountTitle(p);
   const warning = p.snapshot_stale || p.account_status === "signed_out";
-  const status = warning
-    ? p.account_status === "signed_out"
-      ? "Signed out"
-      : pressure.label
-    : pressure.label;
+  const login = loginCommand(p.provider);
+  const status =
+    signedOut(p) || p.account_status === "signed_out"
+      ? login
+        ? "Signed out · run " + login
+        : p.provider === "duet"
+          ? "Open Duet’s Usage settings"
+          : "Signed out"
+      : pressure.label;
   const weekly =
     p.snapshot?.weekly_unavailable && !warning
       ? '<span class="paceLine"><span>Weekly</span><span>Not reported</span></span>'
@@ -147,10 +155,10 @@ function ringSummary(p, large = false) {
   const info =
     week || short
       ? weekly +
-        (short || p.snapshot?.short_window_unavailable
+        (short || p.snapshot?.short || p.snapshot?.short_window_unavailable
           ? paceLine("5-hour", short)
-          : '<span class="paceLine"><span>5-hour</span><span>Not reported</span></span>')
-      : `<small class="behind">${escapeHTML(status)}</small>`;
+          : '<span class="paceLine"><span>5-hour</span><span>No 5h limit</span></span>')
+      : `<small class="behind loginHint">${escapeHTML(status)}</small>`;
   return `${capacityRing(week, short)}<span class="ringCopy"><strong title="${escapeHTML(name)}">${escapeHTML(name)}</strong>${info}${accountNotes(p)}${large ? "" : pendingResetNote(p)}${large ? "" : `<small>${escapeHTML([p.snapshot?.plan, !week && !short ? "" : p.paused ? "Paused" : p.active_runs ? p.active_runs + " running" : pressure.label].filter(Boolean).join(" · "))}</small>`}</span>`;
 }
 
