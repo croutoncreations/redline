@@ -346,9 +346,18 @@ sending bearer tokens to another host. See [redemption safety and caveats](sched
 (`""` for default hold, or `"session_only"` for Claude only) and `session_reserve`
 (a fraction in `[0,1)`, default 0.50 with `session_only`). A reserve without
 `session_only`, an unknown policy, or session-only on another provider is rejected.
-Both fields persist in `accounts.yaml` and appear in account responses; restart the
-service to apply changes. Setting `weekly_policy` to `""` clears a saved reserve.
-Main-config accounts remain read-only through this API.
+Both fields persist in `accounts.yaml` and appear in account responses.
+Setting `weekly_policy` to `""` clears a saved reserve.
+
+Account changes made through the API apply immediately. `DELETE /v1/accounts/{account}` returns
+**409** while an execution profile uses the account or a job is running on it. Removing an account
+or changing which login it reads returns **409** while a banked reset request it sent in the last 24
+hours has no confirmed result.
+`POST /v1/accounts/reload` applies changes made directly to `accounts.yaml`; if the file is invalid
+it returns an error and the current accounts keep running.
+Accounts have `origin: managed` and can be changed through this API. `origin: config` marks one the
+service could not [move out of the main config file](getting-started.md#where-accounts-live); it is
+read-only until that is fixed.
 
 Dashboard providers include `weekly_policy` and the effective `session_reserve`.
 For opted-in accounts whose snapshot has `weekly_unavailable`, scheduling uses the

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/croutoncreations/redline/internal/apiclient"
 	"github.com/croutoncreations/redline/internal/apicredits"
 	"github.com/croutoncreations/redline/internal/config"
 )
@@ -49,15 +50,7 @@ var creditsVendors = map[string]creditsVendorText{
 // account is added. Production uses its defaults; tests point it at a fake.
 var consoleClient apicredits.ConsoleClient
 
-func runAccountAddOpenAICredits(args []string, configPath string, stdin io.Reader, stdout, stderr io.Writer) int {
-	return runAccountAddCredits(config.APICreditsVendorOpenAI, args, configPath, stdin, stdout, stderr)
-}
-
-func runAccountAddClaudeCredits(args []string, configPath string, stdin io.Reader, stdout, stderr io.Writer) int {
-	return runAccountAddCredits(config.APICreditsVendorAnthropic, args, configPath, stdin, stdout, stderr)
-}
-
-func runAccountAddCredits(vendor string, args []string, configPath string, stdin io.Reader, stdout, stderr io.Writer) int {
+func runAccountAddCredits(client apiclient.Client, vendor string, args []string, configPath string, stdin io.Reader, stdout, stderr io.Writer) int {
 	text := creditsVendors[vendor]
 	orgUsage := "--org org-…"
 	if vendor == config.APICreditsVendorAnthropic {
@@ -152,7 +145,7 @@ func runAccountAddCredits(vendor string, args []string, configPath string, stdin
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	if err := config.WriteManagedAccounts(path, next); err != nil {
+	if err := config.SaveManagedAccounts(path, saved, next); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
@@ -181,7 +174,7 @@ func runAccountAddCredits(vendor string, args []string, configPath string, stdin
 	if settings.APIKeyFile == "" {
 		fmt.Fprintf(stdout, "  pbpaste | %s account set-api-key %s       # %s\n", redline, id, text.apiKeyHelp)
 	}
-	fmt.Fprintln(stdout, "  Restart the Redline service to apply account changes.")
+	fmt.Fprintf(stdout, "\n%s\n", reloadAccounts(client, path))
 	fmt.Fprintf(stdout, "\nThe session key carries your full %s access. Redline stores it on this machine only\n", text.platform)
 	fmt.Fprintf(stdout, "and sends it nowhere but %s.\n", text.sessionKeyEndpoint)
 	if vendor == config.APICreditsVendorAnthropic {

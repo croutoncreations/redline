@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/croutoncreations/redline/internal/agyusage"
+	"github.com/croutoncreations/redline/internal/apiclient"
 	"github.com/croutoncreations/redline/internal/config"
 )
 
@@ -24,7 +25,7 @@ var agyLookPath = exec.LookPath
 // edits the accounts file directly: which local login the service reads is
 // not something a paired phone may change. No credential is read or stored;
 // agy is asked only whether it is signed in and what its quota is.
-func runAccountAddAntigravity(args []string, configPath string, stdout, stderr io.Writer) int {
+func runAccountAddAntigravity(client apiclient.Client, args []string, configPath string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("account add-antigravity", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	prefix := flags.String("prefix", "antigravity", "account ID prefix; accounts are <prefix>-gemini and <prefix>-partner")
@@ -136,14 +137,16 @@ func runAccountAddAntigravity(args []string, configPath string, stdout, stderr i
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	service := ""
 	if !*dryRun {
-		if err := config.WriteManagedAccounts(path, next); err != nil {
+		if err := config.SaveManagedAccounts(path, saved, next); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
+		service = reloadAccounts(client, path)
 	}
 	if *jsonOutput {
-		writeJSON(stdout, map[string]any{"accounts": adds, "agy_version": probe.Version, "accounts_file": path, "saved": !*dryRun})
+		writeJSON(stdout, map[string]any{"accounts": adds, "agy_version": probe.Version, "accounts_file": path, "saved": !*dryRun, "service": service})
 		return 0
 	}
 	verb := "added"
@@ -155,7 +158,7 @@ func runAccountAddAntigravity(args []string, configPath string, stdout, stderr i
 	}
 	fmt.Fprintln(stdout, "\nTo run jobs on an account, give it a profile with the antigravity harness and a model from its group (see `agy models`).")
 	if !*dryRun {
-		fmt.Fprintln(stdout, "Restart the Redline service to apply account changes.")
+		fmt.Fprintln(stdout, service)
 	}
 	return 0
 }

@@ -43,13 +43,14 @@ func (s *Server) rolloverMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 	providerFilter := strings.TrimSpace(r.URL.Query().Get("provider"))
 	if providerFilter != "" {
-		if _, ok := s.config.Providers[providerFilter]; !ok {
+		if _, ok := s.cfg().Providers[providerFilter]; !ok {
 			writeJSON(w, http.StatusNotFound, problem{Error: "provider is not configured"})
 			return
 		}
 	}
-	accountIDs := make([]string, 0, len(s.config.Providers))
-	for accountID, configured := range s.config.Providers {
+	providers := s.cfg().Providers
+	accountIDs := make([]string, 0, len(providers))
+	for accountID, configured := range providers {
 		// Credits accounts have grant expiries, not allowance windows.
 		if configured.IsAPICredits() {
 			continue
@@ -65,7 +66,7 @@ func (s *Server) rolloverMetrics(w http.ResponseWriter, r *http.Request) {
 		Methodology: launchmetrics.RolloverMethodology,
 	}
 	for _, accountID := range accountIDs {
-		configured := s.config.Providers[accountID]
+		configured := providers[accountID]
 		// Read from the stored summary, brought up to date first.
 		if _, err := s.store.RefreshRollovers(r.Context(), accountID, configured.Provider); err != nil {
 			writeError(w, err)

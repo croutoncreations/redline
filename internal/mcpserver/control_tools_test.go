@@ -83,7 +83,7 @@ func TestSchedulerEvaluateIsReadOnlyAndDispatchLaunches(t *testing.T) {
 			t.Errorf("decode body: %v", err)
 		}
 		calls = append(calls, call{r.Method + " " + r.URL.Path, body})
-		fmt.Fprint(w, `{"decision":"WAIT"}`)
+		fmt.Fprint(w, `{"result":{"decision":"WAIT","reason":"ahead of pace"}}`)
 	}))
 	args := map[string]any{"provider_account_id": "claude", "current_revision": "abc123"}
 
@@ -92,7 +92,7 @@ func TestSchedulerEvaluateIsReadOnlyAndDispatchLaunches(t *testing.T) {
 		t.Fatalf("evaluate: error=%v content=%s", evaluated.IsError, contentText(evaluated))
 	}
 	dispatched := callTool(t, session, "redline_scheduler_dispatch", args)
-	if dispatched.IsError || !strings.Contains(contentText(dispatched), "Dispatched scheduler for claude.") {
+	if dispatched.IsError || !strings.Contains(contentText(dispatched), "No job launched for claude: WAIT, ahead of pace.") {
 		t.Fatalf("dispatch: error=%v content=%s", dispatched.IsError, contentText(dispatched))
 	}
 
