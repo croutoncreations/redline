@@ -68,6 +68,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- The MCP `redline_task_create` tool no longer says it created a queued task when it saved a disabled draft. It now says the task is disabled and will not run until enabled.
+
 - The Android app no longer shows a job as failed, or counts it under failures, when `on_usage_limit_command` finished it after the harness hit its usage limit.
 
 - The MCP `redline_scheduler_dispatch` tool no longer says "Dispatched" when nothing was launched. Its summary now names the new run, or says no job was launched and why.
