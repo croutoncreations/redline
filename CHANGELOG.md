@@ -116,6 +116,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   as a plan with no 5-hour limit and leaving the weekly window to decide alone.
 - The phone app's run log now shows why a Claude Code run ended with an error, such as reaching
   its turn or budget limit. That final line was left out.
+- Usage from Claude Opus 5.6 and Sonnet 5.6 is now priced at their own
+  API rates instead of the higher Opus 5 and Sonnet 5 ones, which overstated
+  their cost in allowance and capacity estimates.
 - Launch metrics no longer count a run paused at a usage limit, and queued to continue, as a failed job, so it no longer lowers the completion rate.
 - The dashboard no longer fails to load when an account's saved dispatch policy was
   renamed or removed from `redline.yaml`. That account is held, says why, and its
