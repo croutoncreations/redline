@@ -11,6 +11,26 @@ import (
 
 func fixedClock(t time.Time) func() time.Time { return func() time.Time { return t } }
 
+func TestRunUnreadTracksCompletedActivityRatherThanSuccessOrRunningState(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		name   string
+		record runRecord
+		unread bool
+	}{
+		{"running", runRecord{StartedAt: now}, false},
+		{"unread success", runRecord{StartedAt: now, CompletedAt: &now, State: "completed"}, true},
+		{"unread failure", runRecord{StartedAt: now, CompletedAt: &now, State: "failed"}, true},
+		{"already read", runRecord{StartedAt: now, CompletedAt: &now, ActivityReadAt: &now}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := summariseRun(tc.record, now).Unread; got != tc.unread {
+				t.Fatalf("unread = %v, want %v", got, tc.unread)
+			}
+		})
+	}
+}
+
 // runsServer serves a canned runs list and captures the request it received, so
 // tests can assert both the decoding and the query the client actually sent.
 func runsServer(t *testing.T, body string, status int) (*httptest.Server, *http.Request) {

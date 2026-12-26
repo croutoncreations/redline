@@ -142,3 +142,56 @@ func TestPushHTTPRefusalDoesNotFallBack(t *testing.T) {
 		t.Fatalf("want direct auth failure, got %v", err)
 	}
 }
+
+func TestRegisterPushWithStatus(t *testing.T) {
+	for _, tt := range []struct {
+		response string
+		expected string
+	}{
+		{"", "unknown"}, // Old desktops return a successful 204.
+		{`{"delivery":"configured"}`, "configured"},
+		{`{"delivery":"notifications_disabled"}`, "notifications_disabled"},
+		{`{"delivery":"push_unavailable"}`, "push_unavailable"},
+		{`{"delivery":"unrecognized"}`, "unknown"},
+	} {
+		client := NewClient("", "phone")
+		client.SetRelayFallback(RelayFallbackWithStatus(func(method, path, body string) (int, string, error) {
+			if method != "PUT" || path != "/v1/push/registration?status=1" {
+				t.Errorf("registration: %s %s", method, path)
+			}
+			if tt.response == "" {
+				return 204, "", nil
+			}
+			return 200, tt.response, nil
+		}))
+		if got, err := client.RegisterPushWithStatus("ios", "apns", "test"); err != nil || got != tt.expected {
+			t.Fatalf("status = %q %v, want %q", got, err, tt.expected)
+		}
+	}
+}
+
+func TestFilteredPushRequiresDesktopAcknowledgement(t *testing.T) {
+	for _, tc := range []struct{ response, want string }{
+		{`{"delivery":"configured","muted":"errors,jobs"}`, "configured"},
+		{`{"delivery":"configured"}`, "configured|unfiltered"},
+		{`{"delivery":"notifications_disabled"}`, "notifications_disabled|unfiltered"},
+		{`{"delivery":"push_unavailable"}`, "push_unavailable|unfiltered"},
+		{"", "unknown|unfiltered"},
+		{`{"delivery":"configured","muted":"jobs"}`, "configured|unfiltered"},
+		{`{"delivery":"other","muted":"errors,jobs"}`, "unknown"},
+	} {
+		client := NewClient("", "phone")
+		client.SetRelayFallback(RelayFallbackWithStatus(func(method, path, body string) (int, string, error) {
+			if method != "PUT" || path != "/v1/push/registration?status=1&muted=errors%2Cjobs" {
+				t.Errorf("registration: %s %s", method, path)
+			}
+			if tc.response == "" {
+				return 204, "", nil
+			}
+			return 200, tc.response, nil
+		}))
+		if got, err := client.RegisterFilteredPush("ios", "apns", "test", "errors,jobs"); err != nil || got != tc.want {
+			t.Fatalf("status = %q %v, want %q", got, err, tc.want)
+		}
+	}
+}

@@ -81,11 +81,7 @@ func (s Service) deliver(ctx context.Context, event domain.NotificationEvent, te
 	}
 	var pushResult *domain.PushResult
 	if s.Push != nil {
-		kind := event.Type
-		if testPush {
-			kind = "test"
-		}
-		result := s.Push.Dispatch(context.WithoutCancel(ctx), deliveryID, kind, testPush)
+		result := s.Push.DispatchEvent(context.WithoutCancel(ctx), deliveryID, event, testPush)
 		if testPush {
 			pushResult = &result
 		}

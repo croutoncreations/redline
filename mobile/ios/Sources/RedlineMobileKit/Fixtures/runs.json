@@ -1,0 +1,26 @@
+{
+  "runs": [
+    {
+      "id": "demo-run-1",
+      "name": "Improve onboarding copy",
+      "meta_label": "Claude Code \u00b7 example repository",
+      "state": "completed",
+      "running": false,
+      "succeeded": true,
+      "relative_label": "12m ago",
+      "duration_label": "2m 18s",
+      "summary": "Updated the getting started guide and verified the example commands."
+    },
+    {
+      "id": "demo-run-2",
+      "name": "Check release configuration",
+      "meta_label": "Codex \u00b7 example repository",
+      "state": "failed",
+      "running": false,
+      "succeeded": false,
+      "relative_label": "48m ago",
+      "duration_label": "56s",
+      "error": "The synthetic validation task found a missing configuration value."
+    }
+  ]
+}

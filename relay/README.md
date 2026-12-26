@@ -2,8 +2,16 @@
 
 The default `wrangler.toml` profile is for self-hosting. It allows unentitled
 sessions; the hosted production profile requires signed entitlements. Push is
-independently disabled until all three push secrets are set. See
-[push self-hosting](../docs/push-self-hosting.md) for Firebase and desktop setup.
+independently gated by a desktop bearer digest and provider credentials. See
+[push self-hosting](../docs/push-self-hosting.md) for APNs, FCM and desktop setup.
+
+## CroutonHQ hosted relay
+
+For `redline-relay.croutonhq.com`, use the `hq` environment. Verify the target
+with `node scripts/production-deploy-preflight.mjs hq` and
+`npx wrangler deploy --dry-run --env hq`. With operator authorization, use
+`npm run deploy:hq` and specify `--env hq` for every secret operation.
+The separate legacy production profile below has a different account and key.
 
 Use Node.js 22.12+ on the 22.x line or Node.js 24 or later, with npm.
 `npm ci` and `npm test` need no
