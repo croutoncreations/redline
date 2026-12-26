@@ -306,7 +306,8 @@ async function loadDashboard(page, options = {}) {
   // Freeze the page clock to the fixture's reference instant so dashboard.js's
   // relative-time formatting can't drift across a bucket boundary (e.g. "1 day" vs
   // "24 hrs") based on how long the browser takes to load and render.
-  await page.clock.install({ time: new Date(FIXTURE_NOW) });
+  if (options.fixedTime) await page.clock.setFixedTime(new Date(FIXTURE_NOW));
+  else await page.clock.install({ time: new Date(FIXTURE_NOW) });
 
   await page.addInitScript(() => {
     window.__redlineEventSources = [];
@@ -582,7 +583,8 @@ async function loadMobileDashboard(page, options = {}) {
   if (!state.candidates['claude-main']) state.candidates['claude-main'] = candidatesFixture('claude-main');
   if (!state.candidates['codex-main']) state.candidates['codex-main'] = candidatesFixture('codex-main');
 
-  await page.clock.install({ time: new Date(FIXTURE_NOW) });
+  if (options.fixedTime) await page.clock.setFixedTime(new Date(FIXTURE_NOW));
+  else await page.clock.install({ time: new Date(FIXTURE_NOW) });
 
   await page.addInitScript(() => {
     window.__redlineEventSources = [];

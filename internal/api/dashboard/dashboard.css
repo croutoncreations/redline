@@ -283,6 +283,7 @@ button:focus-visible,select:focus-visible,summary:focus-visible{outline:2px soli
   .topbar:has(.page-nav #layout-switch){height:auto;flex-wrap:wrap;gap:8px;padding-block:10px}
   .topbar .page-nav:has(#layout-switch){order:3;width:100%;margin:0;flex-wrap:wrap}
   .page-nav #layout-switch{margin-left:auto;font-size:11px}
+}
 #onboarding-next:disabled{background:var(--line);color:var(--muted);cursor:not-allowed}
 
 .settings-dialog { background: var(--panel); color: var(--text); width: min(360px, 90vw); height: fit-content; padding: 20px; border: 1px solid var(--line); border-radius: var(--radius); }

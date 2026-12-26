@@ -357,6 +357,7 @@ test('scheduling changes require confirmation from the new header and settings',
   dashboard.scheduler.enabled = false;
   const state = await open(page, { dashboard });
   await page.click('#scheduleState');
+  await expect(page.locator('#primer-accounts')).toHaveCSS('display', 'grid');
   await page.click('#settingsEnable');
   expect(state.requests).toEqual([]);
   await page.click('#scheduler-enable');
