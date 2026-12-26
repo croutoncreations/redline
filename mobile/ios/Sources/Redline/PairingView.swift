@@ -43,7 +43,7 @@ struct PairingView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         Button { model.enterDemo() } label: { Label("Explore demo", systemImage: "play.circle").font(.headline) }
                             .accessibilityIdentifier("explore-demo")
-                        Text("Try synthetic accounts and simulated jobs. No Mac or account needed.").font(.subheadline).foregroundStyle(.secondary)
+                        Text("Try sample accounts and jobs offline. No Mac or account needed.").font(.subheadline).foregroundStyle(.secondary)
                         if model.demoEndpoint != nil {
                             Button("Connect to hosted demo") { Task { await model.startHostedDemo() } }
                                 .accessibilityIdentifier("hosted-demo")

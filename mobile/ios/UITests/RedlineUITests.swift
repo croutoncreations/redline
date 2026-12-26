@@ -28,6 +28,7 @@ final class RedlineUITests: XCTestCase {
         app.launch()
         let policy = app.descendants(matching: .any)["privacy-policy"].firstMatch
         XCTAssertTrue(policy.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Try sample accounts and jobs offline. No Mac or account needed."].exists)
         app.buttons["explore-demo"].tap()
         app.buttons["settings"].tap()
         for _ in 0..<3 where !policy.isHittable { app.swipeUp() }

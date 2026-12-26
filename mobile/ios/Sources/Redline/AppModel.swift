@@ -140,7 +140,13 @@ final class AppModel {
             else { await lease.release() }
         } catch {
             pairingBusy = false
-            if identity == generation { pairingError = error.localizedDescription }
+            guard identity == generation else { return }
+            if let network = error as? URLError {
+                let reason = network.code == .timedOut ? "The hosted demo timed out." : "Couldn’t reach the hosted demo."
+                pairingError = reason + " Tap Explore demo to continue offline."
+            } else {
+                pairingError = error.localizedDescription
+            }
         }
     }
     func unpair() {
