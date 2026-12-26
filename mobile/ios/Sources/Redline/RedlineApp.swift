@@ -30,6 +30,9 @@ struct SessionView: View {
             NavigationStack { RunsScreen(model: model).toolbar { settingsButton } }
                 .tabItem { Label("Runs", systemImage: "terminal") }.tag(AppModel.Tab.runs)
                 .badge(model.runData?.runs.filter { $0.unread == true }.count ?? 0)
+            NavigationStack { InboxScreen(model: model).toolbar { settingsButton } }
+                .tabItem { Label("Inbox", systemImage: "tray") }.tag(AppModel.Tab.inbox)
+                .badge(model.inbox?.unread ?? 0)
         }
         .sheet(isPresented: $settings) { SettingsScreen(model: model) }
         .alert("Redline", isPresented: Binding(get: { model.actionMessage != nil }, set: { if !$0 { model.actionMessage = nil } })) {
@@ -45,6 +48,7 @@ struct SessionView: View {
         .task(id: PushState.shared.request) { await model.synchronizePush() }
         .onChange(of: PushState.shared.opened?.id) { _, id in
             guard id != nil, let opened = PushState.shared.opened else { return }
+            settings = false
             model.openNotification(kind: opened.kind)
             PushState.shared.opened = nil
         }
