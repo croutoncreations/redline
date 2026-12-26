@@ -187,12 +187,13 @@ func metaLabel(record runRecord) string {
 	return strings.Join(parts, " \u00b7 ")
 }
 
-// isSuccessfulRun judges success by the service's run state, not the exit code
-// alone. Outcome is free text from the run's result manifest
-// ("changes_proposed", for example), so it only counts against a run when it
-// explicitly says "failed".
+// isSuccessfulRun judges success by the service's run state, not the exit
+// code: a run that on_usage_limit_command finished is completed but keeps the
+// exit code of the harness that stopped at the limit. Outcome is free text
+// from the run's result manifest ("changes_proposed", for example), so it only
+// counts against a run when it explicitly says "failed".
 func isSuccessfulRun(record runRecord) bool {
-	return record.State == "completed" && record.ExitCode == 0 && record.Outcome != "failed"
+	return record.State == "completed" && record.Outcome != "failed"
 }
 
 // shortRunID takes the leading segment of a UUID. Full run IDs are 36
@@ -366,6 +367,8 @@ type transcriptEntry struct {
 	Type    string `json:"type"`
 	Subtype string `json:"subtype"`
 	Result  string `json:"result"`
+	// Errors replaces Result on Claude's error results.
+	Errors  []string `json:"errors"`
 	Message struct {
 		Content messageContent `json:"content"`
 	} `json:"message"`
@@ -422,7 +425,14 @@ func (e transcriptEntry) render() (string, bool) {
 	case "result":
 		// A failing run's final error usually arrives here, so this is the
 		// most important line on the screen rather than something to hide.
-		return strings.TrimSpace(e.Result), true
+		text := strings.TrimSpace(e.Result)
+		if text == "" && strings.HasPrefix(e.Subtype, "error") {
+			text = strings.TrimSpace(strings.Join(e.Errors, "\n"))
+			if text == "" {
+				text = "— run ended: " + e.Subtype + " —"
+			}
+		}
+		return text, true
 	case "system":
 		if e.Subtype == "task_started" {
 			return "— task started —", true

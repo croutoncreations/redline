@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,7 +39,7 @@ func LoadGatepostPi(ctx context.Context, databasePath, targetProvider string, af
 	if _, err := os.Stat(resolved); err != nil {
 		return nil, fmt.Errorf("open Gatepost Pi index: %w", err)
 	}
-	db, err := sql.Open("sqlite", resolved)
+	db, err := openReadOnly(resolved)
 	if err != nil {
 		return nil, fmt.Errorf("open Gatepost Pi index: %w", err)
 	}

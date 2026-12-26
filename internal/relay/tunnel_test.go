@@ -15,13 +15,10 @@ import (
 // rather than a failure.
 
 func TestRequestRoundTripsThroughAFrame(t *testing.T) {
-	req, err := http.NewRequest(http.MethodPost, "/v1/dispatch?task=build", strings.NewReader(`{"force":true}`))
-	if err != nil {
-		t.Fatalf("new request: %v", err)
-	}
-	req.Header.Set("Accept", "application/json")
+	header := http.Header{}
+	header.Set("Accept", "application/json")
 
-	encoded, err := EncodeRequest(req)
+	encoded, err := EncodeRequestParts(http.MethodPost, "/v1/dispatch?task=build", header, []byte(`{"force":true}`))
 	if err != nil {
 		t.Fatalf("encode: %v", err)
 	}
@@ -50,7 +47,7 @@ func TestResponseRoundTripsThroughAFrame(t *testing.T) {
 	rec.WriteHeader(http.StatusAccepted)
 	rec.WriteString(`{"status":"started"}`)
 
-	encoded, err := EncodeResponse(rec.Result())
+	encoded, err := encodeTunnelResponse(recorded(rec))
 	if err != nil {
 		t.Fatalf("encode: %v", err)
 	}
@@ -80,7 +77,7 @@ func TestBinaryBodySurvives(t *testing.T) {
 	rec.WriteHeader(http.StatusOK)
 	rec.Write(raw)
 
-	encoded, err := EncodeResponse(rec.Result())
+	encoded, err := encodeTunnelResponse(recorded(rec))
 	if err != nil {
 		t.Fatalf("encode: %v", err)
 	}
@@ -211,7 +208,7 @@ func TestTheLargestAllowedBodyFitsInAFrame(t *testing.T) {
 	rec.WriteHeader(http.StatusOK)
 	rec.Write(body)
 
-	encoded, err := EncodeResponse(rec.Result())
+	encoded, err := encodeTunnelResponse(recorded(rec))
 	if err != nil {
 		t.Fatalf("encode: %v", err)
 	}
@@ -239,7 +236,7 @@ func TestResponseEncodingAccountsForHeadersAtExactEncryptedBoundary(t *testing.T
 			rec.Header().Set("X-Boundary", strings.Repeat("h", tc.headerSize))
 			rec.WriteHeader(http.StatusOK)
 			_, _ = rec.Write(make([]byte, maxTunnelBody))
-			encoded, err := EncodeResponse(rec.Result())
+			encoded, err := encodeTunnelResponse(recorded(rec))
 			if tc.wantError {
 				if err == nil {
 					t.Fatalf("encoded %d bytes plus Noise overhead past %d-byte payload", len(encoded), maxTunnelPayload)
@@ -424,7 +421,7 @@ func TestOversizedResponsesAreRefused(t *testing.T) {
 // The frame format is a contract with the phone, so a change that breaks it
 // should fail here rather than in the app.
 func TestFrameFormatIsStable(t *testing.T) {
-	encoded, err := EncodeRequest(httptest.NewRequest(http.MethodGet, "/v1/usage", nil))
+	encoded, err := EncodeRequestParts(http.MethodGet, "/v1/usage", nil, nil)
 	if err != nil {
 		t.Fatalf("encode: %v", err)
 	}
@@ -437,4 +434,9 @@ func TestFrameFormatIsStable(t *testing.T) {
 			t.Fatalf("frame is missing %q: %v", key, shape)
 		}
 	}
+}
+
+// recorded turns a recorder's output into the response the tunnel encodes.
+func recorded(rec *httptest.ResponseRecorder) TunnelResponse {
+	return TunnelResponse{Status: rec.Code, Header: rec.Result().Header, Body: rec.Body.Bytes()}
 }
