@@ -80,6 +80,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The phone app's run log now shows why a Claude Code run ended with an error, such as reaching
   its turn or budget limit. That final line was left out.
 - Launch metrics no longer count a run paused at a usage limit, and queued to continue, as a failed job, so it no longer lowers the completion rate.
+- The dashboard no longer fails to load when an account's saved dispatch policy was
+  renamed or removed from `redline.yaml`. That account is held, says why, and its
+  policy selector can replace the override.
 - Jobs on a Claude Code profile account no longer inherit `CLAUDE_CODE_USE_FOUNDRY` and other cloud
   switches, or `ANTHROPIC_CUSTOM_HEADERS`, from the Redline service. Only the Bedrock and Vertex
   switches were removed, so a job could be billed to a cloud account instead of the profile's
