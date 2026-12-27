@@ -32,9 +32,9 @@ func TestDashboardFieldsCoverEveryReadModelMember(t *testing.T) {
 			t.Errorf("selectable field %q is not a dashboard member", name)
 		}
 	}
-	state := dashboardResponse{HostOS: "darwin", ListenAddress: "127.0.0.1:7436", ConfigPath: "/c.yaml"}
-	got := selectDashboardFields(state, map[string]bool{"host_os": true, "listen_address": true, "config_path": true, "reset_signal": true})
-	if got["host_os"] != "darwin" || got["listen_address"] != "127.0.0.1:7436" || got["config_path"] != "/c.yaml" {
+	state := dashboardResponse{MacAlerts: true, HostOS: "darwin", ListenAddress: "127.0.0.1:7436", ConfigPath: "/c.yaml"}
+	got := selectDashboardFields(state, map[string]bool{"mac_alerts": true, "host_os": true, "listen_address": true, "config_path": true, "reset_signal": true})
+	if got["mac_alerts"] != true || got["host_os"] != "darwin" || got["listen_address"] != "127.0.0.1:7436" || got["config_path"] != "/c.yaml" {
 		t.Errorf("selected = %v", got)
 	}
 	if _, ok := got["reset_signal"]; ok {
