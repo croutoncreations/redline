@@ -383,8 +383,9 @@ func (d *DB) setTaskControl(ctx context.Context, id, action string, now time.Tim
 		}
 		var matched int
 		err = tx.QueryRowContext(ctx, `SELECT 1 FROM tasks t JOIN execution_profiles p ON p.id=t.execution_profile_id
-WHERE t.id=? AND t.resume_run_id=? AND p.id=? AND p.provider_account_id=? AND p.harness_type=?
-AND p.model=? AND p.harness_command=? AND p.harness_args_json=?`,
+WHERE t.id=? AND t.runtime_job_id='' AND t.resume_run_id=? AND p.id=? AND p.provider_account_id=? AND p.harness_type=?
+AND p.model=? AND p.harness_command=?
+AND COALESCE(NULLIF(p.harness_args_json,'null'),'[]')=COALESCE(NULLIF(?,'null'),'[]')`,
 			id, resumeID, profile.ID, profile.ProviderAccountID, profile.HarnessType, profile.Model, profile.HarnessCommand, string(args)).Scan(&matched)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound

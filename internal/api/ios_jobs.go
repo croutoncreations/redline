@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"unicode"
 
 	"github.com/croutoncreations/redline/internal/domain"
 	"github.com/croutoncreations/redline/internal/store"
@@ -22,8 +23,65 @@ func iosRestrictedExecution(fields ...string) bool {
 	return false
 }
 
+// Multi-provider agents may otherwise inherit a default Claude login. Shell
+// jobs ignore profile.Model entirely, so exclude direct agent invocations in
+// those commands while preserving unrelated user-authored scripts.
+func iosUnpinnedAgent(t domain.Task, p domain.ExecutionProfile) bool {
+	switch strings.ToLower(strings.TrimSpace(p.HarnessType)) {
+	case "hermes", "pi", "opencode":
+		if t.RuntimeJobID != "" {
+			return true
+		}
+		provider, model, ok := strings.Cut(strings.ToLower(strings.TrimSpace(p.Model)), "/")
+		if !ok || !iosExplicitRoute(provider) || !iosExplicitRoute(model) {
+			return true
+		}
+		for _, arg := range p.HarnessArgs {
+			name, _, _ := strings.Cut(arg, "=")
+			switch name {
+			case "-m", "--provider", "--model", "--models":
+				return true
+			}
+		}
+	case "command":
+		for _, word := range strings.FieldsFunc(strings.ToLower(p.HarnessCommand), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_' }) {
+			switch word {
+			case "pi", "opencode", "hermes":
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func iosExplicitRoute(value string) bool {
+	switch strings.TrimSpace(value) {
+	case "", "auto", "default":
+		return false
+	}
+	return true
+}
+
 func (s *Server) iosTaskMatches(ctx context.Context, t domain.Task, p domain.ExecutionProfile) bool {
-	if t.ExecutionProfileID != p.ID || !s.iosAllowedAccount(p.ProviderAccountID) || iosRestrictedExecution(p.HarnessType, p.Model, p.HarnessCommand) || iosRestrictedExecution(p.HarnessArgs...) {
+	if !s.iosProfileMatches(ctx, t, p) {
+		return false
+	}
+	routes, err := s.store.RecentTaskRoutes(ctx, t.ID)
+	if err != nil {
+		return false
+	}
+	for _, route := range routes {
+		if route.ProviderAccountID == p.ProviderAccountID && iosRestrictedExecution(route.ActualProvider, route.ActualModel) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) iosProfileMatches(ctx context.Context, t domain.Task, p domain.ExecutionProfile) bool {
+	if t.ExecutionProfileID != p.ID || !s.iosAllowedAccount(p.ProviderAccountID) ||
+		iosRestrictedExecution(p.HarnessType, p.Model, p.HarnessCommand) ||
+		iosRestrictedExecution(p.HarnessArgs...) || iosUnpinnedAgent(t, p) {
 		return false
 	}
 	// An edited job can still have a workspace kept by its previous provider.
@@ -84,8 +142,20 @@ func (s *Server) iosTaskAccounts(ctx context.Context, tasks []domain.Task) (map[
 	}
 	visible := make(map[string]string)
 	for _, task := range tasks {
-		if p, ok := byID[task.ExecutionProfileID]; ok && s.iosTaskMatches(ctx, task, p) {
+		if p, ok := byID[task.ExecutionProfileID]; ok && s.iosProfileMatches(ctx, task, p) {
 			visible[task.ID] = p.ProviderAccountID
+		}
+	}
+	if len(visible) == 0 {
+		return visible, nil
+	}
+	routes, err := s.store.RecentTaskRoutes(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	for _, route := range routes {
+		if visible[route.TaskID] == route.ProviderAccountID && iosRestrictedExecution(route.ActualProvider, route.ActualModel) {
+			delete(visible, route.TaskID)
 		}
 	}
 	return visible, nil

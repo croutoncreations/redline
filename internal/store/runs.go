@@ -432,6 +432,41 @@ WHERE state IN ('completed', 'failed') AND activity_read_at IS NULL`).Scan(&coun
 	return count, nil
 }
 
+// TaskRunRoute carries actual execution metadata, without the job's output.
+type TaskRunRoute struct {
+	TaskID, ProviderAccountID, ActualProvider, ActualModel string
+}
+
+// RecentTaskRoutes checks the most recently started and last successful run
+// for each task, or just one when id is supplied. A failed or still-running
+// retry must not erase evidence of where the last successful run executed.
+// Drive both indexed time lookups from tasks rather than scanning run history.
+func (d *DB) RecentTaskRoutes(ctx context.Context, id string) ([]TaskRunRoute, error) {
+	const columns = `SELECT t.id,r.provider_account_id,r.actual_provider,r.actual_model
+FROM tasks t CROSS JOIN runs r ON r.task_id=t.id AND `
+	where := ""
+	var args []any
+	if id != "" {
+		where = " WHERE t.id=?"
+		args = []any{id, id}
+	}
+	rows, err := d.db.QueryContext(ctx, columns+"r.started_at=t.last_started_at"+where+
+		" UNION ALL "+columns+"r.completed_at=t.last_completed_at"+where, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query recent task routes: %w", err)
+	}
+	defer rows.Close()
+	var routes []TaskRunRoute
+	for rows.Next() {
+		var route TaskRunRoute
+		if err := rows.Scan(&route.TaskID, &route.ProviderAccountID, &route.ActualProvider, &route.ActualModel); err != nil {
+			return nil, fmt.Errorf("scan recent task route: %w", err)
+		}
+		routes = append(routes, route)
+	}
+	return routes, rows.Err()
+}
+
 func (d *DB) GetRun(ctx context.Context, runID string) (domain.Run, error) {
 	return scanRun(d.db.QueryRowContext(ctx, runSelect+` WHERE id = ?`, runID))
 }

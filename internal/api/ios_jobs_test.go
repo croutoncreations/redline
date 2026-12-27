@@ -26,6 +26,7 @@ func TestIOSJobScope(t *testing.T) {
 	s := NewServer(config.Config{Providers: map[string]config.Provider{
 		"work": {Provider: "codex"}, "personal": {Provider: "claude"}, "key": {Provider: "anthropic-api-credits"}, "pair": {Provider: "duet"},
 	}}, db, func() time.Time { return now })
+	defer s.push.Close()
 	for index, spec := range []struct{ id, account, harness, actual, model string }{
 		{"bug-hunt", "work", "codex-cli", "codex", "gpt-5"},
 		{"secret", "personal", "claude-code", "claude", ""},
@@ -36,8 +37,8 @@ func TestIOSJobScope(t *testing.T) {
 		{"secret-model", "work", "pi", "", "claude-opus"},
 		{"secret-route", "work", "pi", "", "gpt-5"},
 		{"secret-cmd", "work", "command", "", ""},
-		{"secret-prior", "personal", "codex-cli", "", ""},
-		{"rerouted", "work", "pi", "anthropic", ""},
+		{"secret-prior", "personal", "codex-cli", "anthropic", ""},
+		{"rerouted", "work", "pi", "anthropic", "openai/gpt-5"},
 	} {
 		p := domain.ExecutionProfile{ID: "p-" + spec.id, ProviderAccountID: spec.account, HarnessType: spec.harness, Model: spec.model, WorkspaceProvider: "existing-directory"}
 		switch spec.id {
@@ -76,6 +77,9 @@ func TestIOSJobScope(t *testing.T) {
 	if err := db.SetTaskControlForProfile(ctx, "secret-prior", "disable", now, old, ""); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("stale binding mutated task: %v", err)
 	}
+	if !s.iosAllowedTask(ctx, "secret-prior") {
+		t.Fatal("old account's execution blocked reassigned task")
+	}
 	if s.iosAllowedRun(ctx, "r-secret-prior") {
 		t.Fatal("reassignment exposed prior run")
 	}
@@ -97,7 +101,7 @@ func TestIOSJobScope(t *testing.T) {
 	}
 	for _, path := range []string{"/v1/tasks", "/v1/runs", "/v1/runs?limit=1", "/v1/providers/work/candidates"} {
 		got := request(true, "GET", path, http.StatusOK)
-		if strings.Contains(got, "secret") || !strings.Contains(got, "bug-hunt") || strings.Contains(got, "desktop-only") || strings.HasPrefix(path, "/v1/runs") && strings.Contains(got, "rerouted") {
+		if strings.Contains(got, "secret") || !strings.Contains(got, "bug-hunt") || strings.Contains(got, "desktop-only") || strings.Contains(got, "rerouted") {
 			t.Fatalf("%s: %s", path, got)
 		}
 	}
@@ -106,7 +110,7 @@ func TestIOSJobScope(t *testing.T) {
 			t.Fatalf("desktop %s missing restricted record: %s", path, got)
 		}
 	}
-	for _, id := range []string{"secret", "secret-key", "secret-pair", "secret-mixed", "secret-model", "secret-old", "secret-route", "secret-cmd"} {
+	for _, id := range []string{"secret", "secret-key", "secret-pair", "secret-mixed", "secret-model", "secret-old", "secret-route", "secret-cmd", "rerouted"} {
 		for _, control := range []string{"disable", "enable", "dispatch"} {
 			request(true, "POST", "/v1/tasks/"+id+"/"+control, http.StatusNotFound)
 		}
@@ -121,6 +125,25 @@ func TestIOSJobScope(t *testing.T) {
 		}
 		request(true, "POST", "/v1/runs/r-"+id+"/read", http.StatusNotFound)
 	}
+	// A failed retry should not clear the routing observed on the last success.
+	if _, err := db.AdmitTask(ctx, "failed-retry", "rerouted", "work", "", now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CompleteRun(ctx, "failed-retry", domain.RunCompletion{State: domain.RunFailed}, now.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if s.iosNotificationAllowed(ctx, domain.NotificationEvent{TaskID: "rerouted"}) {
+		t.Fatal("allowed an alert for a previously rerouted job")
+	}
+	// A legacy [] and a nil argument list represent the same unpinned arguments.
+	oldArgs, err := db.GetProfile(ctx, "p-bug-hunt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldArgs.HarnessArgs = []string{}
+	if err := db.SetTaskControlForProfile(ctx, "bug-hunt", "disable", now, oldArgs, ""); err != nil {
+		t.Errorf("empty arguments failed to match null: %v", err)
+	}
 	request(true, "GET", "/v1/runs/r-bug-hunt/events", http.StatusOK)
 	request(true, "POST", "/v1/tasks/bug-hunt/disable", http.StatusOK)
 	request(true, "POST", "/v1/tasks/bug-hunt/enable", http.StatusOK)
@@ -132,6 +155,39 @@ func TestIOSJobScope(t *testing.T) {
 	for _, r := range runs {
 		if (r.ActivityReadAt != nil) != (r.ID == "r-bug-hunt") {
 			t.Errorf("unexpected read state for %s", r.ID)
+		}
+	}
+}
+
+func TestIOSUnpinnedExecutions(t *testing.T) {
+	ctx := t.Context()
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "routes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s := NewServer(config.Config{Providers: map[string]config.Provider{"work": {Provider: "codex"}}}, db, time.Now)
+	defer s.push.Close()
+	for _, tt := range []struct {
+		harness, model, cmd string
+		args                []string
+		want                bool
+	}{
+		{"pi", "", "", nil, false},
+		{"pi", "default", "", nil, false},
+		{"pi", "gpt-5", "", nil, false},
+		{"pi", "openai/gpt-5", "", nil, true},
+		{"pi", "openai-codex/gpt-5", "", []string{"--model=default"}, false},
+		{"opencode", "", "", nil, false},
+		{"hermes", "default", "", nil, false},
+		{"command", "", "/opt/homebrew/bin/pi --print", nil, false},
+		{"command", "", "env opencode run", nil, false},
+		{"command", "", "./scripts/assemble", nil, true},
+		{"codex-cli", "", "", nil, true},
+	} {
+		p := domain.ExecutionProfile{ID: "p", ProviderAccountID: "work", HarnessType: tt.harness, Model: tt.model, HarnessCommand: tt.cmd, HarnessArgs: tt.args}
+		if got := s.iosTaskMatches(ctx, domain.Task{ID: "job", ExecutionProfileID: p.ID}, p); got != tt.want {
+			t.Errorf("%+v: got %v", tt, got)
 		}
 	}
 }
