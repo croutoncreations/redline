@@ -203,3 +203,19 @@ test("delivery links reject executable schemes and result summaries remain liter
   );
   assert(text.includes("\\[click\\]"));
 });
+
+test("Status labels a recorded decision with its own time and hides superseded decisions", () => {
+  const decidedAt = "2026-12-01T11:00:00Z";
+  const account = { ...provider, latest_decision_at: decidedAt };
+  const markdown = providerMarkdown(account, dashboard);
+  assert.match(markdown, /Last decision · RUN/);
+  assert(markdown.includes(dateTime(decidedAt)));
+  assert.doesNotMatch(
+    providerMarkdown({ ...account, paused: true }, dashboard),
+    /Decided at|Last decision/,
+  );
+  assert.match(
+    providerMarkdown(provider, dashboard),
+    /Decided at:\*\* Not reported/,
+  );
+});

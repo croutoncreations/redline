@@ -115,6 +115,14 @@ function accountIssue(provider: Provider) {
       state: "Login needs attention",
       reason: provider.run_login_unknown,
     };
+  // Redline suppresses the previous decision if its policy no longer exists.
+  // Do not pass the raw configuration error through to Raycast AI.
+  if (!provider.latest_decision && provider.error?.startsWith("Dispatch held:"))
+    return {
+      state: "Dispatch held",
+      reason:
+        "The configured dispatch policy is unavailable. Choose another policy in Redline.",
+    };
   if (provider.account_status === "signed_out")
     return {
       state: "Signed out",
@@ -197,10 +205,13 @@ export function providerMarkdown(
   dashboard: Dashboard,
 ): string {
   const snapshot = provider.snapshot;
+  const state = providerState(provider, dashboard.scheduler.enabled);
   const lines = [
     `# ${escapeMarkdown(provider.label || provider.id)}`,
     `${escapeMarkdown(provider.id)} · ${escapeMarkdown(provider.provider)}`,
-    `## ${providerState(provider, dashboard.scheduler.enabled)}`,
+    state === provider.latest_decision?.decision
+      ? `## Last decision · ${state}\n\n**Decided at:** ${dateTime(provider.latest_decision_at)}`
+      : `## ${state}`,
     escapeMarkdown(providerReason(provider, dashboard.scheduler.enabled)),
     `**Active runs:** ${provider.active_runs}`,
   ];

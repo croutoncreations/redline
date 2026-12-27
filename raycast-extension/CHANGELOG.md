@@ -5,5 +5,5 @@
 - Add optional, read-only Raycast AI tools to check status, find jobs and runs, and prepare a draft for manual review.
 - Queue one-off jobs with explicit execution profiles, optional selected text, remembered profile choice, dispatch tiers, and disabled drafts.
 - Search jobs and recent runs with secure dashboard links on compatible Redline versions, result previews, delivery links, bounded logs, and state filters.
-- Inspect allowance, resets, and scheduler explanations; pause/resume individual providers.
+- Check remaining quota, reset times, the last scheduling decision, and policy holds. Pause or resume individual accounts.
 - Show Redline installation and connection instructions in every disconnected command.

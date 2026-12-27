@@ -18,14 +18,14 @@
     "claude code",
     "codex",
     "codex cli",
+    "usage",
     "usage limits",
+    "rate limit",
     "quota",
     "reset times",
     "coding agents",
     "job queue",
-    "task scheduler",
-    "run history",
-    "logs"
+    "agent scheduler"
   ],
   "commands": [
     {
@@ -80,7 +80,9 @@
         "reset",
         "allowance",
         "pause",
-        "resume"
+        "resume",
+        "rate limit",
+        "reset times"
       ]
     }
   ],
@@ -116,7 +118,7 @@
       "required": false,
       "label": "Allow read-only access for Raycast AI",
       "default": false,
-      "description": "Share account status, allowances, profile and account IDs, job titles (which may contain instructions), run IDs and states with Raycast AI when its tools run. No jobs can be changed by these tools."
+      "description": "Share account and profile IDs, allowances, scheduling details, job titles (which may include instructions), job and run IDs, states, and start times with Raycast AI. These tools cannot change jobs."
     }
   ],
   "dependencies": {

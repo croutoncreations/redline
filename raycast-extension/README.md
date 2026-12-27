@@ -2,13 +2,13 @@
 
 **Requires the [Redline Mac app](https://github.com/croutoncreations/redline/releases/latest).** All three commands work without Raycast AI.
 
-Have Claude Code or Codex quota left before your next reset? Queue a code review, a bug hunt, or a test run. Redline watches your usage limits and can run queued jobs when you have capacity beyond the reserve you set for interactive work.
+Have Claude Code or Codex quota left before your next reset? Queue a code review, a bug hunt, or a test run. Turn on automatic dispatch to let Redline use spare capacity. Redline tracks usage limits and keeps a reserve for your own work until shortly before your quota resets.
 
 ## Get started
 
 1. [Download Redline](https://github.com/croutoncreations/redline/releases/latest) or run `brew install --cask croutoncreations/tap/redline`.
 2. Open Redline from Applications and keep it running. Follow the [setup guide](https://github.com/croutoncreations/redline/blob/main/docs/getting-started.md) to connect an account and create an execution profile. A profile tells Redline which coding agent and repository to use.
-3. Open **Redline Status** in Raycast. You should see your account and remaining quota. Automatic dispatch is off by default.
+3. Open **Redline Status** in Raycast. Look for your account. Remaining quota appears after the first usage reading. Automatic dispatch is off by default.
 
 ## Queue Redline Job
 
@@ -20,7 +20,7 @@ For a first try, check **Save disabled as a draft** and choose **Save Disabled D
 
 ## Redline Status
 
-Check how much quota remains, when your limits reset, how many runs are active, and why Redline is waiting. Stale readings are labeled as last known. You can pause automatic dispatch for one account without stopping active runs. Resuming an account leaves the global scheduler setting unchanged.
+Check how much quota remains, when your limits reset, how many runs are active, and when Redline last decided to run or wait. Stale readings are labeled as last known. You can pause automatic dispatch for one account without stopping active runs. Resuming an account leaves the global scheduler setting unchanged.
 
 ## Search Redline Jobs
 

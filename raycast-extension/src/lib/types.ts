@@ -49,6 +49,7 @@ export interface Provider {
   run_login_unknown?: string;
   error?: string;
   active_runs: number;
+  latest_decision_at?: string;
   latest_decision?: { decision: string; reason: string };
   snapshot?: {
     observed_at: string;

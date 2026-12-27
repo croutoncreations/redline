@@ -1,6 +1,6 @@
 # Install Redline First
 
-The [Redline Mac app](https://github.com/croutoncreations/redline#install) tracks Claude Code and Codex usage limits and runs queued jobs when you have quota to spare. Keep it running while you use these commands.
+The [Redline Mac app](https://github.com/croutoncreations/redline#install) tracks Claude Code and Codex usage limits and can run queued jobs when you have quota to spare. Keep it running while you use these commands.
 
 1. [Download the signed macOS app](https://github.com/croutoncreations/redline/releases/latest), or run:
 

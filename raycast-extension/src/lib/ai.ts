@@ -47,15 +47,20 @@ export async function checkStatus(client: RedlineReader) {
     demo: !!demo?.synthetic,
     as_of: generated_at,
     automatic_dispatch: scheduler.enabled,
-    accounts: providers.slice(0, 20).map((p) => ({
-      account_id: p.id,
-      state: providerState(p, scheduler.enabled),
-      reason: p.run_login_unknown
-        ? "Check the account login in Redline."
-        : providerReason(p, scheduler.enabled).slice(0, 240),
-      allowance: providerAllowance(p),
-      active_runs: p.active_runs,
-    })),
+    accounts: providers.slice(0, 20).map((p) => {
+      const state = providerState(p, scheduler.enabled);
+      const isDecision = state === p.latest_decision?.decision;
+      return {
+        account_id: p.id,
+        state: isDecision ? `Last decision · ${state}` : state,
+        decided_at: isDecision ? p.latest_decision_at : undefined,
+        reason: p.run_login_unknown
+          ? "Check the account login in Redline."
+          : providerReason(p, scheduler.enabled).slice(0, 240),
+        allowance: providerAllowance(p),
+        active_runs: p.active_runs,
+      };
+    }),
     omitted_accounts: Math.max(0, providers.length - 20),
   };
 }

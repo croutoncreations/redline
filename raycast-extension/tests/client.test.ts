@@ -511,3 +511,56 @@ test("AI rejects unbounded searches before I/O and hides unexpected errors", asy
   });
   assert(!JSON.stringify(unexpected).includes(f.credential));
 });
+
+test("AI distinguishes prior decisions, missing policy and ordinary waits without exposing service errors", async (t) => {
+  const last = "2026-12-01T11:00:00Z";
+  const refresh = "2026-12-03T13:00:00Z";
+  const snapshot = { weekly: { remaining: 0.65 } };
+  const previous = { decision: "RUN", reason: "Capacity available" };
+  const f = await fixture((_, res) =>
+    res.end(
+      JSON.stringify({
+        generated_at: refresh,
+        scheduler: { enabled: true },
+        providers: [
+          {
+            id: "older",
+            snapshot,
+            latest_decision: previous,
+            latest_decision_at: last,
+          },
+          {
+            id: "held",
+            snapshot,
+            error:
+              "Dispatch held: private-policy-name. Choose another dispatch policy.",
+          },
+          { id: "waiting", snapshot },
+          {
+            id: "stale",
+            snapshot,
+            snapshot_stale: true,
+            latest_decision: previous,
+            latest_decision_at: last,
+          },
+        ],
+      }),
+    ),
+  );
+  t.after(f.close);
+  const result = await runReadTool(
+    { allowAI: true, apiUrl: f.origin, tokenFile: f.credential },
+    checkStatus,
+  );
+  assert("accounts" in result);
+  assert.equal(result.as_of, refresh);
+  const [older, held, waiting, stale] = result.accounts;
+  assert.equal(older.state, "Last decision · RUN");
+  assert.equal(older.decided_at, last);
+  assert.equal(held.state, "Dispatch held");
+  assert.match(held.reason, /Choose another policy/);
+  assert(!JSON.stringify(result).includes("private-policy-name"));
+  assert.equal(waiting.state, "Waiting for a decision");
+  assert.equal(stale.state, "Stale data");
+  assert.equal(stale.decided_at, undefined);
+});
