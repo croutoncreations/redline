@@ -24,7 +24,7 @@ func (s *Server) macAlerts(w http.ResponseWriter, r *http.Request) {
 	if prefs.demo == nil {
 		p := requestPrincipal(r)
 		allowed := false
-		if loopbackHost(r.Host) {
+		if loopbackRemote(r.RemoteAddr) && loopbackHost(r.Host) {
 			allowed = p.owner
 			if !allowed && p.deviceID != "" {
 				var err error

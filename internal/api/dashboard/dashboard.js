@@ -1276,7 +1276,14 @@ async function retrySavedJob(id, pausedAccount) {
   if (pausedAccount) {
     await apiRequest(`/v1/providers/${encodeURIComponent(pausedAccount)}/resume`,{method:'POST',body:'{}'});
   }
-  await apiRequest(`/v1/tasks/${encodeURIComponent(id)}/retry`,{method:'POST',body:'{}'});
+  try {
+    await apiRequest(`/v1/tasks/${encodeURIComponent(id)}/retry`,{method:'POST',body:'{}'});
+  } catch (error) {
+    if (!pausedAccount) throw error;
+    // Re-pausing could interrupt unrelated scheduling changes made since resume.
+    await refresh();
+    throw new Error(`Scheduling resumed for all jobs on ${pausedAccount}. Retry could not be confirmed. ${error.message}`);
+  }
 }
 function renderFailure(tasks,runs,providers) {
   const failure = runs.find(run => {
@@ -1298,6 +1305,7 @@ function renderFailure(tasks,runs,providers) {
   alert.querySelector('[data-failure-logs]').addEventListener('click',event => openLogs(event.currentTarget.dataset.failureLogs));
   alert.querySelector('[data-failure-retry]').addEventListener('click',async event => {
     const button = event.currentTarget;
+    if (providerPaused && !confirm(`Resume scheduling for all jobs on ${failure.provider_account_id} and retry “${taskName}”?`)) return;
     button.disabled = true;
     try {
       await retrySavedJob(button.dataset.failureRetry, providerPaused && failure.provider_account_id);
@@ -1835,8 +1843,22 @@ $('#alert-options').addEventListener('change', async event => {
     inputs.forEach(el => { el.checked = values[el.dataset.alert]; });
     feedback.textContent = '';
   } catch (error) {
-    input.checked = !input.checked;
-    feedback.textContent = error.message;
+    // A lost response does not tell us whether the preference was written.
+    try {
+      const current = await apiRequest(alertPath);
+      const applied = current[input.dataset.alert] === input.checked;
+      inputs.forEach(el => { el.checked = current[el.dataset.alert]; });
+      feedback.textContent = applied ? 'Reloaded preferences. Your change is in effect.' : error.message;
+    } catch {
+      $('#alert-options').replaceChildren();
+      feedback.textContent = 'Could not confirm the change or reload preferences. ';
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'quiet-button';
+      retry.textContent = 'Reload preferences';
+      retry.onclick = loadMacAlerts;
+      feedback.append(retry);
+    }
     feedback.scrollIntoView({block:'nearest'});
   } finally {
     savingAlert = false;
@@ -2190,6 +2212,8 @@ async function updateTaskRuntimeJobs(selected='') {
   try {
     const jobs=await apiRequest(`/v1/runtime-connections/${encodeURIComponent(context.runtime_connection_id)}/jobs`);
     if (request !== runtimeJobsRequest) return;
+    // The user can clear a saved binding while discovery is in flight.
+    selected = select.value;
     select.innerHTML='<option value="">New Hermes session from prompt</option>' + jobs.map(job => {
       const details=[job.provider,job.model,job.enabled ? '' : 'disabled'].filter(Boolean).join(' · ');
       return `<option value="${escapeHTML(job.id)}">${escapeHTML(job.name || job.id)}${details ? ` - ${escapeHTML(details)}` : ''}</option>`;

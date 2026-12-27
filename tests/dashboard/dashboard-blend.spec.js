@@ -218,6 +218,10 @@ test('a paused provider resumes before retrying a failed job', async ({
   dashboard.tasks[0].state = 'failed';
   dashboard.providers[1].paused = true;
   const state = await open(page, { dashboard });
+  page.once('dialog', d => d.dismiss());
+  await page.click('[data-failure-retry]');
+  expect(state.requests).toHaveLength(0);
+  page.once('dialog', d => d.accept());
   await page.click('[data-failure-retry]');
   await expect
     .poll(() =>
@@ -673,4 +677,44 @@ test('Review opens during Hermes discovery and explains a saved prompt override'
   await page.selectOption('#task-runtime-job','');
   await expect(page.locator('#runtime-prompt-note')).toBeHidden();
   await expect(page.locator('#task-prompt')).toHaveValue('Custom text');
+});
+
+test('clearing a saved Hermes binding during discovery survives save', async ({page}) => {
+  const state = await open(page, {
+    profiles: [{id:'remote', provider_account_id:'codex-main', harness_type:'hermes', agent_context_id:'ctx'}],
+    agentContexts: [{id:'ctx', runtime_connection_id:'host'}],
+  });
+  Object.assign(state.tasks['audit-auth'], {execution_profile_id:'remote', runtime_job_id:'weekly'});
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route('**/runtime-connections/host/jobs', async route => {
+    await gate;
+    await route.fulfill({json:[{id:'weekly', enabled:true}]});
+  });
+  await page.click('[data-job="audit-auth"]');
+  const select = page.locator('#task-runtime-job');
+  try {
+    await expect(select).toHaveValue('weekly');
+    await select.selectOption('');
+  } finally { release(); }
+  await expect(page.locator('#task-runtime-job-status')).toContainText('1 existing job');
+  await expect(select).toHaveValue('');
+  await page.click('#save-task');
+  await expect(page.locator('#task-dialog')).toBeHidden();
+  expect(state.tasks['audit-auth'].runtime_job_id).toBe('');
+});
+
+test('failed retry reports account-wide resume and refreshes provider state', async ({page}) => {
+  const dashboard = dashboardFixture();
+  dashboard.runs[0].state = dashboard.tasks[0].state = 'failed';
+  dashboard.providers[1].paused = true;
+  const state = await open(page, {dashboard});
+  state.tasks['audit-auth'].state = 'failed';
+  await page.route('**/tasks/audit-auth/retry', route => route.fulfill({status:409, json:{error:'Already queued'}}));
+  await page.click('[data-job="audit-auth"]');
+  page.once('dialog', d => d.accept());
+  await page.click('#retry-task');
+  await expect(page.locator('#task-form-error')).toContainText('Scheduling resumed for all jobs on codex-main');
+  await expect(page.locator('#task-form-error')).toContainText('Already queued');
+  await expect(page.locator('[data-failure-retry]')).toHaveText('Retry job');
 });

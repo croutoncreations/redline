@@ -189,3 +189,24 @@ test('Mac alerts save per switch, revert on error and stay separate from account
   expect(await page.locator('#settings-dialog').evaluate(d => d.scrollWidth - d.clientWidth)).toBe(0);
   await expect(page.locator('link[rel=icon]')).toHaveAttribute('href','/assets/speedometer.svg');
 });
+
+test('Mac alerts reconcile lost responses and hide unknown values until reloaded', async ({page}) => {
+  const dashboard = dashboardFixture();
+  dashboard.mac_alerts = true;
+  const state = await openSettings(page, {dashboard});
+  await page.click('[aria-controls=notification-settings]');
+  const failed = page.getByRole('switch', {name:'Job failures'});
+  await expect(failed).toBeChecked();
+  await page.route('**/notifications/mac', route => {
+    state.alerts.job_failed = route.request().postDataJSON().enabled;
+    return route.abort();
+  }, {times:1});
+  await failed.click();
+  await expect(page.locator('#alert-feedback')).toContainText('Your change is in effect');
+  await expect(failed).not.toBeChecked();
+  await page.route('**/notifications/mac', route => route.abort(), {times:2});
+  await failed.click();
+  await expect(page.getByRole('switch')).toHaveCount(0);
+  await page.getByRole('button', {name:'Reload preferences'}).click();
+  await expect(failed).not.toBeChecked();
+});

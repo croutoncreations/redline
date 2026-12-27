@@ -49,12 +49,36 @@ func TestMacAlertsDenyRemoteAndPairedSessions(t *testing.T) {
 	for _, host := range []string{"localhost", "example.org"} {
 		for _, method := range []string{"GET", "PATCH"} {
 			r := httptest.NewRequest(method, "http://"+host+"/v1/notifications/mac", nil)
+			r.RemoteAddr = "127.0.0.1:5678"
 			p := principal{deviceID: "non-local-session", owner: host != "localhost"}
 			w := httptest.NewRecorder()
 			s.macAlerts(w, r.WithContext(context.WithValue(r.Context(), principalContextKey{}, p)))
 			if w.Code != 403 {
 				t.Fatalf("%s %s returned %d", method, host, w.Code)
 			}
+		}
+	}
+}
+
+func TestMacAlertsRequireLocalOwnerPeer(t *testing.T) {
+	s, _, _ := redemptionServer(t, "claude")
+	// An invalid PATCH exercises local authorization without touching defaults.
+	for _, tc := range []struct {
+		method, peer string
+		want         int
+	}{
+		{"GET", "192.0.2.1:1234", 403},
+		{"PATCH", "192.0.2.1:1234", 403},
+		{"PATCH", "127.0.0.1:1234", 400},
+		{"PATCH", "[::1]:1234", 400},
+	} {
+		r := httptest.NewRequest(tc.method, "http://localhost/v1/notifications/mac", strings.NewReader("{}"))
+		r.RemoteAddr = tc.peer
+		r.Header.Set("Authorization", "Bearer secret")
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		if w.Code != tc.want {
+			t.Errorf("%s from %s got %d, want %d", tc.method, tc.peer, w.Code, tc.want)
 		}
 	}
 }
