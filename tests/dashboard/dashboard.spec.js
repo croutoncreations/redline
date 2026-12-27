@@ -1412,13 +1412,19 @@ test('Hermes completes the displayed profile when a later profile switch fails',
     .toMatchObject({base_branch:'remote-branch',repository:'/home/tester/.hermes'});
 });
 
-test('a slow Hermes discovery does not overwrite a profile opened after it', async ({ page }) => {
+function testBothLayouts(name, run) {
+  for (const newLayout of [false, true]) {
+    test(`${name} (${newLayout ? 'Queue' : 'Classic'})`, async ({ page }) => run(page, newLayout));
+  }
+}
+
+testBothLayouts('a slow Hermes discovery does not overwrite a profile opened after it', async (page, newLayout) => {
   const profiles = [
     { id: 'hermes-remote', provider_account_id: 'codex-main', agent_context_id: 'hermes-remote-context', harness_type: 'hermes', model: 'openai-codex/gpt-5.6-sol', workspace_provider: 'runtime-owned', repository: '/srv/hermes-repo', base_branch: 'hermes-branch' },
     { id: 'codex-local', provider_account_id: 'codex-main', harness_type: 'codex-cli', model: 'gpt-5.5', workspace_provider: 'git-worktree', repository: '/home/tester/local-repo', base_branch: 'main' },
   ];
   const state = await loadDashboard(page, {
-    profiles,
+    newLayout, profiles,
     runtimeConnections: [{ id: 'hermes-desktop', runtime: 'hermes', transport: 'gateway', url: 'http://hermes.test:9119' }],
     agentContexts: [{ id: 'hermes-remote-context', runtime_connection_id: 'hermes-desktop', profile: 'default', session_mode: 'isolated' }],
   });
@@ -1426,7 +1432,7 @@ test('a slow Hermes discovery does not overwrite a profile opened after it', asy
   const gate = new Promise(resolve => { release = resolve; });
   await page.route('**/v1/runtime-connections/*/discover', async route => { await gate; await route.fallback(); });
 
-  await page.getByRole('button', { name: 'Profiles' }).click();
+  await page.locator(newLayout ? '#profilesLink' : '#manage-profiles').click();
   const discovery = page.waitForRequest('**/discover');
   await page.locator('[data-profile="hermes-remote"]').click();
   await discovery;
@@ -2090,6 +2096,7 @@ test('Settings offers a per-account primer for the Antigravity partner pool', as
   account.primer.settings.model = 'claude-sonnet-5-5-medium';
   await loadDashboard(page, { dashboard });
   await page.locator('#settings').click();
+  await page.click('[aria-controls="primer-settings"]');
   await expect(page.locator('[data-primer-account]')).toHaveCount(1);
   await page.locator('[data-primer-account="partner"]').click();
   await expect(page.locator('#primer-intro')).toContainText('shared Claude and GPT');
@@ -2114,6 +2121,7 @@ function withResetSettings(dashboard, overrides = {}) {
 test('Settings changes and clears what happens to an expiring banked reset', async ({ page }) => {
   const state = await loadDashboard(page, { dashboard: withResetSettings(dashboardFixture()) });
   await page.locator('#settings').click();
+  await page.click('[aria-controls="reset-settings"]');
   await expect(page.locator('[data-reset-account]')).toHaveCount(1);
   const account = page.locator('[data-reset-account="claude-main"]'), dialog = page.locator('#reset-dialog');
   await expect(account).toContainText('Remind me 1h before');
@@ -2163,6 +2171,7 @@ test('explains why automatic use of a banked reset is unavailable', async ({ pag
     automatic_available: false, automatic_unavailable_reason: 'The usage monitor is off.', reminders_enabled: false,
   }) });
   await page.locator('#settings').click();
+  await page.click('[aria-controls="reset-settings"]');
   await page.locator('[data-reset-account="claude-main"]').click();
   const dialog = page.locator('#reset-dialog');
   await expect(dialog.locator('#reset-unavailable')).toContainText('The usage monitor is off.');
@@ -2176,6 +2185,7 @@ test('locks banked reset settings while loading, after a failed load, and for a 
   let release;
   state.resetSettingsGate = new Promise(resolve => { release = resolve; });
   await page.locator('#settings').click();
+  await page.click('[aria-controls="reset-settings"]');
   const account = page.locator('[data-reset-account="claude-main"]'), dialog = page.locator('#reset-dialog');
   await account.click();
   await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
@@ -2200,14 +2210,14 @@ for (const [outcome, late] of [
   ['job list', { status: 200, body: JSON.stringify([{ id: 'job-slow', name: 'Slow host job', enabled: true }]) }],
   ['failure', { status: 502, body: JSON.stringify({ error: 'slow host unreachable' }) }],
 ]) {
-  test(`a late Hermes ${outcome} from a previously selected profile leaves the current job list alone`, async ({ page }) => {
+  testBothLayouts(`a late Hermes ${outcome} from a previously selected profile leaves the current job list alone`, async (page, newLayout) => {
     const hermes = name => ({
       profile: { id: `hermes-${name}`, provider_account_id: 'claude-main', agent_context_id: `${name}-context`, harness_type: 'hermes', workspace_provider: 'runtime-owned', repository: '/home/tester/site' },
       context: { id: `${name}-context`, runtime_connection_id: `${name}-host`, session_mode: 'isolated' },
     });
     const slow = hermes('slow'), fast = hermes('fast');
     await loadDashboard(page, {
-      profiles: [...profileFixture(), slow.profile, fast.profile],
+      newLayout, profiles: [...profileFixture(), slow.profile, fast.profile],
       agentContexts: [slow.context, fast.context],
       runtimeJobs: { 'fast-host': [{ id: 'job-fast', name: 'Fast host job', enabled: true }] },
     });
@@ -2217,11 +2227,16 @@ for (const [outcome, late] of [
       await released;
       await route.fulfill({ contentType: 'application/json', ...late });
     });
-    await page.getByRole('button', { name: 'New job' }).click();
+    await page.locator(newLayout ? '#composeLive .primary-button' : '#new-task').click();
+    async function selectProfile(id) {
+      if (!newLayout) return page.locator('#task-profile').selectOption(id);
+      await page.fill('#task-profileSearch', id);
+      await page.press('#task-profileSearch', 'Enter');
+    }
     const requested = page.waitForRequest('**/v1/runtime-connections/slow-host/jobs');
-    await page.locator('#task-profile').selectOption('hermes-slow');
+    await selectProfile('hermes-slow');
     await requested;
-    await page.locator('#task-profile').selectOption('hermes-fast');
+    await selectProfile('hermes-fast');
     await expect(page.locator('#task-runtime-job')).toContainText('Fast host job');
     await page.locator('#task-runtime-job').selectOption('job-fast');
 
@@ -2235,3 +2250,20 @@ for (const [outcome, late] of [
     await expect(page.locator('#task-runtime-job-status')).toHaveText('1 existing job available from fast-host.');
   });
 }
+
+testBothLayouts('editing a job keeps its existing Hermes binding when discovery fails', async (page, newLayout) => {
+  const state = await loadDashboard(page, {
+    newLayout,
+    profiles: [{ id: 'remote', harness_type: 'hermes', provider_account_id: 'codex-main', agent_context_id: 'context' }],
+    agentContexts: [{ id: 'context', runtime_connection_id: 'remote-host' }],
+  });
+  Object.assign(state.tasks['audit-auth'], { execution_profile_id: 'remote', runtime_job_id: 'weekly' });
+  await page.route('**/remote-host/jobs', route => route.fulfill({ status: 502, json: { error: 'Host offline' } }));
+  await page.click(newLayout ? '[data-job="audit-auth"]' : '[data-task-row="audit-auth"]');
+  await expect(page.locator('#task-runtime-job-status')).toContainText('Host offline');
+  await expect(page.locator('#task-runtime-job')).toHaveValue('weekly');
+  await page.fill('#task-priority', '81');
+  await page.click('#save-task');
+  await expect(page.locator('#task-dialog')).toBeHidden();
+  expect(state.tasks['audit-auth']).toMatchObject({ priority: 81, runtime_job_id: 'weekly' });
+});

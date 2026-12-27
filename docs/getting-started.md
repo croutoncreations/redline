@@ -44,6 +44,18 @@ reset time. When a five-hour limit exists, Redline shows that too.
 - If credentials have expired, Redline pauses that provider and offers the appropriate login
   command instead of failing every queued job.
 
+Open **Usage** to see every account. On subscription cards, the outer ring shows weekly
+capacity remaining and the inner ring shows the five-hour window. The white marks show
+even pacing. Select a card for reset times, the scheduler's decision, and account controls.
+Choose **Bars** for a linear view. Antigravity lists Gemini and Claude & GPT separately.
+Claude Duet shows its reported balance alongside the weekly allowance.
+
+Open **Settings** to manage accounts, automatic scheduling, window primers and banked
+resets. An enabled primer can spend allowance even while scheduling is off. The local
+Mac dashboard also has [notification preferences](runs-and-notifications.md#notifications).
+After a usage limit, **Queue** shows whether the job will resume the same session or
+start over when capacity returns.
+
 Usage monitoring does not enable automatic dispatch.
 
 If a ChatGPT Pro/Business or Claude subscription grants you monthly API credit, you can add it
@@ -80,10 +92,21 @@ keeps it off. If scheduling turns on while you are editing, review the updated c
 and asks you to review the queue. If scheduling is already on,
 **Create enabled job** lets the job run as soon as your policy allows.
 
-Later, choose **+ New job** to add another job from an editable prompt preset or from scratch. New
-jobs default to **Enabled after creation**; clear that option when you intentionally want to save a
-disabled draft. A good first job is bounded, reviewable, and safe to repeat, such as closing one
-high-risk test gap.
+For later jobs, open **Queue** and type a prompt in **New job**. You can also search
+**Templates** to insert editable instructions above your draft. Choose an execution
+profile by name, repository, account, model, or harness. Select **Review job** to check
+the schedule and priority. Templates can set a recurring schedule.
+
+Clear **Enabled after creation** to save a disabled draft. A good first job is bounded,
+reviewable, and safe to repeat, such as closing one high-risk test gap.
+
+Search **Jobs** by name, ID, profile, account or status. Use `/` to focus search, `n` to
+focus the new job prompt, and `[` and `]` to page through the queue. Open a failed job
+and choose **Retry saved job** to put it back in the queue. If its account is paused,
+Redline asks before resuming scheduling for that account.
+
+To return to the original layout, choose **Switch to Classic**. Select **Use new dashboard**
+to switch back. The browser remembers your choice. Both layouts manage the same jobs.
 
 The **Run when** setting controls how much spare capacity must accumulate:
 
