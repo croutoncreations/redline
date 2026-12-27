@@ -425,8 +425,9 @@ Owner and paired-device principals may use all three routes; unauthenticated cal
   is unknown. It does not stop an announcement firesale.
 
 Sales survive restarts and end on stop (`stopped`), expiry (`deadline_passed`), or a weekly reset
-moving later by at least one hour (`completed`). Missing telemetry at start means there is no
-reset baseline: only stop or deadline can end that sale. Increasing remaining alone does not end it.
+moving later by at least one hour (`completed`). Missing telemetry at start, or a last known
+weekly reset that had already passed, means there is no reset baseline: only stop or deadline
+can end that sale. Increasing remaining alone does not end it.
 `firesale.started` and `firesale.ended` data contain `trigger: "manual"`, `account`, `deadline`,
 `started_by` (`owner` or `device:<name>`), and `reason` (empty on start). Notices are claimed after
 persistence, delivered outside lifecycle locks, and not retried if delivery fails.
