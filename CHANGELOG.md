@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- The iPhone and iPad privacy links now point to the dedicated Redline notice on CroutonHQ.
+
+- The native iPhone and iPad app shows usage rings, efficiency, account settings, queue controls, scheduling, firesales, run timelines and logs. It supports per-device notification preferences and a follow-up Inbox in Explore demo or with a compatible desktop. Try the built-in demo or connect to a temporary synthetic computer through the optional hosted demo.
+- The review host can use one dedicated hosted relay account. Each visit gets fresh data and pairing credentials. Temporary network fingerprints limit demo requests. The welcome screen points to Explore demo for offline use if the hosted session times out or the network reaches its limit.
+- The relay supports generic iOS notifications. Devices fetch details from the paired computer. Revoking a device removes its push registration.
+- Mobile clients switch to the relay sooner when a direct connection drops, avoid replaying commands and reconnect after stale usage streams.
 - Manage accounts in dashboard **Settings > Accounts**: add, rename, switch off, switch on and remove them. Account changes from the dashboard, Android and CLI now apply immediately, without a restart. Running jobs finish, and a reset already being used completes.
 
 - Choose what happens when a banked reset is about to expire, per account, in dashboard Settings: use it automatically, get a reminder, or do nothing. Changes apply without a restart and take priority over `banked_resets` in the config file. If Settings shows them as view only on your own computer, reopen the dashboard from the Mac app or with `redline dashboard`.
