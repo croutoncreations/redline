@@ -28,7 +28,7 @@ struct SessionView: View {
                 .tabItem { Label("Efficiency", systemImage: "gauge.with.dots.needle.bottom.50percent") }.tag(AppModel.Tab.efficiency)
             NavigationStack { QueueScreen(model: model).toolbar { settingsButton } }
                 .tabItem { Label("Queue", systemImage: "line.3.horizontal.decrease") }.tag(AppModel.Tab.queue)
-            NavigationStack { RunsScreen(model: model).toolbar { settingsButton } }
+            NavigationStack { RunsScreen(model: model, showingSettings: settings).toolbar { settingsButton } }
                 .tabItem { Label("Runs", systemImage: "terminal") }.tag(AppModel.Tab.runs)
                 .badge(model.runData?.runs.filter { $0.unread == true }.count ?? 0)
             if let inbox = model.inbox, inbox.supported {
@@ -46,6 +46,7 @@ struct SessionView: View {
         } message: { Text(model.actionMessage ?? "") }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { model.suspendForeground() }
+            if phase == .background { model.beginNextReviewSession() }
         }
         .task(id: "\(scenePhase == .active)-\(model.tab.rawValue)") {
             if scenePhase == .active { await model.runForeground() }
