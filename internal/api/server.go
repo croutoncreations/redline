@@ -163,6 +163,7 @@ type Server struct {
 	loopWorkers       sync.WaitGroup
 	startMu           sync.Mutex
 	started           bool
+	launches          dashboardLaunches
 	pairingMu         sync.Mutex
 	pairing           map[string]time.Time
 	// redeemed remembers a spent token for a short while after the fact, so
@@ -489,6 +490,7 @@ func newServer(
 	mux.HandleFunc("GET /v1/health", server.health)
 	mux.HandleFunc("GET /v1/health/details", server.healthDetails)
 	mux.HandleFunc("GET /v1/dashboard", server.dashboard)
+	mux.HandleFunc("POST /v1/dashboard/launch", server.createDashboardLaunch)
 	mux.HandleFunc("GET /v1/accounts", server.listAccounts)
 	mux.HandleFunc("POST /v1/accounts", server.createAccount)
 	mux.HandleFunc("POST /v1/accounts/reload", server.reloadAccounts)
@@ -634,6 +636,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" && !sameOrigin(origin, r) {
 		writeJSON(w, http.StatusForbidden, problem{Error: "cross-origin Redline API requests are not allowed"})
+		return
+	}
+	if s.serveDashboardLaunch(w, r) {
 		return
 	}
 	if publicPairingRequest(r) {
@@ -1301,7 +1306,7 @@ func (s *Server) usageMonitorStatus(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "dashboard_launch": "v1"})
 }
 
 func (s *Server) healthDetails(w http.ResponseWriter, r *http.Request) {

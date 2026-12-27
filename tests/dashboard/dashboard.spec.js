@@ -3,6 +3,121 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { loadDashboard, dashboardFixture, profileFixture, profileOptionsFixture } = require('./harness');
 
+for (const newLayout of [true, false]) {
+  test(`a job permalink opens its exact management dialog without changing it (new layout: ${newLayout})`, async ({ page }) => {
+    const state = await loadDashboard(page, { newLayout, hash: '#/jobs/audit-auth' });
+    await expect(page.locator('#task-dialog')).toBeVisible();
+    await expect(page.locator('#task-id')).toHaveValue('audit-auth');
+    await expect(page.locator('#task-name')).toHaveValue('Audit authentication');
+    await expect(page.locator('#task-prompt')).toHaveValue('Inspect one bounded area.');
+    expect(state.requests).toEqual([]);
+    await page.locator('#close-task').click();
+    await page.evaluate(next => window.__redlineEventSources[0].emit('dashboard', next), state.dashboard);
+    await expect(page.locator('#task-dialog')).not.toBeVisible();
+    await page.reload();
+    await expect(page.locator('#task-dialog')).toBeVisible();
+  });
+
+  test(`a run permalink fetches results outside recent history and shows its logs (new layout: ${newLayout})`, async ({ page }) => {
+    const dashboard = dashboardFixture();
+    const run = { ...dashboard.runs[0], id: 'older/run café?#%', summary: 'Archived run result with its delivery link.' };
+    dashboard.runs = [];
+    const state = await loadDashboard(page, {
+      dashboard, newLayout,
+      hash: '#/runs/' + encodeURIComponent(run.id),
+      runDetails: { [run.id]: run },
+    });
+    await expect(page.locator('#logs-dialog')).toBeVisible();
+    await expect(page.locator('#log-context')).toContainText(run.id);
+    await expect(page.locator('#run-result')).toContainText(run.summary);
+    await expect(page.locator('#run-result a')).toHaveAttribute('href', run.artifacts[0].url);
+    await expect(page.locator('#log-content')).toContainText('ok');
+    expect(state.requests).toEqual([]);
+    await page.reload();
+    await expect(page.locator('#log-content')).toContainText('ok');
+    expect(state.requests).toEqual([]);
+    const mark = page.getByRole('button', { name: 'Mark as Read', exact: true });
+    await mark.click();
+    await expect(mark).toBeHidden();
+    expect(state.requests.map(item => [item.method, item.path])).toEqual([['POST', '/v1/runs/' + encodeURIComponent(run.id) + '/read']]);
+  });
+}
+
+test('linked runs only offer acknowledgement for unread, finished activity', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  dashboard.runs[0].activity_read_at = new Date().toISOString();
+  dashboard.runs.push({ ...dashboard.runs[0], id: 'running', state: 'running', activity_read_at: null });
+  const state = await loadDashboard(page, { dashboard, hash: '#/runs/run-1' });
+  await expect(page.locator('#log-context')).toContainText('run-1');
+  await expect(page.locator('#mark-run-read')).toBeHidden();
+  await page.evaluate(() => { location.hash = '/runs/running'; });
+  await expect(page.locator('#log-context')).toContainText('running');
+  await expect(page.locator('#mark-run-read')).toBeHidden();
+  expect(state.requests).toEqual([]);
+});
+
+test('dashboard tabs and record links can share the hash without showing route errors', async ({ page }) => {
+  await loadDashboard(page, { newLayout: true, hash: '#Usage' });
+  await expect(page.locator('#pageTitle')).toHaveText('Usage');
+  await expect(page.locator('#error-banner')).toBeHidden();
+  await page.evaluate(() => { location.hash = '/runs/run-1'; });
+  await expect(page.locator('#logs-dialog')).toBeVisible();
+  await page.evaluate(() => { location.hash = 'Activity'; });
+  await expect(page.locator('#pageTitle')).toHaveText('Activity');
+  await expect(page.locator('#logs-dialog')).toBeHidden();
+  await expect(page.locator('#error-banner')).toBeHidden();
+});
+
+test('permalink hash navigation switches dialogs, supports Back, and closes on the dashboard URL', async ({ page }) => {
+  await loadDashboard(page, { hash: '#/jobs/audit-auth' });
+  await expect(page.locator('#task-dialog')).toBeVisible();
+  await page.evaluate(() => { location.hash = '/runs/run-1'; });
+  await expect(page.locator('#logs-dialog')).toBeVisible();
+  await expect(page.locator('#task-dialog')).not.toBeVisible();
+  await page.goBack();
+  await expect(page.locator('#task-dialog')).toBeVisible();
+  await expect(page.locator('#logs-dialog')).not.toBeVisible();
+  await page.evaluate(() => { location.hash = ''; });
+  await expect(page.locator('#task-dialog')).not.toBeVisible();
+});
+
+for (const [hash, error] of [
+  ['#/jobs/deleted-job', 'Could not open job: task not found'],
+  ['#/runs/missing-run', 'Could not open run: run not found'],
+  ['#/jobs/%E0%A4%A', 'Could not open Redline link:'],
+  ['#/jobs/', 'Invalid link'],
+]) {
+  test(`an unavailable or malformed permalink fails visibly: ${hash}`, async ({ page }) => {
+    const state = await loadDashboard(page, { hash });
+    await expect(page.locator('#error-banner')).toContainText(error);
+    await expect(page.locator('#task-dialog')).not.toBeVisible();
+    await expect(page.locator('#logs-dialog')).not.toBeVisible();
+    expect(state.requests).toEqual([]);
+    await page.evaluate(next => window.__redlineEventSources[0].emit('dashboard', next), state.dashboard);
+    await expect(page.locator('#error-banner')).toContainText(error);
+  });
+}
+
+test('a slow job link cannot reopen its dialog after navigating to another run', async ({ page }) => {
+  const state = await loadDashboard(page, { pauseDashboard: true, waitForReady: false, hash: '#/jobs/audit-auth' });
+  let releaseJob;
+  const gate = new Promise(resolve => { releaseJob = resolve; });
+  let requested = false;
+  await page.route('**/v1/tasks/audit-auth', async route => {
+    requested = true;
+    await gate;
+    await route.fulfill({ json: state.tasks['audit-auth'] });
+  });
+  state.releaseDashboard();
+  await expect.poll(() => requested).toBe(true);
+  await page.evaluate(() => { location.hash = '/runs/run-1'; });
+  await expect(page.locator('#logs-dialog')).toBeVisible();
+  releaseJob();
+  await page.waitForResponse('**/v1/tasks/audit-auth');
+  await expect(page.locator('#task-dialog')).not.toBeVisible();
+  await expect(page.locator('#log-context')).toContainText('run-1');
+});
+
 
 test('renders operational state and applies live dashboard events', async ({ page }) => {
   const state = await loadDashboard(page);
@@ -2031,6 +2146,145 @@ test('allowance bars are green when healthy, amber when low and red when nearly 
     expect(fill[`${bar}.warn::-webkit-progress-value`]).toBe('var(--amber)');
   }
   expect(fill['.meter-progress.danger::-webkit-progress-value']).toBe('rgb(255, 123, 114)');
+});
+
+test('background tabs release live connections and ignore late events until resumed', async ({ page }) => {
+  const state = await loadDashboard(page, { hash: '#/jobs/audit-auth' });
+  await expect(page.locator('#task-dialog')).toBeVisible();
+  const original = await page.locator('#active-runs').textContent();
+  const next = { ...state.dashboard, health: { ...state.dashboard.health, active_runs: 987 } };
+  const lifecycle = await page.evaluate(next => {
+    const sources = window.__redlineEventSources;
+    let hidden = true;
+    Object.defineProperty(document, 'hidden', { get: () => hidden });
+    document.dispatchEvent(new Event('visibilitychange'));
+    hidden = false;
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('pageshow'));
+    sources[0].emit('dashboard', next);
+    return [sources[0].closed, sources.length];
+  }, next);
+  expect(lifecycle).toEqual([true, 2]);
+  await expect(page.locator('#active-runs')).toHaveText(original);
+  await page.evaluate(next => window.__redlineEventSources[1].emit('dashboard', next), next);
+  await expect(page.locator('#active-runs')).toHaveText('987');
+  await expect(page.locator('#task-dialog')).toBeVisible();
+});
+
+test('concurrent windows poll while the live stream is occupied and take it over when free', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__lockAvailable = false;
+    Object.defineProperty(navigator, 'locks', {value: {
+      async request(name, options, run) {
+        if (name !== 'redline-dashboard-live' || !options.ifAvailable) throw new Error('unexpected lock');
+        await run(window.__lockAvailable ? {} : null);
+        if (window.__lockAvailable) window.__released = true;
+      },
+    }});
+  });
+  const state = await loadDashboard(page);
+  await expect(page.locator('#live-pill')).toHaveText('polling');
+  expect(await page.evaluate(() => window.__redlineEventSources.length)).toBe(0);
+  state.dashboard.health.active_runs = 123;
+  await page.evaluate(() => { window.__lockAvailable = true; });
+  await page.clock.fastForward(10001);
+  await expect(page.locator('#active-runs')).toHaveText('123');
+  await expect(page.locator('#live-pill')).toHaveText('live');
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  expect(await page.evaluate(() => window.__released && window.__redlineEventSources[0].closed)).toBe(true);
+});
+
+for (const status of [200, 503]) {
+  test(`a stale poll cannot replace the new stream or show an error (HTTP ${status})`, async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'locks', {value: {
+        async request(name, options, run) { await run(window.__lockAvailable ? {} : null); },
+      }});
+    });
+    const state = await loadDashboard(page);
+    await expect(page.locator('#live-pill')).toHaveText('polling');
+    await page.evaluate(() => {
+      const original = window.fetch;
+      window.fetch = (url, options) => url !== '/v1/dashboard' ? original(url, options)
+        : new Promise(resolve => { window.__finishPoll = resolve; });
+    });
+    await page.clock.fastForward(10001);
+    await page.evaluate(async ({ dashboard, status }) => {
+      window.dispatchEvent(new Event('pagehide'));
+      window.__lockAvailable = true;
+      window.dispatchEvent(new Event('pageshow'));
+      window.__redlineEventSources[0].emit('dashboard', {
+        ...dashboard, health: { ...dashboard.health, active_runs: 987 },
+      });
+      window.__finishPoll({ ok: status === 200, status, json: async () => dashboard });
+      // Wait one task for the poll and reconnect callbacks to settle.
+      await new Promise(resolve => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = resolve;
+        channel.port2.postMessage(null);
+      });
+    }, {dashboard: state.dashboard, status});
+    await expect(page.locator('#active-runs')).toHaveText('987');
+    await expect(page.locator('#error-banner')).toBeHidden();
+    await expect(page.locator('#live-pill')).toHaveText('live');
+  });
+}
+
+test('launcher exchange strips the one-use code before redeeming and preserves the encoded target', async ({ page }) => {
+  const code = 'a'.repeat(43);
+  const target = '/runs/old%2Frun%20%23';
+  const requests = [];
+  await page.addInitScript(() => {
+    const request = navigator.locks.request.bind(navigator.locks);
+    window.__launchLocks = [];
+    navigator.locks.request = (name, fn) => {
+      window.__launchLocks.push(name);
+      return request(name, fn);
+    };
+  });
+  await page.route('http://127.0.0.1:7436/**', async route => {
+    const req = route.request();
+    const {pathname} = new URL(req.url());
+    requests.push(req.url());
+    if (pathname === '/launch' || pathname === '/launch.js') {
+      const file = pathname === '/launch' ? 'launch.html' : 'launch.js';
+      return route.fulfill({path:path.join(__dirname, '../../internal/api/dashboard', file)});
+    }
+    if (pathname === '/v1/dashboard/launch/redeem') {
+      expect(page.url()).toBe('http://127.0.0.1:7436/launch');
+      expect(req.method()).toBe('POST');
+      expect(req.headers()['x-redline-launch']).toBe(code);
+      expect(await page.evaluate(() => window.__launchLocks)).toEqual(['redline-dashboard-launch']);
+      return route.fulfill({status:204});
+    }
+    return route.fulfill({body:'dashboard', contentType:'text/html'});
+  });
+  await page.goto('http://127.0.0.1:7436/launch#' + code + target);
+  await expect(page).toHaveURL('http://127.0.0.1:7436/#' + target);
+  expect(requests.every(url => !url.includes(code))).toBe(true);
+});
+
+test('a terminal SSE failure releases the stream lock and retries without a second stream', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__released = 0;
+    Object.defineProperty(navigator, 'locks', {value: {
+      async request(name, options, run) {
+        await run({});
+        window.__released++;
+      },
+    }});
+  });
+  await loadDashboard(page);
+  await expect(page.locator('#live-pill')).toHaveText('live');
+  await page.evaluate(() => {
+    const stream = window.__redlineEventSources[0];
+    stream.readyState = 2;
+    stream.fail();
+  });
+  expect(await page.evaluate(() => window.__released)).toBe(1);
+  await page.clock.fastForward(10001);
+  await expect(page.locator('#live-pill')).toHaveText('live');
+  expect(await page.evaluate(() => window.__redlineEventSources.length)).toBe(2);
 });
 
 test('provider usage tiles expose whether their details are expanded', async ({ page }) => {

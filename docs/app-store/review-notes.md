@@ -16,7 +16,7 @@ Redline for iPhone and iPad is a companion to Redline, a free, open-source app f
 
 HOW TO REVIEW WITHOUT A MAC
 1. Tap "Connect to hosted demo". A temporary computer with synthetic accounts is already signed in to our hosted relay. No credentials are needed. Open Usage, Queue and Runs. In Queue, open Tasks and toggle a simulated task.
-2. Choose Settings → Leave demo when finished. The session expires after ten minutes. One reviewer can connect at a time.
+2. Choose Settings → Leave demo when finished. One reviewer can connect at a time for up to ten minutes. Keep the app open and connected. After two minutes offline or in the background, you may need to leave the demo and connect again.
 3. If the host is busy or offline, or to try the features below, tap "Explore demo" on the welcome screen. This works offline with simulated commands and logs.
    - Inbox: review a proposed follow-up, queue it, then undo.
    - Settings: disable automatic scheduling, then enable it on Usage.
