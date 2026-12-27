@@ -370,6 +370,37 @@ test('discovers harness versions and filters Pi models by provider', async ({ pa
   await expect(page.locator('#profile-model-field')).toBeHidden();
 });
 
+test('switching a new profile away from Muse restores the isolated workspace', async ({ page }) => {
+  const dashboard = dashboardFixture(), profileOptions = profileOptionsFixture();
+  // Sorted first, as an account named "assistant" would be, so the editor opens on it.
+  dashboard.providers.unshift({ ...dashboard.providers[1], id: 'assistant', provider: 'muse' });
+  profileOptions.harnesses.push({ id: 'muse', label: 'Muse personal assistant (beta)', installed: true });
+  const state = await loadDashboard(page, { dashboard, profileOptions });
+  await page.getByRole('button', { name: 'Profiles' }).click();
+  const provider = page.locator('#profile-provider'), workspace = page.locator('#profile-workspace');
+  await expect(provider).toHaveValue('assistant');
+  await expect(workspace).toHaveValue('existing-directory');
+
+  await provider.selectOption('codex-main');
+  await expect(page.locator('#profile-harness')).toHaveValue('codex-cli');
+  await expect(workspace).toHaveValue('git-worktree');
+
+  // A workspace the user picked is theirs to keep, in either direction.
+  await workspace.selectOption('devx');
+  await provider.selectOption('assistant');
+  await expect(workspace).toHaveValue('existing-directory');
+  await provider.selectOption('claude-main');
+  await expect(workspace).toHaveValue('devx');
+
+  // A saved Muse profile's workspace must not leak into the next new profile.
+  await provider.selectOption('assistant');
+  await page.locator('[data-profile="codex-devx"]').click();
+  await expect(workspace).toHaveValue('devx');
+  await provider.selectOption('claude-main');
+  await expect(workspace).toHaveValue('devx');
+  expect(state.requests).toEqual([]);
+});
+
 test('creates a scheduled job with tier and recurrence settings', async ({ page }) => {
   const state = await loadDashboard(page);
   await page.getByRole('button', { name: '+ New job' }).click();
