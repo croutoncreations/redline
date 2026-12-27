@@ -102,6 +102,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- The phone web app no longer shows a pace surplus one point higher than the desktop dashboard: a 14% surplus read as "15% surplus".
 - A timed manual firesale no longer ends early, reporting that the weekly window reset, when that reset happened before the firesale started and Redline had not read the new window yet.
 - When Redline can measure only one of your accounts, the Efficiency page now says "the one
   account it can measure" instead of "the 1 accounts".

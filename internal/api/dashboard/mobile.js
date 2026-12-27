@@ -327,7 +327,7 @@ function providerPressure(item) {
   const d = item.latest_decision;
   if (!d) return {label: 'Evaluating', tone: 'neutral'};
   if (d.decision === 'RUN') return {label: 'Run now', tone: 'triggered'};
-  const points = Math.max(0, Math.ceil((d.pace_gap || 0) * 100));
+  const points = Math.max(0, Math.round((d.pace_gap || 0) * 100));
   if (d.projected_trigger_at && new Date(d.projected_trigger_at) > Date.now()) {
     return {label: `Eligible ${relative(d.projected_trigger_at)}`, tone: 'neutral'};
   }
