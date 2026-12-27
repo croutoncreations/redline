@@ -47,6 +47,9 @@ func runAccountProfiles(args []string, configPath string, stdout, stderr io.Writ
 	if err := flags.Parse(args); err != nil {
 		return 1
 	}
+	if rejectStrayArguments(flags, stderr) {
+		return 1
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		fmt.Fprintln(stderr, err)
