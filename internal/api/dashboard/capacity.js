@@ -27,14 +27,19 @@ function windowArc(data, r, stroke) {
   }
   return svg;
 }
-const ringKey = `<div class="ringKey"><span>◎ Weekly outside</span><span>⊙ 5h inside</span><span><i></i>Even pace</span><span><i class="spare"></i>Spare</span><span><i class="behind"></i>Behind</span></div>`;
-function capacityRing(week, session) {
+function ringKey(weeklyOnly = false) {
+  const windows = weeklyOnly ? "<span>◎ Weekly</span>" : "<span>◎ Weekly outside</span><span>⊙ 5h inside</span>";
+  return `<div class="ringKey">${windows}<span><i></i>Even pace</span><span><i class="spare"></i>Spare</span><span><i class="behind"></i>Behind</span></div>`;
+}
+function capacityRing(week, session, weeklyOnly) {
   const describe = (d) =>
     d ? d.left + "% left, " + d.label + ", " + d.reset : "unavailable";
-  return `<svg class="quotaRing" role="img" aria-label="Weekly ${describe(week)}. Five hour ${describe(session)}" viewBox="0 0 100 100">
-${windowArc(week, 43, 8.5)}${windowArc(session, 32, 6.5)}
+  const label = weeklyOnly ? "Weekly" : "5h " + (session ? session.left + "%" : "—");
+  const detail = weeklyOnly ? "" : ". Five hour " + describe(session);
+  return `<svg class="quotaRing" role="img" aria-label="Weekly ${describe(week)}${detail}" viewBox="0 0 100 100">
+${windowArc(week, 43, 8.5)}${weeklyOnly ? "" : windowArc(session, 32, 6.5)}
 <text x="50" y="51" text-anchor="middle" font-size="21" font-weight="680" fill="${week?.left < 35 ? week.fill : "#f2f0ed"}">${week ? week.left + "%" : "—"}</text>
-<text x="50" y="66" text-anchor="middle" font-size="11.5" fill="${session?.left < 35 ? session.fill : "#b3bbc3"}">5h ${session ? session.left + "%" : "—"}</text></svg>`;
+<text x="50" y="66" text-anchor="middle" font-size="11.5" fill="${session?.left < 35 ? session.fill : "#b3bbc3"}">${label}</text></svg>`;
 }
 
 // The UI only explains pace. Eligibility always comes from Redline.
@@ -152,14 +157,15 @@ function ringSummary(p, large = false) {
     p.snapshot?.weekly_unavailable && !warning
       ? '<span class="paceLine"><span>Weekly</span><span>Not reported</span></span>'
       : paceLine("Weekly", week);
+  const weeklyOnly = p.provider === "muse";
   const info =
     week || short
       ? weekly +
-        (short || p.snapshot?.short || p.snapshot?.short_window_unavailable
+        (weeklyOnly ? "" : short || p.snapshot?.short || p.snapshot?.short_window_unavailable
           ? paceLine("5-hour", short)
           : '<span class="paceLine"><span>5-hour</span><span>No 5h limit</span></span>')
       : `<small class="behind loginHint">${escapeHTML(status)}</small>`;
-  return `${capacityRing(week, short)}<span class="ringCopy"><strong title="${escapeHTML(name)}">${escapeHTML(name)}</strong>${info}${accountNotes(p)}${large ? "" : pendingResetNote(p)}${large ? "" : `<small>${escapeHTML([p.snapshot?.plan, !week && !short ? "" : p.paused ? "Paused" : p.active_runs ? p.active_runs + " running" : pressure.label].filter(Boolean).join(" · "))}</small>`}</span>`;
+  return `${capacityRing(week, short, weeklyOnly)}<span class="ringCopy"><strong title="${escapeHTML(name)}">${escapeHTML(name)}</strong>${info}${accountNotes(p)}${large ? "" : pendingResetNote(p)}${large ? "" : `<small>${escapeHTML([p.snapshot?.plan, !week && !short ? "" : p.paused ? "Paused" : p.active_runs ? p.active_runs + " running" : pressure.label].filter(Boolean).join(" · "))}</small>`}</span>`;
 }
 
 // Same order as the labeled model pool rows. No denominator means no ring.

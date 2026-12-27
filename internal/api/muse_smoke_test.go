@@ -25,6 +25,20 @@ func TestMuseAccountRequiresOptIn(t *testing.T) {
 	}
 }
 
+func TestMuseDoesNotLinkRealAccountInDemo(t *testing.T) {
+	const local = "http://127.0.0.1:1"
+	_, db, path := accountsServer(t, local)
+	cfg := testConfig(local)
+	cfg.ConfigPath = filepath.Join(filepath.Dir(path), "redline.yaml")
+	cfg.DemoScenario = "demo"
+	server := httptest.NewServer(api.NewServer(cfg, db, time.Now))
+	defer server.Close()
+	code, _, raw := accountRequest(t, "POST", server.URL+"/v1/accounts", map[string]any{"id": "assistant", "provider": "muse", "muse_beta": true})
+	if code != 409 || !strings.Contains(raw, "demo mode") {
+		t.Fatalf("demo account link returned HTTP %d", code)
+	}
+}
+
 // Opt-in only. Spends allowance and leaves one real Muse side chat.
 func TestMuseLiveScheduledJob(t *testing.T) {
 	if os.Getenv("REDLINE_MUSE_LIVE") != "submit-one" {
@@ -45,9 +59,17 @@ func TestMuseLiveScheduledJob(t *testing.T) {
 		return raw
 	}
 	post(setup.URL+"/v1/accounts", map[string]any{"id": "assistant", "provider": "muse", "muse_beta": true}, 201)
+	// Exercise live account editing before rebuilding the service from disk.
+	code, edited, _ := accountRequest(t, "PATCH", setup.URL+"/v1/accounts/assistant", map[string]string{"label": "Personal"})
+	if code != 200 || edited.RestartRequired {
+		t.Fatalf("live account edit returned HTTP %d, restart required %v", code, edited.RestartRequired)
+	}
 	saved, err := config.ReadManagedAccounts(path)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(saved) != 1 || saved[0].Label != "Personal" || saved[0].MuseIdentity == "" {
+		t.Fatal("edited assistant did not persist")
 	}
 	base.Providers = nil
 	base.RunArtifactsDir = t.TempDir()

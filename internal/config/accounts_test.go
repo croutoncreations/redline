@@ -365,7 +365,11 @@ func TestMuseRequiresSingleLinkedNativeAccount(t *testing.T) {
 	if _, err := cfg.WithManagedAccounts([]config.ManagedAccount{a, other}); err == nil {
 		t.Fatal("duplicate allowed")
 	}
-	for _, invalid := range []config.ManagedAccount{{Provider: "muse", ID: "assistant"}, {Provider: "muse", ID: "assistant", MuseIdentity: "linked", UsageSource: "auto"}} {
+	for _, invalid := range []config.ManagedAccount{
+		{Provider: "muse", ID: "assistant"},
+		{Provider: "muse", ID: "assistant", MuseIdentity: "linked", UsageSource: "auto"},
+		{Provider: "muse", ID: "assistant", MuseIdentity: "linked", OpenUsageCard: "other"},
+	} {
 		if _, err := cfg.WithManagedAccounts([]config.ManagedAccount{invalid}); err == nil {
 			t.Fatal("invalid account allowed")
 		}

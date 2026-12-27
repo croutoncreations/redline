@@ -62,3 +62,25 @@ test('desktop and mobile Muse cards show one weekly balance and reset', () => {
     assert.doesNotMatch(card, /5h|5-hour|Session|codex\.svg/);
   }
 });
+
+test('queue dashboard and detail sheet use a weekly-only ring for Muse', () => {
+  const context = vm.createContext({
+    latestDashboard: {generated_at: '2026-12-26T00:38:02Z'},
+    signedOut: () => false, loginCommand: () => '', antigravityPool: () => '',
+    providerPressure: () => ({label: 'Waiting'}), percent: n => Math.round(n * 100),
+    escapeHTML: String, pendingResetNote: () => '',
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../../internal/api/dashboard/capacity.js'), 'utf8'), context);
+  const account = {id: 'personal', provider: 'muse', snapshot: {
+    weekly: {remaining: 0.48, resets_at: '2026-12-30T00:38:02Z'},
+  }};
+  for (const large of [false, true]) {
+    const card = context.ringSummary(account, large);
+    assert.match(card, /48%/);
+    assert.match(card, /4d 0h/);
+    assert.match(card, /Weekly/);
+    assert.doesNotMatch(card + context.ringKey(true), /5h|5-hour|five hour|r="32"/i);
+  }
+  assert.match(context.ringSummary({...account, provider: 'codex'}), /Five hour/);
+  assert.match(context.ringKey(), /5h inside/);
+});
