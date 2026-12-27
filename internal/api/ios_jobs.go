@@ -38,14 +38,25 @@ func iosUnpinnedAgent(t domain.Task, p domain.ExecutionProfile) bool {
 			return true
 		}
 		for _, arg := range p.HarnessArgs {
-			name, _, _ := strings.Cut(arg, "=")
+			name, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(arg)), "=")
+			if strings.HasPrefix(name, "-m") {
+				return true
+			}
 			switch name {
-			case "-m", "--provider", "--model", "--models", "--agent", "--config", "--config-file":
+			case "--provider", "--model", "--models", "--agent", "--config", "--config-file", "--profile":
 				return true
 			}
 		}
-	case "command":
-		for _, word := range strings.FieldsFunc(strings.ToLower(p.HarnessCommand), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_' }) {
+	}
+	// Hooks can hand off a job to a different agent after hitting a limit.
+	for _, cmd := range []string{p.HarnessCommand, p.PrepareCommand, p.FinalizeCommand, p.OnUsageLimitCommand} {
+		if cmd == "" {
+			continue
+		}
+		if iosRestrictedExecution(cmd) {
+			return true
+		}
+		for _, word := range strings.FieldsFunc(strings.ToLower(cmd), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_' }) {
 			switch word {
 			case "pi", "pi-coding-agent", "opencode", "opencode-ai", "hermes", "hermes-agent":
 				return true
@@ -57,7 +68,11 @@ func iosUnpinnedAgent(t domain.Task, p domain.ExecutionProfile) bool {
 
 func iosExplicitRoute(value string) bool {
 	for _, part := range strings.Split(value, "/") {
-		switch strings.TrimSpace(part) {
+		segment, _, _ := strings.Cut(strings.TrimSpace(part), ":")
+		if strings.HasPrefix(segment, "auto-") {
+			return false
+		}
+		switch segment {
 		case "", "auto", "default":
 			return false
 		}
@@ -83,7 +98,7 @@ func (s *Server) iosTaskMatches(ctx context.Context, t domain.Task, p domain.Exe
 
 func (s *Server) iosProfileMatches(ctx context.Context, t domain.Task, p domain.ExecutionProfile) bool {
 	if t.ExecutionProfileID != p.ID || !s.iosAllowedAccount(p.ProviderAccountID) ||
-		iosRestrictedExecution(p.HarnessType, p.Model, p.HarnessCommand) ||
+		iosRestrictedExecution(p.HarnessType, p.Model) ||
 		iosRestrictedExecution(p.HarnessArgs...) || iosUnpinnedAgent(t, p) {
 		return false
 	}

@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
-- iPhone and iPad now require an updated Redline desktop. They show Claude usage only from an optional local Claude Code status line, in view-only mode. Claude jobs, banked resets, Duet and Anthropic Console balances stay off the phone. Codex banked and announced resets remain available. Manage global scheduling on the Mac when any accounts or jobs are hidden.
+- iPhone and iPad now require an updated Redline desktop. They show Claude usage only from an optional local Claude Code status line, in view-only mode. Claude jobs, banked resets, Duet and Anthropic Console balances stay off the phone. Codex banked and announced resets remain available. Jobs with an external runtime or an ambiguous agent route stay on the Mac. Manage global scheduling on the Mac when any accounts or jobs are hidden.
 
 ### Added
 

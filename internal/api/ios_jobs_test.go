@@ -178,6 +178,9 @@ func TestIOSUnpinnedExecutions(t *testing.T) {
 	}{
 		{"pi", "", "", nil, false},
 		{"pi", "openrouter/openrouter/auto", "", nil, false},
+		{"pi", "openrouter/auto:nitro", "", nil, false},
+		{"opencode", "openai/gpt-5", "", []string{"-mauto"}, false},
+		{"hermes", "openai/gpt-5", "", []string{"--profile", "fallback"}, false},
 		{"opencode", "openai/gpt-5", "", []string{"--agent=custom"}, false},
 		{"pi", "default", "", nil, false},
 		{"pi", "gpt-5", "", nil, false},
@@ -194,6 +197,16 @@ func TestIOSUnpinnedExecutions(t *testing.T) {
 		p := domain.ExecutionProfile{ID: "p", ProviderAccountID: "work", HarnessType: tt.harness, Model: tt.model, HarnessCommand: tt.cmd, HarnessArgs: tt.args}
 		if got := s.iosTaskMatches(ctx, domain.Task{ID: "job", ExecutionProfileID: p.ID}, p); got != tt.want {
 			t.Errorf("%+v: got %v", tt, got)
+		}
+	}
+}
+
+func TestIOSHiddenExecutionHooks(t *testing.T) {
+	s, _, _ := liveServer(t)
+	for _, hook := range []string{"claude -p", "env pi --print", "opencode run"} {
+		p := domain.ExecutionProfile{ID: "p", ProviderAccountID: "other", HarnessType: "codex-cli", OnUsageLimitCommand: hook}
+		if s.iosProfileMatches(t.Context(), domain.Task{ExecutionProfileID: p.ID}, p) {
+			t.Errorf("allowed hidden fallback %q", hook)
 		}
 	}
 }
