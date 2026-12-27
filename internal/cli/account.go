@@ -256,14 +256,14 @@ func runAccount(client apiclient.Client, args []string, stdout, stderr io.Writer
 		}
 		return accountChange(client, method, path, body, id, args[0], *jsonOutput, stdout, stderr)
 	case "disable", "enable":
-		if len(args) < 2 {
+		if len(args) != 2 {
 			fmt.Fprintf(stderr, "usage: redline account %s <id>\n", args[0])
 			return 1
 		}
 		return accountChange(client, http.MethodPatch, "/v1/accounts/"+url.PathEscape(args[1]),
 			map[string]any{"disabled": args[0] == "disable"}, args[1], args[0], false, stdout, stderr)
 	case "remove":
-		if len(args) < 2 {
+		if len(args) != 2 {
 			fmt.Fprintln(stderr, "usage: redline account remove <id>")
 			return 1
 		}
