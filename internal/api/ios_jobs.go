@@ -12,8 +12,8 @@ import (
 // An account's configured provider is necessary but not sufficient. A custom
 // harness can target another provider, and a run can report a different model
 // than the one selected on the profile.
-func iosRestrictedExecution(provider, model string) bool {
-	for _, name := range []string{provider, model} {
+func iosRestrictedExecution(fields ...string) bool {
+	for _, name := range fields {
 		key := strings.ToLower(strings.TrimSpace(name))
 		if (key != "" && iosRestricted(key)) || strings.Contains(key, "claude") || strings.Contains(key, "anthropic") {
 			return true
@@ -23,7 +23,7 @@ func iosRestrictedExecution(provider, model string) bool {
 }
 
 func (s *Server) iosTaskMatches(ctx context.Context, t domain.Task, p domain.ExecutionProfile) bool {
-	if t.ExecutionProfileID != p.ID || !s.iosAllowedAccount(p.ProviderAccountID) || iosRestrictedExecution(p.HarnessType, p.Model) {
+	if t.ExecutionProfileID != p.ID || !s.iosAllowedAccount(p.ProviderAccountID) || iosRestrictedExecution(p.HarnessType, p.Model, p.HarnessCommand) || iosRestrictedExecution(p.HarnessArgs...) {
 		return false
 	}
 	// An edited job can still have a workspace kept by its previous provider.
@@ -34,13 +34,24 @@ func (s *Server) iosTaskMatches(ctx context.Context, t domain.Task, p domain.Exe
 	return true
 }
 
-func (s *Server) iosTaskAccount(ctx context.Context, id string) string {
+func (s *Server) iosTaskBinding(ctx context.Context, id string) (domain.ExecutionProfile, string, error) {
 	t, err := s.store.GetTask(ctx, id)
 	if err != nil {
-		return ""
+		return domain.ExecutionProfile{}, "", err
 	}
 	p, err := s.store.GetProfile(ctx, t.ExecutionProfileID)
-	if err != nil || !s.iosTaskMatches(ctx, t, p) {
+	if err != nil {
+		return domain.ExecutionProfile{}, "", err
+	}
+	if !s.iosTaskMatches(ctx, t, p) {
+		return domain.ExecutionProfile{}, "", store.ErrNotFound
+	}
+	return p, t.ResumeRunID, nil
+}
+
+func (s *Server) iosTaskAccount(ctx context.Context, id string) string {
+	p, _, err := s.iosTaskBinding(ctx, id)
+	if err != nil {
 		return ""
 	}
 	return p.ProviderAccountID

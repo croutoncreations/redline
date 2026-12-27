@@ -360,11 +360,39 @@ func (d *DB) GetTask(ctx context.Context, id string) (domain.Task, error) {
 }
 
 func (d *DB) SetTaskControl(ctx context.Context, id, action string, now time.Time) error {
+	return d.setTaskControl(ctx, id, action, now, nil, "")
+}
+
+// SetTaskControlForProfile checks the reviewed routing fields in the same
+// transaction as the mutation. A profile or continuation can be reassigned
+// between the client's authorization check and the control request.
+func (d *DB) SetTaskControlForProfile(ctx context.Context, id, action string, now time.Time, profile domain.ExecutionProfile, resumeID string) error {
+	return d.setTaskControl(ctx, id, action, now, &profile, resumeID)
+}
+
+func (d *DB) setTaskControl(ctx context.Context, id, action string, now time.Time, profile *domain.ExecutionProfile, resumeID string) error {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin task control: %w", err)
 	}
 	defer tx.Rollback()
+	if profile != nil {
+		args, err := json.Marshal(profile.HarnessArgs)
+		if err != nil {
+			return err
+		}
+		var matched int
+		err = tx.QueryRowContext(ctx, `SELECT 1 FROM tasks t JOIN execution_profiles p ON p.id=t.execution_profile_id
+WHERE t.id=? AND t.resume_run_id=? AND p.id=? AND p.provider_account_id=? AND p.harness_type=?
+AND p.model=? AND p.harness_command=? AND p.harness_args_json=?`,
+			id, resumeID, profile.ID, profile.ProviderAccountID, profile.HarnessType, profile.Model, profile.HarnessCommand, string(args)).Scan(&matched)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("check task control binding: %w", err)
+		}
+	}
 	var result sql.Result
 	switch action {
 	case "disable":

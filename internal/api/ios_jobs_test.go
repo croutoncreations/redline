@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/croutoncreations/redline/internal/config"
 	"github.com/croutoncreations/redline/internal/domain"
+	"github.com/croutoncreations/redline/internal/store"
 	"github.com/croutoncreations/redline/internal/store/storetest"
 )
 
@@ -32,9 +34,18 @@ func TestIOSJobScope(t *testing.T) {
 		{"secret-old", "removed", "codex-cli", "", ""},
 		{"secret-mixed", "work", "claude-code", "", ""},
 		{"secret-model", "work", "pi", "", "claude-opus"},
+		{"secret-route", "work", "pi", "", "gpt-5"},
+		{"secret-cmd", "work", "command", "", ""},
+		{"secret-prior", "personal", "codex-cli", "", ""},
 		{"rerouted", "work", "pi", "anthropic", ""},
 	} {
 		p := domain.ExecutionProfile{ID: "p-" + spec.id, ProviderAccountID: spec.account, HarnessType: spec.harness, Model: spec.model, WorkspaceProvider: "existing-directory"}
+		switch spec.id {
+		case "secret-route":
+			p.HarnessArgs = []string{"--provider", "Anthropic"}
+		case "secret-cmd":
+			p.HarnessCommand = "/usr/bin/env claude -p"
+		}
 		if err := db.CreateProfile(ctx, p, now); err != nil {
 			t.Fatal(err)
 		}
@@ -50,6 +61,26 @@ func TestIOSJobScope(t *testing.T) {
 		if err := db.CompleteRun(ctx, id, domain.RunCompletion{State: domain.RunCompleted, ActualProvider: spec.actual, Summary: spec.id}, started); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// Reassigning a profile cannot transfer access to the old runs. A control
+	// that raced this edit must not mutate the replacement job binding either.
+	old, err := db.GetProfile(ctx, "p-secret-prior")
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := old
+	replacement.ProviderAccountID = "work"
+	if err := db.UpdateProfile(ctx, replacement); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetTaskControlForProfile(ctx, "secret-prior", "disable", now, old, ""); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("stale binding mutated task: %v", err)
+	}
+	if s.iosAllowedRun(ctx, "r-secret-prior") {
+		t.Fatal("reassignment exposed prior run")
+	}
+	if err := db.UpdateProfile(ctx, old); err != nil {
+		t.Fatal(err)
 	}
 	request := func(scoped bool, method, path string, want int) string {
 		t.Helper()
@@ -75,7 +106,7 @@ func TestIOSJobScope(t *testing.T) {
 			t.Fatalf("desktop %s missing restricted record: %s", path, got)
 		}
 	}
-	for _, id := range []string{"secret", "secret-key", "secret-pair", "secret-mixed", "secret-model", "secret-old"} {
+	for _, id := range []string{"secret", "secret-key", "secret-pair", "secret-mixed", "secret-model", "secret-old", "secret-route", "secret-cmd"} {
 		for _, control := range []string{"disable", "enable", "dispatch"} {
 			request(true, "POST", "/v1/tasks/"+id+"/"+control, http.StatusNotFound)
 		}
@@ -84,7 +115,7 @@ func TestIOSJobScope(t *testing.T) {
 			t.Fatalf("changed %s: %v", id, err)
 		}
 	}
-	for _, id := range []string{"secret", "secret-key", "secret-pair", "secret-mixed", "secret-model", "secret-old", "rerouted"} {
+	for _, id := range []string{"secret", "secret-key", "secret-pair", "secret-mixed", "secret-model", "secret-old", "secret-route", "secret-cmd", "rerouted"} {
 		for _, suffix := range []string{"", "/events", "/logs"} {
 			request(true, "GET", "/v1/runs/r-"+id+suffix, http.StatusNotFound)
 		}
