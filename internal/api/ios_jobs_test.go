@@ -182,6 +182,7 @@ func TestIOSUnpinnedExecutions(t *testing.T) {
 		{"hermes", "default", "", nil, false},
 		{"command", "", "/opt/homebrew/bin/pi --print", nil, false},
 		{"command", "", "env opencode run", nil, false},
+		{"command", "", "npx @mariozechner/pi-coding-agent", nil, false},
 		{"command", "", "./scripts/assemble", nil, true},
 		{"codex-cli", "", "", nil, true},
 	} {

@@ -46,7 +46,7 @@ func iosUnpinnedAgent(t domain.Task, p domain.ExecutionProfile) bool {
 	case "command":
 		for _, word := range strings.FieldsFunc(strings.ToLower(p.HarnessCommand), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_' }) {
 			switch word {
-			case "pi", "opencode", "hermes":
+			case "pi", "pi-coding-agent", "opencode", "opencode-ai", "hermes", "hermes-agent":
 				return true
 			}
 		}
