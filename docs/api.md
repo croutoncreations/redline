@@ -70,6 +70,30 @@ body `{"name":"Pixel 9","kind":"mobile"}`, response `201`
 before device sessions hold the owner token; they call this once to move to a scoped, revocable
 credential without re-pairing. A device session calling it gets `403`.
 
+## Pairing status and relay management
+
+All of these are owner only; a paired device gets `403`.
+
+`GET /v1/pairing/status` takes the pairing token in an `X-Redline-Pairing-Token` header (never a
+path or query string) and returns `{"status":"pending"|"redeemed"|"expired"}`; a missing header is
+`400`. The Mac app uses it to see whether a phone has redeemed the code.
+
+The `/v1/relay/*` endpoints back `redline relay` and the dashboard's relay settings; every one
+returns `503` (`management_unavailable`) when the service cannot manage the relay.
+`GET /v1/relay/status` returns the relay state. `POST /v1/relay/configure` takes
+`{"mode":"hosted"|"self_hosted"|"off","url","license_key","label"}` and returns the new state; the
+key is never echoed. `hosted` rejects a `url`, and a switch to it from another mode needs an
+explicit `license_key` even when one is saved (`license_key_required`, `409`). `self_hosted`
+requires a custom `url` and rejects a `license_key`. `off` rejects all three of `url`,
+`license_key` and `label`. A request that breaks these rules gets `400` (`invalid_request`). `GET /v1/relay/devices` returns
+`{"devices":[...]}`, the Macs activated on the license, and `DELETE /v1/relay/devices/{id}` removes
+one (`204`). `POST /v1/relay/portal` returns `{"url":"..."}`, a fresh short-lived subscription
+portal link. `POST /v1/relay/deactivate` releases this Mac's seat and returns the state.
+`POST /v1/relay/signin` with `{"label":"..."}` starts the browser sign-in, `GET` reports its
+progress, and `DELETE` cancels it; each returns the sign-in status. Failures use stable `code`
+values with matching HTTP statuses, for example `invalid_key` (`422`), `no_seat` and `lapsed`
+(`409`), `rate_limited` (`429`) and `issuer_unavailable` (`503`).
+
 ## Push registrations
 
 See [push notifications](push-notifications.md) for configuration, privacy, validation, and examples.
@@ -100,6 +124,13 @@ The dashboard at `/` summarizes current provider allowances, the dispatch queue,
 scheduler decisions, and bounded run-log tails. Jobs and execution profiles can be created and
 managed there. A server-sent event stream (`/v1/dashboard/events`) keeps the page current while it
 is open; the aggregate API does not expose task prompts or lifecycle commands.
+
+`GET /v1/dashboard` and `GET /v1/dashboard/events` accept `?fields=` with a comma-separated list of
+top-level members (`providers`, `health`, `scheduler`, `usage_monitor`, `tasks`, `runs`,
+`attempts`, `unread_runs`, `active_policy`, `policies`, `cursor_usage`, `reset_signal`, `demo`,
+`mac_alerts`, `host_os`, `listen_address`, `config_path`) to return only those, which keeps phone and relay
+traffic small. `generated_at` is always included, members that are omitted from the full response
+(such as `reset_signal` when monitoring is off) stay omitted, and an unknown name returns **400**.
 
 `providers[]` is in display order, and clients keep it rather than sorting:
 
@@ -164,8 +195,20 @@ GET  /v1/health/details?window={duration}
 GET  /v1/dashboard
 GET  /v1/dashboard/events
 GET  /v1/cursor-usage
+GET|POST /v1/accounts
+POST /v1/accounts/reload
+PATCH|DELETE /v1/accounts/{account}
+GET  /v1/accounts/discover/{provider}?openusage_url={loopback-url}
 POST /v1/pairing
+GET  /v1/pairing/status
 POST /v1/pairing/redeem
+GET  /v1/relay/status
+POST /v1/relay/configure
+GET  /v1/relay/devices
+DELETE /v1/relay/devices/{id}
+POST /v1/relay/portal
+POST /v1/relay/deactivate
+POST|GET|DELETE /v1/relay/signin
 GET  /v1/devices
 POST /v1/devices/session
 DELETE /v1/devices/{id}
@@ -219,6 +262,8 @@ GET  /v1/runs/{id}/logs?stream={stream}&tail_bytes={n}
 POST /v1/runs/{id}/read
 POST /v1/runs/read-all
 GET  /v1/notifications
+GET  /v1/notifications/mac
+PATCH /v1/notifications/mac
 GET|POST /v1/firesales
 DELETE /v1/firesales/{account}
 ```
@@ -434,3 +479,14 @@ scheduler status. Enabling immediately evaluates eligible jobs across providers.
 leaves active jobs running. The first-job wizard passes `?only_task_id=<id>` when enabling.
 If there is another job, prior run history, or a configuration write conflict, the service
 returns HTTP 409 and keeps scheduling off. Job creation remains a separate operation.
+
+### Mac notification preferences
+
+A loopback owner bearer or a dashboard session opened locally by the owner can read
+`GET /v1/notifications/mac`. It returns a boolean for each of `accounts`, `job_started`,
+`job_completed`, `job_failed`, `banked_resets`, `reset_announcements`, `firesales` and
+`scheduler_errors`. Only scheduler errors default to off. PATCH the same path with
+`{"category":"job_started","enabled":false}` to set one preference and receive the
+updated map. The signed Mac service uses the menu app's preference domain.
+Paired devices cannot change these settings. Demo mode keeps them in memory.
+They do not change OS permission, service delivery hooks or phone preferences.

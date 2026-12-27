@@ -6,13 +6,29 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
 const defaultTimeout = 20 * time.Second
+
+// directGiveUp caps the direct dial and TLS handshake when a relay is
+// available. Reads also use this limit while waiting for response headers.
+const directGiveUp = 5 * time.Second
+
+// relayAwareTransport is used once a relay fallback is installed.
+func relayAwareTransport(headerTimeout time.Duration) *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DialContext = (&net.Dialer{Timeout: directGiveUp, KeepAlive: 30 * time.Second}).DialContext
+	transport.TLSHandshakeTimeout = directGiveUp
+	transport.ResponseHeaderTimeout = headerTimeout
+	return transport
+}
 
 // Only time-boxed push calls set this key. Their direct attempt must leave
 // enough of the overall deadline for a relay fallback; other callers keep the
@@ -25,10 +41,11 @@ type directAttemptTimeoutKey struct{}
 // struct literal and holds no exported fields: gomobile binds methods, not
 // struct internals.
 type Client struct {
-	baseURL    string
-	token      string
-	httpClient *http.Client
-	clock      func() time.Time
+	baseURL        string
+	token          string
+	httpClient     *http.Client
+	writeTransport *http.Transport
+	clock          func() time.Time
 	// relay carries requests when the direct route is unreachable. Nil means
 	// direct only, which is every desktop paired before relays existed.
 	relay RelayFallback
@@ -187,6 +204,21 @@ func markRelayed(ctx context.Context) {
 func (c *Client) SetRelayFallback(fallback RelayFallback) {
 	c.relay = fallback
 	c.relayFull = nil
+	c.boundDirectAttempts()
+}
+
+// boundDirectAttempts makes a silent direct route give way to the relay
+// quickly. A transport a test injected is left alone.
+func (c *Client) boundDirectAttempts() {
+	if c.httpClient.Transport == nil {
+		c.httpClient.Transport = relayAwareTransport(directGiveUp)
+		// A connected write cannot fall back. Let it use the full request
+		// deadline, with a separate pool so concurrent reads stay bounded.
+		c.writeTransport = relayAwareTransport(0)
+		// A stale socket from a prior network would count as connected and
+		// suppress safe fallback. Establish a fresh route for each command.
+		c.writeTransport.DisableKeepAlives = true
+	}
 }
 
 // SetRelayFallbackFull installs a fallback that carries the desktop's headers
@@ -198,6 +230,7 @@ func (c *Client) SetRelayFallback(fallback RelayFallback) {
 func (c *Client) SetRelayFallbackFull(fallback RelayFallbackFull) {
 	c.relay = fallback
 	c.relayFull = fallback
+	c.boundDirectAttempts()
 }
 
 // NewClient returns a client for the given Redline base URL and bearer token.
@@ -319,25 +352,35 @@ func (c *Client) send(ctx context.Context, method, path string, body any) (*http
 		request.Header.Set("Authorization", "Bearer "+c.token)
 	}
 
-	httpClient := c.httpClient
+	// Keep per-request timeout and redirect policies off the shared client.
+	httpClient := *c.httpClient
 	if timeout, ok := ctx.Value(directAttemptTimeoutKey{}).(time.Duration); ok {
-		// A per-request copy preserves the shared transport without changing
-		// timeouts for concurrent screen refreshes. net/http keeps this timer
-		// alive until the response body is closed, not just until headers arrive.
-		timed := *httpClient
-		timed.Timeout = timeout
-		httpClient = &timed
+		httpClient.Timeout = timeout
+	}
+	readOnly := method == http.MethodGet || method == http.MethodHead
+	var acquiring, connected atomic.Bool
+	if !readOnly {
+		if c.writeTransport != nil {
+			httpClient.Transport = c.writeTransport
+		}
+		// A 307/308 would otherwise replay the same mutation automatically.
+		httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		if c.relay != nil {
+			// GotConn runs before any request bytes can be sent. Waiting for
+			// WroteRequest would miss partial writes and late callbacks. Require
+			// GetConn too so an untraced transport fails closed.
+			trace := &httptrace.ClientTrace{
+				GetConn: func(string) { acquiring.Store(true) },
+				GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+			}
+			request = request.WithContext(httptrace.WithClientTrace(request.Context(), trace))
+		}
 	}
 	response, err := httpClient.Do(request)
 	if err != nil {
-		// The direct route is unreachable. If a relay is configured, try it
-		// before giving up: this is the whole point of having one, and it is
-		// exactly the case where the phone has left the tailnet.
-		//
-		// Only transport failures fall back. An HTTP error response means the
-		// desktop answered, so the relay would only reach the same desktop and
-		// get the same answer more slowly.
-		if c.relay != nil {
+		// Once connected the desktop may have committed the change even if
+		// its response timed out. Only reads can safely retry in that case.
+		if c.relay != nil && ctx.Err() == nil && (readOnly || (acquiring.Load() && !connected.Load())) {
 			if relayed, relayErr := c.relayRequestWithContext(ctx, method, path, body); relayErr == nil {
 				markRelayed(ctx)
 				return relayed, nil

@@ -32,6 +32,7 @@ import (
 var dashboardFiles embed.FS
 
 type dashboardResponse struct {
+	MacAlerts     bool                     `json:"mac_alerts,omitempty"`
 	ResetSignal   *resetsignal.State       `json:"reset_signal,omitempty"`
 	ListenAddress string                   `json:"listen_address,omitempty"`
 	HostOS        string                   `json:"host_os"`
@@ -228,6 +229,10 @@ func (s *Server) dashboardPage(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) dashboardAsset(w http.ResponseWriter, r *http.Request) {
 	switch r.PathValue("asset") {
+	case "blend.css":
+		s.serveDashboardFile(w, "dashboard/blend.css", "text/css; charset=utf-8")
+	case "blend.js", "capacity.js":
+		s.serveDashboardFile(w, "dashboard/"+r.PathValue("asset"), "text/javascript; charset=utf-8")
 	case "dashboard.css":
 		s.serveDashboardFile(w, "dashboard/dashboard.css", "text/css; charset=utf-8")
 	case "dashboard.js":
@@ -236,6 +241,8 @@ func (s *Server) dashboardAsset(w http.ResponseWriter, r *http.Request) {
 		s.serveDashboardFile(w, "dashboard/efficiency.css", "text/css; charset=utf-8")
 	case "efficiency.js":
 		s.serveDashboardFile(w, "dashboard/efficiency.js", "text/javascript; charset=utf-8")
+	case "speedometer.svg":
+		s.serveDashboardFile(w, "dashboard/speedometer.svg", "image/svg+xml")
 	case "claude.svg":
 		s.serveDashboardFile(w, "dashboard/claude.svg", "image/svg+xml")
 	case "codex.svg":
@@ -306,18 +313,23 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 // Enumerated rather than derived by reflection so an unknown name is an error
 // the caller sees immediately, instead of a silent empty response.
 var dashboardFields = map[string]bool{
-	"active_policy": true,
-	"policies":      true,
-	"health":        true,
-	"scheduler":     true,
-	"usage_monitor": true,
-	"providers":     true,
-	"tasks":         true,
-	"runs":          true,
-	"attempts":      true,
-	"unread_runs":   true,
-	"demo":          true,
-	"cursor_usage":  true,
+	"active_policy":  true,
+	"policies":       true,
+	"health":         true,
+	"scheduler":      true,
+	"usage_monitor":  true,
+	"providers":      true,
+	"tasks":          true,
+	"runs":           true,
+	"attempts":       true,
+	"unread_runs":    true,
+	"demo":           true,
+	"cursor_usage":   true,
+	"reset_signal":   true,
+	"host_os":        true,
+	"mac_alerts":     true,
+	"listen_address": true,
+	"config_path":    true,
 }
 
 // parseDashboardFields reads the fields selector, returning nil when the caller
@@ -381,6 +393,25 @@ func selectDashboardFields(result dashboardResponse, fields map[string]bool) map
 			// Omitted when Cursor usage is off, like the unfiltered response.
 			if result.CursorUsage != nil {
 				selected[name] = result.CursorUsage
+			}
+		case "reset_signal":
+			// Omitted when reset-signal monitoring is off, like the unfiltered response.
+			if result.ResetSignal != nil {
+				selected[name] = result.ResetSignal
+			}
+		case "mac_alerts":
+			if result.MacAlerts {
+				selected[name] = true
+			}
+		case "host_os":
+			selected[name] = result.HostOS
+		case "listen_address":
+			if result.ListenAddress != "" {
+				selected[name] = result.ListenAddress
+			}
+		case "config_path":
+			if result.ConfigPath != "" {
+				selected[name] = result.ConfigPath
 			}
 		case "demo":
 			// Only present in a demo build, and omitted rather than sent as
@@ -464,6 +495,7 @@ func (s *Server) buildDashboard(ctx context.Context) (dashboardResponse, error) 
 	}
 	result := dashboardResponse{
 		ConfigPath: s.cfg().SourcePath, ListenAddress: s.cfg().ListenAddress, HostOS: runtime.GOOS,
+		MacAlerts:   macAlertsAvailable || s.macAlertSettings.demo != nil,
 		GeneratedAt: s.now(), ActivePolicy: s.cfg().ActivePolicy,
 		Policies:  s.cfg().Policies,
 		Scheduler: s.scheduler.Status(), UsageMonitor: s.usageMonitor.Status(),

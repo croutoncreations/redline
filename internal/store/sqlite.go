@@ -67,6 +67,13 @@ func Open(path string) (*DB, error) {
 		database.Close()
 		return nil, err
 	}
+	// Older desktops retained push tokens when revoking a session. Prune
+	// those records on open, including after a downgrade and re-upgrade.
+	if _, err := database.Exec(`DELETE FROM push_registrations WHERE device_session_id IN
+		(SELECT id FROM device_sessions WHERE revoked_at IS NOT NULL)`); err != nil {
+		database.Close()
+		return nil, fmt.Errorf("prune revoked push registrations: %w", err)
+	}
 	return store, nil
 }
 
@@ -922,6 +929,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS manual_firesales_active ON manual_firesales(pr
 		return err
 	}
 	if err := recordMigration(ctx, tx, 52, "banked reset settings"); err != nil {
+		return err
+	}
+	// Existing registrations receive every category until the device opts out.
+	if err := addColumnIfMissing(ctx, tx, "push_registrations", "muted", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := recordMigration(ctx, tx, 53, "per-device push categories"); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

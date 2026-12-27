@@ -9,12 +9,17 @@ module.exports = defineConfig({
   projects: [
     {
       name: 'desktop',
-      testMatch: /dashboard(?:-cursor(?:-provider)?|-antigravity-provider|-accounts|-account-settings|-api-credits|-claude-credits|-efficiency)?\.spec\.js|screenshots\.spec\.js/,
+      testMatch: /dashboard(?:-blend|-cursor(?:-provider)?|-antigravity-provider|-accounts|-account-settings|-api-credits|-claude-credits|-efficiency)?\.spec\.js|screenshots\.spec\.js/,
       use: {
         browserName: 'chromium',
         headless: true,
         viewport: { width: 1280, height: 900 },
       },
+    },
+    {
+      name: 'queue',
+      testMatch: /dashboard-(?:efficiency|account-settings)\.spec\.js/,
+      use: { browserName: 'chromium', headless: true, viewport: { width: 1280, height: 900 } },
     },
     {
       name: 'mobile',
