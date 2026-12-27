@@ -22,10 +22,16 @@ final class SessionIsolationTests: XCTestCase {
     }
 
     func testHostedQueueStartsOnPersonalAndPreservesExplicitSelection() throws {
-        let view = try MobileJSON.decode(UsageView.self, from: #"{"providers":[{"id":"side","provider":"claude","label":"Side","stale":true},{"id":"claude-main","provider":"claude","label":"Personal"}]}"#)
-        XCTAssertEqual(AppModel.queueAccount(in: view, selected: "", hosted: true), "claude-main")
+        let view = try MobileJSON.decode(UsageView.self, from: #"{"providers":[{"id":"view","provider":"claude","label":"Status line"},{"id":"side","provider":"codex","label":"Side","stale":true},{"id":"codex-main","provider":"codex","label":"Personal"}]}"#)
+        XCTAssertEqual(AppModel.queueAccount(in: view, selected: "", hosted: true), "codex-main")
+        XCTAssertEqual(AppModel.queueAccount(in: view, selected: "view", hosted: false), "side")
         XCTAssertEqual(AppModel.queueAccount(in: view, selected: "side", hosted: true), "side")
         XCTAssertEqual(AppModel.queueAccount(in: view, selected: "", hosted: false), "side")
+    }
+
+    func testStatusLineOnlyDesktopHasNoQueueSelection() throws {
+        let view = try MobileJSON.decode(UsageView.self, from: #"{"providers":[{"id":"only","provider":"claude","label":"Status line"}]}"#)
+        XCTAssertEqual(AppModel.queueAccount(in: view, selected: "only", hosted: false), "")
     }
 
     func testPendingNotificationNavigatesExactlyOnceOnSessionAppearance() async throws {

@@ -27,7 +27,7 @@ final class CapacityRingsModelsTests: XCTestCase {
         XCTAssertEqual(providerDisplayName("antigravity"), "Antigravity")
         XCTAssertEqual(providerGlyph("antigravity"), "Ag")
     }
-    private func account(_ id: String, provider: String = "claude", weekly: Int? = 60, session: Int? = 70,
+    private func account(_ id: String, provider: String = "codex", weekly: Int? = 60, session: Int? = 70,
                          decision: String = "RUN", paused: Bool = false, status: String = "ok", extra: [String: Any] = [:]) -> ProviderUsage {
         var object: [String: Any] = ["id": id, "provider": provider, "label": id, "account_status": status, "paused": paused,
                                      "scheduling": ["decision": decision]]
@@ -120,6 +120,20 @@ final class CapacityRingsModelsTests: XCTestCase {
         XCTAssertEqual(providerDisplayName("cursor"), "Cursor")
     }
 
+    func testStatusLineNeverEnablesControlsOrCountsAsDispatching() {
+        let claude = account("Work", provider: "claude", extra: ["stale": true, "stale_reason": "Status line only"])
+        XCTAssertEqual(tileStatus(claude).label, "View only")
+        XCTAssertFalse(claude.needsAttention)
+        XCTAssertNil(resetChip(account("Work", provider: "claude", extra: ["banked_resets": 4])))
+        XCTAssertEqual(capacitySummary([claude]).dispatching, 0)
+        XCTAssertFalse(account("other", provider: "CLAUDE").allowsControls)
+        XCTAssertFalse(allowsAccountControls(" Anthropic "))
+        XCTAssertFalse(allowsAccountControls(""))
+        XCTAssertFalse(account("other", provider: "duet").allowsControls)
+        XCTAssertFalse(account("other", provider: "anthropic-api-credits").allowsControls)
+        XCTAssertTrue(account("main", provider: "codex").allowsControls)
+    }
+
     func testStatusFollowsDispatchNotUsage() {
         XCTAssertEqual(tileStatus(account("a", weekly: 5)).label, "Eligible")
         XCTAssertEqual(tileStatus(account("a", weekly: 0, decision: "WAIT")).label, "Held · used up")
@@ -142,7 +156,7 @@ final class CapacityRingsModelsTests: XCTestCase {
     }
 
     func testFiltersOnlyForAMixedFleet() {
-        let claudes = (1...8).map { account("c\($0)") }
+        let claudes = (1...8).map { account("c\($0)", provider: "claude") }
         XCTAssertFalse(showProviderFilters(claudes))
         XCTAssertTrue(showProviderFilters(claudes + [account("x", provider: "codex")]))
         XCTAssertFalse(showProviderFilters([account("a"), account("b", provider: "codex")]))
@@ -180,9 +194,9 @@ final class CapacityRingsModelsTests: XCTestCase {
     }
 
     func testTileSentenceReadsStatusChipAndWindows() {
-        let studio = account("Studio", extra: ["plan": "Max 20x", "banked_resets": 2])
+        let studio = account("Studio", extra: ["plan": "Pro", "banked_resets": 2])
         XCTAssertEqual(tileSentence(studio),
-                       "Studio, Claude Max 20x. Eligible. 2 banked resets. Weekly 60 percent left, resets in 1h, on pace. 5-hour 70 percent left, resets in 10m, on pace.")
+                       "Studio, Codex Pro. Eligible. 2 banked resets. Weekly 60 percent left, resets in 1h, on pace. 5-hour 70 percent left, resets in 10m, on pace.")
     }
 
     func testCountdownKeepsTheUnitBelow() {

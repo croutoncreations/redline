@@ -60,9 +60,9 @@ private struct ClassicAccountCard: View {
                         if let plan = account.plan { Text(plan).font(.caption).foregroundStyle(.secondary) }
                     }
                     Spacer()
-                    Text(old ? "Last received" : tileStatus(account).label).font(.caption.weight(.medium)).foregroundStyle(old ? Color.secondary : account.needsAttention ? Palette.amber : Palette.good)
+                    Text(old && account.allowsControls ? "Last received" : tileStatus(account, stale: model.snapshotStale).label).font(.caption.weight(.medium)).foregroundStyle(old ? Color.secondary : account.needsAttention ? Palette.amber : Palette.good)
                 }
-                if let error = account.error ?? account.staleReason, !error.isEmpty { Text(error).font(.caption).foregroundStyle(Palette.amber).lineLimit(2) }
+                if account.allowsControls, let error = account.error ?? account.staleReason, !error.isEmpty { Text(error).font(.caption).foregroundStyle(Palette.amber).lineLimit(2) }
                 FiresaleMarker(view: model.firesaleData, account: account.id, stale: old || model.firesalesError != nil)
                 if let credits = account.credits {
                     Text(credits.headline).font(.title2.weight(.semibold))
@@ -75,10 +75,12 @@ private struct ClassicAccountCard: View {
                         meter("5-hour", window: session, marks: account.scheduling?.reservePercent.map { [$0] } ?? [])
                     } else { Text(account.sessionUnknown == true ? "5-hour allowance could not be read" : "No 5-hour window reported").font(.caption).foregroundStyle(.secondary) }
                 }
-                if let resets = account.resetCredits?.available ?? account.bankedResets, resets > 0 { Label("\(resets) banked resets", systemImage: "arrow.counterclockwise").font(.caption).foregroundStyle(Palette.amber) }
+                if account.allowsControls, let resets = account.resetCredits?.available ?? account.bankedResets, resets > 0 { Label("\(resets) banked resets", systemImage: "arrow.counterclockwise").font(.caption).foregroundStyle(Palette.amber) }
                 HStack {
                     NavigationLink("Details") { AccountDetail(model: model, accountId: account.id) }.accessibilityIdentifier("account-\(account.id)")
-                    Button("View queue") { model.selectedAccount = account.id; model.tab = .queue }.accessibilityIdentifier("classic-queue-\(account.id)")
+                    if account.allowsControls {
+                        Button("View queue") { model.selectedAccount = account.id; model.tab = .queue }.accessibilityIdentifier("classic-queue-\(account.id)")
+                    }
                 }.buttonStyle(.bordered)
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -86,7 +88,7 @@ private struct ClassicAccountCard: View {
     private func meter(_ name: String, window: AllowanceWindow, marks: [Int]) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             UsageMeter(label: name, percent: window.remainingPercent, elapsed: window.notStarted == true ? nil : window.elapsedPercent, stale: old, marks: marks)
-            if !old {
+            if !old || (!account.allowsControls && !model.snapshotStale) {
                 TimelineView(.periodic(from: .now, by: 60)) { context in Text(DisplayTime.remaining(window, now: context.date)).font(.caption).foregroundStyle(.secondary) }
             }
         }
