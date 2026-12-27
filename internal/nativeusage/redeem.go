@@ -60,6 +60,7 @@ func (r RedeemResult) MarshalJSON() ([]byte, error) {
 }
 
 type Redeemer struct {
+	appServer   CodexAppServer
 	credentials ReadOnlyCredentials
 	httpClient  *http.Client
 	// These overrides are deliberately private: bearer tokens must never be
@@ -91,6 +92,19 @@ func (r *Redeemer) Prepare(ctx context.Context, provider config.Provider, resetI
 	if dryRun {
 		return dryRequest(name, req), nil
 	}
+	if name == "codex" && provider.CodexAppServer {
+		s, err := r.appServer.open(ctx, provider)
+		if err != nil {
+			return req, err
+		}
+		defer s.close()
+		account, err := s.redemptionAccount()
+		if err != nil {
+			return req, err
+		}
+		req.RequestID = codexRequestKey(account, resetID)
+		return req, nil
+	}
 	if name == "codex" {
 		credential, err := r.credential(ctx, name, provider)
 		if err != nil {
@@ -100,7 +114,7 @@ func (r *Redeemer) Prepare(ctx context.Context, provider config.Provider, resetI
 		if account == "" {
 			account = "local"
 		}
-		req.RequestID = uuid.NewSHA1(redemptionNamespace, []byte(account+":"+resetID)).String()
+		req.RequestID = codexRequestKey(account, resetID)
 	}
 	return req, nil
 }
@@ -167,6 +181,9 @@ func (r *Redeemer) Redeem(ctx context.Context, provider config.Provider, req Red
 	result := RedeemResult{Outcome: "failed", ResetID: req.ResetID, RequestID: req.RequestID}
 	if !requestIDPattern.MatchString(req.RequestID) || (name == "claude" && !grantIDPattern.MatchString(req.ResetID)) || req.ResetID == "" {
 		return result, fmt.Errorf("invalid reset id or request id")
+	}
+	if name == "codex" && provider.CodexAppServer {
+		return r.appServer.redeem(ctx, provider, req, result)
 	}
 	credential, err := r.credential(ctx, name, provider)
 	if err != nil {
