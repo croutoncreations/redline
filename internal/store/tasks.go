@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/croutoncreations/redline/internal/domain"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 func (d *DB) CreateProfile(ctx context.Context, p domain.ExecutionProfile, now time.Time) error {
@@ -33,9 +35,18 @@ prepare_command, finalize_command, on_usage_limit_command, retry_after_usage_lim
 		p.PrepareCommand, p.FinalizeCommand, p.OnUsageLimitCommand, p.RetryAfterUsageLimit, formatTime(now),
 	)
 	if err != nil {
-		return fmt.Errorf("create execution profile: %w", err)
+		return createError("execution profile", p.ID, err)
 	}
 	return nil
+}
+
+// createError reports a taken ID as a conflict rather than a storage failure.
+func createError(kind, id string, err error) error {
+	var sqliteErr *sqlite.Error
+	if errors.As(err, &sqliteErr) && sqliteErr.Code() == sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY {
+		return fmt.Errorf("%w: %s %q already exists", ErrConflict, kind, id)
+	}
+	return fmt.Errorf("create %s: %w", kind, err)
 }
 
 func (d *DB) UpdateProfile(ctx context.Context, p domain.ExecutionProfile) error {
@@ -221,7 +232,7 @@ last_started_at, last_completed_at, last_successful_source_revision, created_at,
 		task.LastSuccessfulSourceRevision, formatTime(now), formatTime(now),
 	)
 	if err != nil {
-		return fmt.Errorf("create task: %w", err)
+		return createError("task", task.ID, err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit task creation: %w", err)

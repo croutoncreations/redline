@@ -21,6 +21,8 @@ public enum ProviderRecovery {
             "claude auth login"
         case "codex", "openai":
             "codex login"
+        case "muse":
+            "muse-cli auth export"
         case "cursor":
             "agent login"
         case "antigravity":
