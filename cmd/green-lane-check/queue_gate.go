@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/croutoncreations/redline/internal/greenlane"
@@ -339,6 +340,7 @@ func (c *GitHubClient) changedFilesByTrees(ctx context.Context, from, to string)
 			out = append(out, p)
 		}
 	}
+	sort.Strings(out)
 	return out, true
 }
 

@@ -290,7 +290,7 @@ To leave queue mode, delete the variable first, then disable that ruleset.
 
 - Checks the latest completed `CI` run on the exact current `main` tip first; if `main` CI is not green on that tip, it pauses without updating any PR branches.
 - Once `main` CI is green (triggered hourly at `:17`, by manual dispatch, or when `CI` on `main` completes successfully), it mints the Green Lane App token (scoped only to `contents: write` and `pull-requests: write`, with no `merge-queues` permission) and calls `pulls.updateBranch` (pinned to `expected_head_sha`, max 2 PRs per run, 90-minute cooldown) on eligible open non-draft, non-held, non-queued PRs that have a stale required CI failure or hit Main Drift. Using the App token ensures refreshed branches trigger `pull_request` CI and `claude-review`.
-- Gated behind repository variable `GREEN_LANE_STEWARD_ENABLED=true` (dry-run otherwise).
+- Scheduled and `workflow_run` executions require repository variable `GREEN_LANE_STEWARD_ENABLED=true`; manual `workflow_dispatch` runs in dry-run mode unless `GREEN_LANE_STEWARD_ENABLED=true` or the `apply: true` input is set.
 
 ### Structured `claude-review` & Main Drift fallback
 

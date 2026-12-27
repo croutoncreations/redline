@@ -15,21 +15,32 @@ const HOLD_LABELS = ['green-lane-hold', 'maintenance:skip', 'do-not-touch'];
 const ALLOWED_AUTHORS = ['jfox85'];
 const SHA_RE = /^[a-f0-9]{40}$/;
 
-// Mirrors high-signal sensitive prefixes from internal/greenlane/config.go so
-// Steward can proactively refresh branches that hit Main Drift.
+// Mirrors DefaultDeniedPaths() in internal/greenlane/config.go so Steward
+// refreshes any PR that Main Drift actually blocks.
 const SENSITIVE_PATTERNS = [
   /^\.github\/workflows\//i,
   /^\.github\/actions\//i,
   /^\.github\/green-lane(\/|\.yml$)/i,
-  /^\.goreleaser\.yaml$/i,
+  /^\.github\/prompts\//i,
+  /^\.github\/release-notes-/i,
+  /(^|\/)\.env/i,
+  /secret/i,
+  /credential/i,
+  /\.(pem|p12|keystore|jks|entitlements|lock)$/i,
+  /(^|\/)CODEOWNERS$/i,
+  /^(\.github|docs)\/CODEOWNERS$/i,
+  /(^|\/)(go\.sum|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|Package\.resolved|gradle\.lockfile)$/i,
+  /(^|\/)playwright\.config\./i,
   /^internal\/apiauth\//i,
   /^internal\/nativeusage\/credentials/i,
-  /^internal\/store\/sqlite\.go$/i,
-  /^internal\/greenlane\//i,
-  /^cmd\/green-lane-/i,
+  /^macos\/Sources\/RedlineKit\/APICredentialStore\.swift$/i,
+  /^\.goreleaser\.yaml$/i,
   /^scripts\/(brew-lint|check-homebrew-versions|update-homebrew-cask|package-macos-release|generate-sparkle-appcast|rehearse-macos-release-vm)\.sh$/i,
   /^scripts\/lib\/macos-signing\.sh$/i,
-  /(^|\/)(CODEOWNERS|go\.sum|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|Package\.resolved|gradle\.lockfile)$/i,
+  /^macos\/(.*\/)?Info\.plist$/i,
+  /^internal\/store\/sqlite\.go$/i,
+  /^internal\/greenlane\//i,
+  /^cmd\/green-lane-(check|provenance|repro-analyze)\//i,
 ];
 
 const isHeld = pr => pr.labels?.some(l => HOLD_LABELS.includes(l.name));
@@ -260,11 +271,32 @@ async function steward({
       continue;
     }
 
+    // Revalidate main tip and PR eligibility immediately before mutating so a
+    // hold label added mid-run or a new unverified main commit stops the update.
+    const freshTip = (await github.rest.git.getRef({ ...repo, ref: 'heads/main' })).data.object.sha;
+    if (freshTip !== mainTip) {
+      return finish(
+        'paused_main_moved',
+        `Main moved from ${mainTip.slice(0, 8)} to ${freshTip.slice(0, 8)} during Steward run; deferring remaining updates until new tip CI is verified`
+      );
+    }
+    const { data: freshPR } = await github.rest.pulls.get({ ...repo, pull_number: number });
+    if (
+      freshPR.state !== 'open' ||
+      freshPR.draft ||
+      isHeld(freshPR) ||
+      freshPR.base.ref !== 'main' ||
+      freshPR.head.sha !== pr.head.sha
+    ) {
+      report.skipped.push({ pr: number, reason: 'state_changed_before_update' });
+      continue;
+    }
+
     try {
       await updateClient.rest.pulls.updateBranch({
         ...repo,
         pull_number: number,
-        expected_head_sha: pr.head.sha,
+        expected_head_sha: freshPR.head.sha,
       });
       report.updated.push({ pr: number, head: pr.head.sha, reasons, dry_run: false });
       core.info(`Updated PR #${number} onto ${mainTip.slice(0, 8)} (${reasons.join('; ')})`);

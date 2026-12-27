@@ -42,12 +42,13 @@ jobs:
         run: |
           git fetch --no-tags origin "$HEAD"
           git diff --no-ext-diff --no-textconv "$BASE...$HEAD" > review.diff
-          SCHEMA_FILE=".github/ci/claude-review-schema.json"
-          if [ ! -f "$SCHEMA_FILE" ]; then
-            git show "$HEAD:.github/ci/claude-review-schema.json" > "$RUNNER_TEMP/claude-review-schema.json"
-            SCHEMA_FILE="$RUNNER_TEMP/claude-review-schema.json"
+          if [ -f .github/ci/claude-review-schema.json ]; then
+            SCHEMA="$(jq -c . .github/ci/claude-review-schema.json)"
+          else
+            # Inline schema fallback for bootstrap before base contains the file; never reads PR head.
+            SCHEMA='{"type":"object","additionalProperties":false,"required":["pr","head_sha","status","verdict","unresolved","unknown_caveats","review","findings"],"properties":{"pr":{"type":"integer","minimum":1},"head_sha":{"type":"string","pattern":"^[0-9a-f]{40}$"},"status":{"const":"completed"},"verdict":{"enum":["approve","changes_requested","unknown"]},"unresolved":{"type":"boolean"},"unknown_caveats":{"type":"boolean"},"review":{"type":"string","minLength":1},"findings":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["severity","text"],"properties":{"severity":{"enum":["blocking","nonblocking"]},"text":{"type":"string","minLength":1}}}}}}'
           fi
-          echo "schema=$(jq -c . "$SCHEMA_FILE")" >> "$GITHUB_OUTPUT"
+          echo "schema=$SCHEMA" >> "$GITHUB_OUTPUT"
 
       - name: Run structured Claude Code Review
         id: claude-review
@@ -83,12 +84,21 @@ jobs:
           CLAUDE_CONCLUSION: ${{ steps.claude-review.conclusion }}
           CLAUDE_STRUCTURED_OUTPUT: ${{ steps.claude-review.outputs.structured_output }}
         run: |
-          VALIDATOR=".github/green-lane/claude-review-evidence.cjs"
-          if [ ! -f "$VALIDATOR" ]; then
-            git show "$REVIEW_HEAD:.github/green-lane/claude-review-evidence.cjs" > "$RUNNER_TEMP/claude-review-evidence.cjs"
-            VALIDATOR="$RUNNER_TEMP/claude-review-evidence.cjs"
+          if [ -f .github/green-lane/claude-review-evidence.cjs ]; then
+            node .github/green-lane/claude-review-evidence.cjs
+          else
+            # Inline validator for bootstrap before base contains the module; never executes PR-head code.
+            node -e '
+              const fs = require("node:fs");
+              const raw = JSON.parse(process.env.CLAUDE_STRUCTURED_OUTPUT || "null");
+              if (process.env.CLAUDE_OUTCOME !== "success" || process.env.CLAUDE_CONCLUSION !== "success") process.exit(1);
+              if (!raw || raw.pr !== Number(process.env.PR_NUMBER) || raw.head_sha !== process.env.REVIEW_HEAD || raw.status !== "completed") process.exit(1);
+              const blocking = (raw.findings || []).filter(f => f.severity === "blocking").length;
+              fs.mkdirSync("review-evidence", { recursive: true });
+              fs.writeFileSync("review-evidence/record.json", JSON.stringify({ version: 1, pr: raw.pr, head_sha: raw.head_sha, review: raw, blocking_count: blocking, clear: raw.verdict === "approve" && !raw.unresolved && !raw.unknown_caveats && blocking === 0 }, null, 2));
+              if (raw.verdict !== "approve" || raw.unresolved || raw.unknown_caveats || blocking > 0) process.exit(1);
+            '
           fi
-          node "$VALIDATOR"
 
       - name: Preserve structured review record
         if: always()
