@@ -102,6 +102,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- A `git-worktree` profile with a relative `repository` path can run its jobs. The profile was
+  accepted, but every run failed and left a stray worktree and branch inside the repository.
 - A job can report its result when `run_artifacts_dir` is relative, as in the example config. The
   agent and hooks now get `REDLINE_RESULT_FILE` as an absolute path; before, they resolved it
   inside the workspace, so writing it failed or the report was never read.

@@ -148,6 +148,15 @@ func (m Manager) Prepare(
 	if profile.Repository == "" {
 		return domain.Workspace{}, fmt.Errorf("workspace_provider %q requires repository to be set, got empty value", profile.WorkspaceProvider)
 	}
+	if profile.WorkspaceProvider == "git-worktree" {
+		// git -C resolves a relative worktree path inside the repository, and
+		// hooks run in the worktree, so neither may see a relative repository.
+		absolute, err := filepath.Abs(profile.Repository)
+		if err != nil {
+			return domain.Workspace{}, fmt.Errorf("resolve repository %s: %w", profile.Repository, err)
+		}
+		profile.Repository = absolute
+	}
 	if err := statDirectory(profile.Repository); err != nil {
 		return domain.Workspace{}, fmt.Errorf("workspace_provider %q repository: %w", profile.WorkspaceProvider, err)
 	}
@@ -228,13 +237,23 @@ func (m Manager) Cleanup(ctx context.Context, request CleanupRequest) error {
 			Env: redprocess.ServiceEnvironment(),
 		}
 	case "git-worktree":
-		root := filepath.Join(request.Profile.Repository, ".redline", "worktrees")
-		relative, err := filepath.Rel(root, request.Workspace.Directory)
+		// Both may be relative to the service's working directory, while git
+		// -C would read the workspace path relative to the repository.
+		repository, err := filepath.Abs(request.Profile.Repository)
+		if err != nil {
+			return fmt.Errorf("resolve repository %s: %w", request.Profile.Repository, err)
+		}
+		directory, err := filepath.Abs(request.Workspace.Directory)
+		if err != nil {
+			return fmt.Errorf("resolve workspace %s: %w", request.Workspace.Directory, err)
+		}
+		root := filepath.Join(repository, ".redline", "worktrees")
+		relative, err := filepath.Rel(root, directory)
 		if err != nil || relative == "." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) || relative == ".." {
 			return fmt.Errorf("refusing to clean workspace %s: outside managed worktree root %s", request.Workspace.Directory, root)
 		}
 		command = redprocess.Command{
-			Name: "git", Args: []string{"-C", request.Profile.Repository, "worktree", "remove", "--force", request.Workspace.Directory},
+			Name: "git", Args: []string{"-C", repository, "worktree", "remove", "--force", directory},
 			Env:    withoutGitEnvironment(),
 			Stdout: io.Discard, Stderr: &stderr,
 		}
