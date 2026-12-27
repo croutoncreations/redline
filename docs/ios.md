@@ -259,7 +259,10 @@ Never use a personal pairing or run multiple brokers with that session.
 
 Provision the review credential using [the deployment runbook](../deploy/ios-beta/README.md).
 Account mode permits one ten-minute lease at a time. Leave demo releases it
-early. Force quitting can keep the slot busy until expiry. The separate legacy
+early. Two minutes without a successful pairing or authenticated request also
+triggers teardown. Foreground polling every twenty seconds keeps the lease
+active while reading a screen. A long background interval or outage may require
+leaving the demo and connecting again. The separate legacy
 beta mode uses a dedicated signer and up to eight 30-minute leases.
 Both modes limit a network to five creations per ten minutes and enforce
 32 dispatch attempts and 256 mutations per lease, 16 simultaneous requests per

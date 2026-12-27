@@ -1,9 +1,22 @@
+import StoreKit
 import SwiftUI
 import RedlineMobileKit
 
 struct RunsScreen: View {
     @Bindable var model: AppModel
+    let showingSettings: Bool
+    @Environment(\.requestReview) private var requestReview
+    @Environment(\.scenePhase) private var phase
+    @GestureState private var dragging = false
     @State private var showingTasks = false
+
+    private var canRequestReview: Bool {
+        model.reviewReady && phase == .active && model.tab == .runs && !dragging
+            && !showingSettings && !showingTasks && model.actionMessage == nil
+            && !model.actionBusy && !model.markingRead && !model.runsLoading
+            && !model.snapshotStale && model.runsError == nil && model.readError == nil
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -49,6 +62,14 @@ struct RunsScreen: View {
             }
         }
         .sheet(isPresented: $showingTasks) { TaskManagerScreen(model: model) }
+        .simultaneousGesture(DragGesture().updating($dragging) { _, state, _ in state = true })
+        // SwiftUI cancels this delay when navigating to a run or leaving this tab.
+        .task(id: canRequestReview) {
+            guard canRequestReview else { return }
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            guard !Task.isCancelled, canRequestReview, model.claimReview() else { return }
+            requestReview()
+        }
         .refreshable { await model.refreshRuns() }
         .task(id: model.tab) { if model.tab == .runs { await model.refreshRuns() } }
     }
