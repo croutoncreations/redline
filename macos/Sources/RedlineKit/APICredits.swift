@@ -308,11 +308,14 @@ private struct CreditDates {
     /// "2 hrs ago", "5 mins ago", "1 day ago": the web dashboards' wording.
     func ago(_ date: Date) -> String {
         let seconds = max(0, Int(now.timeIntervalSince(date)))
-        let (amount, unit): (Int, String) =
-            seconds < 60 ? (seconds, "sec")
-            : seconds < 3600 ? (Int((Double(seconds) / 60).rounded()), "min")
-            : seconds < 86400 ? (Int((Double(seconds) / 3600).rounded()), "hr")
-            : (Int((Double(seconds) / 86400).rounded()), "day")
+        var (amount, unit) = (seconds, "sec")
+        if seconds >= 60 {
+            // Round, then roll over, so 59m45s reads "1 hr" and 23h45m
+            // reads "1 day" rather than "60 mins" and "24 hrs".
+            (amount, unit) = (Int((Double(seconds) / 60).rounded()), "min")
+            if amount >= 60 { (amount, unit) = (Int((Double(seconds) / 3600).rounded()), "hr") }
+            if unit == "hr" && amount >= 24 { (amount, unit) = (Int((Double(seconds) / 86400).rounded()), "day") }
+        }
         return "\(amount) \(unit)\(amount == 1 ? "" : "s") ago"
     }
 
