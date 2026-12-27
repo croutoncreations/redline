@@ -213,12 +213,12 @@ export default function SearchJobs() {
       </List.Section>
       <List.Section title="Recent Runs" subtitle="Latest 100 runs">
         {runs
-          .filter(({ run, text }) => matches(run.state) && matchText(text))
-          .map(({ run, title, markdown }) => {
+          .filter(({ state, text }) => matches(state) && matchText(text))
+          .map(({ run, title, state, markdown }) => {
             const color =
-              run.state === "failed"
+              state === "failed"
                 ? Color.Red
-                : run.state === "completed"
+                : state === "completed"
                   ? Color.Green
                   : Color.Orange;
             return (
@@ -234,14 +234,14 @@ export default function SearchJobs() {
                 ]}
                 icon={{
                   source:
-                    run.state === "failed"
+                    state === "failed"
                       ? Icon.ExclamationMark
-                      : run.state === "completed"
+                      : state === "completed"
                         ? Icon.CheckCircle
                         : Icon.Clock,
                   tintColor: color,
                 }}
-                accessories={[{ tag: { value: run.state, color } }]}
+                accessories={[{ tag: { value: state, color } }]}
                 detail={<List.Item.Detail markdown={markdown} />}
                 actions={
                   <ActionPanel>
