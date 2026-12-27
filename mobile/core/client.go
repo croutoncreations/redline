@@ -375,13 +375,16 @@ func (c *Client) send(ctx context.Context, method, path string, body any) (*http
 		httpClient.Timeout = timeout
 	}
 	readOnly := method == http.MethodGet || method == http.MethodHead
+	if !readOnly || c.iosScope {
+		// A redirected GET could leave the scoped namespace. Redirected writes
+		// could also cause a 307/308 replay.
+		httpClient.CheckRedirect = refuseRedirect
+	}
 	var acquiring, connected atomic.Bool
 	if !readOnly {
 		if c.writeTransport != nil {
 			httpClient.Transport = c.writeTransport
 		}
-		// A 307/308 would otherwise replay the same mutation automatically.
-		httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 		if c.relay != nil {
 			// GotConn runs before any request bytes can be sent. Waiting for
 			// WroteRequest would miss partial writes and late callbacks. Require
@@ -565,3 +568,5 @@ func (c *Client) doWithStatus(ctx context.Context, method, path string, body, ou
 	}
 	return response.StatusCode, nil
 }
+
+func refuseRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }

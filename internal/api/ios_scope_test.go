@@ -48,6 +48,9 @@ func TestIOSBoundary(t *testing.T) {
 	call("POST", "ios/providers/hidden-a/pause", "")
 	call("GET", "ios/providers/hidden-a/candidates", "")
 	call("GET", "ios/devices", "")
+	call("GET", "ios/x/../dashboard", "")
+	call("GET", "ios/x/%2e%2e/dashboard", "")
+	call("GET", "ios/providers/hidden-a%2Fcandidates", "")
 	for _, id := range []string{"hidden-a", "hidden-c", "personal"} {
 		e := domain.NotificationEvent{Type: domain.EventResetExpiring, ProviderAccountID: id, Message: id}
 		b, _ := json.Marshal(e)

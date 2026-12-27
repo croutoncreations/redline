@@ -146,12 +146,12 @@ func (s *Server) listAccounts(w http.ResponseWriter, r *http.Request) {
 	accountsMu.Lock()
 	defer accountsMu.Unlock()
 	response, err := s.accountsSnapshot()
-	if iosScoped(r) {
-		response = response.forIOS()
-	}
 	if err != nil {
 		writeError(w, err)
 		return
+	}
+	if iosScoped(r) {
+		response = response.forIOS()
 	}
 	writeJSON(w, http.StatusOK, response)
 }
@@ -482,6 +482,13 @@ func (s *Server) mutateAccounts(w http.ResponseWriter, r *http.Request, status i
 		writeError(w, err)
 		return
 	}
+	if iosScoped(r) {
+		id := r.PathValue("account")
+		if p, exists := s.cfg().Providers[id]; exists && iosRestricted(p.Provider) {
+			http.NotFound(w, r)
+			return
+		}
+	}
 	next, err := change(append([]config.ManagedAccount(nil), saved...))
 	var applied config.Config
 	if err == nil {
@@ -498,6 +505,16 @@ func (s *Server) mutateAccounts(w http.ResponseWriter, r *http.Request, status i
 			return nil
 		})
 	}
+	if iosScoped(r) && err != nil {
+		// Validation covers the whole file, including accounts absent from iOS.
+		// Avoid returning other accounts' names or the config file path.
+		if errors.Is(err, errAccountNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		writeJSON(w, http.StatusConflict, problem{Code: "account_conflict", Error: "Could not apply this account change. Check your account settings on the Mac."})
+		return
+	}
 	switch {
 	case errors.Is(err, errAccountNotFound):
 		writeJSON(w, http.StatusNotFound, problem{Code: "account_not_found", Error: err.Error()})
@@ -513,12 +530,12 @@ func (s *Server) mutateAccounts(w http.ResponseWriter, r *http.Request, status i
 		return
 	}
 	response, err := s.accountsSnapshot()
-	if iosScoped(r) {
-		response = response.forIOS()
-	}
 	if err != nil {
 		writeError(w, err)
 		return
+	}
+	if iosScoped(r) {
+		response = response.forIOS()
 	}
 	writeJSON(w, status, response)
 }

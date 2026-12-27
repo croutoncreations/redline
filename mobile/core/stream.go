@@ -216,6 +216,9 @@ func (c *Client) consumeUsageStream(
 	// A streaming response never completes, so the client's overall timeout
 	// must not apply. Only valid dashboard frames extend this attempt.
 	streamClient := &http.Client{Transport: c.httpClient.Transport}
+	if c.iosScope {
+		streamClient.CheckRedirect = refuseRedirect
+	}
 	response, err := streamClient.Do(request)
 	if err != nil {
 		// The direct route is gone. Unlike every other request, this one cannot

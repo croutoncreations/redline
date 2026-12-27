@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"path"
 	"strings"
 )
 
@@ -31,15 +32,19 @@ func (s *Server) iosAllowedAccount(id string) bool {
 // pattern used for dispatch so new endpoints cannot opt in implicitly.
 func (s *Server) serveIOS(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	r = withIOSScope(r.Clone(r.Context()))
-	r.URL.Path = strings.TrimPrefix(r.URL.Path, "/v1/ios")
-	r.URL.Path = "/v1" + r.URL.Path
-	if r.URL.RawPath != "" {
-		r.URL.RawPath = "/v1" + strings.TrimPrefix(r.URL.RawPath, "/v1/ios")
+	// Reject noncanonical paths before ServeMux can redirect the rewritten URL
+	// into a legacy route. Account and job IDs are single path components.
+	if path.Clean(r.URL.Path) != r.URL.Path || strings.Contains(strings.ToLower(r.URL.EscapedPath()), "%2f") {
+		http.NotFound(w, r)
+		return
 	}
+	r = withIOSScope(r.Clone(r.Context()))
+	r.URL.Path = "/v1" + strings.TrimPrefix(r.URL.Path, "/v1/ios")
+	r.URL.RawPath = ""
 	_, pattern := s.mux.Handler(r)
 	switch pattern {
-	case "POST /v1/scheduler/enable", "POST /v1/scheduler/disable", "GET /v1/dashboard", "GET /v1/dashboard/events", "GET /v1/metrics/efficiency",
+	case "POST /v1/scheduler/enable", "POST /v1/scheduler/disable",
+		"GET /v1/dashboard", "GET /v1/dashboard/events", "GET /v1/metrics/efficiency",
 		"GET /v1/accounts", "POST /v1/accounts", "PATCH /v1/accounts/{account}", "DELETE /v1/accounts/{account}",
 		"GET /v1/tasks", "POST /v1/tasks/{task}/{control}", "POST /v1/tasks/{task}/dispatch",
 		"GET /v1/runs", "GET /v1/runs/{run}/events", "GET /v1/runs/{run}/logs", "POST /v1/runs/{run}/read", "POST /v1/runs/read-all",
