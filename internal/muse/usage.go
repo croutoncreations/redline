@@ -20,7 +20,7 @@ import (
 	"github.com/croutoncreations/redline/internal/decision"
 )
 
-const Guidance = "Install muse-cli for the personal assistant, run muse-cli auth export and verify muse-cli status on the Redline host."
+const Guidance = "Muse requires muse-cli on the computer running Redline. Install it separately, run muse-cli auth export and verify muse-cli status."
 
 type Source struct {
 	Next interface {

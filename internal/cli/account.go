@@ -24,7 +24,7 @@ const accountUsage = `usage: redline account <list|add|edit|disable|enable|remov
   add-antigravity [--prefix antigravity] [--pools gemini,partner] [--label L] [--agy-path PATH] [--dry-run]
                                          watch Google Antigravity quota through the signed-in agy CLI, one
                                          account per model group; jobs run on it with the antigravity harness
-  add <id> --provider muse --muse-beta              link the personal assistant signed in to muse-cli
+  add <id> --provider muse --muse-beta              link the personal assistant (requires a separate muse-cli installation and login)
   add <id> --provider duet --duet-beta               macOS only. Keep Claude Duet open on Tasks with the Claude Duet usage sheet open.
   add <id> --provider claude [--label L] [--card claude@abcd1234] [--openusage-url URL] [--source openusage|auto|native]
   edit <id> [--label L] [--card C] [--openusage-url URL] [--source S]

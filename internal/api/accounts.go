@@ -289,6 +289,10 @@ func (s *Server) createAccount(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusConflict, problem{Error: "Muse is unavailable in demo mode"})
 			return
 		}
+		if !muse.Installed() {
+			writeJSON(w, http.StatusBadRequest, problem{Error: muse.Guidance})
+			return
+		}
 		_, identity, err := muse.Check(r.Context(), "", s.now)
 		if err == nil {
 			err = muse.Verify(r.Context(), process.ExecRunner{}, identity)

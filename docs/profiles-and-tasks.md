@@ -30,9 +30,21 @@ scheduler history cannot be deleted; disable tasks with history instead.
 
 ## Muse personal assistant
 
-Use the opt-in `muse` provider for the personal assistant at muse.ai. It uses
-`muse-cli`, a separate program from the `muse` coding agent. On the computer
-running Redline, verify the signed-in assistant and link it once.
+**Requires [`muse-cli`](https://github.com/nikships/muse-cli)** for the personal
+assistant at muse.ai. Install it separately on the computer running Redline.
+The `muse` coding agent is a different program. Redline looks for `muse-cli`
+on its `PATH` and in `~/.local/bin`.
+
+For a new setup with [uv](https://docs.astral.sh/uv/), sign in to muse.ai
+in your browser, then run these commands on that computer.
+
+```bash
+uv tool install muse-cli
+muse-cli auth export
+```
+
+If you already use `muse-cli`, start here. Verify the signed-in assistant
+and link it to Redline once.
 
 ```bash
 muse-cli status

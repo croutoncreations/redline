@@ -25,6 +25,18 @@ func TestMuseAccountRequiresOptIn(t *testing.T) {
 	}
 }
 
+func TestMuseExplainsMissingCLI(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("PATH", home)
+	server, _, _ := accountsServer(t, "http://127.0.0.1:1")
+	code, _, raw := accountRequest(t, "POST", server.URL+"/v1/accounts", map[string]any{"id": "assistant", "provider": "muse", "muse_beta": true})
+	if code != 400 || !strings.Contains(raw, "requires muse-cli") || !strings.Contains(raw, "muse-cli status") {
+		t.Fatalf("missing CLI guidance: %d %s", code, raw)
+	}
+}
+
 func TestMuseDoesNotLinkRealAccountInDemo(t *testing.T) {
 	const local = "http://127.0.0.1:1"
 	_, db, path := accountsServer(t, local)
