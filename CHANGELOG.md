@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- Codex accounts can opt into local App Server usage and banked reset reads and redemption. Existing collectors stay unchanged by default. An optional Claude Code status line helper shows initial usage while Redline waits for a full sample.
+- Announced reset cards on iPhone and iPad link to the contributing trackers. With an older desktop, the card lists possible sources.
+
 - On iPhone and iPad, Redline may ask for an App Store rating after viewing at least three finished jobs and returning to Runs in a later session with new results. Demo sessions are excluded.
 
 - Raycast AI can now check allowance and scheduling status, find jobs and recent runs, and look up execution profiles for a disabled draft. The three tools are read-only and off by default. Redline Status and Raycast AI show when a scheduling decision was recorded and flag a missing dispatch policy.
@@ -118,6 +121,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Fixed
 
 - A job reviewed from the new dashboard's composer no longer gets a broken character at the end of its name when the 72-character limit falls inside an emoji.
+- `redline profile add` now rejects extra arguments. Before, `--file *.yaml` created only the first profile, silently ignored the other files and any flags after them, and reported success.
+- The phone web app no longer shows a pace surplus one point higher than the desktop dashboard: a 14% surplus read as "15% surplus".
+- The Android and iOS apps now state a configured API credits firesale window exactly. A 36h window read as "runs within 1 day of expiry"; it now reads "36 hours", matching the web dashboard.
+- The Mac app's API credits card no longer words a sample just under an hour or a day old as "60 mins ago" or "24 hrs ago"; it reads "1 hr ago" or "1 day ago".
 - The formatted log view in the web dashboard now shows Antigravity runs. Before, every line read
   only `event`, hiding the reply, tool calls and errors; you had to switch to the raw view.
 - A job waiting to resume after a usage limit now starts again when Claude Code can no longer open its earlier session. Current Claude Code versions report this in a form Redline did not recognize, so the job failed instead.

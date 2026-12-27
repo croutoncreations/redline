@@ -17,12 +17,7 @@ import (
 	"github.com/croutoncreations/redline/internal/nativeusage"
 	"github.com/croutoncreations/redline/internal/notification"
 	"github.com/croutoncreations/redline/internal/store"
-	"github.com/google/uuid"
 )
-
-// redemptionGenerationNamespace derives the next deterministic request key
-// after a completed non-redemption reused a provider's deterministic key.
-var redemptionGenerationNamespace = uuid.MustParse("5f0c2a8e-3b7d-4e0a-9c61-7a2d4b8e1f93")
 
 type bankedResetRedeemer interface {
 	Prepare(context.Context, config.Provider, string, bool) (nativeusage.RedeemRequest, error)
@@ -484,6 +479,7 @@ func (s *Server) redeemBankedResetAs(ctx context.Context, providerID string, pro
 		req, err = s.redeemer.Prepare(ctx, provider, selected.ID, dryRun)
 	}
 	if err != nil {
+		s.usageSources.RecordLoginError(provider, err)
 		result.Reason = err.Error()
 		if !dryRun {
 			s.notifyRedemption(ctx, providerID, provider, result, nil)
@@ -506,11 +502,11 @@ func (s *Server) redeemBankedResetAs(ctx context.Context, providerID string, pro
 	// already answered: derive the next generation of the key instead. Each
 	// generation is itself deterministic, so a lost response still converges.
 	for generation := 1; err == nil && attempt.State == "done" && attempt.Outcome != "redeemed" && pending.ID == 0; generation++ {
-		if generation > 1000 {
+		if generation > nativeusage.MaxRedemptionGeneration {
 			release()
 			return result, fmt.Errorf("too many completed redemption attempts for reset %q", req.ResetID)
 		}
-		newAttempt.RequestID = uuid.NewSHA1(redemptionGenerationNamespace, []byte(fmt.Sprintf("%s:%d", req.RequestID, generation))).String()
+		newAttempt.RequestID = nativeusage.RedemptionRetryKey(req.RequestID, generation)
 		attempt, err = s.store.BeginBankedResetRedemption(ctx, newAttempt)
 	}
 	release()

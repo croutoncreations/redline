@@ -61,6 +61,9 @@ type Client struct {
 func (c Client) Name() string { return "native" }
 
 func (c Client) Fetch(ctx context.Context, provider config.Provider) (decision.UsageSnapshot, []byte, error) {
+	if provider.CodexAppServer {
+		return (CodexAppServer{Now: c.Now}).Fetch(ctx, provider)
+	}
 	name := strings.ToLower(strings.TrimSpace(provider.Provider))
 	body, err := c.fetchBody(ctx, name, profileDir(name, provider), false)
 	if err != nil {
@@ -84,6 +87,9 @@ func (c Client) Fetch(ctx context.Context, provider config.Provider) (decision.U
 // with a nil error means the provider answered but reported no resets data
 // (for example, the account is not in Anthropic's program).
 func (c Client) BankedResets(ctx context.Context, provider config.Provider) (*decision.BankedResets, error) {
+	if provider.CodexAppServer {
+		return (CodexAppServer{Now: c.Now}).BankedResets(ctx, provider)
+	}
 	name := strings.ToLower(strings.TrimSpace(provider.Provider))
 	if name == "codex" {
 		url := c.CodexResetCreditsURL

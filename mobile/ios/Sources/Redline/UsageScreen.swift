@@ -501,6 +501,13 @@ struct AccountDetail: View {
                 DetailCard(border: Palette.amber.opacity(0.4)) {
                     Text(pendingResetLine(reset, secondsLeft: Int(date.timeIntervalSince(now)))).scaledFont(13).foregroundStyle(Palette.textPrimary)
                     Text(pendingResetSourceLine(reset)).scaledFont(12).foregroundStyle(Palette.textMuted)
+                    if reset.usesFallbackTrackers {
+                        Text("Possible data sources").scaledFont(12).foregroundStyle(Palette.textMuted).padding(.top, 8)
+                    }
+                    ForEach(reset.trackers, id: \.rawValue) { tracker in
+                        Link(tracker.label, destination: tracker.url)
+                            .scaledFont(13).frame(minHeight: 44)
+                    }
                 }
             }
             if let credits = account.credits { CreditsCard(credits: credits, old: old, now: now) }

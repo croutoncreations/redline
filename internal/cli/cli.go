@@ -1051,6 +1051,9 @@ func runResource(
 			}
 			return 1
 		}
+		if rejectStrayArguments(flags, stderr) {
+			return 1
+		}
 		request, err := readYAML(*file)
 		if err != nil {
 			fmt.Fprintf(stderr, "load %s definition %q: %v\n", resourceName, *file, err)
