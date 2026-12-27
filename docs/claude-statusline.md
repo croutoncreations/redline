@@ -42,3 +42,9 @@ Claude Code supplies the windows when available. A successful event prints a lin
 Claude Code can redraw its status line without receiving new usage. Identical windows keep their first observation time. Redline rejects expired windows, future observations and readings older than `max_snapshot_age` (15 minutes by default). Missing windows, invalid percentages and gateway spend limits cannot produce a new reading. A failed command leaves the previous file unchanged until its reading expires.
 
 These two windows alone cannot establish model-specific limits, extra usage or banked resets. Other configured collection paths may still access provider services. To stop using the helper, remove `claude_status_line_file`, restart Redline and restore the previous status line setting.
+
+## iPhone and iPad
+
+The mobile usage screen reads this file through the paired Mac, even when a full desktop sample exists. The mobile route never substitutes an authenticated Claude snapshot. The card disappears if the reading is missing, incomplete or expired. Open Claude Code and use the configured profile to refresh the status line. The card does not authorize jobs or expose account controls, credit grants or banked resets.
+
+This changes what the phone receives. It does not disable the Mac’s separately configured monitoring or change the permissions of older clients.
