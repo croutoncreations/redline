@@ -31,6 +31,7 @@ const AccountsFileVersion = 2
 // authentication stays with the provider's own CLI or app (and with OpenUsage,
 // which reads those logins), and Redline only names which account to watch.
 type ManagedAccount struct {
+	MuseIdentity   string   `yaml:"muse_identity,omitempty" json:"-"`
 	DuetIdentity   string   `yaml:"duet_identity,omitempty" json:"-"`
 	WeeklyPolicy   string   `yaml:"weekly_policy,omitempty" json:"weekly_policy,omitempty"`
 	SessionReserve *float64 `yaml:"session_reserve,omitempty" json:"session_reserve,omitempty"`
@@ -242,6 +243,8 @@ func accountIdentityConflicts(providers map[string]Provider, managed map[string]
 				err = fmt.Errorf("%w: accounts %q and %q both read API credits for organization %s", ErrAccountConflict, other, id, org)
 			} else if org, isCredits := strings.CutPrefix(identity, "anthropic-org:"); isCredits {
 				err = fmt.Errorf("%w: accounts %q and %q both read Claude API credits for Console organization %s", ErrAccountConflict, other, id, org)
+			} else if provider.IsMuse() {
+				err = fmt.Errorf("%w: only one Muse assistant can be linked", ErrAccountConflict)
 			} else if provider.IsDuet() {
 				err = fmt.Errorf("%w: accounts %q and %q would both use the same Claude Duet app", ErrAccountConflict, other, id)
 			} else if strings.HasPrefix(identity, "default:") {
@@ -258,7 +261,7 @@ func accountIdentityConflicts(providers map[string]Provider, managed map[string]
 			// isolated; credits and Antigravity accounts are newer than that
 			// and are always refused, since a doubled balance or pool would
 			// be spent twice.
-			if managed != nil && !managed[id] && !managed[other] && !provider.IsAPICredits() && !provider.IsAntigravity() && !provider.IsDuet() {
+			if managed != nil && !managed[id] && !managed[other] && !provider.IsAPICredits() && !provider.IsAntigravity() && !provider.IsMuse() && !provider.IsDuet() {
 				warnings = append(warnings, err.Error()+" (both show the same numbers)")
 				continue
 			}
@@ -623,7 +626,7 @@ func (a ManagedAccount) ProviderConfig() Provider {
 		openUsageURL = DefaultOpenUsageURL
 	}
 	return Provider{
-		DuetIdentity: a.DuetIdentity, Provider: strings.ToLower(strings.TrimSpace(a.Provider)), UsageSource: a.UsageSource,
+		MuseIdentity: a.MuseIdentity, DuetIdentity: a.DuetIdentity, Provider: strings.ToLower(strings.TrimSpace(a.Provider)), UsageSource: a.UsageSource,
 		OpenUsageURL: openUsageURL, OpenUsageCard: a.OpenUsageCard, ClaudeConfigDir: a.ClaudeConfigDir, Label: a.Label,
 		WindowWeeklyCost: cost, Policy: a.Policy,
 		WeeklyPolicy: a.WeeklyPolicy, SessionReserve: a.SessionReserve,
@@ -638,7 +641,7 @@ func (a ManagedAccount) ProviderConfig() Provider {
 // be carried here; TestManagedAccountHoldsEveryProviderField checks that.
 func ManagedAccountFrom(id string, p Provider) ManagedAccount {
 	return ManagedAccount{
-		ID: id, DuetIdentity: p.DuetIdentity, Provider: p.Provider, UsageSource: p.UsageSource,
+		ID: id, MuseIdentity: p.MuseIdentity, DuetIdentity: p.DuetIdentity, Provider: p.Provider, UsageSource: p.UsageSource,
 		OpenUsageURL: p.OpenUsageURL, OpenUsageCard: p.OpenUsageCard, ClaudeConfigDir: p.ClaudeConfigDir, Label: p.Label,
 		WindowWeeklyCost: p.WindowWeeklyCost, Policy: p.Policy,
 		WeeklyPolicy: p.WeeklyPolicy, SessionReserve: p.SessionReserve,

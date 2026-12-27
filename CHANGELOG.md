@@ -25,6 +25,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The relay supports generic iOS notifications. Devices fetch details from the paired computer. Revoking a device removes its push registration.
 - Mobile clients switch to the relay sooner when a direct connection drops, avoid replaying commands and reconnect after stale usage streams.
 - Manage accounts in dashboard **Settings > Accounts**: add, rename, switch off, switch on and remove them. Account changes from the dashboard, Android and CLI now apply immediately, without a restart. Running jobs finish, and a reset already being used completes.
+- The opt-in Muse personal assistant beta tracks weekly allowance and reset time, then runs
+  scheduled jobs in separate side chats. Requires a separate `muse-cli` installation.
+  The web dashboard, Mac menu bar
+  and Android app show a weekly usage card with the next reset. Link it with
+  `redline account add personal --provider muse --muse-beta`.
 
 - Choose what happens when a banked reset is about to expire, per account, in dashboard Settings: use it automatically, get a reminder, or do nothing. Changes apply without a restart and take priority over `banked_resets` in the config file. If Settings shows them as view only on your own computer, reopen the dashboard from the Mac app or with `redline dashboard`.
 
@@ -100,9 +105,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - On iPhone and iPad, background notification actions now finish on the main thread to prevent a crash after the computer accepts an action.
 - The hosted demo opens Queue on the Personal sample account so reviewers can see queued jobs immediately.
-
 - The hosted review demo frees its single seat after two minutes without a successful pairing or authenticated request. A connected foreground session can still use all ten minutes.
-
+- A timed manual firesale no longer ends early, reporting that the weekly window reset, when that reset happened before the firesale started and Redline had not read the new window yet.
+- When Redline can measure only one of your accounts, the Efficiency page now says "the one
+  account it can measure" instead of "the 1 accounts".
+- Choosing the Muse account for a new profile and then switching to another account no longer leaves the workspace on Existing directory, which ran that profile's jobs in your checkout without isolation. Check saved non-Muse profiles if you have linked Muse.
+- Run results no longer list GitHub's `/pull/new/<branch>` or `/issues/new`
+  links as a pull request or issue that was never created.
+- `redline account disable`, `enable` and `remove` now stop when given anything besides one account
+  ID. Before, they acted on the first ID and ignored the rest while reporting success, so a second
+  account stayed enabled and `remove <id> --dry-run` removed the account.
+- Claude Duet accounts now stay at one job at a time. A concurrency override (from the API, CLI or MCP) or `firesale_max_concurrent_runs` above 1 could start a second job, which Duet refuses. Such overrides are now rejected, stored ones are ignored, and a config that sets the firesale limit above 1 for Duet no longer loads.
+- `redline later - --tier expiring` (or anything else after `-`) now reports the extra argument.
+  Before, it never read stdin and queued `- --tier expiring` as the task, losing the piped text.
+- Commands that take only flags now reject a stray argument. Before, every flag after it was
+  silently dropped: `redline scheduler execute` could run without `--revision`, `redline health
+  7d` showed the last 24 hours, and `redline serve` could ignore `--listen`.
+- A job can report its result when `run_artifacts_dir` is relative, as in the example config. The
+  agent and hooks now get `REDLINE_RESULT_FILE` as an absolute path; before, they resolved it
+  inside the workspace, so writing it failed or the report was never read.
 - Creating a job, execution profile, Hermes connection or agent context with an ID that is already taken now returns 409 and says the ID exists, instead of 500 with a database error.
 - Editing a Hermes job keeps changes made while available jobs load. Retrying a failed job now confirms when scheduling will resume for the whole account and reports partial failures.
 - Mac alert settings require a local connection and reload after a save error so the switches reflect the stored preferences.

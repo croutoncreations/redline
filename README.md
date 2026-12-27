@@ -48,6 +48,10 @@ Jobs are called *tasks* in the CLI and API; the dashboard and this page say *job
   its expiry, and starts queued jobs on it before it lapses, only while it is above a floor you
   set; purchased credit is never counted. A running job isn't stopped, so use a spend-limited
   project or workspace key as the hard cap. See [API credits](docs/scheduling.md#openai-api-credits).
+- **[Muse personal assistant](docs/profiles-and-tasks.md#muse-personal-assistant)** (opt-in beta).
+  Track weekly usage and send scheduled prompts to separate side chats.
+  **Requires [`muse-cli`](https://github.com/nikships/muse-cli)** installed and signed in
+  on the computer running Redline.
 - **Works with your agents.** Codex CLI, Claude Code, Pi, Hermes, or any command. Redline does
   not replace your harness; it decides when to launch it.
 - **Isolated by design.** Jobs run in Git worktrees or DevX sessions, and completed runs keep

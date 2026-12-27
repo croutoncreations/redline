@@ -12,7 +12,9 @@ import (
 
 	"github.com/croutoncreations/redline/internal/config"
 	"github.com/croutoncreations/redline/internal/duet"
+	"github.com/croutoncreations/redline/internal/muse"
 	"github.com/croutoncreations/redline/internal/openusage"
+	"github.com/croutoncreations/redline/internal/process"
 )
 
 // Account management. Accounts are written to the managed accounts file
@@ -20,8 +22,8 @@ import (
 // applyAccounts). A change made to the file behind the service's back shows as
 // pending until it is reloaded or the service restarts.
 //
-// Nothing here signs in, stores a credential, or reads one. Linking an account
-// to an OpenUsage card only records the card's opaque ID.
+// No credentials are accepted or saved here. Muse opt-in checks the local
+// session. OpenUsage linking only records the card's opaque ID.
 
 var accountsMu sync.Mutex
 
@@ -66,6 +68,7 @@ type accountsResponse struct {
 }
 
 type accountRequest struct {
+	MuseBeta       bool     `json:"muse_beta,omitempty"`
 	DuetBeta       bool     `json:"duet_beta,omitempty"`
 	WeeklyPolicy   *string  `json:"weekly_policy,omitempty"`
 	SessionReserve *float64 `json:"session_reserve,omitempty"`
@@ -91,6 +94,8 @@ var errProfileOverHTTP = "claude_config_dir can only be set on the Mac running R
 // signInGuidance is the owner-facing setup text for a provider account.
 func signInGuidance(provider, card string, profileDir ...string) string {
 	switch strings.ToLower(provider) {
+	case "muse":
+		return muse.Guidance
 	case "duet":
 		return duet.Guidance
 	case "claude":
@@ -259,8 +264,8 @@ func (s *Server) createAccount(w http.ResponseWriter, r *http.Request) {
 			Error: "Claude API credits accounts are added on the machine running Redline with `redline account add-claude-credits`, so their keys never pass through the API"})
 		return
 	}
-	if account.Provider != "claude" && account.Provider != "codex" && account.Provider != "duet" {
-		writeJSON(w, http.StatusBadRequest, problem{Error: "provider must be claude or codex or duet; other providers are configured in the config file"})
+	if account.Provider != "claude" && account.Provider != "codex" && account.Provider != "duet" && account.Provider != "muse" {
+		writeJSON(w, http.StatusBadRequest, problem{Error: "provider must be claude or codex or duet or muse; other providers are configured in the config file"})
 		return
 	}
 	if err := config.ValidateAccountID(account.ID); err != nil {
@@ -274,6 +279,29 @@ func (s *Server) createAccount(w http.ResponseWriter, r *http.Request) {
 	if request.ClaudeConfigDir != nil {
 		writeJSON(w, http.StatusBadRequest, problem{Code: "invalid_account", Error: errProfileOverHTTP})
 		return
+	}
+	if request.MuseBeta != (account.Provider == "muse") {
+		writeJSON(w, http.StatusBadRequest, problem{Error: "Muse personal assistant requires explicit opt-in with muse_beta=true. " + muse.Guidance})
+		return
+	}
+	if account.Provider == "muse" {
+		if s.cfg().DemoScenario != "" {
+			writeJSON(w, http.StatusConflict, problem{Error: "Muse is unavailable in demo mode"})
+			return
+		}
+		if !muse.Installed() {
+			writeJSON(w, http.StatusBadRequest, problem{Error: muse.Guidance})
+			return
+		}
+		_, identity, err := muse.Check(r.Context(), "", s.now)
+		if err == nil {
+			err = muse.Verify(r.Context(), process.ExecRunner{}, identity)
+		}
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, problem{Error: err.Error()})
+			return
+		}
+		account.MuseIdentity = identity
 	}
 	applyAccountRequest(&account, request)
 	if request.DuetBeta != (account.Provider == "duet") {

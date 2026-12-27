@@ -541,6 +541,7 @@ private fun TileFooter(account: ProviderUsage, weekly: RingWindow?, session: Rin
         weekly == null -> "no data"
         else -> null
     }, size)
+    if (account.isMuse) return
     FooterLine("5h", session, when {
         session == null && account.sessionUnknown -> "unreadable"
         // A broken or stale account's missing 5-hour window is unknown, not absent.
@@ -610,7 +611,7 @@ private fun WideTile(account: ProviderUsage, onOpen: () -> Unit) {
                         Text(creditsExpiryLine(credits), color = TextMuted, fontSize = 12.sp)
                     } else {
                         WideReadout(longWindowName(account), weekly, if (account.weeklyNotReported) "not reported" else null, outer = true)
-                        WideReadout(
+                        if (!account.isMuse) WideReadout(
                             "5-hour", session,
                             when {
                                 session != null -> null
@@ -894,6 +895,7 @@ private fun RingCentre(account: ProviderUsage, weekly: RingWindow?, session: Rin
             else -> Text("—", color = TextMuted, fontSize = big)
         }
         val second = when {
+            account.isMuse -> "Weekly"
             session == null && account.sessionUnknown -> "5h ?"
             session == null && (account.isOutOfDate || needsAttention(account)) -> "5h —"
             session == null -> "no 5h"
@@ -1135,7 +1137,7 @@ private fun AccountDetail(
                                 Text(line, color = TextPrimary, fontSize = 13.sp)
                             }
                         }
-                        if (scheduling.reservePercent > 0) KeyValue("5-hour reserve", "${scheduling.reservePercent}%")
+                        if (!account.isMuse && scheduling.reservePercent > 0) KeyValue("5-hour reserve", "${scheduling.reservePercent}%")
                         val floors = weeklyFloorsLine(scheduling)
                         if (floors.isNotEmpty()) KeyValue("Weekly floors", floors)
                         Spacer(Modifier.height(6.dp))

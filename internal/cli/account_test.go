@@ -93,3 +93,20 @@ func TestDuetBetaFlag(t *testing.T) {
 		t.Fatal(errOut.String())
 	}
 }
+
+func TestMuseRequiresExplicitOptIn(t *testing.T) {
+	var body map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		_, _ = w.Write([]byte(accountsReply))
+	}))
+	defer server.Close()
+	args := []string{"--api", server.URL, "account", "add", "personal", "--provider", "muse"}
+	var stdout, stderr bytes.Buffer
+	if cli.Run(args, &stdout, &stderr, time.Now) == 0 || body != nil {
+		t.Fatal("missing opt-in allowed")
+	}
+	if cli.Run(append(args, "--muse-beta"), &stdout, &stderr, time.Now) != 0 || body["muse_beta"] != true || body["provider"] != "muse" || len(body) != 3 {
+		t.Fatal(body, stderr.String())
+	}
+}

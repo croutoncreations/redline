@@ -16,6 +16,14 @@ const maxOutputBytes = 512 * 1024
 
 var urlPattern = regexp.MustCompile(`https?://[^\s<>"']+`)
 
+// A pull request or issue URL ends in its number. GitHub's "/pull/new/<branch>"
+// (printed by git push) and "/issues/new" are forms for one not yet created.
+var (
+	pullRequestPattern = regexp.MustCompile(`github\.com/[^/?#]+/[^/?#]+/pull/[0-9]+`)
+	issuePattern       = regexp.MustCompile(`github\.com/[^/?#]+/[^/?#]+/issues/[0-9]+`)
+	creationPattern    = regexp.MustCompile(`^https?://(?:www\.)?github\.com/[^/?#]+/[^/?#]+/(?:pull|issues)/new(?:[/?#]|$)`)
+)
+
 type Input struct {
 	State      domain.RunState
 	Error      string
@@ -242,10 +250,13 @@ func links(summary string) []domain.RunArtifact {
 		url := trimLinkPunctuation(raw)
 		artifactType, label := "link", "Link"
 		switch {
-		case strings.Contains(url, "github.com/") && strings.Contains(url, "/pull/"):
+		case pullRequestPattern.MatchString(url):
 			artifactType, label = "pull_request", "Pull request"
-		case strings.Contains(url, "github.com/") && strings.Contains(url, "/issues/"):
+		case issuePattern.MatchString(url):
 			artifactType, label = "issue", "Issue"
+		case creationPattern.MatchString(url):
+			// A creation form stays a plain link, even if its branch or
+			// query mentions "/artifacts/".
 		case strings.Contains(url, "/artifacts/"):
 			artifactType, label = "report", "Report"
 		}
