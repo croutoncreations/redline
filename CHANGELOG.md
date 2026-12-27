@@ -117,6 +117,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- `redline profile add` now rejects extra arguments. Before, `--file *.yaml` created only the first profile, silently ignored the other files and any flags after them, and reported success.
 - The phone web app no longer shows a pace surplus one point higher than the desktop dashboard: a 14% surplus read as "15% surplus".
 - The Android and iOS apps now state a configured API credits firesale window exactly. A 36h window read as "runs within 1 day of expiry"; it now reads "36 hours", matching the web dashboard.
 - The Mac app's API credits card no longer words a sample just under an hour or a day old as "60 mins ago" or "24 hrs ago"; it reads "1 hr ago" or "1 day ago".
