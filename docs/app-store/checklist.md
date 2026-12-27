@@ -6,7 +6,11 @@ In order. Items in **bold** need the account owner.
 
 - [x] Privacy manifest declares the Go runtime's required-reason APIs (file timestamp, system
       boot time) alongside UserDefaults, in both the app and the notification extension.
-- [x] `ITSAppUsesNonExemptEncryption = YES` in `Info.plist`. The export review is still required.
+- [ ] Complete the export compliance questionnaire for each build. Leave
+      [ITSAppUsesNonExemptEncryption](https://developer.apple.com/documentation/bundleresources/information-property-list/itsappusesnonexemptencryption)
+      unset pending a determination. Redline embeds encryption outside the OS.
+      Setting YES without a matching Apple-issued compliance code failed upload validation.
+      Do not declare an exemption without confirming it.
 - [x] Full-bleed 1024×1024 opaque app icon (iOS applies the mask), dark launch screen.
 - [x] Device-neutral wording for iPad; no purchase or subscription wording in the app.
 - [x] `release-ios.sh` works on stock macOS bash with automatic signing.
