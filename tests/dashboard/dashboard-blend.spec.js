@@ -614,11 +614,23 @@ test('Queue exposes IDs, status search, pagination keys and compact unread activ
   await expect(activity).toHaveAccessibleName('Activity, 8 unread');
   expect(await activity.evaluate(el => getComputedStyle(el, '::after').width)).toBe('7px');
   await activity.click();
+  await expect(page.locator('body')).toHaveAttribute('data-view', 'Activity');
   await page.keyboard.press('/');
   await expect(page.locator('#query')).toBeFocused();
   await page.fill('#query','failed');
   await expect(page.locator('.jobLive')).toHaveCount(1);
   await expect(page.locator('.jobLive')).toContainText('check-26');
+});
+
+test('a Queue shortcut wins over a pending Activity navigation', async ({page}) => {
+  await open(page, {dashboard: dashboardFixture()});
+  await page.evaluate(() => {
+    location.hash = 'Activity';
+    document.body.dispatchEvent(new KeyboardEvent('keydown', {key: '/', bubbles: true}));
+  });
+  await expect(page).toHaveURL(/#Queue$/);
+  await expect(page.locator('#query')).toBeFocused();
+  await page.fill('#query', 'failed');
 });
 
 test('a saved failed job can be retried even if another run owns the banner', async ({page}) => {

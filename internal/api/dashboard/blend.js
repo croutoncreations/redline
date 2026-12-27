@@ -1050,7 +1050,9 @@ function createDashboardLayout() {
     if (e.key === "/" || e.key === "n") {
       e.preventDefault();
       const target = $(e.key === "/" ? "#query" : "#composeLive textarea");
-      if (view !== "Queue") {
+      // The URL can already point at Activity while its hashchange is queued.
+      // Return to Queue before focusing even if the old view is still visible.
+      if (view !== "Queue" || (location.hash && location.hash !== "#Queue")) {
         window.addEventListener("hashchange", () => target.focus(), { once: true });
         location.hash = "Queue";
       } else target.focus();

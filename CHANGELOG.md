@@ -91,6 +91,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- The search and new job shortcuts now return to Queue even when pressed immediately after navigating away.
+
 - Editing a job while its Hermes host is unavailable now keeps the saved Hermes job selection.
 
 - Failed job actions wrap on narrow dashboard windows in both layouts.
