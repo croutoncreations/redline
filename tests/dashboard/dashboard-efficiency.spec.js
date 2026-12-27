@@ -194,6 +194,21 @@ test('recovered share only counts lost allowance on measured accounts', async ({
   expect(state.efficiencyRequests.length).toBeGreaterThan(0);
 });
 
+test('a Redline share measured on one account is described in the singular', async ({ page }) => {
+  // Two accounts, only the second (Claude) measured.
+  const efficiency = params => {
+    const report = efficiencyFixture({ accounts: 2, range: params.range });
+    const [group] = report.groups;
+    const codex = group.accounts.find(account => account.provider_account_id === 'codex-main');
+    group.totals.redline -= codex.redline;
+    codex.redline = null;
+    return report;
+  };
+  await openEfficiency(page, { efficiency });
+  await expect(page.locator('.eff-callout b')).toContainText('On the one account it can measure, Redline recovered');
+  await expect(page.locator('.eff-callout')).toContainText('Without queued jobs that account would have lost about');
+});
+
 // Comparing all time with itself is always "▲ 0 pts"; show the account instead.
 test('one account over all time does not compare with itself', async ({ page }) => {
   await openEfficiency(page, { query: 'range=all', efficiency: { accounts: 1 } });
