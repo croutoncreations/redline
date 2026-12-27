@@ -1,5 +1,8 @@
 # Mobile access setup
 
+The initial native iOS app, build steps, supported features, and hosted-demo
+integration contract are documented in [iOS app](ios.md).
+
 Redline has a native phone app and a phone-sized web dashboard at `/m`. A phone reaches
 the desktop by one or both of two routes:
 

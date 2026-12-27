@@ -4,9 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
+  <link rel="icon" type="image/svg+xml" sizes="any" href="/assets/speedometer.svg">
   <title>Redline control room</title>
   <link rel="stylesheet" href="/assets/dashboard.css">
   <link rel="stylesheet" href="/assets/efficiency.css">
+  <link id="layout-style" rel="stylesheet" href="/assets/blend.css" media="not all">
 </head>
 <body>
   <header class="topbar">
@@ -17,6 +19,7 @@
     <nav class="page-nav" aria-label="Dashboard pages">
       <a id="nav-control" href="/" aria-current="page">Control room</a>
       <a id="nav-efficiency" href="/efficiency">Efficiency</a>
+      <button id="layout-switch" type="button">Switch to new dashboard</button>
     </nav>
     <div class="top-actions">
       <span id="demo-pill" class="demo-pill" hidden title="All data and runs in this window are synthetic">DEMO · <b></b></span>
@@ -121,24 +124,43 @@
 
   <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-title">
     <form method="dialog">
-      <button class="settings-close" aria-label="Close settings">×</button>
-      <h2 id="settings-title">Settings</h2>
-      <p>Automatic scheduling is <strong id="scheduling-state"></strong></p>
-      <button type="button" class="quiet-button" id="scheduler-stop" hidden>Disable scheduling…</button>
-      <section id="account-settings">
-        <h3>Accounts</h3>
+      <header class="settings-head">
+        <h2 id="settings-title">Settings</h2>
+        <button class="settings-close" aria-label="Close settings">×</button>
+      </header>
+      <div class="schedule-line">
+        <span>Automatic scheduling <strong id="scheduling-state"></strong></span>
+        <button type="button" class="quiet-button" id="scheduler-stop" hidden>Disable scheduling…</button>
+      </div>
+      <nav id="settings-nav" aria-label="Settings sections">
+        <button type="button" aria-controls="account-settings" aria-pressed="true">Accounts</button>
+        <button type="button" aria-controls="notification-settings" aria-pressed="false" hidden>Notifications</button>
+        <button type="button" aria-controls="primer-settings" aria-pressed="false" hidden>Window primer</button>
+        <button type="button" aria-controls="reset-settings" aria-pressed="false" hidden>Banked resets</button>
+      </nav>
+      <section id="account-settings" aria-label="Accounts">
+        <div class="accounts-heading">
+          <input id="account-search" type="search" placeholder="Find an account…" aria-label="Search accounts" autocomplete="off">
+          <button type="button" class="quiet-button" id="add-account">Add account…</button>
+        </div>
         <p id="account-settings-note" role="status">Loading accounts…</p>
         <div id="account-list"></div>
-        <button type="button" class="quiet-button" id="add-account">Add account…</button>
+        <p id="accounts-empty" role="status" hidden>No matching accounts</p>
       </section>
-      <section id="primer-settings" hidden>
-        <h3>Window primer</h3>
-        <p>Start a five-hour window with a small message. Uses allowance even when job scheduling is off.</p>
+      <section id="notification-settings" aria-label="Notifications" hidden>
+        <p id="notification-scope">Choose which alerts Redline shows on this Mac. Changes save automatically.</p>
+        <p id="alert-feedback" role="status"></p>
+        <div id="alert-options"></div>
+        <details><summary>Missing an alert?</summary>
+          <p>Allow Redline in System Settings → Notifications. For alerts other than job updates, also enable notifications and the corresponding events in <code>redline.yaml</code>. Phone preferences are separate.</p>
+        </details>
+      </section>
+      <section id="primer-settings" aria-label="Window primer" hidden>
+        <p>Schedule a small message to start a five-hour window. It uses allowance even when automatic scheduling is off.</p>
         <div id="primer-accounts"></div>
       </section>
-      <section id="reset-settings" hidden>
-        <h3>Banked resets</h3>
-        <p>What Redline does when a banked reset is about to expire.</p>
+      <section id="reset-settings" aria-label="Banked resets" hidden>
+        <p>Choose what happens before a banked reset expires for each account.</p>
         <div id="reset-accounts"></div>
       </section>
     </form>
@@ -242,6 +264,7 @@
       <div class="dialog-head"><div><p class="eyebrow">JOB DEFINITION</p><h2 id="task-dialog-title">New scheduled job</h2></div><button id="close-task" type="button" aria-label="Close">×</button></div>
       <div class="form-body">
         <div id="task-form-error" class="form-error" hidden role="alert"></div>
+        <button type="button" id="retry-task" class="quiet-button field-wide" hidden>Retry saved job</button>
         <input id="task-id" type="hidden">
         <label id="task-template-field" class="field field-wide"><span>Start from</span><select id="task-template"><option value="">Blank job</option></select><small id="task-template-description" class="field-note">Choose an editable starter prompt or begin from scratch.</small></label>
         <label class="field field-wide"><span>Name <small>required</small></span><input id="task-name" required autocomplete="off" placeholder="e.g. Review stale authentication code"></label>
@@ -252,7 +275,7 @@
         <label class="field"><span>Type</span><select id="task-type"><option value="one_off">One-off</option><option value="recurring">Recurring</option></select></label>
 <label id="task-interval-field" class="field" hidden><span>Minimum interval</span><input id="task-interval" autocomplete="off" placeholder="7d or 12h"></label>
         <label id="task-firesale-interval-field" class="field" hidden><span>Firesale interval <i class="help" tabindex="0" data-help="Optional. Used instead of the minimum interval for recurring jobs while this provider is in a firesale (any tier). Leave blank to keep the normal interval.">?</i></span><input id="task-firesale-interval" autocomplete="off" placeholder="10m" aria-describedby="task-firesale-interval-note"><small id="task-firesale-interval-note" class="field-note">Optional. Used instead of the minimum interval for recurring jobs while this provider is in a firesale (any tier). Leave blank to keep the normal interval.</small></label>
-        <label class="field field-wide"><span>Prompt</span><textarea id="task-prompt" rows="6" placeholder="Give the agent a bounded, concrete objective."></textarea></label>
+        <label class="field field-wide"><span>Prompt</span><small id="runtime-prompt-note" class="field-note" hidden>Hermes will run the selected job. Your prompt and prompt file stay saved but won’t be sent.</small><textarea id="task-prompt" rows="6" placeholder="Give the agent a bounded, concrete objective."></textarea></label>
         <label class="field field-wide"><span>Prompt file <small>optional</small></span><input id="task-prompt-file" autocomplete="off" placeholder="e.g. tasks/review-auth.md"></label>
         <label class="check-field field-wide"><input id="task-repo-change" type="checkbox"><span>Only rerun after the repository changes</span></label>
         <label id="task-schedule-field" class="check-field field-wide" hidden><input type="checkbox" id="task-schedule"><span>Enable automatic scheduling for this first job and future enabled jobs</span></label>
@@ -399,6 +422,8 @@
     <pre id="log-content">Select a stream.</pre>
   </dialog>
   <script src="/assets/efficiency.js" defer></script>
+  <script src="/assets/capacity.js" defer></script>
+  <script src="/assets/blend.js" defer></script>
   <script src="/assets/dashboard.js" defer></script>
 </body>
 </html>

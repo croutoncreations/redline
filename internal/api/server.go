@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"math"
 	"net"
 	"net/http"
@@ -92,6 +93,7 @@ type HermesDiscoverer interface {
 }
 
 type Server struct {
+	macAlertSettings   macAlertSettings
 	efficiencyCapacity efficiencyCapacityCache
 	// config is the configuration at startup. Read cfg() instead: live
 	// replaces it once accounts change.
@@ -297,6 +299,7 @@ func NewDemoServer(
 ) *Server {
 	server := newServer(cfg, database, now, executor, demoRevisionResolver{}, nil)
 	server.redemptionDisabled = true
+	server.macAlertSettings.demo = maps.Clone(macAlertDefaults)
 	server.redeemer = nil
 	source := staticUsageSource{snapshots: snapshots, accounts: cfg.Providers}
 	server.usageSources = usage.NewManager(source, source, now)
@@ -589,6 +592,8 @@ func newServer(
 	mux.HandleFunc("PUT /v1/push/registration", server.putPushRegistration)
 	mux.HandleFunc("DELETE /v1/push/registration", server.deletePushRegistration)
 	mux.HandleFunc("GET /v1/push/registrations", server.listPushRegistrations)
+	mux.HandleFunc("GET /v1/notifications/mac", server.macAlerts)
+	mux.HandleFunc("PATCH /v1/notifications/mac", server.macAlerts)
 	mux.HandleFunc("GET /v1/notifications", server.listNotifications)
 	mux.HandleFunc("POST /v1/notifications/test", server.testNotification)
 	mux.HandleFunc("GET /{$}", server.dashboardPage)

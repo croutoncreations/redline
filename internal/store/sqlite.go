@@ -67,6 +67,13 @@ func Open(path string) (*DB, error) {
 		database.Close()
 		return nil, err
 	}
+	// Older desktops retained push tokens when revoking a session. Prune
+	// those records on open, including after a downgrade and re-upgrade.
+	if _, err := database.Exec(`DELETE FROM push_registrations WHERE device_session_id IN
+		(SELECT id FROM device_sessions WHERE revoked_at IS NOT NULL)`); err != nil {
+		database.Close()
+		return nil, fmt.Errorf("prune revoked push registrations: %w", err)
+	}
 	return store, nil
 }
 
@@ -923,11 +930,18 @@ CREATE UNIQUE INDEX IF NOT EXISTS manual_firesales_active ON manual_firesales(pr
 	if err := recordMigration(ctx, tx, 52, "banked reset settings"); err != nil {
 		return err
 	}
-	// Migration 53: grok-bot webhook runtime connections carry a public
+	// Existing registrations receive every category until the device opts out.
+	if err := addColumnIfMissing(ctx, tx, "push_registrations", "muted", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := recordMigration(ctx, tx, 53, "per-device push categories"); err != nil {
+		return err
+	}
+	// Migration 54: grok-bot webhook runtime connections carry a public
 	// callback origin, wait timeout, and opaque callback_store JSON.
 	// Columns are ensured on every start so a database that previously
-	// recorded these fields as 52 still has them after 52 became banked
-	// reset settings.
+	// recorded these fields as 52 or 53 still has them after those versions
+	// were assigned to banked reset settings and per-device push categories.
 	if err := addColumnIfMissing(ctx, tx, "runtime_connections", "callback_base_url", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
@@ -937,7 +951,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS manual_firesales_active ON manual_firesales(pr
 	if err := addColumnIfMissing(ctx, tx, "runtime_connections", "callback_store", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
-	if err := recordMigration(ctx, tx, 53, "grok-bot runtime callback fields"); err != nil {
+	if err := recordMigration(ctx, tx, 54, "grok-bot runtime callback fields"); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
