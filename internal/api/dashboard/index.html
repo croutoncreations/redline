@@ -215,6 +215,10 @@
           <h3>Confirm what Redline can use.</h3>
           <p>Installation and subscription usage are checked separately. OpenUsage is used automatically when available, with native provider usage as fallback.</p>
           <details class="field-note">
+            <summary>Muse personal assistant · opt-in beta · requires <code>muse-cli</code></summary>
+            <p>Install <code>muse-cli</code> separately on the computer running Redline. Run <code>muse-cli auth export</code> to sign in, verify <code>muse-cli status</code>, then run <code>redline account add personal --provider muse --muse-beta</code>. Each job sends its prompt to a new side chat. Muse can use connected services and consume paid top-ups.</p>
+          </details>
+          <details class="field-note">
             <summary>Claude Duet · opt-in beta · macOS only</summary>
             <p>Install the native Claude Duet Mac app. Standalone CLI builds also need Xcode Command Line Tools. Grant Redline Accessibility access. <strong>Keep Duet running with Tasks and Settings → Usage → Claude Duet usage open.</strong> You can hide the app with ⌘H. Closing either window stops fresh readings and new launches.</p>
             <p>Jobs can spill into your regular plan or paid credits. Verify the signed-in account before use. To opt in on the Mac, run <code>redline account add duet-mac --provider duet --duet-beta</code>.</p>
@@ -365,7 +369,7 @@
         <small id="account-card-note" class="field-note field-wide account-new" role="status"></small>
         <label class="field"><span>Name</span><input id="account-label" maxlength="60" autocomplete="off" placeholder="Work" aria-describedby="account-label-note"><small id="account-label-note" class="field-note">Shown instead of the ID. Don't use an email address.</small></label>
         <label class="field account-new"><span>ID <small>required</small></span><input id="account-id" maxlength="63" autocomplete="off" spellcheck="false" placeholder="claude-work" aria-describedby="account-id-note"><small id="account-id-note" class="field-note">Lowercase letters, digits, dots, dashes and underscores. Can't be changed later.</small></label>
-        <small class="field-note field-wide account-new">Add API credits, Antigravity, Claude Duet and Claude Code profile accounts on the computer running Redline. Run <code>redline account</code> there to see how.</small>
+        <small class="field-note field-wide account-new">Add API credits, Antigravity, Claude Duet, Muse and Claude Code profile accounts on the computer running Redline. Muse requires <code>muse-cli</code>. Run <code>redline account</code> there to see how.</small>
         <p id="account-status" class="field-wide primer-intro"></p>
         <p id="account-sign-in" class="field-wide primer-intro"></p>
         <div id="account-confirm" class="field-wide account-confirm" role="alertdialog" aria-labelledby="account-confirm-text" hidden>

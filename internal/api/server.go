@@ -42,6 +42,7 @@ import (
 	"github.com/croutoncreations/redline/internal/harness"
 	"github.com/croutoncreations/redline/internal/hermes"
 	"github.com/croutoncreations/redline/internal/launchmetrics"
+	"github.com/croutoncreations/redline/internal/muse"
 	"github.com/croutoncreations/redline/internal/nativeusage"
 	"github.com/croutoncreations/redline/internal/notification"
 	"github.com/croutoncreations/redline/internal/openusage"
@@ -431,7 +432,7 @@ func newServer(
 	// the signed-in agy CLI; every other provider passes straight through.
 	nativeWithAntigravity := agyusage.NewUsageSource(nativeWithCursor, now)
 	server.antigravity = nativeWithAntigravity
-	server.apiCredits = &apicredits.UsageSource{Next: duet.Source{Next: nativeWithAntigravity, Now: now}, Client: apicredits.Client{Now: now},
+	server.apiCredits = &apicredits.UsageSource{Next: muse.Source{Next: duet.Source{Next: nativeWithAntigravity, Now: now}, Now: now}, Client: apicredits.Client{Now: now},
 		Console: apicredits.ConsoleClient{Now: now}, Secrets: server.apiCreditSecrets}
 	server.usageSources = usage.NewManager(openUsageWithCursor, apiCreditsSource{server}, now)
 	// Wrapping hides the native source's banked-reset lookup; keep it.
@@ -1756,7 +1757,7 @@ func (s *Server) effectiveProviderConcurrency(
 	if err != nil {
 		return providerConcurrencySelection{}, err
 	}
-	if override > 0 {
+	if override > 0 && !configured.IsMuse() {
 		return providerConcurrencySelection{
 			MaxConcurrentRuns: override, DefaultMaxConcurrentRuns: defaultLimit, Source: "override",
 		}, nil
@@ -1781,6 +1782,10 @@ func (s *Server) updateProviderConcurrency(w http.ResponseWriter, r *http.Reques
 	}
 	if request.MaxConcurrentRuns == nil {
 		writeJSON(w, http.StatusBadRequest, problem{Error: "max_concurrent_runs is required"})
+		return
+	}
+	if s.cfg().Providers[provider].IsMuse() && *request.MaxConcurrentRuns > 1 {
+		writeJSON(w, http.StatusBadRequest, problem{Error: "Muse runs one job at a time"})
 		return
 	}
 	if *request.MaxConcurrentRuns < 0 {
@@ -2821,6 +2826,12 @@ func profileHarnessFitsAccount(profile domain.ExecutionProfile, account config.P
 	// account is one model group: the profile's model must draw on it.
 	// Every other harness bills a different provider, and the agy harness
 	// on any other account would spend quota that account cannot see.
+	if account.IsMuse() != (profile.HarnessType == "muse") {
+		return fmt.Errorf("Muse accounts and the muse harness must be used together")
+	}
+	if account.IsMuse() && ((profile.Model != "" && profile.Model != "default") || profile.HarnessCommand != "" || len(profile.HarnessArgs) > 0 || profile.AgentContextID != "" || profile.BudgetModelGroup != "") {
+		return fmt.Errorf("Muse uses the linked assistant and default model with no harness command, arguments, agent context or model group")
+	}
 	if account.IsDuet() != (profile.HarnessType == "duet") {
 		return fmt.Errorf("Duet accounts and the duet harness must be used together")
 	}
@@ -2926,6 +2937,7 @@ func piModelUnder(model, prefix string) bool {
 func profileForAccount(profile domain.ExecutionProfile, account config.Provider) domain.ExecutionProfile {
 	profile.ClaudeConfigDir = ""
 	profile.APICreditsVendor, profile.APICreditsKey, profile.APICreditsOrganization = "", "", ""
+	profile.MuseIdentity = account.MuseIdentity
 	profile.DuetIdentity = account.DuetIdentity
 	profile.AgyPath = ""
 	if strings.EqualFold(strings.TrimSpace(account.Provider), "claude") {
