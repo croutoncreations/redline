@@ -54,6 +54,10 @@ const defaultReconnectDelayMillis = 2000
 // recovers is still picked up within half a minute.
 const maxReconnectDelayMillis = 30000
 
+// The desktop sends a snapshot every five seconds. Allow four intervals for
+// jitter or a slow desktop before switching back to refresh and reconnect.
+const usageFrameTimeout = 20 * time.Second
+
 // UsageStreamSink receives rendered views and connection state.
 //
 // Implemented on the platform side; gomobile turns this into a Java interface.
@@ -188,6 +192,13 @@ var errStreamRelayed = errors.New("stream unavailable over the relay")
 func (c *Client) consumeUsageStream(
 	ctx context.Context, sink UsageStreamSink, fields string, onLive func(),
 ) error {
+	// A network change can silently strand even an established connection.
+	// Cancel only this attempt so the outer loop reports a drop and retries.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	deadline := time.AfterFunc(usageFrameTimeout, cancel)
+	defer deadline.Stop()
+
 	request, err := http.NewRequestWithContext(
 		ctx, http.MethodGet,
 		// The stream re-sends the whole read model every few seconds, so
@@ -203,9 +214,7 @@ func (c *Client) consumeUsageStream(
 	}
 
 	// A streaming response never completes, so the client's overall timeout
-	// must not apply. Liveness comes from the server's own cadence instead:
-	// if frames stop arriving the read blocks until the connection drops, and
-	// the caller reconnects.
+	// must not apply. Only valid dashboard frames extend this attempt.
 	streamClient := &http.Client{Transport: c.httpClient.Transport}
 	response, err := streamClient.Do(request)
 	if err != nil {
@@ -227,12 +236,7 @@ func (c *Client) consumeUsageStream(
 		return c.errorFromResponse(response)
 	}
 
-	sink.OnState(StreamStateLive)
-	// A connection that delivered is healthy, so the next drop starts from the
-	// short delay again rather than inheriting a long one.
-	if onLive != nil {
-		onLive()
-	}
+	live := false
 
 	scanner := bufio.NewScanner(response.Body)
 	// Frames carry a whole dashboard payload, which is far larger than the
@@ -248,8 +252,23 @@ func (c *Client) consumeUsageStream(
 		case line == "":
 			// A blank line ends an event.
 			if data.Len() > 0 {
-				c.deliverUsageFrame(data.String(), sink)
+				rendered, ok := c.renderUsageFrame(data.String())
 				data.Reset()
+				if !ok {
+					continue
+				}
+				if !deadline.Stop() {
+					return context.DeadlineExceeded
+				}
+				deadline.Reset(usageFrameTimeout)
+				if !live {
+					live = true
+					sink.OnState(StreamStateLive)
+					if onLive != nil {
+						onLive()
+					}
+				}
+				sink.OnUsage(rendered)
 			}
 		}
 		// Other fields (event:, id:, retry:) are ignored: there is one event
@@ -261,18 +280,18 @@ func (c *Client) consumeUsageStream(
 	return errors.New("stream ended")
 }
 
-// deliverUsageFrame renders one frame and hands it to the sink.
+// renderUsageFrame renders a dashboard event for the sink.
 //
 // A malformed frame is skipped rather than fatal: one bad payload is not a
 // reason to stop showing every frame after it.
-func (c *Client) deliverUsageFrame(raw string, sink UsageStreamSink) {
+func (c *Client) renderUsageFrame(raw string) (string, bool) {
 	var payload dashboardPayload
-	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
-		return
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil || payload.GeneratedAt.IsZero() || payload.Providers == nil {
+		return "", false
 	}
 	rendered, err := json.Marshal(renderUsage(payload, c.now()))
 	if err != nil {
-		return
+		return "", false
 	}
-	sink.OnUsage(string(rendered))
+	return string(rendered), true
 }

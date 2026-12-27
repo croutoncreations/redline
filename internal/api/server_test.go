@@ -164,6 +164,9 @@ func TestDashboardPageAndAssetsAreServed(t *testing.T) {
 		{path: "/", contentType: "text/html", contains: `id="runtime-form-error" class="form-error" hidden role="alert"`},
 		{path: "/", contentType: "text/html", contains: `href="https://www.croutoncreations.com/?utm_source=redline&amp;utm_medium=product&amp;utm_campaign=redline"`},
 		{path: "/", contentType: "text/html", contains: `href="https://buttondown.com/croutoncreations?utm_source=redline&amp;utm_medium=product&amp;utm_campaign=redline"`},
+		{path: "/assets/blend.js", contentType: "text/javascript", contains: "createDashboardLayout"},
+		{path: "/assets/capacity.js", contentType: "text/javascript", contains: "ringSummary"},
+		{path: "/assets/blend.css", contentType: "text/css", contains: "#composeLive"},
 		{path: "/assets/dashboard.css", contentType: "text/css", contains: ":root"},
 		{path: "/assets/dashboard.js", contentType: "text/javascript", contains: "Recent errors"},
 		{path: "/assets/dashboard.js", contentType: "text/javascript", contains: "Resume & retry"},
@@ -173,6 +176,7 @@ func TestDashboardPageAndAssetsAreServed(t *testing.T) {
 		{path: "/assets/dashboard.js", contentType: "text/javascript", contains: "/concurrency"},
 		{path: "/", contentType: "text/html", contains: "profile-context-concurrency"},
 		{path: "/assets/claude.svg", contentType: "image/svg+xml", contains: "<title>Claude</title>"},
+		{path: "/assets/speedometer.svg", contentType: "image/svg+xml", contains: "<title>Redline speedometer</title>"},
 		{path: "/assets/codex.svg", contentType: "image/svg+xml", contains: "<title>Codex</title>"},
 	} {
 		resp, err := http.Get(server.URL + test.path)

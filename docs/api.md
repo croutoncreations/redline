@@ -128,7 +128,7 @@ is open; the aggregate API does not expose task prompts or lifecycle commands.
 `GET /v1/dashboard` and `GET /v1/dashboard/events` accept `?fields=` with a comma-separated list of
 top-level members (`providers`, `health`, `scheduler`, `usage_monitor`, `tasks`, `runs`,
 `attempts`, `unread_runs`, `active_policy`, `policies`, `cursor_usage`, `reset_signal`, `demo`,
-`host_os`, `listen_address`, `config_path`) to return only those, which keeps phone and relay
+`mac_alerts`, `host_os`, `listen_address`, `config_path`) to return only those, which keeps phone and relay
 traffic small. `generated_at` is always included, members that are omitted from the full response
 (such as `reset_signal` when monitoring is off) stay omitted, and an unknown name returns **400**.
 
@@ -262,6 +262,8 @@ GET  /v1/runs/{id}/logs?stream={stream}&tail_bytes={n}
 POST /v1/runs/{id}/read
 POST /v1/runs/read-all
 GET  /v1/notifications
+GET  /v1/notifications/mac
+PATCH /v1/notifications/mac
 GET|POST /v1/firesales
 DELETE /v1/firesales/{account}
 ```
@@ -477,3 +479,14 @@ scheduler status. Enabling immediately evaluates eligible jobs across providers.
 leaves active jobs running. The first-job wizard passes `?only_task_id=<id>` when enabling.
 If there is another job, prior run history, or a configuration write conflict, the service
 returns HTTP 409 and keeps scheduling off. Job creation remains a separate operation.
+
+### Mac notification preferences
+
+A loopback owner bearer or a dashboard session opened locally by the owner can read
+`GET /v1/notifications/mac`. It returns a boolean for each of `accounts`, `job_started`,
+`job_completed`, `job_failed`, `banked_resets`, `reset_announcements`, `firesales` and
+`scheduler_errors`. Only scheduler errors default to off. PATCH the same path with
+`{"category":"job_started","enabled":false}` to set one preference and receive the
+updated map. The signed Mac service uses the menu app's preference domain.
+Paired devices cannot change these settings. Demo mode keeps them in memory.
+They do not change OS permission, service delivery hooks or phone preferences.

@@ -37,6 +37,7 @@ type RunSummary struct {
 
 	Running   bool `json:"running"`
 	Succeeded bool `json:"succeeded"`
+	Unread    bool `json:"unread"`
 	// Waiting marks a run that stopped at the account's usage limit and is
 	// queued to resume: neither a success nor a failure.
 	Waiting bool `json:"waiting"`
@@ -69,6 +70,7 @@ type runRecord struct {
 	ExitCode       int        `json:"exit_code"`
 	StartedAt      time.Time  `json:"started_at"`
 	CompletedAt    *time.Time `json:"completed_at"`
+	ActivityReadAt *time.Time `json:"activity_read_at"`
 	Summary        string     `json:"summary"`
 	Error          string     `json:"error"`
 	Artifacts      []struct {
@@ -154,6 +156,7 @@ func summariseRun(record runRecord, now time.Time) RunSummary {
 		ExitCode:      record.ExitCode,
 		Running:       running,
 		Succeeded:     !running && isSuccessfulRun(record),
+		Unread:        !running && record.ActivityReadAt == nil,
 		Waiting:       !running && record.State == "failed" && record.Outcome == domain.RunOutcomeUsageLimited,
 		StartedAt:     record.StartedAt,
 		RelativeLabel: relativeLabel(record.StartedAt, now),

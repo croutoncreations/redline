@@ -8,6 +8,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- Open a failed job to retry it with its saved settings. The Queue shows job IDs, searches by status, and supports `[` and `]` for paging. Compact navigation marks unread Activity.
+- Review opens while Hermes jobs load and explains when an existing Hermes job takes precedence over the draft prompt.
+
+- Dashboard Settings separates accounts, Mac notifications, five-hour window schedules and banked resets. Local Mac dashboards can change the same eight alert preferences as the menu app. Browser tabs now show a transparent speedometer matching the dashboard logo.
+
+- Queue and Activity now show job status with icons and labels. A blue New marker identifies unread runs.
+
+- Open account settings from Usage or an individual usage card in the new queue. Search larger account lists by name, ID or provider.
+
+- The iPhone and iPad privacy links now point to the dedicated Redline notice on CroutonHQ.
+
+- The native iPhone and iPad app shows usage rings, efficiency, account settings, queue controls, scheduling, firesales, run timelines and logs. It supports per-device notification preferences and a follow-up Inbox in Explore demo or with a compatible desktop. Try the built-in demo or connect to a temporary synthetic computer through the optional hosted demo.
+- The review host can use one dedicated hosted relay account. Each visit gets fresh data and pairing credentials. Temporary network fingerprints limit demo requests. The welcome screen points to Explore demo for offline use if the hosted session times out or the network reaches its limit.
+- The relay supports generic iOS notifications. Devices fetch details from the paired computer. Revoking a device removes its push registration.
+- Mobile clients switch to the relay sooner when a direct connection drops, avoid replaying commands and reconnect after stale usage streams.
 - Manage accounts in dashboard **Settings > Accounts**: add, rename, switch off, switch on and remove them. Account changes from the dashboard, Android and CLI now apply immediately, without a restart. Running jobs finish, and a reset already being used completes.
 
 - Choose what happens when a banked reset is about to expire, per account, in dashboard Settings: use it automatically, get a reminder, or do nothing. Changes apply without a restart and take priority over `banked_resets` in the config file. If Settings shows them as view only on your own computer, reopen the dashboard from the Mac app or with `redline dashboard`.
@@ -25,6 +40,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- The desktop dashboard now opens on a searchable job queue with editable templates,
+  profile search and grouped usage rings. The queue shows when a job can resume or
+  restart after a usage limit. Settings includes scheduling, window primers and banked
+  resets. Switch to Classic to keep the previous layout in this browser.
 - All accounts now live in `accounts.yaml`, so every account can be renamed, switched off or removed
   from the apps and CLI, including ones first written in `redline.yaml`. When the service starts, it
   backs up both files and moves accounts from `providers:` in `redline.yaml` with all their settings;
@@ -80,6 +99,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - `redline later - --tier expiring` (or anything else after `-`) now reports the extra argument.
   Before, it never read stdin and queued `- --tier expiring` as the task, losing the piped text.
+- Editing a Hermes job keeps changes made while available jobs load. Retrying a failed job now confirms when scheduling will resume for the whole account and reports partial failures.
+- Mac alert settings require a local connection and reload after a save error so the switches reflect the stored preferences.
+
+- The search and new job shortcuts now return to Queue even when pressed immediately after navigating away.
+
+- Editing a job while its Hermes host is unavailable now keeps the saved Hermes job selection.
+
+- Failed job actions wrap on narrow dashboard windows in both layouts.
 
 - `redline account add`, `edit`, `add-profile`, `add-openai-credits` and `add-claude-credits` now
   stop at a stray argument, such as the second word of an unquoted `--label`. Before, they reported
@@ -129,6 +156,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The dashboard no longer fails to load when an account's saved dispatch policy was
   renamed or removed from `redline.yaml`. That account is held, says why, and its
   policy selector can replace the override.
+- Claude and Codex token-refresh and credential-file errors now name the endpoint, HTTP status and OAuth error code, the credential file path, and the fix, without quoting response bodies or credential contents.
 - Jobs on a Claude Code profile account no longer inherit `CLAUDE_CODE_USE_FOUNDRY` and other cloud
   switches, or `ANTHROPIC_CUSTOM_HEADERS`, from the Redline service. Only the Bedrock and Vertex
   switches were removed, so a job could be billed to a cloud account instead of the profile's
@@ -192,6 +220,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   “not logged in” or “login required”. Redline checks Codex’s stderr and its own error events.
 
 - Detailed health and the dashboard no longer count a run that is queued to resume after a usage limit as a failed job.
+
+### Security
+
+- Updated the relay's Wrangler and Cloudflare test tooling to clear high-severity `ws` and `zod`
+  advisories. Self-hosting the relay now needs Node.js 22.19 or later on the 22.x line, or 24 or
+  later.
 
 ## [0.1.14] - 2026-12-21
 
