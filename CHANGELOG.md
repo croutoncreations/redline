@@ -113,6 +113,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- A job can report its result when `run_artifacts_dir` is relative, as in the example config. The
+  agent and hooks now get `REDLINE_RESULT_FILE` as an absolute path; before, they resolved it
+  inside the workspace, so writing it failed or the report was never read.
 - Creating a job, execution profile, Hermes connection or agent context with an ID that is already taken now returns 409 and says the ID exists, instead of 500 with a database error.
 - Editing a Hermes job keeps changes made while available jobs load. Retrying a failed job now confirms when scheduling will resume for the whole account and reports partial failures.
 - Mac alert settings require a local connection and reload after a save error so the switches reflect the stored preferences.
