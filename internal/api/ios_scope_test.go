@@ -90,3 +90,27 @@ func TestIOSGlobalSchedulerRequiresVisibleAccounts(t *testing.T) {
 		}
 	}
 }
+
+func TestIOSAccountMutationsPreserveMixedDesktop(t *testing.T) {
+	s, _, _ := liveServer(t)
+	for _, tc := range []struct {
+		method, path, body string
+		status             int
+	}{
+		{"PATCH", "/main", `{"label":"hidden"}`, 404},
+		{"DELETE", "/main", "", 404},
+		{"POST", "", `{"id":"ios-managed-fixture","provider":"codex","label":"iOS fixture","openusage_card":"codex@e5f6a7b8","usage_source":"openusage"}`, 201},
+		{"PATCH", "/ios-managed-fixture", `{"label":"renamed"}`, 200},
+		{"PATCH", "/ios-managed-fixture", `{"disabled":true}`, 200},
+		{"PATCH", "/ios-managed-fixture", `{"disabled":false}`, 200},
+		{"DELETE", "/ios-managed-fixture", "", 200},
+	} {
+		w := send(t, s, tc.method, "/v1/ios/accounts"+tc.path, tc.body)
+		if w.Code != tc.status || strings.Contains(w.Body.String(), `"main"`) || strings.Contains(w.Body.String(), "claude") {
+			t.Fatalf("scoped %s %s: %d %s", tc.method, tc.path, w.Code, w.Body)
+		}
+	}
+	if s.cfg().Providers["main"].Provider != "claude" || len(s.cfg().Providers) != 2 {
+		t.Fatal("hidden account changed")
+	}
+}
