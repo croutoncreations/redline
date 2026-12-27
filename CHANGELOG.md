@@ -115,6 +115,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- A job waiting to resume after a usage limit now starts again when Claude Code can no longer open its earlier session. Current Claude Code versions report this in a form Redline did not recognize, so the job failed instead.
+- A timed manual firesale no longer ends early, reporting that the weekly window reset, when that reset happened before the firesale started and Redline had not read the new window yet.
+- When Redline can measure only one of your accounts, the Efficiency page now says "the one
+  account it can measure" instead of "the 1 accounts".
+- Choosing the Muse account for a new profile and then switching to another account no longer leaves the workspace on Existing directory, which ran that profile's jobs in your checkout without isolation. Check saved non-Muse profiles if you have linked Muse.
+- Run results no longer list GitHub's `/pull/new/<branch>` or `/issues/new`
+  links as a pull request or issue that was never created.
+- `redline account disable`, `enable` and `remove` now stop when given anything besides one account
+  ID. Before, they acted on the first ID and ignored the rest while reporting success, so a second
+  account stayed enabled and `remove <id> --dry-run` removed the account.
+- Claude Duet accounts now stay at one job at a time. A concurrency override (from the API, CLI or MCP) or `firesale_max_concurrent_runs` above 1 could start a second job, which Duet refuses. Such overrides are now rejected, stored ones are ignored, and a config that sets the firesale limit above 1 for Duet no longer loads.
+- `redline later - --tier expiring` (or anything else after `-`) now reports the extra argument.
+  Before, it never read stdin and queued `- --tier expiring` as the task, losing the piped text.
+- Commands that take only flags now reject a stray argument. Before, every flag after it was
+  silently dropped: `redline scheduler execute` could run without `--revision`, `redline health
+  7d` showed the last 24 hours, and `redline serve` could ignore `--listen`.
 - A job can report its result when `run_artifacts_dir` is relative, as in the example config. The
   agent and hooks now get `REDLINE_RESULT_FILE` as an absolute path; before, they resolved it
   inside the workspace, so writing it failed or the report was never read.

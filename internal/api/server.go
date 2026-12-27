@@ -1762,7 +1762,7 @@ func (s *Server) effectiveProviderConcurrency(
 	if err != nil {
 		return providerConcurrencySelection{}, err
 	}
-	if override > 0 && !configured.IsMuse() {
+	if override > 0 && !configured.IsMuse() && !configured.IsDuet() {
 		return providerConcurrencySelection{
 			MaxConcurrentRuns: override, DefaultMaxConcurrentRuns: defaultLimit, Source: "override",
 		}, nil
@@ -1791,6 +1791,10 @@ func (s *Server) updateProviderConcurrency(w http.ResponseWriter, r *http.Reques
 	}
 	if s.cfg().Providers[provider].IsMuse() && *request.MaxConcurrentRuns > 1 {
 		writeJSON(w, http.StatusBadRequest, problem{Error: "Muse runs one job at a time"})
+		return
+	}
+	if s.cfg().Providers[provider].IsDuet() && *request.MaxConcurrentRuns > 1 {
+		writeJSON(w, http.StatusBadRequest, problem{Error: "Duet runs one job at a time"})
 		return
 	}
 	if *request.MaxConcurrentRuns < 0 {

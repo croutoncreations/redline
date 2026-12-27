@@ -283,6 +283,9 @@ func runDemo(args []string, stdout, stderr io.Writer, now func() time.Time) int 
 	if err := flags.Parse(args[1:]); err != nil {
 		return 1
 	}
+	if rejectStrayArguments(flags, stderr) {
+		return 1
+	}
 	if *runDuration < 0 || *runDuration > 10*time.Minute {
 		fmt.Fprintln(stderr, "--run-duration must be between 0 and 10m")
 		return 1
@@ -443,6 +446,9 @@ func runMetrics(client apiclient.Client, args []string, stdout, stderr io.Writer
 		}
 		return 1
 	}
+	if rejectStrayArguments(flags, stderr) {
+		return 1
+	}
 	values := url.Values{"days": {strconv.Itoa(*days)}}
 	if *provider != "" {
 		values.Set("provider", *provider)
@@ -520,6 +526,9 @@ func runTokenRotate(args []string, configPath string, stdout, stderr io.Writer) 
 	if err := flags.Parse(args); err != nil {
 		return 1
 	}
+	if rejectStrayArguments(flags, stderr) {
+		return 1
+	}
 	resolvedPath := resolveTokenConfigPath(configPath)
 	tokenPath := apiauth.TokenPath(resolvedPath)
 	if !*confirmed {
@@ -560,6 +569,9 @@ func runHealth(client apiclient.Client, args []string, stdout, stderr io.Writer)
 	flags.SetOutput(stderr)
 	window := flags.String("window", "24h", "summary duration")
 	if err := flags.Parse(args); err != nil {
+		return 1
+	}
+	if rejectStrayArguments(flags, stderr) {
 		return 1
 	}
 	var health domain.OperationalHealth
@@ -607,6 +619,9 @@ func runServe(args []string, configPath string, stdout, stderr io.Writer, now fu
 	flags.SetOutput(stderr)
 	listen := flags.String("listen", "127.0.0.1:7436", "listen address")
 	if err := flags.Parse(args); err != nil {
+		return 1
+	}
+	if rejectStrayArguments(flags, stderr) {
 		return 1
 	}
 	// Before anything can start a child process that would inherit it.
@@ -1137,6 +1152,9 @@ func runCandidates(client apiclient.Client, args []string, stdout, stderr io.Wri
 	if err := flags.Parse(args); err != nil {
 		return 1
 	}
+	if rejectStrayArguments(flags, stderr) {
+		return 1
+	}
 	if strings.TrimSpace(*provider) == "" {
 		fmt.Fprintln(stderr, "--provider is required")
 		return 1
@@ -1323,6 +1341,9 @@ func runPair(client apiclient.Client, args []string, configPath string, stdout, 
 	if err := flags.Parse(args); err != nil {
 		return 1
 	}
+	if rejectStrayArguments(flags, stderr) {
+		return 1
+	}
 	if !*qrOutput {
 		fmt.Fprintln(stderr, "--qr is required")
 		return 1
@@ -1507,6 +1528,9 @@ func runScheduler(client apiclient.Client, args []string, stdout, stderr io.Writ
 		}
 		return 1
 	}
+	if rejectStrayArguments(flags, stderr) {
+		return 1
+	}
 	var response schedulerResponse
 	body := map[string]string{"provider_account_id": *provider, "current_revision": *revision}
 	if err := client.Do(context.Background(), http.MethodPost, "/v1/scheduler/"+command, body, &response); err != nil {
@@ -1566,6 +1590,9 @@ func runRuns(client apiclient.Client, args []string, stdout, stderr io.Writer) i
 			}
 			return 1
 		}
+		if rejectStrayArguments(flags, stderr) {
+			return 1
+		}
 		path := "/v1/runs/" + url.PathEscape(args[1]) + "/events?limit=" + strconv.Itoa(*limit)
 		var events []domain.RunEvent
 		if err := client.Do(context.Background(), http.MethodGet, path, nil, &events); err != nil {
@@ -1591,6 +1618,9 @@ func runRuns(client apiclient.Client, args []string, stdout, stderr io.Writer) i
 			if *tailBytes <= 0 {
 				fmt.Fprintln(stderr, "--tail-bytes must be positive")
 			}
+			return 1
+		}
+		if rejectStrayArguments(flags, stderr) {
 			return 1
 		}
 		path := "/v1/runs/" + url.PathEscape(args[1]) + "/logs?stream=" + url.QueryEscape(*stream) +
@@ -1663,6 +1693,9 @@ func providerFlagsMissing(name string, args []string, stderr io.Writer, missing 
 			message = missing()
 		}
 		fmt.Fprintln(stderr, message)
+		return "", false, false
+	}
+	if rejectStrayArguments(flags, stderr) {
 		return "", false, false
 	}
 	return *provider, *jsonOutput, true
