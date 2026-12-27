@@ -102,6 +102,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- `redline later - --tier expiring` (or anything else after `-`) now reports the extra argument.
+  Before, it never read stdin and queued `- --tier expiring` as the task, losing the piped text.
 - Commands that take only flags now reject a stray argument. Before, every flag after it was
   silently dropped: `redline scheduler execute` could run without `--revision`, `redline health
   7d` showed the last 24 hours, and `redline serve` could ignore `--listen`.

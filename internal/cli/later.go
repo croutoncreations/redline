@@ -177,6 +177,12 @@ func runLater(client apiclient.Client, args []string, stdin io.Reader, stdout, s
 		fmt.Fprintln(stderr, "--prompt cannot be combined with positional text")
 		return 1
 	}
+	// Flag parsing stops at "-", so anything after it would be queued as the
+	// task text, "-" included, and stdin would never be read.
+	if values.prompt == "" && flags.NArg() > 1 && flags.Arg(0) == "-" {
+		fmt.Fprintf(stderr, "unexpected argument %q after \"-\"; put flags before it\n", flags.Arg(1))
+		return 1
+	}
 	text := values.prompt
 	if text == "" {
 		text = strings.Join(flags.Args(), " ")
