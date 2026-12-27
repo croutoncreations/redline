@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -169,7 +171,13 @@ func (s ClaudeStatusLine) Fetch(ctx context.Context, p config.Provider) (decisio
 }
 
 func (r statusReport) line() string {
-	return fmt.Sprintf("5h %g%% · 7d %g%% used", *r.Limits.Five.Used, *r.Limits.Seven.Used)
+	return fmt.Sprintf("5h %s%% · 7d %s%% used", statusPercent(*r.Limits.Five.Used), statusPercent(*r.Limits.Seven.Used))
+}
+
+// statusPercent shows at most one decimal, so floating-point noise such as
+// 56.00000000000001 does not fill the terminal line.
+func statusPercent(used float64) string {
+	return strconv.FormatFloat(math.Round(used*10)/10, 'f', -1, 64)
 }
 
 // Record consumes one status line event. Never copy the full event to disk,
