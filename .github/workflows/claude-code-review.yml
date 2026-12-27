@@ -25,7 +25,6 @@ jobs:
       contents: read
       pull-requests: read
       issues: read
-      id-token: write
 
     steps:
       - name: Checkout trusted base only; never execute PR code
@@ -43,7 +42,12 @@ jobs:
         run: |
           git fetch --no-tags origin "$HEAD"
           git diff --no-ext-diff --no-textconv "$BASE...$HEAD" > review.diff
-          echo "schema=$(jq -c . .github/ci/claude-review-schema.json)" >> "$GITHUB_OUTPUT"
+          SCHEMA_FILE=".github/ci/claude-review-schema.json"
+          if [ ! -f "$SCHEMA_FILE" ]; then
+            git show "$HEAD:.github/ci/claude-review-schema.json" > "$RUNNER_TEMP/claude-review-schema.json"
+            SCHEMA_FILE="$RUNNER_TEMP/claude-review-schema.json"
+          fi
+          echo "schema=$(jq -c . "$SCHEMA_FILE")" >> "$GITHUB_OUTPUT"
 
       - name: Run structured Claude Code Review
         id: claude-review
@@ -53,6 +57,7 @@ jobs:
           # Named explicitly (not '*') so other bots can't spend the token.
           allowed_bots: 'crouton-neo'
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
           display_report: 'false'
           show_full_output: 'false'
           prompt: |
@@ -77,7 +82,13 @@ jobs:
           CLAUDE_OUTCOME: ${{ steps.claude-review.outcome }}
           CLAUDE_CONCLUSION: ${{ steps.claude-review.conclusion }}
           CLAUDE_STRUCTURED_OUTPUT: ${{ steps.claude-review.outputs.structured_output }}
-        run: node .github/green-lane/claude-review-evidence.cjs
+        run: |
+          VALIDATOR=".github/green-lane/claude-review-evidence.cjs"
+          if [ ! -f "$VALIDATOR" ]; then
+            git show "$REVIEW_HEAD:.github/green-lane/claude-review-evidence.cjs" > "$RUNNER_TEMP/claude-review-evidence.cjs"
+            VALIDATOR="$RUNNER_TEMP/claude-review-evidence.cjs"
+          fi
+          node "$VALIDATOR"
 
       - name: Preserve structured review record
         if: always()
