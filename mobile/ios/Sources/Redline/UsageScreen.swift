@@ -200,7 +200,7 @@ private struct GridTile: View {
     let now: Date
     let firesales: FiresalesView?
     let firesalesStale: Bool
-    private var outOfDate: Bool { old || account.isOutOfDate }
+    private var outOfDate: Bool { old || account.displayOutOfDate(at: now) }
     var body: some View {
         let weekly = ringWindow(account.weekly, outOfDate: outOfDate, now: now), session = ringWindow(account.session, outOfDate: outOfDate, now: now)
         TileFrame(border: tileBorder(account, old: old), dashed: outOfDate || account.accountStatus == "signed_out") {
@@ -272,7 +272,7 @@ private struct WideTile: View {
     let old: Bool
     let now: Date
     @Environment(\.dynamicTypeSize) private var typeSize
-    private var outOfDate: Bool { old || account.isOutOfDate }
+    private var outOfDate: Bool { old || account.displayOutOfDate(at: now) }
     var body: some View {
         let weekly = ringWindow(account.weekly, outOfDate: outOfDate, now: now), session = ringWindow(account.session, outOfDate: outOfDate, now: now)
         TileFrame(border: tileBorder(account, old: old), dashed: outOfDate || account.accountStatus == "signed_out") {
@@ -295,7 +295,7 @@ private struct WideTile: View {
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.padding(.top, 12)
                 // A decision with no reason would end in a dangling " ·".
-                if !outOfDate, let scheduling = account.scheduling {
+                if account.allowsControls, !outOfDate, let scheduling = account.scheduling {
                     let line = schedulingLine(scheduling).replacingOccurrences(of: " · $", with: "", options: .regularExpression)
                     if !line.isEmpty {
                         Rectangle().fill(Palette.line).frame(height: 1).padding(.top, 12)
@@ -481,7 +481,7 @@ struct AccountDetail: View {
         .refreshable { await model.refreshUsage(); await model.refreshFiresales() }
     }
     @ViewBuilder private func content(_ account: ProviderUsage, now: Date) -> some View {
-        let old = model.snapshotStale || account.isOutOfDate
+        let old = model.snapshotStale || account.displayOutOfDate(at: now)
         let weekly = ringWindow(account.weekly, outOfDate: old, now: now), session = ringWindow(account.session, outOfDate: old, now: now)
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
@@ -545,17 +545,13 @@ struct AccountDetail: View {
                     Eyebrow("Claude Code status line")
                     Text("These readings update when you use Claude Code on your Mac. Manage jobs and banked resets on your Mac.")
                         .scaledFont(13).foregroundStyle(Palette.textMuted)
-                    if !model.snapshotStale {
-                        if let window = account.session { KeyValue(key: "5-hour", value: DisplayTime.remaining(window, now: now)) }
-                        if let window = account.weekly { KeyValue(key: "Weekly", value: DisplayTime.remaining(window, now: now)) }
-                    }
                 }
             }
         }
     }
     @ViewBuilder private func meters(_ account: ProviderUsage, weekly: RingWindow?, session: RingWindow?, old: Bool) -> some View {
         // Out of date, the scheduler's lines come from the same old read; not drawn.
-        let scheduling = old ? nil : account.scheduling
+        let scheduling = old || !account.allowsControls ? nil : account.scheduling
         let pools = account.pools ?? []
         if weekly != nil || session != nil || !pools.isEmpty || account.weeklyNotReported == true || account.sessionUnknown == true {
             DetailCard {

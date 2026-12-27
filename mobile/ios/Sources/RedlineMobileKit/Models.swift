@@ -111,7 +111,16 @@ public struct ProviderUsage: Decodable, Sendable, Identifiable {
     public var providerName: String { ringProviderName(provider) }
     /// Scoped desktops only send Claude Code status-line readings for display.
     public var allowsControls: Bool { allowsAccountControls(provider) }
-    /// The account's own numbers are an old read (Android's isOutOfDate).
+    /// A scoped desktop emits Claude only after validating the status-line sample's
+    /// age and both windows. Its scheduler still marks that sample stale. Never
+    /// use this presentation rule for an action or for dispatch eligibility.
+    public func displayOutOfDate(at now: Date) -> Bool {
+        guard provider == "claude" else { return isOutOfDate }
+        guard let shortEnd = DisplayTime.date(session?.resetsAt),
+              let longEnd = DisplayTime.date(weekly?.resetsAt) else { return true }
+        return now >= shortEnd || now >= longEnd
+    }
+
     public var isOutOfDate: Bool { stale == true || accountStatus == "stale" }
     public var isStale: Bool { stale == true || accountStatus == "stale" || credits?.stale == true }
     public var ringRemaining: Int? {

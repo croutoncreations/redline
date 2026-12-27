@@ -120,6 +120,26 @@ final class CapacityRingsModelsTests: XCTestCase {
         XCTAssertEqual(providerDisplayName("cursor"), "Cursor")
     }
 
+    func testFreshStatusLineRendersCurrentButStaysUnschedulable() throws {
+        let claude = try MobileJSON.decode(ProviderUsage.self, from: #"""
+        {"id":"work","provider":"claude","label":"Work","stale":true,"account_status":"stale",
+         "session":{"remaining_percent":60,"elapsed_percent":10,"resets_at":"2026-12-28T01:00:00Z"},
+         "weekly":{"remaining_percent":70,"elapsed_percent":20,"resets_at":"2026-12-29T00:00:00Z"}}
+        """#)
+        let now = try XCTUnwrap(DisplayTime.date("2026-12-28T00:00:00Z"))
+        XCTAssertTrue(account("incomplete", provider: "claude").displayOutOfDate(at: now))
+        XCTAssertTrue(account("stale", extra: ["stale": true]).displayOutOfDate(at: now))
+        let text = tileSentence(claude, now: now)
+        XCTAssertTrue(text.contains("View only"))
+        XCTAssertTrue(text.contains("5-hour 60 percent left, resets in 1h"))
+        XCTAssertFalse(text.contains("out of date"))
+        XCTAssertTrue(tileSentence(claude, stale: true, now: now).contains("out of date"))
+        XCTAssertTrue(tileSentence(claude, now: now.addingTimeInterval(3600)).contains("out of date"))
+        XCTAssertTrue(claude.isStale)
+        XCTAssertFalse(claude.allowsControls)
+        XCTAssertEqual(capacitySummary([claude], now: now).dispatching, 0)
+    }
+
     func testStatusLineNeverEnablesControlsOrCountsAsDispatching() {
         let claude = account("Work", provider: "claude", extra: ["stale": true, "stale_reason": "Status line only"])
         XCTAssertEqual(tileStatus(claude).label, "View only")

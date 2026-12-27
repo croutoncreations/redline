@@ -356,7 +356,7 @@ public func windowSentence(_ label: String, _ window: RingWindow) -> String {
 
 /// The whole tile as one VoiceOver sentence.
 public func tileSentence(_ account: ProviderUsage, stale: Bool = false, now: Date = Date()) -> String {
-    let old = stale || account.isOutOfDate
+    let old = stale || account.displayOutOfDate(at: now)
     var text = "\(account.name), \(ringProviderName(account.provider))" + (account.plan.map { $0.isEmpty ? "" : " \($0)" } ?? "")
     text += ". \(tileStatus(account, stale: stale).label). "
     if let chip = resetChip(account, stale: stale, now: now) { text += resetChipSentence(chip) + ". " }

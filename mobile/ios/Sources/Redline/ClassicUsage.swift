@@ -50,7 +50,7 @@ private struct ClassicAccountGroup: View {
 private struct ClassicAccountCard: View {
     @Bindable var model: AppModel
     let account: ProviderUsage
-    private var old: Bool { model.snapshotStale || account.isStale }
+    private var old: Bool { model.snapshotStale || account.displayOutOfDate(at: Date()) || account.credits?.stale == true }
     var body: some View {
         Panel {
             VStack(alignment: .leading, spacing: 14) {
@@ -60,7 +60,7 @@ private struct ClassicAccountCard: View {
                         if let plan = account.plan { Text(plan).font(.caption).foregroundStyle(.secondary) }
                     }
                     Spacer()
-                    Text(old && account.allowsControls ? "Last received" : tileStatus(account, stale: model.snapshotStale).label).font(.caption.weight(.medium)).foregroundStyle(old ? Color.secondary : account.needsAttention ? Palette.amber : Palette.good)
+                    Text(old ? "Last received" : tileStatus(account, stale: model.snapshotStale).label).font(.caption.weight(.medium)).foregroundStyle(old || !account.allowsControls ? Color.secondary : account.needsAttention ? Palette.amber : Palette.good)
                 }
                 if account.allowsControls, let error = account.error ?? account.staleReason, !error.isEmpty { Text(error).font(.caption).foregroundStyle(Palette.amber).lineLimit(2) }
                 FiresaleMarker(view: model.firesaleData, account: account.id, stale: old || model.firesalesError != nil)
@@ -88,7 +88,7 @@ private struct ClassicAccountCard: View {
     private func meter(_ name: String, window: AllowanceWindow, marks: [Int]) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             UsageMeter(label: name, percent: window.remainingPercent, elapsed: window.notStarted == true ? nil : window.elapsedPercent, stale: old, marks: marks)
-            if !old || (!account.allowsControls && !model.snapshotStale) {
+            if !old {
                 TimelineView(.periodic(from: .now, by: 60)) { context in Text(DisplayTime.remaining(window, now: context.date)).font(.caption).foregroundStyle(.secondary) }
             }
         }
