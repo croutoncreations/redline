@@ -102,6 +102,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- A timed manual firesale no longer ends early, reporting that the weekly window reset, when that reset happened before the firesale started and Redline had not read the new window yet.
 - When Redline can measure only one of your accounts, the Efficiency page now says "the one
   account it can measure" instead of "the 1 accounts".
 - Choosing the Muse account for a new profile and then switching to another account no longer leaves the workspace on Existing directory, which ran that profile's jobs in your checkout without isolation. Check saved non-Muse profiles if you have linked Muse.
