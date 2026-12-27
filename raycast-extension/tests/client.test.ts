@@ -1,3 +1,9 @@
+import {
+  runReadTool,
+  checkStatus,
+  findWork,
+  prepareDraft,
+} from "../src/lib/ai";
 import assert from "node:assert/strict";
 import {
   createServer,
@@ -378,4 +384,130 @@ test("commands request only their dashboard fields and never duplicate run histo
   } finally {
     await f.close();
   }
+});
+
+test("AI tools require explicit opt-in before configuring or reading the service", async () => {
+  for (const allowAI of [undefined, false]) {
+    let called = false;
+    const result = await runReadTool(
+      { allowAI, apiUrl: "https://invalid.example" },
+      async () => {
+        called = true;
+      },
+    );
+    assert.equal(called, false);
+    assert.match(result?.error ?? "", /access is off/);
+  }
+});
+
+test("AI tools only expose reads and filter private data from both results and matching", async (t) => {
+  const calls: string[] = [];
+  const secret = "private-fixture-value";
+  const jobs = Array.from({ length: 7 }, (_, i) => ({
+    name: "Café review " + "x".repeat(130),
+    id: "j" + i,
+    execution_profile_id: "p",
+    prompt: secret,
+    state: "completed",
+  }));
+  const runs = jobs.map((j, i) => ({
+    task_id: j.id,
+    id: "r" + i,
+    state: "completed",
+    summary: secret,
+    error: secret,
+    artifacts: [{ path: secret }],
+  }));
+  const profiles = Array.from({ length: 12 }, (_, i) => ({
+    id: "p" + i,
+    provider_account_id: "a",
+    repository: secret,
+    model: secret,
+  }));
+  const base = {
+    snapshot: { weekly: { remaining: 0.3 } },
+    latest_decision: { decision: "RUN", reason: secret },
+    error: secret,
+  };
+  const providers = [
+    { ...base, id: "stale", snapshot_stale: true },
+    { ...base, id: "paused", paused: true },
+    { ...base, id: "login", run_login_unknown: secret },
+    { ...base, id: "missing", snapshot: undefined },
+  ];
+  const f = await fixture((req, res) => {
+    calls.push(req.method + " " + req.url);
+    res.end(
+      JSON.stringify(
+        req.url === "/v1/profiles"
+          ? profiles
+          : req.url?.startsWith("/v1/runs")
+            ? runs
+            : { providers, scheduler: { enabled: true }, tasks: jobs },
+      ),
+    );
+  });
+  t.after(f.close);
+  const options = { allowAI: true, apiUrl: f.origin, tokenFile: f.credential };
+  const result = await runReadTool(options, async (reader) => ({
+    keys: Object.keys(reader).sort(),
+    status: await checkStatus(reader),
+    found: await findWork(reader, "review cafe"),
+    hidden: await findWork(reader, secret),
+    advice: await prepareDraft(reader, "a"),
+    unknown: await prepareDraft(reader, "unknown"),
+  }));
+  assert("status" in result);
+  assert.deepEqual(result.keys, ["dashboard", "profiles", "runs"]);
+  assert.deepEqual(
+    result.status.accounts.map((a) => a.state),
+    ["Stale data", "Paused", "Login needs attention", "No usage data"],
+  );
+  assert.match(result.status.accounts[0].allowance, /Last known: 30%/);
+  assert.equal(result.found.jobs?.length, 5);
+  assert.equal(result.found.jobs?.[0].title.length, 120);
+  assert.equal(result.found.runs?.length, 5);
+  assert(result.found.more_matches);
+  assert.deepEqual(result.hidden.jobs, []);
+  assert.deepEqual(result.hidden.runs, []);
+  assert.equal(result.advice.saved, false);
+  assert.equal(result.advice.profiles.length, 10);
+  assert(result.advice.more_matches);
+  assert.deepEqual(result.advice.profiles[0], {
+    profile_id: "p0",
+    account_id: "a",
+  });
+  assert.match(result.unknown.guidance, /No matching profile/);
+  assert(!JSON.stringify(result).includes(secret));
+  assert.deepEqual([...new Set(calls)].sort(), [
+    "GET /v1/dashboard?fields=providers,scheduler,demo",
+    "GET /v1/dashboard?fields=providers,scheduler,demo,tasks",
+    "GET /v1/profiles",
+    "GET /v1/runs?limit=100",
+  ]);
+});
+
+test("AI rejects unbounded searches before I/O and hides unexpected errors", async (t) => {
+  let calls = 0;
+  const f = await fixture((_, res) => {
+    calls++;
+    res.writeHead(503);
+    res.end(TOKEN);
+  });
+  t.after(f.close);
+  const options = { allowAI: true, apiUrl: f.origin, tokenFile: f.credential };
+  for (const term of ["  ", "z".repeat(161)]) {
+    const result = await runReadTool(options, (reader) =>
+      findWork(reader, term),
+    );
+    assert(result.error);
+  }
+  assert.equal(calls, 0);
+  const failure = await runReadTool(options, checkStatus);
+  assert("error" in failure && failure.error.includes("503"));
+  assert(!JSON.stringify(failure).includes(TOKEN));
+  const unexpected = await runReadTool(options, async () => {
+    throw new Error(f.credential);
+  });
+  assert(!JSON.stringify(unexpected).includes(f.credential));
 });

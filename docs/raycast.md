@@ -28,9 +28,11 @@ npm ci
 npm run dev
 ```
 
-The development command registers the three commands in Raycast. Stop it with Ctrl-C when
+The development command registers the three commands and three AI tools in Raycast. Stop it with Ctrl-C when
 finished; the commands remain available. To build without registering on the host, use
 `npm run build` instead.
+
+**Tinycast compatibility** — Tinycast 0.22.0 supports the three launcher commands. Its in-app notice warns that the next update will remove Raycast extensions. Back up your extension settings before upgrading.
 
 For Tinycast, first turn on **Settings → Extensions → Enable extensions**. Build the extension,
 then choose **Install → Add from folder** on that page and select the generated
@@ -67,6 +69,20 @@ Search and status refresh every 20 seconds while open. Selected-text prefill is 
 off by default. Enable it in extension preferences; the launcher may need Accessibility
 permission. Typed and pasted instructions work without selection access.
 
+## Optional Raycast AI
+
+With Raycast AI available, open Raycast Settings and search for **Redline**. Turn on **Allow read-only access for Raycast AI**, then launch **Ask Redline** or mention **@redline** in AI Chat. Access is off by default. The three regular commands work without it.
+
+| Tool | Try asking | What it reads |
+| --- | --- | --- |
+| Check Status | “Which accounts are waiting, and why?” | Allowances, active run counts and existing decisions for up to 20 accounts. Stale readings are last known. |
+| Find Work | “Find the release notes job and its latest run.” | Up to five jobs and five runs by title, state, profile or ID. Only the latest 100 runs are searched. |
+| Prepare Draft | “Which profiles can I use for a disabled draft?” | Up to ten profile and account ID pairs, with instructions for saving manually. |
+
+When a tool runs, Raycast AI receives the matching metadata, including IDs, scheduling details, job titles and run start times. Titles can include the first line of a job’s instructions. The tools leave out separate prompt fields, summaries, logs, repository settings and credentials. They cannot save a draft, change jobs, mark results read, or evaluate the scheduler. To save, review the profile and repository in **Queue Redline Job**, check **Save disabled as a draft**, then choose **Save Disabled Draft**.
+
+This preference only controls the built-in Redline tools. A separately connected Redline MCP server has its own permissions and may allow writes. In Tinycast, use the three regular commands.
+
 ## Dashboard handoff
 
 For a local authenticated service, the launcher posts to `/v1/dashboard/launch` using its
@@ -84,6 +100,14 @@ links, such as v0.1.13. The default expects support and checks both target types
 Run `npm run check` in `raycast-extension/` for type checks, unit tests, lint, and build.
 Run the actual service contract smoke test as described in the
 [extension README](../raycast-extension/README.md#build-and-develop).
+
+On December 26, 2026, a disposable MacBroker Tart VM on macOS 26.6.2 ran Raycast
+2.15.0.0 with Pro and Tinycast 0.22.0. Both launchers displayed status and the queue
+form and opened the selected job and run in Safari. Tinycast saved a disabled demo draft
+and showed in-launcher previews with v0.1.14. Raycast AI respected the default-off
+preference. After opt-in it matched demo allowances, decisions, job and run IDs, treated
+stale readings as last known, and provided manual draft steps with the correct profile and
+account IDs. The AI checks left the demo queue and run history unchanged.
 
 On December 12, 2026, a fresh Tart VM through MacBroker ran Raycast 2.16.2.0 and
 Tinycast 0.19.1 against a synthetic demo. Both opened selected job settings and completed

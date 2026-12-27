@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- Raycast AI can now check allowance and scheduling status, find jobs and recent runs, and look up execution profiles for a disabled draft. The three tools are read-only and off by default.
+
 - Optional Raycast extension with Queue Redline Job, Search Redline Jobs, and Redline Status:
   capture one-off jobs with explicit profiles and disabled drafts, inspect recent results and
   delivery links, and view allowance and scheduler explanations with per-provider pause/resume.

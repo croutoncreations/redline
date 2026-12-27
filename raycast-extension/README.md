@@ -44,6 +44,20 @@ Check per-account allowance and reset times, active runs, and the latest schedul
 
 Pause/resume applies to the selected provider's automatic dispatch. Pausing does not stop a running agent, and resuming a provider does not turn on the global scheduler. Status and search refresh every 20 seconds while open; there is no background polling, separate menu-bar monitor, or duplicate notification stream.
 
+## Optional Raycast AI
+
+With Raycast AI available, open Raycast Settings and search for **Redline**. Turn on **Allow read-only access for Raycast AI**, then launch **Ask Redline** or mention **@redline** in AI Chat. Access is off by default. The three regular commands work without it.
+
+| Tool | Try asking | What it reads |
+| --- | --- | --- |
+| Check Status | “Which accounts are waiting, and why?” | Allowances, active run counts and existing decisions for up to 20 accounts. Stale readings are last known. |
+| Find Work | “Find the release notes job and its latest run.” | Up to five jobs and five runs by title, state, profile or ID. Only the latest 100 runs are searched. |
+| Prepare Draft | “Which profiles can I use for a disabled draft?” | Up to ten profile and account ID pairs, with instructions for saving manually. |
+
+When a tool runs, Raycast AI receives the matching metadata, including IDs, scheduling details, job titles and run start times. Titles can include the first line of a job’s instructions. The tools leave out separate prompt fields, summaries, logs, repository settings and credentials. They cannot save a draft, change jobs, mark results read, or evaluate the scheduler. To save, review the profile and repository in **Queue Redline Job**, check **Save disabled as a draft**, then choose **Save Disabled Draft**.
+
+This preference only controls the built-in Redline tools. A separately connected Redline MCP server has its own permissions and may allow writes. In Tinycast, use the three regular commands.
+
 ## Connection preferences
 
 | Preference          | Default / meaning                                                                                                          |
@@ -51,6 +65,7 @@ Pause/resume applies to the selected provider's automatic dispatch. Pausing does
 | Redline Service URL | `http://127.0.0.1:7436`; only HTTP loopback addresses are accepted                                                         |
 | API Token File      | Blank uses `~/Library/Application Support/Redline/api-token`; custom installations use the file beside their configuration |
 | Selected Text       | Off; optionally prefill new instructions with selected text                                                                |
+| Raycast AI | Off by default. Enables the three read-only tools described above. |
 
 The extension reads Redline’s local API token for each request, including after rotation. It never reads provider credentials or the database. It keeps the owner token out of browser URLs, extension storage, and process arguments.
 
@@ -71,7 +86,7 @@ npm run check
 npm run dev
 ```
 
-`npm run dev` registers the three commands in Raycast. Stop the watcher with Ctrl-C when finished; the commands remain installed. `npm run build` creates a standalone built extension in `dist/` without importing it into your host launcher.
+`npm run dev` registers the three commands and three AI tools in Raycast. Stop the watcher with Ctrl-C when finished; the commands remain installed. `npm run build` creates a standalone built extension in `dist/` without importing it into your host launcher.
 
 To exercise the actual Go API without provider credentials or quota:
 
@@ -85,6 +100,8 @@ REDLINE_BIN=/tmp/redline-raycast-smoke npm run test:service
 The service smoke test uses a temporary synthetic demo, then closes it and removes only its own temporary state. Unit tests additionally cover authentication, redirects, timeouts, draft creation, and allowance edge cases.
 
 ## Tinycast
+
+**Tinycast compatibility** — Tinycast 0.22.0 supports the three launcher commands. Its in-app notice warns that the next update will remove Raycast extensions. Back up your extension settings before upgrading.
 
 Tinycast users can install the built extension without a Raycast account. First enable **Settings → Extensions → Enable extensions**. Build with `npm run build`, then choose **Install → Add from folder** on that page and select `raycast-extension/dist/`. Alternatively, import it after registering it with Raycast. Set connection preferences in Tinycast separately. macOS may ask Tinycast for Local Network access on the first connection.
 

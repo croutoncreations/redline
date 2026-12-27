@@ -60,7 +60,7 @@ function normalize(value: string) {
     .replace(/\p{Diacritic}/gu, "");
 }
 
-function searchText(...values: (string | undefined)[]) {
+export function searchText(...values: (string | undefined)[]) {
   return normalize(values.filter(Boolean).join(" "));
 }
 

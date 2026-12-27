@@ -73,6 +73,15 @@
       "label": "Prefill new jobs with selected text",
       "default": false,
       "description": "Optional: may require Accessibility permission for your launcher. You can always type or paste instructions instead."
+    },
+    {
+      "name": "allowAI",
+      "title": "Raycast AI",
+      "type": "checkbox",
+      "required": false,
+      "label": "Allow read-only access for Raycast AI",
+      "default": false,
+      "description": "Share account status, allowances, profile and account IDs, job titles (which may contain instructions), run IDs and states with Raycast AI when its tools run. No jobs can be changed by these tools."
     }
   ],
   "dependencies": {
@@ -95,5 +104,22 @@
     "test": "tsx --test tests/*.test.ts",
     "check": "npm run typecheck && npm test && npm run lint && npm run build",
     "test:service": "tsx scripts/service-smoke.ts"
-  }
+  },
+  "tools": [
+    {
+      "name": "check-status",
+      "title": "Check Status",
+      "description": "Read the last Redline scheduling decisions, allowance and active runs. Never evaluates the scheduler or starts work."
+    },
+    {
+      "name": "find-work",
+      "title": "Find Work",
+      "description": "Find matching Redline jobs and recent runs by name, state, profile or ID. Returns titles, IDs and states without opening results or marking them read."
+    },
+    {
+      "name": "prepare-draft",
+      "title": "Prepare Draft",
+      "description": "Look up Redline execution profile IDs and show manual draft steps for requests to queue or draft work. Cannot create, save, enable or run jobs."
+    }
+  ]
 }

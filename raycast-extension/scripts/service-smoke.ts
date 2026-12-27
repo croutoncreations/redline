@@ -4,6 +4,7 @@ import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
+import { checkStatus, findWork, prepareDraft } from "../src/lib/ai";
 import { RedlineClient } from "../src/lib/client";
 
 async function main() {
@@ -74,6 +75,28 @@ async function main() {
     );
 
     const profile = profiles[0];
+    const before = await client.dashboard("search");
+    const status = await checkStatus(client);
+    assert(status.demo);
+    assert.equal(status.accounts.length, dashboard.providers.length);
+    const matches = await findWork(client, "release notes");
+    assert(matches.jobs?.some((job) => job.job_id === "release-notes"));
+    assert(matches.runs?.some((run) => run.run_id === "demo-run-release"));
+    const advice = await prepareDraft(client, profile.id);
+    assert.equal(advice.saved, false);
+    assert(
+      advice.profiles.some(
+        (p) =>
+          p.profile_id === profile.id &&
+          p.account_id === profile.provider_account_id,
+      ),
+    );
+    assert.deepEqual((await client.dashboard("search")).tasks, before.tasks);
+    assert.deepEqual(await client.runs(), runs);
+    console.log(
+      "PASS AI status, search and draft guidance without job or run changes",
+    );
+
     const draft = await client.createJob({
       name: "Raycast API smoke draft",
       prompt: "Synthetic test: do not start a real agent.",
