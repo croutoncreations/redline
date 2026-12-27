@@ -102,6 +102,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Run results no longer list GitHub's `/pull/new/<branch>` or `/issues/new`
+  links as a pull request or issue that was never created.
 - `redline account disable`, `enable` and `remove` now stop when given anything besides one account
   ID. Before, they acted on the first ID and ignored the rest while reporting success, so a second
   account stayed enabled and `remove <id> --dry-run` removed the account.
