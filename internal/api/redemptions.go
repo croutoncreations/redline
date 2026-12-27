@@ -479,6 +479,7 @@ func (s *Server) redeemBankedResetAs(ctx context.Context, providerID string, pro
 		req, err = s.redeemer.Prepare(ctx, provider, selected.ID, dryRun)
 	}
 	if err != nil {
+		s.usageSources.RecordLoginError(provider, err)
 		result.Reason = err.Error()
 		if !dryRun {
 			s.notifyRedemption(ctx, providerID, provider, result, nil)

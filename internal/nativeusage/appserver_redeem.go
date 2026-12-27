@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/croutoncreations/redline/internal/config"
 	"github.com/google/uuid"
@@ -38,16 +39,27 @@ func matchesCodexRequest(account string, req RedeemRequest) bool {
 	return false
 }
 
-func (s *codexSession) redemptionAccount() (string, error) {
+func (s *codexSession) redemptionAccount(newCredit string, now func() time.Time) (string, error) {
 	raw, err := s.call("account/rateLimits/read", nil)
 	if err != nil {
 		return "", err
 	}
 	var report struct {
-		AccountID string `json:"accountId"`
+		AccountID             string `json:"accountId"`
+		RateLimitResetCredits *appResetCredits
 	}
 	if json.Unmarshal(raw, &report) != nil || strings.TrimSpace(report.AccountID) == "" {
 		return "", errors.New("Codex did not identify the account for redemption")
+	}
+	if newCredit != "" {
+		if credits := report.RateLimitResetCredits.available(Client{Now: now}.now()); credits != nil {
+			for _, credit := range credits.Details {
+				if credit.ID == newCredit {
+					return report.AccountID, nil
+				}
+			}
+		}
+		return "", errors.New("selected Codex credit is no longer available on this account. Refresh usage before retrying")
 	}
 	return report.AccountID, nil
 }
@@ -58,7 +70,7 @@ func (c CodexAppServer) redeem(ctx context.Context, p config.Provider, req Redee
 		return result, err
 	}
 	defer s.close()
-	account, err := s.redemptionAccount()
+	account, err := s.redemptionAccount("", c.Now)
 	if err != nil {
 		return result, err
 	}
@@ -73,7 +85,10 @@ func (c CodexAppServer) redeem(ctx context.Context, p config.Provider, req Redee
 	}
 	raw, err := s.call("account/rateLimitResetCredit/consume", map[string]string{"creditId": req.ResetID, "idempotencyKey": req.RequestID})
 	var reply struct{ Outcome string }
-	if err != nil || json.Unmarshal(raw, &reply) != nil {
+	if err != nil {
+		return result, fmt.Errorf("%w: %w", ErrIndeterminate, err)
+	}
+	if json.Unmarshal(raw, &reply) != nil {
 		return result, ErrIndeterminate
 	}
 	switch reply.Outcome {

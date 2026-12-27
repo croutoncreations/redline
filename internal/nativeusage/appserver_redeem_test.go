@@ -19,6 +19,12 @@ echo '{"id":3,"result":{"accountId":"demo"}}'
 `
 	r := NewRedeemer(nil)
 	r.appServer = fakeCodex(t, hello)
+	if _, err := r.Prepare(t.Context(), p, "specific-credit", false); err == nil {
+		t.Fatal("prepared a new request without verifying the selected credit")
+	}
+	// Only initial preparation needs the credit to still be listed. Replays
+	// must work after a successful consumption whose response was lost.
+	r.appServer = fakeCodex(t, strings.Replace(hello, `"accountId":"demo"`, `"accountId":"demo","rateLimitResetCredits":{"availableCount":1,"credits":[{"id":"specific-credit","status":"available","resetType":"codexRateLimits"}]}`, 1))
 	req, err := r.Prepare(t.Context(), p, "specific-credit", false)
 	if err != nil || req.RequestID != codexRequestKey("demo", "specific-credit") {
 		t.Fatalf("prepare: %+v %v", req, err)

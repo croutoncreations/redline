@@ -98,7 +98,7 @@ func (r *Redeemer) Prepare(ctx context.Context, provider config.Provider, resetI
 			return req, err
 		}
 		defer s.close()
-		account, err := s.redemptionAccount()
+		account, err := s.redemptionAccount(resetID, r.appServer.Now)
 		if err != nil {
 			return req, err
 		}
