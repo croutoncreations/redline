@@ -207,6 +207,7 @@ func claudeRate(model string, at time.Time) (rate, bool) {
 	}
 	const version = "anthropic-api-2026-07-17"
 	const version5x = "anthropic-api-2026-12-12"
+	const version56 = "anthropic-api-2026-12-24"
 	// hasRelease matches a release name not followed by a digit, so a dated
 	// base ID such as claude-fable-5-20260701 is not mistaken for fable-5-2.
 	hasRelease := func(name string) bool {
@@ -225,6 +226,10 @@ func claudeRate(model string, at time.Time) (rate, bool) {
 	// Point releases must be matched before their base family's substring.
 	case hasRelease("fable-5-2") || hasRelease("mythos-5-2"):
 		return makeRate(version5x, 8, 10, 16, .2, 40), true
+	case hasRelease("opus-5-6"):
+		return makeRate(version56, 4, 5, 8, .2, 20), true
+	case hasRelease("sonnet-5-6"):
+		return makeRate(version56, 2, 2.5, 4, .1, 10), true
 	case hasRelease("opus-5-5"):
 		return makeRate(version5x, 4, 5, 8, .2, 20), true
 	case hasRelease("sonnet-5-5"):
