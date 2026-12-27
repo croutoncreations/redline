@@ -203,7 +203,7 @@ func (c *Client) consumeUsageStream(
 		ctx, http.MethodGet,
 		// The stream re-sends the whole read model every few seconds, so
 		// trimming it to what the screen renders is where the saving compounds.
-		c.baseURL+"/v1/dashboard/events?fields="+fields, nil,
+		c.baseURL+c.scopedPath("/v1/dashboard/events?fields="+fields), nil,
 	)
 	if err != nil {
 		return err

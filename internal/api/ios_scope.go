@@ -1,0 +1,64 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"strings"
+)
+
+// iOS uses a distinct namespace rather than a header older desktops would
+// ignore. This is a product data filter, not a replacement for authentication.
+type iosScopeKey struct{}
+
+func withIOSScope(r *http.Request) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), iosScopeKey{}, true))
+}
+func iosScopedContext(ctx context.Context) bool { return ctx.Value(iosScopeKey{}) == true }
+func iosScoped(r *http.Request) bool            { return iosScopedContext(r.Context()) }
+func iosRestricted(provider string) bool {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "", "claude", "duet", "anthropic", "anthropic-api-credits":
+		return true
+	}
+	return false
+}
+func (s *Server) iosAllowedAccount(id string) bool {
+	p, ok := s.cfg().Providers[id]
+	return ok && !iosRestricted(p.Provider)
+}
+
+// Only audited routes may use this namespace. Match the same ServeMux
+// pattern used for dispatch so new endpoints cannot opt in implicitly.
+func (s *Server) serveIOS(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	r = withIOSScope(r.Clone(r.Context()))
+	r.URL.Path = strings.TrimPrefix(r.URL.Path, "/v1/ios")
+	r.URL.Path = "/v1" + r.URL.Path
+	if r.URL.RawPath != "" {
+		r.URL.RawPath = "/v1" + strings.TrimPrefix(r.URL.RawPath, "/v1/ios")
+	}
+	_, pattern := s.mux.Handler(r)
+	switch pattern {
+	case "GET /v1/dashboard", "GET /v1/dashboard/events", "GET /v1/metrics/efficiency",
+		"GET /v1/accounts", "POST /v1/accounts", "PATCH /v1/accounts/{account}", "DELETE /v1/accounts/{account}",
+		"GET /v1/tasks", "POST /v1/tasks/{task}/{control}", "POST /v1/tasks/{task}/dispatch",
+		"GET /v1/runs", "GET /v1/runs/{run}/events", "GET /v1/runs/{run}/logs", "POST /v1/runs/{run}/read", "POST /v1/runs/read-all",
+		"GET /v1/firesales", "POST /v1/firesales", "DELETE /v1/firesales/{account}", "POST /v1/reset-signals/firesale",
+		"GET /v1/notifications", "POST /v1/notifications/test", "PUT /v1/push/registration", "DELETE /v1/push/registration", "POST /v1/devices/session":
+	case "GET /v1/accounts/discover/{provider}":
+		if r.URL.Path != "/v1/accounts/discover/codex" {
+			http.NotFound(w, r)
+			return
+		}
+	case "GET /v1/providers/{provider}/candidates", "POST /v1/providers/{provider}/refresh", "POST /v1/providers/{provider}/{control}":
+		parts := strings.Split(r.URL.Path, "/")
+		if len(parts) != 5 || !s.iosAllowedAccount(parts[3]) {
+			http.NotFound(w, r)
+			return
+		}
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	s.mux.ServeHTTP(w, r)
+}

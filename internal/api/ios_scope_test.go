@@ -1,0 +1,71 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/croutoncreations/redline/internal/config"
+	"github.com/croutoncreations/redline/internal/domain"
+	"github.com/croutoncreations/redline/internal/store/storetest"
+)
+
+func TestIOSBoundary(t *testing.T) {
+	root := t.TempDir()
+	db, err := storetest.Open(filepath.Join(root, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s := NewServer(config.Config{AccountsFile: filepath.Join(root, "accounts.yaml"), Providers: map[string]config.Provider{
+		"personal": {Provider: "codex"}, "hidden-a": {Provider: "claude"}, "hidden-b": {Provider: "duet"}, "hidden-c": {Provider: "anthropic-api-credits"},
+	}}, db, time.Now)
+	defer s.push.Close()
+	call := func(method, path, body string) string {
+		r := httptest.NewRequest(method, "http://localhost/v1/"+path, strings.NewReader(body))
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		if method == "GET" && (path == "accounts" || path == "ios/accounts" || strings.HasPrefix(path, "ios/notifications")) {
+			if w.Code != 200 {
+				t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
+			}
+		} else if w.Code != 404 && w.Code != 403 {
+			t.Errorf("%s should be blocked: %d %s", path, w.Code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	if got := call("GET", "accounts", ""); !strings.Contains(got, "hidden-a") {
+		t.Fatal("legacy account response changed")
+	}
+	if got := call("GET", "ios/accounts", ""); strings.Contains(got, "hidden-") || !strings.Contains(got, "personal") {
+		t.Errorf("accounts: %s", got)
+	}
+	call("GET", "ios/accounts/discover/claude", "")
+	call("POST", "ios/accounts", `{"id":"test","provider":"claude"}`)
+	call("POST", "ios/providers/hidden-a/pause", "")
+	call("GET", "ios/providers/hidden-a/candidates", "")
+	call("GET", "ios/devices", "")
+	for _, id := range []string{"hidden-a", "hidden-c", "personal"} {
+		e := domain.NotificationEvent{Type: domain.EventResetExpiring, ProviderAccountID: id, Message: id}
+		b, _ := json.Marshal(e)
+		if _, err := db.CreateNotificationDelivery(t.Context(), e.Type, b, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := call("GET", "ios/notifications?after_id=0&limit=1", ""); strings.Contains(got, "hidden-") || !strings.Contains(got, "personal") {
+		t.Errorf("notifications: %s", got)
+	}
+}
+
+func TestIOSAnnouncementUsesFactsAndRetainsActions(t *testing.T) {
+	e := domain.NotificationEvent{Type: domain.EventResetAnnounced, Message: "copied text", Data: map[string]string{
+		"quote": "copied text", "quote_source": "original_post", "key": "codex-reset-id", "kind": "PROMISED", "window_end": "2026-12-29T11:00:00Z", "feeds": "codex-reset", "attribution": "Data: codex-reset.com",
+	}}
+	got := iosAnnouncement(e)
+	if strings.Contains(got.Message, "copied text") || got.Data["quote"] != "" || !strings.Contains(got.Message, "11:00 UTC") || !strings.Contains(got.Message, "https://codex-reset.com/") || got.Data["key"] != "codex-reset-id" {
+		t.Fatalf("unexpected scoped alert %+v", got)
+	}
+}

@@ -45,6 +45,8 @@ func (j job) answer(result outcome) {
 }
 
 type Dispatcher struct {
+	// AllowIOS is installed by the desktop before dispatch begins.
+	AllowIOS  func(context.Context, domain.NotificationEvent) bool
 	store     Store
 	issuer    string
 	transport Transport
@@ -142,7 +144,7 @@ func kind(event string) string {
 	}
 }
 func (d *Dispatcher) Dispatch(ctx context.Context, id int64, event string, wait bool) domain.PushResult {
-	return d.dispatch(ctx, id, event, category(event, ""), wait)
+	return d.dispatch(ctx, id, event, category(event, ""), wait, d.AllowIOS == nil)
 }
 
 // DispatchEvent keeps the detailed category local, including for test pushes.
@@ -151,10 +153,10 @@ func (d *Dispatcher) DispatchEvent(ctx context.Context, id int64, event domain.N
 	if test {
 		name = "test"
 	}
-	return d.dispatch(ctx, id, name, category(event.Type, event.Data["outcome"]), test)
+	return d.dispatch(ctx, id, name, category(event.Type, event.Data["outcome"]), test, d.AllowIOS == nil || d.AllowIOS(ctx, event))
 }
 
-func (d *Dispatcher) dispatch(ctx context.Context, id int64, event, topic string, wait bool) domain.PushResult {
+func (d *Dispatcher) dispatch(ctx context.Context, id int64, event, topic string, wait, allowIOS bool) domain.PushResult {
 	result := domain.PushResult{Configured: true}
 	hint := WakeHint{DeliveryID: id, Kind: kind(event)}
 	if disabled, ok := d.transport.(Disabled); ok {
@@ -181,7 +183,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, id int64, event, topic string
 		}
 	}
 	for _, registration := range registrations {
-		if muted(registration.Muted, topic) {
+		if (!allowIOS && registration.Platform == "ios") || muted(registration.Muted, topic) {
 			continue
 		}
 		device := registration.DeviceSessionID

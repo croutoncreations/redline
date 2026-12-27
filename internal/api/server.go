@@ -407,6 +407,9 @@ func newServer(
 	}
 	if service, ok := notifier.(notification.Service); ok {
 		server.push = service.Push
+		if server.push != nil {
+			server.push.AllowIOS = server.iosNotificationAllowed
+		}
 	}
 	credentials := nativeusage.NewDefaultCredentials()
 	server.redeemer = nativeusage.NewRedeemer(credentials)
@@ -683,6 +686,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodDelete && strings.HasPrefix(r.URL.EscapedPath(), "/v1/relay/devices/") && !validRelayActivationRequestPath(r) {
 		writeJSON(w, http.StatusBadRequest, problem{Code: "invalid_request", Error: "activation id is malformed"})
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/v1/ios/") {
+		s.serveIOS(w, r)
 		return
 	}
 	s.mux.ServeHTTP(w, r)
@@ -1337,8 +1344,16 @@ func (s *Server) listNotifications(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, problem{Error: "after_id must be a nonnegative int64"})
 			return
 		}
-		deliveries, err = s.store.ListNotificationDeliveriesAfter(r.Context(), afterID, limit)
+		if iosScoped(r) {
+			deliveries, err = s.iosDeliveries(r.Context(), afterID, limit)
+		} else {
+			deliveries, err = s.store.ListNotificationDeliveriesAfter(r.Context(), afterID, limit)
+		}
 	} else {
+		if iosScoped(r) {
+			s.iosLatestDelivery(w, r)
+			return
+		}
 		deliveries, err = s.store.ListNotificationDeliveries(r.Context(), limit)
 	}
 	if err != nil {
@@ -2309,16 +2324,20 @@ func (s *Server) taskControl(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, problem{Error: "unknown task control"})
 		return
 	}
-	if iosScoped(r) && !s.iosAllowedTask(r.Context(), r.PathValue("task")) {
-		writeError(w, store.ErrNotFound)
+	if iosScoped(r) {
+		profile, resumeID, err := s.iosTaskBinding(r.Context(), r.PathValue("task"))
+		if err == nil {
+			err = s.store.SetTaskControlForProfile(r.Context(), r.PathValue("task"), control, s.now(), profile, resumeID)
+		}
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"updated": true})
 		return
 	}
 	if err := s.store.SetTaskControl(r.Context(), r.PathValue("task"), control, s.now()); err != nil {
 		writeError(w, err)
-		return
-	}
-	if iosScoped(r) {
-		writeJSON(w, http.StatusOK, map[string]bool{"updated": true})
 		return
 	}
 	task, err := s.store.GetTask(r.Context(), r.PathValue("task"))

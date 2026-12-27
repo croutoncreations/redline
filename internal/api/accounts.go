@@ -146,6 +146,9 @@ func (s *Server) listAccounts(w http.ResponseWriter, r *http.Request) {
 	accountsMu.Lock()
 	defer accountsMu.Unlock()
 	response, err := s.accountsSnapshot()
+	if iosScoped(r) {
+		response = response.forIOS()
+	}
 	if err != nil {
 		writeError(w, err)
 		return
@@ -250,6 +253,10 @@ func (s *Server) createAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	account := config.ManagedAccount{ID: strings.TrimSpace(request.ID), Provider: strings.ToLower(strings.TrimSpace(request.Provider))}
+	if iosScoped(r) && account.Provider != "codex" {
+		http.NotFound(w, r)
+		return
+	}
 	if account.Provider == "" {
 		writeJSON(w, http.StatusBadRequest, problem{Error: "provider is required"})
 		return
@@ -320,7 +327,7 @@ func (s *Server) createAccount(w http.ResponseWriter, r *http.Request) {
 		}
 		account.DuetIdentity = identity
 	}
-	s.mutateAccounts(w, http.StatusCreated, func(saved []config.ManagedAccount) ([]config.ManagedAccount, error) {
+	s.mutateAccounts(w, r, http.StatusCreated, func(saved []config.ManagedAccount) ([]config.ManagedAccount, error) {
 		if s.cfg().ConfigFileAccount(account.ID) {
 			return nil, accountConflict("account %q is defined in the config file", account.ID)
 		}
@@ -381,12 +388,15 @@ func (s *Server) updateAccount(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, problem{Code: "invalid_account", Error: errProfileOverHTTP})
 		return
 	}
-	s.mutateAccounts(w, http.StatusOK, func(saved []config.ManagedAccount) ([]config.ManagedAccount, error) {
+	s.mutateAccounts(w, r, http.StatusOK, func(saved []config.ManagedAccount) ([]config.ManagedAccount, error) {
 		if s.cfg().ConfigFileAccount(id) {
 			return nil, accountConflict("account %q is still in the config file; the service log says why it was not moved. Fix that and restart Redline to change it here", id)
 		}
 		for index := range saved {
 			if saved[index].ID == id {
+				if iosScoped(r) && iosRestricted(saved[index].Provider) {
+					return nil, errAccountNotFound
+				}
 				applyAccountRequest(&saved[index], request)
 				return saved, nil
 			}
@@ -425,12 +435,15 @@ func (s *Server) checkAccountRemoval(ctx context.Context, id string) error {
 
 func (s *Server) deleteAccount(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("account")
-	s.mutateAccounts(w, http.StatusOK, func(saved []config.ManagedAccount) ([]config.ManagedAccount, error) {
+	s.mutateAccounts(w, r, http.StatusOK, func(saved []config.ManagedAccount) ([]config.ManagedAccount, error) {
 		if s.cfg().ConfigFileAccount(id) {
 			return nil, accountConflict("account %q is still in the config file; the service log says why it was not moved. Fix that and restart Redline to remove it here", id)
 		}
 		for index := range saved {
 			if saved[index].ID == id {
+				if iosScoped(r) && iosRestricted(saved[index].Provider) {
+					return nil, errAccountNotFound
+				}
 				return append(saved[:index], saved[index+1:]...), nil
 			}
 		}
@@ -447,7 +460,7 @@ func accountConflict(format string, args ...any) error {
 // mutateAccounts applies change to the saved accounts, validates the whole
 // resulting configuration exactly as the next start would load it, and only
 // then writes the file. A change the next start would refuse is never saved.
-func (s *Server) mutateAccounts(w http.ResponseWriter, status int,
+func (s *Server) mutateAccounts(w http.ResponseWriter, r *http.Request, status int,
 	change func([]config.ManagedAccount) ([]config.ManagedAccount, error),
 ) {
 	accountsMu.Lock()
@@ -500,6 +513,9 @@ func (s *Server) mutateAccounts(w http.ResponseWriter, status int,
 		return
 	}
 	response, err := s.accountsSnapshot()
+	if iosScoped(r) {
+		response = response.forIOS()
+	}
 	if err != nil {
 		writeError(w, err)
 		return
@@ -659,4 +675,15 @@ func (s *Server) accountLeaving(id string) string {
 		}
 	}
 	return fmt.Sprintf("account %q has been removed", id)
+}
+
+func (response accountsResponse) forIOS() accountsResponse {
+	visible := accountsResponse{Accounts: []accountView{}}
+	for _, a := range response.Accounts {
+		if !iosRestricted(a.Provider) {
+			visible.Accounts = append(visible.Accounts, a)
+			visible.RestartRequired = visible.RestartRequired || a.Pending != ""
+		}
+	}
+	return visible
 }

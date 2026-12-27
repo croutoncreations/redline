@@ -35,12 +35,28 @@ func relayAwareTransport(headerTimeout time.Duration) *http.Transport {
 // existing timeout and synchronous bridge path.
 type directAttemptTimeoutKey struct{}
 
+// EnableIOSScope must be called before the first request. It applies to
+// both direct and relay connections. Never retry on the unfiltered routes.
+func (c *Client) EnableIOSScope() { c.iosScope = true }
+
+var errIOSUpgrade = errors.New("Update Redline on your Mac to use this version of the iPhone app.")
+
+func IsIOSUpgradeRequired(err error) bool { return errors.Is(err, errIOSUpgrade) }
+
+func (c *Client) scopedPath(path string) string {
+	if c.iosScope {
+		return "/v1/ios/" + strings.TrimPrefix(path, "/v1/")
+	}
+	return path
+}
+
 // Client talks to a Redline service.
 //
 // It is the gomobile entry point, so it is constructed by function rather than
 // struct literal and holds no exported fields: gomobile binds methods, not
 // struct internals.
 type Client struct {
+	iosScope       bool
 	baseURL        string
 	token          string
 	httpClient     *http.Client
@@ -312,6 +328,7 @@ func (c *Client) do(ctx context.Context, method, path string, body, output any) 
 // otherwise fire before every relayed call. This is the case for a phone that
 // paired from a relay-only QR.
 func (c *Client) send(ctx context.Context, method, path string, body any) (*http.Response, error) {
+	path = c.scopedPath(path)
 	// Relay-only mode: no direct endpoint, skip straight to the fallback.
 	if c.baseURL == "" {
 		if c.relay == nil {
@@ -531,6 +548,9 @@ func (c *Client) doWithStatus(ctx context.Context, method, path string, body, ou
 	defer response.Body.Close()
 
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		if c.iosScope && response.StatusCode == http.StatusNotFound && strings.HasPrefix(path, "/v1/dashboard?") {
+			return response.StatusCode, errIOSUpgrade
+		}
 		return response.StatusCode, c.errorFromResponse(response)
 	}
 
