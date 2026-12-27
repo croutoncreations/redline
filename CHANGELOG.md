@@ -98,6 +98,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- On iPhone and iPad, background notification actions now finish on the main thread to prevent a crash after the computer accepts an action.
+- The hosted demo opens Queue on the Personal sample account so reviewers can see queued jobs immediately.
+
 - The hosted review demo frees its single seat after two minutes without a successful pairing or authenticated request. A connected foreground session can still use all ten minutes.
 
 - Creating a job, execution profile, Hermes connection or agent context with an ID that is already taken now returns 409 and says the ID exists, instead of 500 with a database error.
