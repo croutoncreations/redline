@@ -317,7 +317,7 @@ async function loadDashboard(page, options = {}) {
       addEventListener(name, listener) { (this.listeners[name] ||= []).push(listener); }
       emit(name, data) { for (const listener of this.listeners[name] || []) listener({ data: JSON.stringify(data) }); }
       fail() { this.onerror?.({}); }
-      close() {}
+      close() { this.closed = true; }
     };
   });
 
@@ -555,10 +555,16 @@ async function loadDashboard(page, options = {}) {
     const readMatch = url.pathname.match(/^\/v1\/runs\/([^/]+)\/read$/);
     if (readMatch && method === 'POST') { state.requests.push({ method, path: url.pathname }); return json(200, { read: true }); }
     if (url.pathname === '/v1/runs/read-all' && method === 'POST') { state.requests.push({ method, path: url.pathname }); return json(200, { read: true }); }
+    const runMatch = url.pathname.match(/^\/v1\/runs\/([^/]+)$/);
+    if (runMatch && method === 'GET') {
+      const id = decodeURIComponent(runMatch[1]);
+      const run = state.runDetails?.[id] || state.dashboard.runs.find(item => item.id === id);
+      return run ? json(200, run) : json(404, { error: 'run not found' });
+    }
     return json(404, { error: `unhandled ${method} ${url.pathname}` });
   });
 
-  await page.goto(`http://redline.test${state.path || '/'}`);
+  await page.goto(`http://redline.test${state.path || '/'}${state.hash || ''}`);
 	if (state.waitForReady && state.newLayout) {
     await expect(page.locator('#jobsLive')).toContainText('Audit authentication');
   } else if (state.waitForReady) {

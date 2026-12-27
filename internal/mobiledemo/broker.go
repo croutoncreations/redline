@@ -251,7 +251,7 @@ func (b *Broker) create(w http.ResponseWriter, r *http.Request) {
 	b.sessions[key] = s
 	b.wg.Add(1)
 	b.mu.Unlock()
-	leaseURL, cleanup, err := b.start(ctx, r.Context(), deadline)
+	leaseURL, cleanup, err := b.start(ctx, r.Context(), deadline, cancel)
 	if err != nil {
 		cancel()
 		if cleanup != nil {
@@ -267,7 +267,7 @@ func (b *Broker) create(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(Lease{PairingURL: leaseURL, ExpiresAt: deadline, ReleaseToken: releaseToken})
 }
 
-func (b *Broker) start(ctx, requestCtx context.Context, deadline time.Time) (string, func(), error) {
+func (b *Broker) start(ctx, requestCtx context.Context, deadline time.Time, cancelLease context.CancelFunc) (string, func(), error) {
 	root, err := os.MkdirTemp(b.config.StateRoot, "session-")
 	if err != nil {
 		return "", nil, err
@@ -341,9 +341,13 @@ func (b *Broker) start(ctx, requestCtx context.Context, deadline time.Time) (str
 			return "", cleanup, errors.New("host authorization failed")
 		}
 	}
+	var desktopClient *http.Client
+	if b.config.Account != nil {
+		desktopClient = &http.Client{Transport: reviewTransport(ctx, cancelLease, http.DefaultTransport)}
+	}
 	ready := make(chan struct{}, 1)
 	dialer := relay.NewDialer(relay.DialerOptions{RelayURL: b.config.RelayURL, SessionID: sessionID, Keypair: keypair,
-		Forwarder: relay.NewForwarder("http://"+listener.Addr().String(), nil), HTTPClient: b.config.HTTPClient,
+		Forwarder: relay.NewForwarder("http://"+listener.Addr().String(), desktopClient), HTTPClient: b.config.HTTPClient,
 		EntitlementTokenSource: func() string { return token },
 		ConnectionState: func(connected bool) {
 			if connected {
