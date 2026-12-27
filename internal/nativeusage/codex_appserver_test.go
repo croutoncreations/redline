@@ -105,6 +105,7 @@ func TestCodexAppServerProtocol(t *testing.T) {
  read -r frame; echo "$frame"|grep -q '"method":"account/read"'
  echo '{"id":2,"result":{"account":{"type":"chatgpt","email":"private"}}}'
  read -r frame; echo "$frame"|grep -q '"method":"account/rateLimits/read"'
+ echo '{"method":"account/updated","params":{"reason":"workspaceRoutingReady","authMode":"chatgpt"}}'
  echo '{"method":"account/rateLimits/updated","params":{}}'
  `
 	p := config.Provider{Provider: "codex"}
@@ -125,6 +126,7 @@ func TestCodexAppServerProtocol(t *testing.T) {
 		handshake + `echo '{"id":3,"error":{"message":"private"}}'`,
 		strings.Replace(handshake, `"userAgent":"Codex"`, `"codexHome":"different"`, 1) + `echo '{"id":3,"result":` + strings.ReplaceAll(appReport, "\n", "") + `}'`,
 		strings.Replace(handshake, `"account":`, `"workspaceRouting":{"chatgptAccountId":"different"},"account":`, 1) + `echo '{"id":3,"result":` + strings.ReplaceAll(appReport, "\n", "") + `}'`,
+		strings.Replace(handshake, "workspaceRoutingReady", "unknown", 1) + `echo '{"id":3,"result":` + strings.ReplaceAll(appReport, "\n", "") + `}'`,
 		strings.Replace(handshake, "chatgpt", "apiKey", 1) + `echo '{"id":3,"result":` + strings.ReplaceAll(appReport, "\n", "") + `}'`,
 		`echo private >&2; exit 1`,
 	} {

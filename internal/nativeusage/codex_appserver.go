@@ -176,6 +176,7 @@ func (s *codexSession) call(method string, params any) (json.RawMessage, error) 
 		var frame struct {
 			ID     *int
 			Method string
+			Params json.RawMessage
 			Result json.RawMessage
 			Error  json.RawMessage
 		}
@@ -183,8 +184,13 @@ func (s *codexSession) call(method string, params any) (json.RawMessage, error) 
 			return nil, errCodexProtocol
 		}
 		if frame.ID == nil && frame.Method != "" {
-			if frame.Method == "account/updated" {
-				return nil, errors.New("Codex login changed during the request")
+			if frame.Method == "account/updated" && method != "initialize" && method != "account/read" {
+				// Codex announces initial routing discovery for the same owner
+				// asynchronously after login. Other changes invalidate the read.
+				var update struct{ Reason, AuthMode string }
+				if json.Unmarshal(frame.Params, &update) != nil || update.Reason != "workspaceRoutingReady" || update.AuthMode != "chatgpt" {
+					return nil, errors.New("Codex login changed during the request")
+				}
 			}
 			continue
 		}
