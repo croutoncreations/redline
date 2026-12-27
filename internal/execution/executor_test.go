@@ -418,3 +418,16 @@ func TestDuetUnconfirmedSendPausesBeforeAnotherRun(t *testing.T) {
 		t.Fatalf("paused=%v err=%v", paused, err)
 	}
 }
+
+func TestMuseUnconfirmedSendPausesBeforeNextRun(t *testing.T) {
+	db, run, task, profile := admittedRun(t, domain.Recurring)
+	profile.HarnessType = "muse"
+	executor := execution.Executor{Store: db, Workspaces: &fakeWorkspaces{workspace: domain.Workspace{Directory: t.TempDir()}},
+		Harness: &fakeHarness{result: harness.Result{ExitCode: 1, Failure: "Muse completion unconfirmed"}}, OutputDirectory: t.TempDir(), Now: steppedClock(run.StartedAt)}
+	if err := executor.Execute(t.Context(), run, task, profile); err != nil {
+		t.Fatal(err)
+	}
+	if paused, err := db.ProviderPaused(t.Context(), run.ProviderAccountID); err != nil || !paused {
+		t.Fatalf("paused=%v err=%v", paused, err)
+	}
+}

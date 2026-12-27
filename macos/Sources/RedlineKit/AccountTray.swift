@@ -132,6 +132,7 @@ public struct AccountTrayRow: Sendable, Equatable, Identifiable {
     public let status: AccountTrayStatus
     public let paused: Bool
     public let dispatching: Bool
+    public let showsSession: Bool
     public let session: AccountTrayWindow
     public let weekly: AccountTrayWindow
     /// "2 · Wed" (count · soonest deadline), "Last known 2 · Wed", or nil
@@ -160,6 +161,7 @@ public struct AccountTrayRow: Sendable, Equatable, Identifiable {
         let snapshot = status == .signedOut ? nil : account.snapshot
         let outOfDate = status != .ok
 
+        showsSession = account.provider.lowercased() != "muse"
         session = Self.window(
             name: "5-hour window",
             window: snapshot?.short,
@@ -223,7 +225,7 @@ public struct AccountTrayRow: Sendable, Equatable, Identifiable {
         var spokenParts = [title]
         if let plan { spokenParts.append("\(plan) plan") }
         spokenParts.append(Self.spoken(pausedPrefix + stateLine))
-        spokenParts.append(session.spoken)
+        if showsSession { spokenParts.append(session.spoken) }
         spokenParts.append(weekly.spoken)
         if let spokenCredits = creditInfo?.spoken { spokenParts.append(spokenCredits) }
         spoken = spokenParts.joined(separator: ". ")
@@ -239,7 +241,7 @@ public struct AccountTrayRow: Sendable, Equatable, Identifiable {
         if let problem = Self.problem(account, status: status) {
             details.append(AccountTrayDetail(label: "Why", value: problem))
         }
-        details.append(AccountTrayDetail(label: "5-hour", value: session.detail))
+        if showsSession { details.append(AccountTrayDetail(label: "5-hour", value: session.detail)) }
         details.append(AccountTrayDetail(label: account.accountWindowLabel, value: weekly.detail))
         for allowance in (snapshot?.allowances ?? []) where allowance.key.hasPrefix("model:") {
             var value = outOfDate ? "was \(allowance.percent)% left" : "\(allowance.percent)% left"
