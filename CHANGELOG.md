@@ -103,6 +103,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Fixed
 
 - **Retry job** on the dashboard's failed-job banner now follows the job's current account. After a failed job moved to another account, it could resume scheduling on the old, paused account, or leave the new one paused.
+- Claude Duet accounts now stay at one job at a time. A concurrency override (from the API, CLI or MCP) or `firesale_max_concurrent_runs` above 1 could start a second job, which Duet refuses. Such overrides are now rejected, stored ones are ignored, and a config that sets the firesale limit above 1 for Duet no longer loads.
+- `redline later - --tier expiring` (or anything else after `-`) now reports the extra argument.
+  Before, it never read stdin and queued `- --tier expiring` as the task, losing the piped text.
+- Commands that take only flags now reject a stray argument. Before, every flag after it was
+  silently dropped: `redline scheduler execute` could run without `--revision`, `redline health
+  7d` showed the last 24 hours, and `redline serve` could ignore `--listen`.
 - A job can report its result when `run_artifacts_dir` is relative, as in the example config. The
   agent and hooks now get `REDLINE_RESULT_FILE` as an absolute path; before, they resolved it
   inside the workspace, so writing it failed or the report was never read.
