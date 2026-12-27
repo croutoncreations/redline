@@ -9,6 +9,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Added
 
 - On iPhone and iPad, Redline may ask for an App Store rating after viewing at least three finished jobs and returning to Runs in a later session with new results. Demo sessions are excluded.
+
+- Raycast AI can now check allowance and scheduling status, find jobs and recent runs, and look up execution profiles for a disabled draft. The three tools are read-only and off by default. Redline Status and Raycast AI show when a scheduling decision was recorded and flag a missing dispatch policy.
+
+- Optional Raycast extension with Queue Redline Job, Search Redline Jobs, and Redline Status:
+  capture one-off jobs with explicit profiles and disabled drafts, inspect recent results and
+  delivery links, and view allowance and scheduler explanations with per-provider pause/resume.
+  Every disconnected command includes Redline download and setup instructions. The extension
+  connects to the existing local API and leaves dispatch decisions with the service.
+  The extension requires an updated service with a private launcher socket for API requests.
+  Search opens exact jobs and runs using short-lived, single-use browser codes. Run links
+  preserve unread activity until you select Mark as Read. Opening a run in Activity still
+  marks it read. The dashboard closes background streams and limits simultaneous live
+  connections in browsers that support Web Locks.
+
 - Open a failed job to retry it with its saved settings. The Queue shows job IDs, searches by status, and supports `[` and `]` for paging. Compact navigation marks unread Activity.
 - Review opens while Hermes jobs load and explains when an existing Hermes job takes precedence over the draft prompt.
 

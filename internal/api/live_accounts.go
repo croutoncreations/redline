@@ -334,12 +334,16 @@ func (s *Server) reloadAccounts(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, response)
 }
 
-// dashboardData builds the dashboard, starting again if accounts changed
-// underneath it: a half-old, half-new view fails on the missing account.
 func (s *Server) dashboardData(ctx context.Context) (dashboardResponse, error) {
+	return s.dashboardDataForFields(ctx, nil)
+}
+
+// dashboardDataForFields builds the dashboard, starting again if accounts changed
+// underneath it: a half-old, half-new view fails on the missing account.
+func (s *Server) dashboardDataForFields(ctx context.Context, fields map[string]bool) (dashboardResponse, error) {
 	for {
 		live := s.live.Load()
-		result, err := s.buildDashboard(ctx)
+		result, err := s.buildDashboard(ctx, fields)
 		if err == nil || ctx.Err() != nil || s.live.Load() == live {
 			return result, err
 		}

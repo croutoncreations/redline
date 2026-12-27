@@ -296,7 +296,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, problem{Error: err.Error()})
 		return
 	}
-	result, err := s.dashboardData(r.Context())
+	result, err := s.dashboardDataForFields(r.Context(), fields)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -449,7 +449,7 @@ func (s *Server) dashboardEvents(w http.ResponseWriter, r *http.Request) {
 		if principal.deviceID != "" && !s.deviceSessionActive(r.Context(), principal.token) {
 			return errDeviceRevoked
 		}
-		result, err := s.dashboardData(r.Context())
+		result, err := s.dashboardDataForFields(r.Context(), fields)
 		if err != nil {
 			return err
 		}
@@ -488,7 +488,7 @@ func (s *Server) dashboardEvents(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) buildDashboard(ctx context.Context) (dashboardResponse, error) {
+func (s *Server) buildDashboard(ctx context.Context, fields map[string]bool) (dashboardResponse, error) {
 	maxSnapshotAge, err := s.cfg().SnapshotAge()
 	if err != nil {
 		return dashboardResponse{}, err
@@ -513,6 +513,9 @@ func (s *Server) buildDashboard(ctx context.Context) (dashboardResponse, error) 
 			next := s.now().UTC().Add(interval)
 			result.Scheduler.NextCycleAt = &next
 		}
+	}
+	if len(fields) == 1 && fields["demo"] {
+		return result, nil
 	}
 	result.Health, err = s.cachedDashboardHealth(ctx)
 	if err != nil {
@@ -675,34 +678,43 @@ func (s *Server) buildDashboard(ctx context.Context) (dashboardResponse, error) 
 	orderDashboardProviders(result.Providers, s.now())
 	sort.Slice(result.Attempts, func(i, j int) bool { return result.Attempts[i].CompletedAt.After(result.Attempts[j].CompletedAt) })
 
-	tasks, err := s.store.ListTasks(ctx)
-	if err != nil {
-		return dashboardResponse{}, err
-	}
-	for _, task := range tasks {
-		profile, profileErr := s.store.GetProfile(ctx, task.ExecutionProfileID)
-		if profileErr != nil {
-			return dashboardResponse{}, profileErr
+	// Skip the per-job profile lookups and history reads for lightweight clients.
+	if fields == nil || fields["tasks"] {
+		tasks, err := s.store.ListTasks(ctx)
+		if err != nil {
+			return dashboardResponse{}, err
 		}
-		result.Tasks = append(result.Tasks, dashboardTask{
-			ID: task.ID, Name: task.Name, Priority: task.Priority, Type: task.Type, State: task.State, Enabled: task.Enabled,
-			ExecutionProfileID: task.ExecutionProfileID, ProviderAccountID: profile.ProviderAccountID,
-			HarnessType: profile.HarnessType, Model: profile.Model, WorkspaceProvider: profile.WorkspaceProvider,
-			MinInterval: task.MinInterval, FiresaleMinInterval: task.FiresaleMinInterval, RequireRepoChange: task.RequireRepoChange,
-			DispatchTier:  task.DispatchTier,
-			LastStartedAt: task.LastStartedAt, LastCompletedAt: task.LastCompletedAt,
-			RetryNotBefore: task.RetryNotBefore, ResumeRunID: resumeRunForDisplay(task),
-		})
+		for _, task := range tasks {
+			profile, profileErr := s.store.GetProfile(ctx, task.ExecutionProfileID)
+			if profileErr != nil {
+				return dashboardResponse{}, profileErr
+			}
+			result.Tasks = append(result.Tasks, dashboardTask{
+				ID: task.ID, Name: task.Name, Priority: task.Priority, Type: task.Type, State: task.State, Enabled: task.Enabled,
+				ExecutionProfileID: task.ExecutionProfileID, ProviderAccountID: profile.ProviderAccountID,
+				HarnessType: profile.HarnessType, Model: profile.Model, WorkspaceProvider: profile.WorkspaceProvider,
+				MinInterval: task.MinInterval, FiresaleMinInterval: task.FiresaleMinInterval, RequireRepoChange: task.RequireRepoChange,
+				DispatchTier:  task.DispatchTier,
+				LastStartedAt: task.LastStartedAt, LastCompletedAt: task.LastCompletedAt,
+				RetryNotBefore: task.RetryNotBefore, ResumeRunID: resumeRunForDisplay(task),
+			})
+		}
 	}
-	result.Runs, err = s.store.ListRuns(ctx, 20)
-	if err != nil {
-		return dashboardResponse{}, err
+	if fields == nil || fields["runs"] {
+		result.Runs, err = s.store.ListRuns(ctx, 20)
+		if err != nil {
+			return dashboardResponse{}, err
+		}
 	}
-	result.UnreadRuns, err = s.store.UnreadRunActivityCount(ctx)
-	if err != nil {
-		return dashboardResponse{}, err
+	if fields == nil || fields["unread_runs"] {
+		result.UnreadRuns, err = s.store.UnreadRunActivityCount(ctx)
+		if err != nil {
+			return dashboardResponse{}, err
+		}
 	}
-	result.CursorUsage = s.cursorUsageSnapshot()
+	if fields == nil || fields["cursor_usage"] {
+		result.CursorUsage = s.cursorUsageSnapshot()
+	}
 	return result, nil
 }
 

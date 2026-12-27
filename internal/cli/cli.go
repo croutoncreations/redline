@@ -322,6 +322,7 @@ func runDemo(args []string, stdout, stderr io.Writer, now func() time.Time) int 
 	apiServer := api.NewDemoServer(env.Config, env.Database, now, env.Snapshots,
 		demo.Discoverer{Now: now}, demo.Executor{Store: env.Database, Root: root, Now: now, Delay: *runDuration, Shutdown: ctx.Done()})
 	server := &http.Server{Addr: *listen, Handler: apiServer, ReadHeaderTimeout: 5 * time.Second}
+	serveLauncherSocket(server, listener.Addr(), root, stderr)
 	address := "http://" + listener.Addr().String()
 	fmt.Fprintf(stdout, "Redline demo (%s) listening on %s\n", *scenario, address)
 	fmt.Fprintf(stdout, "Synthetic state: %s\n", root)
@@ -732,6 +733,7 @@ func runServe(args []string, configPath string, stdout, stderr io.Writer, now fu
 		Handler:           apiServer,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
+	serveLauncherSocket(server, listener.Addr(), filepath.Dir(apiauth.TokenPath(configPath)), stderr)
 	fmt.Fprintf(stdout, "Redline API listening on http://%s\n", listener.Addr())
 	fmt.Fprintf(stdout, "Open the dashboard: redline --config %s --api %s dashboard\n", shellQuote(configPath), dashboardOrigin(listener.Addr().String()))
 
