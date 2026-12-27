@@ -70,7 +70,13 @@ func readStatusReport(path, profile string) (statusReport, error) {
 	if !filepath.IsAbs(path) {
 		return r, errors.New("Claude status line file must be absolute")
 	}
-	info, err := os.Lstat(path)
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return r, errors.New("cannot open Claude status line directory")
+	}
+	defer root.Close()
+	name := filepath.Base(path)
+	info, err := root.Lstat(name)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return r, os.ErrNotExist
@@ -80,8 +86,19 @@ func readStatusReport(path, profile string) (statusReport, error) {
 	if !info.Mode().IsRegular() || info.Size() > 4096 || runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0 {
 		return r, errors.New("expected a private regular Claude status line file")
 	}
-	b, err := os.ReadFile(path)
-	if err != nil || json.Unmarshal(b, &r) != nil || r.Observed.IsZero() || r.Profile != profile {
+	// Pin the directory, verify the opened file itself before reading, and
+	// bound the read even if the file grows after the initial check.
+	f, err := root.Open(name)
+	if err != nil {
+		return r, errors.New("cannot open Claude status line file")
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) || runtime.GOOS != "windows" && opened.Mode().Perm()&0077 != 0 {
+		return r, errors.New("Claude status line file changed during open")
+	}
+	b, err := io.ReadAll(io.LimitReader(f, 4097))
+	if err != nil || len(b) > 4096 || json.Unmarshal(b, &r) != nil || r.Observed.IsZero() || r.Profile != profile {
 		return r, errors.New("invalid Claude status line file or profile mismatch")
 	}
 	return r, nil
@@ -151,6 +168,10 @@ func (s ClaudeStatusLine) Fetch(ctx context.Context, p config.Provider) (decisio
 	return snap, nil, err
 }
 
+func (r statusReport) line() string {
+	return fmt.Sprintf("5h %g%% · 7d %g%% used", *r.Limits.Five.Used, *r.Limits.Seven.Used)
+}
+
 // Record consumes one status line event. Never copy the full event to disk,
 // the returned terminal text or errors: Claude includes private session data.
 func (s ClaudeStatusLine) Record(in io.Reader, path string) (string, error) {
@@ -160,30 +181,49 @@ func (s ClaudeStatusLine) Record(in io.Reader, path string) (string, error) {
 	if err != nil || len(data) > limit || json.Unmarshal(data, &r) != nil {
 		return "", errors.New("invalid Claude status line input")
 	}
-	r.Observed = s.now()
 	r.Profile, err = statusProfile(os.Getenv("CLAUDE_CONFIG_DIR"))
 	if err != nil {
 		return "", err
 	}
+	if !filepath.IsAbs(path) {
+		return "", errors.New("Claude status line file must be absolute")
+	}
+	// Reuse the cross-process sidecar lock used for atomic account-file updates.
+	// Claude may cancel a command mid-write, so the OS must release the lock on exit.
+	for _, file := range []string{path, filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".lock")} {
+		info, err := os.Lstat(file)
+		if err == nil && !info.Mode().IsRegular() || err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", errors.New("unsafe Claude status line path")
+		}
+	}
+	unlock, err := config.LockAccounts(path)
+	if err != nil {
+		return "", errors.New("cannot lock Claude status line file")
+	}
+	defer unlock()
+	r.Observed = s.now()
 	if _, err = r.snapshot(r.Observed); err != nil {
 		return "", err
 	}
-	line := fmt.Sprintf("5h %g%% · 7d %g%% used", *r.Limits.Five.Used, *r.Limits.Seven.Used)
+	line := r.line()
 	prev, err := readStatusReport(path, r.Profile)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
 	replace := err == nil
 	if replace {
+		if _, err := prev.snapshot(prev.Observed); err != nil {
+			return "", errors.New("invalid prior Claude status line windows")
+		}
+		if prev.Observed.After(r.Observed) {
+			return "", errors.New("Claude status line timestamp is in the future")
+		}
 		// A terminal resize or periodic status redraw is not a new API observation.
 		if reflect.DeepEqual(prev.Limits, r.Limits) {
 			return line, nil
 		}
 		if r.Limits.Five.regresses(prev.Limits.Five) || r.Limits.Seven.regresses(prev.Limits.Seven) {
-			return "", errors.New("older Claude status line windows ignored")
-		}
-		if prev.Observed.After(r.Observed) {
-			return "", errors.New("Claude status line timestamp is in the future")
+			return prev.line() + " (cached)", nil
 		}
 	}
 	if err = writeStatusReport(path, r, replace); err != nil {

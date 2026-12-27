@@ -85,8 +85,8 @@ func TestClaudeStatusLine(t *testing.T) {
 		t.Fatalf("update: %#v %v", got, err)
 	}
 	// A second Claude Code session may redraw an older API response.
-	if _, err := source.Record(strings.NewReader(input), file); err == nil {
-		t.Fatal("stale redraw restored spent capacity")
+	if line, err := source.Record(strings.NewReader(input), file); err != nil || !strings.Contains(line, "70%") {
+		t.Fatalf("stale redraw should print the saved windows, got %q %v", line, err)
 	}
 	if got, _, err := source.Fetch(t.Context(), p); err != nil || got.Weekly.Remaining > .31 {
 		t.Fatal("regressed weekly usage")
@@ -154,8 +154,57 @@ func TestStatusLineRejectsUntrustedFiles(t *testing.T) {
 		}
 	}
 	reject(link)
+	oversized := filepath.Join(dir, "big")
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(oversized, append(data, bytes.Repeat([]byte(" "), 4097)...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	reject(oversized)
+	lock := filepath.Join(dir, ".usage.lock")
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(file, lock); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := source.Record(strings.NewReader(statusInput(now)), file); err == nil {
+		t.Fatal("accepted symlink lock file")
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Chmod(file, 0644); err != nil {
 		t.Fatal(err)
 	}
 	reject(file)
+}
+
+func TestClaudeStatusLineConcurrentWriters(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	now := time.Now().UTC()
+	source := ClaudeStatusLine{Now: func() time.Time { return now }}
+	file := filepath.Join(t.TempDir(), "usage")
+	start := make(chan struct{})
+	done := make(chan error, 16)
+	for i := range cap(done) {
+		go func() {
+			<-start
+			input := strings.Replace(statusInput(now), "62.5", fmt.Sprint(i+70), 1)
+			_, err := source.Record(strings.NewReader(input), file)
+			done <- err
+		}()
+	}
+	close(start)
+	for range cap(done) {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	got, _, err := source.Fetch(t.Context(), config.Provider{Provider: "claude", ClaudeStatusLineFile: file})
+	if err != nil || got.Weekly.Remaining > .151 {
+		t.Fatalf("expected 85%% used, got %v err=%v", got.Weekly.Remaining, err)
+	}
 }

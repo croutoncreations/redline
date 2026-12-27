@@ -19,6 +19,11 @@ func TestStatusCommand(t *testing.T) {
 		t.Fatalf("%d %s %s", got, out.String(), errOut.String())
 	}
 	out.Reset()
+	old := strings.Replace(input, "percentage\":56", "percentage\":55", 1)
+	if got := run(args, strings.NewReader(old), &out, &errOut); got != 0 || !strings.Contains(out.String(), "56% used (cached)") || errOut.Len() != 0 {
+		t.Fatalf("redraw: %d %q %q", got, out.String(), errOut.String())
+	}
+	out.Reset()
 	if got := run(args, strings.NewReader("PRIVATE"), &out, &errOut); got == 0 || out.Len() != 0 || strings.Contains(errOut.String(), "PRIVATE") {
 		t.Fatalf("bad input %d %q %q", got, out.String(), errOut.String())
 	}
