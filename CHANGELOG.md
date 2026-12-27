@@ -117,6 +117,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- The Android and iOS apps now state a configured API credits firesale window exactly. A 36h window read as "runs within 1 day of expiry"; it now reads "36 hours", matching the web dashboard.
 - The Mac app's API credits card no longer words a sample just under an hour or a day old as "60 mins ago" or "24 hrs ago"; it reads "1 hr ago" or "1 day ago".
 - The formatted log view in the web dashboard now shows Antigravity runs. Before, every line read
   only `event`, hiding the reply, tool calls and errors; you had to switch to the raw view.
