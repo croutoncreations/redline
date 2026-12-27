@@ -13,7 +13,7 @@ with `node scripts/production-deploy-preflight.mjs hq` and
 `npm run deploy:hq` and specify `--env hq` for every secret operation.
 The separate legacy production profile below has a different account and key.
 
-Use Node.js 22.12+ on the 22.x line or Node.js 24 or later, with npm.
+Use Node.js 22.19+ on the 22.x line or Node.js 24 or later, with npm.
 `npm ci` and `npm test` need no
 Cloudflare account; deploying does, so sign in first with `npx wrangler login`.
 
