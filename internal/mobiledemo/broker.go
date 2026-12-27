@@ -494,20 +494,26 @@ func (b *Broker) clientIP(r *http.Request) string {
 }
 
 func allowedDemoRoute(r *http.Request) bool {
+	// Check the same narrow allowlist for the scoped phone routes, without
+	// dropping the scope on the actual request forwarded to the desktop.
+	path := r.URL.Path
+	if strings.HasPrefix(path, "/v1/ios/") {
+		path = "/v1/" + strings.TrimPrefix(path, "/v1/ios/")
+	}
 	if r.Method == "GET" {
-		switch r.URL.Path {
+		switch path {
 		case "/v1/dashboard", "/v1/health", "/v1/tasks", "/v1/runs", "/v1/notifications", "/v1/firesales":
 			return true
 		}
-		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+		parts := strings.Split(strings.Trim(path, "/"), "/")
 		return len(parts) == 4 && parts[0] == "v1" &&
 			((parts[1] == "providers" && parts[3] == "candidates") || (parts[1] == "runs" && (parts[3] == "logs" || parts[3] == "events")))
 	}
 	if r.Method == "POST" {
-		if r.URL.Path == "/v1/pairing/redeem" || r.URL.Path == "/v1/runs/read-all" {
+		if path == "/v1/pairing/redeem" || path == "/v1/runs/read-all" {
 			return true
 		}
-		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+		parts := strings.Split(strings.Trim(path, "/"), "/")
 		return len(parts) == 4 && parts[0] == "v1" &&
 			((parts[1] == "tasks" && (parts[3] == "dispatch" || parts[3] == "enable" || parts[3] == "disable")) ||
 				(parts[1] == "runs" && parts[3] == "read") ||
