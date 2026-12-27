@@ -299,3 +299,63 @@ func TestHistoricalBodyNeedsLaterAuthenticProviderCompletion(t *testing.T) {
 		})
 	}
 }
+
+func TestStructuredClaudeReviewCheck(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.RequireAutomatedReview = true
+	head := strings.Repeat("b", 40)
+
+	makePR := func(check CheckRun, reviews []Review) PRInfo {
+		p := passingPR()
+		p.HeadSHA = head
+		p.AutomatedReviews = nil
+		p.Reviews = reviews
+		p.CheckRuns = append(p.CheckRuns, check)
+		return p
+	}
+
+	validCheck := CheckRun{
+		Name:       "claude-review",
+		Status:     "completed",
+		Conclusion: "success",
+		AppID:      15368,
+		WorkflowID: 381559497,
+		HeadSHA:    head,
+	}
+
+	// Valid pinned claude-review satisfies automated review even without Codex/CodeRabbit.
+	if r := NewEvaluator(cfg).checkReviewReadiness(makePR(validCheck, nil)); !r.Pass {
+		t.Fatalf("expected valid claude-review check to pass, got %+v", r)
+	}
+
+	// Valid pinned claude-review relaxes bot COMMENTED summary prose when threads are resolved.
+	botProse := []Review{{ID: 1, User: "coderabbitai[bot]", State: "COMMENTED", CommitID: head, Body: "Actionable comments posted: 0"}}
+	if r := NewEvaluator(cfg).checkReviewReadiness(makePR(validCheck, botProse)); !r.Pass {
+		t.Fatalf("expected claude-review to clear bot COMMENTED prose, got %+v", r)
+	}
+
+	// Human review prose still blocks even when claude-review passes.
+	humanProse := []Review{{ID: 2, User: "reviewer", State: "COMMENTED", CommitID: head, Body: "Please double-check edge case"}}
+	if r := NewEvaluator(cfg).checkReviewReadiness(makePR(validCheck, humanProse)); r.Pass {
+		t.Fatalf("human review prose must still block: %+v", r)
+	}
+
+	// Wrong workflow ID or failed conclusion must not pass.
+	for _, tc := range []struct {
+		name string
+		edit func(*CheckRun)
+	}{
+		{"wrong workflow", func(c *CheckRun) { c.WorkflowID = 999999 }},
+		{"wrong app", func(c *CheckRun) { c.AppID = 999999 }},
+		{"stale head", func(c *CheckRun) { c.HeadSHA = strings.Repeat("a", 40) }},
+		{"failed", func(c *CheckRun) { c.Conclusion = "failure" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := validCheck
+			tc.edit(&c)
+			if r := NewEvaluator(cfg).checkReviewReadiness(makePR(c, nil)); r.Pass {
+				t.Fatalf("%s unexpectedly passed: %+v", tc.name, r)
+			}
+		})
+	}
+}

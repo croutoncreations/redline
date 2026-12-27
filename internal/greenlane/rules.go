@@ -395,6 +395,9 @@ func (e *Evaluator) checkDeniedPaths(pr PRInfo) RuleResult {
 	// denied path as much as changing it in place.
 	for _, file := range pr.Files {
 		for _, p := range file.Paths() {
+			if isExemptAppTestFile(p) {
+				continue
+			}
 			for _, pattern := range e.config.DeniedPaths {
 				if matchPattern(p, pattern) {
 					denied = append(denied, p)
@@ -417,6 +420,19 @@ func (e *Evaluator) checkDeniedPaths(pr PRInfo) RuleResult {
 		Pass:    true,
 		Message: "OK: no denied paths touched",
 	}
+}
+
+// isExemptAppTestFile allows pure Go unit-test files under internal/ (outside
+// greenlane itself) to bypass broad substring/package denylists like
+// **/*credential* so test-coverage PRs are not falsely forced manual.
+func isExemptAppTestFile(path string) bool {
+	if !strings.HasPrefix(path, "internal/") || !strings.HasSuffix(path, "_test.go") {
+		return false
+	}
+	if strings.HasPrefix(path, "internal/greenlane/") {
+		return false
+	}
+	return true
 }
 
 // Helper functions

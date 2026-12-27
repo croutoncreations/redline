@@ -284,6 +284,21 @@ required check in `main`'s branch protection.
 
 To leave queue mode, delete the variable first, then disable that ruleset.
 
+### PR Steward (`green-lane-steward.yml`)
+
+`Green Lane PR Steward` is a separate `main`-aware branch-refresh worker (`.github/workflows/green-lane-steward.yml` + `.github/green-lane/steward.cjs`). It never approves, merges, or enqueues PRs and never checks out PR code.
+
+- Checks the latest completed `CI` run on `main` first; if `main` CI is not green, it pauses without updating any PR branches.
+- Once `main` CI is green (triggered hourly at `:17`, by manual dispatch, or when `CI` on `main` completes successfully), it calls `pulls.updateBranch` (pinned to `expected_head_sha`, max 2 PRs per run, 90-minute cooldown) on eligible open non-draft, non-held, non-queued PRs that have a stale required CI failure or hit Main Drift.
+- Gated behind repository variable `GREEN_LANE_STEWARD_ENABLED=true` (dry-run otherwise).
+
+### Structured `claude-review` & Main Drift fallback
+
+- `claude-code-review.yml` skips drafts and validates a structured JSON schema (`.github/ci/claude-review-schema.json`) via `.github/green-lane/claude-review-evidence.cjs`, separating `blocking` findings from `nonblocking` suggestions.
+- Green Lane accepts a passing pinned `claude-review` check (`AppID: 15368`, `WorkflowID: 381559497`) on the exact PR head as an authenticated automated review, and relaxes bot `COMMENTED` review-body prose blocks when `claude-review` passed cleanly and all inline threads are resolved (human prose and `CHANGES_REQUESTED` still block).
+- When GitHub's Compare API truncates `Main Drift` at 300 files on an ahead comparison, `cmd/green-lane-check` falls back to diffing recursive Git trees (`git/trees/{sha}?recursive=1`), still failing closed if either tree is truncated.
+- Pure Go unit-test files under `internal/*_test.go` (excluding `internal/greenlane/**`) are exempt from broad credential/secret path globs.
+
 ### Kill switch
 
 **Disable `Green Lane Live Pilot` in GitHub Actions** (or run
