@@ -309,8 +309,25 @@ func (s *Server) serveDashboardFile(w http.ResponseWriter, name, contentType str
 	_, _ = w.Write(contents)
 }
 
-func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
+// A phone's dashboard is a usage feed. Other reads (jobs, activity, and
+// notifications) go through their own scoped routes. Apply this allowlist
+// even to an unqualified dashboard request and to every stream subscription.
+func dashboardRequestFields(r *http.Request) (map[string]bool, error) {
 	fields, err := parseDashboardFields(r.URL.Query().Get("fields"))
+	if err != nil || !iosScoped(r) {
+		return fields, err
+	}
+	selected := make(map[string]bool)
+	for _, key := range []string{"providers", "cursor_usage", "scheduler", "health", "demo", "host_os"} {
+		if fields == nil || fields[key] {
+			selected[key] = true
+		}
+	}
+	return selected, nil
+}
+
+func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
+	fields, err := dashboardRequestFields(r)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, problem{Error: err.Error()})
 		return
@@ -452,7 +469,7 @@ func (s *Server) dashboardEvents(w http.ResponseWriter, r *http.Request) {
 	// The stream is where trimming compounds: it re-sends the whole read model
 	// every few seconds, so a client that renders only providers should not
 	// receive every run each time.
-	fields, fieldsErr := parseDashboardFields(r.URL.Query().Get("fields"))
+	fields, fieldsErr := dashboardRequestFields(r)
 	if fieldsErr != nil {
 		writeJSON(w, http.StatusBadRequest, problem{Error: fieldsErr.Error()})
 		return
@@ -521,6 +538,11 @@ func (s *Server) buildDashboard(ctx context.Context, fields map[string]bool) (da
 		Providers: make([]dashboardProvider, 0, len(s.cfg().Providers)),
 		Tasks:     make([]dashboardTask, 0), Runs: make([]domain.Run, 0), Attempts: make([]domain.DispatchAttempt, 0),
 	}
+	scoped := iosScopedContext(ctx)
+	if scoped {
+		// Per-provider scheduler entries can carry private decisions and errors.
+		result.Scheduler = scheduler.Status{Enabled: result.Scheduler.Enabled}
+	}
 	if s.cfg().ResetSignals.Enabled {
 		state := s.ResetSignalState()
 		result.ResetSignal = &state
@@ -541,13 +563,31 @@ func (s *Server) buildDashboard(ctx context.Context, fields map[string]bool) (da
 		return dashboardResponse{}, err
 	}
 
-	providerIDs := make([]string, 0, len(s.cfg().Providers))
-	for id := range s.cfg().Providers {
+	providers := s.cfg().Providers
+	providerIDs := make([]string, 0, len(providers))
+	for id := range providers {
 		providerIDs = append(providerIDs, id)
 	}
 	sort.Strings(providerIDs)
 	for _, id := range providerIDs {
-		configured := s.cfg().Providers[id]
+		configured := providers[id]
+		if scoped && iosRestricted(configured.Provider) {
+			// Build a new card from the profile's local report only. Never reuse a
+			// stored snapshot, collector error, banked reset, or scheduling state.
+			if strings.EqualFold(configured.Provider, "claude") && configured.ClaudeStatusLineFile != "" {
+				source := nativeusage.ClaudeStatusLine{Now: s.now, MaxAge: maxSnapshotAge}
+				if reading, _, readErr := source.Fetch(ctx, configured); readErr == nil {
+					reading.Account = id
+					result.Providers = append(result.Providers, dashboardProvider{
+						ID: id, Provider: "claude", Label: configured.Label,
+						Snapshot: &reading, SnapshotStale: true, AccountStatus: "stale",
+						UsageSource: usage.Status{Active: source.Name()},
+						Error:       "Claude Code status line only. View only on iPhone.",
+					})
+				}
+			}
+			continue
+		}
 		if configured.IsDuet() && duet.Expired(s.now()) {
 			continue
 		}
