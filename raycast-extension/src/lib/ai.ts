@@ -3,6 +3,7 @@ import {
   providerAllowance,
   providerReason,
   providerState,
+  runState,
   searchMatcher,
   searchText,
 } from "./presentation";
@@ -96,7 +97,7 @@ export async function findWork(client: RedlineReader, query: string) {
       run.id,
       run.task_id,
       job?.execution_profile_id,
-      run.state,
+      runState(run),
     );
   });
   return {
@@ -110,7 +111,7 @@ export async function findWork(client: RedlineReader, query: string) {
       run_id: run.id,
       job_id: run.task_id,
       title: byId.get(run.task_id)?.name.slice(0, 120),
-      state: run.state,
+      state: runState(run),
       started_at: run.started_at,
     })),
     more_matches: jobs.length > 5 || runs.length > 5,
