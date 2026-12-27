@@ -75,15 +75,16 @@ func (e *Evaluator) checkReviewReadiness(pr PRInfo) RuleResult {
 	// Do not classify free-form text as harmless or let another clean provider
 	// override it. A new head and fresh completion are needed after a fix.
 	// Exception: when a pinned structured automated review check (e.g.
-	// claude-review) passed on the exact head with zero blocking findings and
-	// all inline threads are resolved, bot COMMENTED summary prose does not
-	// block merging (human prose and CHANGES_REQUESTED still block).
+	// claude-review) passed on the exact head with zero blocking findings (and
+	// all inline threads were already verified resolved above), Claude's own
+	// COMMENTED review prose does not block merging. Other bots (CodeRabbit,
+	// Codex), human prose, and CHANGES_REQUESTED still block as before.
 	structuredCheckClear := completedAutomatedReviewCheck(pr, e.config)
 	if e.config.RequireAutomatedReview {
 		var bodies []string
 		for _, review := range pr.Reviews {
-			isBotCommented := review.State == "COMMENTED" && strings.HasSuffix(strings.ToLower(review.User), "[bot]")
-			if structuredCheckClear && isBotCommented {
+			isClaudeBotCommented := review.State == "COMMENTED" && strings.EqualFold(review.User, "claude[bot]")
+			if structuredCheckClear && isClaudeBotCommented {
 				continue
 			}
 			if !strings.EqualFold(review.User, pr.Author) &&

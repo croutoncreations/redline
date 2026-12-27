@@ -328,14 +328,27 @@ func TestStructuredClaudeReviewCheck(t *testing.T) {
 		t.Fatalf("expected valid claude-review check to pass, got %+v", r)
 	}
 
-	// Valid pinned claude-review relaxes bot COMMENTED summary prose when threads are resolved.
-	botProse := []Review{{ID: 1, User: "coderabbitai[bot]", State: "COMMENTED", CommitID: head, Body: "Actionable comments posted: 0"}}
-	if r := NewEvaluator(cfg).checkReviewReadiness(makePR(validCheck, botProse)); !r.Pass {
-		t.Fatalf("expected claude-review to clear bot COMMENTED prose, got %+v", r)
+	// Valid pinned claude-review clears claude[bot] COMMENTED prose when threads are resolved.
+	claudeProse := []Review{{ID: 1, User: "claude[bot]", State: "COMMENTED", CommitID: head, Body: "Reviewed diff; nonblocking suggestion"}}
+	if r := NewEvaluator(cfg).checkReviewReadiness(makePR(validCheck, claudeProse)); !r.Pass {
+		t.Fatalf("expected claude-review to clear claude[bot] COMMENTED prose, got %+v", r)
+	}
+
+	// Other bots' review prose (CodeRabbit, Codex) must still block even when claude-review passes.
+	otherBotProse := []Review{{ID: 2, User: "coderabbitai[bot]", State: "COMMENTED", CommitID: head, Body: "Outside diff finding"}}
+	if r := NewEvaluator(cfg).checkReviewReadiness(makePR(validCheck, otherBotProse)); r.Pass {
+		t.Fatalf("other bot review prose must still block: %+v", r)
+	}
+
+	// Unresolved inline threads must still block even when claude-review passes.
+	withUnresolved := makePR(validCheck, claudeProse)
+	withUnresolved.ReviewThreads = []ReviewThread{{ID: "PRRT_unresolved", Resolved: false}}
+	if r := NewEvaluator(cfg).checkReviewReadiness(withUnresolved); r.Pass {
+		t.Fatalf("unresolved thread must still block: %+v", r)
 	}
 
 	// Human review prose still blocks even when claude-review passes.
-	humanProse := []Review{{ID: 2, User: "reviewer", State: "COMMENTED", CommitID: head, Body: "Please double-check edge case"}}
+	humanProse := []Review{{ID: 3, User: "reviewer", State: "COMMENTED", CommitID: head, Body: "Please double-check edge case"}}
 	if r := NewEvaluator(cfg).checkReviewReadiness(makePR(validCheck, humanProse)); r.Pass {
 		t.Fatalf("human review prose must still block: %+v", r)
 	}

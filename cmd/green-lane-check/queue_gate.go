@@ -365,6 +365,7 @@ func (c *GitHubClient) commitTreeBlobs(ctx context.Context, ref string) (map[str
 		Truncated bool `json:"truncated"`
 		Tree      []struct {
 			Path string `json:"path"`
+			Mode string `json:"mode"`
 			Type string `json:"type"`
 			SHA  string `json:"sha"`
 		} `json:"tree"`
@@ -374,8 +375,8 @@ func (c *GitHubClient) commitTreeBlobs(ctx context.Context, ref string) (map[str
 	}
 	blobs := make(map[string]string, len(tree.Tree))
 	for _, e := range tree.Tree {
-		if e.Type == "blob" {
-			blobs[e.Path] = e.SHA
+		if e.Type == "blob" || e.Type == "commit" {
+			blobs[e.Path] = e.Type + ":" + e.Mode + ":" + e.SHA
 		}
 	}
 	return blobs, true

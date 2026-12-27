@@ -39,8 +39,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
+      pull-requests: read
       checks: read
       actions: read
     steps:
@@ -48,15 +48,33 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      # Branch updates made with GITHUB_TOKEN do not trigger pull_request CI or
+      # claude-review workflows. Mint the Green Lane App token with only
+      # contents + pull-requests write (no merge-queues permission) so Steward
+      # triggers fresh CI on updated branches while remaining unable to enqueue.
+      - name: Mint Green Lane App token for branch updates
+        id: update-token
+        if: vars.GREEN_LANE_STEWARD_ENABLED == 'true' || inputs.apply == true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: Iv23liacFMBI2LgjEpL2
+          private-key: ${{ secrets.GREEN_LANE_APP_KEY }}
+          repositories: redline
+          permission-contents: write
+          permission-pull-requests: write
       - name: Refresh stalled PR branches when main CI is healthy
         uses: actions/github-script@v7
         env:
           STEWARD_ENABLED: ${{ vars.GREEN_LANE_STEWARD_ENABLED }}
           STEWARD_APPLY: ${{ inputs.apply }}
           STEWARD_MAX_UPDATES: ${{ inputs.max_updates || vars.GREEN_LANE_STEWARD_MAX_UPDATES || '2' }}
+          STEWARD_UPDATE_TOKEN: ${{ steps.update-token.outputs.token }}
         with:
           script: |
-            await require('./.github/green-lane/steward.cjs')({github, context, core});
+            const updateToken = process.env.STEWARD_UPDATE_TOKEN;
+            delete process.env.STEWARD_UPDATE_TOKEN;
+            const updateClient = updateToken ? new github.constructor({auth: updateToken, request: {retries: 0}}) : undefined;
+            await require('./.github/green-lane/steward.cjs')({github, updateClient, context, core});
       - uses: actions/upload-artifact@v4
         if: always()
         with:

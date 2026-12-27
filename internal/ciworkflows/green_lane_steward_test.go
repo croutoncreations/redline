@@ -29,6 +29,8 @@ func TestGreenLaneStewardTrustBoundary(t *testing.T) {
 		If          string            `yaml:"if"`
 		Permissions map[string]string `yaml:"permissions"`
 		Steps       []struct {
+			ID   string            `yaml:"id"`
+			If   string            `yaml:"if"`
 			Uses string            `yaml:"uses"`
 			With map[string]string `yaml:"with"`
 		} `yaml:"steps"`
@@ -48,11 +50,21 @@ func TestGreenLaneStewardTrustBoundary(t *testing.T) {
 			t.Fatalf("missing guard %s", guard)
 		}
 	}
-	if len(job.Permissions) != 4 || job.Permissions["contents"] != "write" || job.Permissions["pull-requests"] != "write" || job.Permissions["checks"] != "read" || job.Permissions["actions"] != "read" {
+	if len(job.Permissions) != 4 || job.Permissions["contents"] != "read" || job.Permissions["pull-requests"] != "read" || job.Permissions["checks"] != "read" || job.Permissions["actions"] != "read" {
 		t.Fatalf("unexpected permissions: %v", job.Permissions)
 	}
-	checkout, runner := false, false
+	checkout, runner, appToken := false, false, false
 	for _, step := range job.Steps {
+		if strings.Contains(step.Uses, "create-github-app-token") {
+			appToken = true
+			if step.Uses != "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc" ||
+				step.ID != "update-token" ||
+				step.With["permission-contents"] != "write" ||
+				step.With["permission-pull-requests"] != "write" ||
+				step.With["permission-merge-queues"] != "" {
+				t.Fatalf("unexpected App token step (steward must not request merge-queues permission): %+v", step)
+			}
+		}
 		if step.Uses == "actions/checkout@v5" {
 			checkout = true
 			if step.With["ref"] != "${{ github.sha }}" || step.With["persist-credentials"] != "false" {
@@ -61,12 +73,12 @@ func TestGreenLaneStewardTrustBoundary(t *testing.T) {
 		}
 		if step.Uses == "actions/github-script@v7" {
 			runner = true
-			if !strings.Contains(step.With["script"], "require('./.github/green-lane/steward.cjs')") {
+			if !strings.Contains(step.With["script"], "require('./.github/green-lane/steward.cjs')({github, updateClient, context, core})") {
 				t.Fatal("unexpected steward entry point")
 			}
 		}
 	}
-	if !checkout || !runner {
-		t.Fatal("missing trusted checkout or steward runner")
+	if !checkout || !runner || !appToken {
+		t.Fatal("missing trusted checkout, app token, or steward runner")
 	}
 }

@@ -40,6 +40,7 @@ const isSensitivePath = p => SENSITIVE_PATTERNS.some(re => re.test(p));
 // Never approves, merges, or enqueues PRs; never checks out or runs PR code.
 async function steward({
   github,
+  updateClient,
   context,
   core,
   now = () => Date.now(),
@@ -81,35 +82,41 @@ async function steward({
     throw new Error('PR Steward is restricted to trusted Redline main schedule/dispatch/CI completion');
   }
 
+  if (!dryRun && typeof updateClient?.rest?.pulls?.updateBranch !== 'function') {
+    throw new Error('PR Steward requires a GitHub App updateClient so refreshed branches trigger pull_request CI');
+  }
+
   // 1. Verify current main tip matches this run's trusted ref.
   const mainTip = (await github.rest.git.getRef({ ...repo, ref: 'heads/main' })).data.object.sha;
   report.main_tip = mainTip;
 
-  // 2. Coordinate around main health: if main CI is not green on the current
-  // tip, pause all branch updates so branches don't thrash on a broken main.
+  // 2. Coordinate around main health: require a completed green CI run on the
+  // exact current main tip (never fall back to an older run while current main
+  // CI is still running or failed).
   const runsResp = await github.rest.actions.listWorkflowRuns({
     ...repo,
     workflow_id: 'ci.yml',
     branch: 'main',
+    head_sha: mainTip,
     per_page: 20,
   });
   const mainRuns = (runsResp.data.workflow_runs || []).filter(
-    r => (r.event === 'push' || r.event === 'workflow_dispatch') && r.status === 'completed'
+    r => (r.event === 'push' || r.event === 'workflow_dispatch') && r.status === 'completed' && r.head_sha === mainTip
   );
-  const latestMainRun = mainRuns.find(r => r.head_sha === mainTip) || mainRuns[0] || null;
+  const latestMainRun = mainRuns[0] || null;
   report.main_ci = latestMainRun
     ? {
         id: latestMainRun.id,
         head_sha: latestMainRun.head_sha,
         conclusion: latestMainRun.conclusion,
-        matches_tip: latestMainRun.head_sha === mainTip,
+        matches_tip: true,
       }
     : null;
 
   if (!latestMainRun || latestMainRun.conclusion !== 'success') {
     return finish(
       'paused_main_unhealthy',
-      `Main CI is not green (${latestMainRun ? `${latestMainRun.conclusion} at ${latestMainRun.head_sha.slice(0, 8)}` : 'no completed run'}); pausing branch updates`
+      `Main CI is not green on current tip ${mainTip.slice(0, 8)} (${latestMainRun ? latestMainRun.conclusion : 'no completed run'}); pausing branch updates`
     );
   }
 
@@ -254,7 +261,7 @@ async function steward({
     }
 
     try {
-      await github.rest.pulls.updateBranch({
+      await updateClient.rest.pulls.updateBranch({
         ...repo,
         pull_number: number,
         expected_head_sha: pr.head.sha,

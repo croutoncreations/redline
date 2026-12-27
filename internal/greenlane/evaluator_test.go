@@ -188,12 +188,18 @@ func TestCheckDeniedPaths(t *testing.T) {
 			wantPass: false,
 		},
 		{
-			name: "internal unit test matching credential/secret glob passes",
+			name: "non-auth internal unit test matching credential/secret glob passes",
 			files: []PRFile{
-				{Filename: "internal/apiauth/token_test.go"},
 				{Filename: "internal/api/secret_helper_test.go"},
 			},
 			wantPass: true,
+		},
+		{
+			name: "apiauth and greenlane test files stay denied",
+			files: []PRFile{
+				{Filename: "internal/apiauth/token_test.go"},
+			},
+			wantPass: false,
 		},
 		{
 			name: "greenlane own test file stays denied",
