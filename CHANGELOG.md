@@ -102,6 +102,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Windows: notification commands, workspace hooks and Custom command harnesses keep their quotes. A quoted path or argument, including `bash -lc "..."`, reached `cmd.exe` with stray backslashes, so the command failed or received the wrong text.
 - Choosing the Muse account for a new profile and then switching to another account no longer leaves the workspace on Existing directory, which ran that profile's jobs in your checkout without isolation. Check saved non-Muse profiles if you have linked Muse.
 - Run results no longer list GitHub's `/pull/new/<branch>` or `/issues/new`
   links as a pull request or issue that was never created.
