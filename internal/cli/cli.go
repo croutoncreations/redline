@@ -892,6 +892,14 @@ func runStatus(client apiclient.Client, args []string, stdout, stderr io.Writer)
 	}
 	if jsonOutput {
 		writeJSON(stdout, snapshot)
+	} else if snapshot.Credits != nil {
+		// A dollar balance has no 5-hour or weekly window to describe.
+		var balance []string
+		for _, row := range creditsRows(*snapshot.Credits) {
+			balance = append(balance, strings.ToLower(row[0])+" "+row[1])
+		}
+		fmt.Fprintf(stdout, "%s: %s (observed %s)\n",
+			snapshot.Provider, strings.Join(balance, ", "), snapshot.ObservedAt.Format(time.RFC3339))
 	} else {
 		short := "unrestricted"
 		if snapshot.Short != nil {
@@ -1692,7 +1700,10 @@ func writeDecisionText(w io.Writer, response decisionResponse) {
 	if s.WeeklyUnavailable {
 		rows[2], rows[3] = [2]string{"Weekly remaining", "not reported"}, [2]string{"Weekly reset", "not reported"}
 	}
-	if s.Short == nil && s.ShortWindowNotStarted {
+	if s.Credits != nil {
+		rows = append(rows[:2:2], creditsRows(*s.Credits)...)
+		rows = append(rows, [2]string{"Decision mode", string(r.Mode)})
+	} else if s.Short == nil && s.ShortWindowNotStarted {
 		rows = append(rows, [2]string{"5-hour window", "100% remaining (starts on first use)"})
 	} else if s.Short == nil && s.ShortWindowUnavailable {
 		rows = append(rows, [2]string{"5-hour window", "unavailable (dispatch held until readable)"})
@@ -1719,6 +1730,15 @@ func writeDecisionText(w io.Writer, response decisionResponse) {
 	for _, row := range rows {
 		fmt.Fprintf(w, "%-29s %s\n", row[0]+":", row[1])
 	}
+}
+
+// creditsRows describes an API credits balance as label and value pairs.
+func creditsRows(c decision.CreditsBalance) [][2]string {
+	rows := [][2]string{{"Promotional credit", fmt.Sprintf("$%.2f of $%.2f remaining", c.PromoRemaining, c.PromoGranted)}}
+	if c.ExpiresAt != nil {
+		rows = append(rows, [2]string{"Next expiry", fmt.Sprintf("$%.2f expires %s", c.NextExpiring, c.ExpiresAt.Format(time.RFC3339))})
+	}
+	return append(rows, [2]string{"Paid credit", fmt.Sprintf("$%.2f", c.PaidAvailable)})
 }
 
 func percent(value float64) string { return fmt.Sprintf("%.1f%%", value*100) }
