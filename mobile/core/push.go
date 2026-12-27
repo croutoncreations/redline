@@ -6,17 +6,58 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 )
 
 // RegisterPush associates this paired device with a push provider token.
 func (c *Client) RegisterPush(platform, provider, token string) error {
+	return c.registerPush(platform, provider, token, "", nil)
+}
+
+// RegisterPushWithStatus also reports the desktop's local delivery configuration.
+// Older desktops accept the registration but omit status.
+func (c *Client) RegisterPushWithStatus(platform, provider, token string) (string, error) {
+	return c.pushStatus(platform, provider, token, nil)
+}
+
+// RegisterFilteredPush requests a comma-separated set of muted categories.
+// The delivery status has an |unfiltered suffix if the desktop accepted
+// the token without confirming the requested category choices.
+func (c *Client) RegisterFilteredPush(platform, provider, token, muted string) (string, error) {
+	return c.pushStatus(platform, provider, token, &muted)
+}
+
+func (c *Client) pushStatus(platform, provider, token string, muted *string) (string, error) {
+	var status struct {
+		Delivery string  `json:"delivery"`
+		Muted    *string `json:"muted"`
+	}
+	query := "?status=1"
+	if muted != nil {
+		query += "&muted=" + url.QueryEscape(*muted)
+	}
+	if err := c.registerPush(platform, provider, token, query, &status); err != nil {
+		return "", err
+	}
+	switch status.Delivery {
+	case "configured", "push_unavailable", "notifications_disabled":
+	default:
+		status.Delivery = "unknown"
+	}
+	if muted != nil && (status.Muted == nil || *status.Muted != *muted) {
+		return status.Delivery + "|unfiltered", nil
+	}
+	return status.Delivery, nil
+}
+
+func (c *Client) registerPush(platform, provider, token, query string, output any) error {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultTimeout)
 	defer cancel()
-	return c.do(ctx, http.MethodPut, "/v1/push/registration", map[string]string{
+	return c.do(ctx, http.MethodPut, "/v1/push/registration"+query, map[string]string{
 		"platform": platform, "provider": provider, "token": token,
-	}, nil)
+	}, output)
 }
 
 // IsExchangeRefused reports that the desktop answered a device-session
