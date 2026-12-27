@@ -115,18 +115,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   while an earlier failed request (such as a rate limit) is still being waited out.
 - The dashboard job dialog no longer lets a slow Hermes host, asked about a previously selected profile, replace or clear the existing-job list of the profile now selected.
 - The mobile dashboard's Queue tab no longer shows another account's jobs when you switch accounts before the previous queue has loaded.
+- Dashboard Profiles: opening a second profile while a Hermes profile was still connecting could fill the form with the Hermes profile's repository and settings, so **Save profile** wrote them to the second profile.
 - Importing a Hermes Desktop session no longer fails or reads the wrong file when the Hermes Cookies path contains `#` or `%`.
 - A run summary that links a pull request as `[https://…](https://…)` now saves
   that link correctly instead of joining both copies into one broken address.
+- On Windows, Redline can read the Cursor app's sign-in again. It could not open Cursor's state database, so built-in Cursor usage tracking reported Cursor as signed out and `provider: cursor` accounts were never scheduled.
 - Token-log import no longer reads an empty database when the Gatepost database path contains a `?`; it now opens that file read-only.
 - An OpenUsage 5-hour line with no `limit` now holds dispatch as unreadable, instead of being read
   as a plan with no 5-hour limit and leaving the weekly window to decide alone.
 - The phone app's run log now shows why a Claude Code run ended with an error, such as reaching
   its turn or budget limit. That final line was left out.
+- Usage from Claude Opus 5.6 and Sonnet 5.6 is now priced at their own
+  API rates instead of the higher Opus 5 and Sonnet 5 ones, which overstated
+  their cost in allowance and capacity estimates.
 - Launch metrics no longer count a run paused at a usage limit, and queued to continue, as a failed job, so it no longer lowers the completion rate.
+- Turning scheduling on or off no longer fails with "Cannot safely update scheduler.enabled" when the config file has a `scheduler:` section with no settings in it, for example with every setting commented out.
 - The dashboard no longer fails to load when an account's saved dispatch policy was
   renamed or removed from `redline.yaml`. That account is held, says why, and its
   policy selector can replace the override.
+- Claude and Codex token-refresh and credential-file errors now name the endpoint, HTTP status and OAuth error code, the credential file path, and the fix, without quoting response bodies or credential contents.
 - Jobs on a Claude Code profile account no longer inherit `CLAUDE_CODE_USE_FOUNDRY` and other cloud
   switches, or `ANTHROPIC_CUSTOM_HEADERS`, from the Redline service. Only the Bedrock and Vertex
   switches were removed, so a job could be billed to a cloud account instead of the profile's
@@ -200,6 +207,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   the webhook acknowledgement returns, a callback-only run keeps waiting after a webhook HTTP 5xx
   or transport error, and an overlapping runtime-connection update returns HTTP 409 instead of
   restoring an older callback destination.
+
+### Security
+
+- Updated the relay's Wrangler and Cloudflare test tooling to clear high-severity `ws` and `zod`
+  advisories. Self-hosting the relay now needs Node.js 22.19 or later on the 22.x line, or 24 or
+  later.
 
 ### Documentation
 
