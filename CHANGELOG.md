@@ -120,6 +120,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Cursor usage errors from OpenUsage no longer include the account's email address on the dashboard, on the phone, or in newly stored usage snapshots.
 - `redline profile add` now rejects extra arguments. Before, `--file *.yaml` created only the first profile, silently ignored the other files and any flags after them, and reported success.
 - The phone web app no longer shows a pace surplus one point higher than the desktop dashboard: a 14% surplus read as "15% surplus".
 - The Android and iOS apps now state a configured API credits firesale window exactly. A 36h window read as "runs within 1 day of expiry"; it now reads "36 hours", matching the web dashboard.

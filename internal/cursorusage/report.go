@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/croutoncreations/redline/internal/openusage"
 )
 
 // Source names where a report came from.
@@ -174,8 +176,12 @@ var (
 )
 
 // sanitizeMessage keeps provider error text short and free of anything that
-// looks like a credential or a local path. Errors are shown on a phone.
+// looks like a credential, an email address or a local path. Errors are shown
+// on a phone.
 func sanitizeMessage(message string) string {
+	// OpenUsage words card errors with the account's email. Redacted before
+	// truncation, which could otherwise cut an address down to its name.
+	message = openusage.RedactEmails(message)
 	message = jwtLike.ReplaceAllString(message, "[redacted]")
 	message = bearerLike.ReplaceAllString(message, "$1 [redacted]")
 	message = homePathish.ReplaceAllString(message, "[path]")
