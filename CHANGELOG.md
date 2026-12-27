@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- On iPhone and iPad, Redline may ask for an App Store rating after viewing at least three finished jobs and returning to Runs in a later session with new results. Demo sessions are excluded.
+
 - Raycast AI can now check allowance and scheduling status, find jobs and recent runs, and look up execution profiles for a disabled draft. The three tools are read-only and off by default. Redline Status and Raycast AI show when a scheduling decision was recorded and flag a missing dispatch policy.
 
 - Optional Raycast extension with Queue Redline Job, Search Redline Jobs, and Redline Status:
@@ -116,6 +118,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Fixed
 
 - A job waiting to resume after a usage limit now starts again when Claude Code can no longer open its earlier session. Current Claude Code versions report this in a form Redline did not recognize, so the job failed instead.
+- On iPhone and iPad, background notification actions now finish on the main thread to prevent a crash after the computer accepts an action.
+- The hosted demo opens Queue on the Personal sample account so reviewers can see queued jobs immediately.
+- The hosted review demo frees its single seat after two minutes without a successful pairing or authenticated request. A connected foreground session can still use all ten minutes.
 - A timed manual firesale no longer ends early, reporting that the weekly window reset, when that reset happened before the firesale started and Redline had not read the new window yet.
 - When Redline can measure only one of your accounts, the Efficiency page now says "the one
   account it can measure" instead of "the 1 accounts".

@@ -17,6 +17,21 @@ final class AppModel {
     var usageData: UsageView?
     var queueData: QueueView?
     var runData: RunList?
+    private var reviewPrompt = ReviewPrompt()
+    private(set) var reviewReady = false
+
+    func beginNextReviewSession() {
+        reviewReady = false
+        reviewPrompt = ReviewPrompt()
+    }
+
+    func claimReview() -> Bool {
+        guard reviewReady, !isDemo, pairing != nil,
+              let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else { return false }
+        reviewReady = false
+        return reviewPrompt.claim(version: version)
+    }
+
     var taskData: TaskList?
     var tasksLoading = false
     var tasksError: String?
@@ -159,6 +174,8 @@ final class AppModel {
         let realPairing = !isDemo && pairing != nil
         let unregister = realPairing && PushState.shared.needsRemoteRemoval
         if realPairing {
+            reviewPrompt.forgetHistory()
+            beginNextReviewSession()
             PushState.shared.forgetPairing()
             UNUserNotificationCenter.current().setBadgeCount(0) { _ in }
             UNUserNotificationCenter.current().removeAllDeliveredNotifications()
@@ -300,7 +317,16 @@ final class AppModel {
     }
     private func acceptUsage(_ view: UsageView) {
         usageData = view; usageError = nil; fresh = true; lastReceived = Date()
-        if !view.providers.contains(where: { $0.id == selectedAccount }) { selectedAccount = view.providers.first?.id ?? "" }
+        let account = Self.queueAccount(in: view, selected: selectedAccount, hosted: hostedSession)
+        if account != selectedAccount { selectedAccount = account }
+    }
+    static func queueAccount(in view: UsageView, selected: String, hosted: Bool) -> String {
+        if view.providers.contains(where: { $0.id == selected }) { return selected }
+        // The hosted fixture also has a deliberately stale account with no jobs.
+        if hosted, let personal = view.providers.first(where: { $0.id == "claude-main" && !$0.isStale }) {
+            return personal.id
+        }
+        return view.providers.first?.id ?? ""
     }
     func refreshUsage() async {
         guard !Task.isCancelled, !foregroundSuspended, let service else { return }
@@ -381,6 +407,9 @@ final class AppModel {
             let runs = try await service.runs()
             guard !Task.isCancelled, identity == generation, request == runsRequest else { return }
             runData = runs
+            if tab == .runs, !foregroundSuspended, pairing != nil {
+                reviewReady = reviewPrompt.observe(runs, isDemo: isDemo)
+            }
         } catch {
             guard !Task.isCancelled, identity == generation, request == runsRequest else { return }
             runsError = error.localizedDescription

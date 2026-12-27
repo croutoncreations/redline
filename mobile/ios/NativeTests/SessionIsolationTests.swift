@@ -5,6 +5,29 @@ import RedlineMobileKit
 
 @MainActor
 final class SessionIsolationTests: XCTestCase {
+    func testBackgroundResponseCompletesOnMainAfterHandling() async {
+        let handled = XCTestExpectation(description: "Action finished")
+        let completed = XCTestExpectation(description: "UIKit notified")
+        completed.assertForOverFulfill = true
+        await Task.detached {
+            PushAppDelegate.processResponse {
+                await Task.yield()
+                handled.fulfill()
+            } completion: {
+                XCTAssertTrue(Thread.isMainThread)
+                completed.fulfill()
+            }
+        }.value
+        await fulfillment(of: [handled, completed], timeout: 3, enforceOrder: true)
+    }
+
+    func testHostedQueueStartsOnPersonalAndPreservesExplicitSelection() throws {
+        let view = try MobileJSON.decode(UsageView.self, from: #"{"providers":[{"id":"side","provider":"claude","label":"Side","stale":true},{"id":"claude-main","provider":"claude","label":"Personal"}]}"#)
+        XCTAssertEqual(AppModel.queueAccount(in: view, selected: "", hosted: true), "claude-main")
+        XCTAssertEqual(AppModel.queueAccount(in: view, selected: "side", hosted: true), "side")
+        XCTAssertEqual(AppModel.queueAccount(in: view, selected: "", hosted: false), "side")
+    }
+
     func testPendingNotificationNavigatesExactlyOnceOnSessionAppearance() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
