@@ -26,14 +26,14 @@ echo '{"id":3,"result":{"accountId":"demo"}}'
 	// must work after a successful consumption whose response was lost.
 	r.appServer = fakeCodex(t, strings.Replace(hello, `"accountId":"demo"`, `"accountId":"demo","rateLimitResetCredits":{"availableCount":1,"credits":[{"id":"specific-credit","status":"available","resetType":"codexRateLimits"}]}`, 1))
 	req, err := r.Prepare(t.Context(), p, "specific-credit", false)
-	if err != nil || req.RequestID != codexRequestKey("demo", "specific-credit") {
+	if err != nil || req.RequestID != appServerPrefix+codexRequestKey("demo", "specific-credit") {
 		t.Fatalf("prepare: %+v %v", req, err)
 	}
 	for answer, want := range map[string]string{"reset": "redeemed", "alreadyRedeemed": "redeemed", "nothingToReset": "nothing_to_reset", "noCredit": "gone", "private": ""} {
 		r.appServer = fakeCodex(t, hello+`read -r consume
 echo "$consume"|grep -q 'account/rateLimitResetCredit/consume'
 echo "$consume"|grep -q '"creditId":"specific-credit"'
-echo "$consume"|grep -q '"idempotencyKey":"`+req.RequestID+`"'
+echo "$consume"|grep -q '"idempotencyKey":"`+strings.TrimPrefix(req.RequestID, appServerPrefix)+`"'
 echo '{"id":4,"result":{"outcome":"`+answer+`"}}'
 `)
 		got, err := r.Redeem(t.Context(), p, req)
@@ -73,5 +73,22 @@ func TestAppServerOptInIgnoresLegacyCredentials(t *testing.T) {
 	_, err = c.BankedResets(t.Context(), p)
 	if err == nil || strings.Contains(err.Error(), "native credentials") {
 		t.Errorf("unexpected fallback: %v", err)
+	}
+}
+
+func TestPendingCodexKeyCannotCrossTransports(t *testing.T) {
+	for _, useCLI := range []bool{true, false} {
+		p := config.Provider{Provider: "codex", CodexAppServer: useCLI}
+		r := NewRedeemer(nil)
+		r.appServer.Binary = "no-such-test-cli"
+		k := codexRequestKey("demo", "credit")
+		if !useCLI {
+			k = "appserver-" + k
+		}
+		for _, key := range []string{k, RedemptionRetryKey(k, 1)} {
+			if _, err := r.Redeem(t.Context(), p, RedeemRequest{RequestID: key, ResetID: "credit"}); err == nil || !strings.Contains(err.Error(), "original Codex collector") {
+				t.Fatalf("cross-transport retry did not stop before authentication: %v", err)
+			}
+		}
 	}
 }

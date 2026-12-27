@@ -102,7 +102,7 @@ func (r *Redeemer) Prepare(ctx context.Context, provider config.Provider, resetI
 		if err != nil {
 			return req, err
 		}
-		req.RequestID = codexRequestKey(account, resetID)
+		req.RequestID = appServerPrefix + codexRequestKey(account, resetID)
 		return req, nil
 	}
 	if name == "codex" {
@@ -181,6 +181,9 @@ func (r *Redeemer) Redeem(ctx context.Context, provider config.Provider, req Red
 	result := RedeemResult{Outcome: "failed", ResetID: req.ResetID, RequestID: req.RequestID}
 	if !requestIDPattern.MatchString(req.RequestID) || (name == "claude" && !grantIDPattern.MatchString(req.ResetID)) || req.ResetID == "" {
 		return result, fmt.Errorf("invalid reset id or request id")
+	}
+	if name == "codex" && !req.DryRun && strings.HasPrefix(req.RequestID, appServerPrefix) != provider.CodexAppServer {
+		return result, errors.New("restore the original Codex collector before retrying this pending reset")
 	}
 	if name == "codex" && provider.CodexAppServer {
 		return r.appServer.redeem(ctx, provider, req, result)

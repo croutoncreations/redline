@@ -16,10 +16,19 @@ import (
 // changing collectors. Never spend against a different signed-in account.
 const MaxRedemptionGeneration = 1000
 
+// Persist the transport with the local key so a restart cannot silently
+// redirect an unresolved request. Only the original UUID travels over RPC.
+const appServerPrefix = "appserver-"
+
 var redemptionGenerationNamespace = uuid.MustParse("5f0c2a8e-3b7d-4e0a-9c61-7a2d4b8e1f93")
 
 func RedemptionRetryKey(first string, generation int) string {
-	return uuid.NewSHA1(redemptionGenerationNamespace, []byte(fmt.Sprintf("%s:%d", first, generation))).String()
+	key, tagged := strings.CutPrefix(first, appServerPrefix)
+	next := uuid.NewSHA1(redemptionGenerationNamespace, []byte(fmt.Sprintf("%s:%d", key, generation))).String()
+	if tagged {
+		return appServerPrefix + next
+	}
+	return next
 }
 
 func codexRequestKey(account, credit string) string {
@@ -27,7 +36,7 @@ func codexRequestKey(account, credit string) string {
 }
 
 func matchesCodexRequest(account string, req RedeemRequest) bool {
-	first := codexRequestKey(account, req.ResetID)
+	first := appServerPrefix + codexRequestKey(account, req.ResetID)
 	if req.RequestID == first {
 		return true
 	}
@@ -83,7 +92,7 @@ func (c CodexAppServer) redeem(ctx context.Context, p config.Provider, req Redee
 	if !matchesCodexRequest(account, req) {
 		return result, errors.New("Codex login does not match the pending reset request")
 	}
-	raw, err := s.call("account/rateLimitResetCredit/consume", map[string]string{"creditId": req.ResetID, "idempotencyKey": req.RequestID})
+	raw, err := s.call("account/rateLimitResetCredit/consume", map[string]string{"creditId": req.ResetID, "idempotencyKey": strings.TrimPrefix(req.RequestID, appServerPrefix)})
 	var reply struct{ Outcome string }
 	if err != nil {
 		return result, fmt.Errorf("%w: %w", ErrIndeterminate, err)
