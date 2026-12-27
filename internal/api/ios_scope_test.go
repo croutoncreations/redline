@@ -69,3 +69,21 @@ func TestIOSAnnouncementUsesFactsAndRetainsActions(t *testing.T) {
 		t.Fatalf("unexpected scoped alert %+v", got)
 	}
 }
+
+func TestIOSGlobalSchedulerRequiresVisibleAccounts(t *testing.T) {
+	s, _, _ := liveServer(t)
+	s.config.DemoScenario = "multi-account"
+	for _, mixed := range []bool{true, false} {
+		if !mixed {
+			delete(s.config.Providers, "main")
+		}
+		w := send(t, s, "GET", "/v1/ios/dashboard?fields=scheduler", "")
+		if w.Code != 200 || strings.Contains(w.Body.String(), `"scheduler"`) == mixed {
+			t.Fatalf("mixed=%v: %s", mixed, w.Body)
+		}
+		w = send(t, s, "POST", "/v1/ios/scheduler/enable", "")
+		if mixed && w.Code != 403 || !mixed && w.Code != 204 {
+			t.Fatalf("mixed=%v: status %d %s", mixed, w.Code, w.Body)
+		}
+	}
+}

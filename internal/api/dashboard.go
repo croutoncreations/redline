@@ -338,7 +338,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if fields != nil {
-		writeJSON(w, http.StatusOK, selectDashboardFields(result, fields))
+		writeJSON(w, http.StatusOK, s.dashboardFieldsFor(r, result, fields))
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
@@ -491,7 +491,7 @@ func (s *Server) dashboardEvents(w http.ResponseWriter, r *http.Request) {
 		}
 		var body any = result
 		if fields != nil {
-			body = selectDashboardFields(result, fields)
+			body = s.dashboardFieldsFor(r, result, fields)
 		}
 		payload, err := json.Marshal(body)
 		if err != nil {
@@ -819,4 +819,12 @@ func upperFirst(text string) string {
 		return text
 	}
 	return string(unicode.ToUpper(first)) + text[size:]
+}
+
+func (s *Server) dashboardFieldsFor(r *http.Request, result dashboardResponse, fields map[string]bool) map[string]any {
+	selected := selectDashboardFields(result, fields)
+	if iosScoped(r) && fields["scheduler"] && !s.iosGlobalScheduling(r.Context()) {
+		delete(selected, "scheduler")
+	}
+	return selected
 }

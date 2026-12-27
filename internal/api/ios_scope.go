@@ -39,7 +39,7 @@ func (s *Server) serveIOS(w http.ResponseWriter, r *http.Request) {
 	}
 	_, pattern := s.mux.Handler(r)
 	switch pattern {
-	case "GET /v1/dashboard", "GET /v1/dashboard/events", "GET /v1/metrics/efficiency",
+	case "POST /v1/scheduler/enable", "POST /v1/scheduler/disable", "GET /v1/dashboard", "GET /v1/dashboard/events", "GET /v1/metrics/efficiency",
 		"GET /v1/accounts", "POST /v1/accounts", "PATCH /v1/accounts/{account}", "DELETE /v1/accounts/{account}",
 		"GET /v1/tasks", "POST /v1/tasks/{task}/{control}", "POST /v1/tasks/{task}/dispatch",
 		"GET /v1/runs", "GET /v1/runs/{run}/events", "GET /v1/runs/{run}/logs", "POST /v1/runs/{run}/read", "POST /v1/runs/read-all",
@@ -61,4 +61,21 @@ func (s *Server) serveIOS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mux.ServeHTTP(w, r)
+}
+
+// The global switch would also start jobs the phone cannot see. Recheck
+// after each stream update and again when processing the command.
+func (s *Server) iosGlobalScheduling(ctx context.Context) bool {
+	cfg := s.cfg()
+	for _, p := range cfg.Providers {
+		if iosRestricted(p.Provider) {
+			return false
+		}
+	}
+	tasks, err := s.store.ListTasks(ctx)
+	if err != nil {
+		return false
+	}
+	visible, err := s.iosTaskAccounts(ctx, tasks)
+	return err == nil && len(tasks) == len(visible)
 }
