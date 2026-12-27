@@ -2181,6 +2181,10 @@ func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	if iosScoped(r) {
+		s.listIOSTasks(w, r, tasks)
+		return
+	}
 	writeJSON(w, http.StatusOK, tasks)
 }
 
@@ -2305,8 +2309,16 @@ func (s *Server) taskControl(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, problem{Error: "unknown task control"})
 		return
 	}
+	if iosScoped(r) && !s.iosAllowedTask(r.Context(), r.PathValue("task")) {
+		writeError(w, store.ErrNotFound)
+		return
+	}
 	if err := s.store.SetTaskControl(r.Context(), r.PathValue("task"), control, s.now()); err != nil {
 		writeError(w, err)
+		return
+	}
+	if iosScoped(r) {
+		writeJSON(w, http.StatusOK, map[string]bool{"updated": true})
 		return
 	}
 	task, err := s.store.GetTask(r.Context(), r.PathValue("task"))
@@ -2401,6 +2413,14 @@ func (s *Server) providerCandidates(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	if iosScoped(r) {
+		visible, err := s.iosTaskAccounts(r.Context(), tasks)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		tasks = slices.DeleteFunc(tasks, func(t domain.Task) bool { return visible[t.ID] != providerID })
+	}
 	response := candidatesResponse{GeneratedAt: s.now().UTC(), ProviderAccountID: providerID,
 		Candidates: make([]candidateView, 0, len(tasks))}
 	snapshot, _, err := s.store.LatestSnapshot(r.Context(), providerID, configured.Provider)
@@ -2494,6 +2514,10 @@ func (s *Server) dispatchTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	if iosScoped(r) && !s.iosTaskMatches(r.Context(), task, profile) {
+		writeError(w, store.ErrNotFound)
+		return
+	}
 	if !task.Enabled || task.State != domain.Queued {
 		reason := "task is disabled"
 		if task.Enabled {
@@ -2525,6 +2549,14 @@ func (s *Server) dispatchTask(w http.ResponseWriter, r *http.Request) {
 	status := http.StatusOK
 	if admitted {
 		status = http.StatusAccepted
+	}
+	if iosScoped(r) {
+		result := map[string]any{"result": map[string]any{"decision": response.Result.Decision, "mode": response.Result.Mode, "reason": response.Result.Reason}}
+		if response.Run != nil {
+			result["run"] = map[string]string{"id": response.Run.ID}
+		}
+		writeJSON(w, status, result)
+		return
 	}
 	writeJSON(w, status, response)
 }
@@ -2680,6 +2712,9 @@ func (s *Server) dispatchCore(
 	if !configured {
 		return response, false, fmt.Errorf("provider %q is not configured", request.ProviderAccountID)
 	}
+	if iosScopedContext(ctx) && iosRestricted(configuredProvider.Provider) {
+		return response, false, store.ErrNotFound
+	}
 	// Every dispatch path (automatic, manual, a requested task) passes here.
 	// A run on an account whose login is unknown would start as the default
 	// login and spend its allowance, whatever this account's numbers say.
@@ -2749,6 +2784,9 @@ func (s *Server) dispatchCore(
 	}
 	if err != nil {
 		return response, false, err
+	}
+	if iosScopedContext(ctx) && (!s.iosTaskMatches(ctx, task, profile) || profile.ProviderAccountID != request.ProviderAccountID) {
+		return response, false, store.ErrNotFound
 	}
 	// Checked again before admission: a profile saved before the account
 	// was bound to a directory must not spend another login's allowance.
@@ -3526,7 +3564,16 @@ func (s *Server) listRunCompletions(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	runs, err := s.store.ListRuns(r.Context(), limit)
+	var accept func(domain.Run) bool
+	if iosScoped(r) {
+		var err error
+		accept, err = s.iosRunFilter(r.Context())
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+	}
+	runs, err := s.store.ListRunsMatching(r.Context(), limit, accept)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -3540,10 +3587,17 @@ func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	if iosScoped(r) && !s.iosRunVisible(r.Context(), run) {
+		writeError(w, store.ErrNotFound)
+		return
+	}
 	writeJSON(w, http.StatusOK, run)
 }
 
 func (s *Server) markRunActivityRead(w http.ResponseWriter, r *http.Request) {
+	if !s.iosCheckRun(w, r) {
+		return
+	}
 	if err := s.store.MarkRunActivityRead(r.Context(), r.PathValue("run"), s.now()); err != nil {
 		writeError(w, err)
 		return
@@ -3552,7 +3606,17 @@ func (s *Server) markRunActivityRead(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) markAllRunActivityRead(w http.ResponseWriter, r *http.Request) {
-	if err := s.store.MarkAllRunActivityRead(r.Context(), s.now()); err != nil {
+	var err error
+	if iosScoped(r) {
+		var accept func(domain.Run) bool
+		accept, err = s.iosRunFilter(r.Context())
+		if err == nil {
+			err = s.store.MarkMatchingRunActivityRead(r.Context(), s.now(), accept)
+		}
+	} else {
+		err = s.store.MarkAllRunActivityRead(r.Context(), s.now())
+	}
+	if err != nil {
 		writeError(w, err)
 		return
 	}
@@ -3560,6 +3624,9 @@ func (s *Server) markAllRunActivityRead(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) listRunEvents(w http.ResponseWriter, r *http.Request) {
+	if !s.iosCheckRun(w, r) {
+		return
+	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	events, err := s.store.ListRunEvents(r.Context(), r.PathValue("run"), limit)
 	if err != nil {
@@ -3573,6 +3640,10 @@ func (s *Server) getRunLogs(w http.ResponseWriter, r *http.Request) {
 	run, err := s.store.GetRun(r.Context(), r.PathValue("run"))
 	if err != nil {
 		writeError(w, err)
+		return
+	}
+	if iosScoped(r) && !s.iosRunVisible(r.Context(), run) {
+		writeError(w, store.ErrNotFound)
 		return
 	}
 	stream := r.URL.Query().Get("stream")

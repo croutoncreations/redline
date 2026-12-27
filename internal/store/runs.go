@@ -388,6 +388,41 @@ WHERE state IN ('completed', 'failed') AND activity_read_at IS NULL`, formatTime
 	return nil
 }
 
+// MarkMatchingRunActivityRead marks only visible, unread terminal runs. The
+// predicate gets the same routing information as a run list, without needing
+// to load every historical log, summary, or artifact.
+func (d *DB) MarkMatchingRunActivityRead(ctx context.Context, now time.Time, accept func(domain.Run) bool) error {
+	rows, err := d.db.QueryContext(ctx, `SELECT id,task_id,provider_account_id,actual_provider,actual_model FROM runs
+WHERE state IN ('completed','failed') AND activity_read_at IS NULL`)
+	if err != nil {
+		return fmt.Errorf("list unread runs: %w", err)
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var run domain.Run
+		if err := rows.Scan(&run.ID, &run.TaskID, &run.ProviderAccountID, &run.ActualProvider, &run.ActualModel); err != nil {
+			return err
+		}
+		if accept(run) {
+			ids = append(ids, run.ID)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	list, err := json.Marshal(ids)
+	if err != nil {
+		return err
+	}
+	_, err = d.db.ExecContext(ctx, `UPDATE runs SET activity_read_at = ? WHERE activity_read_at IS NULL
+AND id IN (SELECT value FROM json_each(?))`, formatTime(now), string(list))
+	return err
+}
+
 func (d *DB) UnreadRunActivityCount(ctx context.Context) (int, error) {
 	var count int
 	if err := d.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs
@@ -402,10 +437,21 @@ func (d *DB) GetRun(ctx context.Context, runID string) (domain.Run, error) {
 }
 
 func (d *DB) ListRuns(ctx context.Context, limit int) ([]domain.Run, error) {
+	return d.ListRunsMatching(ctx, limit, nil)
+}
+
+// ListRunsMatching applies the limit after visibility filtering so a busy
+// excluded account cannot crowd out the visible ones. The predicate runs
+// while rows are open and must not query the database.
+func (d *DB) ListRunsMatching(ctx context.Context, limit int, accept func(domain.Run) bool) ([]domain.Run, error) {
 	if limit <= 0 {
 		limit = 50
 	}
-	rows, err := d.db.QueryContext(ctx, runSelect+` ORDER BY started_at DESC LIMIT ?`, limit)
+	fetch := limit
+	if accept != nil {
+		fetch = -1
+	}
+	rows, err := d.db.QueryContext(ctx, runSelect+` ORDER BY started_at DESC LIMIT ?`, fetch)
 	if err != nil {
 		return nil, fmt.Errorf("list runs: %w", err)
 	}
@@ -416,7 +462,12 @@ func (d *DB) ListRuns(ctx context.Context, limit int) ([]domain.Run, error) {
 		if err != nil {
 			return nil, err
 		}
-		runs = append(runs, run)
+		if accept == nil || accept(run) {
+			runs = append(runs, run)
+			if len(runs) == limit {
+				break
+			}
+		}
 	}
 	return runs, rows.Err()
 }
