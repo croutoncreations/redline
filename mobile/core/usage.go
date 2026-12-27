@@ -141,16 +141,18 @@ type PendingReset struct {
 	Kind       string    `json:"kind"`
 	ExpectedBy time.Time `json:"expected_by"`
 	// ExpectedInSeconds counts down to ExpectedBy; always positive.
-	ExpectedInSeconds int64  `json:"expected_in_seconds"`
-	Source            string `json:"source,omitempty"`
-	URL               string `json:"url,omitempty"`
-	Firesale          bool   `json:"firesale,omitempty"`
+	ExpectedInSeconds int64    `json:"expected_in_seconds"`
+	Source            string   `json:"source,omitempty"`
+	Feeds             []string `json:"feeds,omitempty"`
+	URL               string   `json:"url,omitempty"`
+	Firesale          bool     `json:"firesale,omitempty"`
 }
 
 type pendingResetPayload struct {
 	Kind       string    `json:"kind"`
 	ExpectedBy time.Time `json:"expected_by"`
 	Source     string    `json:"source"`
+	Feeds      []string  `json:"feeds"`
 	URL        string    `json:"url"`
 	Firesale   bool      `json:"firesale"`
 }
@@ -163,7 +165,7 @@ func pendingReset(p *pendingResetPayload, now time.Time) *PendingReset {
 	}
 	return &PendingReset{
 		Kind: p.Kind, ExpectedBy: p.ExpectedBy, ExpectedInSeconds: int64(p.ExpectedBy.Sub(now).Seconds()),
-		Source: p.Source, URL: p.URL, Firesale: p.Firesale,
+		Source: p.Source, Feeds: p.Feeds, URL: p.URL, Firesale: p.Firesale,
 	}
 }
 

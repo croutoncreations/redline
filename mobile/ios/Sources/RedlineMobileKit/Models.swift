@@ -146,6 +146,7 @@ public struct PendingReset: Decodable, Sendable {
     public let kind: String
     public let expectedBy: String
     public let source: String?
+    public let feeds: [String]?
 }
 public struct CreditsView: Decodable, Sendable {
     public let headline: String

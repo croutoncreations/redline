@@ -3,6 +3,26 @@ import XCTest
 
 /// Ported from Android's CapacityRingsModelsTest so both apps keep the same rules.
 final class CapacityRingsModelsTests: XCTestCase {
+    func testPendingResetCreditsUseOnlyKnownFeedsAndStaticLinks() {
+        let reset = decode(PendingReset.self, #"""
+        {"kind":"PROMISED","expected_by":"2026-11-03T08:00:00Z","source":"author","url":"https://example.org/",
+         "feeds":["willreset","codex-reset","codex-reset","https://example.org/","resetbeacon.invalid"]}
+        """#)
+        XCTAssertEqual(reset.trackers.map(\.url.absoluteString), ["https://codex-reset.com/", "https://willreset.com/"])
+        XCTAssertEqual(reset.trackers.map(\.label), ["Data: codex-reset.com", "Data: willreset.com"])
+        XCTAssertFalse(reset.usesFallbackTrackers)
+        XCTAssertTrue(pendingResetSourceLine(reset).contains("@author"))
+    }
+
+    func testPendingResetCreditsIncludeAllPossibleSourcesOnLegacyHosts() {
+        for extra in ["", #","feeds":[]"#, #","feeds":["unknown"]"#] {
+            let reset = decode(PendingReset.self, #"{"kind":"SCHEDULED","expected_by":"2026-11-03T08:00:00Z"\#(extra)}"#)
+            XCTAssertTrue(reset.usesFallbackTrackers)
+            XCTAssertEqual(reset.trackers.map(\.url.absoluteString),
+                           ["https://codex-reset.com/", "https://resetbeacon.com/", "https://willreset.com/"])
+        }
+    }
+
     func testAntigravityIdentity() {
         XCTAssertEqual(providerDisplayName("antigravity"), "Antigravity")
         XCTAssertEqual(providerGlyph("antigravity"), "Ag")
