@@ -325,8 +325,11 @@ fun resetChipSentence(chip: ResetChip): String = buildString {
     chip.soonSeconds?.let { append(", one expires in ${shortCountdown(it)}") }
 }
 
-/** The two-letter provider glyph on a tile; API credits get a dollar sign. */
+val ProviderUsage.isMuse: Boolean get() = provider.equals("muse", ignoreCase = true)
+
+/** Provider monogram on a tile. API credits get a dollar sign. */
 fun providerGlyph(provider: String): String = when {
+    provider.equals("muse", ignoreCase = true) -> "M"
     isAPICreditsProvider(provider) -> "$"
     provider.equals("claude", ignoreCase = true) -> "Cl"
     provider.equals("codex", ignoreCase = true) -> "Cx"

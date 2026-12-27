@@ -18,6 +18,7 @@ import (
 	"github.com/croutoncreations/redline/internal/domain"
 	"github.com/croutoncreations/redline/internal/duet"
 	"github.com/croutoncreations/redline/internal/hermes"
+	"github.com/croutoncreations/redline/internal/muse"
 	redprocess "github.com/croutoncreations/redline/internal/process"
 )
 
@@ -50,8 +51,15 @@ type Request struct {
 	ResumeSessionID string
 }
 
+// ResultFilePath is where a run reports its own outcome. It is absolute
+// because the agent and hooks that write it run in the workspace, while
+// outputDirectory may be relative to the service's working directory.
 func ResultFilePath(outputDirectory, runID string) string {
-	return filepath.Join(outputDirectory, runID+".result.json")
+	path := filepath.Join(outputDirectory, runID+".result.json")
+	if absolute, err := filepath.Abs(path); err == nil {
+		return absolute
+	}
+	return path
 }
 
 type Result struct {
@@ -122,6 +130,26 @@ func (a Adapter) Run(ctx context.Context, request Request) (Result, error) {
 		if err != nil {
 			return Result{}, err
 		}
+	}
+	if request.Profile.HarnessType == "muse" {
+		reply, err := muse.Submit(ctx, a.runner(), request.Profile.MuseIdentity, request.RunID, prompt, func(thread string) error {
+			if request.OnExternalStarted == nil {
+				return nil
+			}
+			return request.OnExternalStarted(domain.ExternalRun{SessionID: thread})
+		})
+		if err != nil {
+			result.ExitCode = 1
+			if err == muse.ErrUnconfirmed {
+				result.Failure = err.Error()
+				return result, nil
+			}
+			return result, err
+		}
+		if err := json.NewEncoder(stdout).Encode(map[string]string{"type": "muse.result", "output": reply}); err != nil {
+			return result, err
+		}
+		return result, nil
 	}
 	if request.Profile.HarnessType == "duet" {
 		cmd, err := duet.Prepare(ctx, request.Profile.DuetIdentity, request.RunID, prompt, request.Now)

@@ -939,6 +939,8 @@ func staleReason(provider, reason string) string {
 		return ""
 	}
 	switch strings.ToLower(provider) {
+	case "muse":
+		return "Muse is signed out · run muse-cli auth export on your Mac"
 	case "claude":
 		return "Claude Code is signed out · run claude auth login on your Mac"
 	case "codex":
