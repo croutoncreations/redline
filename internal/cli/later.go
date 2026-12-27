@@ -417,6 +417,9 @@ func runWatch(ctx context.Context, client apiclient.Client, args []string, stdou
 	if err := flags.Parse(args); err != nil {
 		return 1
 	}
+	if rejectStrayArguments(flags, stderr) {
+		return 1
+	}
 	if !*jsonl {
 		fmt.Fprintln(stderr, "usage: redline run watch --jsonl [--interval 10s] [--count N]")
 		return 1
