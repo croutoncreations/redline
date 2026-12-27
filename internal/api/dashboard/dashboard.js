@@ -39,7 +39,7 @@ let currentRun = null, currentLogContent = '', currentLogView = 'formatted';
 let latestRuns = [], latestAttempts = [], taskNames = new Map();
 let showAllRuns = false, showAllAttempts = false;
 const ACTIVITY_PREVIEW = 8;
-let profiles = [], profilesLoaded = false, taskTemplates = [], providerAccounts = [], providerCatalog = [], harnessCatalog = [], editingProfile = '', policyCatalog = {};
+let profiles = [], profilesLoaded = false, taskTemplates = [], providerAccounts = [], providerCatalog = [], harnessCatalog = [], editingProfile = '', workspaceBeforeMuse = '', policyCatalog = {};
 let runtimeConnections = [], agentContexts = [], hermesDiscovery = null, editingRuntimeConnection = '', profileFormError = '', profileDiscoveryError = '';
 let latestDashboard = null, onboardingStep = 1, onboardingEvaluated = false, onboardingProfileID = '';
 const capacityCache = new Map();
@@ -2487,13 +2487,23 @@ function updateHarnessFields(selectedModelValue) {
   }
   $('#profile-on-usage-limit').disabled = hermes; $('#profile-retry-usage-limit').disabled = hermes;
   $('#profile-usage-limit-note').textContent = hermes ? 'Hermes runs do not support usage-limit handling.' : 'Leave empty to stop the job at the limit and keep its workspace so it can be resumed.';
-  if (harness === 'muse' && !editingProfile) $('#profile-workspace').value = 'existing-directory';
+  // A new Muse profile uses the existing directory. Undo that default on leaving
+  // Muse so another harness is not silently left without an isolated workspace.
+  if (!editingProfile) {
+    if (harness === 'muse') {
+      workspaceBeforeMuse ||= workspace.value;
+      workspace.value = 'existing-directory';
+    } else if (workspaceBeforeMuse) {
+      if (workspace.value === 'existing-directory') workspace.value = workspaceBeforeMuse;
+      workspaceBeforeMuse = '';
+    }
+  }
   $('#profile-model-field').hidden = custom || harness === 'muse'; $('#profile-command-field').hidden = !custom;
   if (creditsPi(harness)) setModelControl(harness, isCreditsPiModel(selectedModelValue) ? selectedModelValue : preferredModel(harness));
   else setModelControl(harness, selectedModelValue || 'default');
 }
 function resetProfileForm() {
-  ++profileFormSeq; clearHermesDiscovery(); editingProfile = ''; $('#profile-form').reset(); $('#profile-id').disabled = false; $('#profile-id').value = '';
+  ++profileFormSeq; clearHermesDiscovery(); editingProfile = ''; workspaceBeforeMuse = ''; $('#profile-form').reset(); $('#profile-id').disabled = false; $('#profile-id').value = '';
   $('#profile-provider').innerHTML = providerAccounts.map(id => `<option value="${escapeHTML(id)}">${escapeHTML(id)}</option>`).join('');
   setHarnessControl(preferredHarness()); $('#profile-workspace').value = 'git-worktree'; $('#profile-budget-group').value = ''; $('#profile-context-concurrency').value = 1;
   updateHarnessFields(preferredModel($('#profile-harness').value)); updateProfileExample(); populateRepositoryChoices(); $('#delete-profile').hidden = true; showProfileError(''); renderProfiles();

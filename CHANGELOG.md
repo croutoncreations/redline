@@ -102,6 +102,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Choosing the Muse account for a new profile and then switching to another account no longer leaves the workspace on Existing directory, which ran that profile's jobs in your checkout without isolation. Check saved non-Muse profiles if you have linked Muse.
 - Run results no longer list GitHub's `/pull/new/<branch>` or `/issues/new`
   links as a pull request or issue that was never created.
 - `redline account disable`, `enable` and `remove` now stop when given anything besides one account
