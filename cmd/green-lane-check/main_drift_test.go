@@ -50,6 +50,7 @@ func driftClient(t *testing.T, mode string) *GitHubClient {
 }
 
 func TestMainDriftCollection(t *testing.T) {
+	shortBackoff(t) // "api error" mode would otherwise wait out the real 2+5+10s retry backoff
 	ctx := context.Background()
 	if files, ok := driftClient(t, "").mainDrift(ctx, "main", "head"); !ok || len(files) != 2 {
 		t.Fatalf("got %v %v", files, ok)

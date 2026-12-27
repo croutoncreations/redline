@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/croutoncreations/redline/internal/nativeusage"
 )
@@ -221,8 +223,8 @@ func mapPeriodUsage(usage map[string]any, report *Report) error {
 
 	if spend := object(usage["spendLimitUsage"]); spend != nil {
 		limit := firstNumber(spend, "individualLimit", "pooledLimit")
-		remaining := firstNumber(spend, "individualRemaining", "pooledRemaining")
-		spent := onDemandSpentCents(spend, limit, remaining)
+		remaining, hasRemaining := firstNumberOK(spend, "individualRemaining", "pooledRemaining")
+		spent := onDemandSpentCents(spend, limit, remaining, hasRemaining)
 		definition, _ := resourceFor("onDemand")
 		switch {
 		case limit > 0:
@@ -240,18 +242,24 @@ func mapPeriodUsage(usage map[string]any, report *Report) error {
 }
 
 func firstNumber(values map[string]any, keys ...string) float64 {
-	for _, key := range keys {
-		if value, ok := number(values[key]); ok {
-			return value
-		}
-	}
-	return 0
+	value, _ := firstNumberOK(values, keys...)
+	return value
 }
 
-func onDemandSpentCents(spend map[string]any, limit, remaining float64) float64 {
+func firstNumberOK(values map[string]any, keys ...string) (float64, bool) {
+	for _, key := range keys {
+		if value, ok := number(values[key]); ok {
+			return value, true
+		}
+	}
+	return 0, false
+}
+
+func onDemandSpentCents(spend map[string]any, limit, remaining float64, hasRemaining bool) float64 {
 	var reported []float64
 	for _, key := range []string{"individualUsed", "pooledUsed", "totalSpend"} {
-		if value, ok := number(spend[key]); ok {
+		// A negative spend is invalid, not a report of zero spend.
+		if value, ok := number(spend[key]); ok && value >= 0 {
 			reported = append(reported, value)
 		}
 	}
@@ -260,11 +268,14 @@ func onDemandSpentCents(spend map[string]any, limit, remaining float64) float64 
 			return value
 		}
 	}
-	if inferred := limit - remaining; limit > 0 && inferred > 0 {
+	// Infer spend from the limit only when Cursor reported a remaining
+	// amount, or reported no spend at all: unknown spend must never read as
+	// available quota.
+	if inferred := limit - remaining; (hasRemaining || len(reported) == 0) && limit > 0 && inferred > 0 {
 		return inferred
 	}
 	if len(reported) > 0 {
-		return max(0, reported[0])
+		return reported[0]
 	}
 	return 0
 }
@@ -326,7 +337,8 @@ func planName(body map[string]any) string {
 	}
 	words := strings.Fields(name)
 	for i, word := range words {
-		words[i] = strings.ToUpper(word[:1]) + word[1:]
+		first, size := utf8.DecodeRuneInString(word)
+		words[i] = string(unicode.ToUpper(first)) + word[size:]
 	}
 	return strings.Join(words, " ")
 }

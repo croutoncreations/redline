@@ -21,5 +21,10 @@
     "@types/react": "19.1.8",
     "playwright": "1.61.1",
     "typescript": "^7.0.2"
+  },
+  "overrides": {
+    "ws": "^8.23.0",
+    "zod": "^4.6.6",
+    "semver@7.5.3": "7.8.6"
   }
 }

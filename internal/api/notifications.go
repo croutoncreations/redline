@@ -31,8 +31,8 @@ func (s *Server) testNotification(w http.ResponseWriter, r *http.Request) {
 	}
 	explicitProvider := body.Provider != ""
 	if body.Provider == "" {
-		ids := make([]string, 0, len(s.config.Providers))
-		for id := range s.config.Providers {
+		ids := make([]string, 0, len(s.cfg().Providers))
+		for id := range s.cfg().Providers {
 			ids = append(ids, id)
 		}
 		sort.Strings(ids)
@@ -40,13 +40,13 @@ func (s *Server) testNotification(w http.ResponseWriter, r *http.Request) {
 			body.Provider = ids[0]
 		}
 		for _, id := range ids {
-			if strings.EqualFold(s.config.Providers[id].Provider, "codex") {
+			if strings.EqualFold(s.cfg().Providers[id].Provider, "codex") {
 				body.Provider = id
 				break
 			}
 		}
 	}
-	provider, ok := s.config.Providers[body.Provider]
+	provider, ok := s.cfg().Providers[body.Provider]
 	if !ok {
 		writeJSON(w, http.StatusBadRequest, problem{Error: "provider is not configured"})
 		return
@@ -60,13 +60,13 @@ func (s *Server) testNotification(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, problem{Error: err.Error()})
 		return
 	}
-	if !s.config.Notifications.Enabled {
+	if !s.cfg().Notifications.Enabled {
 		writeJSON(w, http.StatusConflict, problem{Error: "notifications are disabled; set notifications.enabled: true in your config (command may be empty for native Mac alerts)"})
 		return
 	}
 	service, ok := s.notifier.(notification.Service)
 	if !ok {
-		service = configuredNotifier(s.config, s.store, s.now)
+		service = configuredNotifier(s.cfg(), s.store, s.now)
 		defer service.Push.Close()
 	}
 	var delivery domain.NotificationDelivery

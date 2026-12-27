@@ -3,7 +3,9 @@ package push
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +31,7 @@ type outcome struct {
 type job struct {
 	registration store.PushRegistration
 	hint         WakeHint
+	category     string
 	// waiters receive this wake's outcome exactly once. A follow-up wake can
 	// carry several, one per waited dispatch merged into it.
 	waiters []chan outcome
@@ -68,14 +71,26 @@ type Dispatcher struct {
 }
 
 // noteUnavailable logs the first "not configured" signal of an outage.
-func (d *Dispatcher) noteUnavailable() {
+func (d *Dispatcher) noteUnavailable(reason error) {
 	d.mu.Lock()
 	first := !d.unavailable
 	d.unavailable = true
 	d.mu.Unlock()
 	if first {
-		d.logger.Print("push not configured")
+		d.logger.Print(reason)
 	}
+}
+
+// describe identifies a wake in logs by its content-free hint.
+func (h WakeHint) describe() string {
+	return fmt.Sprintf("delivery %d (%s)", h.DeliveryID, h.Kind)
+}
+
+// drop counts and logs a wake that found the queue full. Callers hold mu.
+func (d *Dispatcher) drop(item job) {
+	d.stats.Dropped++
+	d.logger.Printf("push queue full (%d pending); dropped wake for %s to device %s, %d dropped since start",
+		cap(d.queue), item.hint.describe(), item.registration.DeviceSessionID, d.stats.Dropped)
 }
 
 func (d *Dispatcher) noteAvailable() {
@@ -95,6 +110,14 @@ func NewDispatcher(s Store, issuer string, t Transport, logger *log.Logger) *Dis
 	d := &Dispatcher{store: s, issuer: issuer, transport: t, logger: logger, ctx: ctx, cancel: cancel, queue: make(chan job, 256), pending: map[string]bool{}, inFlight: map[string]bool{}, followUp: map[string]job{}}
 	return d
 }
+
+// Configured reports whether this desktop loaded a push transport at startup.
+// A configured transport does not guarantee an upstream provider can deliver.
+func (d *Dispatcher) Configured() bool {
+	_, disabled := d.transport.(Disabled)
+	return !disabled
+}
+
 func (d *Dispatcher) Stats() Stats { d.mu.Lock(); defer d.mu.Unlock(); return d.stats }
 func (d *Dispatcher) Close() {
 	d.mu.Lock()
@@ -119,15 +142,29 @@ func kind(event string) string {
 	}
 }
 func (d *Dispatcher) Dispatch(ctx context.Context, id int64, event string, wait bool) domain.PushResult {
+	return d.dispatch(ctx, id, event, category(event, ""), wait)
+}
+
+// DispatchEvent keeps the detailed category local, including for test pushes.
+func (d *Dispatcher) DispatchEvent(ctx context.Context, id int64, event domain.NotificationEvent, test bool) domain.PushResult {
+	name := event.Type
+	if test {
+		name = "test"
+	}
+	return d.dispatch(ctx, id, name, category(event.Type, event.Data["outcome"]), test)
+}
+
+func (d *Dispatcher) dispatch(ctx context.Context, id int64, event, topic string, wait bool) domain.PushResult {
 	result := domain.PushResult{Configured: true}
-	if _, disabled := d.transport.(Disabled); disabled {
-		d.noteUnavailable()
+	hint := WakeHint{DeliveryID: id, Kind: kind(event)}
+	if disabled, ok := d.transport.(Disabled); ok {
+		d.noteUnavailable(disabled.Wake(ctx, Wake{}))
 		result.Configured = false
 		return result
 	}
 	registrations, err := d.store.ActivePushRegistrations(ctx, d.issuer)
 	if err != nil {
-		d.logger.Print("push registration lookup failed")
+		d.logger.Printf("push wake skipped for %s: list push registrations: %v", hint.describe(), err)
 		return result
 	}
 	var completions []chan outcome
@@ -144,8 +181,11 @@ func (d *Dispatcher) Dispatch(ctx context.Context, id int64, event string, wait 
 		}
 	}
 	for _, registration := range registrations {
+		if muted(registration.Muted, topic) {
+			continue
+		}
 		device := registration.DeviceSessionID
-		item := job{registration: registration, hint: WakeHint{DeliveryID: id, Kind: kind(event)}}
+		item := job{registration: registration, hint: hint, category: topic}
 		var done chan outcome
 		if wait {
 			done = make(chan outcome, 1)
@@ -170,8 +210,7 @@ func (d *Dispatcher) Dispatch(ctx context.Context, id int64, event string, wait 
 				completions = append(completions, done)
 			}
 		default:
-			d.stats.Dropped++
-			d.logger.Print("push queue full; wake dropped")
+			d.drop(item)
 		}
 	}
 	d.mu.Unlock()
@@ -206,8 +245,9 @@ func (d *Dispatcher) worker() {
 			r, active, err := d.store.ActivePushRegistration(ctx, d.issuer, item.registration.DeviceSessionID)
 			switch {
 			case err != nil:
-				d.logger.Print("push registration lookup failed")
-			case active:
+				d.logger.Printf("push wake failed for %s to device %s: look up push registration: %v",
+					item.hint.describe(), item.registration.DeviceSessionID, err)
+			case active && !muted(r.Muted, item.category):
 				err = d.transport.Wake(ctx, Wake{Provider: r.Provider, Token: r.Token, Platform: r.Platform, Hint: item.hint})
 				switch {
 				case err == nil:
@@ -215,13 +255,18 @@ func (d *Dispatcher) worker() {
 					d.noteAvailable()
 				case errors.Is(err, ErrNotConfigured):
 					configured = false
-					d.noteUnavailable()
+					d.noteUnavailable(err)
 				case errors.Is(err, ErrUnregistered):
-					if d.store.DeletePushRegistrationToken(ctx, r.DeviceSessionID, r.Token) != nil {
-						d.logger.Print("push registration removal failed")
+					if err := d.store.DeletePushRegistrationToken(ctx, r.DeviceSessionID, r.Token); err != nil {
+						d.logger.Printf("push registration removal failed for device %s after its token was reported unregistered on %s: %v",
+							r.DeviceSessionID, item.hint.describe(), err)
+					} else {
+						d.logger.Printf("push token unregistered for device %s (%s/%s) on %s; dropped that token, the device must register again unless it already sent a new one",
+							r.DeviceSessionID, r.Provider, r.Platform, item.hint.describe())
 					}
 				default:
-					d.logger.Print("push wake failed")
+					d.logger.Printf("push wake failed for %s to device %s (%s/%s): %v",
+						item.hint.describe(), r.DeviceSessionID, r.Provider, r.Platform, err)
 				}
 			}
 			cancel()
@@ -245,12 +290,59 @@ func (d *Dispatcher) finish(device string) {
 		case d.queue <- next:
 			return
 		default:
-			d.stats.Dropped++
-			d.logger.Print("push queue full; wake dropped")
+			d.drop(next)
 		}
 	}
 	if ok {
 		next.answer(outcome{configured: true})
 	}
 	delete(d.pending, device)
+}
+
+// Keep these device-local names in sync with the mobile notification categories.
+func category(event, outcome string) string {
+	switch {
+	case event == "followup.proposed":
+		return "followups"
+	case event == "reset.announced":
+		return "reset_announcements"
+	case strings.HasPrefix(event, "reset."):
+		return "resets"
+	case strings.HasPrefix(event, "account."):
+		return "accounts"
+	case strings.HasPrefix(event, "firesale."):
+		return "firesale"
+	case event == "run.failed" && outcome == "usage_limit_waiting":
+		return "jobs"
+	case event == "run.failed" || event == "scheduler.error" || event == "primer.failed":
+		return "errors"
+	default:
+		return "jobs"
+	}
+}
+
+func ValidMuted(value string) bool {
+	if value == "" {
+		return true
+	}
+	if len(value) > 96 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, name := range strings.Split(value, ",") {
+		switch name {
+		case "resets", "reset_announcements", "accounts", "firesale", "errors", "jobs", "followups":
+			if seen[name] {
+				return false
+			}
+			seen[name] = true
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func muted(value, category string) bool {
+	return value != "" && slices.Contains(strings.Split(value, ","), category)
 }

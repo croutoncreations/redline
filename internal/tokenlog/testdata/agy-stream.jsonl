@@ -1,0 +1,5 @@
+{"event":"init","conversation_id":"467dfc6a-50d6-458d-a7d6-21bd2efeceee","init":{"model":"gemini-4-hydrogen-low","cwd":"/work","tools":["ask_custom_permission","ask_permission","ask_question"],"permission_mode":"request-review"}}
+{"event":"step_update","step_update":{"conversation_id":"467dfc6a-50d6-458d-a7d6-21bd2efeceee","step_index":0,"state":"DONE","step_type":"user_input"}}
+{"event":"step_update","step_update":{"conversation_id":"467dfc6a-50d6-458d-a7d6-21bd2efeceee","step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"PONG"}}
+{"event":"step_update","step_update":{"conversation_id":"467dfc6a-50d6-458d-a7d6-21bd2efeceee","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"\n","duration_seconds":1.5143469999999999,"usage":{"input_tokens":12442,"output_tokens":32,"thinking_tokens":29,"cache_read_tokens":0,"total_tokens":12474}}}
+{"event":"result","result":{"conversation_id":"467dfc6a-50d6-458d-a7d6-21bd2efeceee","status":"SUCCESS","response":"PONG\n","duration_seconds":1.613703,"num_turns":1,"usage":{"input_tokens":12442,"output_tokens":32,"thinking_tokens":29,"cache_read_tokens":0,"total_tokens":12474}}}

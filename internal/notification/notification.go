@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"time"
 
@@ -66,6 +65,9 @@ func (s Service) deliver(ctx context.Context, event domain.NotificationEvent, te
 	if event.OccurredAt.IsZero() {
 		event.OccurredAt = s.now()
 	}
+	if event.Title == "" {
+		event.Title = defaultTitle(event)
+	}
 	payload, err := json.Marshal(event)
 	if err != nil {
 		return record, fmt.Errorf("encode notification event: %w", err)
@@ -79,11 +81,7 @@ func (s Service) deliver(ctx context.Context, event domain.NotificationEvent, te
 	}
 	var pushResult *domain.PushResult
 	if s.Push != nil {
-		kind := event.Type
-		if testPush {
-			kind = "test"
-		}
-		result := s.Push.Dispatch(context.WithoutCancel(ctx), deliveryID, kind, testPush)
+		result := s.Push.DispatchEvent(context.WithoutCancel(ctx), deliveryID, event, testPush)
 		if testPush {
 			pushResult = &result
 		}
@@ -137,7 +135,7 @@ func (s CommandSink) Deliver(ctx context.Context, event domain.NotificationEvent
 	shellName, shellArgs := redprocess.ShellCommand(s.Command)
 	exitCode, err := s.runner().Run(ctx, redprocess.Command{
 		Name: shellName, Args: shellArgs, Stdin: strings.NewReader(string(payload)),
-		Env: append(os.Environ(),
+		Env: append(redprocess.ServiceEnvironment(),
 			"REDLINE_EVENT_TYPE="+event.Type,
 			"REDLINE_PROVIDER_ACCOUNT_ID="+event.ProviderAccountID,
 			"REDLINE_TASK_ID="+event.TaskID,

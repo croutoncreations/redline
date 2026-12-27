@@ -63,7 +63,11 @@ func runNotificationTest(client apiclient.Client, args []string, stdout, stderr 
 				if !delivery.Push.Configured {
 					fmt.Fprintln(stdout, "push not configured")
 				} else {
-					fmt.Fprintf(stdout, "Push: %d devices woken\n", delivery.Push.Woken)
+					noun := "devices"
+					if delivery.Push.Woken == 1 {
+						noun = "device"
+					}
+					fmt.Fprintf(stdout, "Push: %d %s woken\n", delivery.Push.Woken, noun)
 				}
 			}
 		}

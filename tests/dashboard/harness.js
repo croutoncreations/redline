@@ -4,10 +4,17 @@ const path = require('node:path');
 
 const dashboardRoot = path.join(__dirname, '..', '..', 'internal', 'api', 'dashboard');
 const assets = {
+  '/assets/blend.js': [fs.readFileSync(path.join(dashboardRoot, 'blend.js')), 'text/javascript'],
+  '/assets/capacity.js': [fs.readFileSync(path.join(dashboardRoot, 'capacity.js')), 'text/javascript'],
+  '/assets/blend.css': [fs.readFileSync(path.join(dashboardRoot, 'blend.css')), 'text/css'],
   '/': [fs.readFileSync(path.join(dashboardRoot, 'index.html')), 'text/html'],
+  '/efficiency': [fs.readFileSync(path.join(dashboardRoot, 'index.html')), 'text/html'],
+  '/assets/efficiency.js': [fs.readFileSync(path.join(dashboardRoot, 'efficiency.js')), 'text/javascript'],
+  '/assets/efficiency.css': [fs.readFileSync(path.join(dashboardRoot, 'efficiency.css')), 'text/css'],
   '/assets/dashboard.js': [fs.readFileSync(path.join(dashboardRoot, 'dashboard.js')), 'text/javascript'],
   '/assets/dashboard.css': [fs.readFileSync(path.join(dashboardRoot, 'dashboard.css')), 'text/css'],
   '/assets/claude.svg': [fs.readFileSync(path.join(dashboardRoot, 'claude.svg')), 'image/svg+xml'],
+  '/assets/speedometer.svg': [fs.readFileSync(path.join(dashboardRoot, 'speedometer.svg')), 'image/svg+xml'],
   '/assets/codex.svg': [fs.readFileSync(path.join(dashboardRoot, 'codex.svg')), 'image/svg+xml'],
   '/m': [fs.readFileSync(path.join(dashboardRoot, 'mobile.html')), 'text/html'],
   '/pair': [fs.readFileSync(path.join(dashboardRoot, 'pair.html')), 'text/html'],
@@ -145,6 +152,84 @@ function claudeCreditsProviderFixture() {
   return item;
 }
 
+// GET /v1/metrics/efficiency, built the way internal/efficiency builds it:
+// windows are filtered by range and the early-reset setting, then summed per
+// account and per group. Synthetic labels and values; deterministic.
+//   accounts: 1 | 2 | 8 (8 = seven weekly accounts plus one monthly Cursor)
+//   redlineNull: every Redline share unknown (uncalibrated)
+//   empty: no completed windows yet
+const EFFICIENCY_ACCOUNTS = [
+  // Invented values. Claude · main's last window is used 54%, lost 46%, Redline 5%.
+  { id: 'claude-main', label: 'Claude · main', provider: 'claude', count: 20, mean: .7, last: { used: .54, redline: .05 }, redline: true, end: '2026-07-17T15:00:00Z' },
+  { id: 'codex-main', label: 'Codex · main', provider: 'codex', count: 30, mean: .74, earlyEvery: 3, last: { used: .96, redline: .3, early: true }, redline: true, end: '2026-07-18T09:20:00Z' },
+  { id: 'claude-alpha', label: 'Alpha', provider: 'claude', count: 6, mean: .72, last: { used: .71 }, end: '2026-07-16T20:00:00Z' },
+  { id: 'claude-bravo', label: 'Bravo', provider: 'claude', count: 5, mean: .6, last: { used: .62 }, end: '2026-07-13T06:00:00Z' },
+  { id: 'claude-charlie', label: 'Charlie', provider: 'claude', count: 8, mean: .5, last: { used: 1 }, end: '2026-07-15T02:00:00Z' },
+  { id: 'claude-delta', label: 'Delta', provider: 'claude', count: 5, mean: .4, last: { used: .45 }, end: '2026-07-15T06:00:00Z' },
+  { id: 'claude-echo', label: 'Echo', provider: 'claude', count: 6, mean: .55, last: { used: .3 }, end: '2026-07-18T11:00:00Z' },
+  { id: 'cursor-main', label: 'Cursor', provider: 'cursor', monthly: true, count: 4, mean: .2, last: { used: .22 }, end: '2026-07-02T08:00:00Z' },
+];
+
+function efficiencyFixture(options = {}) {
+  const { accounts = 8, range = 'last', excludeEarly = false, redlineNull = false, empty = false, end: endOverride } = options;
+  const report = { range: range || 'last', exclude_early: excludeEarly, groups: [] };
+  if (empty) return report;
+  const day = 864e5, now = new Date(FIXTURE_NOW).getTime();
+  // "4" and "12" count each account's own windows: weeks, or months for monthly accounts.
+  const count = { 4: 4, 12: 12 }[range] || 0;
+  const sinceFor = monthly => !count ? 0 : monthly ? new Date(now).setUTCMonth(new Date(now).getUTCMonth() - count) : now - count * 7 * day;
+  const chosen = accounts === 1 ? EFFICIENCY_ACCOUNTS.slice(0, 1) : accounts === 2 ? EFFICIENCY_ACCOUNTS.slice(0, 2) : EFFICIENCY_ACCOUNTS;
+  const round = (value) => Math.round(value * 1000) / 1000;
+  const groups = { weekly: [], monthly: [] };
+  for (const [index, spec] of chosen.entries()) {
+    let seed = 7 + index * 101;
+    const random = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    const windows = [];
+    // `end` moves the first account's last window (time-zone tests).
+    let end = new Date(index === 0 && endOverride ? endOverride : spec.end).getTime();
+    for (let i = 0; i < spec.count; i++) {
+      const last = i === 0;
+      const early = last ? Boolean(spec.last.early) : Boolean(spec.earlyEvery && i % spec.earlyEvery === 1);
+      const length = spec.monthly ? 30 * day : early ? (1 + Math.floor(random() * 4)) * day : 7 * day;
+      const used = last ? spec.last.used : round(Math.min(1, Math.max(.05, spec.mean + (random() - .5) * .6)));
+      const redline = redlineNull || !spec.redline ? null : last ? spec.last.redline : round(Math.min(used, random() * .15));
+      windows.unshift({ started_at: new Date(end - length).toISOString(), ended_at: new Date(end).toISOString(), kind: early ? 'early' : 'scheduled',
+        used, lost: round(1 - used), redline, redline_runs: redline ? Math.round(redline * 200) : 0 });
+      end -= length + (early ? 0 : 3600e3);
+      // A gap in tracking, like a machine that was off for a couple of weeks.
+      if (i === Math.floor(spec.count * .7)) end -= 14 * day;
+    }
+    let kept = windows.filter(window => !(excludeEarly && window.kind === 'early') && new Date(window.ended_at).getTime() >= sinceFor(spec.monthly));
+    if (!kept.length) continue;
+    if ((range || 'last') === 'last') kept = kept.slice(-1);
+    const lastWindow = { ...kept[kept.length - 1] };
+    const start = new Date(lastWindow.started_at).getTime(), stop = new Date(lastWindow.ended_at).getTime();
+    lastWindow.curve = Array.from({ length: 48 }, (_, i) => {
+      const t = i / 47, used = round(lastWindow.used * (i === 47 ? 1 : Math.pow(t, 1.4)));
+      const redline = lastWindow.redline ? round(Math.min(used, lastWindow.redline * Math.max(0, (t - .6) / .4))) : 0;
+      return { at: new Date(start + t * (stop - start)).toISOString(), used, redline };
+    });
+    const lost = kept.reduce((sum, window) => sum + window.lost, 0);
+    const known = kept.filter(window => window.redline !== null);
+    groups[spec.monthly ? 'monthly' : 'weekly'].push({
+      provider_account_id: spec.id, label: spec.label, provider: spec.provider,
+      windows: kept.length, early_windows: kept.filter(window => window.kind === 'early').length,
+      used: 1 - lost / kept.length, lost, redline: known.length ? known.reduce((sum, window) => sum + window.redline, 0) : null,
+      history: kept, last_window: lastWindow,
+    });
+  }
+  for (const [period, list] of Object.entries(groups)) {
+    if (!list.length) continue;
+    list.sort((a, b) => b.used - a.used);
+    const windows = list.reduce((sum, account) => sum + account.windows, 0), lost = list.reduce((sum, account) => sum + account.lost, 0);
+    const known = list.filter(account => account.redline !== null);
+    report.groups.push({ period, unit: period === 'weekly' ? 'wk' : 'mo', accounts: list, totals: {
+      windows, early_windows: list.reduce((sum, account) => sum + account.early_windows, 0), used: 1 - lost / windows, lost,
+      redline: known.length ? known.reduce((sum, account) => sum + account.redline, 0) : null } });
+  }
+  return report;
+}
+
 function profileFixture() {
   return [
     { id: 'codex-devx', provider_account_id: 'codex-main', harness_type: 'codex-cli', model: 'gpt-5.5', workspace_provider: 'devx', repository: '/repo/redline' },
@@ -205,17 +290,25 @@ async function loadDashboard(page, options = {}) {
     runtimeConnections: [], agentContexts: [],
     runtimeJobs: {},
     requests: [], dashboardError: false, profileError: false, blockProfileDelete: false, taskCreateError: '',
-    providerRefreshSnapshots: {}, profileResponses: null, waitForReady: true, ...options,
+    providerRefreshSnapshots: {}, profileResponses: null, waitForReady: true,
+    efficiency: {}, efficiencyRequests: [], efficiencyStatus: 0, ...options,
   };
 	if (state.pauseDashboard) state.dashboardGate = new Promise(resolve => { state.releaseDashboard = resolve; });
   state.tasks = {
     'audit-auth': { id: 'audit-auth', name: 'Audit authentication', priority: 70, type: 'recurring', state: 'queued', enabled: true, execution_profile_id: 'codex-devx', min_interval: 86400000000000, prompt: 'Inspect one bounded area.', require_repo_change: true, dispatch_tier: 'well_behind' },
   };
 
+  // Existing specs exercise the Classic surface. New-layout tests start with
+  // clean browser storage so the default and switch both get exercised.
+  if (!options.newLayout) await page.addInitScript(() => {
+    if (!localStorage.getItem('redline.dashboard.layout')) localStorage.setItem('redline.dashboard.layout', 'classic');
+  });
+
   // Freeze the page clock to the fixture's reference instant so dashboard.js's
   // relative-time formatting can't drift across a bucket boundary (e.g. "1 day" vs
   // "24 hrs") based on how long the browser takes to load and render.
-  await page.clock.install({ time: new Date(FIXTURE_NOW) });
+  if (options.fixedTime) await page.clock.setFixedTime(new Date(FIXTURE_NOW));
+  else await page.clock.install({ time: new Date(FIXTURE_NOW) });
 
   await page.addInitScript(() => {
     window.__redlineEventSources = [];
@@ -232,15 +325,54 @@ async function loadDashboard(page, options = {}) {
     const request = route.request(), url = new URL(request.url()), method = request.method();
     if (assets[url.pathname]) {
       const [body, contentType] = assets[url.pathname];
-      const headers = url.pathname === '/' ? {
+      const headers = url.pathname === '/' || url.pathname === '/efficiency' ? {
         'Content-Security-Policy': "default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'",
       } : {};
       return route.fulfill({ status: 200, body, contentType, headers });
     }
     const json = (status, body) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+    if (method === 'POST' && ['/v1/scheduler/enable','/v1/scheduler/disable'].includes(url.pathname)) {
+      state.requests.push({method,path:url.pathname,onlyTask:url.searchParams.get('only_task_id')});
+      if (state.schedulerError) return json(409,{error:state.schedulerError});
+      state.dashboard.scheduler.enabled = url.pathname.endsWith('/enable');
+      return json(200,state.dashboard.scheduler);
+    }
     if (url.pathname === '/v1/dashboard') {
 		if (state.dashboardGate) { await state.dashboardGate; state.dashboardGate = null; }
       return state.dashboardError ? json(500, { error: 'dashboard unavailable' }) : json(200, state.dashboard);
+    }
+    if (url.pathname === '/v1/metrics/efficiency') {
+      const params = Object.fromEntries(url.searchParams);
+      state.efficiencyRequests.push(params);
+      if (state.efficiencyGate) await state.efficiencyGate;
+      if (state.efficiencyStatus) return json(state.efficiencyStatus, { error: state.efficiencyStatus === 404 ? `unhandled ${method} ${url.pathname}` : 'efficiency unavailable' });
+      const report = typeof state.efficiency === 'function' ? state.efficiency(params) : efficiencyFixture({ ...state.efficiency, range: params.range, excludeEarly: params.exclude_early === 'true' });
+      return json(200, report);
+    }
+    if (url.pathname === '/v1/notifications/mac') {
+      state.alerts ||= { job_failed: true, scheduler_errors: false };
+      if (method === 'PATCH') {
+        const body = request.postDataJSON();
+        state.requests.push({method, path:url.pathname, body});
+        if (state.alertError) return json(403,{error:state.alertError});
+        state.alerts[body.category] = body.enabled;
+      }
+      return json(200, state.alerts);
+    }
+    if (url.pathname.startsWith('/v1/accounts')) {
+      state.accounts ||= [];
+      const view = () => ({ accounts: state.accounts, restart_required: Boolean(state.accountsRestart) });
+      if (url.pathname.startsWith('/v1/accounts/discover/')) return json(200, { cards: url.pathname.endsWith('/claude') ? state.accountCards || [] : [], hint: 'Sign in to more accounts in OpenUsage.' });
+      if (method === 'GET') return json(200, view());
+      const id = decodeURIComponent(url.pathname.split('/')[3] || ''), body = method === 'DELETE' ? undefined : request.postDataJSON();
+      state.requests.push({ method, path: url.pathname, ...(body && { body }) });
+      if (body?.label?.includes('@')) return json(400, { error: "label must not contain '@'; use a nickname rather than an email address" });
+      if (method === 'POST') { state.accounts.push({ origin: 'managed', disabled: false, running: true, status: 'no_data', ...body }); return json(201, view()); }
+      if (method === 'DELETE') {
+        if (state.accountInUse === id) return json(409, { error: `account "${id}" is used by execution profiles nightly; disable it instead` });
+        state.accounts = state.accounts.filter(account => account.id !== id);
+      } else Object.assign(state.accounts.find(account => account.id === id), body);
+      return json(200, view());
     }
     if (url.pathname === '/v1/profile-options') return json(200, state.profileOptions);
     if (url.pathname === '/v1/task-templates') return json(200, state.taskTemplates);
@@ -312,6 +444,61 @@ async function loadDashboard(page, options = {}) {
       provider.policy_source = body.policy ? 'override' : 'global';
       return json(200, { policy: provider.policy, source: provider.policy_source });
     }
+    const resumeMatch = url.pathname.match(/^\/v1\/providers\/([^/]+)\/resume$/);
+    if (resumeMatch && method === 'POST') {
+      const provider = state.dashboard.providers.find(item => item.id === decodeURIComponent(resumeMatch[1]));
+      if (!provider) return json(404, { error: 'provider is not configured' });
+      state.requests.push({method, path: url.pathname});
+      provider.paused = false;
+      return json(200, provider);
+    }
+    const resetSettingsMatch = url.pathname.match(/^\/v1\/providers\/([^/]+)\/banked-resets\/settings$/);
+    if (resetSettingsMatch) {
+      const provider = state.dashboard.providers.find(item => item.id === decodeURIComponent(resetSettingsMatch[1]));
+      const settings = provider?.banked_reset_settings;
+      if (!settings) return json(404, { error: 'provider is not configured' });
+      if (method === 'GET') {
+        if (state.resetSettingsGate) { await state.resetSettingsGate; state.resetSettingsGate = null; }
+        if (state.resetSettingsError) return json(500, { error: 'database is locked' });
+      }
+      if (method === 'PUT') {
+        const body = request.postDataJSON(); state.requests.push({ method, path: url.pathname, body });
+        if (state.resetSaveGate) { await state.resetSaveGate; state.resetSaveGate = null; }
+        if (!/^\d+[dhm]$/.test(body.redeem_lead)) return json(400, { error: `banked_resets redeem_lead "${body.redeem_lead}" is not a valid duration` });
+        Object.assign(settings, body, { source: 'override' });
+      }
+      if (method === 'DELETE') {
+        state.requests.push({ method, path: url.pathname });
+        Object.assign(settings, settings.configured);
+      }
+      return json(200, { ...settings, editable: state.resetSettingsEditable !== false });
+    }
+    const primerMatch = url.pathname.match(/^\/v1\/providers\/([^/]+)\/primer(\/run|\/history)?$/);
+    if (primerMatch) {
+      const id = decodeURIComponent(primerMatch[1]);
+      const provider = state.dashboard.providers.find(item => item.id === id);
+      if (!provider?.primer) return json(404, { error: 'provider is not configured' });
+      if (state.primerGate && method === 'GET' && !primerMatch[2]) { await state.primerGate; state.primerGate = null; }
+      if (state.primerError && method === 'GET') return json(500, { error: 'primer unavailable' });
+      state.primerHistory ||= [];
+      if (primerMatch[2] === '/history') return json(200, state.primerHistory);
+      if (primerMatch[2] === '/run' && method === 'POST') {
+        state.requests.push({ method, path: url.pathname });
+        if (state.primerRunGate) { await state.primerRunGate; state.primerRunGate = null; }
+        const attempt = { id: state.primerHistory.length + 1, provider_account_id: id, trigger: 'manual', outcome: 'fired',
+          verification: 'pending', reason: 'Ping sent; checking that a new window opened.', started_at: FIXTURE_NOW, completed_at: FIXTURE_NOW };
+        state.primerHistory.unshift(attempt);
+        provider.primer.last_attempt = attempt;
+        return json(200, attempt);
+      }
+      if (method === 'PATCH') {
+        const body = request.postDataJSON(); state.requests.push({ method, path: url.pathname, body });
+        if (body.mode === 'schedule' && body.enabled && !(body.times || []).length) return json(400, { error: 'schedule mode requires at least one time' });
+        Object.assign(provider.primer.settings, body);
+        provider.primer.configured = true;
+      }
+      return json(200, provider.primer);
+    }
     const providerRefreshMatch = url.pathname.match(/^\/v1\/providers\/([^/]+)\/refresh$/);
     if (providerRefreshMatch && method === 'POST') {
       const id = decodeURIComponent(providerRefreshMatch[1]);
@@ -350,7 +537,8 @@ async function loadDashboard(page, options = {}) {
     if (url.pathname === '/v1/tasks' && method === 'GET') return json(200, Object.values(state.tasks));
     if (url.pathname === '/v1/tasks' && method === 'POST') {
       const body = request.postDataJSON(); state.requests.push({ method, path: url.pathname, body });
-		if (state.taskCreateError) return json(400, { error: state.taskCreateError });
+      if (body.require_scheduler_off && state.dashboard.scheduler.enabled) return json(409, {error:'Scheduling was turned on'});
+      if (state.taskCreateError) return json(400, { error: state.taskCreateError });
       const enabled = body.enabled !== false;
       const task = { ...body, id: 'created-task', enabled, state: enabled ? 'queued' : 'disabled' }; state.tasks[task.id] = task; return json(201, task);
     }
@@ -376,8 +564,10 @@ async function loadDashboard(page, options = {}) {
     return json(404, { error: `unhandled ${method} ${url.pathname}` });
   });
 
-  await page.goto('http://redline.test/' + (state.hash || ''));
-	if (state.waitForReady) {
+  await page.goto(`http://redline.test${state.path || '/'}${state.hash || ''}`);
+	if (state.waitForReady && state.newLayout) {
+    await expect(page.locator('#jobsLive')).toContainText('Audit authentication');
+  } else if (state.waitForReady) {
 		await expect(page.getByRole('heading', { name: 'Scheduled jobs' })).toBeVisible();
 		await expect(page.locator('#tasks-body').getByText('Audit authentication')).toBeVisible();
 	}
@@ -425,7 +615,8 @@ async function loadMobileDashboard(page, options = {}) {
   if (!state.candidates['claude-main']) state.candidates['claude-main'] = candidatesFixture('claude-main');
   if (!state.candidates['codex-main']) state.candidates['codex-main'] = candidatesFixture('codex-main');
 
-  await page.clock.install({ time: new Date(FIXTURE_NOW) });
+  if (options.fixedTime) await page.clock.setFixedTime(new Date(FIXTURE_NOW));
+  else await page.clock.install({ time: new Date(FIXTURE_NOW) });
 
   await page.addInitScript(() => {
     window.__redlineEventSources = [];
@@ -448,6 +639,12 @@ async function loadMobileDashboard(page, options = {}) {
 
     const json = (status, body) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
+    if (method === 'POST' && ['/v1/scheduler/enable','/v1/scheduler/disable'].includes(url.pathname)) {
+      state.requests.push({method,path:url.pathname,onlyTask:url.searchParams.get('only_task_id')});
+      if (state.schedulerError) return json(409,{error:state.schedulerError});
+      state.dashboard.scheduler.enabled = url.pathname.endsWith('/enable');
+      return json(200,state.dashboard.scheduler);
+    }
     if (url.pathname === '/v1/dashboard') {
       state.requests.push({ method, path: url.pathname });
       if (state.sessionExpired) return json(401, { error: 'Redline API authentication is required' });
@@ -528,4 +725,4 @@ async function loadMobileDashboard(page, options = {}) {
   return state;
 }
 
-module.exports = { assets, loadDashboard, loadMobileDashboard, candidatesFixture, dashboardFixture, cursorUsageFixture, cursorProviderFixture, apiCreditsProviderFixture, apiCreditsNoPromoFixture, claudeCreditsProviderFixture, profileFixture, profileOptionsFixture, taskTemplatesFixture, capacityFixture };
+module.exports = { assets, efficiencyFixture, loadDashboard, loadMobileDashboard, candidatesFixture, dashboardFixture, cursorUsageFixture, cursorProviderFixture, apiCreditsProviderFixture, apiCreditsNoPromoFixture, claudeCreditsProviderFixture, profileFixture, profileOptionsFixture, taskTemplatesFixture, capacityFixture };

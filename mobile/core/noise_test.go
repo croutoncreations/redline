@@ -603,6 +603,18 @@ func TestValidateRelayURL(t *testing.T) {
 	}
 }
 
+func TestRelayOnlyPairingRejectsRelayURLFragment(t *testing.T) {
+	_, err := ParsePairingURL(
+		"https://relay/pair#token=abc" +
+			"&relay=" + url.QueryEscape("https://relay.example.com#ignored") +
+			"&key=ZGVza3RvcC1rZXk%3D" +
+			"&session=session-abcdefghij0123",
+	)
+	if err == nil {
+		t.Fatal("accepted a relay-only code whose relay URL contains a fragment")
+	}
+}
+
 func TestHttpsRelayURLIsAccepted(t *testing.T) {
 	got, err := ParsePairingURL("https://host.ts.net:8443/pair#token=abc&relay=" + url.QueryEscape("https://relay.example.com"))
 	if err != nil {

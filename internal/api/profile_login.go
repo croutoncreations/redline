@@ -47,7 +47,7 @@ func profileDir(provider config.Provider) string {
 // keepProfileLoginFresh renews the account's profile login when it is due.
 // force renews now: the collector just found the token expired.
 func (s *Server) keepProfileLoginFresh(ctx context.Context, providerID string, force bool) profilelogin.Result {
-	configured, ok := s.config.Providers[providerID]
+	configured, ok := s.cfg().Providers[providerID]
 	dir := profileDir(configured)
 	if s.profileLogins == nil || !ok || dir == "" {
 		return profilelogin.Result{Outcome: profilelogin.OutcomeFresh}

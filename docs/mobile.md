@@ -1,5 +1,8 @@
 # Mobile access setup
 
+The initial native iOS app, build steps, supported features, and hosted-demo
+integration contract are documented in [iOS app](ios.md).
+
 Redline has a native phone app and a phone-sized web dashboard at `/m`. A phone reaches
 the desktop by one or both of two routes:
 
@@ -50,11 +53,12 @@ continues to reject cross-origin requests.
 
 ## 2. The relay (optional)
 
-The desktop includes hosted entitlement acquisition, protected caching, automatic
-renewal, live relay refresh, and an authenticated local management API and CLI. The
-Pair a Device configuration UI is a later milestone and does not exist yet. YAML is only
-an optional bootstrap. Once `relay-state.json` exists, managed state wins and the service
-does not rewrite the YAML.
+The desktop includes hosted entitlement acquisition, protected caching, automatic renewal,
+live relay refresh, and an authenticated local management API and CLI. The menu-bar app's
+**Pair a Device…** window chooses the connection: tailnet only, the Crouton HQ hosted
+relay (**Sign in with Crouton HQ**), or your own relay. It asks on first use; **Change…**
+brings the choice back. YAML is only an optional bootstrap. Once `relay-state.json`
+exists, managed state wins and the service does not rewrite the YAML.
 
 ```yaml
 relay:
@@ -120,8 +124,8 @@ session id differs from the old one.
 
 Hosted licenses are generic-password items in macOS Keychain. The exact identifiers are
 service `ai.redline.mac.relay-license`, account `hosted`. Only the local service reads the
-item; the CLI calls authenticated service endpoints rather than accessing Keychain, and
-future UI code must do the same. Linux builds expose the same `LicenseStore` interface for fake-backed tests but
+item; the CLI and menu-bar app call authenticated service endpoints rather than accessing
+Keychain. Linux builds expose the same `LicenseStore` interface for fake-backed tests but
 do not provide plaintext file fallback.
 
 A closed relay verifies an entitlement only on the desktop `host` connection. Phone
@@ -169,6 +173,7 @@ Relay lifecycle commands all use the same authenticated local API:
 
 ```sh
 redline relay status
+redline relay signin --label "work mac"
 redline relay activate <license-key> --label "work mac"
 redline relay devices
 redline relay device deactivate <opaque-id>
@@ -227,6 +232,42 @@ is direct-only; the relay carries the native app.
 The session cookie lasts 30 days and is renewed on every authenticated request. A browser
 left unused past that window, or one whose cookie was cleared, shows a "Session expired"
 prompt on `/m` and needs a fresh scan.
+
+## The ring layout (Android)
+
+The Android app's Usage tab shows each account as a tile with rings. Turn it off in **⋮ ›
+Settings › Display › Ring layout for Capacity** to get the classic cards and carousels back; the
+choice is kept on the phone, and both layouts read the same data.
+
+- **Outer ring: weekly** (monthly for Cursor, labelled **Mo**). Its percent left is the big
+  number in the middle. **Inner ring: the 5-hour window**, with its percent under the big number.
+  An account with no 5-hour window (most Codex plans) has one ring and says "no 5h"; a Team seat
+  whose weekly limit is not reported shows a dotted outer ring and "Wk —".
+- **The white notch** on every ring and bar is where an even spend would be by now. A **red
+  hatch** between the fill and the notch means the account is spending faster than that (5 or
+  more points behind); a **teal hatch** means at least 15 points to spare before the reset. The
+  tile footer shows the gap as +N, −N, "on" or "?" (pace unknown). This is arithmetic on the
+  reported percent and the time left; no run-out time is projected.
+- **API credits** show the promotional balance in dollars in the middle, with the ring as the
+  share of the grant left, paced over the grant's life (from the grant's start to its expiry).
+- **↺ N** next to the provider mark is the account's banked quota resets. It turns amber with the
+  hours left when one expires within a day.
+- **Needs attention** lists only accounts whose session is broken: signed out, a rejected key,
+  a source error, or numbers out of date for a known reason. Waiting, paused, low and used-up
+  accounts stay with the others; their badge and rings say so.
+- Cursor's usage card becomes two tiles, **Grok models** (the monthly pools as nested rings) and
+  **Grok Bot**. Tap either for its detail: each meter as a bar with its pace, then on-demand
+  spend, credits and what Cursor did not report; ‹ › step between the two. The ring layout
+  names Cursor "Grok", the name it is moving to; configuration and the classic layout still say
+  `cursor`.
+
+Tap a tile for the account: a large ring, every meter (5-hour, weekly and each model's weekly)
+as bars on one 0–100% scale with the scheduler's reserve and floor marks, the scheduling line,
+banked resets by kind with their expiry dates, and the account's actions. ‹ › step through
+accounts of the same provider; Back returns to the grid.
+
+Provider marks are the owners' own published files, unaltered: Claude (claude.com), OpenAI's
+Blossom for Codex and OpenAI API credits (openai.com/brand), and Grok (xAI's brand kit).
 
 ## Cursor and Grok Bot usage
 

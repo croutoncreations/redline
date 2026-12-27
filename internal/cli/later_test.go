@@ -214,6 +214,47 @@ func TestLaterResolvesProfileFromRepository(t *testing.T) {
 	}
 }
 
+// Git hooks and `git --git-dir/--work-tree` export repository overrides that
+// outrank `git -C`. They must not redirect --profile auto to another
+// repository than the one holding --cwd.
+func TestLaterIgnoresInheritedGitRepository(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		workTree bool
+	}{
+		// What a hook in a linked worktree inherits: without a work tree,
+		// Git takes the current directory to be the top level.
+		{name: "GIT_DIR"},
+		{name: "GIT_DIR and GIT_WORK_TREE", workTree: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			repo, other := gitRepo(t), gitRepo(t)
+			nested := filepath.Join(repo, "internal", "pkg")
+			if err := os.MkdirAll(nested, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			api := &taskAPI{t: t, profiles: profilesJSON(t,
+				map[string]any{"id": "claude-this-repo", "harness_type": "claude-code", "repository": repo},
+				map[string]any{"id": "claude-other", "harness_type": "claude-code", "repository": other})}
+			server := httptest.NewServer(api.handler())
+			defer server.Close()
+			t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
+			if test.workTree {
+				t.Setenv("GIT_WORK_TREE", other)
+			}
+			var stdout, stderr bytes.Buffer
+			exit := cli.RunWithInput([]string{"--api", server.URL, "later", "--cwd", nested, "x"},
+				nil, &stdout, &stderr, time.Now)
+			if exit != 0 {
+				t.Fatalf("exit=%d stderr=%s", exit, stderr.String())
+			}
+			if api.created["execution_profile_id"] != "claude-this-repo" {
+				t.Fatalf("execution_profile_id = %v, want claude-this-repo", api.created["execution_profile_id"])
+			}
+		})
+	}
+}
+
 func TestLaterReadsTextFromStdinAndPrintsNoBypassExplanation(t *testing.T) {
 	repo := gitRepo(t)
 	api := &taskAPI{t: t, profiles: profilesJSON(t,

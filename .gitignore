@@ -9,6 +9,10 @@ bin/
 # repo root, so they land here for anyone following the README. The token is a
 # bearer credential for the dashboard and HTTP API.
 /redline.yaml
+/redline.yaml.backup-*
+/accounts.yaml
+/accounts.yaml.backup-*
+/.accounts.yaml.lock
 /api-token
 .artifacts/
 .devx/*
@@ -43,6 +47,12 @@ usage-lockouts.json
 # mobile/core by scripts/build-mobile-core.sh.
 mobile/build/
 mobile/android/app/libs/*.aar
+mobile/ios/.build/
+mobile/ios/.build-xcode/
+mobile/ios/.build-device/
+mobile/ios/.swiftpm/
+mobile/ios/*.xcresult/
+mobile/ios/**/xcuserdata/
 
 # Android build output and machine-local SDK path.
 mobile/android/.gradle/
@@ -55,6 +65,8 @@ mobile/android/app/google-services.json
 # The relay's dev dependencies include the ~135MB workerd runtime binary.
 relay/node_modules/
 relay/.wrangler/
+/.wrangler/
+deploy/ios-beta/.wrangler/
 
 # DeviceBroker run artifacts
 .devicebroker/
@@ -62,3 +74,5 @@ relay/.wrangler/
 # actionlint binary downloaded by CI
 actionlint
 .gstack/
+
+**/REDLINE_DEMO_ACCOUNT_*

@@ -40,6 +40,8 @@ active device sessions survive restarts, and `last_used_at` updates at most once
 | View data; create/edit/manage jobs and profiles; start runs | Allowed | Allowed |
 | Pause/resume providers; start/stop firesales | Allowed | Allowed |
 | Redeem banked resets (including dry runs) | Allowed | Only with `api.paired_devices.allow_reset_redemption: true` (default false) |
+| Change what happens when a banked reset is about to expire | Allowed | Only with `api.paired_devices.allow_reset_redemption: true`, or from the [local dashboard](#banked-reset-settings) |
+| Point a runtime connection at a new URL or credential (create, or change `transport`/`url`/`credential_*`/`desktop_config_path`) | Allowed | Forbidden (Hermes Desktop import excepted) |
 | Create pairing tokens (`POST /v1/pairing`) | Allowed | Forbidden |
 | List/revoke devices | Allowed | Forbidden |
 | List push registrations | Allowed | Forbidden |
@@ -67,6 +69,30 @@ body `{"name":"Pixel 9","kind":"mobile"}`, response `201`
 `{"token":"...","device":{"id","name","kind"}}` with `Cache-Control: no-store`. Phones paired
 before device sessions hold the owner token; they call this once to move to a scoped, revocable
 credential without re-pairing. A device session calling it gets `403`.
+
+## Pairing status and relay management
+
+All of these are owner only; a paired device gets `403`.
+
+`GET /v1/pairing/status` takes the pairing token in an `X-Redline-Pairing-Token` header (never a
+path or query string) and returns `{"status":"pending"|"redeemed"|"expired"}`; a missing header is
+`400`. The Mac app uses it to see whether a phone has redeemed the code.
+
+The `/v1/relay/*` endpoints back `redline relay` and the dashboard's relay settings; every one
+returns `503` (`management_unavailable`) when the service cannot manage the relay.
+`GET /v1/relay/status` returns the relay state. `POST /v1/relay/configure` takes
+`{"mode":"hosted"|"self_hosted"|"off","url","license_key","label"}` and returns the new state; the
+key is never echoed. `hosted` rejects a `url`, and a switch to it from another mode needs an
+explicit `license_key` even when one is saved (`license_key_required`, `409`). `self_hosted`
+requires a custom `url` and rejects a `license_key`. `off` rejects all three of `url`,
+`license_key` and `label`. A request that breaks these rules gets `400` (`invalid_request`). `GET /v1/relay/devices` returns
+`{"devices":[...]}`, the Macs activated on the license, and `DELETE /v1/relay/devices/{id}` removes
+one (`204`). `POST /v1/relay/portal` returns `{"url":"..."}`, a fresh short-lived subscription
+portal link. `POST /v1/relay/deactivate` releases this Mac's seat and returns the state.
+`POST /v1/relay/signin` with `{"label":"..."}` starts the browser sign-in, `GET` reports its
+progress, and `DELETE` cancels it; each returns the sign-in status. Failures use stable `code`
+values with matching HTTP statuses, for example `invalid_key` (`422`), `no_seat` and `lapsed`
+(`409`), `rate_limited` (`429`) and `issuer_unavailable` (`503`).
 
 ## Push registrations
 
@@ -98,6 +124,27 @@ The dashboard at `/` summarizes current provider allowances, the dispatch queue,
 scheduler decisions, and bounded run-log tails. Jobs and execution profiles can be created and
 managed there. A server-sent event stream (`/v1/dashboard/events`) keeps the page current while it
 is open; the aggregate API does not expose task prompts or lifecycle commands.
+
+`GET /v1/dashboard` and `GET /v1/dashboard/events` accept `?fields=` with a comma-separated list of
+top-level members (`providers`, `health`, `scheduler`, `usage_monitor`, `tasks`, `runs`,
+`attempts`, `unread_runs`, `active_policy`, `policies`, `cursor_usage`, `reset_signal`, `demo`,
+`mac_alerts`, `host_os`, `listen_address`, `config_path`) to return only those, which keeps phone and relay
+traffic small. `generated_at` is always included, members that are omitted from the full response
+(such as `reset_signal` when monitoring is off) stay omitted, and an unknown name returns **400**.
+
+`providers[]` is in display order, and clients keep it rather than sorting:
+
+1. Accounts whose `account_status` is not `ok`, in ID order.
+2. Accounts with something to lose, soonest deadline first. The deadline is the earlier of:
+   - the reset of the window the account is paced against, if at least 10% of that window is left.
+     That is the weekly, monthly or credit-grant window; or the 5-hour window when no weekly limit
+     is reported, or when the weekly reset has passed since the last reading. A current weekly
+     window with less than 10% left gives no deadline; the 5-hour window is not used instead.
+   - the expiry of a spendable banked reset (not paused, already started). This counts however
+     little of the window is left.
+3. Accounts with neither.
+
+Ties keep ID order. Paused accounts are not treated differently.
 
 When `cursor_usage` is enabled, `/v1/dashboard` also carries a `cursor_usage` report.
 `GET /v1/cursor-usage` returns the same report under the `cursor` key in a stable envelope:
@@ -148,8 +195,20 @@ GET  /v1/health/details?window={duration}
 GET  /v1/dashboard
 GET  /v1/dashboard/events
 GET  /v1/cursor-usage
+GET|POST /v1/accounts
+POST /v1/accounts/reload
+PATCH|DELETE /v1/accounts/{account}
+GET  /v1/accounts/discover/{provider}?openusage_url={loopback-url}
 POST /v1/pairing
+GET  /v1/pairing/status
 POST /v1/pairing/redeem
+GET  /v1/relay/status
+POST /v1/relay/configure
+GET  /v1/relay/devices
+DELETE /v1/relay/devices/{id}
+POST /v1/relay/portal
+POST /v1/relay/deactivate
+POST|GET|DELETE /v1/relay/signin
 GET  /v1/devices
 POST /v1/devices/session
 DELETE /v1/devices/{id}
@@ -163,6 +222,10 @@ POST /v1/providers/{account}/decision
 PATCH /v1/providers/{account}/policy
 PATCH /v1/providers/{account}/concurrency
 POST /v1/providers/{account}/pause|resume
+GET|PUT|DELETE /v1/providers/{account}/banked-resets/settings
+GET|PATCH /v1/providers/{account}/primer
+POST /v1/providers/{account}/primer/run?force={true|false}
+GET  /v1/providers/{account}/primer/history?limit={n}
 GET|POST /v1/profiles
 GET  /v1/profile-options?refresh={true|false}
 GET|PATCH|DELETE /v1/profiles/{id}
@@ -183,9 +246,13 @@ POST /v1/scheduler/evaluate
 POST /v1/scheduler/execute
 GET  /v1/scheduler/decisions?provider={account}
 GET  /v1/scheduler/status
+POST /v1/scheduler/enable
+POST /v1/scheduler/disable
 GET  /v1/usage-monitor/status
 GET  /v1/scheduler/attempts?provider={account}
 GET  /v1/metrics/launch?days={n}&provider={account}
+GET  /v1/metrics/rollovers?days={n}&provider={account}&exclude_early={bool}
+GET  /v1/metrics/efficiency?range={last|4|12|all}&provider={account}&exclude_early={bool}
 GET  /v1/runs
 GET  /v1/runs/completions?baseline=true
 GET  /v1/runs/completions?after={cursor}&limit={n}
@@ -195,6 +262,8 @@ GET  /v1/runs/{id}/logs?stream={stream}&tail_bytes={n}
 POST /v1/runs/{id}/read
 POST /v1/runs/read-all
 GET  /v1/notifications
+GET  /v1/notifications/mac
+PATCH /v1/notifications/mac
 GET|POST /v1/firesales
 DELETE /v1/firesales/{account}
 ```
@@ -206,6 +275,13 @@ must be an integer from 1 through 100; out-of-range values return **400**. The c
 transactionally allocated completion sequence, not a wall clock; it covers tied timestamps,
 delayed commits, and service-recovered failed runs. A client
 that restarts without saving its cursor should request a new baseline; it won't replay old runs.
+
+`PATCH /v1/providers/{account}/primer` is a partial update of the window primer: send only the
+fields to change (`enabled`, `mode` = `schedule`|`reset`, `times` as `HH:MM`, `days`,
+`timezone` as an IANA name or `""` for the service's zone, `prompt`, `model`,
+`catch_up_seconds`). It returns the same status document as `GET`; invalid settings and
+unsupported accounts (`supported: false` with `unsupported_reason`) return 400, and a ping already
+in progress returns 409 from `run`. See [Window primer](scheduling.md#window-primer).
 
 Run log responses are tail-bounded to 64 KiB and may only resolve regular files beneath the
 configured `run_artifacts_dir`; paths and symlinks that escape that root are rejected.
@@ -219,6 +295,37 @@ both intervals as integer nanoseconds. Decision results expose `firesale`, `effe
 and `effective_reset_source`; automatic scheduler records also retain `provider_firesale` when
 provider usage was evaluated, independently of model-pool tier unlocks.
 
+## Banked reset settings
+
+`GET /v1/providers/{id}/banked-resets/settings` returns what applies to a Claude or Codex account
+now: `on_expiry` (`redeem`, `notify` or `off`), `redeem_lead`, `remind_before`, and `source`:
+`override` (saved through this API), `config` (the config file) or `default`. `configured` holds the
+values that apply without an override. `automatic_available` and `automatic_unavailable_reason` say
+whether `redeem` can work for the account, `reminders_enabled` whether `reset.expiring`
+notifications are on, and `editable` whether the caller may change the settings.
+
+`PUT` saves an override. All three fields are required:
+
+```json
+{"on_expiry":"redeem","redeem_lead":"1h","remind_before":["24h"]}
+```
+
+It applies immediately, survives restarts, and replaces the account's whole `banked_resets` block.
+Durations also accept days (`2d`). `remind_before: []` means no early reminders. Invalid values
+return **400**, and `redeem` returns **409** with the reason where automatic use is unavailable.
+`DELETE` removes the override, so the config file or the defaults apply again. An override belongs to
+where the account signs in: the provider's default login, a Claude Code profile directory, or an
+OpenUsage card. An account that later reuses the ID with a different one doesn't get the override. One
+with the same one does, even after the account was removed. As with the config file, Redline doesn't
+notice a different vendor account signing in at the same place, so review the setting if you do that.
+
+`PUT` and `DELETE` need the owner token, a device when `api.paired_devices.allow_reset_redemption`
+is `true`, or the local dashboard: a browser session opened with the owner token on the computer
+running Redline (the Mac app or `redline dashboard`). Such sessions
+show `local_dashboard: true` in `GET /v1/devices`. Unless `allow_reset_redemption` is `true`, they
+can't change these settings through a trusted host or redeem a reset directly.
+Sessions opened before this was added must be reopened that way once.
+
 ## Banked reset redemption
 
 Redemption POSTs require the owner, or a device when `api.paired_devices.allow_reset_redemption`
@@ -227,7 +334,7 @@ history route accepts both owner and device authentication.
 
 - `POST /v1/providers/{id}/banked-resets/redeem` with `{"dry_run": true}` validates the provider
   request using a nonexistent reset ID. `{"dry_run": false}` spends the selected one-time reset.
-  Automatic redemption is opt-in via `banked_resets.on_expiry: redeem`
+  Automatic redemption is opt-in in dashboard Settings or via `banked_resets.on_expiry: redeem`
   ([setup](scheduling.md#redeeming-banked-resets)); this endpoint always performs a manual or
   dry-run redemption. An optional `expected_reset_id` binds real redemption to
   a previously confirmed ID; a different current selection returns **409**, names both IDs, and
@@ -254,7 +361,9 @@ Example result:
 ```
 
 Outcomes are `redeemed`, `nothing_to_reset`, `unavailable`, `cooldown`, `gone`, `failed`, and
-`dry_run_ok`. `cooldown_until` is an optional RFC3339 timestamp; `resets_left` is optional.
+`dry_run_ok`. The redemption history can also show `unknown` if the reset expires before Redline
+can confirm whether the provider honored the request. Check the provider for the result.
+`cooldown_until` is an optional RFC3339 timestamp. `resets_left` is optional.
 Refill verification compares weekly remaining allowance and the reset boundary after a usage
 refresh. Unverified redemption still returns `redeemed` with a note. HTTP errors cover invalid
 requests, unknown providers, transport/storage failures, and **409** for an in-progress redemption
@@ -264,7 +373,8 @@ refuse both real and dry-run redemption with **409**, without reading credential
 
 Attempts include `id`, `provider_account_id`, `reset_id`, `request_id`, `trigger`
 (`manual`, `automatic`, or `dry_run`), `state` (`pending` or `done`), `outcome`, `code`, `reason`,
-`created_at`, and optional `completed_at`. Transport failures remain pending with failure details
+`created_at`, and optional `completed_at`. A new pending attempt starts with an empty
+`outcome` (`""`). A transport failure sets `outcome` to `failed` and leaves `state` as `pending`
 so retries reuse the original key. Provider endpoints are fixed, not user-configurable, to prevent
 sending bearer tokens to another host. See [redemption safety and caveats](scheduling.md#redeeming-banked-resets).
 
@@ -274,9 +384,18 @@ sending bearer tokens to another host. See [redemption safety and caveats](sched
 (`""` for default hold, or `"session_only"` for Claude only) and `session_reserve`
 (a fraction in `[0,1)`, default 0.50 with `session_only`). A reserve without
 `session_only`, an unknown policy, or session-only on another provider is rejected.
-Both fields persist in `accounts.yaml` and appear in account responses; restart the
-service to apply changes. Setting `weekly_policy` to `""` clears a saved reserve.
-Main-config accounts remain read-only through this API.
+Both fields persist in `accounts.yaml` and appear in account responses.
+Setting `weekly_policy` to `""` clears a saved reserve.
+
+Account changes made through the API apply immediately. `DELETE /v1/accounts/{account}` returns
+**409** while an execution profile uses the account or a job is running on it. Removing an account
+or changing which login it reads returns **409** while a banked reset request it sent in the last 24
+hours has no confirmed result.
+`POST /v1/accounts/reload` applies changes made directly to `accounts.yaml`; if the file is invalid
+it returns an error and the current accounts keep running.
+Accounts have `origin: managed` and can be changed through this API. `origin: config` marks one the
+service could not [move out of the main config file](getting-started.md#where-accounts-live); it is
+read-only until that is fixed.
 
 Dashboard providers include `weekly_policy` and the effective `session_reserve`.
 For opted-in accounts whose snapshot has `weekly_unavailable`, scheduling uses the
@@ -293,7 +412,9 @@ Owner and paired-device principals may use all three routes; unauthenticated cal
   seats can start duration-based firesales, never spend the session reserve, and still
   have a null `weekly_resets_at`. `weekly_resets_at` and
   `reason_unavailable` are nullable. Reasons include `weekly usage not reported`,
-  `weekly allowance used up`, and `provider paused`; these warnings do not prevent a start.
+  `weekly allowance used up`, and `provider paused`; these warnings do not prevent a start,
+  except that a seat whose snapshot marks the weekly cap unavailable (`weekly_unavailable`)
+  and has not opted into `session_only` answers **409** `weekly usage not reported`.
 - `POST /v1/firesales` accepts `{"account":"claude-main","until":"15m"}` or
   `{"account":"claude-main","until":"weekly_reset"}`. Durations must be **5m–168h** (seven days).
   Returns **201** with the sale object shown in `manual`; restarting an active sale replaces its
@@ -350,3 +471,22 @@ persistence, lifecycle, and notification data.
 - [MCP and agent interface](mcp.md)
 - [CLI reference](cli.md)
 - [Architecture](architecture.md)
+
+### Automatic scheduling
+
+Enable and disable persist `scheduler.enabled` in the loaded configuration and return
+scheduler status. Enabling immediately evaluates eligible jobs across providers. Disabling
+leaves active jobs running. The first-job wizard passes `?only_task_id=<id>` when enabling.
+If there is another job, prior run history, or a configuration write conflict, the service
+returns HTTP 409 and keeps scheduling off. Job creation remains a separate operation.
+
+### Mac notification preferences
+
+A loopback owner bearer or a dashboard session opened locally by the owner can read
+`GET /v1/notifications/mac`. It returns a boolean for each of `accounts`, `job_started`,
+`job_completed`, `job_failed`, `banked_resets`, `reset_announcements`, `firesales` and
+`scheduler_errors`. Only scheduler errors default to off. PATCH the same path with
+`{"category":"job_started","enabled":false}` to set one preference and receive the
+updated map. The signed Mac service uses the menu app's preference domain.
+Paired devices cannot change these settings. Demo mode keeps them in memory.
+They do not change OS permission, service delivery hooks or phone preferences.

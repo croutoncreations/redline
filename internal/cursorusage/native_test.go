@@ -127,14 +127,36 @@ func TestNativeClientMapsPoolsGrokBotAndCreditGrants(t *testing.T) {
 	}
 }
 
+func TestNativeClientPreservesUnicodePlanName(t *testing.T) {
+	_, server := newFakeCursorAPI(t, map[string]string{
+		usagePath: proUsage,
+		planPath:  `{"planInfo":{"planName":"équipe pro"}}`,
+	})
+	report, err := (NativeClient{
+		Credentials: &fakeCursorCredentials{token: fakeCursorToken},
+		HTTPClient:  server.Client(),
+		BaseURL:     server.URL,
+		Now:         func() time.Time { return fixedNow },
+	}).Fetch(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Plan != "Équipe Pro" {
+		t.Fatalf("plan = %q, want %q", report.Plan, "Équipe Pro")
+	}
+}
+
 func TestNativeClientOnDemandBoundedAndSpendOnly(t *testing.T) {
 	for name, tc := range map[string]struct {
 		spend     string
 		wantUsed  float64
 		wantLimit *float64
 	}{
-		"bounded":    {`{"individualLimit":5000,"individualRemaining":1000}`, 40, floatPointer(50)},
-		"spend only": {`{"individualUsed":16474,"limitType":"user","totalSpend":16474}`, 164.74, nil},
+		"bounded":                         {`{"individualLimit":5000,"individualRemaining":1000}`, 40, floatPointer(50)},
+		"used zero, remaining unreported": {`{"individualLimit":5000,"individualUsed":0}`, 0, floatPointer(50)},
+		"limit only, spend unknown":       {`{"individualLimit":5000}`, 50, floatPointer(50)},
+		"negative used, spend unknown":    {`{"individualLimit":5000,"individualUsed":-1}`, 50, floatPointer(50)},
+		"spend only":                      {`{"individualUsed":16474,"limitType":"user","totalSpend":16474}`, 164.74, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, server := newFakeCursorAPI(t, map[string]string{

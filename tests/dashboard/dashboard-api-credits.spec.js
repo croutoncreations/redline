@@ -68,7 +68,8 @@ async function existingCardsHTML(page, load, withAccount) {
   const dashboard = dashboardFixture();
   dashboard.providers.push(cursorProviderFixture());
   if (withAccount) dashboard.providers.push(apiCreditsProviderFixture());
-  await load(page, { dashboard });
+  // Both renders must format the same elapsed sample time, even on a slow worker.
+  await load(page, { dashboard, fixedTime: true });
   const html = {};
   for (const id of ['claude-main', 'codex-main', 'cursor-main']) {
     const card = page.locator(`[data-provider-id="${id}"]`).first();
@@ -92,6 +93,20 @@ test.describe('OpenAI API credits account (desktop)', () => {
     await expect(card.locator('.provider-window-line')).toHaveText('Expires in 2 days · Thu, Jul 23');
     await expect(card.locator('.compact-progress')).toHaveAttribute('value', '62.4');
     await expect(card.locator('.provider-trigger')).not.toContainText(forbidden);
+  });
+
+  test('details word a sub-day firesale window in hours, not rounded to days', async ({ page }) => {
+    await loadDashboard(page, { dashboard: withCredits(credits => { credits.snapshot.credits.firesale_window_seconds = 12 * 3600; }) });
+    await page.getByRole('button', { name: 'Show OpenAI API credits Linked org usage details' }).click();
+    await expect(page.locator('[data-provider-id="credits-main"]').getByTestId('credits-rules'))
+      .toHaveText('Jobs start above $5.00 · Firesale: runs within 12 hours of expiry');
+  });
+
+  test('details keep the minutes of a fractional-hour firesale window', async ({ page }) => {
+    await loadDashboard(page, { dashboard: withCredits(credits => { credits.snapshot.credits.firesale_window_seconds = 90 * 60; }) });
+    await page.getByRole('button', { name: 'Show OpenAI API credits Linked org usage details' }).click();
+    await expect(page.locator('[data-provider-id="credits-main"]').getByTestId('credits-rules'))
+      .toHaveText('Jobs start above $5.00 · Firesale: runs within 1 hour 30 minutes of expiry');
   });
 
   test('details show the decision, promotional meter, rules, paid credit and grants in order', async ({ page }) => {
@@ -399,6 +414,18 @@ test.describe('OpenAI API credits account (mobile)', () => {
     await expect(card.locator('.m-rings')).toHaveCount(0);
     await expect(card.locator('.m-provider-header')).not.toContainText(forbidden);
     await expect(card.locator('.m-provider-header')).not.toContainText('Session');
+  });
+
+  test('details word a sub-day firesale window in hours, not rounded to days', async ({ page }) => {
+    await loadMobileDashboard(page, { dashboard: withCredits(credits => { credits.snapshot.credits.firesale_window_seconds = 12 * 3600; }) });
+    await expect(page.getByTestId('provider-detail-credits-main').getByTestId('credits-rules'))
+      .toHaveText('Jobs start above $5.00 · Firesale: runs within 12 hours of expiry');
+  });
+
+  test('details keep the minutes of a fractional-hour firesale window', async ({ page }) => {
+    await loadMobileDashboard(page, { dashboard: withCredits(credits => { credits.snapshot.credits.firesale_window_seconds = 90 * 60; }) });
+    await expect(page.getByTestId('provider-detail-credits-main').getByTestId('credits-rules'))
+      .toHaveText('Jobs start above $5.00 · Firesale: runs within 1 hour 30 minutes of expiry');
   });
 
   test('details show the promotional meter, rules, paid credit, grants and job controls', async ({ page }) => {

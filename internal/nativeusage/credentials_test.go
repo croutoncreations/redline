@@ -16,6 +16,125 @@ import (
 	"time"
 )
 
+func TestCodexCredentialsRefreshNearExpiryAndPreserveFile(t *testing.T) {
+	now := time.Date(2026, 7, 22, 18, 0, 0, 0, time.UTC)
+	oldAccessToken := testJWT(now.Add(5 * time.Minute))
+	original := []byte(fmt.Sprintf(`{
+  "unknown":{"keep":true},
+  "tokens":{
+    "access_token":%q,
+    "refresh_token":"old-refresh",
+    "id_token":"old-id",
+    "account_id":"account-1",
+    "future_field":"preserve"
+  },
+  "last_refresh":"old-time"
+}`, oldAccessToken))
+	store := &memorySecretStore{value: original}
+
+	type refreshRequest struct {
+		method       string
+		contentType  string
+		grantType    string
+		clientID     string
+		refreshToken string
+	}
+	requests := make(chan refreshRequest, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		select {
+		case requests <- refreshRequest{
+			method: r.Method, contentType: r.Header.Get("Content-Type"),
+			grantType: r.Form.Get("grant_type"), clientID: r.Form.Get("client_id"),
+			refreshToken: r.Form.Get("refresh_token"),
+		}:
+		default:
+			http.Error(w, "unexpected second refresh", http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte(`{"access_token":"new-access","refresh_token":"new-refresh","id_token":"new-id"}`))
+	}))
+	defer server.Close()
+
+	credentials := &DefaultCredentials{
+		HTTPClient: server.Client(), Now: func() time.Time { return now },
+		CodexStore: store, CodexRefreshURL: server.URL,
+	}
+	got, err := credentials.Access(context.Background(), "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.AccessToken != "new-access" || got.AccountID != "account-1" {
+		t.Fatal("expected refreshed token and preserved account")
+	}
+	var request refreshRequest
+	select {
+	case request = <-requests:
+	default:
+		t.Fatal("expected a refresh request at the five-minute boundary")
+	}
+	if request.method != http.MethodPost || request.contentType != "application/x-www-form-urlencoded" ||
+		request.grantType != "refresh_token" || request.clientID != codexClientID ||
+		request.refreshToken != "old-refresh" {
+		t.Fatal("refresh request did not match the expected form")
+	}
+	if store.swaps != 1 {
+		t.Fatalf("credential swaps = %d, want 1", store.swaps)
+	}
+
+	var stored map[string]any
+	if err := json.Unmarshal(store.value, &stored); err != nil {
+		t.Fatalf("stored credentials are invalid JSON: %v", err)
+	}
+	tokens, ok := stored["tokens"].(map[string]any)
+	if !ok {
+		t.Fatal("missing token object")
+	}
+	if tokens["access_token"] != "new-access" || tokens["refresh_token"] != "new-refresh" ||
+		tokens["id_token"] != "new-id" || tokens["account_id"] != "account-1" ||
+		tokens["future_field"] != "preserve" {
+		t.Fatal("refreshed token fields or preserved metadata differ")
+	}
+	if unknown, ok := stored["unknown"].(map[string]any); !ok || unknown["keep"] != true {
+		t.Fatalf("unknown fields were not preserved: %#v", stored["unknown"])
+	}
+	if stored["last_refresh"] != now.Format(time.RFC3339Nano) {
+		t.Fatalf("last_refresh = %#v, want %q", stored["last_refresh"], now.Format(time.RFC3339Nano))
+	}
+}
+
+func TestCodexCredentialsDoNotRefreshFreshToken(t *testing.T) {
+	now := time.Date(2026, 7, 22, 18, 0, 0, 0, time.UTC)
+	accessToken := testJWT(now.Add(5*time.Minute + time.Second))
+	store := &memorySecretStore{value: []byte(fmt.Sprintf(
+		`{"tokens":{"access_token":%q,"refresh_token":"refresh","account_id":"account-1"}}`,
+		accessToken,
+	))}
+	credentials := &DefaultCredentials{
+		Now: func() time.Time { return now }, CodexStore: store,
+		CodexRefreshURL: "://refresh-must-not-be-called",
+	}
+
+	got, err := credentials.Access(context.Background(), "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.AccessToken != accessToken || got.AccountID != "account-1" {
+		t.Fatal("fresh credential or account changed unexpectedly")
+	}
+	if store.swaps != 0 {
+		t.Fatalf("credential swaps = %d, want 0", store.swaps)
+	}
+}
+
+func testJWT(expiresAt time.Time) string {
+	payload := base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf(`{"exp":%d}`, expiresAt.Unix())))
+	return "header." + payload + ".signature"
+}
+
 func TestClaudeCredentialsRefreshAndPersistWithCompareAndSwap(t *testing.T) {
 	now := time.Date(2026, 7, 22, 18, 0, 0, 0, time.UTC)
 	store := &memorySecretStore{value: []byte(`{"unknown":{"keep":true},"claudeAiOauth":{"accessToken":"old","refreshToken":"refresh","expiresAt":1784743200000,"subscriptionType":"max","scopes":["user:profile"],"futureField":"preserve"}}`)}
@@ -339,4 +458,85 @@ func (s *memorySecretStore) CompareAndSwap(_ context.Context, old, updated []byt
 	s.value = append([]byte(nil), updated...)
 	s.swaps++
 	return nil
+}
+
+// A failed token refresh is the 2am error: it must name the endpoint and the
+// OAuth error code, and must never echo anything else from the response body.
+func TestRefreshFailureNamesEndpointAndCodeWithoutLeakingBody(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"invalid_grant","error_description":"refresh token SECRET-RT revoked"}`))
+	}))
+	defer server.Close()
+	store := &memorySecretStore{value: []byte(`{"claudeAiOauth":{"accessToken":"old","refreshToken":"SECRET-RT","expiresAt":1}}`)}
+	credentials := &DefaultCredentials{
+		Now:              func() time.Time { return time.Date(2026, 10, 2, 0, 0, 0, 0, time.UTC) },
+		ClaudeStore:      store,
+		ClaudeRefreshURL: server.URL + "/v1/oauth/token?secret=SECRET-Q",
+	}
+	_, err := credentials.Access(context.Background(), "claude")
+	if err == nil {
+		t.Fatal("want refresh error")
+	}
+	for _, want := range []string{"refresh Claude token", "POST", "/v1/oauth/token", "HTTP 400", "invalid_grant"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("%q does not mention %q", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), "SECRET") {
+		t.Errorf("error leaks response body or query: %q", err)
+	}
+}
+
+func TestInvalidCredentialFilesSayWhatIsWrongWithoutQuotingThem(t *testing.T) {
+	claude := &DefaultCredentials{ClaudeStore: &memorySecretStore{value: []byte(`{"claudeAiOauth":{"accessToken":"SECRET-AT"`)}}
+	_, err := claude.Access(context.Background(), "claude")
+	if err == nil || !strings.Contains(err.Error(), "not valid JSON") || !strings.Contains(err.Error(), "claude auth login") || strings.Contains(err.Error(), "SECRET") {
+		t.Fatalf("claude err = %v", err)
+	}
+	codex := &DefaultCredentials{CodexStore: &memorySecretStore{value: []byte(`{"tokens":{"refresh_token":"SECRET-RT"}}`)}}
+	_, err = codex.Access(context.Background(), "codex")
+	if err == nil || !strings.Contains(err.Error(), "tokens.access_token") || strings.Contains(err.Error(), "SECRET") {
+		t.Fatalf("codex err = %v", err)
+	}
+}
+
+func TestFirstFileStoreErrorsNamePaths(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "a.json")
+	store := firstFileStore{Paths: []string{missing, filepath.Join(dir, "b.json")}}
+	_, err := store.Read(context.Background())
+	if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), missing) {
+		t.Fatalf("err = %v, want ErrNotExist naming %s", err, missing)
+	}
+	present := filepath.Join(dir, "auth.json")
+	if err := os.WriteFile(present, []byte("one"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = firstFileStore{Paths: []string{present}}.CompareAndSwap(context.Background(), []byte("stale"), []byte("two"))
+	if !errors.Is(err, errCredentialsChanged) || !strings.Contains(err.Error(), present) {
+		t.Fatalf("err = %v, want errCredentialsChanged naming %s", err, present)
+	}
+}
+
+func TestRefreshDiagnosticsRedactUntrustedValues(t *testing.T) {
+	if got := oauthErrorCode([]byte(`{"error":"secret123","error_description":"expired"}`)); got != "" {
+		t.Errorf("echoed an unknown error value")
+	}
+	if got := endpointLabel("https://user:secret@example.org/secret?key=secret"); got != "example.org" {
+		t.Errorf("expected only the host for a custom endpoint")
+	}
+	var doc struct {
+		Count int `json:"count"`
+	}
+	err := json.Unmarshal([]byte(`{"count":9999999999999999999999999}`), &doc)
+	if err == nil || strings.Contains(describeJSONError(err), "99999") {
+		t.Error("numeric contents appeared in the diagnostic")
+	}
+	d := &DefaultCredentials{}
+	for _, address := range []string{"://secret", "invalid://example.org/oauth/token?key=secret"} {
+		if _, err := d.request(t.Context(), http.MethodPost, address, "application/json", nil); err == nil || strings.Contains(err.Error(), "secret") {
+			t.Error("invalid endpoint or transport error not redacted")
+		}
+	}
 }

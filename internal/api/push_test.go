@@ -13,17 +13,18 @@ import (
 
 	"github.com/croutoncreations/redline/internal/api"
 	"github.com/croutoncreations/redline/internal/domain"
-	"github.com/croutoncreations/redline/internal/store"
+	"github.com/croutoncreations/redline/internal/store/storetest"
 )
 
 func TestPushRegistrationAPI(t *testing.T) {
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
 	cfg := testConfig("http://unused")
 	cfg.APIToken = "owner-secret"
+	cfg.Notifications.Enabled = true
 	s := api.NewServer(cfg, db, func() time.Time { return apiNow })
 	defer s.Wait()
 	call := func(method, path, body, token string) *httptest.ResponseRecorder {
@@ -66,6 +67,21 @@ func TestPushRegistrationAPI(t *testing.T) {
 			t.Fatalf("%s %s status=%d body=%s", tt.method, tt.path, w.Code, w.Body)
 		}
 	}
+	registered := call("PUT", "/v1/push/registration?status=1", valid, token)
+	if registered.Code != 200 || strings.TrimSpace(registered.Body.String()) != `{"delivery":"push_unavailable"}` {
+		t.Fatalf("registration with no push transport: %d %s", registered.Code, registered.Body)
+	}
+	for _, muted := range []string{"bogus", "jobs,jobs", "jobs,", "jobs&muted=errors"} {
+		if w := call("PUT", "/v1/push/registration?status=1&muted="+muted, valid, token); w.Code != 400 {
+			t.Fatalf("accepted invalid muted list %q (%d)", muted, w.Code)
+		}
+	}
+	for _, muted := range []string{"jobs,errors", ""} {
+		w := call("PUT", "/v1/push/registration?status=1&muted="+muted, valid, token)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), `"muted":"`+muted+`"`) {
+			t.Fatalf("muted acknowledgement: %d %s", w.Code, w.Body)
+		}
+	}
 	listed := call("GET", "/v1/push/registrations", "", cfg.APIToken)
 	if listed.Code != 200 || strings.Contains(listed.Body.String(), "private-device-token") || !strings.Contains(listed.Body.String(), `"token_suffix":"oken"`) || !strings.Contains(listed.Body.String(), `"dropped":0`) {
 		t.Fatalf("list=%d %s", listed.Code, listed.Body)
@@ -82,7 +98,7 @@ func TestPushRegistrationAPI(t *testing.T) {
 func TestNotificationPushEnabledSwitch(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		t.Run(map[bool]string{false: "disabled", true: "enabled"}[enabled], func(t *testing.T) {
-			db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+			db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -128,12 +144,16 @@ func TestNotificationPushEnabledSwitch(t *testing.T) {
 			if redeem.Code != 204 {
 				t.Fatalf("pair=%d", redeem.Code)
 			}
-			registration := httptest.NewRequest("PUT", "http://localhost/v1/push/registration", strings.NewReader(`{"platform":"ios","provider":"example","token":"opaque-token"}`))
+			registration := httptest.NewRequest("PUT", "http://localhost/v1/push/registration?status=1", strings.NewReader(`{"platform":"ios","provider":"example","token":"opaque-token"}`))
 			registration.Header.Set("Authorization", "Bearer "+redeem.Result().Cookies()[0].Value)
 			registered := httptest.NewRecorder()
 			s.ServeHTTP(registered, registration)
-			if registered.Code != 204 {
-				t.Fatalf("registration=%d", registered.Code)
+			expected := "notifications_disabled"
+			if enabled {
+				expected = "configured"
+			}
+			if registered.Code != 200 || strings.TrimSpace(registered.Body.String()) != `{"delivery":"`+expected+`"}` {
+				t.Fatalf("registration=%d %s", registered.Code, registered.Body)
 			}
 			r := httptest.NewRequest("POST", "http://localhost/v1/notifications/test", strings.NewReader(`{"push":true}`))
 			r.Header.Set("Authorization", "Bearer "+cfg.APIToken)

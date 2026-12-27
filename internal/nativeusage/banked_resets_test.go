@@ -265,6 +265,10 @@ func TestClaudeNativeDoesNotCountPausedOrFutureGrants(t *testing.T) {
 	if got.BankedResets == nil || *got.BankedResets != 1 || got.BankedResetsExpireAt == nil || !got.BankedResetsExpireAt.Equal(want) {
 		t.Fatalf("resets=%v expiry=%v, want 1 expiring %v", got.BankedResets, got.BankedResetsExpireAt, want)
 	}
+	// Clients show this list ahead of the single expiry, so it must agree.
+	if len(got.BankedResetsExpiries) != 1 || !got.BankedResetsExpiries[0].Equal(want) {
+		t.Fatalf("expiries=%v, want [%v]", got.BankedResetsExpiries, want)
+	}
 	reasons := map[string]string{}
 	for _, d := range got.BankedResetDetails {
 		reasons[d.ID] = d.UnavailableReason

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"math"
 	"net"
 	"net/http"
@@ -22,8 +23,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 
+	"github.com/croutoncreations/redline/internal/agyusage"
 	"github.com/croutoncreations/redline/internal/apicredits"
 	"github.com/croutoncreations/redline/internal/artifacts"
 	"github.com/croutoncreations/redline/internal/calibration"
@@ -33,6 +37,7 @@ import (
 	"github.com/croutoncreations/redline/internal/decision"
 	"github.com/croutoncreations/redline/internal/discovery"
 	"github.com/croutoncreations/redline/internal/domain"
+	"github.com/croutoncreations/redline/internal/duet"
 	"github.com/croutoncreations/redline/internal/execution"
 	"github.com/croutoncreations/redline/internal/harness"
 	"github.com/croutoncreations/redline/internal/hermes"
@@ -41,6 +46,7 @@ import (
 	"github.com/croutoncreations/redline/internal/notification"
 	"github.com/croutoncreations/redline/internal/openusage"
 	"github.com/croutoncreations/redline/internal/pairing"
+	"github.com/croutoncreations/redline/internal/primer"
 	"github.com/croutoncreations/redline/internal/profilelogin"
 	"github.com/croutoncreations/redline/internal/push"
 	"github.com/croutoncreations/redline/internal/relay"
@@ -74,6 +80,9 @@ type relayManagement interface {
 	DeactivateDevice(context.Context, string) error
 	Portal(context.Context) (*url.URL, error)
 	Deactivate(context.Context) (config.RelayStatus, error)
+	StartSignIn(context.Context, string) (config.RelaySignInStatus, error)
+	SignInStatus() config.RelaySignInStatus
+	CancelSignIn() config.RelaySignInStatus
 }
 
 type HermesDiscoverer interface {
@@ -83,7 +92,17 @@ type HermesDiscoverer interface {
 }
 
 type Server struct {
-	config             config.Config
+	macAlertSettings   macAlertSettings
+	efficiencyCapacity efficiencyCapacityCache
+	// config is the configuration at startup. Read cfg() instead: live
+	// replaces it once accounts change.
+	config config.Config
+	live   atomic.Pointer[config.Config]
+	// accountGate is held for reading while a job or reset is committed to
+	// (holdAccount), and for writing while accounts are replaced.
+	accountGate sync.RWMutex
+	// loopContext is StartScheduler's context, guarded by startMu.
+	loopContext        context.Context
 	store              *store.DB
 	now                func() time.Time
 	executor           Executor
@@ -91,6 +110,7 @@ type Server struct {
 	push               *push.Dispatcher
 	revision           workspace.RevisionResolver
 	artifacts          artifacts.Reader
+	schedulerMu        sync.Mutex
 	scheduler          *autoscheduler.Loop
 	usageMonitor       *autoscheduler.Loop
 	profileLogins      *profileLogins
@@ -117,8 +137,11 @@ type Server struct {
 	// cursorAccounts confirms the Cursor CLI and app share one account
 	// before a Cursor account's usage is read.
 	cursorAccounts cursorusage.AccountCheck
-	hermes         HermesDiscoverer
-	usageSources   *usage.Manager
+	// antigravity reads provider: antigravity accounts through the agy CLI.
+	antigravity  *agyusage.UsageSource
+	primer       *primer.Service
+	hermes       HermesDiscoverer
+	usageSources *usage.Manager
 	// cursorUsage is display-only Cursor and Grok Bot tracking. It is kept
 	// apart from usageSources so it can never reach scheduling decisions.
 	cursorUsage *cursorusage.Tracker
@@ -127,17 +150,21 @@ type Server struct {
 	// never leave this machine.
 	apiCredits       *apicredits.UsageSource
 	apiCreditSecrets apicredits.SecretStore
-	catalogMu        sync.Mutex
-	catalog          discovery.Catalog
-	catalogAt        time.Time
-	mux              *http.ServeMux
-	workers          sync.WaitGroup
-	loopWorkers      sync.WaitGroup
-	startMu          sync.Mutex
-	started          bool
-	launches         dashboardLaunches
-	pairingMu        sync.Mutex
-	pairing          map[string]time.Time
+	// discoverMu is taken before catalogMu, which guards discovery and the
+	// catalog fields. catalogGeneration counts changes to discovery.
+	discoverMu        sync.Mutex
+	catalogGeneration int
+	catalogMu         sync.Mutex
+	catalog           discovery.Catalog
+	catalogAt         time.Time
+	mux               *http.ServeMux
+	workers           sync.WaitGroup
+	loopWorkers       sync.WaitGroup
+	startMu           sync.Mutex
+	started           bool
+	launches          dashboardLaunches
+	pairingMu         sync.Mutex
+	pairing           map[string]time.Time
 	// redeemed remembers a spent token for a short while after the fact, so
 	// the surface that showed the code can learn the phone got in. Without
 	// this a redeem was a deletion and nothing more: the sheet kept showing
@@ -153,6 +180,9 @@ type Server struct {
 	redemptionDisabled  bool
 	redemptionMu        sync.Mutex
 	redemptionsInFlight map[string]bool
+
+	dashboardHealthCache      statusCache[struct{}, domain.OperationalHealth]
+	dashboardCalibrationCache statusCache[string, calibration.Estimate]
 }
 
 // redeemedMemory is how long a spent token stays reportable as redeemed.
@@ -221,6 +251,14 @@ func (c cursorAccountCheck) Verify(ctx context.Context) error {
 // depending on this machine's Cursor sign-ins.
 func (s *Server) SetCursorAccountCheck(check cursorusage.AccountCheck) { s.cursorAccounts = check }
 
+// SetAgyRunner replaces how the agy CLI is run when reading Antigravity
+// usage. Tests use it to avoid depending on this machine's agy sign-in.
+func (s *Server) SetAgyRunner(run agyusage.Runner) {
+	if s.antigravity != nil {
+		s.antigravity.Run = run
+	}
+}
+
 // SetAPICredits replaces the credit grants client and secret store (tests).
 func (s *Server) SetAPICredits(client apicredits.Client, secrets apicredits.SecretStore) {
 	s.apiCredits.Client = client
@@ -252,6 +290,7 @@ func NewDemoServer(
 ) *Server {
 	server := newServer(cfg, database, now, executor, demoRevisionResolver{}, nil)
 	server.redemptionDisabled = true
+	server.macAlertSettings.demo = maps.Clone(macAlertDefaults)
 	server.redeemer = nil
 	source := staticUsageSource{snapshots: snapshots, accounts: cfg.Providers}
 	server.usageSources = usage.NewManager(source, source, now)
@@ -260,6 +299,7 @@ func NewDemoServer(
 	server.profileLogins = nil
 	server.discovery = discoverer
 	server.hermes = disabledDemoHermes{}
+	server.primer.Pinger = disabledDemoPinger{}
 	for accountID, provider := range cfg.Providers {
 		_, _, _ = server.usageSources.Fetch(context.Background(), accountID, provider)
 	}
@@ -278,6 +318,12 @@ type demoRevisionResolver struct{}
 
 func (demoRevisionResolver) Resolve(context.Context, domain.ExecutionProfile) (string, error) {
 	return "demo-revision-current", nil
+}
+
+type disabledDemoPinger struct{}
+
+func (disabledDemoPinger) Ping(context.Context, domain.PrimerSettings) (string, error) {
+	return "", fmt.Errorf("window primer pings are disabled in demo mode")
 }
 
 type disabledDemoHermes struct{}
@@ -355,7 +401,7 @@ func newServer(
 		}),
 		mintPairingToken: randomPairingToken,
 		artifacts:        artifacts.Reader{Root: cfg.ArtifactsDirectory()},
-		discovery:        discovery.Service{Now: now},
+		discovery:        discovery.Service{Now: now, AgyPath: configuredAgyPath(cfg)},
 		hermes:           hermes.Client{},
 	}
 	if service, ok := notifier.(notification.Service); ok {
@@ -382,7 +428,11 @@ func newServer(
 			log.Printf("redline api credits: %s", problem)
 		}
 	}
-	server.apiCredits = &apicredits.UsageSource{Next: nativeWithCursor, Client: apicredits.Client{Now: now},
+	// provider: antigravity accounts read Google Antigravity's quota through
+	// the signed-in agy CLI; every other provider passes straight through.
+	nativeWithAntigravity := agyusage.NewUsageSource(nativeWithCursor, now)
+	server.antigravity = nativeWithAntigravity
+	server.apiCredits = &apicredits.UsageSource{Next: duet.Source{Next: nativeWithAntigravity, Now: now}, Client: apicredits.Client{Now: now},
 		Console: apicredits.ConsoleClient{Now: now}, Secrets: server.apiCreditSecrets}
 	server.usageSources = usage.NewManager(openUsageWithCursor, apiCreditsSource{server}, now)
 	// Wrapping hides the native source's banked-reset lookup; keep it.
@@ -407,32 +457,8 @@ func newServer(
 			server.usageSources.SetLockoutPath(filepath.Join(filepath.Dir(databasePath), "usage-lockouts.json"))
 		}
 	}
-	// The banked-reset lookup reads the one local Claude Code login. With
-	// several Claude accounts configured it cannot tell which account that
-	// login belongs to, and a count shown on the wrong account is worse
-	// than none.
-	// Accounts bound to a Claude Code profile directory are not counted:
-	// they never use this lookup (their own native fetch reports their
-	// resets), so they do not make the default login ambiguous.
-	// Accounts on another OpenUsage card do not use it either (their card
-	// carries their resets), so only default-login accounts are counted.
-	claudeAccounts := 0
-	for _, provider := range cfg.Providers {
-		if strings.EqualFold(provider.Provider, "claude") && config.MeteringIdentity(provider) == "default:claude" {
-			claudeAccounts++
-		}
-	}
-	server.cursorUsage = newCursorTracker(cfg, now)
-	// Supplementary lookups read one local login per provider type. Several
-	// accounts of that type make the login ambiguous, but do not affect others.
-	providerAccounts := make(map[string]int)
-	for _, provider := range cfg.Providers {
-		providerAccounts[strings.ToLower(strings.TrimSpace(provider.Provider))]++
-	}
-	server.usageSources.SkipBankedResetProviders = map[string]bool{
-		"claude": claudeAccounts > 1,
-		"codex":  providerAccounts["codex"] > 1,
-	}
+	server.cursorUsage = newCursorTracker(cfg, func() string { return server.cfg().CursorOpenUsageURL() }, now)
+	server.usageSources.SkipBankedResetProviders = skipBankedResets(cfg)
 	interval, _ := cfg.SchedulerInterval()
 	providers := make([]string, 0, len(cfg.Providers))
 	for provider := range cfg.Providers {
@@ -441,6 +467,15 @@ func newServer(
 	server.scheduler = autoscheduler.NewLoop(cfg.Scheduler.Enabled, interval, providers, server.dispatchAutomatic)
 	monitorInterval, _ := cfg.UsageMonitorInterval()
 	server.usageMonitor = autoscheduler.NewLoop(cfg.UsageMonitor.Enabled, monitorInterval, providers, server.monitorProvider)
+	server.scheduler.LogFailures(autoscheduler.FailureLog{Name: "scheduler", Redact: openusage.RedactEmails,
+		Hint: func(account string) string {
+			return "check dispatch history: `redline scheduler attempts --provider " + account + "`"
+		}})
+	server.usageMonitor.LogFailures(autoscheduler.FailureLog{Name: "usage monitor", Redact: openusage.RedactEmails,
+		Hint: func(account string) string {
+			return "to retry usage collection now: `redline usage refresh --provider " + account + "`"
+		}})
+	server.primer = server.newPrimerService()
 	resetInterval, _ := cfg.ResetSignalsInterval()
 	server.resetSignalFetcher = resetsignal.Fetcher{Now: now}
 	server.resetSignalSleep = waitResetSignalStartup
@@ -457,6 +492,7 @@ func newServer(
 	mux.HandleFunc("POST /v1/dashboard/launch", server.createDashboardLaunch)
 	mux.HandleFunc("GET /v1/accounts", server.listAccounts)
 	mux.HandleFunc("POST /v1/accounts", server.createAccount)
+	mux.HandleFunc("POST /v1/accounts/reload", server.reloadAccounts)
 	mux.HandleFunc("PATCH /v1/accounts/{account}", server.updateAccount)
 	mux.HandleFunc("DELETE /v1/accounts/{account}", server.deleteAccount)
 	mux.HandleFunc("GET /v1/accounts/discover/{provider}", server.discoverAccounts)
@@ -471,6 +507,9 @@ func newServer(
 	mux.HandleFunc("DELETE /v1/relay/devices/{id}", ownerOnly(server.deactivateRelayDevice))
 	mux.HandleFunc("POST /v1/relay/portal", ownerOnly(server.relayPortal))
 	mux.HandleFunc("POST /v1/relay/deactivate", ownerOnly(server.deactivateRelay))
+	mux.HandleFunc("POST /v1/relay/signin", ownerOnly(server.startRelaySignIn))
+	mux.HandleFunc("GET /v1/relay/signin", ownerOnly(server.relaySignInStatus))
+	mux.HandleFunc("DELETE /v1/relay/signin", ownerOnly(server.cancelRelaySignIn))
 	mux.HandleFunc("GET /v1/devices", server.listDevices)
 	mux.HandleFunc("POST /v1/devices/session", server.exchangeDeviceSession)
 	mux.HandleFunc("DELETE /v1/devices/{id}", server.revokeDevice)
@@ -478,6 +517,9 @@ func newServer(
 	mux.HandleFunc("POST /v1/providers/{provider}/banked-resets/redeem", server.redeemBankedReset)
 	mux.HandleFunc("GET /v1/providers/{provider}/banked-resets/redemptions", server.bankedResetRedemptions)
 	mux.HandleFunc("GET /v1/providers/{provider}/banked-resets/choice", server.bankedResetChoice)
+	mux.HandleFunc("GET /v1/providers/{provider}/banked-resets/settings", server.bankedResetSettings)
+	mux.HandleFunc("PUT /v1/providers/{provider}/banked-resets/settings", server.updateBankedResetSettings)
+	mux.HandleFunc("DELETE /v1/providers/{provider}/banked-resets/settings", server.clearBankedResetSettings)
 	mux.HandleFunc("GET /v1/providers/{provider}/status", server.status)
 	mux.HandleFunc("GET /v1/providers/{provider}/candidates", server.providerCandidates)
 	mux.HandleFunc("GET /v1/providers/{provider}/calibration", server.providerCalibration)
@@ -486,6 +528,10 @@ func newServer(
 	mux.HandleFunc("POST /v1/providers/{provider}/decision", server.providerDecision)
 	mux.HandleFunc("PATCH /v1/providers/{provider}/policy", server.updateProviderPolicy)
 	mux.HandleFunc("PATCH /v1/providers/{provider}/concurrency", server.updateProviderConcurrency)
+	mux.HandleFunc("GET /v1/providers/{provider}/primer", server.primerStatus)
+	mux.HandleFunc("PATCH /v1/providers/{provider}/primer", server.updatePrimer)
+	mux.HandleFunc("POST /v1/providers/{provider}/primer/run", server.runPrimer)
+	mux.HandleFunc("GET /v1/providers/{provider}/primer/history", server.primerHistory)
 	mux.HandleFunc("POST /v1/providers/{provider}/{control}", server.providerControl)
 	mux.HandleFunc("GET /v1/profiles", server.listProfiles)
 	mux.HandleFunc("GET /v1/profile-options", server.profileOptions)
@@ -518,10 +564,14 @@ func newServer(
 	mux.HandleFunc("POST /v1/scheduler/evaluate", server.evaluateScheduler)
 	mux.HandleFunc("POST /v1/scheduler/execute", server.executeScheduler)
 	mux.HandleFunc("GET /v1/scheduler/status", server.schedulerStatus)
+	mux.HandleFunc("POST /v1/scheduler/enable", server.setScheduling)
+	mux.HandleFunc("POST /v1/scheduler/disable", server.setScheduling)
 	mux.HandleFunc("GET /v1/usage-monitor/status", server.usageMonitorStatus)
 	mux.HandleFunc("GET /v1/scheduler/decisions", server.listDecisions)
 	mux.HandleFunc("GET /v1/scheduler/attempts", server.listAttempts)
 	mux.HandleFunc("GET /v1/metrics/launch", server.launchMetrics)
+	mux.HandleFunc("GET /v1/metrics/rollovers", server.rolloverMetrics)
+	mux.HandleFunc("GET /v1/metrics/efficiency", server.efficiencyMetrics)
 	mux.HandleFunc("GET /v1/runs", server.listRuns)
 	mux.HandleFunc("GET /v1/runs/completions", server.listRunCompletions)
 	mux.HandleFunc("GET /v1/runs/{run}/events", server.listRunEvents)
@@ -532,10 +582,13 @@ func newServer(
 	mux.HandleFunc("PUT /v1/push/registration", server.putPushRegistration)
 	mux.HandleFunc("DELETE /v1/push/registration", server.deletePushRegistration)
 	mux.HandleFunc("GET /v1/push/registrations", server.listPushRegistrations)
+	mux.HandleFunc("GET /v1/notifications/mac", server.macAlerts)
+	mux.HandleFunc("PATCH /v1/notifications/mac", server.macAlerts)
 	mux.HandleFunc("GET /v1/notifications", server.listNotifications)
 	mux.HandleFunc("POST /v1/notifications/test", server.testNotification)
 	mux.HandleFunc("GET /{$}", server.dashboardPage)
 	mux.HandleFunc("GET /dashboard", server.dashboardPage)
+	mux.HandleFunc("GET /efficiency", server.dashboardPage)
 	mux.HandleFunc("GET /m", server.dashboardPage)
 	mux.HandleFunc("GET /pair", server.pairingPage)
 	mux.HandleFunc("GET /sw.js", server.mobileServiceWorker)
@@ -546,11 +599,12 @@ func newServer(
 }
 
 func configuredNotifier(cfg config.Config, database *store.DB, now func() time.Time) notification.Service {
-	var transport push.Transport = push.Disabled{}
+	var transport push.Transport = push.Disabled{Reason: "push.relay_url is empty"}
 	if cfg.Push.RelayURL != "" {
 		token, err := cfg.Push.ReadAuthToken()
 		if err != nil {
-			log.Print("push configuration unavailable")
+			log.Printf("push disabled until restart: %v", err)
+			transport = push.Disabled{Reason: `the push settings failed to load at startup (see "push disabled" in this log)`}
 		} else {
 			transport = &push.RelayTransport{BaseURL: cfg.Push.RelayURL, AuthToken: token}
 		}
@@ -575,7 +629,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, problem{Error: "reverse proxies must preserve a configured trusted host"})
 		return
 	}
-	if !allowedHost(r.Host, s.config.API.TrustedHosts) {
+	if !allowedHost(r.Host, s.cfg().API.TrustedHosts) {
 		writeJSON(w, http.StatusForbidden, problem{Error: "Redline does not trust this host"})
 		return
 	}
@@ -590,7 +644,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.mux.ServeHTTP(w, r)
 		return
 	}
-	if s.config.APIToken != "" {
+	if s.cfg().APIToken != "" {
 		if s.bootstrapDashboardSession(w, r) {
 			return
 		}
@@ -759,6 +813,44 @@ func (s *Server) deactivateRelay(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, status)
 }
 
+func (s *Server) startRelaySignIn(w http.ResponseWriter, r *http.Request) {
+	if s.relayManager == nil {
+		writeJSON(w, http.StatusServiceUnavailable, problem{Code: "management_unavailable", Error: "relay management is unavailable"})
+		return
+	}
+	var request struct {
+		Label string `json:"label"`
+	}
+	if err := decodeJSON(r, &request); err != nil {
+		writeJSON(w, http.StatusBadRequest, problem{Code: "invalid_request", Error: err.Error()})
+		return
+	}
+	status, err := s.relayManager.StartSignIn(r.Context(), request.Label)
+	if err != nil {
+		writeRelayManagementError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, status)
+}
+
+func (s *Server) relaySignInStatus(w http.ResponseWriter, _ *http.Request) {
+	if s.relayManager == nil {
+		writeJSON(w, http.StatusServiceUnavailable, problem{Code: "management_unavailable", Error: "relay management is unavailable"})
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, s.relayManager.SignInStatus())
+}
+
+func (s *Server) cancelRelaySignIn(w http.ResponseWriter, _ *http.Request) {
+	if s.relayManager == nil {
+		writeJSON(w, http.StatusServiceUnavailable, problem{Code: "management_unavailable", Error: "relay management is unavailable"})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.relayManager.CancelSignIn())
+}
+
 func writeRelayManagementError(w http.ResponseWriter, err error) {
 	code, status := "internal_error", http.StatusInternalServerError
 	var management *config.RelayManagementError
@@ -796,7 +888,7 @@ func (s *Server) createPairingToken(w http.ResponseWriter, r *http.Request) {
 		RelayOnly bool   `json:"relay_only"`
 	}
 	if r.Body != nil && r.ContentLength != 0 {
-		if err := decodeBoundedJSON(r, &request, 16<<10); err != nil {
+		if err := decodePairingJSON(r, &request); err != nil {
 			writeJSON(w, http.StatusBadRequest, problem{Error: "invalid pairing request: " + err.Error()})
 			return
 		}
@@ -816,7 +908,7 @@ func (s *Server) createPairingToken(w http.ResponseWriter, r *http.Request) {
 		snapshot.Dial = false
 		snapshot.Connected = false
 	}
-	plan, planErr := pairing.PlanRoutes(s.config.API.TrustedHosts, snapshot, options)
+	plan, planErr := pairing.PlanRoutes(s.cfg().API.TrustedHosts, snapshot, options)
 	noRoute := errors.Is(planErr, pairing.ErrNoRoute)
 	if planErr != nil && !noRoute {
 		var callerError *pairing.CallerError
@@ -835,7 +927,7 @@ func (s *Server) createPairingToken(w http.ResponseWriter, r *http.Request) {
 	var prepared pairing.PreparedPlan
 	if !noRoute {
 		var err error
-		prepared, err = pairing.PrepareIdentity(plan, relay.DefaultKeypairPath(s.config.Relay.KeypairPath, s.config.Database))
+		prepared, err = pairing.PrepareIdentity(plan, relay.DefaultKeypairPath(s.cfg().Relay.KeypairPath, s.cfg().Database))
 		if err != nil {
 			writeError(w, fmt.Errorf("prepare pairing identity: %w", err))
 			return
@@ -951,7 +1043,7 @@ func (s *Server) redeemPairingToken(w http.ResponseWriter, r *http.Request) {
 		Name  string `json:"name"`
 		Kind  string `json:"kind"`
 	}
-	if err := decodeBoundedJSON(r, &request, 16<<10); err != nil {
+	if err := decodePairingJSON(r, &request); err != nil {
 		writeJSON(w, http.StatusBadRequest, problem{Error: err.Error()})
 		return
 	}
@@ -1059,11 +1151,12 @@ func (s *Server) bootstrapDashboardSession(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusBadRequest, problem{Error: "remote Redline dashboard pairing requires the pairing page"})
 		return true
 	}
-	if !secureTokenEqual(accessToken, s.config.APIToken) {
+	if !secureTokenEqual(accessToken, s.cfg().APIToken) {
 		writeJSON(w, http.StatusUnauthorized, problem{Error: "invalid Redline dashboard token"})
 		return true
 	}
-	token, _, err := s.newDeviceSession(r, "Browser", "browser")
+	// Opened on this machine with the owner token, unlike a paired device.
+	token, _, err := s.createDeviceSession(r, store.DeviceSession{Name: "Browser", Kind: "browser", LocalDashboard: true})
 	if err != nil {
 		writeError(w, err)
 		return true
@@ -1156,18 +1249,31 @@ func (s *Server) StartScheduler(ctx context.Context) {
 		return
 	}
 	s.started = true
+	s.loopContext = ctx
 	if err := s.reconcileResetSignalFiresales(ctx); err != nil {
 		log.Printf("redline reset firesale startup reconciliation: %v", err)
 	}
 	s.loopWorkers.Add(1)
 	go func() {
 		defer s.loopWorkers.Done()
-		s.scheduler.Run(ctx)
+		s.scheduler.RunControllable(ctx)
 	}()
 	s.loopWorkers.Add(1)
 	go func() {
 		defer s.loopWorkers.Done()
 		s.usageMonitor.Run(ctx)
+	}()
+	// The primer is independent of automatic dispatch: it only acts for
+	// providers whose primer the operator has enabled. Attempts a previous
+	// process left running are failed before any request can start a new
+	// one, so a live ping is never mistaken for an interrupted one.
+	if err := s.primer.Recover(ctx); err != nil {
+		log.Printf("window primer: %v", err)
+	}
+	s.loopWorkers.Add(1)
+	go func() {
+		defer s.loopWorkers.Done()
+		s.primer.Run(ctx)
 	}()
 	if s.cursorUsage != nil {
 		s.loopWorkers.Add(1)
@@ -1176,7 +1282,7 @@ func (s *Server) StartScheduler(ctx context.Context) {
 			s.cursorUsage.Run(ctx)
 		}()
 	}
-	if s.config.ResetSignals.Enabled {
+	if s.cfg().ResetSignals.Enabled {
 		s.loopWorkers.Add(1)
 		go func() { defer s.loopWorkers.Done(); s.runResetSignals(ctx) }()
 	}
@@ -1251,17 +1357,33 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {
-	configured, ok := s.config.Providers[r.PathValue("provider")]
+	providerID := r.PathValue("provider")
+	configured, ok := s.cfg().Providers[providerID]
 	if !ok {
 		writeJSON(w, http.StatusNotFound, problem{Error: "provider is not configured"})
 		return
 	}
-	snapshot, _, err := s.store.LatestSnapshotFromSource(r.Context(), r.PathValue("provider"), configured.Provider, s.usageSources.Status(r.PathValue("provider")).Active)
+	source := s.usageSources.Status(providerID)
+	snapshot, _, err := s.store.LatestSnapshotFromSource(r.Context(), providerID, configured.Provider, source.Active)
+	if errors.Is(err, store.ErrNotFound) {
+		writeJSON(w, http.StatusNotFound, problem{Error: noSnapshotMessage(providerID, source.LastError)})
+		return
+	}
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, snapshot)
+}
+
+// noSnapshotMessage explains a configured account that has nothing to report
+// yet, including why when collecting it has already failed.
+func noSnapshotMessage(providerID, lastError string) string {
+	message := fmt.Sprintf("no usage snapshot yet for provider account %q", providerID)
+	if lastError == "" {
+		return message + fmt.Sprintf("; run `redline usage refresh --provider %s` to collect one", providerID)
+	}
+	return message + ": " + openusage.RedactEmails(lastError) + "; run `redline account list` for how to connect it"
 }
 
 func (s *Server) providerCalibration(w http.ResponseWriter, r *http.Request) {
@@ -1275,7 +1397,7 @@ func (s *Server) providerCalibration(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) providerCapacity(w http.ResponseWriter, r *http.Request) {
 	providerID := r.PathValue("provider")
-	if _, ok := s.config.Providers[providerID]; !ok {
+	if _, ok := s.cfg().Providers[providerID]; !ok {
 		writeJSON(w, http.StatusNotFound, problem{Error: fmt.Sprintf("provider %q is not configured", providerID)})
 		return
 	}
@@ -1288,7 +1410,7 @@ func (s *Server) providerCapacity(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) capacityEstimate(ctx context.Context, providerID string) (capacity.EstimateResult, error) {
-	configured, ok := s.config.Providers[providerID]
+	configured, ok := s.cfg().Providers[providerID]
 	if !ok {
 		return capacity.EstimateResult{}, fmt.Errorf("provider %q is not configured", providerID)
 	}
@@ -1329,7 +1451,7 @@ func (s *Server) syncProviderTokens(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) syncTokens(ctx context.Context, providerID string) (tokenSyncResult, error) {
-	configured, ok := s.config.Providers[providerID]
+	configured, ok := s.cfg().Providers[providerID]
 	if !ok {
 		return tokenSyncResult{}, fmt.Errorf("provider %q is not configured", providerID)
 	}
@@ -1337,7 +1459,7 @@ func (s *Server) syncTokens(ctx context.Context, providerID string) (tokenSyncRe
 	if err != nil {
 		return tokenSyncResult{}, err
 	}
-	gatepostPath := strings.TrimSpace(s.config.UsageMonitor.GatepostDatabase)
+	gatepostPath := strings.TrimSpace(s.cfg().UsageMonitor.GatepostDatabase)
 	if gatepostPath == "" {
 		return tokenSyncResult{Provider: configured.Provider, OwnedRunsInserted: ownedInserted}, nil
 	}
@@ -1376,7 +1498,7 @@ func (s *Server) syncTokens(ctx context.Context, providerID string) (tokenSyncRe
 	if !queryAfter.IsZero() {
 		queryAfter = queryAfter.Add(-time.Minute)
 	}
-	observations, err := tokenlog.LoadGatepost(ctx, s.config.UsageMonitor.GatepostDatabase, configured.Provider, queryAfter)
+	observations, err := tokenlog.LoadGatepost(ctx, s.cfg().UsageMonitor.GatepostDatabase, configured.Provider, queryAfter)
 	if err != nil {
 		return tokenSyncResult{}, err
 	}
@@ -1388,7 +1510,7 @@ func (s *Server) syncTokens(ctx context.Context, providerID string) (tokenSyncRe
 	if !piAfter.IsZero() {
 		piAfter = piAfter.Add(-time.Minute)
 	}
-	piObservations, err := tokenlog.LoadGatepostPi(ctx, s.config.UsageMonitor.GatepostDatabase, configured.Provider, piAfter)
+	piObservations, err := tokenlog.LoadGatepostPi(ctx, s.cfg().UsageMonitor.GatepostDatabase, configured.Provider, piAfter)
 	if err != nil {
 		return tokenSyncResult{}, err
 	}
@@ -1456,7 +1578,7 @@ func (s *Server) syncOwnedRunTokens(ctx context.Context, providerID string) (int
 // hasDisabledAccountOf reports a switched-off managed account of a
 // provider type: its past sessions may still be in provider-wide logs.
 func (s *Server) hasDisabledAccountOf(provider string) bool {
-	for _, account := range s.config.DisabledAccounts {
+	for _, account := range s.cfg().DisabledAccounts {
 		if strings.EqualFold(account.Provider, provider) {
 			return true
 		}
@@ -1467,7 +1589,7 @@ func (s *Server) hasDisabledAccountOf(provider string) bool {
 // accountsOfProvider counts configured accounts of one provider type.
 func (s *Server) accountsOfProvider(provider string) int {
 	count := 0
-	for _, configured := range s.config.Providers {
+	for _, configured := range s.cfg().Providers {
 		if strings.EqualFold(configured.Provider, provider) {
 			count++
 		}
@@ -1476,6 +1598,12 @@ func (s *Server) accountsOfProvider(provider string) int {
 }
 
 func (s *Server) monitorProvider(ctx context.Context, providerID string) error {
+	if _, ok := s.cfg().Providers[providerID]; !ok {
+		return nil // switched off or removed since this cycle began
+	}
+	if s.cfg().Providers[providerID].IsDuet() && duet.Expired(s.now()) {
+		return nil
+	}
 	// Renew a Claude Code profile's login before it lapses, so the fetch
 	// below never finds it expired.
 	s.keepProfileLoginFresh(ctx, providerID, false)
@@ -1483,28 +1611,91 @@ func (s *Server) monitorProvider(ctx context.Context, providerID string) error {
 	if usageErr != nil && s.renewIfExpired(ctx, providerID, usageErr) {
 		snapshot, configured, usageErr = s.fetchAndStore(ctx, providerID)
 	}
-	s.noteCreditsSession(ctx, providerID, s.config.Providers[providerID], usageErr)
+	s.noteCreditsSession(ctx, providerID, s.cfg().Providers[providerID], usageErr)
 	if usageErr == nil {
-		// Redeem mode only suppresses redeem-now for resets automatic redemption
-		// will actually attempt; on error, every reset falls back to notify.
-		handled, err := s.automaticallyRedeemable(ctx, providerID, configured, snapshot)
-		if err != nil {
-			log.Printf("redline %s automatic banked reset selection failed: %v", providerID, err)
-		}
-		reminders := resetreminder.Checker{
-			Enabled: s.config.Notifications.Enabled && s.config.NotificationEvents()[domain.EventResetExpiring],
-			Store:   s.store, Notifier: s.notifier,
-			AutoRedeems: func(reset decision.BankedReset) bool { return handled[reset.ID] },
-		}
-		if err := reminders.Check(ctx, providerID, configured, snapshot, s.now()); err != nil {
-			log.Printf("redline %s banked reset reminders failed: %v", providerID, err)
-		}
-		if err := s.redeemExpiringBankedReset(ctx, providerID, configured, snapshot); err != nil {
-			log.Printf("redline %s automatic banked reset redemption failed: %v", providerID, err)
-		}
+		s.handleExpiringBankedResets(ctx, providerID, configured, snapshot)
+	}
+	// The three steps run regardless of each other, so each error names its own.
+	if usageErr != nil {
+		usageErr = fmt.Errorf("collect usage: %w", usageErr)
 	}
 	_, tokenErr := s.syncTokens(ctx, providerID)
-	return errors.Join(usageErr, tokenErr, s.reconcileManualFiresales(ctx))
+	if tokenErr != nil {
+		tokenErr = fmt.Errorf("sync token usage: %w", tokenErr)
+	}
+	firesaleErr := s.reconcileManualFiresales(ctx)
+	if firesaleErr != nil {
+		firesaleErr = fmt.Errorf("reconcile manual firesales: %w", firesaleErr)
+	}
+	return errors.Join(usageErr, tokenErr, firesaleErr)
+}
+
+// handleExpiringBankedResets spends a due reset if the account's settings say
+// so, then sends due reminders for whatever is still unspent. Spending comes
+// first so a reminder never asks for a reset this cycle is about to use. If the
+// settings cannot be read it does neither, and the next monitor cycle tries again.
+func (s *Server) handleExpiringBankedResets(ctx context.Context, providerID string, configured config.Provider, snapshot decision.UsageSnapshot) {
+	effective, _, err := s.effectiveBankedResets(ctx, providerID, configured)
+	if err != nil {
+		log.Printf("redline %s banked reset settings failed: %v", providerID, err)
+		return
+	}
+	if err := s.redeemExpiringBankedReset(ctx, providerID, effective, snapshot); err != nil {
+		log.Printf("redline %s automatic banked reset redemption failed: %v", providerID, err)
+	}
+	// A redemption can take a while. Read the settings again so reminders
+	// respect a change saved meanwhile.
+	current, ok := s.cfg().Providers[providerID]
+	if !ok || !sameLogin(configured, current) || configured.EffectiveUsageSource() != current.EffectiveUsageSource() {
+		return
+	}
+	effective, _, err = s.effectiveBankedResets(ctx, providerID, current)
+	if err != nil {
+		log.Printf("redline %s banked reset settings failed: %v", providerID, err)
+		return
+	}
+	// Redeem mode only suppresses redeem-now for resets automatic redemption
+	// will actually attempt; on error, every reset falls back to notify.
+	handled, err := s.automaticallyRedeemable(ctx, providerID, effective, snapshot)
+	if err != nil {
+		log.Printf("redline %s automatic banked reset selection failed: %v", providerID, err)
+	}
+	attempts, err := s.store.AutomaticBankedResetRedemptions(ctx, providerID)
+	if err != nil {
+		log.Printf("redline %s automatic banked reset history failed: %v", providerID, err)
+	}
+	completed, err := s.store.RedeemedBankedResetRedemptions(ctx, providerID)
+	if err != nil {
+		log.Printf("redline %s spent banked reset lookup failed: %v", providerID, err)
+	}
+	spent := spentBankedResets(completed, snapshot.BankedResetDetails, snapshot.ObservedAt, attempts)
+	now := s.now()
+	reminders := resetreminder.Checker{
+		Enabled: s.resetRemindersEnabled(),
+		Store:   s.store, Notifier: s.notifier,
+		CountOutdated: redeemedSince(completed, snapshot.ObservedAt),
+		Spent:         func(reset decision.BankedReset) bool { return spent[reset.ID] },
+		AutoRedeems: func(reset decision.BankedReset) bool {
+			return handled[reset.ID] && !s.automaticRedemptionOverdue(effective, reset, now)
+		},
+	}
+	if err := reminders.Check(ctx, providerID, effective, snapshot, now); err != nil {
+		log.Printf("redline %s banked reset reminders failed: %v", providerID, err)
+	}
+}
+
+// automaticRedemptionOverdue reports whether a reset is close enough to expiry
+// that automatic redemption should already have used it. Retries continue, but
+// the owner is told while there is still time to redeem it by hand: 30 minutes
+// before expiry, or half the redeem lead if that is shorter, and always by the
+// last monitor cycle expected before expiry.
+func (s *Server) automaticRedemptionOverdue(provider config.Provider, reset decision.BankedReset, now time.Time) bool {
+	margin := min(provider.BankedResetRedeemLead()/2, 30*time.Minute)
+	if interval, err := s.cfg().UsageMonitorInterval(); err == nil {
+		// Allow a minute for the next cycle to start and reach this account.
+		margin = max(margin, interval+time.Minute)
+	}
+	return reset.ExpiresAt != nil && !now.Before(reset.ExpiresAt.Add(-margin))
 }
 
 func (s *Server) providerDecision(w http.ResponseWriter, r *http.Request) {
@@ -1515,7 +1706,7 @@ func (s *Server) providerDecision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The budget read stays visible, but the decision is what dispatch does.
-	if reason := config.RunLoginUnknown(s.config.Providers[providerID]); reason != "" {
+	if reason := config.RunLoginUnknown(s.cfg().Providers[providerID]); reason != "" {
 		result.Decision, result.Mode, result.Reason = decision.Wait, decision.ModeLoginUnknown, reason
 	}
 	writeJSON(w, http.StatusOK, decisionResponse{Snapshot: snapshot, Result: result})
@@ -1523,7 +1714,7 @@ func (s *Server) providerDecision(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) providerControl(w http.ResponseWriter, r *http.Request) {
 	provider := r.PathValue("provider")
-	if _, ok := s.config.Providers[provider]; !ok {
+	if _, ok := s.cfg().Providers[provider]; !ok {
 		writeJSON(w, http.StatusNotFound, problem{Error: "provider is not configured"})
 		return
 	}
@@ -1546,6 +1737,11 @@ type providerPolicySelection struct {
 	Definition config.Policy `json:"-"`
 }
 
+// errPolicyNotConfigured marks a selection that names a policy the config no
+// longer defines, which a stored override does after that policy is renamed or
+// removed. The selection still carries the name and its source.
+var errPolicyNotConfigured = errors.New("is not configured")
+
 type providerConcurrencySelection struct {
 	MaxConcurrentRuns        int    `json:"max_concurrent_runs"`
 	DefaultMaxConcurrentRuns int    `json:"default_max_concurrent_runs"`
@@ -1556,7 +1752,7 @@ func (s *Server) effectiveProviderConcurrency(
 	ctx context.Context,
 	providerID string,
 ) (providerConcurrencySelection, error) {
-	configured, ok := s.config.Providers[providerID]
+	configured, ok := s.cfg().Providers[providerID]
 	if !ok {
 		return providerConcurrencySelection{}, fmt.Errorf("provider %q is not configured", providerID)
 	}
@@ -1577,7 +1773,7 @@ func (s *Server) effectiveProviderConcurrency(
 
 func (s *Server) updateProviderConcurrency(w http.ResponseWriter, r *http.Request) {
 	provider := r.PathValue("provider")
-	if _, ok := s.config.Providers[provider]; !ok {
+	if _, ok := s.cfg().Providers[provider]; !ok {
 		writeJSON(w, http.StatusNotFound, problem{Error: "provider is not configured"})
 		return
 	}
@@ -1609,7 +1805,7 @@ func (s *Server) updateProviderConcurrency(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) effectiveProviderPolicy(ctx context.Context, providerID string) (providerPolicySelection, error) {
-	configured, ok := s.config.Providers[providerID]
+	configured, ok := s.cfg().Providers[providerID]
 	if !ok {
 		return providerPolicySelection{}, fmt.Errorf("provider %q is not configured", providerID)
 	}
@@ -1621,18 +1817,19 @@ func (s *Server) effectiveProviderPolicy(ctx context.Context, providerID string)
 	if override != "" {
 		name, source = override, "override"
 	} else if name == "" {
-		name, source = s.config.ActivePolicy, "global"
+		name, source = s.cfg().ActivePolicy, "global"
 	}
-	policy, ok := s.config.Policies[name]
+	policy, ok := s.cfg().Policies[name]
 	if !ok {
-		return providerPolicySelection{}, fmt.Errorf("policy %q is not configured", name)
+		return providerPolicySelection{Policy: name, Source: source},
+			fmt.Errorf("policy %q %w", name, errPolicyNotConfigured)
 	}
 	return providerPolicySelection{Policy: name, Source: source, Definition: policy}, nil
 }
 
 func (s *Server) updateProviderPolicy(w http.ResponseWriter, r *http.Request) {
 	provider := r.PathValue("provider")
-	if _, ok := s.config.Providers[provider]; !ok {
+	if _, ok := s.cfg().Providers[provider]; !ok {
 		writeJSON(w, http.StatusNotFound, problem{Error: "provider is not configured"})
 		return
 	}
@@ -1649,7 +1846,7 @@ func (s *Server) updateProviderPolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	name := strings.TrimSpace(*request.Policy)
 	if name != "" {
-		if _, ok := s.config.Policies[name]; !ok {
+		if _, ok := s.cfg().Policies[name]; !ok {
 			writeJSON(w, http.StatusBadRequest, problem{Error: "policy is not configured"})
 			return
 		}
@@ -1675,7 +1872,7 @@ func (s *Server) createProfile(w http.ResponseWriter, r *http.Request) {
 	if profile.ID == "" {
 		profile.ID = uuid.NewString()
 	}
-	if _, ok := s.config.Providers[profile.ProviderAccountID]; !ok {
+	if _, ok := s.cfg().Providers[profile.ProviderAccountID]; !ok {
 		writeJSON(w, http.StatusBadRequest, problem{Error: "provider_account_id is not configured"})
 		return
 	}
@@ -1715,6 +1912,9 @@ type profileUpdateRequest struct {
 	CleanupPolicy     *string   `json:"cleanup_policy"`
 	PrepareCommand    *string   `json:"prepare_command"`
 	FinalizeCommand   *string   `json:"finalize_command"`
+	// OnUsageLimitCommand: an empty string clears it.
+	OnUsageLimitCommand  *string `json:"on_usage_limit_command"`
+	RetryAfterUsageLimit *bool   `json:"retry_after_usage_limit"`
 }
 
 func (s *Server) getProfile(w http.ResponseWriter, r *http.Request) {
@@ -1782,7 +1982,13 @@ func (s *Server) updateProfile(w http.ResponseWriter, r *http.Request) {
 	if request.FinalizeCommand != nil {
 		profile.FinalizeCommand = *request.FinalizeCommand
 	}
-	if _, ok := s.config.Providers[profile.ProviderAccountID]; !ok {
+	if request.OnUsageLimitCommand != nil {
+		profile.OnUsageLimitCommand = *request.OnUsageLimitCommand
+	}
+	if request.RetryAfterUsageLimit != nil {
+		profile.RetryAfterUsageLimit = *request.RetryAfterUsageLimit
+	}
+	if _, ok := s.cfg().Providers[profile.ProviderAccountID]; !ok {
 		writeJSON(w, http.StatusBadRequest, problem{Error: "provider_account_id is not configured"})
 		return
 	}
@@ -1814,10 +2020,10 @@ func (s *Server) validateProfileRuntime(ctx context.Context, profile domain.Exec
 	if err := harness.ValidateHarnessArgs(profile.HarnessType, profile.HarnessArgs); err != nil {
 		return err
 	}
-	if err := profileHarnessFitsAccount(profile, s.config.Providers[profile.ProviderAccountID]); err != nil {
+	if err := profileHarnessFitsAccount(profile, s.cfg().Providers[profile.ProviderAccountID]); err != nil {
 		return err
 	}
-	if s.config.DemoScenario == "" {
+	if s.cfg().DemoScenario == "" {
 		if err := workspace.ValidateLocalRepository(ctx, profile); err != nil {
 			return err
 		}
@@ -1860,6 +2066,7 @@ func (s *Server) listProfiles(w http.ResponseWriter, r *http.Request) {
 }
 
 type taskRequest struct {
+	RequireSchedulerOff bool                `json:"require_scheduler_off,omitempty"`
 	ID                  string              `json:"id"`
 	Name                string              `json:"name"`
 	Prompt              string              `json:"prompt"`
@@ -1938,7 +2145,16 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	if request.Enabled != nil && !*request.Enabled {
 		task.State = domain.Disabled
 	}
-	if err := s.store.CreateTask(r.Context(), task, s.now()); err != nil {
+	s.schedulerMu.Lock()
+	// Serialize the user's queue-only precondition with live scheduling changes.
+	if request.RequireSchedulerOff && s.scheduler.Status().Enabled {
+		s.schedulerMu.Unlock()
+		writeJSON(w, http.StatusConflict, problem{Error: "Scheduling was turned on. Job not saved. Review the activation choice before saving."})
+		return
+	}
+	err = s.store.CreateTask(r.Context(), task, s.now())
+	s.schedulerMu.Unlock()
+	if err != nil {
 		writeError(w, err)
 		return
 	}
@@ -2076,6 +2292,10 @@ func (s *Server) deleteTask(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) taskControl(w http.ResponseWriter, r *http.Request) {
 	control := r.PathValue("control")
+	if control != "enable" && control != "disable" && control != "retry" {
+		writeJSON(w, http.StatusNotFound, problem{Error: "unknown task control"})
+		return
+	}
 	if err := s.store.SetTaskControl(r.Context(), r.PathValue("task"), control, s.now()); err != nil {
 		writeError(w, err)
 		return
@@ -2162,7 +2382,7 @@ type profileRevision struct {
 
 func (s *Server) providerCandidates(w http.ResponseWriter, r *http.Request) {
 	providerID := r.PathValue("provider")
-	configured, ok := s.config.Providers[providerID]
+	configured, ok := s.cfg().Providers[providerID]
 	if !ok {
 		writeJSON(w, http.StatusNotFound, problem{Error: fmt.Sprintf("provider %q is not configured", providerID)})
 		return
@@ -2195,7 +2415,7 @@ func (s *Server) providerCandidates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response.SnapshotObservedAt = &snapshot.ObservedAt
-	maxAge, _ := s.config.SnapshotAge()
+	maxAge, _ := s.cfg().SnapshotAge()
 	age := s.now().Sub(snapshot.ObservedAt)
 	response.SnapshotStale = age > maxAge || age < 0 || snapshot.SourceStale
 	response.DispatchAvailable = base.Decision != decision.Unknown && !response.SnapshotStale
@@ -2210,7 +2430,7 @@ func (s *Server) providerCandidates(w http.ResponseWriter, r *http.Request) {
 	if paused {
 		response.DispatchAvailable = false
 		response.ProviderReason = "provider is paused"
-	} else if reason := config.RunLoginUnknown(s.config.Providers[providerID]); reason != "" {
+	} else if reason := config.RunLoginUnknown(s.cfg().Providers[providerID]); reason != "" {
 		response.DispatchAvailable = false
 		response.ProviderReason = reason
 	} else if active, countErr := s.store.ActiveRunCount(r.Context(), providerID); countErr != nil {
@@ -2219,10 +2439,10 @@ func (s *Server) providerCandidates(w http.ResponseWriter, r *http.Request) {
 	} else if concurrency, limitErr := s.effectiveProviderConcurrency(r.Context(), providerID); limitErr != nil {
 		writeError(w, limitErr)
 		return
-	} else if cap := providerDispatchCap(s.config.Providers[providerID], concurrency.MaxConcurrentRuns, base); active >= cap {
+	} else if cap := providerDispatchCap(s.cfg().Providers[providerID], concurrency.MaxConcurrentRuns, base); active >= cap {
 		response.DispatchAvailable = false
 		response.ProviderReason = fmt.Sprintf("provider concurrency limit %d reached", cap)
-	} else if hold := creditsInFlightHold(s.config.Providers[providerID], snapshot, active); hold != "" && base.Decision == decision.Admit {
+	} else if hold := creditsInFlightHold(s.cfg().Providers[providerID], snapshot, active); hold != "" && base.Decision == decision.Admit {
 		response.DispatchAvailable = false
 		response.ProviderReason = hold
 	}
@@ -2301,6 +2521,12 @@ func (s *Server) dispatchTask(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) dispatchAutomatic(ctx context.Context, provider string) error {
+	if _, ok := s.cfg().Providers[provider]; !ok {
+		return nil // switched off or removed since this cycle began
+	}
+	if s.cfg().Providers[provider].IsDuet() && duet.Expired(s.now()) {
+		return nil
+	}
 	if err := s.reconcileManualFiresales(ctx); err != nil {
 		log.Printf("redline manual firesale reconciliation: %v", err)
 	}
@@ -2312,7 +2538,7 @@ func (s *Server) dispatchAutomatic(ctx context.Context, provider string) error {
 	for index := 0; index < limit; index++ {
 		response, admitted, err := s.dispatch(ctx, schedulerRequest{ProviderAccountID: provider}, "automatic")
 		if response.ProviderFiresale != nil && *response.ProviderFiresale {
-			limit = max(limit, s.config.Providers[provider].FiresaleMaxConcurrentRuns)
+			limit = max(limit, s.cfg().Providers[provider].FiresaleMaxConcurrentRuns)
 		}
 		if err != nil {
 			return err
@@ -2330,6 +2556,7 @@ func (s *Server) dispatch(
 	trigger string,
 ) (response schedulerResponse, admitted bool, dispatchErr error) {
 	startedAt := s.now().UTC()
+	before, existed := s.cfg().Providers[request.ProviderAccountID]
 	response, admitted, dispatchErr = s.dispatchCore(ctx, request, trigger)
 	// Service or request shutdown can cancel an in-flight usage fetch or database
 	// read. Some SQLite paths return only the driver's error text rather than
@@ -2337,6 +2564,11 @@ func (s *Server) dispatch(
 	// Cancellation is a lifecycle event, not a failed dispatch.
 	if isContextCancellation(dispatchErr) {
 		return response, false, dispatchErr
+	}
+	// Nor is an account switched off or given another login part way through.
+	if now, ok := s.cfg().Providers[request.ProviderAccountID]; dispatchErr != nil && existed && (!ok || !sameLogin(before, now)) {
+		response.Result = decision.Result{Decision: decision.Wait, Reason: "The account was changed or switched off during this check"}
+		dispatchErr = nil
 	}
 	attempt := domain.DispatchAttempt{
 		ProviderAccountID: request.ProviderAccountID, Trigger: trigger,
@@ -2398,12 +2630,35 @@ func isContextCancellation(err error) bool {
 		strings.HasSuffix(message, ": "+context.Canceled.Error())
 }
 
+// An unused starter account is still monitored so signing in works without
+// restarting. Its initial login state is not a failed job dispatch.
+func (s *Server) unusedStarterAccount(ctx context.Context, id string, provider config.Provider, err error) bool {
+	if id != provider.Provider+"-main" || (provider.Provider != "claude" && provider.Provider != "codex") ||
+		provider.ClaudeConfigDir != "" || provider.OpenUsageCard != "" {
+		return false
+	}
+	// Auto mode probes OpenUsage before falling back to the native login.
+	probeUnavailable := provider.EffectiveUsageSource() == "auto" && errors.Is(err, syscall.ECONNREFUSED)
+	if !probeUnavailable && usage.FailureReason(err) != usage.ReasonSignedOut {
+		return false
+	}
+	if _, _, previous := s.store.LatestSnapshot(ctx, id, provider.Provider); !errors.Is(previous, store.ErrNotFound) {
+		return false
+	}
+	candidates, queryErr := s.store.DispatchCandidates(ctx, id)
+	return queryErr == nil && len(candidates) == 0
+}
+
 func (s *Server) dispatchCore(
 	ctx context.Context,
 	request schedulerRequest,
 	trigger string,
 ) (schedulerResponse, bool, error) {
 	response := schedulerResponse{Trigger: trigger}
+	if s.cfg().Providers[request.ProviderAccountID].IsDuet() && duet.Expired(s.now()) {
+		response.Result = decision.Result{Decision: decision.Wait, Reason: "Claude Duet promotion has ended"}
+		return response, false, nil
+	}
 	paused, err := s.store.ProviderPaused(ctx, request.ProviderAccountID)
 	if err != nil {
 		return response, false, err
@@ -2412,7 +2667,7 @@ func (s *Server) dispatchCore(
 		response.Result = decision.Result{Decision: decision.Wait, Mode: decision.ModePaused, Reason: "provider is paused"}
 		return response, false, s.recordSchedulerResponse(ctx, request.ProviderAccountID, response)
 	}
-	configuredProvider, configured := s.config.Providers[request.ProviderAccountID]
+	configuredProvider, configured := s.cfg().Providers[request.ProviderAccountID]
 	if !configured {
 		return response, false, fmt.Errorf("provider %q is not configured", request.ProviderAccountID)
 	}
@@ -2451,6 +2706,10 @@ func (s *Server) dispatchCore(
 	}
 	response.Snapshot, response.Result, err = s.evaluateProvider(ctx, request.ProviderAccountID)
 	if err != nil {
+		if trigger == "automatic" && active == 0 && s.unusedStarterAccount(ctx, request.ProviderAccountID, configuredProvider, err) {
+			response.Result = decision.Result{Decision: decision.Wait, Reason: "No queued jobs for this unconnected account"}
+			return response, false, s.recordSchedulerResponse(ctx, request.ProviderAccountID, response)
+		}
 		return response, false, err
 	}
 	firesale := response.Result.Firesale
@@ -2488,7 +2747,7 @@ func (s *Server) dispatchCore(
 		return response, false, err
 	}
 	response.SelectedTask = &task
-	limits := store.AdmissionLimits{Provider: maxConcurrent, Pools: configuredProvider.PoolConcurrency, ProviderFiresale: firesale,
+	limits := store.AdmissionLimits{SelectedTask: &task, OverrideUsageLimitWait: trigger != "automatic" && request.RequestedTaskID == task.ID, Provider: maxConcurrent, Pools: configuredProvider.PoolConcurrency, ProviderFiresale: firesale,
 		MaxActiveForReservation: creditsReservationLimit(configuredProvider, response.Snapshot)}
 	if profile.AgentContextID != "" {
 		agentContext, contextErr := s.store.GetAgentContext(ctx, profile.AgentContextID)
@@ -2504,17 +2763,31 @@ func (s *Server) dispatchCore(
 		limits.RuntimeConnectionID = connection.ID
 		limits.RuntimeConnection = connection.MaxConcurrentRuns
 	}
-	run, err := s.store.AdmitTaskWithLimits(
-		ctx, uuid.NewString(), task.ID, request.ProviderAccountID, revision, response.Result.RequiredPools,
-		limits, s.now(),
-	)
+	// A manual run must not appear between the guarded first-job history
+	// check and activation. Automatic cycles already hold the loop's cycle
+	// lock, which SetEnabled waits for while holding schedulerMu.
+	if trigger != "automatic" {
+		s.schedulerMu.Lock()
+	}
+	var run domain.Run
+	release, err := s.holdAccount(request.ProviderAccountID, configuredProvider)
+	if err == nil {
+		run, err = s.store.AdmitTaskWithLimits(
+			ctx, uuid.NewString(), task.ID, request.ProviderAccountID, revision, response.Result.RequiredPools,
+			limits, s.now(),
+		)
+		release()
+	}
+	if trigger != "automatic" {
+		s.schedulerMu.Unlock()
+	}
 	if err != nil {
 		if errors.Is(err, store.ErrConflict) {
 			response.Result.Decision = decision.Wait
 			response.Result.Firesale = false
 			response.Result.Mode = decision.ModeActive
 			response.Result.Reason = err.Error()
-			response.Result.TaskSelectionReason = "another scheduler request consumed concurrency first"
+			response.Result.TaskSelectionReason = "task or available concurrency changed before admission"
 			return response, false, s.recordSchedulerResponse(ctx, request.ProviderAccountID, response)
 		}
 		return response, false, err
@@ -2526,7 +2799,7 @@ func (s *Server) dispatchCore(
 	// A run on an account bound to a Claude Code profile directory must use
 	// that login, or it would spend the default account's allowance while
 	// being scheduled against this one's.
-	profile = profileForAccount(profile, s.config.Providers[request.ProviderAccountID])
+	profile = profileForAccount(profile, configuredProvider)
 	if runAPIKey != "" {
 		profile.APICreditsVendor = configuredProvider.APICreditsVendor()
 		profile.APICreditsKey = runAPIKey
@@ -2549,6 +2822,36 @@ func (s *Server) dispatchCore(
 // default login (or whichever one the service inherited) while being
 // scheduled against this account.
 func profileHarnessFitsAccount(profile domain.ExecutionProfile, account config.Provider) error {
+	// An Antigravity account's quota is spent only by the agy CLI, and each
+	// account is one model group: the profile's model must draw on it.
+	// Every other harness bills a different provider, and the agy harness
+	// on any other account would spend quota that account cannot see.
+	if account.IsDuet() != (profile.HarnessType == "duet") {
+		return fmt.Errorf("Duet accounts and the duet harness must be used together")
+	}
+	if account.IsDuet() && ((profile.Model != "" && profile.Model != "default") || len(profile.HarnessArgs) > 0 || profile.HarnessCommand != "") {
+		return fmt.Errorf("Duet uses the app's model and accepts no harness arguments or command")
+	}
+	if account.IsAntigravity() != (profile.HarnessType == harness.HarnessAntigravity) {
+		if account.IsAntigravity() {
+			return fmt.Errorf("account %q is Google Antigravity: its harness must be antigravity, because only agy spends its quota; %q bills elsewhere",
+				profile.ProviderAccountID, profile.HarnessType)
+		}
+		return fmt.Errorf("the antigravity harness spends Google Antigravity quota, so its account must be an antigravity account; %q runs only on an antigravity account, and it is not one", profile.ProviderAccountID)
+	}
+	if account.IsAntigravity() {
+		pool := account.EffectiveAntigravityPool()
+		switch config.AntigravityModelPool(profile.Model) {
+		case pool:
+			return nil
+		case "":
+			return fmt.Errorf("account %q is the Antigravity %s pool: the profile must name an agy model from it (see `agy models`), and its model must be a gemini-… model on the Gemini pool or a claude-… or gpt-… model on the Claude and GPT pool, for example %s; %q is neither",
+				profile.ProviderAccountID, pool, antigravityExampleModel(pool), profile.Model)
+		default:
+			return fmt.Errorf("account %q is the Antigravity %s pool, but model %q draws on the other pool: the model must be from this pool, such as %s, or the profile must use the account for that pool",
+				profile.ProviderAccountID, pool, profile.Model, antigravityExampleModel(pool))
+		}
+	}
 	// API credits pay only for direct API calls made with the account's
 	// key, which Redline injects into pi and command runs (and, on a Claude
 	// account, claude-code runs). Anything else would be scheduled against
@@ -2590,6 +2893,31 @@ func profileHarnessFitsAccount(profile domain.ExecutionProfile, account config.P
 		profile.ProviderAccountID, config.DisplayClaudeConfigDir(account.ClaudeConfigDir), profile.HarnessType)
 }
 
+// configuredAgyPath is the agy_path the Antigravity accounts use, for
+// discovery, or "" when none sets one. Accounts are added together by
+// `redline account add-antigravity`, so they share a path; the first by id
+// is used if they differ.
+func configuredAgyPath(cfg config.Config) string {
+	ids := make([]string, 0, len(cfg.Providers))
+	for id, provider := range cfg.Providers {
+		if provider.IsAntigravity() && provider.AgyBinary() != "" {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return ""
+	}
+	sort.Strings(ids)
+	return cfg.Providers[ids[0]].AgyBinary()
+}
+
+func antigravityExampleModel(pool string) string {
+	if pool == config.AntigravityPoolPartner {
+		return "claude-sonnet-5-5-medium"
+	}
+	return "gemini-4-neon-medium"
+}
+
 // piModelUnder reports whether model is provider-prefixed with a non-empty
 // model id after the prefix.
 func piModelUnder(model, prefix string) bool {
@@ -2603,8 +2931,13 @@ func piModelUnder(model, prefix string) bool {
 func profileForAccount(profile domain.ExecutionProfile, account config.Provider) domain.ExecutionProfile {
 	profile.ClaudeConfigDir = ""
 	profile.APICreditsVendor, profile.APICreditsKey, profile.APICreditsOrganization = "", "", ""
+	profile.DuetIdentity = account.DuetIdentity
+	profile.AgyPath = ""
 	if strings.EqualFold(strings.TrimSpace(account.Provider), "claude") {
 		profile.ClaudeConfigDir = config.NormalizeClaudeConfigDir(account.ClaudeConfigDir)
+	}
+	if account.IsAntigravity() {
+		profile.AgyPath = account.AgyBinary()
 	}
 	return profile
 }
@@ -2694,6 +3027,12 @@ func (s *Server) evaluateCandidate(
 			return verdict, nil
 		}
 	}
+	if task.RetryNotBefore != nil && s.now().Before(*task.RetryNotBefore) {
+		stamp := task.RetryNotBefore.UTC()
+		verdict.Reason = "waiting for the usage limit to reset at " + stamp.Format(time.RFC3339)
+		verdict.EligibleAt = &stamp
+		return verdict, nil
+	}
 	profile, err := s.store.GetProfile(ctx, task.ExecutionProfileID)
 	if err != nil {
 		return verdict, err
@@ -2703,7 +3042,7 @@ func (s *Server) evaluateCandidate(
 	// account was bound to a profile directory, or a codex profile on an
 	// API credits account) is passed over with its reason, so the rest of
 	// the queue still runs.
-	if err := profileHarnessFitsAccount(profile, s.config.Providers[provider]); err != nil {
+	if err := profileHarnessFitsAccount(profile, s.cfg().Providers[provider]); err != nil {
 		verdict.Reason = err.Error()
 		return verdict, nil
 	}
@@ -2768,6 +3107,11 @@ func (s *Server) selectTaskCached(
 		if requestedTaskID != "" && task.ID != requestedTaskID {
 			continue
 		}
+		if requestedTaskID != "" {
+			// Asking for the task by id overrides a usage-limit wait;
+			// budget checks still apply.
+			task.RetryNotBefore = nil
+		}
 		verdict, err := s.evaluateCandidate(ctx, provider, task, suppliedRevision, snapshot, base, revisions)
 		if err != nil {
 			return domain.Task{}, domain.ExecutionProfile{}, "", base, err
@@ -2790,7 +3134,7 @@ func (s *Server) selectTaskCached(
 }
 
 func (s *Server) concurrencyRejection(ctx context.Context, providerID string, pools []string) (string, error) {
-	configured := s.config.Providers[providerID]
+	configured := s.cfg().Providers[providerID]
 	for _, pool := range pools {
 		limit, limited := configured.PoolConcurrency[pool]
 		if !limited {
@@ -2823,7 +3167,7 @@ func (s *Server) evaluateCandidateBudget(
 	base decision.Result,
 	profile domain.ExecutionProfile,
 ) (decision.Result, bool, string) {
-	configured, ok := s.config.Providers[providerID]
+	configured, ok := s.cfg().Providers[providerID]
 	if !ok {
 		return base, false, "provider is not configured"
 	}
@@ -2869,7 +3213,7 @@ func (s *Server) evaluateCandidateBudget(
 		return decorateBudgetResult(base, profile.Model, routing, required, triggering, poolResults), false,
 			"shared allowance decision is unknown: " + base.Reason
 	}
-	policy := s.config.Policies[base.Policy]
+	policy := s.cfg().Policies[base.Policy]
 	// A model's weekly headroom must never spend the session-only reserve.
 	if sessionOnly && base.Decision != decision.Admit {
 		return decorateBudgetResult(base, profile.Model, routing, required, triggering, poolResults), false, base.Reason
@@ -2955,7 +3299,7 @@ func (s *Server) evaluateCandidateBudget(
 			}
 			thresholds, thresholdErr := policy.DecisionThresholds()
 			weeklyOnly, weeklyOnlyErr := policy.WeeklyOnlyDecisionThresholds()
-			maxAge, ageErr := s.config.SnapshotAge()
+			maxAge, ageErr := s.cfg().SnapshotAge()
 			if thresholdErr != nil || weeklyOnlyErr != nil || ageErr != nil {
 				return base, false, "model-specific pace policy is invalid"
 			}
@@ -3119,7 +3463,7 @@ func (s *Server) recordSchedulerResponse(ctx context.Context, provider string, r
 			},
 		}
 		event.Data["overflow_available"] = strconv.FormatBool(response.Result.Mode == decision.ModeSlots)
-		event = notification.WithMessage(event, s.config.Providers[provider].Provider)
+		event = notification.WithMessage(event, s.cfg().Providers[provider].Provider)
 		if notifyErr := s.notifier.Notify(ctx, event); notifyErr != nil {
 			log.Printf("redline %s firesale notification failed: %v", provider, notifyErr)
 		}
@@ -3226,13 +3570,17 @@ func (s *Server) getRunLogs(w http.ResponseWriter, r *http.Request) {
 	case "stderr":
 		path = run.ErrorFile
 	case "prepare_stdout":
-		path = workspace.ArtifactPath(s.config.ArtifactsDirectory(), run.ID, "prepare", "stdout")
+		path = workspace.ArtifactPath(s.cfg().ArtifactsDirectory(), run.ID, "prepare", "stdout")
 	case "prepare_stderr":
-		path = workspace.ArtifactPath(s.config.ArtifactsDirectory(), run.ID, "prepare", "stderr")
+		path = workspace.ArtifactPath(s.cfg().ArtifactsDirectory(), run.ID, "prepare", "stderr")
 	case "finalize_stdout":
-		path = workspace.ArtifactPath(s.config.ArtifactsDirectory(), run.ID, "finalize", "stdout")
+		path = workspace.ArtifactPath(s.cfg().ArtifactsDirectory(), run.ID, "finalize", "stdout")
 	case "finalize_stderr":
-		path = workspace.ArtifactPath(s.config.ArtifactsDirectory(), run.ID, "finalize", "stderr")
+		path = workspace.ArtifactPath(s.cfg().ArtifactsDirectory(), run.ID, "finalize", "stderr")
+	case "usage_limit_stdout":
+		path = workspace.ArtifactPath(s.cfg().ArtifactsDirectory(), run.ID, "usage_limit", "stdout")
+	case "usage_limit_stderr":
+		path = workspace.ArtifactPath(s.cfg().ArtifactsDirectory(), run.ID, "usage_limit", "stderr")
 	default:
 		writeJSON(w, http.StatusBadRequest, problem{Error: "unsupported log stream"})
 		return
@@ -3291,7 +3639,7 @@ func (s *Server) evaluateScheduler(w http.ResponseWriter, r *http.Request) {
 	}
 	held := decision.Result{Decision: decision.Wait, Mode: decision.ModePaused, Reason: "provider is paused"}
 	if !paused {
-		if reason := config.RunLoginUnknown(s.config.Providers[request.ProviderAccountID]); reason != "" {
+		if reason := config.RunLoginUnknown(s.cfg().Providers[request.ProviderAccountID]); reason != "" {
 			held = decision.Result{Decision: decision.Wait, Mode: decision.ModeLoginUnknown, Reason: reason}
 			paused = true
 		}
@@ -3393,7 +3741,7 @@ func (s *Server) launchMetrics(w http.ResponseWriter, r *http.Request) {
 	since := until.Add(-time.Duration(days) * 24 * time.Hour)
 	providerFilter := strings.TrimSpace(r.URL.Query().Get("provider"))
 	if providerFilter != "" {
-		if _, ok := s.config.Providers[providerFilter]; !ok {
+		if _, ok := s.cfg().Providers[providerFilter]; !ok {
 			writeJSON(w, http.StatusNotFound, problem{Error: "provider is not configured"})
 			return
 		}
@@ -3405,8 +3753,8 @@ func (s *Server) launchMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 	filtered := attempts[:0]
 	runs := make(map[string]domain.Run)
-	providerIDs := make([]string, 0, len(s.config.Providers))
-	for providerID := range s.config.Providers {
+	providerIDs := make([]string, 0, len(s.cfg().Providers))
+	for providerID := range s.cfg().Providers {
 		if providerFilter == "" || providerID == providerFilter {
 			providerIDs = append(providerIDs, providerID)
 		}
@@ -3430,7 +3778,7 @@ func (s *Server) launchMetrics(w http.ResponseWriter, r *http.Request) {
 	observationsByRun := make(map[string][]capacity.TokenObservation)
 	capacities := make(map[string]launchmetrics.ProviderCapacity)
 	for _, providerID := range providerIDs {
-		configured := s.config.Providers[providerID]
+		configured := s.cfg().Providers[providerID]
 		observations, err := s.store.ListTokenObservationsBySource(
 			r.Context(), providerID, configured.Provider, "redline-run", since, until,
 		)
@@ -3459,9 +3807,21 @@ func (s *Server) launchMetrics(w http.ResponseWriter, r *http.Request) {
 		}
 		capacities[providerID] = providerCapacity
 	}
+	shortWindows := make(map[string][]store.ShortWindowReading)
+	for _, providerID := range providerIDs {
+		readings, err := s.store.ListShortWindowReadings(r.Context(), providerID, s.cfg().Providers[providerID].Provider, since, until)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		if len(readings) > 0 {
+			shortWindows[providerID] = readings
+		}
+	}
 	report := launchmetrics.Build(launchmetrics.Input{
 		Since: since, Until: until, Providers: providerIDs, Attempts: filtered,
 		Runs: runs, RunObservations: observationsByRun, Capacity: capacities,
+		ShortWindows: shortWindows,
 	})
 	runUsage, err := s.store.ListRunUsage(r.Context(), since, until)
 	if err != nil {
@@ -3503,6 +3863,13 @@ func (s *Server) evaluateStoredProvider(
 func (s *Server) providerDecisionInput(
 	ctx context.Context, providerID string, snapshot decision.UsageSnapshot, selection providerPolicySelection,
 ) (decision.Input, error) {
+	return s.providerDecisionInputWithCalibration(ctx, providerID, snapshot, selection, s.calibration)
+}
+
+func (s *Server) providerDecisionInputWithCalibration(
+	ctx context.Context, providerID string, snapshot decision.UsageSnapshot, selection providerPolicySelection,
+	calibrate func(context.Context, string) (calibration.Estimate, error),
+) (decision.Input, error) {
 	thresholds, err := selection.Definition.DecisionThresholds()
 	if err != nil {
 		return decision.Input{}, err
@@ -3511,11 +3878,11 @@ func (s *Server) providerDecisionInput(
 	if err != nil {
 		return decision.Input{}, err
 	}
-	maxAge, err := s.config.SnapshotAge()
+	maxAge, err := s.cfg().SnapshotAge()
 	if err != nil {
 		return decision.Input{}, err
 	}
-	estimate, err := s.calibration(ctx, providerID)
+	estimate, err := calibrate(ctx, providerID)
 	if err != nil {
 		return decision.Input{}, err
 	}
@@ -3531,7 +3898,7 @@ func (s *Server) providerDecisionInput(
 	if manual {
 		forcedTrigger = "manual"
 	}
-	configured := s.config.Providers[providerID]
+	configured := s.cfg().Providers[providerID]
 	return decision.Input{
 		SessionOnly: configured.WeeklyPolicy == "session_only", SessionReserve: configured.EffectiveSessionReserve(),
 		Snapshot: snapshot, WindowWeeklyCost: estimate.EffectiveCost,
@@ -3546,7 +3913,7 @@ func (s *Server) providerDecisionInput(
 }
 
 func (s *Server) calibration(ctx context.Context, providerID string) (calibration.Estimate, error) {
-	configured, ok := s.config.Providers[providerID]
+	configured, ok := s.cfg().Providers[providerID]
 	if !ok {
 		return calibration.Estimate{}, fmt.Errorf("provider %q is not configured", providerID)
 	}
@@ -3563,7 +3930,7 @@ func (s *Server) fetchAndStore(
 	ctx context.Context,
 	providerID string,
 ) (decision.UsageSnapshot, config.Provider, error) {
-	configured, ok := s.config.Providers[providerID]
+	configured, ok := s.cfg().Providers[providerID]
 	if !ok {
 		return decision.UsageSnapshot{}, config.Provider{}, fmt.Errorf("provider %q is not configured", providerID)
 	}
@@ -3574,6 +3941,11 @@ func (s *Server) fetchAndStore(
 	// Every snapshot is recorded against the account it was collected for,
 	// so two accounts of one provider never read each other's numbers.
 	snapshot.Account = providerID
+	// The account may have been switched off, or pointed at another login,
+	// while this was being read.
+	if now, ok := s.cfg().Providers[providerID]; !ok || !sameLogin(configured, now) {
+		return decision.UsageSnapshot{}, config.Provider{}, fmt.Errorf("%w: account %q was changed while its usage was being read", store.ErrConflict, providerID)
+	}
 	if err := s.store.SaveSnapshot(ctx, snapshot, raw); err != nil {
 		return decision.UsageSnapshot{}, config.Provider{}, err
 	}
@@ -3585,33 +3957,40 @@ type problem struct {
 	Error string `json:"error"`
 }
 
-func decodeBoundedJSON(r *http.Request, target any, limit int64) error {
-	raw, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
-	if err != nil {
-		return fmt.Errorf("invalid JSON: could not read request")
-	}
-	if int64(len(raw)) > limit {
-		return fmt.Errorf("invalid JSON: request is too large")
-	}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(target); err != nil {
-		return fmt.Errorf("invalid JSON: %w", err)
-	}
-	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		return fmt.Errorf("invalid JSON: request must contain one object")
-	}
-	return nil
+type jsonDecodePolicy struct {
+	maxBodyBytes  int64
+	hideReadError bool
+	tooLargeError string
 }
 
 func decodeJSON(r *http.Request, target any) error {
 	const maxBodyBytes = 1 << 20
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes+1))
+	return decodeJSONBody(r, target, jsonDecodePolicy{
+		maxBodyBytes:  maxBodyBytes,
+		tooLargeError: fmt.Sprintf("request body exceeds %d bytes", maxBodyBytes),
+	})
+}
+
+// Pairing requests are deliberately smaller than general API requests. Keep
+// their established client-facing errors while sharing the strict decoder.
+func decodePairingJSON(r *http.Request, target any) error {
+	return decodeJSONBody(r, target, jsonDecodePolicy{
+		maxBodyBytes:  16 << 10,
+		hideReadError: true,
+		tooLargeError: "request is too large",
+	})
+}
+
+func decodeJSONBody(r *http.Request, target any, policy jsonDecodePolicy) error {
+	body, err := io.ReadAll(io.LimitReader(r.Body, policy.maxBodyBytes+1))
 	if err != nil {
+		if policy.hideReadError {
+			return fmt.Errorf("invalid JSON: could not read request")
+		}
 		return fmt.Errorf("invalid JSON: %w", err)
 	}
-	if len(body) > maxBodyBytes {
-		return fmt.Errorf("invalid JSON: request body exceeds %d bytes", maxBodyBytes)
+	if int64(len(body)) > policy.maxBodyBytes {
+		return fmt.Errorf("invalid JSON: %s", policy.tooLargeError)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
@@ -3652,7 +4031,11 @@ func parseDuration(value string) (time.Duration, error) {
 			days > float64(math.MaxInt64)/float64(24*time.Hour) {
 			return 0, fmt.Errorf("invalid duration")
 		}
-		return time.Duration(days * float64(24*time.Hour)), nil
+		duration := time.Duration(days * float64(24*time.Hour))
+		if duration <= 0 {
+			return 0, fmt.Errorf("invalid duration")
+		}
+		return duration, nil
 	}
 	duration, err := time.ParseDuration(value)
 	if err != nil || duration <= 0 {

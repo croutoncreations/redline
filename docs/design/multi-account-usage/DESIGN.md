@@ -83,6 +83,7 @@ Recommendation: use **A** for 2–5 accounts. Above 5, switch the dots to `3 of 
 - **Exhausted while the others continue** (A2/B2/C2 and frame 09): "Its tasks wait for this account; none move to another."
 - **One account** (frame 06): today's card, plus an optional plan chip and alias. No pager.
 - **Many accounts** (frames 07 and 08): rows needing attention sort first, the list caps at 3 rows with "Show all 7", and there is a counter plus chooser.
+  - *As built:* the desktop does the sorting, for every client. Accounts needing attention come first, then accounts by how soon they lose unused allowance (see `providers[]` in `docs/api.md`). Clients never re-sort.
 - **Accessibility:** ‹ › targets are 44×40 dp, rows can be tapped, the pager has custom TalkBack actions (Previous, Next, Choose account), text has no fixed widths, and long names wrap (the automated clip check found 0 clipped elements).
 
 ## 3. Implementation plan (after the design is approved)

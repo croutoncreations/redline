@@ -1,6 +1,7 @@
 package ciworkflows
 
 import (
+	"os"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -11,8 +12,8 @@ import (
 )
 
 // TestReleasePublishWaitsForGates pins the release gate: the job that
-// publishes (and is the only one allowed to write) must need both the CI gate
-// and the Homebrew lint.
+// publishes (and is the only one allowed to write) must require CI, formula lint,
+// and a successful tap write check.
 func TestReleasePublishWaitsForGates(t *testing.T) {
 	wf := load(t, "release.yml")
 	type job struct {
@@ -31,12 +32,12 @@ func TestReleasePublishWaitsForGates(t *testing.T) {
 		// needs: is either a single job ID or a list of them.
 		jobs[id] = job{Needs: triggerNames(raw.Needs), Permissions: raw.Permissions}
 	}
-	for _, id := range []string{"ci-gate", "homebrew-check", "goreleaser"} {
+	for _, id := range []string{"ci-gate", "homebrew-check", "homebrew-preflight", "goreleaser"} {
 		if _, ok := jobs[id]; !ok {
 			t.Fatalf("release.yml has no %q job; jobs = %v", id, jobIDs(wf))
 		}
 	}
-	for _, gate := range []string{"ci-gate", "homebrew-check"} {
+	for _, gate := range []string{"ci-gate", "homebrew-check", "homebrew-preflight"} {
 		if !slices.Contains(jobs["goreleaser"].Needs, gate) {
 			t.Errorf("goreleaser needs = %v, missing %q", jobs["goreleaser"].Needs, gate)
 		}
@@ -88,5 +89,60 @@ func TestReleaseCIGateAcceptsOnlyMainPushOrDispatch(t *testing.T) {
 		if strings.TrimSpace(string(out)) != tc.want {
 			t.Fatalf("got %s want %s", out, tc.want)
 		}
+	}
+}
+
+// Exercise the actual shell step without contacting GitHub or loading credentials.
+func TestReleaseTapPreflight(t *testing.T) {
+	wf := load(t, "release.yml")
+	var job struct {
+		Needs        string
+		AllowFailure bool `yaml:"continue-on-error"`
+		Steps        []struct {
+			Env          map[string]string
+			Run          string
+			AllowFailure bool `yaml:"continue-on-error"`
+		}
+	}
+	node := wf.Jobs["homebrew-preflight"]
+	if err := node.Decode(&job); err != nil {
+		t.Fatal(err)
+	}
+	if job.Needs != "ci-gate" || job.AllowFailure || len(job.Steps) != 1 || job.Steps[0].AllowFailure {
+		t.Fatal("tap preflight must run after CI and block publishing on failure")
+	}
+	step := job.Steps[0]
+	if step.Env["GH_TOKEN"] != "${{ secrets.HOMEBREW_TAP_TOKEN }}" {
+		t.Fatal("preflight must use the release tap secret")
+	}
+	const mock = `
+gh() {
+  case "$*" in
+    'api repos/croutoncreations/homebrew-tap/contents/Formula/redline.rb?ref=main')
+      [[ $scenario != expired ]] || return 1
+      echo '{"sha":"abc","content":"Zm9v\n"}'
+      ;;
+    'api --method POST repos/croutoncreations/homebrew-tap/git/blobs --input - --jq .sha')
+      jq -e '.encoding == "base64" and .content == "Zm9v"' >/dev/null || return 1
+      [[ $scenario != denied ]] || return 1
+      if [[ $scenario == mismatch ]]; then echo other; else echo abc; fi
+      ;;
+    *) return 1 ;;
+  esac
+}
+`
+	for _, scenario := range []string{"missing", "expired", "denied", "mismatch", "valid"} {
+		t.Run(scenario, func(t *testing.T) {
+			token := "test-only-marker"
+			if scenario == "missing" {
+				token = ""
+			}
+			cmd := exec.Command("bash", "-c", mock+step.Run)
+			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GH_TOKEN=" + token, "scenario=" + scenario}
+			out, err := cmd.CombinedOutput()
+			if (err == nil) != (scenario == "valid") || strings.Contains(string(out), "test-only-marker") {
+				t.Fatalf("unexpected preflight result: %v, %s", err, out)
+			}
+		})
 	}
 }

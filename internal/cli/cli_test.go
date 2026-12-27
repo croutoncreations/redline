@@ -128,6 +128,34 @@ func TestCandidatesRequiresProvider(t *testing.T) {
 	}
 }
 
+func TestStatusMissingProviderListsAccountIDs(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/accounts" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		_, _ = fmt.Fprint(w, `{"accounts":[{"id":"claude-main"},{"id":"codex-main"}]}`)
+	}))
+	defer server.Close()
+	var stdout, stderr bytes.Buffer
+	exit := cli.Run([]string{"--api", server.URL, "status"}, &stdout, &stderr, time.Now)
+	want := "--provider is required (one of: claude-main, codex-main; see `redline account list`)"
+	if exit != 1 || !strings.Contains(stderr.String(), want) {
+		t.Fatalf("exit=%d stderr=%s", exit, stderr.String())
+	}
+}
+
+func TestStatusMissingProviderFallsBackWhenAPIUnreachable(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	url := server.URL
+	server.Close()
+	var stdout, stderr bytes.Buffer
+	exit := cli.Run([]string{"--api", url, "status"}, &stdout, &stderr, time.Now)
+	want := "run `redline account list` to see account IDs"
+	if exit != 1 || !strings.Contains(stderr.String(), "--provider is required") || !strings.Contains(stderr.String(), want) {
+		t.Fatalf("exit=%d stderr=%s", exit, stderr.String())
+	}
+}
+
 func TestPairQRWithExplicitTrustedHost(t *testing.T) {
 	configPath, token := writePairingConfig(t, []string{"redline.example.ts.net"})
 	pairingToken := strings.Repeat("one-time-pairing-", 3)
@@ -343,6 +371,39 @@ func TestDemoServeRefusesUnsafeListeners(t *testing.T) {
 	}
 }
 
+func TestDemoServeErrorsNameTheFailingValue(t *testing.T) {
+	occupied, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer occupied.Close()
+	busy := occupied.Addr().String()
+	cases := []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{"port in use", []string{"--listen", busy}, []string{"redline demo serve: cannot listen on " + busy, "another process holds " + busy}},
+		{"production port", []string{"--listen", "127.0.0.1:7436"}, []string{`--listen "127.0.0.1:7436"`, "production port", "127.0.0.1:7446"}},
+		{"non-loopback", []string{"--listen", "0.0.0.0:7446"}, []string{`host "0.0.0.0"`, "loopback"}},
+		{"unknown scenario", []string{"--listen", "127.0.0.1:0", "--scenario", "nope"}, []string{`scenario "nope"`, "redline demo list"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			args := append([]string{"demo", "serve"}, tc.args...)
+			if exit := cli.Run(args, &stdout, &stderr, time.Now); exit != 1 {
+				t.Fatalf("exit=%d stderr=%s", exit, stderr.String())
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(stderr.String(), want) {
+					t.Fatalf("stderr missing %q:\n%s", want, stderr.String())
+				}
+			}
+		})
+	}
+}
+
 func TestDemoServeRefusesNonEmptyStateDirectory(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "keep.txt"), []byte("do not touch"), 0o600); err != nil {
@@ -401,11 +462,19 @@ policies:
 	if exit != 1 || !strings.Contains(stderr.String(), "address already in use") {
 		t.Fatalf("exit=%d stdout=%s stderr=%s", exit, stdout.String(), stderr.String())
 	}
+	for _, want := range []string{"redline serve: cannot listen on " + occupied.Addr().String(), "pass --listen with a different address"} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("stderr missing %q: %s", want, stderr.String())
+		}
+	}
 	if _, err := os.Stat(database); !os.IsNotExist(err) {
 		t.Fatalf("database was touched before listener ownership was established: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "relay-state.json")); !os.IsNotExist(err) {
 		t.Fatalf("managed relay state was touched before listener ownership was established: %v", err)
+	}
+	if data, err := os.ReadFile(configPath); err != nil || string(data) != config {
+		t.Fatalf("accounts were moved before listener ownership was established: %v", err)
 	}
 }
 
@@ -922,6 +991,24 @@ func TestLaunchMetricsConsumesServiceAPI(t *testing.T) {
 	}
 }
 
+func TestRolloverMetricsConsumesServiceAPI(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/metrics/rollovers" ||
+			r.URL.Query().Get("days") != "56" || r.URL.Query().Get("provider") != "claude-main" ||
+			r.URL.Query().Get("exclude_early") != "true" {
+			t.Errorf("request = %s %s", r.Method, r.URL.String())
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"since":"2026-08-12T00:00:00Z","until":"2026-10-07T00:00:00Z","accounts":[{"provider_account_id":"claude-main","provider":"claude","summary":{"rollovers":1,"scheduled_rollovers":1,"average_final_remaining_percent":12.5},"rollovers":[]}],"methodology":[]}`)
+	}))
+	defer server.Close()
+	var stdout, stderr bytes.Buffer
+	exit := cli.Run([]string{"--api", server.URL, "metrics", "rollovers", "--provider", "claude-main", "--exclude-early"}, &stdout, &stderr, time.Now)
+	if exit != 0 || !strings.Contains(stdout.String(), `"average_final_remaining_percent": 12.5`) {
+		t.Fatalf("exit=%d stdout=%s stderr=%s", exit, stdout.String(), stderr.String())
+	}
+}
+
 func TestTokenSyncConsumesServiceAPI(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/providers/codex-main/token-sync" {
@@ -1221,5 +1308,149 @@ policies:
 	}
 	if stdout.Len() != 0 {
 		t.Fatalf("no output expected on failure; got: %s", stdout.String())
+	}
+}
+
+func TestServeNamesConfigAndDatabaseWhenStartupFails(t *testing.T) {
+	root := t.TempDir()
+	missing := filepath.Join(root, "absent.yaml")
+	var stdout, stderr bytes.Buffer
+	exit := cli.Run([]string{"--config", missing, "serve", "--listen", "127.0.0.1:0"}, &stdout, &stderr, time.Now)
+	if exit != 1 || !strings.Contains(stderr.String(), "redline serve: read config: open "+missing) {
+		t.Fatalf("exit=%d stderr=%s", exit, stderr.String())
+	}
+
+	// A directory where the database file belongs makes store.Open fail.
+	database := filepath.Join(root, "db-is-a-dir")
+	if err := os.Mkdir(database, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(root, "redline.yaml")
+	config := fmt.Sprintf(`
+database: %s
+active_policy: standard
+scheduler:
+  enabled: false
+usage_monitor:
+  enabled: false
+providers:
+  codex-main:
+    provider: codex
+    usage_source: native
+    window_weekly_cost: 0.10
+policies:
+  standard:
+    trigger_margin: 0.02
+    rolling_reserve: 0.25
+`, database)
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stderr.Reset()
+	exit = cli.Run([]string{"--config", configPath, "serve", "--listen", "127.0.0.1:0"}, &stdout, &stderr, time.Now)
+	want := "redline serve: open database " + database + " (from config " + configPath + ")"
+	if exit != 1 || !strings.Contains(stderr.String(), want) {
+		t.Fatalf("exit=%d stderr=%s want %q", exit, stderr.String(), want)
+	}
+	// By then serve has moved the account to the accounts file.
+	if !strings.Contains(stderr.String(), "moved accounts codex-main from "+configPath) {
+		t.Fatalf("stderr does not report the move: %s", stderr.String())
+	}
+	if saved, err := os.ReadFile(filepath.Join(root, "accounts.yaml")); err != nil || !strings.Contains(string(saved), "id: codex-main") {
+		t.Fatalf("accounts file = %s, %v", saved, err)
+	}
+}
+
+func TestStatusExplainsConfiguredAccountWithoutSnapshot(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/providers/codex-main/status", "/v1/providers/ghost/status", "/v1/providers/codex-off/status":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = fmt.Fprint(w, `{"error":"record not found for provider account \"x\""}`)
+		case "/v1/providers/claude-new/status":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = fmt.Fprint(w, `{"error":"provider is not configured"}`)
+		case "/v1/accounts":
+			_, _ = fmt.Fprint(w, `{"accounts":[{"id":"codex-main","provider":"codex","running":true,"status":"error","last_error":"not signed in","sign_in":"Sign in with `+"`codex login`"+`"},`+
+				`{"id":"claude-new","provider":"claude","origin":"managed","pending":"add"},`+
+				`{"id":"codex-off","provider":"codex","origin":"managed","running":true,"disabled":true,"pending":"disable","status":"ok"}]}`)
+		}
+	}))
+	defer server.Close()
+	var stdout, stderr bytes.Buffer
+	exit := cli.Run([]string{"--api", server.URL, "status", "--provider", "codex-main"}, &stdout, &stderr, time.Now)
+	for _, want := range []string{"codex-main: no usage snapshot yet (account state: error - not signed in)", "codex login"} {
+		if exit != 2 || !strings.Contains(stderr.String(), want) || strings.Contains(stderr.String(), "404") {
+			t.Fatalf("exit=%d stderr=%s want %q", exit, stderr.String(), want)
+		}
+	}
+	stderr.Reset()
+	exit = cli.Run([]string{"--api", server.URL, "status", "--provider", "ghost"}, &stdout, &stderr, time.Now)
+	if exit != 1 || !strings.Contains(stderr.String(), "404") {
+		t.Fatalf("unknown account: exit=%d stderr=%s", exit, stderr.String())
+	}
+	// A running account disabled before its first snapshot keeps running
+	// until a restart, so its state reads as a pending disable.
+	stderr.Reset()
+	exit = cli.Run([]string{"--api", server.URL, "status", "--provider", "codex-off"}, &stdout, &stderr, time.Now)
+	if exit != 2 || !strings.Contains(stderr.String(), "codex-off: no usage snapshot yet (account state: pending disable (restart))") {
+		t.Fatalf("pending disable: exit=%d stderr=%s", exit, stderr.String())
+	}
+	// A saved account the service is not running yet (pending add, or
+	// disabled at startup) keeps the API's configuration error.
+	stderr.Reset()
+	exit = cli.Run([]string{"--api", server.URL, "status", "--provider", "claude-new"}, &stdout, &stderr, time.Now)
+	if exit != 1 || !strings.Contains(stderr.String(), "404 provider is not configured") || strings.Contains(stderr.String(), "no usage snapshot") {
+		t.Fatalf("not-running account: exit=%d stderr=%s", exit, stderr.String())
+	}
+}
+
+func TestTaskActionHelpNeverContactsService(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Errorf("unexpected request for help: %s", r.URL.Path) }))
+	defer server.Close()
+	for _, action := range []string{"dispatch", "retry", "enable", "disable", "delete"} {
+		for _, flag := range []string{"--help", "-h"} {
+			var stdout, stderr bytes.Buffer
+			exit := cli.Run([]string{"--api", server.URL, "task", action, flag}, &stdout, &stderr, time.Now)
+			if exit != 0 || !strings.Contains(stdout.String(), "task "+action+" <id>") {
+				t.Errorf("%s %s: %d %s %s", action, flag, exit, stdout.String(), stderr.String())
+			}
+		}
+	}
+}
+
+func TestOpenUsageConnectionGuidance(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/accounts" {
+			w.WriteHeader(404)
+			fmt.Fprint(w, `{"error":"record not found"}`)
+			return
+		}
+		fmt.Fprint(w, `{"accounts":[{"id":"codex-main","provider":"codex","running":true,"usage_source":"auto","status":"error","last_error":"fetch OpenUsage: dial tcp 127.0.0.1:6736: connect: connection refused","sign_in":"codex login"}]}`)
+	}))
+	defer server.Close()
+	for _, args := range [][]string{{"status", "--provider", "codex-main"}, {"account", "list"}} {
+		var out bytes.Buffer
+		cli.Run(append([]string{"--api", server.URL}, args...), &out, &out, time.Now)
+		if !strings.Contains(out.String(), "Start OpenUsage") || !strings.Contains(out.String(), "provider CLI") || strings.Contains(out.String(), "codex login") || strings.Contains(out.String(), "dial tcp") {
+			t.Errorf("%v: %s", args, out.String())
+		}
+	}
+}
+
+func TestLiveSchedulerControl(t *testing.T) {
+	for _, action := range []string{"enable", "disable"} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != "POST" || r.URL.Path != "/v1/scheduler/"+action {
+				t.Errorf("%s %s", r.Method, r.URL.Path)
+			}
+			fmt.Fprintf(w, `{"enabled":%t}`, action == "enable")
+		}))
+		var out bytes.Buffer
+		code := cli.Run([]string{"--api", server.URL, "scheduler", action}, &out, &out, time.Now)
+		server.Close()
+		if code != 0 || !strings.Contains(out.String(), "enabled") {
+			t.Fatal(out.String())
+		}
 	}
 }

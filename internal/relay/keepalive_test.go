@@ -20,6 +20,7 @@ import (
 // The stand-in relay accepts and then never reads, so it never answers a ping
 // -- the same observable behaviour as a half-open TCP path.
 func TestDialerReconnectsWhenTheRelayStopsAnsweringPings(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var dials int
 	release := make(chan struct{})
@@ -338,6 +339,7 @@ func TestBackoffResetsOnlyAfterAConnectionThatLasted(t *testing.T) {
 // End to end through Run: after a connection that stayed up, the first retry
 // uses the initial backoff even though earlier failures had grown it.
 func TestDialerRetriesPromptlyAfterAStableConnectionDrops(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("waits out real backoff and stability windows (~25s)")
 	}

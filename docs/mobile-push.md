@@ -29,9 +29,20 @@ Time-boxed core calls allow three seconds for direct access and eight seconds
 overall, leaving time for relay fallback. A late native result cannot post alerts
 or advance the cursor.
 
-Channels are **Resets** (high importance, `reset.*`), **Firesale** (high,
-`firesale.*`), and **Jobs** (default, everything else). Test deliveries keep their
-event's channel and have a `Test` title prefix.
+Each kind of alert has its own Android channel, listed under **Settings →
+Notifications**; tap one to silence or turn it off on this phone:
+
+- **Banked resets** (high importance): `reset.expiring`, `reset.redeemed` and `reset.redeem_failed`
+- **Reset announcements** (high): `reset.announced`
+- **Accounts** (default): `account.*`, an account that needs signing in or a new session key
+- **Errors** (default): `run.failed`, `scheduler.error` and `primer.failed`
+- **Firesale** (high): `firesale.*`
+- **Jobs** (default): `run.started`, `run.completed`, a run paused at a usage limit that will
+  resume by itself, and anything else
+
+To hear only about problems and resets, turn off **Jobs**. The desktop must still
+list an event in `notifications.events` for any phone to receive it. Test deliveries
+keep their event's channel and have a `Test` title prefix.
 
 Every alert has **Open**. An active `reset.announced` of kind `PROMISED` or
 `SCHEDULED` has **Start firesale**; retracted/completed announcements do not.

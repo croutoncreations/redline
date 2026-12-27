@@ -11,6 +11,7 @@ struct APICreditsCardView: View {
     let setPaused: (Bool) -> Void
     /// Fixed clock for tests and renders; nil follows the real clock.
     var now: Date? = nil
+    var showToggle = true
 
     var body: some View {
         TimelineView(.everyMinute) { context in
@@ -41,13 +42,6 @@ struct APICreditsCardView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
             }
-            // Open, the "Promotional credit" meter carries the bar and expiry.
-            if expanded && hasDetails(card) {
-                details(card)
-            } else {
-                promoBar(card)
-                secondaryLine(card)
-            }
             HStack(spacing: 6) {
                 Button {
                     setPaused(!card.paused)
@@ -64,7 +58,7 @@ struct APICreditsCardView: View {
                 .controlSize(.small)
                 .disabled(pausing)
                 Spacer()
-                if hasDetails(card) {
+                if showToggle && hasDetails(card) {
                     Button {
                         expanded.toggle()
                     } label: {
@@ -80,6 +74,11 @@ struct APICreditsCardView: View {
                 }
             }
             .font(.system(size: 10, weight: .medium))
+            if expanded && hasDetails(card) {
+                details(card)
+            } else {
+                secondaryLine(card)
+            }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -118,11 +117,9 @@ struct APICreditsCardView: View {
             if let promo = card.promoLine {
                 VStack(alignment: .leading, spacing: 4) {
                     detailRow("Promotional credit", promo)
-                    promoBar(card)
                     secondaryLine(card)
                 }
             } else {
-                promoBar(card)
                 secondaryLine(card)
             }
             if let rule = card.rule {
@@ -157,16 +154,6 @@ struct APICreditsCardView: View {
         }
     }
 
-    /// The promotional credit bar. None at zero, where an empty bar still
-    /// draws a dot; "$0.00 promo" already says it.
-    @ViewBuilder private func promoBar(_ card: APICreditsCard) -> some View {
-        if let progress = card.progress, progress > 0 {
-            ProgressView(value: progress, total: 1)
-                .tint(toneColor(card.tone))
-                .accessibilityLabel("Promotional credit, \(Int((progress * 100).rounded())) percent left")
-        }
-    }
-
     private func detailRow(_ label: String, _ value: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(label).font(.system(size: 10)).foregroundStyle(.secondary)
@@ -182,15 +169,6 @@ struct APICreditsCardView: View {
         case .ok: card.progress == 0 ? .secondary : .primary
         case .signedOut, .error: .red
         case .stale, .noData: .orange
-        }
-    }
-
-    private func toneColor(_ tone: APICreditsCard.Tone) -> Color {
-        switch tone {
-        case .normal: .green
-        case .warning: .orange
-        case .danger: .red
-        case .muted: .secondary
         }
     }
 

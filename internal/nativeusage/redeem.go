@@ -144,7 +144,7 @@ func (r *Redeemer) credential(ctx context.Context, name string, provider config.
 	if name == "claude" && err != nil {
 		return Credential{}, fmt.Errorf("Claude login needs refreshing; run claude to refresh, then retry or redeem in Claude Code (/limit-reset)")
 	}
-	if name == "codex" && ((err != nil && strings.Contains(err.Error(), "credentials are invalid")) || strings.HasPrefix(c.AccessToken, "sk-")) {
+	if name == "codex" && ((err != nil && errors.Is(err, errInvalidCredentials)) || strings.HasPrefix(c.AccessToken, "sk-")) {
 		return Credential{}, fmt.Errorf("Codex reset credits require a ChatGPT login")
 	}
 	if err != nil {
@@ -228,9 +228,11 @@ func (r *Redeemer) Redeem(ctx context.Context, provider config.Provider, req Red
 			result.Outcome = "nothing_to_reset"
 		case "cooldown", "paused", "low_priority_active":
 			result.Outcome = "cooldown"
-		case "no_grant", "unknown_grant", "not_next_grant":
+		case "no_grant", "unknown_grant":
 			result.Outcome = "gone"
-		case "ineligible", "unavailable":
+		// not_next_grant means another grant goes first, not that this one is
+		// used up, so it stays eligible for retries and reminders.
+		case "ineligible", "unavailable", "not_next_grant":
 		default:
 			determinate = false
 		}

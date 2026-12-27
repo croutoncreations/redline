@@ -8,7 +8,7 @@ const held = pr => pr.labels?.some(label => ['green-lane-hold','maintenance:skip
 // GitHub 5xx responses, dropped connections and timeouts before any merge call
 // are transient: the run defers without merging and the next run starts fresh.
 // 4xx (auth, permissions, missing resources) stays a hard failure.
-const transientText = /GitHub API error 5\d\d|\b5\d\d (Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out)\b|fetch failed|ECONNRESET|ETIMEDOUT|ECONNREFUSED|EAI_AGAIN|socket hang up|other side closed|context deadline exceeded|Client\.Timeout|TLS handshake timeout|connection reset by peer|unexpected EOF|stream error/i;
+const transientText = /GitHub API error 5\d\d|GitHub API [A-Z]+ \S+ returned 5\d\d\b|\b5\d\d (Internal Server Error|Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out)\b|fetch failed|ECONNRESET|ETIMEDOUT|ECONNREFUSED|EAI_AGAIN|socket hang up|other side closed|context deadline exceeded|Client\.Timeout|TLS handshake timeout|connection reset by peer|unexpected EOF|stream error/i;
 const transient = err => {
   // Octokit errors carry the HTTP status; execFileSync errors carry an exit
   // code (< 100) in the same field, so classify those by evaluator stderr.

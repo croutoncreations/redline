@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -106,5 +107,64 @@ func TestManualFiresaleMigration43RepairsCollision(t *testing.T) {
 			t.Fatalf("count=%d err=%v", count, err)
 		}
 		db.Close()
+	}
+}
+
+func TestActiveManualFiresalesListsOnlyActiveSalesInAccountOrder(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "active.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	baseline := now.Add(24 * time.Hour)
+
+	if sales, err := db.ActiveManualFiresales(ctx); err != nil || sales == nil || len(sales) != 0 {
+		t.Fatalf("empty list = %#v err=%v, want non-nil empty slice", sales, err)
+	}
+
+	// Inserted out of order so the result order comes from the query.
+	for _, account := range []string{"zeta", "alpha", "ended", "mid"} {
+		var b *time.Time
+		if account == "alpha" {
+			b = &baseline
+		}
+		if _, claimed, err := db.StartManualFiresale(ctx, account, now, now.Add(time.Hour), "owner", b); err != nil || !claimed {
+			t.Fatalf("start %s claimed=%v err=%v", account, claimed, err)
+		}
+	}
+	ended, err := db.ActiveManualFiresaleFor(ctx, "ended")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := db.EndManualFiresale(ctx, ended.ID, "stopped", now); err != nil || !ok {
+		t.Fatalf("end ok=%v err=%v", ok, err)
+	}
+
+	sales, err := db.ActiveManualFiresales(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var accounts []string
+	for _, sale := range sales {
+		accounts = append(accounts, sale.ProviderAccountID)
+	}
+	if got := fmt.Sprint(accounts); got != "[alpha mid zeta]" {
+		t.Fatalf("accounts = %s, want [alpha mid zeta] without the ended sale", got)
+	}
+	if sales[0].BaselineWeeklyResetsAt == nil || !sales[0].BaselineWeeklyResetsAt.Equal(baseline) {
+		t.Fatalf("alpha baseline = %v, want %v", sales[0].BaselineWeeklyResetsAt, baseline)
+	}
+	if sales[1].BaselineWeeklyResetsAt != nil {
+		t.Fatalf("mid baseline = %v, want nil", sales[1].BaselineWeeklyResetsAt)
+	}
+
+	// A corrupt stored timestamp must surface as an error, not a silent drop.
+	if _, err := db.db.Exec(`UPDATE manual_firesales SET deadline='garbage' WHERE provider_account_id='mid'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ActiveManualFiresales(ctx); err == nil {
+		t.Fatal("corrupt deadline was accepted")
 	}
 }

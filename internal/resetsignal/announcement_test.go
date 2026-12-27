@@ -143,3 +143,12 @@ func TestAnnouncementMessagesAndCandidate(t *testing.T) {
 		t.Fatal("invented deadline")
 	}
 }
+
+func TestSanitizeTextTruncationLeavesNoTrailingSpace(t *testing.T) {
+	// Cutting at the limit must not strand the space that preceded the next
+	// word: the result is collapsed text and is quoted in notifications.
+	got := sanitizeText("abcd efgh", 5)
+	if got != "abcd" {
+		t.Fatalf("sanitizeText = %q, want %q", got, "abcd")
+	}
+}

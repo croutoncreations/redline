@@ -19,7 +19,7 @@ func (s *Server) createDashboardLaunch(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "local launch only", http.StatusForbidden)
 		return
 	}
-	if s.config.APIToken == "" && s.config.DemoScenario != "" {
+	if s.cfg().APIToken == "" && s.cfg().DemoScenario != "" {
 		writeJSON(w, http.StatusOK, map[string]bool{"demo": true})
 		return
 	}

@@ -14,7 +14,7 @@ import (
 
 	"github.com/croutoncreations/redline/internal/api"
 	"github.com/croutoncreations/redline/internal/config"
-	"github.com/croutoncreations/redline/internal/store"
+	"github.com/croutoncreations/redline/internal/store/storetest"
 )
 
 // The service composes the pairing QR itself, so every surface that shows one
@@ -36,7 +36,7 @@ func pairingHandler(t *testing.T, cfg config.Config) http.Handler {
 
 func pairingHandlerWithRuntime(t *testing.T, cfg config.Config, runtime config.RelayRuntime) http.Handler {
 	t.Helper()
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -432,7 +432,7 @@ func TestPairingStatusRemembersARedeemAfterTheTokenWouldHaveExpired(t *testing.T
 	cfg := testConfig("http://unused")
 	cfg.API.TrustedHosts = []string{"macbook.example.ts.net:8443"}
 	cfg.APIToken = "test-token-that-is-at-least-thirty-two-characters"
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
