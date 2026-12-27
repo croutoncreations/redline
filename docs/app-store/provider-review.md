@@ -6,6 +6,25 @@ permission for automated collection, display or redistribution. Keep an evidence
 each provider covering the exact method, data, audience and applicable terms or written approval.
 This review checked public documentation and code, without using customer accounts.
 
+## Codex and Claude subscriptions
+
+- [Codex App Server](https://developers.openai.com/codex/app-server/) documents allowance reads,
+  earned reset counts and details, and consuming an explicit credit with a retry key.
+  [Opt in per account](../codex-app-server.md). Keep the current setting until the installed
+  CLI reports the correct workspace, all expected windows, permission to use them and banked
+  credits with the details required for reminders. The CLI can cap the list. Do not switch
+  while a redemption is pending. Verify the outcome of any pending request first.
+  This option does not change the public announcement feeds or the collection of API grants.
+- [Claude Code status lines](https://code.claude.com/docs/en/statusline) can provide the
+  five-hour and weekly windows. The [optional helper](../claude-statusline.md) is limited to
+  display before the first full sample. It cannot replace authenticated reads for model
+  budgets, banked reset types, expiry and redemption. Confirm the permitted authentication
+  path under [Claude Code rules](https://code.claude.com/docs/en/legal-and-compliance).
+- The existing direct collectors remain available. Compare access and display against the
+  applicable [consumer](https://openai.com/policies/terms-of-use/) or
+  [business terms](https://openai.com/policies/services-agreement/) and any plan-specific
+  agreements. Do not infer permission from the technical availability of an endpoint.
+
 ## API credit grants
 
 - **OpenAI.** [The collector](../../internal/apicredits/client.go) uses the user's Platform

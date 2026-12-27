@@ -2,6 +2,8 @@
 
 The optional `redline-claude-statusline` command reads one [Claude Code status line event](https://code.claude.com/docs/en/statusline) from standard input. It prints the five-hour and seven-day percentages used and saves the two windows for the local Redline service. It works without a listener, extra API calls or a background process.
 
+Redline uses this reading for display while waiting for the first full usage snapshot. It stays marked stale for scheduling. Once a full sample exists, Redline keeps it, including model budgets and banked reset details. The helper does not replace the desktop's authenticated collector, authorize jobs or verify a redemption. A status line alone cannot determine either available grants or a model-specific allowance.
+
 ## Setup for one Claude Code profile
 
 Build the helper from the repository root and choose a private directory outside your projects. For example, on macOS or Linux run

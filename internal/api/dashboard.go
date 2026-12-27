@@ -21,6 +21,7 @@ import (
 	"github.com/croutoncreations/redline/internal/decision"
 	"github.com/croutoncreations/redline/internal/domain"
 	"github.com/croutoncreations/redline/internal/duet"
+	"github.com/croutoncreations/redline/internal/nativeusage"
 	"github.com/croutoncreations/redline/internal/primer"
 	"github.com/croutoncreations/redline/internal/resetsignal"
 	"github.com/croutoncreations/redline/internal/scheduler"
@@ -140,6 +141,23 @@ func pendingResetFor(state *resetsignal.State, id, provider string, now time.Tim
 	}
 	pending.Firesale = state.Firesale.Active && state.Firesale.AnnouncementKey == a.Key && slices.Contains(state.Firesale.Providers, id)
 	return pending
+}
+
+// showStatusLine supplies a display-only reading before the first complete
+// sample. It never replaces grant or model data and never enters the store.
+func (item *dashboardProvider) showStatusLine(ctx context.Context, p config.Provider, source nativeusage.ClaudeStatusLine) {
+	if item.Snapshot != nil || p.ClaudeStatusLineFile == "" {
+		return
+	}
+	reading, _, err := source.Fetch(ctx, p)
+	if err != nil {
+		return
+	}
+	reading.Account = item.ID
+	reading.SourceStale = true
+	item.Snapshot = &reading
+	item.SnapshotStale = true
+	item.Error = "Claude Code status line only. Waiting for full usage before scheduling."
 }
 
 // accountStatus condenses one account's collection state into a word every
@@ -593,6 +611,7 @@ func (s *Server) buildDashboard(ctx context.Context, fields map[string]bool) (da
 		if snapshotErr != nil {
 			if errors.Is(snapshotErr, store.ErrNotFound) {
 				item.Error = "No usage snapshot has been collected yet."
+				item.showStatusLine(ctx, configured, nativeusage.ClaudeStatusLine{Now: s.now, MaxAge: maxSnapshotAge})
 			} else {
 				item.Error = snapshotErr.Error()
 			}
@@ -615,6 +634,9 @@ func (s *Server) buildDashboard(ctx context.Context, fields map[string]bool) (da
 				// updates blocked upstream), however recently we asked.
 				item.SnapshotStale = true
 				item.Error = "OpenUsage reports this account's usage as out of date."
+				if configured.CodexAppServer {
+					item.Error = "Codex App Server did not confirm available usage. Check the active workspace and limits."
+				}
 			}
 		}
 		if primer.Supported(s.primer.Kind(id)) {

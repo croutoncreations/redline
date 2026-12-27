@@ -12,7 +12,10 @@ explain the demo in the notes.
 ## Notes (paste into App Review Information → Notes)
 
 ```text
-Redline for iPhone and iPad is a companion to Redline, a free, open-source app for macOS (https://croutonhq.com/redline, source: https://github.com/croutoncreations/redline). The Mac app monitors the user's own AI coding subscriptions and runs coding-agent jobs the user has queued. The iOS app displays that Mac's data and sends it commands. No Redline account is required. Jobs are created and executed on the computer. The mobile app never downloads or executes job code. Our optional services relay encrypted traffic and deliver notifications.
+Redline for iPhone and iPad is a companion to Redline, a free, open-source app for macOS (https://croutonhq.com/redline, source: https://github.com/croutoncreations/redline). No Redline account is required on the phone. The mobile app never downloads or executes job code.
+
+DATA AND CONTROL
+The iPhone and iPad app pairs with a computer controlled by the user. It never asks for AI provider passwords, session cookies or API keys. The desktop collects usage and reset information from the user's configured services and local tools. The mobile app displays that information and job output, and sends controls to the desktop. The desktop runs jobs, including work the user has configured to run around resets. The optional relay forwards end-to-end encrypted messages. The review demo uses synthetic data.
 
 HOW TO REVIEW WITHOUT A MAC
 1. Tap "Connect to hosted demo". A temporary computer with synthetic accounts is already signed in to our hosted relay. No credentials are needed. Open Usage, Queue and Runs. In Queue, open Tasks and toggle a simulated task.
