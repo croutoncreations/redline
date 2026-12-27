@@ -27,11 +27,12 @@ func iosRestrictedExecution(fields ...string) bool {
 // jobs ignore profile.Model entirely, so exclude direct agent invocations in
 // those commands while preserving unrelated user-authored scripts.
 func iosUnpinnedAgent(t domain.Task, p domain.ExecutionProfile) bool {
+	// A runtime-managed job can carry its own model outside this profile.
+	if t.RuntimeJobID != "" {
+		return true
+	}
 	switch strings.ToLower(strings.TrimSpace(p.HarnessType)) {
 	case "hermes", "pi", "opencode":
-		if t.RuntimeJobID != "" {
-			return true
-		}
 		provider, model, ok := strings.Cut(strings.ToLower(strings.TrimSpace(p.Model)), "/")
 		if !ok || !iosExplicitRoute(provider) || !iosExplicitRoute(model) {
 			return true
@@ -39,7 +40,7 @@ func iosUnpinnedAgent(t domain.Task, p domain.ExecutionProfile) bool {
 		for _, arg := range p.HarnessArgs {
 			name, _, _ := strings.Cut(arg, "=")
 			switch name {
-			case "-m", "--provider", "--model", "--models":
+			case "-m", "--provider", "--model", "--models", "--agent", "--config", "--config-file":
 				return true
 			}
 		}
@@ -55,9 +56,11 @@ func iosUnpinnedAgent(t domain.Task, p domain.ExecutionProfile) bool {
 }
 
 func iosExplicitRoute(value string) bool {
-	switch strings.TrimSpace(value) {
-	case "", "auto", "default":
-		return false
+	for _, part := range strings.Split(value, "/") {
+		switch strings.TrimSpace(part) {
+		case "", "auto", "default":
+			return false
+		}
 	}
 	return true
 }

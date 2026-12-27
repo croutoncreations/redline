@@ -168,12 +168,17 @@ func TestIOSUnpinnedExecutions(t *testing.T) {
 	defer db.Close()
 	s := NewServer(config.Config{Providers: map[string]config.Provider{"work": {Provider: "codex"}}}, db, time.Now)
 	defer s.push.Close()
+	if s.iosProfileMatches(ctx, domain.Task{ID: "job", ExecutionProfileID: "p", RuntimeJobID: "external"}, domain.ExecutionProfile{ID: "p", ProviderAccountID: "work", HarnessType: "codex-cli"}) {
+		t.Error("runtime job displayed despite unavailable controls")
+	}
 	for _, tt := range []struct {
 		harness, model, cmd string
 		args                []string
 		want                bool
 	}{
 		{"pi", "", "", nil, false},
+		{"pi", "openrouter/openrouter/auto", "", nil, false},
+		{"opencode", "openai/gpt-5", "", []string{"--agent=custom"}, false},
 		{"pi", "default", "", nil, false},
 		{"pi", "gpt-5", "", nil, false},
 		{"pi", "openai/gpt-5", "", nil, true},
