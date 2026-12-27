@@ -195,7 +195,13 @@ func (s *codexSession) call(method string, params any) (json.RawMessage, error) 
 			continue
 		}
 		// Never include the CLI's response, diagnostics or RPC error in a log.
-		if frame.ID == nil || *frame.ID != s.id || frame.Method != "" || frame.Error != nil || len(frame.Result) == 0 || frame.Result[0] != '{' {
+		if frame.ID == nil || *frame.ID != s.id || frame.Method != "" {
+			return nil, errCodexProtocol
+		}
+		if frame.Error != nil && frame.Result == nil && codexRateLimited(frame.Error) {
+			return nil, codexBackoff{}
+		}
+		if frame.Error != nil || len(frame.Result) == 0 || frame.Result[0] != '{' {
 			return nil, errCodexProtocol
 		}
 		// Some CLI versions include the selected workspace in account/read.
@@ -212,4 +218,51 @@ func (s *codexSession) call(method string, params any) (json.RawMessage, error) 
 		return nil, err
 	}
 	return nil, errCodexProtocol
+}
+
+// The usage manager applies its minimum retry delay when the server does
+// not supply one. Never copy arbitrary upstream error text into status.
+type codexBackoff struct{}
+
+func (codexBackoff) Error() string             { return "Codex app-server is overloaded or rate limited" }
+func (codexBackoff) RateLimited() bool         { return true }
+func (codexBackoff) RetryAfter() time.Duration { return 0 }
+
+// Recognize the documented overload code and structured CodexErrorInfo
+// variants only. Free-form messages can contain unrelated status numbers.
+func codexRateLimited(raw json.RawMessage) bool {
+	var rpc struct {
+		Code int
+		Data json.RawMessage
+	}
+	if json.Unmarshal(raw, &rpc) != nil {
+		return false
+	}
+	if rpc.Code == -32001 || rpc.Code == 429 {
+		return true
+	}
+	var data struct {
+		HTTPStatusCode int
+		CodexErrorInfo json.RawMessage
+	}
+	if json.Unmarshal(rpc.Data, &data) != nil {
+		return false
+	}
+	if data.HTTPStatusCode == 429 {
+		return true
+	}
+	var kind string
+	if json.Unmarshal(data.CodexErrorInfo, &kind) == nil {
+		return kind == "rateLimitExceeded" || kind == "serverOverloaded"
+	}
+	var info map[string]struct{ HTTPStatusCode int }
+	if json.Unmarshal(data.CodexErrorInfo, &info) != nil || len(info) != 1 {
+		return false
+	}
+	for _, variant := range []string{"httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected", "responseTooManyFailedAttempts"} {
+		if info[variant].HTTPStatusCode == 429 {
+			return true
+		}
+	}
+	return false
 }

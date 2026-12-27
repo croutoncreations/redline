@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/croutoncreations/redline/internal/config"
+	"github.com/croutoncreations/redline/internal/decision"
 )
 
 const appWindows = `{"limitId":"codex","primary":{"usedPercent":25,"windowDurationMins":300,"resetsAt":1800000200},"secondary":{"usedPercent":40,"windowDurationMins":10080,"resetsAt":1800030000}}`
@@ -75,11 +76,66 @@ func TestCodexAppServerPermission(t *testing.T) {
 		{strings.Replace(appReport, "true", "null", 1), true},
 		{strings.Replace(appReport, "true", "false", 1), true},
 		{strings.Replace(appReport, `"primary"`, `"spendControlReached":true,"primary"`, 1), true},
-		{strings.Replace(strings.Replace(appReport, "true", "false", 1), `"usedPercent":25`, `"usedPercent":100`, 1), false},
+		{strings.Replace(strings.Replace(appReport, "true", "false", 1), `"usedPercent":25`, `"usedPercent":100`, 1), true},
 	} {
 		s, _, err := decodeCodexLimits([]byte(tc.report), appNow())
 		if err != nil || s.SourceStale != tc.stale || len(s.BankedResetDetails) != 2 {
 			t.Errorf("stale=%v, details=%d, err=%v", s.SourceStale, len(s.BankedResetDetails), err)
+		}
+	}
+}
+
+func TestCodexAppServerWindowBounds(t *testing.T) {
+	for _, tc := range []struct {
+		reset, replace string
+		valid          bool
+	}{
+		{"1800000200", "1800018000", true},
+		{"1800030000", "1800604800", true},
+		{"1800000200", "1800021600", false},
+		{"1800030000", "1800691200", false},
+		{"1800030000", "253402300799", false},
+	} {
+		_, _, err := decodeCodexLimits([]byte(strings.Replace(appReport, tc.reset, tc.replace, 1)), appNow())
+		if (err == nil) != tc.valid {
+			t.Errorf("reset %s: %v", tc.replace, err)
+		}
+	}
+}
+
+func TestCodexAppServerDeniedCannotProjectDispatch(t *testing.T) {
+	r := strings.Replace(strings.Replace(appReport, "true", "false", 1), `"usedPercent":25`, `"usedPercent":100`, 1)
+	s, _, err := decodeCodexLimits([]byte(r), appNow())
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := decision.Input{Snapshot: s, Now: appNow(), MaxSnapshotAge: time.Minute, WindowWeeklyCost: .1, ForceFiresale: true}
+	if decision.Evaluate(input).Decision == decision.Admit || decision.ProjectTriggerAt(input, time.Hour) != nil {
+		t.Error("projected authorization from an exhausted short window")
+	}
+}
+
+func TestCodexAppServerRPCBackoff(t *testing.T) {
+	t.Setenv("CODEX_HOME", "")
+	for _, tc := range []struct {
+		rpc     string
+		limited bool
+	}{
+		{`{"code":-32001,"message":"private"}`, true},
+		{`{"code":-32603,"message":"private","data":{"httpStatusCode":429}}`, true},
+		{`{"code":-32603,"message":"private","data":{"codexErrorInfo":{"httpConnectionFailed":{"httpStatusCode":429}}}}`, true},
+		{`{"code":-32603,"message":"private","data":{"codexErrorInfo":"rateLimitExceeded"}}`, true},
+		{`{"code":-32603,"message":"private HTTP 429 unrelated"}`, false},
+		{`{"code":-32603,"message":"private","data":{"httpStatusCode":401}}`, false},
+	} {
+		c := fakeCodex(t, `read -r init; echo '{"id":1,"error":`+tc.rpc+`}'`)
+		_, raw, err := c.Fetch(t.Context(), config.Provider{Provider: "codex"})
+		var rate interface {
+			RateLimited() bool
+			RetryAfter() time.Duration
+		}
+		if err == nil || strings.Contains(err.Error(), "private") || len(raw) > 0 || (errors.As(err, &rate) && rate.RateLimited()) != tc.limited {
+			t.Errorf("expected limited=%t, got %v", tc.limited, err)
 		}
 	}
 }

@@ -66,7 +66,13 @@ func decodeCodexLimits(raw []byte, now time.Time) (decision.UsageSnapshot, []byt
 		if w == nil {
 			continue
 		}
-		if w.UsedPercent == nil || w.ResetsAt <= now.Unix() || w.ResetsAt > maxCodexUnixSecond || w.WindowDurationMins != 300 && w.WindowDurationMins != 10080 {
+		// Validate the duration before doing arithmetic. A far-future weekly
+		// deadline could otherwise force years of projected scheduler polls.
+		if w.WindowDurationMins != 300 && w.WindowDurationMins != 10080 {
+			return decision.UsageSnapshot{}, nil, errors.New("unsupported Codex app-server window")
+		}
+		// Allow one minute for server rounding and clock skew.
+		if w.UsedPercent == nil || w.ResetsAt <= now.Unix() || w.ResetsAt > now.Unix()+(w.WindowDurationMins+1)*60 {
 			return decision.UsageSnapshot{}, nil, errors.New("Codex app-server returned an expired or unsupported window")
 		}
 		dest := &payload.RateLimit.Primary
@@ -87,11 +93,9 @@ func decodeCodexLimits(raw []byte, now time.Time) (decision.UsageSnapshot, []byt
 	if err != nil {
 		return decision.UsageSnapshot{}, nil, err
 	}
-	// Backend permission is independent of the percentages. Null cannot
-	// authorize dispatch. Keep a known exhausted window usable for reset
-	// notifications and preflight checks even when normal usage is blocked.
-	blocked := b.SpendControlReached || b.RateLimitReachedType != "" || report.OrdinaryUsageAllowed != nil && !*report.OrdinaryUsageAllowed
-	s.SourceStale = report.OrdinaryUsageAllowed == nil || blocked && decision.ReachedLimit(s) == ""
+	// Even an exhausted window can roll forward in dispatch projections.
+	// Keep reset details but never infer a return to service from a clock.
+	s.SourceStale = report.OrdinaryUsageAllowed == nil || !*report.OrdinaryUsageAllowed || b.SpendControlReached || b.RateLimitReachedType != ""
 	s.ApplyBankedResets(report.RateLimitResetCredits.available(now))
 	return s, body, nil
 }
