@@ -88,7 +88,9 @@ func (s *Server) reconcileManualFiresalesLocked(ctx context.Context) ([]manualFi
 		reason := ""
 		if !sale.Deadline.After(s.now()) {
 			reason = "deadline_passed"
-		} else if sale.BaselineWeeklyResetsAt != nil {
+		} else if sale.BaselineWeeklyResetsAt != nil && sale.BaselineWeeklyResetsAt.After(sale.StartedAt) {
+			// A baseline already past at the start came from an out-of-date
+			// snapshot: the window that follows it is no reset during the sale.
 			provider, ok := s.cfg().Providers[sale.ProviderAccountID]
 			if ok {
 				snapshot, _, err := s.store.LatestSnapshot(ctx, sale.ProviderAccountID, provider.Provider)
