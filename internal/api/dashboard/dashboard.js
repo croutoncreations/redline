@@ -1445,9 +1445,31 @@ function contentText(content) {
 }
 // A message's content is a plain string or an array of blocks.
 function contentBlocks(content) { return Array.isArray(content) ? content : []; }
+// Antigravity's agy names its stream records with "event", not "type".
+function formattedAgyEvent(event) {
+  if (event.event === 'init') return `SESSION STARTED\n${event.init?.model || ''}`.trim();
+  if (event.event === 'step_update') {
+    const step = event.step_update || {};
+    if (step.step_type === 'tool') {
+      const error = step.tool_info?.error?.message;
+      return `TOOL · ${step.tool_name || step.tool_info?.name || 'call'}${error ? `\n${error}` : ''}`;
+    }
+    if (step.step_type === 'agent_response' && step.text_delta?.trim()) return `ASSISTANT\n${step.text_delta.trimEnd()}`;
+    return `STEP · ${title(step.step_type || 'update')}`;
+  }
+  if (event.event === 'result') {
+    const result = event.result || {};
+    const refused = (result.denied_actions || []).map(item => item?.action).filter(Boolean);
+    const text = [result.response?.trim(), result.error].filter(Boolean).join('\n') || '(no response)';
+    const usage = logUsage(result.usage);
+    return `RESULT · ${title(String(result.status || 'complete').toLowerCase())}\n${text}${refused.length ? `\nRefused: ${refused.join(' · ')}` : ''}${usage ? `\n${usage}` : ''}`;
+  }
+  return title(event.event);
+}
 function formattedLogLine(line) {
   let event;
   try { event = JSON.parse(line); } catch (_) { return line; }
+  if (!event.type && typeof event.event === 'string') return formattedAgyEvent(event);
   const type = event.type || 'event';
   if (type === 'muse.result') return `RESULT · Muse\n${event.output || '(no response)'}`;
   if (type === 'hermes.result') {

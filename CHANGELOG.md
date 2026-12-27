@@ -102,6 +102,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- The formatted log view in the web dashboard now shows Antigravity runs. Before, every line read
+  only `event`, hiding the reply, tool calls and errors; you had to switch to the raw view.
 - Claude Duet accounts now stay at one job at a time. A concurrency override (from the API, CLI or MCP) or `firesale_max_concurrent_runs` above 1 could start a second job, which Duet refuses. Such overrides are now rejected, stored ones are ignored, and a config that sets the firesale limit above 1 for Duet no longer loads.
 - `redline later - --tier expiring` (or anything else after `-`) now reports the extra argument.
   Before, it never read stdin and queued `- --tier expiring` as the task, losing the piped text.
