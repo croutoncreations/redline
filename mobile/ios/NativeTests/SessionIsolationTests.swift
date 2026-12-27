@@ -21,6 +21,17 @@ final class SessionIsolationTests: XCTestCase {
         await fulfillment(of: [handled, completed], timeout: 3, enforceOrder: true)
     }
 
+    func testUnavailableHostedSessionOffersOfflineDemoWithoutEnteringIt() async {
+        let model = AppModel(service: DemoService())
+        model.unpair()
+        await model.pair("invalid", hosted: true)
+        XCTAssertFalse(model.connected)
+        XCTAssertFalse(model.isDemo)
+        XCTAssertTrue(model.pairingError?.contains("Explore demo") == true)
+        await model.pair("invalid")
+        XCTAssertFalse(model.pairingError?.contains("Explore demo") == true)
+    }
+
     func testHostedQueueStartsOnPersonalAndPreservesExplicitSelection() throws {
         let view = try MobileJSON.decode(UsageView.self, from: #"{"providers":[{"id":"view","provider":"claude","label":"Status line"},{"id":"side","provider":"codex","label":"Side","stale":true},{"id":"codex-main","provider":"codex","label":"Personal"}]}"#)
         XCTAssertEqual(AppModel.queueAccount(in: view, selected: "", hosted: true), "codex-main")
@@ -464,6 +475,19 @@ extension SessionIsolationTests {
 }
 
 extension SessionIsolationTests {
+    func testAbsentSchedulingStatusNeverPermitsAnEdit() async throws {
+        let service = ControlledService()
+        let model = AppModel(service: service)
+        let initial = Task { await model.refreshUsage() }
+        await service.waitForRequest()
+        try await service.resolve(at: 0, empty: true)
+        await initial.value
+        XCTAssertFalse(model.snapshotStale)
+        XCTAssertFalse(model.supportsScheduling)
+        XCTAssertFalse(model.canSetScheduling(true))
+        XCTAssertFalse(model.canSetScheduling(false))
+    }
+
     func testAutomaticSchedulingRequiresFreshStateAndRechecksAfterChanging() async throws {
         let service = DemoService()
         let model = AppModel(service: service)

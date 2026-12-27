@@ -135,11 +135,26 @@ final class AppModel {
             try Task.checkCancellation()
             guard identity == generation else { return }
             if !hosted { try store.save(configuration) }
+            let core = CoreService(configuration: configuration)
+            // A broker can still redeem a pairing even if it predates the scoped API.
+            // Stay on the welcome screen so the caller releases the unused lease.
+            var preview: UsageView?
+            if hosted {
+                do { preview = try await core.usage() }
+                catch { await core.close(); throw error }
+                guard !Task.isCancelled, identity == generation else { await core.close(); return }
+            }
             hostedSession = hosted
-            attach(CoreService(configuration: configuration), pairing: configuration)
+            attach(core, pairing: configuration)
             isDemo = hosted
+            if let preview { acceptUsage(preview) }
         } catch is CancellationError { }
-        catch { pairingError = error.localizedDescription }
+        catch {
+            guard identity == generation, !Task.isCancelled else { return }
+            pairingError = hosted
+                ? HostedDemoBootstrap.BootstrapError.unavailable.localizedDescription
+                : error.localizedDescription
+        }
     }
     func startHostedDemo() async {
         guard let endpoint = demoEndpoint, !pairingBusy else { return }
