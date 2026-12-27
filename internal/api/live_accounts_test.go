@@ -649,3 +649,25 @@ func TestProfilesCannotTargetAnAccountLeavingAtTheNextRestart(t *testing.T) {
 		})
 	}
 }
+
+func TestPendingResetPinsCodexTransport(t *testing.T) {
+	s, db, _ := liveServer(t)
+	was := config.Provider{Provider: "codex", UsageSource: "native"}
+	before := s.cfg()
+	before.Providers = map[string]config.Provider{"main": was}
+	s.live.Store(&before)
+	if _, err := db.BeginBankedResetRedemption(t.Context(), store.BankedResetRedemption{ProviderAccountID: "main", ResetID: "credit", RequestID: "pending", Trigger: "automatic", CreatedAt: s.now()}); err != nil {
+		t.Fatal(err)
+	}
+	next := before
+	changed := was
+	changed.CodexAppServer = true
+	next.Providers = map[string]config.Provider{"main": changed}
+	if err := s.applyAccounts(next, nil); err == nil || !strings.Contains(err.Error(), "result isn't known") {
+		t.Fatalf("allowed pending transport change: %v", err)
+	}
+	if release, err := s.holdForRedemption(t.Context(), "main", changed, "manual"); err == nil {
+		release()
+		t.Fatal("spent with changed transport")
+	}
+}

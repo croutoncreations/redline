@@ -264,7 +264,9 @@ func accountIdentityConflicts(providers map[string]Provider, managed map[string]
 			// isolated; credits and Antigravity accounts are newer than that
 			// and are always refused, since a doubled balance or pool would
 			// be spent twice.
-			if managed != nil && !managed[id] && !managed[other] && !provider.IsAPICredits() && !provider.IsAntigravity() && !provider.IsMuse() && !provider.IsDuet() {
+			if managed != nil && !managed[id] && !managed[other] &&
+				!provider.CodexAppServer && !providers[other].CodexAppServer &&
+				!provider.IsAPICredits() && !provider.IsAntigravity() && !provider.IsMuse() && !provider.IsDuet() {
 				warnings = append(warnings, err.Error()+" (both show the same numbers)")
 				continue
 			}

@@ -8,7 +8,7 @@ usage_source: native
 codex_app_server: true
 ```
 
-Use this setting for one default Codex login. It follows the active login in `~/.codex`. A custom `CODEX_HOME`, API key login or a different OpenUsage card cannot select another account. Before switching logins, pause work for the old login and review which jobs and reset settings should follow the switch.
+Use this setting for one default Codex login. It follows the active login in `~/.codex`. A custom `CODEX_HOME`, API key login or a different OpenUsage card cannot select another account. Before changing the collector, check for any unconfirmed redemption and resolve it with the original configuration. Live reload blocks a switch for recent pending redemptions. A restart cannot recover the previous configuration. Restore it if a pending request reports a login mismatch. Before switching logins, pause work for the old login and review which jobs and reset settings should follow the switch.
 
 Redline starts a short-lived `codex app-server --listen stdio://` process. It requests `account/read` without proactive refresh, then `account/rateLimits/read`. The CLI manages its own sign-in. Redline keeps the usage windows and reported reset information. It discards account metadata and command diagnostics from these responses.
 

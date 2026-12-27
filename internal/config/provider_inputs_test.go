@@ -31,3 +31,14 @@ func TestProviderInputs(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexAppServerRequiresOneDefaultLogin(t *testing.T) {
+	for _, other := range []Provider{{Provider: "codex", UsageSource: "native"}, {Provider: "codex", CodexAppServer: true}, {Provider: "codex", UsageSource: "auto"}} {
+		for _, id := range []string{"a", "z"} {
+			accounts := map[string]Provider{id: {Provider: "codex", CodexAppServer: true}, "middle": other}
+			if _, err := accountIdentityConflicts(accounts, map[string]bool{}); err == nil {
+				t.Fatalf("accepted duplicate login: %s", id)
+			}
+		}
+	}
+}
