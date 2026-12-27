@@ -4,7 +4,8 @@ name: Homebrew drift
 # formula immediately, the cask after a 48-hour grace period (it is pushed by
 # hand once the DMG is built). On failure it opens a tracking issue, or
 # comments on the open one, so the reminder does not depend on who last edited
-# this workflow's schedule.
+# this workflow's schedule. The issue only says the tap lags when versions were
+# compared; a check that could not read them is tracked under its own title.
 
 on:
   schedule:
@@ -38,7 +39,12 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          title="Homebrew tap lags the latest release"
+          # The script names a file in an ::error:: line only after comparing it.
+          if grep -qE '^::error::(Formula|Casks)/' drift.txt; then
+            title="Homebrew tap lags the latest release"
+          else
+            title="Homebrew drift check could not compare versions"
+          fi
           fence='```'
           body="$(printf '%s\n\n%s\n%s\n%s\n\nSee docs/releasing.md, step 4.' "${RUN_URL}" "${fence}" "$(cat drift.txt)" "${fence}")"
           existing="$(gh issue list --repo "${GITHUB_REPOSITORY}" --state open --search "\"${title}\" in:title" --json number --jq '.[0].number // empty')"
