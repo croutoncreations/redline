@@ -1,6 +1,6 @@
 # Install Redline First
 
-This extension connects to the local [Redline app](https://github.com/croutoncreations/redline#install), which watches your AI subscription allowances and schedules queued coding-agent jobs.
+The [Redline Mac app](https://github.com/croutoncreations/redline#install) tracks Claude Code and Codex usage limits and runs queued jobs when you have quota to spare. Keep it running while you use these commands.
 
 1. [Download the signed macOS app](https://github.com/croutoncreations/redline/releases/latest), or run:
 
@@ -9,7 +9,7 @@ This extension connects to the local [Redline app](https://github.com/croutoncre
    ```
 
 2. Launch Redline from Applications. Connect an account and create an execution profile for your repository. Automatic dispatch stays off until you enable it.
-3. Open any Redline command in your launcher. Standard installations connect automatically.
+3. Open **Redline Status** to check your connection and remaining quota. Standard installations connect automatically.
 
 For a custom installation, set **Redline Service URL** to its HTTP loopback address and **API Token File** to the `api-token` file beside its configuration. The standard path is `~/Library/Application Support/Redline/api-token`. Enter the path, never the token or a provider credential.
 

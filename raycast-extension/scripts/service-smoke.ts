@@ -11,7 +11,7 @@ async function main() {
   const binary = process.env.REDLINE_BIN;
   if (!binary)
     throw new Error(
-      "Set REDLINE_BIN to a locally built Redline binary. See README.md.",
+      "Set REDLINE_BIN to a locally built Redline binary. See docs/raycast.md in the Redline repository.",
     );
   const root = await mkdtemp(join(tmpdir(), "redline-raycast-service-"));
   const tokenFile = join(root, "api-token");

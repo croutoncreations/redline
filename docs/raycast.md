@@ -20,7 +20,7 @@ download links, and the install command before any job can be saved.
 ## Install the extension
 
 This initial version is built from source and has not been published to the Raycast Store.
-From a checkout of this repository, with Node.js 22 or later and npm installed:
+From a checkout of this repository, with Node.js 22.14 or later and npm installed:
 
 ```bash
 cd raycast-extension
@@ -91,6 +91,8 @@ target in the fragment. The page clears the fragment, redeems the code in a same
 POST, then replaces the page with `/#/jobs/<encoded-id>` or `/#/runs/<encoded-id>`.
 The owner token stays out of the URL. A browser with a valid device cookie keeps its session.
 Demo services skip authentication. A client must never fall back to putting a bearer in a URL.
+A new browser profile or cleared cookies can create a new **Launcher browser** device.
+Use `redline devices list` and `redline devices revoke DEVICE_ID` to remove unused sessions.
 
 ## Verification
 
@@ -98,8 +100,13 @@ Run the smoke test with `REDLINE_LEGACY=1` when testing a service without secure
 links, such as v0.1.13. The default expects support and checks both target types.
 
 Run `npm run check` in `raycast-extension/` for type checks, unit tests, lint, and build.
-Run the actual service contract smoke test as described in the
-[extension README](../raycast-extension/README.md#build-and-develop).
+To test the actual Go API from the repository root, build the service and run the extension
+against a temporary synthetic demo. This requires no provider credentials or agent quota.
+
+```bash
+go build -o /tmp/redline-raycast-smoke ./cmd/redline
+REDLINE_BIN=/tmp/redline-raycast-smoke npm --prefix raycast-extension run test:service
+```
 
 On December 26, 2026, a disposable MacBroker Tart VM on macOS 26.6.2 ran Raycast
 2.15.0.0 with Pro and Tinycast 0.22.0. Both launchers displayed status and the queue

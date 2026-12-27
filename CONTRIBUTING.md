@@ -128,8 +128,8 @@ REDLINE_DUET_LIVE=submit-one go test ./internal/api -run '^TestDuetHiddenLiveDis
 The optional launcher extension lives in `raycast-extension/`. Run `npm ci` and
 `npm run check` there for type checking, client tests, linting, and a standalone build.
 `npm run dev` imports it into Raycast. The same built folder can be added to Tinycast.
-See [extension development and setup](raycast-extension/README.md) and
-[native launcher verification](docs/raycast.md). The dedicated extension CI workflow also
+See [user setup](raycast-extension/README.md) and
+[development and launcher verification](docs/raycast.md). The dedicated extension CI workflow also
 exercises the client against the real Go demo API without provider credentials.
 
 ### Menu-bar app

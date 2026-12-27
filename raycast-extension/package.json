@@ -2,7 +2,7 @@
   "$schema": "https://www.raycast.com/schemas/extension.json",
   "name": "redline",
   "title": "Redline",
-  "description": "Queue coding-agent jobs, search results, and check your remaining AI allowance with the Redline app on your Mac.",
+  "description": "Queue Claude Code and Codex jobs to run when you have quota to spare, check usage limits and reset times, and review results with the Redline Mac app.",
   "icon": "icon.png",
   "author": "jfox",
   "license": "MIT",
@@ -15,17 +15,23 @@
   ],
   "keywords": [
     "claude",
+    "claude code",
     "codex",
-    "agents",
+    "codex cli",
+    "usage limits",
     "quota",
-    "jobs",
-    "queue"
+    "reset times",
+    "coding agents",
+    "job queue",
+    "task scheduler",
+    "run history",
+    "logs"
   ],
   "commands": [
     {
       "name": "queue-job",
       "title": "Queue Redline Job",
-      "description": "Capture work for an existing execution profile. Redline schedules it when capacity is available.",
+      "description": "Choose a coding agent and repository, then queue a job or save a disabled draft for later.",
       "mode": "view",
       "arguments": [
         {
@@ -34,19 +40,48 @@
           "placeholder": "What should the agent do?",
           "required": false
         }
+      ],
+      "keywords": [
+        "create task",
+        "add job",
+        "schedule task",
+        "draft",
+        "coding agent",
+        "claude code",
+        "codex"
       ]
     },
     {
       "name": "search-jobs",
       "title": "Search Redline Jobs",
-      "description": "Search queued jobs and recent runs, read results, and open delivery links.",
-      "mode": "view"
+      "description": "Find jobs and recent runs, filter by status, and open results, logs, or delivery links.",
+      "mode": "view",
+      "keywords": [
+        "run history",
+        "results",
+        "logs",
+        "failed runs",
+        "artifacts",
+        "tasks"
+      ]
     },
     {
       "name": "status",
       "title": "Redline Status",
-      "description": "Check allowance, reset times, and why the scheduler is waiting. Pause or resume individual providers.",
-      "mode": "view"
+      "description": "Check quota and reset times for Claude Code and Codex, see why Redline is waiting, or pause automatic dispatch for one account.",
+      "mode": "view",
+      "keywords": [
+        "claude",
+        "claude code",
+        "codex",
+        "usage",
+        "limits",
+        "quota",
+        "reset",
+        "allowance",
+        "pause",
+        "resume"
+      ]
     }
   ],
   "preferences": [
