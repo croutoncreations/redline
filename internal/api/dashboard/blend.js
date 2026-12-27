@@ -493,7 +493,8 @@ function createDashboardLayout() {
         templateNote.hidden = false;
         syncSummary();
       } else if (prompt)
-        $("#task-name").value = prompt.split("\n")[0].slice(0, 72);
+        // By code point: slicing UTF-16 units can cut an emoji in half.
+        $("#task-name").value = Array.from(prompt.split("\n")[0]).slice(0, 72).join("");
       $("#task-prompt").value = prompt;
       reviewedDraft = { starter, text: draft.value };
       $("#task-name").focus();

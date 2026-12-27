@@ -69,6 +69,14 @@ export function searchMatcher(query: string) {
   return (text: string) => words.every((word) => text.includes(word));
 }
 
+// The service stores a run that stopped at the account's usage limit as
+// "failed" and requeues its job to resume. Show it as neither.
+export function runState(run: Run): string {
+  return run.state === "failed" && run.outcome === "usage_limit_waiting"
+    ? "usage limit"
+    : run.state;
+}
+
 export function buildSearchIndex(dashboard: SearchDashboard, runs: Run[]) {
   const providers = new Map(dashboard.providers.map((p) => [p.id, p]));
   const jobs = new Map(dashboard.tasks.map((job) => [job.id, job]));
@@ -95,6 +103,7 @@ export function buildSearchIndex(dashboard: SearchDashboard, runs: Run[]) {
       return {
         run,
         title,
+        state: runState(run),
         text: searchText(
           title,
           run.id,
@@ -285,9 +294,13 @@ export function jobMarkdown(
 }
 
 export function runMarkdown(run: Run, title: string): string {
+  const state = runState(run);
+  // A relabelled state already says what the outcome code says.
+  const outcome =
+    state === run.state && run.outcome !== run.state ? run.outcome : "";
   return [
     `# ${escapeMarkdown(title)}`,
-    `**State:** ${escapeMarkdown(run.state)}${run.outcome && run.outcome !== run.state ? ` · ${escapeMarkdown(run.outcome)}` : ""}`,
+    `**State:** ${escapeMarkdown(state)}${outcome ? ` · ${escapeMarkdown(outcome)}` : ""}`,
     `**Started:** ${dateTime(run.started_at)}${run.completed_at ? `\n\n**Finished:** ${dateTime(run.completed_at)}` : ""}`,
     `**Account:** ${escapeMarkdown(run.provider_account_id)} · **Run:** ${escapeMarkdown(run.id)}`,
     "## Result",

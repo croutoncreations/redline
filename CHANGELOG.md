@@ -24,7 +24,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   Search opens exact jobs and runs using short-lived, single-use browser codes. Run links
   preserve unread activity until you select Mark as Read. Opening a run in Activity still
   marks it read. The dashboard closes background streams and limits simultaneous live
-  connections in browsers that support Web Locks.
+  connections in browsers that support Web Locks. A run paused at the account's usage limit shows
+  as "usage limit" in the extension and its AI search, not as failed.
 
 - Open a failed job to retry it with its saved settings. The Queue shows job IDs, searches by status, and supports `[` and `]` for paging. Compact navigation marks unread Activity.
 - Review opens while Hermes jobs load and explains when an existing Hermes job takes precedence over the draft prompt.
@@ -121,6 +122,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Fixed
 
 - Cursor usage errors from OpenUsage no longer include the account's email address on the dashboard, on the phone, or in newly stored usage snapshots.
+- The optional Claude Code status line helper now prints at most one decimal place, so floating-point noise no longer shows as `56.00000000000001%`.
+
+- A job reviewed from the new dashboard's composer no longer gets a broken character at the end of its name when the 72-character limit falls inside an emoji.
 - `redline profile add` now rejects extra arguments. Before, `--file *.yaml` created only the first profile, silently ignored the other files and any flags after them, and reported success.
 - The phone web app no longer shows a pace surplus one point higher than the desktop dashboard: a 14% surplus read as "15% surplus".
 - The Android and iOS apps now state a configured API credits firesale window exactly. A 36h window read as "runs within 1 day of expiry"; it now reads "36 hours", matching the web dashboard.

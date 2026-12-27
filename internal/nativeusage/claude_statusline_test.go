@@ -208,3 +208,23 @@ func TestClaudeStatusLineConcurrentWriters(t *testing.T) {
 		t.Fatalf("expected 85%% used, got %v err=%v", got.Weekly.Remaining, err)
 	}
 }
+
+// Claude Code reports fractional percentages, so binary floating-point noise
+// (100*0.56 is 56.00000000000001) must not reach the terminal.
+func TestClaudeStatusLinePrintsReadablePercentages(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	now := time.Now().Truncate(time.Second)
+	source := ClaudeStatusLine{Now: func() time.Time { return now }}
+	for _, tc := range []struct{ five, seven, want string }{
+		{"7.000000000000001", "56.00000000000001", "5h 7% · 7d 56% used"},
+		{"0.00001", "99.99999999999999", "5h 0% · 7d 100% used"},
+		{"23.5", "41.2", "5h 23.5% · 7d 41.2% used"},
+	} {
+		input := fmt.Sprintf(`{"rate_limits":{"five_hour":{"used_percentage":%s,"resets_at":%d},"seven_day":{"used_percentage":%s,"resets_at":%d}}}`,
+			tc.five, now.Add(time.Hour).Unix(), tc.seven, now.Add(36*time.Hour).Unix())
+		got, err := source.Record(strings.NewReader(input), filepath.Join(t.TempDir(), "snapshot.json"))
+		if err != nil || got != tc.want {
+			t.Errorf("Record(%s, %s) = %q, %v; want %q", tc.five, tc.seven, got, err, tc.want)
+		}
+	}
+}

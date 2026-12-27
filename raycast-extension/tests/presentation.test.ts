@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { findWork, type RedlineReader } from "../src/lib/ai";
 import {
   dateTime,
   jobMarkdown,
@@ -218,4 +219,41 @@ test("Status labels a recorded decision with its own time and hides superseded d
     providerMarkdown(provider, dashboard),
     /Decided at:\*\* Not reported/,
   );
+});
+
+// The service stores a run that stopped at the account's usage limit as
+// "failed" and requeues its job to resume. It is waiting, not a failure.
+const limitedRun = {
+  id: "run-limited",
+  task_id: "task",
+  provider_account_id: "work",
+  state: "failed",
+  outcome: "usage_limit_waiting",
+  started_at: "2026-12-02T12:00:00Z",
+};
+
+test("a run paused at the usage limit is not presented as failed", () => {
+  const markdown = runMarkdown(limitedRun, "Nightly tidy");
+  assert.match(markdown, /\*\*State:\*\* usage limit\n/);
+  assert.doesNotMatch(markdown, /failed/);
+
+  const [entry] = buildSearchIndex({ ...dashboard, providers: [], tasks: [] }, [
+    limitedRun,
+  ]).runs;
+  assert.equal(entry.state, "usage limit");
+
+  assert.match(
+    runMarkdown({ ...limitedRun, outcome: "failed" }, "Nightly tidy"),
+    /\*\*State:\*\* failed\n/,
+  );
+});
+
+test("AI search does not report a run paused at the usage limit as failed", async () => {
+  const reader = {
+    dashboard: async () => ({ ...dashboard, providers: [], tasks: [] }),
+    runs: async () => [limitedRun],
+  } as unknown as RedlineReader;
+  const found = await findWork(reader, "run-limited");
+  assert.equal(found.runs?.[0].state, "usage limit");
+  assert.equal((await findWork(reader, "failed")).runs?.length, 0);
 });
