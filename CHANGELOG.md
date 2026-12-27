@@ -97,6 +97,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- **Retry job** on the dashboard's failed-job banner now follows the job's current account. After a failed job moved to another account, it could resume scheduling on the old, paused account, or leave the new one paused.
 - Editing a Hermes job keeps changes made while available jobs load. Retrying a failed job now confirms when scheduling will resume for the whole account and reports partial failures.
 - Mac alert settings require a local connection and reload after a save error so the switches reflect the stored preferences.
 

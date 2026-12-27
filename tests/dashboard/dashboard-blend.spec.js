@@ -229,6 +229,33 @@ test('a paused provider resumes before retrying a failed job', async ({
     )
     .toEqual(['/v1/providers/codex-main/resume', '/v1/tasks/audit-auth/retry']);
 });
+// A failed job stays failed when it is moved to another account's profile, so
+// the run that failed can name an account the retry will not use.
+for (const paused of ['claude-main', 'codex-main'])
+  test(`retrying a moved job follows its current account when ${paused} is paused`, async ({
+    page,
+  }) => {
+    const dashboard = dashboardFixture();
+    dashboard.runs[0].state = 'failed';
+    dashboard.runs[0].provider_account_id = 'claude-main';
+    dashboard.tasks[0].state = 'failed';
+    dashboard.providers.find((p) => p.id === paused).paused = true;
+    const resumes = paused === 'codex-main';
+    const state = await open(page, { dashboard });
+    await expect(page.locator('[data-failure-retry]')).toHaveText(
+      resumes ? 'Resume & retry' : 'Retry job',
+    );
+    page.on('dialog', (d) => d.accept());
+    await page.click('[data-failure-retry]');
+    await expect
+      .poll(() =>
+        state.requests.filter((r) => r.method === 'POST').map((r) => r.path),
+      )
+      .toEqual([
+        ...(resumes ? ['/v1/providers/codex-main/resume'] : []),
+        '/v1/tasks/audit-auth/retry',
+      ]);
+  });
 
 test('review requires a deliberate profile and exposes template timing and requirements', async ({
   page,
