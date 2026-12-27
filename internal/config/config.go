@@ -796,7 +796,7 @@ func validateAccountFields(name string, provider Provider) error {
 	if provider.IsMuse() && (provider.MuseIdentity == "" || source != "native" || provider.OpenUsageURL != "" || provider.OpenUsageCard != "" || provider.EffectiveMaxConcurrentRuns() != 1 || provider.FiresaleMaxConcurrentRuns > 1) {
 		return fmt.Errorf("Muse requires one linked native login and one concurrent run. Use redline account add ID --provider muse --muse-beta")
 	}
-	if provider.IsDuet() && (provider.DuetIdentity == "" || source != "native" || provider.OpenUsageURL != "" || provider.EffectiveMaxConcurrentRuns() != 1) {
+	if provider.IsDuet() && (provider.DuetIdentity == "" || source != "native" || provider.OpenUsageURL != "" || provider.EffectiveMaxConcurrentRuns() != 1 || provider.FiresaleMaxConcurrentRuns > 1) {
 		return fmt.Errorf("Duet requires one native login and one concurrent run. Use redline account add ID --provider duet --duet-beta")
 	}
 	if source != "auto" && source != "openusage" && source != "native" {
