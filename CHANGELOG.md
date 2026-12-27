@@ -103,6 +103,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- The formatted log view in the web dashboard now shows Antigravity runs. Before, every line read
+  only `event`, hiding the reply, tool calls and errors; you had to switch to the raw view.
 - A job waiting to resume after a usage limit now starts again when Claude Code can no longer open its earlier session. Current Claude Code versions report this in a form Redline did not recognize, so the job failed instead.
 - On iPhone and iPad, background notification actions now finish on the main thread to prevent a crash after the computer accepts an action.
 - The hosted demo opens Queue on the Personal sample account so reviewers can see queued jobs immediately.

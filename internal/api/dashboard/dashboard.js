@@ -1433,9 +1433,11 @@ async function openLogs(runID) {
 function logUsage(usage = {}) {
   const parts = [];
   if (usage.input_tokens != null || usage.input != null) parts.push(`${tokenNumber(usage.input_tokens ?? usage.input)} input`);
-  if (usage.cached_input_tokens != null || usage.cache_read_input_tokens != null) parts.push(`${tokenNumber(usage.cached_input_tokens ?? usage.cache_read_input_tokens)} cached`);
+  const cached = usage.cached_input_tokens ?? usage.cache_read_input_tokens ?? usage.cache_read_tokens;
+  if (cached != null) parts.push(`${tokenNumber(cached)} cached`);
   if (usage.output_tokens != null || usage.output != null) parts.push(`${tokenNumber(usage.output_tokens ?? usage.output)} output`);
-  if (usage.reasoning_output_tokens != null || usage.reasoning != null) parts.push(`${tokenNumber(usage.reasoning_output_tokens ?? usage.reasoning)} reasoning`);
+  const reasoning = usage.reasoning_output_tokens ?? usage.reasoning ?? usage.thinking_tokens;
+  if (reasoning != null) parts.push(`${tokenNumber(reasoning)} reasoning`);
   return parts.join(' · ');
 }
 function contentText(content) {
@@ -1445,9 +1447,31 @@ function contentText(content) {
 }
 // A message's content is a plain string or an array of blocks.
 function contentBlocks(content) { return Array.isArray(content) ? content : []; }
+// Antigravity's agy names its stream records with "event", not "type".
+function formattedAgyEvent(event) {
+  if (event.event === 'init') return `SESSION STARTED\n${event.init?.model || ''}`.trim();
+  if (event.event === 'step_update') {
+    const step = event.step_update || {};
+    if (step.step_type === 'tool') {
+      const error = step.tool_info?.error?.message;
+      return `TOOL · ${step.tool_name || step.tool_info?.name || 'call'}${error ? `\n${error}` : ''}`;
+    }
+    if (step.step_type === 'agent_response' && step.text_delta?.trim()) return `ASSISTANT\n${step.text_delta.trimEnd()}`;
+    return `STEP · ${title(step.step_type || 'update')}`;
+  }
+  if (event.event === 'result') {
+    const result = event.result || {};
+    const refused = (result.denied_actions || []).map(item => item?.action).filter(Boolean);
+    const text = [result.response?.trim(), result.error].filter(Boolean).join('\n') || '(no response)';
+    const usage = logUsage(result.usage);
+    return `RESULT · ${title(String(result.status || 'complete').toLowerCase())}\n${text}${refused.length ? `\nRefused: ${refused.join(' · ')}` : ''}${usage ? `\n${usage}` : ''}`;
+  }
+  return title(event.event);
+}
 function formattedLogLine(line) {
   let event;
   try { event = JSON.parse(line); } catch (_) { return line; }
+  if (!event.type && typeof event.event === 'string') return formattedAgyEvent(event);
   const type = event.type || 'event';
   if (type === 'muse.result') return `RESULT · Muse\n${event.output || '(no response)'}`;
   if (type === 'hermes.result') {
@@ -1486,9 +1510,27 @@ function formattedLogLine(line) {
   if (type === 'system') return `SYSTEM · ${title(event.subtype || 'event')}`;
   return `${title(type)}${event.subtype ? ` · ${title(event.subtype)}` : ''}`;
 }
+// agy streams one reply as several text_delta records of the same step; join them into one record.
+function joinedAgyDeltas(lines) {
+  const joined = [];
+  let reply = null;
+  for (const line of lines) {
+    let step = null;
+    try { const event = JSON.parse(line); if (!event.type && event.event === 'step_update') step = event.step_update; } catch (_) {}
+    const delta = step?.step_type === 'agent_response' && typeof step.text_delta === 'string';
+    if (delta && reply && reply.step_index === step.step_index) { reply.text_delta += step.text_delta; continue; }
+    reply = delta ? {...step} : null;
+    joined.push(reply ? {event: 'step_update', step_update: reply} : line);
+  }
+  return joined.map(item => typeof item === 'string' ? item : JSON.stringify(item));
+}
+// A record with unexpected field types shows as written instead of hiding the whole log.
+function safeFormattedLogLine(line) {
+  try { return formattedLogLine(line); } catch (_) { return line; }
+}
 function formatLogContent(content) {
   if (!content) return '(empty log)';
-  return content.split(/\r?\n/).filter(line => line.trim()).map(formattedLogLine).join('\n\n');
+  return joinedAgyDeltas(content.split(/\r?\n/).filter(line => line.trim())).map(safeFormattedLogLine).join('\n\n');
 }
 function renderLogContent() {
   $('#log-content').textContent = currentLogView === 'raw'
