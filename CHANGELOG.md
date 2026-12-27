@@ -24,7 +24,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   Search opens exact jobs and runs using short-lived, single-use browser codes. Run links
   preserve unread activity until you select Mark as Read. Opening a run in Activity still
   marks it read. The dashboard closes background streams and limits simultaneous live
-  connections in browsers that support Web Locks.
+  connections in browsers that support Web Locks. A run paused at the account's usage limit shows
+  as "usage limit" in the extension and its AI search, not as failed.
 
 - Open a failed job to retry it with its saved settings. The Queue shows job IDs, searches by status, and supports `[` and `]` for paging. Compact navigation marks unread Activity.
 - Review opens while Hermes jobs load and explains when an existing Hermes job takes precedence over the draft prompt.
