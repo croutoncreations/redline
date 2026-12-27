@@ -276,6 +276,22 @@ func TestLaterReadsTextFromStdinAndPrintsNoBypassExplanation(t *testing.T) {
 	}
 }
 
+// Flag parsing stops at "-", so anything after it used to become the task
+// text: stdin was never read, and the real prompt was lost.
+func TestLaterRejectsArgumentsAfterStdinDash(t *testing.T) {
+	for _, extra := range [][]string{{"--tier", "expiring"}, {"--json"}, {"and tests"}} {
+		api := &taskAPI{t: t, profiles: "[]"}
+		server := httptest.NewServer(api.handler())
+		var stdout, stderr bytes.Buffer
+		args := append([]string{"--api", server.URL, "later", "--profile", "p", "-"}, extra...)
+		exit := cli.RunWithInput(args, strings.NewReader("write the migration"), &stdout, &stderr, time.Now)
+		server.Close()
+		if exit == 0 || api.creates != 0 || !strings.Contains(stderr.String(), extra[0]) {
+			t.Errorf("%q after -: exit=%d creates=%d stderr=%q body=%#v", extra, exit, api.creates, stderr.String(), api.created)
+		}
+	}
+}
+
 func TestLaterDoesNotSilentlyUseDefaultProfile(t *testing.T) {
 	api := &taskAPI{t: t, profiles: "[]"}
 	server := httptest.NewServer(api.handler())

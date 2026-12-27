@@ -78,6 +78,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- `redline later - --tier expiring` (or anything else after `-`) now reports the extra argument.
+  Before, it never read stdin and queued `- --tier expiring` as the task, losing the piped text.
+
 - `redline account add`, `edit`, `add-profile`, `add-openai-credits` and `add-claude-credits` now
   stop at a stray argument, such as the second word of an unquoted `--label`. Before, they reported
   success but ignored every flag after it, including `--card` and `--dry-run`.
