@@ -1,6 +1,6 @@
-import { readFile } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import type {
   Dashboard,
   Job,
@@ -98,6 +98,34 @@ export class RedlineClient {
     this.credentialPath = tokenPath(options.tokenFile);
   }
 
+  // Keep in sync with internal/cli/launcher_socket.go. Never send the
+  // bearer to a TCP listener, even if an older app occupies the right port.
+  private async launcherSocket(): Promise<string> {
+    const root = dirname(this.credentialPath);
+    const directory = join(root, ".launcher");
+    const port = this.origin.match(/:(\d+)$/)?.[1] ?? "80";
+    const socket = join(directory, port + ".sock");
+    const uid = process.geteuid?.();
+    const [parent, dir, file] = await Promise.all([
+      lstat(root),
+      lstat(directory),
+      lstat(socket),
+    ]);
+    if (
+      uid === undefined ||
+      parent.uid !== uid ||
+      !parent.isDirectory() ||
+      (parent.mode & 0o022) !== 0 ||
+      dir.uid !== uid ||
+      !dir.isDirectory() ||
+      (dir.mode & 0o077) !== 0 ||
+      file.uid !== uid ||
+      file.isSymbolicLink()
+    )
+      throw new Error("Unsafe Redline launcher socket.");
+    return socket;
+  }
+
   private async credential(): Promise<string> {
     try {
       const token = (await readFile(this.credentialPath, "utf8")).trim();
@@ -113,11 +141,19 @@ export class RedlineClient {
   }
 
   async request<T>(path: string, method = "GET", body?: unknown): Promise<T> {
-    if (!path.startsWith("/v1/") || path.includes(".."))
+    // Reject only whole dot segments, including URL-encoded forms. Dots
+    // inside a Redline account ID are literal, as are dots in query values.
+    const pathname = path.split("?", 1)[0];
+    if (
+      !path.startsWith("/v1/") ||
+      pathname.includes("\\") ||
+      pathname.split("/").some((segment) => /^(?:\.|%2e){1,2}$/i.test(segment))
+    )
       throw new Error("Invalid Redline endpoint.");
     const token = await this.credential();
     try {
       const response = await localRequest(
+        await this.launcherSocket(),
         this.origin + path,
         token,
         method,
@@ -150,7 +186,7 @@ export class RedlineClient {
       // Transport exceptions can contain URLs or request details. Do not expose them.
       throw new RedlineError(
         "offline",
-        "Cannot reach Redline. Open the app, wait for its service to start, then retry. Check Service URL if you use a custom port.",
+        "Cannot reach Redline. Update and open Redline on this Mac. The extension requires its private launcher socket. Check Service URL and API Token File for custom installs.",
       );
     }
   }

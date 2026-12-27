@@ -93,7 +93,7 @@
       "type": "textfield",
       "required": false,
       "default": "http://127.0.0.1:7436",
-      "description": "Local HTTP loopback address. Start Redline first; install instructions are shown in every command when disconnected."
+      "description": "Local dashboard URL. The port selects the matching private launcher socket. Update and start Redline first."
     },
     {
       "name": "tokenFile",

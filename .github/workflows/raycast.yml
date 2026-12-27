@@ -6,6 +6,7 @@ on:
     paths:
       - 'raycast-extension/**'
       - 'internal/api/**'
+      - 'internal/cli/**'
       - 'internal/domain/**'
       - 'internal/decision/**'
       - '.github/workflows/raycast.yml'
@@ -14,6 +15,7 @@ on:
     paths:
       - 'raycast-extension/**'
       - 'internal/api/**'
+      - 'internal/cli/**'
       - 'internal/domain/**'
       - 'internal/decision/**'
       - '.github/workflows/raycast.yml'

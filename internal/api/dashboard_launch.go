@@ -1,6 +1,7 @@
 package api
 
 import (
+	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -15,7 +16,10 @@ type dashboardLaunches struct {
 
 func (s *Server) createDashboardLaunch(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !loopbackHost(r.Host) || !loopbackRemote(r.RemoteAddr) {
+	// Only code issuance also accepts the private launcher listener.
+	// LocalAddrContextKey comes from net/http, never from a request header.
+	_, unix := r.Context().Value(http.LocalAddrContextKey).(*net.UnixAddr)
+	if !loopbackHost(r.Host) || (!unix && !loopbackRemote(r.RemoteAddr)) {
 		http.Error(w, "local launch only", http.StatusForbidden)
 		return
 	}
@@ -99,6 +103,8 @@ func (s *Server) serveDashboardLaunch(w http.ResponseWriter, r *http.Request) bo
 	if p.viaCookie && p.deviceID != "" {
 		s.setDashboardSessionCookie(w, r, p.token)
 	} else {
+		// A link grants ordinary browser access. Keep Mac settings and
+		// automatic reset use behind the separate local dashboard sign-in.
 		token, _, err := s.newDeviceSession(r, "Launcher browser", "browser")
 		if err != nil {
 			writeError(w, err)

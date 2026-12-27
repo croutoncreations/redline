@@ -10,9 +10,16 @@ import {
   type IncomingMessage,
   type ServerResponse,
 } from "node:http";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  writeFile,
+  rm,
+  symlink,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import {
   RedlineClient,
@@ -27,14 +34,17 @@ const TOKEN = "synthetic-test-credential-not-a-real-secret";
 async function fixture(
   handle: (request: IncomingMessage, response: ServerResponse) => void,
 ) {
-  const directory = await mkdtemp(join(tmpdir(), "redline-raycast-"));
+  const directory = await mkdtemp(join(tmpdir(), "rl-"));
   const credential = join(directory, "api-token");
   await writeFile(credential, TOKEN + "\n", { mode: 0o600 });
   const server = createServer(handle);
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  assert(address && typeof address !== "string");
-  const origin = `http://127.0.0.1:${address.port}`;
+  const sockets = join(directory, ".launcher");
+  await mkdir(sockets, { mode: 0o700 });
+  const origin = "http://127.0.0.1:7436";
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(join(sockets, "7436.sock"), resolve);
+  });
   return {
     client: new RedlineClient({
       apiUrl: origin,
@@ -50,6 +60,58 @@ async function fixture(
     },
   };
 }
+
+test("an unrelated HTTP listener never receives requests when the launcher socket is missing", async () => {
+  let hits = 0;
+  const other = createServer((_req, res) => {
+    hits++;
+    res.end("{}");
+  });
+  await new Promise<void>((resolve) => other.listen(0, "127.0.0.1", resolve));
+  const address = other.address();
+  assert(address && typeof address !== "string");
+  const directory = await mkdtemp(join(tmpdir(), "rl-"));
+  try {
+    const tokenFile = join(directory, "api-token");
+    await writeFile(tokenFile, TOKEN, { mode: 0o600 });
+    const client = new RedlineClient({
+      apiUrl: "http://127.0.0.1:" + address.port,
+      tokenFile,
+    });
+    await assert.rejects(client.dashboard(), /Update and open Redline/);
+    await assert.rejects(
+      client.createJob({ prompt: "test", profile: "x" }),
+      /private launcher socket/,
+    );
+    assert.equal(hits, 0);
+  } finally {
+    await new Promise<void>((resolve) => other.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("refuses a shared launcher directory or a symlink to a socket", async () => {
+  let hits = 0;
+  const f = await fixture((_req, res) => {
+    hits++;
+    res.end("{}");
+  });
+  const directory = join(dirname(f.credential), ".launcher");
+  try {
+    await chmod(directory, 0o755);
+    await assert.rejects(f.client.runs(), /Cannot reach/);
+    await chmod(directory, 0o700);
+    await symlink(join(directory, "7436.sock"), join(directory, "7437.sock"));
+    const client = new RedlineClient({
+      apiUrl: "http://127.0.0.1:7437",
+      tokenFile: f.credential,
+    });
+    await assert.rejects(client.runs(), /Cannot reach/);
+    assert.equal(hits, 0);
+  } finally {
+    await f.close();
+  }
+});
 
 test("only accepts local service origins before reading any credential", () => {
   for (const input of [
@@ -563,4 +625,25 @@ test("AI distinguishes prior decisions, missing policy and ordinary waits withou
   assert.equal(waiting.state, "Waiting for a decision");
   assert.equal(stale.state, "Stale data");
   assert.equal(stale.decided_at, undefined);
+});
+
+test("account IDs may contain consecutive dots but path traversal stays blocked", async (t) => {
+  const requests: string[] = [];
+  const f = await fixture((req, res) => {
+    requests.push(req.method + " " + req.url);
+    res.writeHead(204).end();
+  });
+  t.after(f.close);
+  await f.client.setPaused("claude..work", true);
+  await f.client.setPaused("claude..work", false);
+  for (const segment of [".", "..", "%2e", ".%2E", "%2e%2e", "%2E."]) {
+    await assert.rejects(
+      f.client.request("/v1/providers/" + segment + "/pause"),
+      /Invalid Redline endpoint/,
+    );
+  }
+  assert.deepEqual(requests, [
+    "POST /v1/providers/claude..work/pause",
+    "POST /v1/providers/claude..work/resume",
+  ]);
 });

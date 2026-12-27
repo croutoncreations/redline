@@ -32,9 +32,29 @@ for (const newLayout of [true, false]) {
     await expect(page.locator('#run-result')).toContainText(run.summary);
     await expect(page.locator('#run-result a')).toHaveAttribute('href', run.artifacts[0].url);
     await expect(page.locator('#log-content')).toContainText('ok');
-    expect(state.requests.map(item => item.path)).toEqual(['/v1/runs/' + encodeURIComponent(run.id) + '/read']);
+    expect(state.requests).toEqual([]);
+    await page.reload();
+    await expect(page.locator('#log-content')).toContainText('ok');
+    expect(state.requests).toEqual([]);
+    const mark = page.getByRole('button', { name: 'Mark as Read', exact: true });
+    await mark.click();
+    await expect(mark).toBeHidden();
+    expect(state.requests.map(item => [item.method, item.path])).toEqual([['POST', '/v1/runs/' + encodeURIComponent(run.id) + '/read']]);
   });
 }
+
+test('linked runs only offer acknowledgement for unread, finished activity', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  dashboard.runs[0].activity_read_at = new Date().toISOString();
+  dashboard.runs.push({ ...dashboard.runs[0], id: 'running', state: 'running', activity_read_at: null });
+  const state = await loadDashboard(page, { dashboard, hash: '#/runs/run-1' });
+  await expect(page.locator('#log-context')).toContainText('run-1');
+  await expect(page.locator('#mark-run-read')).toBeHidden();
+  await page.evaluate(() => { location.hash = '/runs/running'; });
+  await expect(page.locator('#log-context')).toContainText('running');
+  await expect(page.locator('#mark-run-read')).toBeHidden();
+  expect(state.requests).toEqual([]);
+});
 
 test('dashboard tabs and record links can share the hash without showing route errors', async ({ page }) => {
   await loadDashboard(page, { newLayout: true, hash: '#Usage' });
@@ -2142,6 +2162,42 @@ test('concurrent windows poll while the live stream is occupied and take it over
   await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
   expect(await page.evaluate(() => window.__released && window.__redlineEventSources[0].closed)).toBe(true);
 });
+
+for (const status of [200, 503]) {
+  test(`a stale poll cannot replace the new stream or show an error (HTTP ${status})`, async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'locks', {value: {
+        async request(name, options, run) { await run(window.__lockAvailable ? {} : null); },
+      }});
+    });
+    const state = await loadDashboard(page);
+    await expect(page.locator('#live-pill')).toHaveText('polling');
+    await page.evaluate(() => {
+      const original = window.fetch;
+      window.fetch = (url, options) => url !== '/v1/dashboard' ? original(url, options)
+        : new Promise(resolve => { window.__finishPoll = resolve; });
+    });
+    await page.clock.fastForward(10001);
+    await page.evaluate(async ({ dashboard, status }) => {
+      window.dispatchEvent(new Event('pagehide'));
+      window.__lockAvailable = true;
+      window.dispatchEvent(new Event('pageshow'));
+      window.__redlineEventSources[0].emit('dashboard', {
+        ...dashboard, health: { ...dashboard.health, active_runs: 987 },
+      });
+      window.__finishPoll({ ok: status === 200, status, json: async () => dashboard });
+      // Wait one task for the poll and reconnect callbacks to settle.
+      await new Promise(resolve => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = resolve;
+        channel.port2.postMessage(null);
+      });
+    }, {dashboard: state.dashboard, status});
+    await expect(page.locator('#active-runs')).toHaveText('987');
+    await expect(page.locator('#error-banner')).toBeHidden();
+    await expect(page.locator('#live-pill')).toHaveText('live');
+  });
+}
 
 test('launcher exchange strips the one-use code before redeeming and preserves the encoded target', async ({ page }) => {
   const code = 'a'.repeat(43);

@@ -116,7 +116,7 @@ brew install --cask croutoncreations/tap/redline
 
 ## Already installed?
 
-Open Redline and leave it running. For a headless installation, start your existing Redline service. In this extension's preferences, match the **Service URL** and **API Token File** to that service.
+Update Redline and leave it running. This extension requires a service with a private launcher socket. Earlier releases cannot connect. In this extension's preferences, match the **Service URL** and **API Token File** to that service.
 
 The standard token file is \`~/Library/Application Support/Redline/api-token\`. Custom installations keep \`api-token\` beside their selected configuration. Enter its path, never a Claude or Codex credential.
 

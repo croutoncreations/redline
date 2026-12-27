@@ -11,6 +11,7 @@ function configValue(value: string): string {
 // Use the same bounded, non-redirecting system transport in both launchers.
 // The credential and payload travel through stdin, never process arguments.
 export function localRequest(
+  socket: string,
   url: string,
   token: string,
   method: string,
@@ -39,9 +40,13 @@ export function localRequest(
   }
   return new Promise((resolve, reject) => {
     // --disable must be first: ignore ~/.curlrc, including any redirect options.
-    const child = spawn("/usr/bin/curl", ["--disable", "--config", "-"], {
-      stdio: ["pipe", "pipe", "pipe"],
-    });
+    const child = spawn(
+      "/usr/bin/curl",
+      ["--disable", "--unix-socket", socket, "--config", "-"],
+      {
+        stdio: ["pipe", "pipe", "pipe"],
+      },
+    );
     const chunks: Buffer[] = [];
     let size = 0;
     let finished = false;

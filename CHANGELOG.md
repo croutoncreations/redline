@@ -15,8 +15,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   delivery links, and view allowance and scheduler explanations with per-provider pause/resume.
   Every disconnected command includes Redline download and setup instructions. The extension
   connects to the existing local API and leaves dispatch decisions with the service.
-  Search opens exact jobs and runs using short-lived, single-use browser codes. Earlier services
-  use launcher previews. The dashboard closes background streams and limits simultaneous live
+  The extension requires an updated service with a private launcher socket for API requests.
+  Search opens exact jobs and runs using short-lived, single-use browser codes. Run links
+  preserve unread activity until you select Mark as Read. Opening a run in Activity still
+  marks it read. The dashboard closes background streams and limits simultaneous live
   connections in browsers that support Web Locks.
 
 - Open a failed job to retry it with its saved settings. The Queue shows job IDs, searches by status, and supports `[` and `]` for paging. Compact navigation marks unread Activity.

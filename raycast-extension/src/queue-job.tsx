@@ -107,8 +107,9 @@ export default function QueueJob(
       await LocalStorage.setItem("last-profile", profile).catch(
         () => undefined,
       );
-      setPrompt("");
-      setName("");
+      // The form remains editable while the submitted job is being saved.
+      setPrompt((current) => (current === input.prompt ? "" : current));
+      setName((current) => (current === input.name ? "" : current));
       setPromptError(undefined);
       await showToast({
         style: Toast.Style.Success,

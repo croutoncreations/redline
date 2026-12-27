@@ -6,7 +6,9 @@ and agent execution with Redline.
 
 ## Start with Redline
 
-The extension needs Redline installed and running. [Download the signed macOS app](https://github.com/croutoncreations/redline/releases/latest), or run:
+**Requires an updated Redline service with a private launcher socket.** Releases through
+v0.1.14 cannot connect. Until a release includes this change, [build from source](../CONTRIBUTING.md)
+using the same checkout as the extension. Once available, [download the signed macOS app](https://github.com/croutoncreations/redline/releases/latest), or run:
 
 ```bash
 brew install --cask croutoncreations/tap/redline
@@ -42,12 +44,18 @@ access on its first connection.
 
 ## Connect
 
-Standard app installations connect automatically to `http://127.0.0.1:7436`, using
+The default dashboard URL is `http://127.0.0.1:7436`. The extension sends API requests
+only through `.launcher/<port>.sock` in the configuration directory. It never sends the
+owner token over TCP. The default token path is
 `~/Library/Application Support/Redline/api-token`. If you use a custom configuration location,
 set **API Token File** to the `api-token` beside that configuration. If you changed the service's
 port, set **Redline Service URL** to match. Enter the file path, never a provider credential.
 
-The first version supports local HTTP loopback services. For remote access, continue using
+The service must listen on loopback. Keep the configuration directory owned by your
+user and closed to writes by other users. Redline creates a private `.launcher` directory
+(mode `0700`). If the socket cannot be created, the service logs a warning and the extension
+stays disconnected. For a long custom path, try a shorter configuration directory because
+macOS limits Unix socket path lengths. For remote access, continue using
 Redline's [mobile dashboard](mobile.md) or other supported clients.
 
 ## Use
@@ -58,9 +66,10 @@ Redline's [mobile dashboard](mobile.md) or other supported clients.
   you to enable them in Redline. An enabled job may start immediately if automatic dispatch is
   on and admission rules permit it.
 - **Search Redline Jobs:** search job definitions and the latest 100 runs, filter by state,
-  read result summaries, open delivery links, and inspect recent logs. On a service advertising `dashboard_launch: "v1"`
-  in `/v1/health`, Enter opens the exact job or run in the web dashboard. Earlier versions,
-  including v0.1.13, open an in-launcher preview. Use the menu bar app to sign in if needed.
+  read result summaries, open delivery links, and inspect recent logs. Press Return to open the exact job
+  or run in the web dashboard. Opening or reloading a link preserves unread activity.
+  Select **Mark as Read** on the linked run to acknowledge it. Opening a run directly
+  from Activity continues to mark it read.
 - **Redline Status:** inspect remaining allowance, reset times, active runs, and the reason
   Redline is waiting or running. Pause/resume affects one provider's automatic dispatch;
   it does not stop an active run or enable the global scheduler.
@@ -92,12 +101,12 @@ POST, then replaces the page with `/#/jobs/<encoded-id>` or `/#/runs/<encoded-id
 The owner token stays out of the URL. A browser with a valid device cookie keeps its session.
 Demo services skip authentication. A client must never fall back to putting a bearer in a URL.
 A new browser profile or cleared cookies can create a new **Launcher browser** device.
+This session can manage jobs and view results. By default, it cannot change Mac alerts
+or enable automatic use of banked resets. For full local settings, choose **Open in Browser**
+in the Redline menu bar app or run `redline dashboard`.
 Use `redline devices list` and `redline devices revoke DEVICE_ID` to remove unused sessions.
 
 ## Verification
-
-Run the smoke test with `REDLINE_LEGACY=1` when testing a service without secure dashboard
-links, such as v0.1.13. The default expects support and checks both target types.
 
 Run `npm run check` in `raycast-extension/` for type checks, unit tests, lint, and build.
 To test the actual Go API from the repository root, build the service and run the extension
@@ -107,6 +116,13 @@ against a temporary synthetic demo. This requires no provider credentials or age
 go build -o /tmp/redline-raycast-smoke ./cmd/redline
 REDLINE_BIN=/tmp/redline-raycast-smoke npm --prefix raycast-extension run test:service
 ```
+
+On December 27, 2026, all three commands in Tinycast 0.22.0 on a disposable macOS
+26.6.2 VM received successful authenticated responses over the private socket. Temporary
+diagnostics verified the requests and the status refresh. This check did not exercise
+the UI or a native Raycast session.
+
+### Historical coverage before the private socket requirement
 
 On December 26, 2026, a disposable MacBroker Tart VM on macOS 26.6.2 ran Raycast
 2.15.0.0 with Pro and Tinycast 0.22.0. Both launchers displayed status and the queue

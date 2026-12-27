@@ -65,7 +65,7 @@ async function applyDashboardRoute() {
     if (!match) throw new Error('Invalid link. Open a job or run from search again.');
     const id = decodeURIComponent(match[2]);
     if (!id.trim()) throw new Error('The link is missing a job or run ID.');
-    const opened = match[1] === 'jobs' ? await openTask(id, '', isCurrent) : await openLogs(id, isCurrent);
+    const opened = match[1] === 'jobs' ? await openTask(id, '', isCurrent) : await openLogs(id, { isCurrent, acknowledge: false });
     if (opened === false && isCurrent()) dashboardRouteError = $('#error-banner').textContent;
   } catch (error) {
     if (!isCurrent()) return;
@@ -1438,7 +1438,7 @@ function render(data) {
   if (!document.body.classList.contains('efficiency-page')) considerFirstRun(data).catch(() => {});
   applyDashboardRoute();
 }
-async function openLogs(runID, isCurrent = () => true) {
+async function openLogs(runID, { isCurrent = () => true, acknowledge = true } = {}) {
   let run;
   try {
     run = latestRuns.find(item => item.id === runID) || await apiRequest(`/v1/runs/${encodeURIComponent(runID)}`);
@@ -1466,12 +1466,30 @@ async function openLogs(runID, isCurrent = () => true) {
   $('#logs-dialog').showModal();
   document.querySelectorAll('.log-tabs button[data-stream]').forEach(b => setToggleActive(b,b.dataset.stream === 'stdout'));
   document.querySelectorAll('[data-log-view]').forEach(b => setToggleActive(b,b.dataset.logView === currentLogView));
-  if (run && !run.activity_read_at && (run.state === 'completed' || run.state === 'failed')) {
-    apiRequest(`/v1/runs/${encodeURIComponent(runID)}/read`,{method:'POST'}).then(() => {
+  // A saved URL may be opened by another site, a reload, or browser history.
+  // Only an explicit dashboard action should acknowledge shared activity.
+  const mark = $('#mark-run-read');
+  const unread = !run.activity_read_at && (run.state === 'completed' || run.state === 'failed');
+  mark.hidden = !unread || acknowledge;
+  mark.disabled = false;
+  mark.textContent = 'Mark as Read';
+  async function markRead() {
+    if (mark.disabled || currentRun !== runID || !isCurrent()) return;
+    mark.disabled = true;
+    try {
+      await apiRequest(`/v1/runs/${encodeURIComponent(runID)}/read`, {method:'POST'});
       run.activity_read_at = new Date().toISOString();
+      if (currentRun === runID) mark.hidden = true;
       refresh();
-    }).catch(() => {});
+    } catch {
+      if (currentRun !== runID || !isCurrent()) return;
+      mark.disabled = false;
+      mark.hidden = false;
+      mark.textContent = 'Could not mark as read. Retry';
+    }
   }
+  mark.onclick = markRead;
+  if (unread && acknowledge) markRead();
   await loadLog('stdout');
 }
 function logUsage(usage = {}) {
@@ -2630,17 +2648,19 @@ async function deleteTask() {
   try { await apiRequest(`/v1/tasks/${encodeURIComponent(id)}`,{method:'DELETE'}); $('#task-dialog').close(); await refresh(); }
   catch (error) { showTaskError(error.message); }
 }
-async function refresh() {
-  const button = $('#refresh'); button.disabled = true;
+async function refresh(poll = null) {
+  const button = $('#refresh');
+  if (!poll) button.disabled = true;
   try {
     const response = await fetch('/v1/dashboard',{headers:{Accept:'application/json'}}), data = await response.json();
     if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
-    render(data);
+    if (!poll || poll === liveConnection) render(data);
     return '';
   } catch (error) {
+    if (poll && poll !== liveConnection) return '';
     $('#error-banner').hidden = false; $('#error-banner').textContent = `Dashboard refresh failed: ${error.message}`;
     return error.message;
-  } finally { button.disabled = false; }
+  } finally { if (!poll) button.disabled = false; }
 }
 // Hidden tabs must release their HTTP/1 connection. The server sends a
 // fresh snapshot immediately on reconnect, including after a bfcache restore.
@@ -2667,7 +2687,7 @@ function connectLive() {
       pill.textContent = 'polling';
       connection.retry = setTimeout(async () => {
         if (connection !== liveConnection) return;
-        await refresh();
+        await refresh(connection);
         if (connection !== liveConnection) return;
         disconnectLive();
         connectLive();
@@ -2712,7 +2732,7 @@ document.addEventListener('visibilitychange', connectLive);
 window.addEventListener('pagehide', disconnectLive);
 window.addEventListener('pageshow', connectLive);
 
-$('#refresh').addEventListener('click',refresh);
+$('#refresh').addEventListener('click',() => refresh());
 $('#new-task').addEventListener('click',async () => {
   try {
     await loadProfiles(true);

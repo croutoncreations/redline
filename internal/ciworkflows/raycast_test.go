@@ -1,6 +1,7 @@
 package ciworkflows
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -12,7 +13,19 @@ func TestRaycastChecksExtensionAndLocalService(t *testing.T) {
 			Run       string `yaml:"run"`
 		} `yaml:"steps"`
 	}
-	target := load(t, "raycast.yml").Jobs["extension"]
+	wf := load(t, "raycast.yml")
+	var events map[string]struct {
+		Paths []string `yaml:"paths"`
+	}
+	if err := wf.On.Decode(&events); err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range []string{"pull_request", "push"} {
+		if !slices.Contains(events[event].Paths, "internal/cli/**") {
+			t.Fatalf("%s must check launcher socket changes", event)
+		}
+	}
+	target := wf.Jobs["extension"]
 	if err := target.Decode(&job); err != nil {
 		t.Fatal(err)
 	}

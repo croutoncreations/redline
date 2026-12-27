@@ -13,12 +13,8 @@ async function main() {
     throw new Error(
       "Set REDLINE_BIN to a locally built Redline binary. See docs/raycast.md in the Redline repository.",
     );
-  const root = await mkdtemp(join(tmpdir(), "redline-raycast-service-"));
-  const tokenFile = join(root, "api-token");
-  // Demo mode does not authenticate; a synthetic credential exercises the client file path.
-  await writeFile(tokenFile, "synthetic-demo-client-token-not-a-secret\n", {
-    mode: 0o600,
-  });
+  const root = await mkdtemp(join(tmpdir(), "rl-"));
+  const tokenFile = join(root, "demo", "api-token");
   const child = spawn(
     binary,
     [
@@ -47,9 +43,9 @@ async function main() {
         clearTimeout(timer);
         reject(error);
       });
-      child.on("exit", (code) => {
+      child.on("exit", (code, signal) => {
         clearTimeout(timer);
-        reject(new Error(`Demo exited ${code}: ${stderr}`));
+        reject(new Error(`Demo exited ${signal ?? code}: ${stderr}`));
       });
       child.stdout.on("data", (chunk) => {
         output += chunk.toString();
@@ -59,6 +55,10 @@ async function main() {
           resolve(match[1]);
         }
       });
+    });
+    // Demo mode does not authenticate; a synthetic credential exercises the client file path.
+    await writeFile(tokenFile, "synthetic-demo-client-token-not-a-secret\n", {
+      mode: 0o600,
     });
     const client = new RedlineClient({ apiUrl: origin, tokenFile });
     const [dashboard, profiles, runs] = await Promise.all([
@@ -115,32 +115,22 @@ async function main() {
     assert.equal(queued.enabled, true);
     const updated = await client.dashboard("search");
     assert(await client.isDemo());
-    const links = await client.supportsLinks();
-    assert.equal(links, process.env.REDLINE_LEGACY !== "1");
-    if (links) {
-      for (const [kind, id] of [
-        ["jobs", draft.id],
-        ["runs", runs[0].id],
-      ] as const) {
-        await client.openDashboard(
-          async (url) => {
-            assert.equal(
-              url,
-              origin + "/#/" + kind + "/" + encodeURIComponent(id),
-            );
-          },
-          { kind, id },
-        );
-      }
-    } else {
-      await client.openDashboard(async (url) => {
-        assert.equal(url, origin + "/");
-      });
+    assert(await client.supportsLinks());
+    for (const [kind, id] of [
+      ["jobs", draft.id],
+      ["runs", runs[0].id],
+    ] as const) {
+      await client.openDashboard(
+        async (url) => {
+          assert.equal(
+            url,
+            origin + "/#/" + kind + "/" + encodeURIComponent(id),
+          );
+        },
+        { kind, id },
+      );
     }
-    console.log(
-      "PASS dashboard links:",
-      links ? "exact target" : "legacy previews",
-    );
+    console.log("PASS dashboard links: exact target");
     assert(updated.tasks.some((job) => job.id === draft.id && !job.enabled));
     assert(updated.tasks.some((job) => job.id === queued.id));
     console.log(
@@ -174,7 +164,11 @@ async function main() {
       "All service smoke checks passed; no provider credentials or agent execution used.",
     );
   } finally {
-    if (child.exitCode === null) {
+    if (
+      child.pid !== undefined &&
+      child.exitCode === null &&
+      child.signalCode === null
+    ) {
       const exited = once(child, "exit");
       child.kill("SIGTERM");
       await exited;

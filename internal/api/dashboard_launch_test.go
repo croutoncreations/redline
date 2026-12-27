@@ -32,7 +32,7 @@ func TestDashboardLaunch(t *testing.T) {
 	request := func(path, bearer, code, source, ip string, cookie *http.Cookie, status int) *httptest.ResponseRecorder {
 		t.Helper()
 		method := "POST"
-		if path == "/launch" || path == "/launch.js" {
+		if path == "/launch" || path == "/launch.js" || path == "/v1/notifications/mac" {
 			method = "GET"
 		}
 		req := httptest.NewRequest(method, origin+path, nil)
@@ -97,6 +97,36 @@ func TestDashboardLaunch(t *testing.T) {
 	if err != nil || len(sessions) != 1 {
 		t.Fatal("expected one browser session")
 	}
+	if local, err := db.IsLocalDashboardSession(t.Context(), sessions[0].ID); err != nil || local {
+		t.Fatalf("launcher session gained local settings access: local=%v err=%v", local, err)
+	}
+	request("/v1/notifications/mac", "", "", origin, "", again[0], http.StatusForbidden)
+	checkSettings := func(cookie *http.Cookie, wantEditable bool) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, origin+"/v1/providers/claude-main/banked-resets/settings", nil)
+		req.RemoteAddr = "127.0.0.1:54321"
+		req.AddCookie(cookie)
+		w := httptest.NewRecorder()
+		server.ServeHTTP(w, req)
+		var settings struct{ Editable *bool }
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &settings) != nil || settings.Editable == nil || *settings.Editable != wantEditable {
+			t.Fatalf("expected reset settings editable=%t, status=%d", wantEditable, w.Code)
+		}
+	}
+	checkSettings(again[0], false)
+	// Opening a link in a browser signed in from the Mac app keeps its
+	// existing settings privileges. It must not replace the local cookie.
+	signedIn := httptest.NewRecorder()
+	server.ServeHTTP(signedIn, httptest.NewRequest(http.MethodGet, origin+"/?access_token="+cfg.APIToken, nil))
+	localCookies := signedIn.Result().Cookies()
+	if len(localCookies) != 1 {
+		t.Fatal("expected local sign-in cookie")
+	}
+	reused := request(redeem, "", issue(), origin, "", localCookies[0], 204).Result().Cookies()
+	if len(reused) != 1 || reused[0].Value != localCookies[0].Value {
+		t.Fatal("local session not reused")
+	}
+	checkSettings(reused[0], true)
 	// A revoked device is no longer authorized. A fresh owner-issued code
 	// can establish a different session without restoring the revoked one.
 	if err := db.RevokeDeviceSession(t.Context(), sessions[0].ID, now); err != nil {
