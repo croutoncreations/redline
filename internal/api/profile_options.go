@@ -9,6 +9,7 @@ import (
 
 	"github.com/croutoncreations/redline/internal/discovery"
 	"github.com/croutoncreations/redline/internal/duet"
+	"github.com/croutoncreations/redline/internal/muse"
 )
 
 const harnessCatalogTTL = 5 * time.Minute
@@ -42,6 +43,21 @@ func (s *Server) profileOptions(w http.ResponseWriter, r *http.Request) {
 			h.Authentication = "authenticated"
 		} else {
 			h.Error = duet.Guidance
+		}
+		catalog.Harnesses = append(slices.Clone(catalog.Harnesses), h)
+		break
+	}
+	// Catalog refreshes must never start a Muse session.
+	for id, p := range s.cfg().Providers {
+		if !p.IsMuse() {
+			continue
+		}
+		h := discovery.Harness{ID: "muse", Label: "Muse personal assistant (beta)", Installed: muse.Installed()}
+		status := s.usageSources.Status(id)
+		if h.Installed && status.LastError == "" && s.liveAccountStatus(id, p, status.Reason, status.LastError) == "ok" {
+			h.Authentication = "authenticated"
+		} else {
+			h.Error = muse.Guidance
 		}
 		catalog.Harnesses = append(slices.Clone(catalog.Harnesses), h)
 		break
