@@ -97,6 +97,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Creating a job, execution profile, Hermes connection or agent context with an ID that is already taken now returns 409 and says the ID exists, instead of 500 with a database error.
 - Editing a Hermes job keeps changes made while available jobs load. Retrying a failed job now confirms when scheduling will resume for the whole account and reports partial failures.
 - Mac alert settings require a local connection and reload after a save error so the switches reflect the stored preferences.
 
