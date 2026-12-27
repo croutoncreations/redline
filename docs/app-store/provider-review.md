@@ -48,12 +48,13 @@ the first two returned HTTP 200 and the third returned HTTP 502 from this networ
 - [Codex Reset](https://codex-reset.com/developers) requires an identifying user agent and
   linked [Data: codex-reset.com](https://codex-reset.com/) credit where its data appears,
   with an exception for private use. Confirm whether the distributed app qualifies.
-  [Alerts](../../internal/resetsignal/announcement.go) carry credits, but the
-  [dashboard projection](../../internal/api/dashboard.go) drops feed identity and
-  [iOS](../../mobile/ios/Sources/RedlineMobileKit/CapacityRingsModels.swift) names only the
-  announcing account. Carry contributing feed IDs through the mobile model and link the
-  credit on each affected surface. Check multi-feed alerts, truncated notifications and
-  older desktops. Obtain guidance for surfaces without link support.
+  Build 3 only names the announcing account on the iOS card. The updated
+  [dashboard](../../internal/api/dashboard.go) sends contributing feed IDs. The revised
+  [iOS card](../../mobile/ios/Sources/Redline/UsageScreen.swift) links the known sources
+  beside the announcement and labels all three as possible sources for older hosts.
+  Verify this on a new build. [Alerts](../../internal/resetsignal/announcement.go) carry
+  credits separately. Check other clients, multi-feed alerts and truncated notifications.
+  Obtain guidance for surfaces without link support.
 - [Will Codex Reset](https://www.willreset.com/developers) lists `/api/notify` in indexed
   developer documentation. Both the page and feed failed the live check. Recheck availability,
   polling terms and reuse rights before relying on this source.

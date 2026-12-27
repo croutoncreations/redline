@@ -119,9 +119,10 @@ type dashboardPendingReset struct {
 	ExpectedBy      time.Time `json:"expected_by"`
 	WindowCertainty string    `json:"window_certainty,omitempty"`
 	// Source is the announcing account's handle ("thsottiaux"), when known.
-	Source          string `json:"source,omitempty"`
-	URL             string `json:"url,omitempty"`
-	AnnouncementKey string `json:"announcement_key"`
+	Source          string   `json:"source,omitempty"`
+	Feeds           []string `json:"feeds,omitempty"`
+	URL             string   `json:"url,omitempty"`
+	AnnouncementKey string   `json:"announcement_key"`
 	// Firesale is true while this account runs a firesale for this reset.
 	Firesale bool `json:"firesale"`
 }
@@ -135,7 +136,7 @@ func pendingResetFor(state *resetsignal.State, id, provider string, now time.Tim
 	a := state.Announcement
 	pending := &dashboardPendingReset{
 		Kind: string(a.Kind), ExpectedBy: a.WindowEnd.UTC(), WindowCertainty: string(a.WindowCertainty),
-		Source: a.Account, URL: a.URL, AnnouncementKey: a.Key,
+		Source: a.Account, URL: a.URL, AnnouncementKey: a.Key, Feeds: slices.Clone(a.Feeds),
 	}
 	pending.Firesale = state.Firesale.Active && state.Firesale.AnnouncementKey == a.Key && slices.Contains(state.Firesale.Providers, id)
 	return pending

@@ -403,6 +403,32 @@ public func pendingResetSourceLine(_ reset: PendingReset) -> String {
     "Announced by " + ((reset.source ?? "").isEmpty ? "a public post" : "@\(reset.source!)") + " · not confirmed for this account"
 }
 
+/// A paired desktop can name feeds but cannot choose link destinations.
+public enum ResetTracker: String, CaseIterable, Sendable {
+    case codexReset = "codex-reset", resetBeacon = "resetbeacon", willReset = "willreset"
+
+    public var url: URL {
+        switch self {
+        case .codexReset: URL(string: "https://codex-reset.com/")!
+        case .resetBeacon: URL(string: "https://resetbeacon.com/")!
+        case .willReset: URL(string: "https://willreset.com/")!
+        }
+    }
+
+    public var label: String { "Data: " + url.host()! }
+}
+
+public extension PendingReset {
+    private var contributors: [ResetTracker] {
+        ResetTracker.allCases.filter { feeds?.contains($0.rawValue) == true }
+    }
+
+    // Older desktops only identify the original post. Credit all possible trackers
+    // without implying that they independently confirmed the announcement.
+    var usesFallbackTrackers: Bool { contributors.isEmpty }
+    var trackers: [ResetTracker] { usesFallbackTrackers ? ResetTracker.allCases : contributors }
+}
+
 /// The line under a Cursor meter. A used-up pool says when it is available again.
 public func cursorMeterDetail(_ meter: CursorMeter, now: Date = Date(), formatTime: (String) -> String = { formatResetAt($0) }) -> String {
     guard let resetsAt = meter.resetsAt, !resetsAt.isEmpty else { return meter.hasLimit ? "Reset date not reported" : "No limit reported" }
