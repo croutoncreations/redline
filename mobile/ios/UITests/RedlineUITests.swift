@@ -102,7 +102,7 @@ final class RedlineUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["accounts-restart"].firstMatch.exists)
         saveScreenshot("account-management")
         app.buttons["account-discover"].tap()
-        let card = app.buttons["discovered-claude@new-example"]
+        let card = app.buttons["discovered-codex@new-example"]
         XCTAssertTrue(card.waitForExistence(timeout: 5))
         saveScreenshot("account-discovery")
         card.tap()
@@ -112,7 +112,7 @@ final class RedlineUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Review account"].waitForExistence(timeout: 5))
         app.swipeUp()
         saveScreenshot("linked-account")
-        let remove = app.buttons["account-remove-claude-new-example"]
+        let remove = app.buttons["account-remove-codex-new-example"]
         XCTAssertTrue(remove.waitForExistence(timeout: 3)); remove.tap()
         app.sheets.buttons["Remove account"].tap()
         let removed = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.staticTexts["Review account"])
@@ -124,7 +124,7 @@ final class RedlineUITests: XCTestCase {
         app.buttons["settings"].tap()
         app.segmentedControls["usage-layout"].buttons["Classic"].tap()
         app.navigationBars["Settings"].buttons["Done"].tap()
-        let next = app.buttons["classic-next-claude"]
+        let next = app.buttons["classic-next-codex"]
         XCTAssertTrue(next.waitForExistence(timeout: 5))
         saveScreenshot("classic-layout")
         next.tap()
@@ -234,7 +234,7 @@ final class RedlineUITests: XCTestCase {
         let app = XCUIApplication(); app.launchArguments = ["--demo", "-usageLayout", "rings"]; app.launch()
         let studio = app.buttons["account-studio"]
         XCTAssertTrue(studio.waitForExistence(timeout: 5))
-        XCTAssertTrue(studio.label.hasPrefix("Studio, Claude Max 20x. Eligible. 3 banked resets, one expires in 20h. Weekly 68 percent left"))
+        XCTAssertTrue(studio.label.hasPrefix("Studio, Codex Pro. Eligible. 3 banked resets, one expires in 20h. Weekly 68 percent left"))
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "LOWEST ELIGIBLE BALANCE")).firstMatch.exists)
         XCTAssertFalse(app.buttons["filter-all"].exists, "Six accounts do not earn filter chips")
         saveScreenshot("rings-overview")
@@ -244,7 +244,7 @@ final class RedlineUITests: XCTestCase {
         saveScreenshot("rings-overview-end")
         app.swipeDown(); app.swipeDown()
         studio.tap()
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Claude · 1 of 2")).firstMatch.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Codex · 1 of 4")).firstMatch.waitForExistence(timeout: 3))
         saveScreenshot("rings-account-detail")
         app.swipeUp()
         saveScreenshot("rings-account-meters")

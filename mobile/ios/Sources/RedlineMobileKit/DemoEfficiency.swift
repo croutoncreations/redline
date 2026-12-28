@@ -5,9 +5,9 @@ import Foundation
 enum DemoEfficiency {
     private struct Spec { let id, label, provider: String; let base: Double; let redline: Bool; let early: Int?; let monthly: Bool }
     private static let specs = [
-        Spec(id: "studio", label: "Studio", provider: "claude", base: 0.86, redline: true, early: 5, monthly: false),
+        Spec(id: "studio", label: "Studio", provider: "codex", base: 0.86, redline: true, early: 5, monthly: false),
         Spec(id: "research", label: "Research", provider: "codex", base: 0.74, redline: true, early: nil, monthly: false),
-        Spec(id: "nightly", label: "Nightly builds", provider: "claude", base: 0.63, redline: true, early: 11, monthly: false),
+        Spec(id: "nightly", label: "Nightly builds", provider: "codex", base: 0.63, redline: true, early: 11, monthly: false),
         Spec(id: "client", label: "Client work", provider: "codex", base: 0.49, redline: false, early: nil, monthly: false),
         Spec(id: "build", label: "Build agent", provider: "cursor", base: 0.31, redline: false, early: nil, monthly: true),
     ]

@@ -934,7 +934,7 @@ function createDashboardLayout() {
       ).length;
       body.insertAdjacentHTML(
         "beforeend",
-        `<button class="quiet-button" id="seeJobs">View ${count} jobs →</button> <button class="quiet-button" id="manageAccount">Manage account</button>`,
+        `<button class="quiet-button" id="seeJobs">View ${count} job${count === 1 ? "" : "s"} →</button> <button class="quiet-button" id="manageAccount">Manage account</button>`,
       );
       click("#manageAccount", () => {
         sheet.close();

@@ -17,6 +17,21 @@ final class RelayBridgeTests: XCTestCase {
         XCTAssertEqual(token, "native-test-credential")
     }
 
+    func testScopedClientRequiresCompatibleDesktopEvenOverRelay() throws {
+        let request = try MobileJSON.decode(PairingRequest.self, from: #"{"base_url":"","pairing_token":"sample"}"#)
+        let client = CoreService.scopedClient(PairingConfiguration(request: request, token: "sample"))
+        let bridge = RLRelayFallback { method, path, _, _, _ in
+            XCTAssertEqual(method, "GET")
+            XCTAssertTrue(path?.hasPrefix("/v1/ios/dashboard?") == true)
+            return #"404 {"error":"example detail that must not be shown"}"#
+        }
+        client.setRelayFallback(bridge)
+        var error: NSError?
+        _ = client.fetchUsage(&error)
+        let failure = CoreFailure(try XCTUnwrap(error))
+        XCTAssertEqual(failure.message, "Update Redline on your Mac to use this version of the iPhone app.")
+    }
+
     func testCompactFallbackPreservesUnauthorizedAndGoErrorClassification() throws {
         let bridge = RLRelayFallback { _, _, _, full, _ in
             XCTAssertFalse(full)

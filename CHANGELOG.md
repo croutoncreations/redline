@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- iPhone and iPad now require an updated Redline desktop. They show Claude usage only from an optional local Claude Code status line, in view-only mode. Claude jobs, banked resets, Duet and Anthropic Console balances stay off the phone. Codex banked and announced resets remain available. Jobs with an external runtime or an ambiguous agent route stay on the Mac. Manage global scheduling on the Mac when any accounts or jobs are hidden.
+
 ### Added
 
 - Codex accounts can opt into local App Server usage and banked reset reads and redemption. Existing collectors stay unchanged by default. An optional Claude Code status line helper shows initial usage while Redline waits for a full sample.
@@ -122,8 +126,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Fixed
 
 - Cursor usage errors from OpenUsage no longer include the account's email address on the dashboard, on the phone, or in newly stored usage snapshots.
+- Windows: notification commands, workspace hooks and Custom command harnesses keep their quotes. A quoted path or argument, including `bash -lc "..."`, reached `cmd.exe` with stray backslashes, so the command failed or received the wrong text.
+- iPhone and iPad no longer say "Eligible" for a paused account. The scheduling line now says it is paused, matching Android.
+- The reason an API credits account gives for holding work now states the configured `firesale_window` exactly. A 60 hour window read "within 2 days", though grants up to 60 hours from expiry were already being spent.
+- The Mac menu bar's Cursor usage times now read "1h" and "1d" instead of "60m" and "24h" just before the hour or day boundary.
+
+- `redline decision` and `POST /v1/providers/{account}/decision` now report `WAIT` with mode `paused` for a paused account. Before, they could report `RUN` although Redline would not dispatch anything.
+
 - The optional Claude Code status line helper now prints at most one decimal place, so floating-point noise no longer shows as `56.00000000000001%`.
 
+- The new dashboard's account sheet now says "View 1 job" instead of "View 1 jobs" when an account has a single job.
 - A job reviewed from the new dashboard's composer no longer gets a broken character at the end of its name when the 72-character limit falls inside an emoji.
 - `redline profile add` now rejects extra arguments. Before, `--file *.yaml` created only the first profile, silently ignored the other files and any flags after them, and reported success.
 - The phone web app no longer shows a pace surplus one point higher than the desktop dashboard: a 14% surplus read as "15% surplus".

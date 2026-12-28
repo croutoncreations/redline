@@ -2949,6 +2949,22 @@ func TestPausedProviderDoesNotSelectTask(t *testing.T) {
 	}
 }
 
+func TestPausedProviderDecisionWaits(t *testing.T) {
+	t.Parallel()
+	server, _ := newAPIServer(t, codexPayload)
+	decide := func() decisionResponseForTest {
+		return postJSON[decisionResponseForTest](t, server.URL+"/v1/providers/codex-main/decision", map[string]any{})
+	}
+	if before := decide(); before.Result.Decision != decision.Admit {
+		t.Fatalf("result before pause = %#v", before.Result)
+	}
+	postJSON[map[string]any](t, server.URL+"/v1/providers/codex-main/pause", map[string]any{})
+	paused := decide().Result
+	if paused.Decision != decision.Wait || paused.Mode != decision.ModePaused || paused.Reason != "provider is paused" {
+		t.Fatalf("result while paused = %#v", paused)
+	}
+}
+
 func TestProviderPolicyOverrideChangesDecisionAndPersistsInDashboard(t *testing.T) {
 	t.Parallel()
 	server, db := newAPIServer(t, codexPayload)
