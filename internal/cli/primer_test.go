@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -78,6 +79,32 @@ func TestPrimerSetRejectsBadInputBeforeCallingTheService(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		if exit := cli.Run(append([]string{"--api", "http://127.0.0.1:1"}, args...), &stdout, &stderr, time.Now); exit == 0 {
 			t.Errorf("%v: expected failure", args)
+		}
+	}
+}
+
+// Flag parsing stops at the first stray argument, so everything after it used
+// to be dropped while the command still reported success.
+func TestPrimerRejectsStrayArgumentsBeforeCallingTheService(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		t.Errorf("unexpected request %s %s %s", r.Method, r.URL.String(), body)
+		_, _ = fmt.Fprint(w, primerStatusJSON)
+	}))
+	defer server.Close()
+	for _, test := range []struct {
+		args  []string
+		stray string
+	}{
+		{[]string{"set", "--provider", "claude-main", "--at", "06:00,", "11:00", "--mode", "reset"}, "11:00"},
+		{[]string{"set", "--provider", "claude-main", "--days", "mon,", "wed"}, "wed"},
+		{[]string{"set", "--provider", "claude-main", "--enable", "false"}, "false"},
+		{[]string{"run", "--provider", "claude-main", "now", "--force"}, "now"},
+	} {
+		var stdout, stderr bytes.Buffer
+		exit := cli.Run(append([]string{"--api", server.URL, "primer"}, test.args...), &stdout, &stderr, time.Now)
+		if exit == 0 || !strings.Contains(stderr.String(), fmt.Sprintf("unexpected argument %q", test.stray)) {
+			t.Errorf("%v: exit=%d stderr=%q", test.args, exit, stderr.String())
 		}
 	}
 }

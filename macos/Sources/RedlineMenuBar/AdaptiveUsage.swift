@@ -165,7 +165,7 @@ struct UsageTile: View {
                 Text("Pace")
             }.font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
             resetRow(long.label == "Monthly" ? "Mo" : "Wk", long)
-            resetRow("5h", short)
+            if row.showsSession { resetRow("5h", short) }
         }
     }
 
@@ -206,17 +206,27 @@ struct UsageTile: View {
             }
             switch layout {
             case .gauges:
-                HStack { gauge(long); Divider().frame(height: 142); gauge(short) }
+                HStack {
+                    gauge(long)
+                    if row.showsSession {
+                        Divider().frame(height: 142)
+                        gauge(short)
+                    }
+                }
             case .bars:
                 line(long)
-                line(short)
+                if row.showsSession { line(short) }
             case .grid:
                 ZStack {
                     UsageTrack(meter: long)
-                    UsageTrack(meter: short).padding(10)
+                    if row.showsSession { UsageTrack(meter: short).padding(10) }
                     VStack(spacing: 0) {
                         number(long, size: 17)
-                        number(short, size: 11)
+                        if row.showsSession {
+                            number(short, size: 11)
+                        } else {
+                            Text(long.label).font(.system(size: 10)).foregroundStyle(.secondary)
+                        }
                     }
                 }.frame(width: 88, height: 88)
                 status

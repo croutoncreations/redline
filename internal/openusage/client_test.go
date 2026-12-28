@@ -690,3 +690,22 @@ func TestParseStillRefusesUnreadableResetText(t *testing.T) {
 		}
 	}
 }
+
+// A progress line with no used field must not decode as zero use: that would
+// publish a full allowance from an incomplete response. Scheduling fails
+// closed, so the whole snapshot is rejected.
+func TestParseRejectsAProgressLineWithoutUsed(t *testing.T) {
+	cases := map[string]string{
+		"used missing": `{"type":"progress","label":"Weekly","limit":100,"periodDurationMs":604800000,"resetsAt":"2026-07-31T17:00:00Z"}`,
+		"used null":    `{"type":"progress","label":"Weekly","used":null,"limit":100,"periodDurationMs":604800000,"resetsAt":"2026-07-31T17:00:00Z"}`,
+	}
+	for name, weekly := range cases {
+		t.Run(name, func(t *testing.T) {
+			payload := `{"providerId":"claude","fetchedAt":"2026-07-25T23:00:00Z","lines":[` + weekly + `]}`
+			got, err := openusage.Parse([]byte(payload), "claude")
+			if err == nil {
+				t.Fatalf("Parse succeeded with weekly remaining %v; want an error", got.Weekly.Remaining)
+			}
+		})
+	}
+}

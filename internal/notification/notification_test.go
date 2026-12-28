@@ -223,3 +223,23 @@ func containsNotificationEnv(values []string, want string) bool {
 	}
 	return false
 }
+
+func TestCommandSinkDoesNotInheritServiceOnlyVariables(t *testing.T) {
+	t.Setenv("REDLINE_OPENAI_SESSION_KEY", "sk-dashboard-secret")
+	t.Setenv("REDLINE_OPENAI_API_CREDITS", "1")
+	runner := &captureNotificationRunner{}
+	event := domain.NotificationEvent{Version: 1, Type: domain.EventRunCompleted, ProviderAccountID: "codex-main"}
+	if err := (notification.CommandSink{Command: "./notify", Runner: runner}).Deliver(context.Background(), event); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"REDLINE_OPENAI_SESSION_KEY=", "REDLINE_OPENAI_API_CREDITS="} {
+		for _, entry := range runner.command.Env {
+			if strings.HasPrefix(entry, name) {
+				t.Fatalf("notification command inherited %s", name)
+			}
+		}
+	}
+	if !containsNotificationEnv(runner.command.Env, "REDLINE_PROVIDER_ACCOUNT_ID=codex-main") {
+		t.Fatalf("env = %v", runner.command.Env)
+	}
+}

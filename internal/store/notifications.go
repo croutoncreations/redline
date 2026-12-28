@@ -133,3 +133,10 @@ WHERE status = 'pending'`, formatTime(now))
 	}
 	return nil
 }
+
+// LatestNotificationID is a content-free high-water mark for a new phone.
+func (d *DB) LatestNotificationID(ctx context.Context) (int64, error) {
+	var id int64
+	err := d.db.QueryRowContext(ctx, "SELECT COALESCE(MAX(id),0) FROM notification_deliveries").Scan(&id)
+	return id, err
+}

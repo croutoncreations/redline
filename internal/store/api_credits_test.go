@@ -8,14 +8,14 @@ import (
 	"time"
 
 	"github.com/croutoncreations/redline/internal/decision"
-	"github.com/croutoncreations/redline/internal/store"
+	"github.com/croutoncreations/redline/internal/store/storetest"
 )
 
 // An API credits snapshot keeps its dollar balance, settings and grant
 // period across a reload, whether read as the latest or in a list, and
 // with or without promotional credit.
 func TestAPICreditsSnapshotRoundTrips(t *testing.T) {
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

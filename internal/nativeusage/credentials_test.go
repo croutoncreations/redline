@@ -459,3 +459,84 @@ func (s *memorySecretStore) CompareAndSwap(_ context.Context, old, updated []byt
 	s.swaps++
 	return nil
 }
+
+// A failed token refresh is the 2am error: it must name the endpoint and the
+// OAuth error code, and must never echo anything else from the response body.
+func TestRefreshFailureNamesEndpointAndCodeWithoutLeakingBody(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"invalid_grant","error_description":"refresh token SECRET-RT revoked"}`))
+	}))
+	defer server.Close()
+	store := &memorySecretStore{value: []byte(`{"claudeAiOauth":{"accessToken":"old","refreshToken":"SECRET-RT","expiresAt":1}}`)}
+	credentials := &DefaultCredentials{
+		Now:              func() time.Time { return time.Date(2026, 10, 2, 0, 0, 0, 0, time.UTC) },
+		ClaudeStore:      store,
+		ClaudeRefreshURL: server.URL + "/v1/oauth/token?secret=SECRET-Q",
+	}
+	_, err := credentials.Access(context.Background(), "claude")
+	if err == nil {
+		t.Fatal("want refresh error")
+	}
+	for _, want := range []string{"refresh Claude token", "POST", "/v1/oauth/token", "HTTP 400", "invalid_grant"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("%q does not mention %q", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), "SECRET") {
+		t.Errorf("error leaks response body or query: %q", err)
+	}
+}
+
+func TestInvalidCredentialFilesSayWhatIsWrongWithoutQuotingThem(t *testing.T) {
+	claude := &DefaultCredentials{ClaudeStore: &memorySecretStore{value: []byte(`{"claudeAiOauth":{"accessToken":"SECRET-AT"`)}}
+	_, err := claude.Access(context.Background(), "claude")
+	if err == nil || !strings.Contains(err.Error(), "not valid JSON") || !strings.Contains(err.Error(), "claude auth login") || strings.Contains(err.Error(), "SECRET") {
+		t.Fatalf("claude err = %v", err)
+	}
+	codex := &DefaultCredentials{CodexStore: &memorySecretStore{value: []byte(`{"tokens":{"refresh_token":"SECRET-RT"}}`)}}
+	_, err = codex.Access(context.Background(), "codex")
+	if err == nil || !strings.Contains(err.Error(), "tokens.access_token") || strings.Contains(err.Error(), "SECRET") {
+		t.Fatalf("codex err = %v", err)
+	}
+}
+
+func TestFirstFileStoreErrorsNamePaths(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "a.json")
+	store := firstFileStore{Paths: []string{missing, filepath.Join(dir, "b.json")}}
+	_, err := store.Read(context.Background())
+	if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), missing) {
+		t.Fatalf("err = %v, want ErrNotExist naming %s", err, missing)
+	}
+	present := filepath.Join(dir, "auth.json")
+	if err := os.WriteFile(present, []byte("one"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = firstFileStore{Paths: []string{present}}.CompareAndSwap(context.Background(), []byte("stale"), []byte("two"))
+	if !errors.Is(err, errCredentialsChanged) || !strings.Contains(err.Error(), present) {
+		t.Fatalf("err = %v, want errCredentialsChanged naming %s", err, present)
+	}
+}
+
+func TestRefreshDiagnosticsRedactUntrustedValues(t *testing.T) {
+	if got := oauthErrorCode([]byte(`{"error":"secret123","error_description":"expired"}`)); got != "" {
+		t.Errorf("echoed an unknown error value")
+	}
+	if got := endpointLabel("https://user:secret@example.org/secret?key=secret"); got != "example.org" {
+		t.Errorf("expected only the host for a custom endpoint")
+	}
+	var doc struct {
+		Count int `json:"count"`
+	}
+	err := json.Unmarshal([]byte(`{"count":9999999999999999999999999}`), &doc)
+	if err == nil || strings.Contains(describeJSONError(err), "99999") {
+		t.Error("numeric contents appeared in the diagnostic")
+	}
+	d := &DefaultCredentials{}
+	for _, address := range []string{"://secret", "invalid://example.org/oauth/token?key=secret"} {
+		if _, err := d.request(t.Context(), http.MethodPost, address, "application/json", nil); err == nil || strings.Contains(err.Error(), "secret") {
+			t.Error("invalid endpoint or transport error not redacted")
+		}
+	}
+}

@@ -1,0 +1,162 @@
+{
+  "$schema": "https://www.raycast.com/schemas/extension.json",
+  "name": "redline",
+  "title": "Redline",
+  "description": "Queue Claude Code and Codex jobs to run when you have quota to spare, check usage limits and reset times, and review results with the Redline Mac app.",
+  "icon": "icon.png",
+  "author": "jfox",
+  "license": "MIT",
+  "platforms": [
+    "macOS"
+  ],
+  "categories": [
+    "Developer Tools",
+    "Productivity"
+  ],
+  "keywords": [
+    "claude",
+    "claude code",
+    "codex",
+    "codex cli",
+    "usage",
+    "usage limits",
+    "rate limit",
+    "quota",
+    "reset times",
+    "coding agents",
+    "job queue",
+    "agent scheduler"
+  ],
+  "commands": [
+    {
+      "name": "queue-job",
+      "title": "Queue Redline Job",
+      "description": "Choose a coding agent and repository, then queue a job or save a disabled draft for later.",
+      "mode": "view",
+      "arguments": [
+        {
+          "name": "prompt",
+          "type": "text",
+          "placeholder": "What should the agent do?",
+          "required": false
+        }
+      ],
+      "keywords": [
+        "create task",
+        "add job",
+        "schedule task",
+        "draft",
+        "coding agent",
+        "claude code",
+        "codex"
+      ]
+    },
+    {
+      "name": "search-jobs",
+      "title": "Search Redline Jobs",
+      "description": "Find jobs and recent runs, filter by status, and open results, logs, or delivery links.",
+      "mode": "view",
+      "keywords": [
+        "run history",
+        "results",
+        "logs",
+        "failed runs",
+        "artifacts",
+        "tasks"
+      ]
+    },
+    {
+      "name": "status",
+      "title": "Redline Status",
+      "description": "Check quota and reset times for Claude Code and Codex, see why Redline is waiting, or pause automatic dispatch for one account.",
+      "mode": "view",
+      "keywords": [
+        "claude",
+        "claude code",
+        "codex",
+        "usage",
+        "limits",
+        "quota",
+        "reset",
+        "allowance",
+        "pause",
+        "resume",
+        "rate limit",
+        "reset times"
+      ]
+    }
+  ],
+  "preferences": [
+    {
+      "name": "apiUrl",
+      "title": "Redline Service URL",
+      "type": "textfield",
+      "required": false,
+      "default": "http://127.0.0.1:7436",
+      "description": "Local dashboard URL. The port selects the matching private launcher socket. Update and start Redline first."
+    },
+    {
+      "name": "tokenFile",
+      "title": "API Token File",
+      "type": "textfield",
+      "required": false,
+      "description": "Leave blank for ~/Library/Application Support/Redline/api-token. For custom installations, select the api-token beside the running service's config. Enter a file path, never the token itself."
+    },
+    {
+      "name": "useSelection",
+      "title": "Selected Text",
+      "type": "checkbox",
+      "required": false,
+      "label": "Prefill new jobs with selected text",
+      "default": false,
+      "description": "Optional: may require Accessibility permission for your launcher. You can always type or paste instructions instead."
+    },
+    {
+      "name": "allowAI",
+      "title": "Raycast AI",
+      "type": "checkbox",
+      "required": false,
+      "label": "Allow read-only access for Raycast AI",
+      "default": false,
+      "description": "Share account and profile IDs, allowances, scheduling details, job titles (which may include instructions), job and run IDs, states, and start times with Raycast AI. These tools cannot change jobs."
+    }
+  ],
+  "dependencies": {
+    "@raycast/api": "2.16.2"
+  },
+  "devDependencies": {
+    "@raycast/eslint-config": "2.2.0",
+    "@types/node": "22.13.10",
+    "@types/react": "19.3.0",
+    "eslint": "9.39.1",
+    "prettier": "3.7.4",
+    "tsx": "4.21.0",
+    "typescript": "5.9.3"
+  },
+  "scripts": {
+    "build": "ray build -e dist -o dist",
+    "dev": "ray develop",
+    "lint": "ray lint",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts",
+    "check": "npm run typecheck && npm test && npm run lint && npm run build",
+    "test:service": "tsx scripts/service-smoke.ts"
+  },
+  "tools": [
+    {
+      "name": "check-status",
+      "title": "Check Status",
+      "description": "Read the last Redline scheduling decisions, allowance and active runs. Never evaluates the scheduler or starts work."
+    },
+    {
+      "name": "find-work",
+      "title": "Find Work",
+      "description": "Find matching Redline jobs and recent runs by name, state, profile or ID. Returns titles, IDs and states without opening results or marking them read."
+    },
+    {
+      "name": "prepare-draft",
+      "title": "Prepare Draft",
+      "description": "Look up Redline execution profile IDs and show manual draft steps for requests to queue or draft work. Cannot create, save, enable or run jobs."
+    }
+  ]
+}
