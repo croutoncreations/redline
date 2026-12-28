@@ -39,9 +39,41 @@ let currentRun = null, currentLogContent = '', currentLogView = 'formatted';
 let latestRuns = [], latestAttempts = [], taskNames = new Map();
 let showAllRuns = false, showAllAttempts = false;
 const ACTIVITY_PREVIEW = 8;
-let profiles = [], profilesLoaded = false, taskTemplates = [], providerAccounts = [], providerCatalog = [], harnessCatalog = [], editingProfile = '', policyCatalog = {};
+let profiles = [], profilesLoaded = false, taskTemplates = [], providerAccounts = [], providerCatalog = [], harnessCatalog = [], editingProfile = '', workspaceBeforeMuse = '', policyCatalog = {};
 let runtimeConnections = [], agentContexts = [], hermesDiscovery = null, editingRuntimeConnection = '', profileFormError = '', profileDiscoveryError = '';
 let latestDashboard = null, onboardingStep = 1, onboardingEvaluated = false, onboardingProfileID = '';
+// Tabs such as #Activity belong to the dashboard layout. Only #/ routes
+// address records. Leaving a record also cancels its outstanding requests.
+const recordRoute = () => location.hash.startsWith('#/') ? location.hash : '';
+let dashboardRoute = '', dashboardRouteRevision = 0, dashboardRouteError = '';
+
+// Fragments survive the local sign-in redirect without becoming API paths or credentials.
+// Apply each navigation once; live dashboard events must not reopen dismissed dialogs.
+async function applyDashboardRoute() {
+  if (!latestDashboard || dashboardRoute === recordRoute()) return;
+  dashboardRoute = recordRoute();
+  dashboardRouteError = '';
+  $('#error-banner').hidden = true;
+  const revision = ++dashboardRouteRevision;
+  const isCurrent = () => revision === dashboardRouteRevision && dashboardRoute === recordRoute();
+  for (const selector of ['#task-dialog', '#logs-dialog']) {
+    if ($(selector).open) $(selector).close();
+  }
+  if (!dashboardRoute) return;
+  try {
+    const match = dashboardRoute.match(/^#\/(jobs|runs)\/([^/]+)$/);
+    if (!match) throw new Error('Invalid link. Open a job or run from search again.');
+    const id = decodeURIComponent(match[2]);
+    if (!id.trim()) throw new Error('The link is missing a job or run ID.');
+    const opened = match[1] === 'jobs' ? await openTask(id, '', isCurrent) : await openLogs(id, { isCurrent, acknowledge: false });
+    if (opened === false && isCurrent()) dashboardRouteError = $('#error-banner').textContent;
+  } catch (error) {
+    if (!isCurrent()) return;
+    $('#error-banner').hidden = false;
+    dashboardRouteError = `Could not open Redline link: ${error.message}`;
+    $('#error-banner').textContent = dashboardRouteError;
+  }
+}
 const capacityCache = new Map();
 
 const onboardingStorage = {
@@ -411,7 +443,7 @@ async function considerFirstRun(data) {
   renderGettingStarted(data);
   if (onboardingEvaluated) return;
   onboardingEvaluated = true;
-  if (!data.tasks.length && !profiles.length && !onboardingStorage.get('dismissed') && !onboardingStorage.get('completed')) await openOnboarding(1);
+  if (!recordRoute() && !data.tasks.length && !profiles.length && !onboardingStorage.get('dismissed') && !onboardingStorage.get('completed')) await openOnboarding(1);
 }
 // name is the window's accessible name when the visible label does not say
 // which window it is (a Duet balance such as "$5.00 left").
@@ -1403,13 +1435,25 @@ function render(data) {
   $('#active-runs').textContent = data.health.active_runs;
   $('#updated-at').textContent = `Updated ${shortTime(data.generated_at)}`;
   renderHealth(data.health,data.attempts); renderFailure(data.tasks,data.runs,data.providers); renderTasks(data.tasks); renderRuns(data.runs,data.unread_runs || 0); renderAttempts(data.attempts);
-  $('#error-banner').hidden = true;
+  $('#error-banner').hidden = !dashboardRouteError;
+  if (dashboardRouteError) $('#error-banner').textContent = dashboardRouteError;
   layout?.afterRender(data, editing);
   // The first-run guide belongs to the control room, not the Efficiency page.
   if (!document.body.classList.contains('efficiency-page')) considerFirstRun(data).catch(() => {});
+  applyDashboardRoute();
 }
-async function openLogs(runID) {
-  const run = latestRuns.find(item => item.id === runID);
+async function openLogs(runID, { isCurrent = () => true, acknowledge = true } = {}) {
+  let run;
+  try {
+    run = latestRuns.find(item => item.id === runID) || await apiRequest(`/v1/runs/${encodeURIComponent(runID)}`);
+  } catch (error) {
+    if (isCurrent()) {
+      $('#error-banner').hidden = false;
+      $('#error-banner').textContent = `Could not open run: ${error.message}`;
+    }
+    return false;
+  }
+  if (!isCurrent()) return;
   currentRun = runID; currentLogView = 'formatted';
   $('#log-title').textContent = run ? (taskNames.get(run.task_id) || run.task_id) : runID;
   $('#log-context').textContent = run
@@ -1426,20 +1470,40 @@ async function openLogs(runID) {
   $('#logs-dialog').showModal();
   document.querySelectorAll('.log-tabs button[data-stream]').forEach(b => setToggleActive(b,b.dataset.stream === 'stdout'));
   document.querySelectorAll('[data-log-view]').forEach(b => setToggleActive(b,b.dataset.logView === currentLogView));
-  if (run && !run.activity_read_at && (run.state === 'completed' || run.state === 'failed')) {
-    apiRequest(`/v1/runs/${encodeURIComponent(runID)}/read`,{method:'POST'}).then(() => {
+  // A saved URL may be opened by another site, a reload, or browser history.
+  // Only an explicit dashboard action should acknowledge shared activity.
+  const mark = $('#mark-run-read');
+  const unread = !run.activity_read_at && (run.state === 'completed' || run.state === 'failed');
+  mark.hidden = !unread || acknowledge;
+  mark.disabled = false;
+  mark.textContent = 'Mark as Read';
+  async function markRead() {
+    if (mark.disabled || currentRun !== runID || !isCurrent()) return;
+    mark.disabled = true;
+    try {
+      await apiRequest(`/v1/runs/${encodeURIComponent(runID)}/read`, {method:'POST'});
       run.activity_read_at = new Date().toISOString();
+      if (currentRun === runID) mark.hidden = true;
       refresh();
-    }).catch(() => {});
+    } catch {
+      if (currentRun !== runID || !isCurrent()) return;
+      mark.disabled = false;
+      mark.hidden = false;
+      mark.textContent = 'Could not mark as read. Retry';
+    }
   }
+  mark.onclick = markRead;
+  if (unread && acknowledge) markRead();
   await loadLog('stdout');
 }
 function logUsage(usage = {}) {
   const parts = [];
   if (usage.input_tokens != null || usage.input != null) parts.push(`${tokenNumber(usage.input_tokens ?? usage.input)} input`);
-  if (usage.cached_input_tokens != null || usage.cache_read_input_tokens != null) parts.push(`${tokenNumber(usage.cached_input_tokens ?? usage.cache_read_input_tokens)} cached`);
+  const cached = usage.cached_input_tokens ?? usage.cache_read_input_tokens ?? usage.cache_read_tokens;
+  if (cached != null) parts.push(`${tokenNumber(cached)} cached`);
   if (usage.output_tokens != null || usage.output != null) parts.push(`${tokenNumber(usage.output_tokens ?? usage.output)} output`);
-  if (usage.reasoning_output_tokens != null || usage.reasoning != null) parts.push(`${tokenNumber(usage.reasoning_output_tokens ?? usage.reasoning)} reasoning`);
+  const reasoning = usage.reasoning_output_tokens ?? usage.reasoning ?? usage.thinking_tokens;
+  if (reasoning != null) parts.push(`${tokenNumber(reasoning)} reasoning`);
   return parts.join(' · ');
 }
 function contentText(content) {
@@ -1449,9 +1513,31 @@ function contentText(content) {
 }
 // A message's content is a plain string or an array of blocks.
 function contentBlocks(content) { return Array.isArray(content) ? content : []; }
+// Antigravity's agy names its stream records with "event", not "type".
+function formattedAgyEvent(event) {
+  if (event.event === 'init') return `SESSION STARTED\n${event.init?.model || ''}`.trim();
+  if (event.event === 'step_update') {
+    const step = event.step_update || {};
+    if (step.step_type === 'tool') {
+      const error = step.tool_info?.error?.message;
+      return `TOOL · ${step.tool_name || step.tool_info?.name || 'call'}${error ? `\n${error}` : ''}`;
+    }
+    if (step.step_type === 'agent_response' && step.text_delta?.trim()) return `ASSISTANT\n${step.text_delta.trimEnd()}`;
+    return `STEP · ${title(step.step_type || 'update')}`;
+  }
+  if (event.event === 'result') {
+    const result = event.result || {};
+    const refused = (result.denied_actions || []).map(item => item?.action).filter(Boolean);
+    const text = [result.response?.trim(), result.error].filter(Boolean).join('\n') || '(no response)';
+    const usage = logUsage(result.usage);
+    return `RESULT · ${title(String(result.status || 'complete').toLowerCase())}\n${text}${refused.length ? `\nRefused: ${refused.join(' · ')}` : ''}${usage ? `\n${usage}` : ''}`;
+  }
+  return title(event.event);
+}
 function formattedLogLine(line) {
   let event;
   try { event = JSON.parse(line); } catch (_) { return line; }
+  if (!event.type && typeof event.event === 'string') return formattedAgyEvent(event);
   const type = event.type || 'event';
   if (type === 'muse.result') return `RESULT · Muse\n${event.output || '(no response)'}`;
   if (type === 'hermes.result') {
@@ -1490,9 +1576,27 @@ function formattedLogLine(line) {
   if (type === 'system') return `SYSTEM · ${title(event.subtype || 'event')}`;
   return `${title(type)}${event.subtype ? ` · ${title(event.subtype)}` : ''}`;
 }
+// agy streams one reply as several text_delta records of the same step; join them into one record.
+function joinedAgyDeltas(lines) {
+  const joined = [];
+  let reply = null;
+  for (const line of lines) {
+    let step = null;
+    try { const event = JSON.parse(line); if (!event.type && event.event === 'step_update') step = event.step_update; } catch (_) {}
+    const delta = step?.step_type === 'agent_response' && typeof step.text_delta === 'string';
+    if (delta && reply && reply.step_index === step.step_index) { reply.text_delta += step.text_delta; continue; }
+    reply = delta ? {...step} : null;
+    joined.push(reply ? {event: 'step_update', step_update: reply} : line);
+  }
+  return joined.map(item => typeof item === 'string' ? item : JSON.stringify(item));
+}
+// A record with unexpected field types shows as written instead of hiding the whole log.
+function safeFormattedLogLine(line) {
+  try { return formattedLogLine(line); } catch (_) { return line; }
+}
 function formatLogContent(content) {
   if (!content) return '(empty log)';
-  return content.split(/\r?\n/).filter(line => line.trim()).map(formattedLogLine).join('\n\n');
+  return joinedAgyDeltas(content.split(/\r?\n/).filter(line => line.trim())).map(safeFormattedLogLine).join('\n\n');
 }
 function renderLogContent() {
   $('#log-content').textContent = currentLogView === 'raw'
@@ -1505,13 +1609,14 @@ let logRequestID = 0;
 async function loadLog(stream) {
   const requestID = ++logRequestID;
   const output = $('#log-content'); output.textContent = 'Loading…';
+  const runID = currentRun;
   try {
-    const response = await fetch(`/v1/runs/${encodeURIComponent(currentRun)}/logs?stream=${stream}&tail_bytes=100000`), data = await response.json();
-    if (requestID !== logRequestID) return;
+    const response = await fetch(`/v1/runs/${encodeURIComponent(runID)}/logs?stream=${stream}&tail_bytes=100000`), data = await response.json();
+    if (requestID !== logRequestID || currentRun !== runID || !$('#logs-dialog').open) return;
     if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
     currentLogContent = data.content || '';
     renderLogContent();
-  } catch (error) { if (requestID === logRequestID) output.textContent = `Log unavailable: ${error.message}`; }
+  } catch (error) { if (requestID === logRequestID && currentRun === runID && $('#logs-dialog').open) output.textContent = `Log unavailable: ${error.message}`; }
 }
 function durationInput(nanos) {
   if (!nanos) return '';
@@ -2240,11 +2345,14 @@ async function updateTaskRuntimeJobs(selected='') {
     status.textContent=`Could not load Hermes jobs: ${error.message}`;
   }
 }
-async function openTask(id='', profileID='') {
+async function openTask(id='', profileID='', isCurrent = () => true) {
   try {
-    await Promise.all([loadProfiles(),loadTaskTemplates(),loadRuntimeConfiguration()]); showTaskError(''); $('#task-form').reset(); $('#task-id').value = id;
+    await Promise.all([loadProfiles(),loadTaskTemplates(),loadRuntimeConfiguration()]);
+    if (!isCurrent()) return;
     let task = null;
     if (id) task = await apiRequest(`/v1/tasks/${encodeURIComponent(id)}`);
+    if (!isCurrent()) return;
+    showTaskError(''); $('#task-form').reset(); $('#task-id').value = id;
     $('#task-dialog-title').textContent = task ? 'Manage scheduled job' : 'New scheduled job';
     $('#task-template-field').hidden = !!task;
     $('#task-template').innerHTML = '<option value="">Blank job</option>' + taskTemplates.map(template => `<option value="${escapeHTML(template.id)}">${escapeHTML(template.name)}</option>`).join('');
@@ -2273,7 +2381,7 @@ async function openTask(id='', profileID='') {
     $('#toggle-task').dataset.action = task?.enabled ? 'disable' : 'enable';
     $('#task-dialog').showModal();
     layout?.taskOpened(id);
-  } catch (error) { $('#error-banner').hidden = false; $('#error-banner').textContent = `Could not open job: ${error.message}`; }
+  } catch (error) { if (isCurrent()) { $('#error-banner').hidden = false; $('#error-banner').textContent = `Could not open job: ${error.message}`; } return false; }
 }
 function applyTaskTemplate() {
   const template = taskTemplates.find(item => item.id === $('#task-template').value);
@@ -2491,13 +2599,23 @@ function updateHarnessFields(selectedModelValue) {
   }
   $('#profile-on-usage-limit').disabled = hermes; $('#profile-retry-usage-limit').disabled = hermes;
   $('#profile-usage-limit-note').textContent = hermes ? 'Hermes runs do not support usage-limit handling.' : 'Leave empty to stop the job at the limit and keep its workspace so it can be resumed.';
-  if (harness === 'muse' && !editingProfile) $('#profile-workspace').value = 'existing-directory';
+  // A new Muse profile uses the existing directory. Undo that default on leaving
+  // Muse so another harness is not silently left without an isolated workspace.
+  if (!editingProfile) {
+    if (harness === 'muse') {
+      workspaceBeforeMuse ||= workspace.value;
+      workspace.value = 'existing-directory';
+    } else if (workspaceBeforeMuse) {
+      if (workspace.value === 'existing-directory') workspace.value = workspaceBeforeMuse;
+      workspaceBeforeMuse = '';
+    }
+  }
   $('#profile-model-field').hidden = custom || harness === 'muse'; $('#profile-command-field').hidden = !custom;
   if (creditsPi(harness)) setModelControl(harness, isCreditsPiModel(selectedModelValue) ? selectedModelValue : preferredModel(harness));
   else setModelControl(harness, selectedModelValue || 'default');
 }
 function resetProfileForm() {
-  ++profileFormSeq; clearHermesDiscovery(); editingProfile = ''; $('#profile-form').reset(); $('#profile-id').disabled = false; $('#profile-id').value = '';
+  ++profileFormSeq; clearHermesDiscovery(); editingProfile = ''; workspaceBeforeMuse = ''; $('#profile-form').reset(); $('#profile-id').disabled = false; $('#profile-id').value = '';
   $('#profile-provider').innerHTML = providerAccounts.map(id => `<option value="${escapeHTML(id)}">${escapeHTML(id)}</option>`).join('');
   setHarnessControl(preferredHarness()); $('#profile-workspace').value = 'git-worktree'; $('#profile-budget-group').value = ''; $('#profile-context-concurrency').value = 1;
   updateHarnessFields(preferredModel($('#profile-harness').value)); updateProfileExample(); populateRepositoryChoices(); $('#delete-profile').hidden = true; showProfileError(''); renderProfiles();
@@ -2586,26 +2704,91 @@ async function deleteTask() {
   try { await apiRequest(`/v1/tasks/${encodeURIComponent(id)}`,{method:'DELETE'}); $('#task-dialog').close(); await refresh(); }
   catch (error) { showTaskError(error.message); }
 }
-async function refresh() {
-  const button = $('#refresh'); button.disabled = true;
+async function refresh(poll = null) {
+  const button = $('#refresh');
+  if (!poll) button.disabled = true;
   try {
     const response = await fetch('/v1/dashboard',{headers:{Accept:'application/json'}}), data = await response.json();
     if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
-    render(data);
+    if (!poll || poll === liveConnection) render(data);
     return '';
   } catch (error) {
+    if (poll && poll !== liveConnection) return '';
     $('#error-banner').hidden = false; $('#error-banner').textContent = `Dashboard refresh failed: ${error.message}`;
     return error.message;
-  } finally { button.disabled = false; }
+  } finally { if (!poll) button.disabled = false; }
+}
+// Hidden tabs must release their HTTP/1 connection. The server sends a
+// fresh snapshot immediately on reconnect, including after a bfcache restore.
+let liveConnection = null;
+function disconnectLive() {
+  const connection = liveConnection;
+  liveConnection = null;
+  connection?.stream?.close();
+  clearTimeout(connection?.retry);
+  connection?.release?.();
 }
 function connectLive() {
-  const stream = new EventSource('/v1/dashboard/events'), pill = $('#live-pill');
-  stream.onopen = () => { pill.className = 'live-pill'; pill.innerHTML = '<i></i><span>live</span>'; };
-  stream.addEventListener('dashboard', event => { try { render(JSON.parse(event.data)); } catch (_) {} });
-  stream.onerror = () => { pill.className = 'live-pill offline'; pill.innerHTML = '<i></i><span>reconnecting</span>'; };
+  if (document.hidden) return disconnectLive();
+  if (liveConnection) return;
+  const connection = liveConnection = {};
+  // Several windows may all be visible. Reserve one streaming connection
+  // per origin and use short requests elsewhere, leaving room for navigation.
+  if (!navigator.locks) return startStream(connection);
+  navigator.locks.request('redline-dashboard-live', { ifAvailable: true }, lock => {
+    if (connection !== liveConnection) return;
+    if (!lock) {
+      const pill = $('#live-pill');
+      pill.className = 'live-pill';
+      pill.textContent = 'polling';
+      connection.retry = setTimeout(async () => {
+        if (connection !== liveConnection) return;
+        await refresh(connection);
+        if (connection !== liveConnection) return;
+        disconnectLive();
+        connectLive();
+      }, 10000);
+      return;
+    }
+    startStream(connection);
+    return new Promise(resolve => { connection.release = resolve; });
+  }).catch(() => {
+    // Some browsing contexts expose the API but restrict lock access.
+    if (connection === liveConnection && !connection.stream) startStream(connection);
+  });
 }
+function startStream(connection) {
+  const stream = new EventSource('/v1/dashboard/events'), pill = $('#live-pill');
+  connection.stream = stream;
+  stream.onopen = () => {
+    if (liveConnection !== connection) return;
+    pill.className = 'live-pill'; pill.innerHTML = '<i></i><span>live</span>';
+  };
+  stream.addEventListener('dashboard', event => {
+    if (liveConnection !== connection) return;
+    try { render(JSON.parse(event.data)); } catch (_) {}
+  });
+  stream.onerror = () => {
+    if (liveConnection !== connection) return;
+    pill.className = 'live-pill offline'; pill.innerHTML = '<i></i><span>reconnecting</span>';
+    // EventSource retries transient disconnects itself. A terminal error
+    // must also release the lock so another window can take over.
+    if (stream.readyState === 2) {
+      disconnectLive();
+      const waiting = liveConnection = {};
+      waiting.retry = setTimeout(() => {
+        if (liveConnection !== waiting) return;
+        disconnectLive();
+        connectLive();
+      }, 10000);
+    }
+  };
+}
+document.addEventListener('visibilitychange', connectLive);
+window.addEventListener('pagehide', disconnectLive);
+window.addEventListener('pageshow', connectLive);
 
-$('#refresh').addEventListener('click',refresh);
+$('#refresh').addEventListener('click',() => refresh());
 $('#new-task').addEventListener('click',async () => {
   try {
     await loadProfiles(true);
@@ -2847,4 +3030,5 @@ function labelHelpIcons(root = document) {
 labelHelpIcons();
 new MutationObserver(() => labelHelpIcons()).observe(document.body, { childList: true, subtree: true });
 
+window.addEventListener('hashchange', applyDashboardRoute);
 refresh(); connectLive();

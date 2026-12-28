@@ -101,6 +101,17 @@ test('account controls stay connected through live refresh and address the right
   expect(state.tasks['audit-auth'].priority).toBe(92);
 });
 
+test('the account sheet counts a single job in the singular', async ({
+  page,
+}) => {
+  const state = await open(page);
+  await page.click('[data-account="codex-main"]');
+  await expect(page.locator('#seeJobs')).toHaveText('View 1 job →');
+  state.dashboard.tasks.push({ ...state.dashboard.tasks[0], id: 'second' });
+  await emit(page, state.dashboard);
+  await expect(page.locator('#seeJobs')).toHaveText('View 2 jobs →');
+});
+
 test('Usage keeps credit issuers separate and suppresses stale telemetry', async ({
   page,
 }) => {
@@ -744,4 +755,16 @@ test('failed retry reports account-wide resume and refreshes provider state', as
   await expect(page.locator('#task-form-error')).toContainText('Scheduling resumed for all jobs on codex-main');
   await expect(page.locator('#task-form-error')).toContainText('Already queued');
   await expect(page.locator('[data-failure-retry]')).toHaveText('Retry job');
+});
+
+test('a job name cut from a long prompt never ends in half a character', async ({
+  page,
+}) => {
+  await open(page);
+  // The rocket is one character in two UTF-16 units, straddling the limit.
+  const start = 'a'.repeat(71) + '🚀';
+  await page.fill('#draftPrompt', start + ' then verify it');
+  await page.click('#composeLive .primary-button');
+  await expect(page.locator('#task-dialog')).toBeVisible();
+  expect(await page.locator('#task-name').inputValue()).toBe(start);
 });

@@ -27,14 +27,14 @@ final class AccountTests: XCTestCase {
     }
     func testLinkingCustomIDPreventsDuplicateCardAndCanBeUndone() async throws {
         let demo = DemoService()
-        let found = try await demo.discoverAccounts(provider: .claude)
+        let found = try await demo.discoverAccounts(provider: .codex)
         XCTAssertEqual(found.cards.first?.isLinked, true)
-        _ = try await demo.changeAccount(.add(id: "my-example", provider: .claude, label: "Example", card: "claude@new-example"))
+        _ = try await demo.changeAccount(.add(id: "my-example", provider: .codex, label: "Example", card: "codex@new-example"))
         let usage = try await demo.usage()
         XCTAssertEqual(usage.providers.first { $0.id == "my-example" }?.label, "Example")
-        let linked = try await demo.discoverAccounts(provider: .claude)
+        let linked = try await demo.discoverAccounts(provider: .codex)
         XCTAssertEqual(linked.cards.last?.linkedAccount, "my-example")
-        do { _ = try await demo.changeAccount(.add(id: "second-id", provider: .claude, label: "Duplicate", card: "claude@new-example")); XCTFail("Duplicate card linked") } catch {}
+        do { _ = try await demo.changeAccount(.add(id: "second-id", provider: .codex, label: "Duplicate", card: "codex@new-example")); XCTFail("Duplicate card linked") } catch {}
         let removed = try await demo.changeAccount(.remove(id: "my-example"))
         XCTAssertFalse(removed.accounts.contains { $0.id == "my-example" })
         XCTAssertFalse(removed.restartRequired)

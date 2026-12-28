@@ -86,7 +86,7 @@ func TestRelayDispatchPrivacyAuthAndErrors(t *testing.T) {
 					t.Fatal("relay unavailable reported configured")
 				}
 				transport.mu.Lock()
-				remaining := time.Until(transport.unavailableUntil)
+				remaining := time.Until(transport.backoffs["example"].until)
 				transport.mu.Unlock()
 				if remaining < 59*time.Minute || remaining > time.Hour {
 					t.Fatalf("backoff=%s", remaining)
@@ -129,7 +129,7 @@ func TestRelayOutageLoggedOncePerOutage(t *testing.T) {
 	transport := &RelayTransport{BaseURL: relay.URL, AuthToken: "s"}
 	d := NewDispatcher(data, "issuer", transport, log.New(&logs, "", 0))
 	defer d.Close()
-	expire := func() { transport.mu.Lock(); transport.unavailableUntil = time.Time{}; transport.mu.Unlock() }
+	expire := func() { transport.mu.Lock(); clear(transport.backoffs); transport.mu.Unlock() }
 	d.Dispatch(t.Context(), 1, "reset.announced", true)
 	d.Dispatch(t.Context(), 2, "reset.announced", true) // still backing off
 	expire()
@@ -517,5 +517,23 @@ func TestMutedWhileQueuedDoesNotWakeDevice(t *testing.T) {
 	defer d.Close()
 	if result := d.Dispatch(t.Context(), 42, "run.started", true); result.Woken != 0 || len(transport.tokens) != 0 {
 		t.Fatalf("sent a muted wake: %+v", result)
+	}
+}
+
+func TestIOSVisibilityDoesNotMuteAndroid(t *testing.T) {
+	st := &memoryStore{registrations: []store.PushRegistration{
+		{DeviceSessionID: "a", Platform: "ios", Token: "iphone"},
+		{DeviceSessionID: "b", Platform: "android", Token: "android"},
+	}}
+	tx := &recordingTransport{gate: make(chan struct{})}
+	close(tx.gate)
+	d := NewDispatcher(st, "owner", tx, log.Default())
+	defer d.Close()
+	d.AllowIOS = func(context.Context, domain.NotificationEvent) bool { return false }
+	d.DispatchEvent(t.Context(), 1, domain.NotificationEvent{Type: domain.EventResetExpiring}, true)
+	tx.mu.Lock()
+	defer tx.mu.Unlock()
+	if len(tx.tokens) != 1 || tx.tokens[0] != "android" {
+		t.Fatalf("unexpected wake targets %v", tx.tokens)
 	}
 }

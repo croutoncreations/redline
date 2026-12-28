@@ -41,6 +41,9 @@ type ManagedAccount struct {
 	UsageSource    string   `yaml:"usage_source,omitempty" json:"usage_source,omitempty"`
 	OpenUsageURL   string   `yaml:"openusage_url,omitempty" json:"openusage_url,omitempty"`
 	OpenUsageCard  string   `yaml:"openusage_card,omitempty" json:"openusage_card,omitempty"`
+	// Prefer the selected provider's local CLI telemetry for this account.
+	CodexAppServer       bool   `yaml:"codex_app_server,omitempty" json:"-"`
+	ClaudeStatusLineFile string `yaml:"claude_status_line_file,omitempty" json:"-"`
 	// ClaudeConfigDir is a Claude Code profile directory (CLAUDE_CONFIG_DIR).
 	// Only the directory's path is stored: the login stays in Claude Code's
 	// own keychain item for that directory and is read, never copied.
@@ -261,7 +264,9 @@ func accountIdentityConflicts(providers map[string]Provider, managed map[string]
 			// isolated; credits and Antigravity accounts are newer than that
 			// and are always refused, since a doubled balance or pool would
 			// be spent twice.
-			if managed != nil && !managed[id] && !managed[other] && !provider.IsAPICredits() && !provider.IsAntigravity() && !provider.IsMuse() && !provider.IsDuet() {
+			if managed != nil && !managed[id] && !managed[other] &&
+				!provider.CodexAppServer && !providers[other].CodexAppServer &&
+				!provider.IsAPICredits() && !provider.IsAntigravity() && !provider.IsMuse() && !provider.IsDuet() {
 				warnings = append(warnings, err.Error()+" (both show the same numbers)")
 				continue
 			}
@@ -627,6 +632,7 @@ func (a ManagedAccount) ProviderConfig() Provider {
 	}
 	return Provider{
 		MuseIdentity: a.MuseIdentity, DuetIdentity: a.DuetIdentity, Provider: strings.ToLower(strings.TrimSpace(a.Provider)), UsageSource: a.UsageSource,
+		CodexAppServer: a.CodexAppServer, ClaudeStatusLineFile: a.ClaudeStatusLineFile,
 		OpenUsageURL: openUsageURL, OpenUsageCard: a.OpenUsageCard, ClaudeConfigDir: a.ClaudeConfigDir, Label: a.Label,
 		WindowWeeklyCost: cost, Policy: a.Policy,
 		WeeklyPolicy: a.WeeklyPolicy, SessionReserve: a.SessionReserve,
@@ -642,6 +648,7 @@ func (a ManagedAccount) ProviderConfig() Provider {
 func ManagedAccountFrom(id string, p Provider) ManagedAccount {
 	return ManagedAccount{
 		ID: id, MuseIdentity: p.MuseIdentity, DuetIdentity: p.DuetIdentity, Provider: p.Provider, UsageSource: p.UsageSource,
+		CodexAppServer: p.CodexAppServer, ClaudeStatusLineFile: p.ClaudeStatusLineFile,
 		OpenUsageURL: p.OpenUsageURL, OpenUsageCard: p.OpenUsageCard, ClaudeConfigDir: p.ClaudeConfigDir, Label: p.Label,
 		WindowWeeklyCost: p.WindowWeeklyCost, Policy: p.Policy,
 		WeeklyPolicy: p.WeeklyPolicy, SessionReserve: p.SessionReserve,

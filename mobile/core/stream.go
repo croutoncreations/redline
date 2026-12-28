@@ -203,7 +203,7 @@ func (c *Client) consumeUsageStream(
 		ctx, http.MethodGet,
 		// The stream re-sends the whole read model every few seconds, so
 		// trimming it to what the screen renders is where the saving compounds.
-		c.baseURL+"/v1/dashboard/events?fields="+fields, nil,
+		c.baseURL+c.scopedPath("/v1/dashboard/events?fields="+fields), nil,
 	)
 	if err != nil {
 		return err
@@ -216,6 +216,9 @@ func (c *Client) consumeUsageStream(
 	// A streaming response never completes, so the client's overall timeout
 	// must not apply. Only valid dashboard frames extend this attempt.
 	streamClient := &http.Client{Transport: c.httpClient.Transport}
+	if c.iosScope {
+		streamClient.CheckRedirect = refuseRedirect
+	}
 	response, err := streamClient.Do(request)
 	if err != nil {
 		// The direct route is gone. Unlike every other request, this one cannot

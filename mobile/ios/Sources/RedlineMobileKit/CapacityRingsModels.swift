@@ -93,6 +93,7 @@ public struct TileStatus: Equatable, Sendable {
 }
 
 public func tileStatus(_ account: ProviderUsage, stale: Bool = false) -> TileStatus {
+    if !account.allowsControls && !stale { return TileStatus(label: "View only", tone: .muted) }
     if account.accountStatus == "signed_out" || account.credits?.signedOut == true { return TileStatus(label: "Sign in", tone: .warn) }
     if account.paused == true { return TileStatus(label: "Paused", tone: .muted) }
     if stale || account.isOutOfDate { return TileStatus(label: "Out of date", tone: .warn) }
@@ -281,7 +282,7 @@ public func kindExpiryLine(_ group: ResetKind, formatDate: (String) -> String = 
 
 /// "3 available · next expires Tomorrow 6:19 PM", or "Not reported".
 public func resetCreditsLine(_ account: ProviderUsage, formatTime: (String) -> String = { formatResetAt($0) }) -> String {
-    guard let count = account.resetCredits?.available ?? account.bankedResets else { return "Not reported" }
+    guard account.allowsControls, let count = account.resetCredits?.available ?? account.bankedResets else { return "Not reported" }
     let base = count == 1 ? "1 available" : "\(count) available"
     guard count > 0, let first = account.resetCredits?.expiries?.first else { return base }
     let next = formatTime(first)
@@ -310,7 +311,7 @@ public func shortCountdown(_ seconds: Int) -> String {
 
 /// Nil when none are reported or none are held: an empty chip would only add noise.
 public func resetChip(_ account: ProviderUsage, stale: Bool = false, now: Date = Date()) -> ResetChip? {
-    guard let count = account.resetCredits?.available ?? account.bankedResets, count > 0 else { return nil }
+    guard account.allowsControls, let count = account.resetCredits?.available ?? account.bankedResets, count > 0 else { return nil }
     // Out of date, the deadlines are the last read; never claim urgency from them.
     if stale || account.isOutOfDate { return ResetChip(count: count, soonSeconds: nil) }
     let next = (account.resetCredits?.expiries ?? []).compactMap { DisplayTime.date($0) }.filter { $0 > now }.min()
@@ -355,7 +356,7 @@ public func windowSentence(_ label: String, _ window: RingWindow) -> String {
 
 /// The whole tile as one VoiceOver sentence.
 public func tileSentence(_ account: ProviderUsage, stale: Bool = false, now: Date = Date()) -> String {
-    let old = stale || account.isOutOfDate
+    let old = stale || account.displayOutOfDate(at: now)
     var text = "\(account.name), \(ringProviderName(account.provider))" + (account.plan.map { $0.isEmpty ? "" : " \($0)" } ?? "")
     text += ". \(tileStatus(account, stale: stale).label). "
     if let chip = resetChip(account, stale: stale, now: now) { text += resetChipSentence(chip) + ". " }
@@ -384,11 +385,20 @@ public func schedulingLine(_ scheduling: Scheduling, formatTime: (String) -> Str
     return "Waiting · \(reason)"
 }
 
+/// The scheduling sentence for the ring layout. A paused account never says
+/// "Eligible", whatever decision the core last copied, so the text agrees
+/// with the tile's "Paused" badge.
+public func ringSchedulingLine(_ account: ProviderUsage, _ scheduling: Scheduling, formatTime: (String) -> String = { formatResetAt($0) }) -> String {
+    if scheduling.decision?.isEmpty != false { return "" }
+    if account.paused == true { return "Paused · no new jobs start until you resume" }
+    return schedulingLine(scheduling, formatTime: formatTime)
+}
+
 public let outOfDateDispatchLine = "Scheduler waits for fresh numbers"
 
 /// The problem line under an account's name, or "" when there is none.
 public func providerProblem(_ account: ProviderUsage) -> String {
-    if account.credits?.signedOut == true { return "" }
+    if !account.allowsControls || account.credits?.signedOut == true { return "" }
     if let reason = account.staleReason, !reason.isEmpty { return reason }
     return account.error ?? ""
 }
@@ -401,6 +411,32 @@ public func pendingResetLine(_ reset: PendingReset, secondsLeft: Int, formatTime
 
 public func pendingResetSourceLine(_ reset: PendingReset) -> String {
     "Announced by " + ((reset.source ?? "").isEmpty ? "a public post" : "@\(reset.source!)") + " · not confirmed for this account"
+}
+
+/// A paired desktop can name feeds but cannot choose link destinations.
+public enum ResetTracker: String, CaseIterable, Sendable {
+    case codexReset = "codex-reset", resetBeacon = "resetbeacon", willReset = "willreset"
+
+    public var url: URL {
+        switch self {
+        case .codexReset: URL(string: "https://codex-reset.com/")!
+        case .resetBeacon: URL(string: "https://resetbeacon.com/")!
+        case .willReset: URL(string: "https://willreset.com/")!
+        }
+    }
+
+    public var label: String { "Data: " + url.host()! }
+}
+
+public extension PendingReset {
+    private var contributors: [ResetTracker] {
+        ResetTracker.allCases.filter { feeds?.contains($0.rawValue) == true }
+    }
+
+    // Older desktops only identify the original post. Credit all possible trackers
+    // without implying that they independently confirmed the announcement.
+    var usesFallbackTrackers: Bool { contributors.isEmpty }
+    var trackers: [ResetTracker] { usesFallbackTrackers ? ResetTracker.allCases : contributors }
 }
 
 /// The line under a Cursor meter. A used-up pool says when it is available again.

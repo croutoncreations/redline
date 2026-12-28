@@ -122,6 +122,7 @@ func check(endpoint string, singleSeat bool) error {
 		}
 		connection.SetAuthToken(credential)
 		client := core.NewClient("", credential)
+		client.EnableIOSScope()
 		client.SetRelayFallback(fallback{connection})
 		return client, connection, nil
 	}

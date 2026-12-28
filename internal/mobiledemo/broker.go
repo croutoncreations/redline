@@ -251,7 +251,7 @@ func (b *Broker) create(w http.ResponseWriter, r *http.Request) {
 	b.sessions[key] = s
 	b.wg.Add(1)
 	b.mu.Unlock()
-	leaseURL, cleanup, err := b.start(ctx, r.Context(), deadline)
+	leaseURL, cleanup, err := b.start(ctx, r.Context(), deadline, cancel)
 	if err != nil {
 		cancel()
 		if cleanup != nil {
@@ -267,7 +267,7 @@ func (b *Broker) create(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(Lease{PairingURL: leaseURL, ExpiresAt: deadline, ReleaseToken: releaseToken})
 }
 
-func (b *Broker) start(ctx, requestCtx context.Context, deadline time.Time) (string, func(), error) {
+func (b *Broker) start(ctx, requestCtx context.Context, deadline time.Time, cancelLease context.CancelFunc) (string, func(), error) {
 	root, err := os.MkdirTemp(b.config.StateRoot, "session-")
 	if err != nil {
 		return "", nil, err
@@ -341,9 +341,13 @@ func (b *Broker) start(ctx, requestCtx context.Context, deadline time.Time) (str
 			return "", cleanup, errors.New("host authorization failed")
 		}
 	}
+	var desktopClient *http.Client
+	if b.config.Account != nil {
+		desktopClient = &http.Client{Transport: reviewTransport(ctx, cancelLease, http.DefaultTransport)}
+	}
 	ready := make(chan struct{}, 1)
 	dialer := relay.NewDialer(relay.DialerOptions{RelayURL: b.config.RelayURL, SessionID: sessionID, Keypair: keypair,
-		Forwarder: relay.NewForwarder("http://"+listener.Addr().String(), nil), HTTPClient: b.config.HTTPClient,
+		Forwarder: relay.NewForwarder("http://"+listener.Addr().String(), desktopClient), HTTPClient: b.config.HTTPClient,
 		EntitlementTokenSource: func() string { return token },
 		ConnectionState: func(connected bool) {
 			if connected {
@@ -490,20 +494,26 @@ func (b *Broker) clientIP(r *http.Request) string {
 }
 
 func allowedDemoRoute(r *http.Request) bool {
+	// Check the same narrow allowlist for the scoped phone routes, without
+	// dropping the scope on the actual request forwarded to the desktop.
+	path := r.URL.Path
+	if strings.HasPrefix(path, "/v1/ios/") {
+		path = "/v1/" + strings.TrimPrefix(path, "/v1/ios/")
+	}
 	if r.Method == "GET" {
-		switch r.URL.Path {
+		switch path {
 		case "/v1/dashboard", "/v1/health", "/v1/tasks", "/v1/runs", "/v1/notifications", "/v1/firesales":
 			return true
 		}
-		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+		parts := strings.Split(strings.Trim(path, "/"), "/")
 		return len(parts) == 4 && parts[0] == "v1" &&
 			((parts[1] == "providers" && parts[3] == "candidates") || (parts[1] == "runs" && (parts[3] == "logs" || parts[3] == "events")))
 	}
 	if r.Method == "POST" {
-		if r.URL.Path == "/v1/pairing/redeem" || r.URL.Path == "/v1/runs/read-all" {
+		if path == "/v1/pairing/redeem" || path == "/v1/runs/read-all" {
 			return true
 		}
-		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+		parts := strings.Split(strings.Trim(path, "/"), "/")
 		return len(parts) == 4 && parts[0] == "v1" &&
 			((parts[1] == "tasks" && (parts[3] == "dispatch" || parts[3] == "enable" || parts[3] == "disable")) ||
 				(parts[1] == "runs" && parts[3] == "read") ||

@@ -10,7 +10,7 @@ struct QueueScreen: View {
             VStack(alignment: .leading, spacing: 20) {
                 if model.isDemo { Label("DEMO · Jobs are simulated", systemImage: "flask").font(.caption).foregroundStyle(Palette.amber) }
                 SchedulingBanner(model: model)
-                if let accounts = model.usageData?.providers, !accounts.isEmpty {
+                if let accounts = model.usageData?.queueAccounts, !accounts.isEmpty {
                     Picker("Account", selection: $model.selectedAccount) {
                         ForEach(accounts) { account in Text(account.name + " · " + account.providerName).tag(account.id) }
                     }.pickerStyle(.menu).accessibilityIdentifier("queue-account")
