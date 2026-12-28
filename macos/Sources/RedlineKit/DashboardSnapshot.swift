@@ -161,6 +161,12 @@ public struct RunArtifactSummary: Codable, Sendable, Identifiable {
     public let label: String
     public let url: String?
     public let path: String?
+
+    /// The artifact's address when it is safe to open with a click.
+    public var webURL: URL? {
+        guard let url, let parsed = URL(string: url), parsed.isWebLink else { return nil }
+        return parsed
+    }
 }
 
 public struct AttemptSummary: Codable, Sendable, Identifiable {
@@ -454,6 +460,7 @@ public struct ProviderSummary: Codable, Sendable, Identifiable {
         switch provider.lowercased() {
         case "claude": "Claude"
         case "codex": "Codex"
+        case "muse": "Muse personal assistant"
         case "cursor": "Cursor"
         case "antigravity": "Antigravity"
         case "openai-api-credits": "OpenAI API credits"

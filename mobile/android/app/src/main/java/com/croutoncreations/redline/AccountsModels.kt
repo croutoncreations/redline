@@ -29,7 +29,7 @@ data class AccountEntry(
     val label: String = "",
     @SerialName("openusage_card") val openUsageCard: String = "",
     val reads: String = "",
-    /** False for accounts in the Mac's config file, which are edited there. */
+    /** False for accounts the service could not move out of the Mac's config file. */
     val editable: Boolean = false,
     val disabled: Boolean = false,
     val running: Boolean = false,

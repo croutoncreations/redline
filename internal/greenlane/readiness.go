@@ -74,9 +74,19 @@ func (e *Evaluator) checkReviewReadiness(pr PRInfo) RuleResult {
 	// bot nitpicks/outside-diff findings and approvals containing caveats.
 	// Do not classify free-form text as harmless or let another clean provider
 	// override it. A new head and fresh completion are needed after a fix.
+	// Exception: when a pinned structured automated review check (e.g.
+	// claude-review) passed on the exact head with zero blocking findings (and
+	// all inline threads were already verified resolved above), Claude's own
+	// COMMENTED review prose does not block merging. Other bots (CodeRabbit,
+	// Codex), human prose, and CHANGES_REQUESTED still block as before.
+	structuredCheckClear := completedAutomatedReviewCheck(pr, e.config)
 	if e.config.RequireAutomatedReview {
 		var bodies []string
 		for _, review := range pr.Reviews {
+			isClaudeBotCommented := review.State == "COMMENTED" && strings.EqualFold(review.User, "claude[bot]")
+			if structuredCheckClear && isClaudeBotCommented {
+				continue
+			}
 			if !strings.EqualFold(review.User, pr.Author) &&
 				strings.TrimSpace(review.Body) != "" && !isClaudeNoReviewNotice(review) &&
 				(review.CommitID == pr.HeadSHA || !reviewBodySuperseded(pr, review)) {
@@ -114,14 +124,14 @@ func (e *Evaluator) checkReviewReadiness(pr PRInfo) RuleResult {
 			latest[user] = review
 		}
 	}
-	reviewed := completedAutomatedReview(pr)
+	reviewed := completedAutomatedReview(pr) || structuredCheckClear
 	for user, review := range latest {
 		if user != strings.ToLower(pr.Author) && review.CommitID == pr.HeadSHA && (review.State == "APPROVED" || (review.State == "COMMENTED" && !strings.HasSuffix(strings.ToLower(review.User), "[bot]") && strings.TrimSpace(review.Body) != "")) {
 			reviewed = true
 		}
 	}
 	if e.config.RequireAutomatedReview {
-		reviewed = completedAutomatedReview(pr)
+		reviewed = completedAutomatedReview(pr) || structuredCheckClear
 	}
 	if len(requests) > 0 {
 		sort.Strings(requests)

@@ -32,6 +32,9 @@ and *jobs* in the dashboard and README.
 - Changing any asset listed in `SHELL` in `internal/api/dashboard/sw.js` requires bumping its
   `CACHE` name and updating `wantCacheName`/`wantFingerprint` in
   `TestServiceWorkerCacheNameTracksShellAssets` (`internal/api/server_test.go`).
+- Tests that need a fresh database use `internal/store/storetest.Open`; replaying every migration
+  is slow under `-race`. Use `store.Open` when the test is about migrations or file creation.
+  (Internal `package store` tests cannot import `storetest`.)
 - `mobile/core` changes must keep the gomobile binding working. The AAR (`mobile/build/`) is a
   build artifact from `scripts/build-mobile-core.sh` and is never committed; Gradle guards
   `checkCoreFreshness` and `checkNoTestOnlyDeclarations` reject stale AARs and declarations used

@@ -47,7 +47,7 @@ const (
 	PrimerVerified      PrimerVerification = "verified"
 	// PrimerVerifyUnverified: a later usage sample showed no new window.
 	PrimerVerifyUnverified PrimerVerification = "unverified"
-	// PrimerVerifyUnknown: no usage sample arrived to check against. The
+	// PrimerVerifyUnknown: no readable usage sample arrived to check against. The
 	// ping is presumed to have worked: it neither counts as a failure nor
 	// drops the window it is believed to have opened.
 	PrimerVerifyUnknown PrimerVerification = "unknown"

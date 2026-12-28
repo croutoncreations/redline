@@ -47,7 +47,8 @@ func (m *Manager) SetLockoutPath(path string) {
 				m.accountProviders = make(map[string]string)
 			}
 			state := m.resetStates[key]
-			state.nextFetch = until
+			// failedUntil too: a redemption moves nextFetch back to it.
+			state.nextFetch, state.failedUntil = until, until
 			m.resetStates[key] = state
 		}
 	}

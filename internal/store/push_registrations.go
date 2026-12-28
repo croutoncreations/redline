@@ -14,14 +14,31 @@ type PushRegistration struct {
 	Platform        string    `json:"platform"`
 	Provider        string    `json:"provider"`
 	Token           string    `json:"-"`
+	Muted           string    `json:"-"`
 	TokenSuffix     string    `json:"token_suffix"`
 	UpdatedAt       time.Time `json:"updated_at"`
 }
 
 func (d *DB) UpsertPushRegistration(ctx context.Context, r PushRegistration, at time.Time) error {
-	_, err := d.db.ExecContext(ctx, `INSERT INTO push_registrations(device_session_id,platform,provider,token,created_at,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(device_session_id) DO UPDATE SET platform=excluded.platform,provider=excluded.provider,token=excluded.token,updated_at=excluded.updated_at`, r.DeviceSessionID, r.Platform, r.Provider, r.Token, formatTime(at), formatTime(at))
-	return err
+	// The session can be revoked after HTTP authentication. Check it inside
+	// the write so a late refresh cannot recreate a deleted registration.
+	result, err := d.db.ExecContext(ctx, `
+INSERT INTO push_registrations(device_session_id,platform,provider,token,muted,created_at,updated_at)
+SELECT id,?,?,?,?,?,? FROM device_sessions WHERE id=? AND revoked_at IS NULL
+ON CONFLICT(device_session_id) DO UPDATE SET
+    platform=excluded.platform, provider=excluded.provider, token=excluded.token, muted=excluded.muted, updated_at=excluded.updated_at`,
+		r.Platform, r.Provider, r.Token, r.Muted, formatTime(at), formatTime(at), r.DeviceSessionID)
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
+
 func (d *DB) DeletePushRegistration(ctx context.Context, id string) error {
 	_, err := d.db.ExecContext(ctx, `DELETE FROM push_registrations WHERE device_session_id=?`, id)
 	return err
@@ -38,7 +55,7 @@ func (d *DB) DeletePushRegistrationToken(ctx context.Context, id, token string) 
 // use it at send time so a queued wake follows a token refresh.
 func (d *DB) ActivePushRegistration(ctx context.Context, issuer, id string) (PushRegistration, bool, error) {
 	r := PushRegistration{DeviceSessionID: id}
-	err := d.db.QueryRowContext(ctx, `SELECT p.platform,p.provider,p.token FROM push_registrations p JOIN device_sessions d ON d.id=p.device_session_id WHERE p.device_session_id=? AND d.revoked_at IS NULL AND d.issuer=?`, id, issuer).Scan(&r.Platform, &r.Provider, &r.Token)
+	err := d.db.QueryRowContext(ctx, `SELECT p.platform,p.provider,p.token,p.muted FROM push_registrations p JOIN device_sessions d ON d.id=p.device_session_id WHERE p.device_session_id=? AND d.revoked_at IS NULL AND d.issuer=?`, id, issuer).Scan(&r.Platform, &r.Provider, &r.Token, &r.Muted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return PushRegistration{}, false, nil
 	}
@@ -49,7 +66,7 @@ func (d *DB) ActivePushRegistration(ctx context.Context, issuer, id string) (Pus
 }
 
 func (d *DB) ActivePushRegistrations(ctx context.Context, issuer string) ([]PushRegistration, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT p.device_session_id,d.name,p.platform,p.provider,p.token,p.updated_at FROM push_registrations p JOIN device_sessions d ON d.id=p.device_session_id WHERE d.revoked_at IS NULL AND d.issuer=? ORDER BY p.device_session_id`, issuer)
+	rows, err := d.db.QueryContext(ctx, `SELECT p.device_session_id,d.name,p.platform,p.provider,p.token,p.muted,p.updated_at FROM push_registrations p JOIN device_sessions d ON d.id=p.device_session_id WHERE d.revoked_at IS NULL AND d.issuer=? ORDER BY p.device_session_id`, issuer)
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +75,7 @@ func (d *DB) ActivePushRegistrations(ctx context.Context, issuer string) ([]Push
 	for rows.Next() {
 		var r PushRegistration
 		var updated string
-		if err := rows.Scan(&r.DeviceSessionID, &r.DeviceName, &r.Platform, &r.Provider, &r.Token, &updated); err != nil {
+		if err := rows.Scan(&r.DeviceSessionID, &r.DeviceName, &r.Platform, &r.Provider, &r.Token, &r.Muted, &updated); err != nil {
 			return nil, err
 		}
 		r.UpdatedAt, err = time.Parse(time.RFC3339Nano, updated)
