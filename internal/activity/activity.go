@@ -18,9 +18,10 @@ var urlPattern = regexp.MustCompile(`https?://[^\s<>"']+`)
 
 // A pull request or issue URL ends in its number. GitHub's "/pull/new/<branch>"
 // (printed by git push) and "/issues/new" are forms for one not yet created.
+// All are anchored to the host: another site's path or query can mention GitHub.
 var (
-	pullRequestPattern = regexp.MustCompile(`github\.com/[^/?#]+/[^/?#]+/pull/[0-9]+`)
-	issuePattern       = regexp.MustCompile(`github\.com/[^/?#]+/[^/?#]+/issues/[0-9]+`)
+	pullRequestPattern = regexp.MustCompile(`^https?://(?:www\.)?github\.com/[^/?#]+/[^/?#]+/pull/[0-9]+`)
+	issuePattern       = regexp.MustCompile(`^https?://(?:www\.)?github\.com/[^/?#]+/[^/?#]+/issues/[0-9]+`)
 	creationPattern    = regexp.MustCompile(`^https?://(?:www\.)?github\.com/[^/?#]+/[^/?#]+/(?:pull|issues)/new(?:[/?#]|$)`)
 )
 
