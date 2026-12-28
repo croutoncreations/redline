@@ -61,3 +61,16 @@ func TestProviderStatusSummaryDescribesCreditsBalance(t *testing.T) {
 		})
 	}
 }
+
+// Cursor's account window is a billing month, not a week.
+func TestProviderStatusSummaryNamesAMonthlyWindow(t *testing.T) {
+	session := connect(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"provider":"cursor","weekly":{"remaining":0.4,"resets_at":"2030-01-01T00:00:00Z","period_seconds":2592000}}`))
+	}))
+	result := callTool(t, session, "redline_provider_status", map[string]any{"provider_account_id": "cursor"})
+	summary := result.Content[0].(*mcp.TextContent).Text
+	if !strings.Contains(summary, "cursor has 40.0% monthly remaining") || strings.Contains(summary, "weekly remaining") {
+		t.Fatalf("summary = %q, want the window called monthly", summary)
+	}
+}
