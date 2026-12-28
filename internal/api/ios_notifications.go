@@ -45,7 +45,9 @@ func (s *Server) iosNotificationAllowed(ctx context.Context, e domain.Notificati
 // Keep the action key, timing, uncertainty, source URL and tracker attribution.
 func iosAnnouncement(e domain.NotificationEvent) domain.NotificationEvent {
 	data := e.Data
-	if data["quote"] == "" {
+	// A sample quotes no post: its text is Redline's own, and rebuilding it
+	// from facts would make it read like a real reset.
+	if data["quote"] == "" || data["test"] == "true" {
 		return e
 	}
 	a := resetsignal.Announcement{Kind: resetsignal.Kind(data["kind"]), Account: data["account"], Feeds: strings.Split(data["feeds"], ","), Attribution: data["attribution"], WindowCertainty: resetsignal.WindowCertainty(data["window_certainty"])}
@@ -53,6 +55,9 @@ func iosAnnouncement(e domain.NotificationEvent) domain.NotificationEvent {
 		a.WindowEnd = &end
 	}
 	e.Message = a.Notification(e.OccurredAt, data["retracted"] == "true").Message
+	if data["firesale_action"] == "start" {
+		e.Message += firesaleInvitation
+	}
 	delete(data, "quote")
 	delete(data, "quote_source")
 	return e
