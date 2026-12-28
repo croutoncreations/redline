@@ -1,0 +1,26 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["pr", "head_sha", "status", "verdict", "unresolved", "unknown_caveats", "review", "findings"],
+  "properties": {
+    "pr": {"type": "integer", "minimum": 1},
+    "head_sha": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "status": {"const": "completed"},
+    "verdict": {"enum": ["approve", "changes_requested", "unknown"]},
+    "unresolved": {"type": "boolean"},
+    "unknown_caveats": {"type": "boolean"},
+    "review": {"type": "string", "minLength": 1},
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["severity", "text"],
+        "properties": {
+          "severity": {"enum": ["blocking", "nonblocking"]},
+          "text": {"type": "string", "minLength": 1}
+        }
+      }
+    }
+  }
+}
