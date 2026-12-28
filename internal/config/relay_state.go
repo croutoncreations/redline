@@ -100,6 +100,13 @@ func NewRelayStateStore(path string) *RelayStateStore {
 
 func (s *RelayStateStore) Path() string { return s.path }
 
+// absent reports that no state file exists. Any other stat failure is left for
+// Load to report.
+func (s *RelayStateStore) absent() bool {
+	_, err := os.Lstat(s.path)
+	return errors.Is(err, os.ErrNotExist)
+}
+
 // DefaultRelayStatePath keeps managed state beside the Noise identity. This is
 // also beside the database when the identity path is not overridden.
 func DefaultRelayStatePath(keypairPath, databasePath string) string {
@@ -469,6 +476,14 @@ func ResolveRelayBootstrap(bootstrap RelayBootstrap) (RelayManagedState, error) 
 }
 
 func (r *RelayResolver) Resolve(ctx context.Context, bootstrap RelayBootstrap) (ResolvedRelay, error) {
+	// With the relay off and nothing managed yet there is no state to protect,
+	// so the directory checks in Load do not apply. A clone or config folder
+	// made under umask 002 is group-writable, and the service must still start
+	// there. An existing state file always goes through the checks.
+	if !bootstrap.Enabled && r.state.absent() {
+		return ResolvedRelay{RelayManagedState: RelayManagedState{Mode: RelayModeOff}, Readiness: RelayReadinessOff}, nil
+	}
+
 	state, managed, err := r.state.Load()
 	if errors.Is(err, errRelayStateUnsupported) && !bootstrap.Enabled {
 		// No relay configured on a platform without managed state: the

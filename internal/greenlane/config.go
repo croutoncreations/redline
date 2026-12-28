@@ -16,6 +16,7 @@ func DefaultConfig() Config {
 			"windows-smoke": {AppID: 15368, WorkflowID: 321038296},
 			"macos":         {AppID: 15368, WorkflowID: 321038296},
 			"macos-intel":   {AppID: 15368, WorkflowID: 321038296},
+			"claude-review": {AppID: 15368, WorkflowID: 381559497},
 		},
 		// Retained for legacy receipt tooling; not used by the simple policy.
 		ProvenanceIssuers:  map[string]ReceiptIssuer{},
@@ -37,7 +38,8 @@ func DefaultConfig() Config {
 			"macos",
 			"macos-intel",
 		},
-		DeniedPaths: DefaultDeniedPaths(),
+		AutomatedReviewChecks: []string{"claude-review"},
+		DeniedPaths:           DefaultDeniedPaths(),
 	}
 }
 
@@ -95,6 +97,6 @@ func DefaultDeniedPaths() []string {
 		"scripts/lib/macos-signing.sh",
 		"**/*.entitlements",
 		"macos/**/Info.plist",
-		"internal/store/sqlite.go",
+		"internal/store/migrations.go",
 	}
 }

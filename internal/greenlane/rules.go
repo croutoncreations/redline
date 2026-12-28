@@ -395,11 +395,8 @@ func (e *Evaluator) checkDeniedPaths(pr PRInfo) RuleResult {
 	// denied path as much as changing it in place.
 	for _, file := range pr.Files {
 		for _, p := range file.Paths() {
-			for _, pattern := range e.config.DeniedPaths {
-				if matchPattern(p, pattern) {
-					denied = append(denied, p)
-					break
-				}
+			if isDeniedPath(p, e.config.DeniedPaths) {
+				denied = append(denied, p)
 			}
 		}
 	}
@@ -417,6 +414,43 @@ func (e *Evaluator) checkDeniedPaths(pr PRInfo) RuleResult {
 		Pass:    true,
 		Message: "OK: no denied paths touched",
 	}
+}
+
+// isDeniedPath checks whether path matches any denied pattern, applying the
+// scoped unit-test exemption ONLY to the broad **/*credential* and **/*secret*
+// substring globs so all other denied patterns (such as **/.env*, workflows,
+// lockfiles, and protected directories) remain enforced everywhere, including
+// SensitiveDrift and QueueGate.
+func isDeniedPath(path string, patterns []string) bool {
+	exempt := isExemptAppTestFile(path)
+	for _, pattern := range patterns {
+		if exempt && (pattern == "**/*credential*" || pattern == "**/*secret*") {
+			continue
+		}
+		if matchPattern(path, pattern) {
+			return true
+		}
+	}
+	return false
+}
+
+// isExemptAppTestFile identifies pure Go unit-test files under non-security
+// internal/ packages (excluding testdata fixtures and auth/credential/greenlane
+// packages) so broad **/*credential* / **/*secret* globs do not falsely block
+// unit tests like internal/api/runtime_device_credentials_test.go.
+func isExemptAppTestFile(path string) bool {
+	if !strings.HasPrefix(path, "internal/") || !strings.HasSuffix(path, "_test.go") {
+		return false
+	}
+	if strings.Contains(path, "/testdata/") {
+		return false
+	}
+	for _, protected := range []string{"internal/greenlane/", "internal/apiauth/", "internal/nativeusage/"} {
+		if strings.HasPrefix(path, protected) {
+			return false
+		}
+	}
+	return true
 }
 
 // Helper functions

@@ -111,7 +111,7 @@ func TestAddProfileWritesOnlyThePathAndRefusesDuplicateAccounts(t *testing.T) {
 	if _, err := os.Stat(accountsPath); !os.IsNotExist(err) {
 		t.Fatal("a dry run wrote the accounts file")
 	}
-	if exit, out := run("claude-kilo", "--dir", "~/.claude-cc-kilo", "--label", "Kilo"); exit != 0 || !strings.Contains(out, "Restart") {
+	if exit, out := run("claude-kilo", "--dir", "~/.claude-cc-kilo", "--label", "Kilo"); exit != 0 || !strings.Contains(out, "when its service next starts") {
 		t.Fatalf("add: %d %s", exit, out)
 	}
 	saved, err := config.ReadManagedAccounts(accountsPath)

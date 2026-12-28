@@ -13,6 +13,13 @@ import (
 var serviceOnlyVariables = []string{"REDLINE_OPENAI_SESSION_KEY", "REDLINE_OPENAI_API_CREDITS",
 	"REDLINE_ANTHROPIC_API_CREDITS", "REDLINE_PROVIDER_ACCOUNT_ID"}
 
+// gitRepositoryVariables override a command's working directory and point Git
+// at another repository or index. A service started from a Git hook or agent
+// inherits them; passed on, a run's commits would land outside its workspace.
+// Other GIT_ variables (SSH command, author identity) are the operator's own.
+var gitRepositoryVariables = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR",
+	"GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"}
+
 // WithoutServiceOnlyVariables drops the variables only Redline may set from
 // environment, ignoring case on Windows.
 func WithoutServiceOnlyVariables(environment []string) []string {
@@ -20,13 +27,15 @@ func WithoutServiceOnlyVariables(environment []string) []string {
 }
 
 // ServiceEnvironment is the service's environment for an agent run or a
-// workspace hook, without the variables only Redline may set.
+// workspace hook, without the variables only Redline may set or inherited Git
+// repository overrides.
 func ServiceEnvironment() []string {
 	return serviceEnvironment(runtime.GOOS, os.Environ())
 }
 
 func serviceEnvironment(goos string, environment []string) []string {
-	return WithoutVariables(goos, environment, serviceOnlyVariables...)
+	environment = WithoutVariables(goos, environment, serviceOnlyVariables...)
+	return WithoutVariables(goos, environment, gitRepositoryVariables...)
 }
 
 // WithoutVariables drops every entry of environment named in names. Windows

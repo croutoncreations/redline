@@ -26,12 +26,15 @@ and *jobs* in the dashboard and README.
   apps are clients of the local HTTP API; never open the database from them.
 - Scheduling fails closed: missing or stale telemetry must produce `WAIT`/`UNKNOWN`, never `RUN`.
   Automatic dispatch stays off by default; the configured reserve is released only near expiry.
-- Schema changes are new numbered migrations in `internal/store/sqlite.go` recorded with
+- Schema changes are new numbered migrations in `internal/store/migrations.go` recorded with
   `recordMigration`. Installed databases have already run earlier ones, so add a new migration
   (as 46 did for 45) instead of changing a shipped one.
 - Changing any asset listed in `SHELL` in `internal/api/dashboard/sw.js` requires bumping its
   `CACHE` name and updating `wantCacheName`/`wantFingerprint` in
   `TestServiceWorkerCacheNameTracksShellAssets` (`internal/api/server_test.go`).
+- Tests that need a fresh database use `internal/store/storetest.Open`; replaying every migration
+  is slow under `-race`. Use `store.Open` when the test is about migrations or file creation.
+  (Internal `package store` tests cannot import `storetest`.)
 - `mobile/core` changes must keep the gomobile binding working. The AAR (`mobile/build/`) is a
   build artifact from `scripts/build-mobile-core.sh` and is never committed; Gradle guards
   `checkCoreFreshness` and `checkNoTestOnlyDeclarations` reject stale AARs and declarations used

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/croutoncreations/redline/internal/greenlane"
@@ -262,27 +263,37 @@ func (c *GitHubClient) queueConfig(ctx context.Context, branch string) (greenlan
 }
 
 // changedFiles lists files changed between two commits (both paths of a
-// rename). 300+ files may be truncated by GitHub and are reported unknown.
+// rename). When GitHub's Compare API truncates at 300 files on an ahead
+// comparison, it falls back to diffing the two recursive Git trees (up to
+// 100k entries, still failing closed if either tree is truncated).
 func (c *GitHubClient) changedFiles(ctx context.Context, from, to string) ([]string, bool) {
-	files, ok := c.compareFiles(ctx, from, to)
-	if !ok {
-		return nil, false
-	}
-	var out []string
-	for _, f := range files {
-		out = append(out, f.Path)
-		if f.Previous != "" {
-			out = append(out, f.Previous)
+	files, truncated, ok := c.compareFilesWithTruncation(ctx, from, to)
+	if ok {
+		var out []string
+		for _, f := range files {
+			out = append(out, f.Path)
+			if f.Previous != "" {
+				out = append(out, f.Previous)
+			}
 		}
+		return out, true
 	}
-	return out, true
+	if truncated {
+		return c.changedFilesByTrees(ctx, from, to)
+	}
+	return nil, false
 }
 
 // compareFiles returns each changed file with its status and resulting blob.
 func (c *GitHubClient) compareFiles(ctx context.Context, from, to string) ([]greenlane.FileChange, bool) {
+	files, _, ok := c.compareFilesWithTruncation(ctx, from, to)
+	return files, ok
+}
+
+func (c *GitHubClient) compareFilesWithTruncation(ctx context.Context, from, to string) ([]greenlane.FileChange, bool, bool) {
 	data, err := c.doRequest(ctx, "GET", fmt.Sprintf("%s/repos/%s/%s/compare/%s...%s", c.apiBase, c.owner, c.repo, url.PathEscape(from), url.PathEscape(to)))
 	if err != nil {
-		return nil, false
+		return nil, false, false
 	}
 	var r struct {
 		Status string `json:"status"`
@@ -293,17 +304,84 @@ func (c *GitHubClient) compareFiles(ctx context.Context, from, to string) ([]gre
 			SHA      string `json:"sha"`
 		} `json:"files"`
 	}
-	if json.Unmarshal(data, &r) != nil || (r.Status != "ahead" && r.Status != "identical") || len(r.Files) >= 300 {
-		return nil, false
+	if json.Unmarshal(data, &r) != nil || (r.Status != "ahead" && r.Status != "identical") {
+		return nil, false, false
+	}
+	if len(r.Files) >= 300 {
+		return nil, true, false
 	}
 	var files []greenlane.FileChange
 	for _, f := range r.Files {
 		if strings.TrimSpace(f.Filename) == "" || f.Status == "" {
-			return nil, false
+			return nil, false, false
 		}
 		files = append(files, greenlane.FileChange{Path: f.Filename, Previous: f.Previous, Status: f.Status, Blob: f.SHA})
 	}
-	return files, true
+	return files, false, true
+}
+
+func (c *GitHubClient) changedFilesByTrees(ctx context.Context, from, to string) ([]string, bool) {
+	fromTree, ok := c.commitTreeBlobs(ctx, from)
+	if !ok {
+		return nil, false
+	}
+	toTree, ok := c.commitTreeBlobs(ctx, to)
+	if !ok {
+		return nil, false
+	}
+	var out []string
+	for p, sha := range fromTree {
+		if toSHA, exists := toTree[p]; !exists || toSHA != sha {
+			out = append(out, p)
+		}
+	}
+	for p := range toTree {
+		if _, exists := fromTree[p]; !exists {
+			out = append(out, p)
+		}
+	}
+	sort.Strings(out)
+	return out, true
+}
+
+func (c *GitHubClient) commitTreeBlobs(ctx context.Context, ref string) (map[string]string, bool) {
+	raw, err := c.doRequest(ctx, "GET", fmt.Sprintf("%s/repos/%s/%s/commits/%s", c.apiBase, c.owner, c.repo, url.PathEscape(ref)))
+	if err != nil {
+		return nil, false
+	}
+	var commit struct {
+		Commit struct {
+			Tree struct {
+				SHA string `json:"sha"`
+			} `json:"tree"`
+		} `json:"commit"`
+	}
+	if json.Unmarshal(raw, &commit) != nil || !fullSHA(commit.Commit.Tree.SHA) {
+		return nil, false
+	}
+	treeRaw, err := c.doRequest(ctx, "GET", fmt.Sprintf("%s/repos/%s/%s/git/trees/%s?recursive=1", c.apiBase, c.owner, c.repo, commit.Commit.Tree.SHA))
+	if err != nil {
+		return nil, false
+	}
+	var tree struct {
+		Truncated bool `json:"truncated"`
+		Tree      []struct {
+			Path string `json:"path"`
+			Mode string `json:"mode"`
+			Type string `json:"type"`
+			SHA  string `json:"sha"`
+		} `json:"tree"`
+	}
+	if json.Unmarshal(treeRaw, &tree) != nil || tree.Truncated {
+		return nil, false
+	}
+	blobs := make(map[string]string, len(tree.Tree))
+	for _, e := range tree.Tree {
+		if e.Type == "blob" || e.Type == "commit" {
+			blobs[e.Path] = e.Type + ":" + e.Mode + ":" + e.SHA
+		}
+	}
+	return blobs, true
 }
 
 func (c *GitHubClient) parentsOf(ctx context.Context, sha string) ([]string, error) {

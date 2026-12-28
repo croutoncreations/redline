@@ -658,6 +658,7 @@ fun overviewEmptyState(account: ProviderUsage): OverviewEmptyState = when {
 /** The provider's name as people know it. */
 fun providerDisplayName(provider: String): String = when (provider.lowercase()) {
     "claude" -> "Claude"
+    "muse" -> "Muse personal assistant"
     "codex" -> "Codex"
     "cursor" -> "Cursor"
     "antigravity" -> "Antigravity"
@@ -678,8 +679,10 @@ fun isAPICreditsProvider(provider: String): Boolean =
  */
 fun providerStatus(provider: ProviderUsage): String = when {
     provider.credits?.signedOut == true -> "Signed out"
-    provider.stale && provider.staleReason.startsWith("Cursor CLI and app") -> "Accounts differ"
-    provider.stale && provider.staleReason.isNotEmpty() -> "Signed out"
+    provider.stale && (provider.staleReason.startsWith("Cursor CLI and app") ||
+        provider.staleReason.startsWith("agy is signed in to a different")) -> "Accounts differ"
+    // Not every stale reason is a sign-out: a source can report old numbers.
+    provider.stale && provider.staleReason.contains("signed out", ignoreCase = true) -> "Signed out"
     provider.error.isNotEmpty() -> "No data"
     provider.paused -> "Paused"
     provider.stale -> "Stale"

@@ -423,3 +423,32 @@ func TestManualFiresaleWeeklyUnavailableNeedsSessionOnly(t *testing.T) {
 		})
 	}
 }
+
+// The last snapshot can predate the weekly reset it names: the usage poll has
+// not run since the window turned over. Reading the new window after the start
+// is not a reset during the firesale, so it must not end it.
+func TestManualFiresaleSurvivesResetThatPredatesIt(t *testing.T) {
+	s, db, snapshot := redemptionServer(t, "claude")
+	n := &redemptionNotifier{}
+	s.notifier = n
+	start := snapshot.Weekly.ResetsAt.Add(time.Minute)
+	s.now = func() time.Time { return start }
+	if w := manualAction(s, "POST", "/v1/firesales", `{"account":"main","until":"2h"}`, "secret"); w.Code != 201 {
+		t.Fatalf("start=%d %s", w.Code, w.Body)
+	}
+
+	now := start.Add(time.Minute)
+	s.now = func() time.Time { return now }
+	snapshot.ObservedAt = now
+	snapshot.Weekly = decision.UsageWindow{Remaining: 1, ResetsAt: snapshot.Weekly.ResetsAt.Add(7 * 24 * time.Hour)}
+	if err := db.SaveSnapshot(t.Context(), snapshot, nil); err != nil {
+		t.Fatal(err)
+	}
+	active, err := s.manualFiresaleActive(t.Context(), "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !active {
+		t.Fatalf("firesale ended by a reset from before it started: events=%+v", n.events)
+	}
+}

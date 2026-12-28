@@ -42,7 +42,7 @@ func (e *Evaluator) checkMainDrift(pr PRInfo) RuleResult {
 func SensitiveDrift(changed, denied []string) []string {
 	var out []string
 	for _, p := range changed {
-		if matchesAnyPattern(p, denied) {
+		if isDeniedPath(p, denied) {
 			out = append(out, p)
 		}
 	}
