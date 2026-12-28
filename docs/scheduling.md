@@ -19,7 +19,8 @@ redline decision --provider claude-main --json
 ## Claude Team seats without a reported weekly cap
 
 Such seats display weekly usage as **Not reported** and hold dispatch by default.
-Opt in per account in the main config's provider entry or managed `accounts.yaml`:
+Opt in per account with `redline account edit <id> --weekly-policy session_only`, or in its entry in
+[`accounts.yaml`](getting-started.md#where-accounts-live):
 
 ```yaml
 weekly_policy: session_only
@@ -266,7 +267,8 @@ Starting again replaces the deadline; one manual sale can be active per account.
 Manual sales are independent of public announcements and `reset_signals.firesale` mode.
 They persist across restarts and end at the deadline, when stopped, or when the account's
 weekly reset moves later by at least one hour. Remaining allowance increasing alone does not
-end a manual sale; without usage at start, only stop or the deadline ends it.
+end a manual sale; without usage at start, or when the last known weekly reset had already
+passed, only stop or the deadline ends it.
 
 Manual forcing overrides **pacing only** and unlocks the `firesale` tier. It does not change the
 effective reset horizon or overflow math, create allowance, spend a banked reset, bypass the
@@ -370,7 +372,8 @@ config file, and win over it until you choose **Go back to config file** (or **d
 Automatic use spends the reset even if you have plenty of allowance left. A paired phone or browser
 can view these settings but needs `api.paired_devices.allow_reset_redemption: true` to change them.
 
-You can also set them in the config file, which is read at startup:
+You can also set them in the account's entry in
+[`accounts.yaml`](getting-started.md#where-accounts-live), which is read at startup:
 
 ```yaml
 banked_resets:
@@ -396,7 +399,7 @@ lower, positive remaining count; then its next use can be selected. Codex credit
 A provider acknowledgement alone never invents capacity: only refreshed, verified usage demonstrates
 a refill.
 
-Automatic attempts are limited to one per provider per five minutes. Transient errors retry on
+Automatic attempts are limited to about one per provider per five minutes. Transient errors retry on
 later successful monitor cycles before expiry, reusing pending request keys and respecting provider
 cooldowns and 429 lockouts. `nothing_to_reset` waits at least 30 minutes before trying again;
 `redeemed` and `gone` stop retries for that reset. Retry state survives daemon restarts. If a failed
@@ -405,7 +408,10 @@ even if the credit has disappeared from telemetry. Redeem mode suppresses `redee
 resets automatic redemption will attempt before they expire; those redemptions send their own
 outcome events. Any other reset (demo mode, multiple accounts of the provider type, or a Claude
 grant that is unclaimable, unusable, requires a limit, or stays in cooldown past expiry) still
-gets `redeem_now`.
+gets `redeem_now`, and so does a reset still unredeemed 30 minutes before expiry (or half of
+`redeem_lead`, if shorter) or on the last check expected before expiry. Keep `redeem_lead` longer
+than `usage_monitor.poll_interval`, so at least one check falls inside it. When several resets are
+due, the one that expires first is used first.
 
 If a request's response is lost, automatic retries adopt that pending request and reuse its key
 before considering another reset, even if it disappears from telemetry. At expiry an unresolved
@@ -743,8 +749,8 @@ minutes by default); later than that the slot is recorded as missed so a window 
 the wrong time. A time saved after it has already passed today waits for its next occurrence.
 About 90 seconds after a ping, Redline checks the next usage sample and marks the attempt
 *verified* if a window resets about five hours after the ping, *unverified* if the sample shows
-otherwise, or *unknown* if no sample arrives within 30 minutes (the ping is then presumed to have
-worked). After failed pings (signed out, CLI missing) and after pings that opened no window at
+otherwise, or *unknown* if no sample with a readable five-hour window arrives within 30 minutes
+(the ping is then presumed to have worked). After failed pings (signed out, CLI missing) and after pings that opened no window at
 all (the local Claude Code login may not be the monitored account), retries back off from 15
 minutes to 4 hours. When explicitly subscribed, one `primer.failed` notification is sent per run of failures: at the first
 hard failure, or the second ping in a row that opened no window. Attempt history is kept for 90

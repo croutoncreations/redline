@@ -111,6 +111,15 @@ updated_at = excluded.updated_at`,
 	return nil
 }
 
+// DeletePrimerSettings forgets an account's saved primer settings; its attempt
+// history stays. Deleting settings never saved is not an error.
+func (d *DB) DeletePrimerSettings(ctx context.Context, provider string) error {
+	if _, err := d.db.ExecContext(ctx, `DELETE FROM primer_settings WHERE provider_account_id = ?`, provider); err != nil {
+		return fmt.Errorf("delete primer settings: %w", err)
+	}
+	return nil
+}
+
 // ClaimPrimerSlot records the start of an attempt for a slot. It returns
 // ErrConflict when the slot was already handled, which is how a slot is kept
 // from firing twice, including across restarts.

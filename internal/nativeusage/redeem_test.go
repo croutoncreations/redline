@@ -72,7 +72,7 @@ func TestRedeemProviderMappingsAndDryRun(t *testing.T) {
 		// redemptions so the request key stays pending; dry runs report failed.
 		codes := map[string]string{"reset": "redeemed", "unknown": "indeterminate"}
 		if provider == "claude" {
-			for k, v := range map[string]string{"already_used": "redeemed", "not_limited": "nothing_to_reset", "cooldown": "cooldown", "paused": "cooldown", "low_priority_active": "cooldown", "ineligible": "failed", "no_grant": "gone", "unknown_grant": "gone", "not_next_grant": "gone", "unavailable": "failed", "reset_unconfirmed": "indeterminate", "stamp_indeterminate": "indeterminate"} {
+			for k, v := range map[string]string{"already_used": "redeemed", "not_limited": "nothing_to_reset", "cooldown": "cooldown", "paused": "cooldown", "low_priority_active": "cooldown", "ineligible": "failed", "no_grant": "gone", "unknown_grant": "gone", "not_next_grant": "failed", "unavailable": "failed", "reset_unconfirmed": "indeterminate", "stamp_indeterminate": "indeterminate"} {
 				codes[k] = v
 			}
 		} else {

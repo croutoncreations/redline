@@ -456,8 +456,9 @@
     const share = redline / (redline + lost || 1);
     const measured = group.accounts.filter(account => known(account.redline)).length, period = state.range === 'last' ? 'in the last window' : state.range === 'all' ? 'over all time' : `over the ${rangeLabel(state.range, unit)}`;
     // A partial measurement puts its scope inside the claim itself.
-    const claim = `${scope ? `On the ${measured} accounts it can measure, Redline` : 'Redline'} recovered ${pct(share)}% of the allowance that was going to expire`;
-    const without = scope ? `Without queued jobs those accounts would have lost about ${fixed(redline + lost, digits)} ${longUnit(unit)}, not ${fixed(lost, digits)}.`
+    const one = measured === 1;
+    const claim = `${scope ? `On the ${one ? 'one account' : `${measured} accounts`} it can measure, Redline` : 'Redline'} recovered ${pct(share)}% of the allowance that was going to expire`;
+    const without = scope ? `Without queued jobs ${one ? 'that account' : 'those accounts'} would have lost about ${fixed(redline + lost, digits)} ${longUnit(unit)}, not ${fixed(lost, digits)}.`
       : `Without queued jobs about ${fixed(redline + lost, digits)} ${longUnit(unit)} would have been lost, not ${fixed(lost, digits)}.`;
     return `<div class="eff-callout"><div class="big">+${fixed(redline, digits)} ${unit}</div><p><b>${claim}</b> ${period}. ${without}</p></div>`;
   }

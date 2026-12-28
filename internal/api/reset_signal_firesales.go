@@ -36,7 +36,7 @@ func resetAppliesTo(a resetsignal.Announcement, provider config.Provider) bool {
 // resetAccounts lists the configured accounts an announced reset applies to.
 func (s *Server) resetAccounts(a resetsignal.Announcement) []string {
 	var ids []string
-	for id, provider := range s.config.Providers {
+	for id, provider := range s.cfg().Providers {
 		if resetAppliesTo(a, provider) {
 			ids = append(ids, id)
 		}
@@ -55,7 +55,7 @@ func (s *Server) hasResetAnnouncementEvent(events []decision.ResetEvent) bool {
 }
 
 func (s *Server) resetFiresaleState(ctx context.Context, provider string) resetsignal.FiresaleState {
-	state := resetsignal.FiresaleState{Mode: s.config.ResetSignalsFor(provider).FiresaleMode(), Providers: []string{}}
+	state := resetsignal.FiresaleState{Mode: s.cfg().ResetSignalsFor(provider).FiresaleMode(), Providers: []string{}}
 	if state.Mode == "off" || s.redemptionDisabled {
 		return state
 	}
@@ -65,7 +65,7 @@ func (s *Server) resetFiresaleState(ctx context.Context, provider string) resets
 		return state
 	}
 	for _, sale := range sales {
-		if !sale.Deadline.After(s.now()) || sale.Announcement.ProviderName() != provider || !resetAppliesTo(sale.Announcement, s.config.Providers[sale.ProviderAccountID]) {
+		if !sale.Deadline.After(s.now()) || sale.Announcement.ProviderName() != provider || !resetAppliesTo(sale.Announcement, s.cfg().Providers[sale.ProviderAccountID]) {
 			continue
 		}
 		if !state.Active {
@@ -84,7 +84,7 @@ func (s *Server) resetFiresaleState(ctx context.Context, provider string) resets
 
 func (s *Server) resetAnnouncementNotification(a resetsignal.Announcement, now time.Time) domain.NotificationEvent {
 	event := a.Notification(now, false)
-	mode, action := s.config.ResetSignalsFor(a.ProviderName()).FiresaleMode(), ""
+	mode, action := s.cfg().ResetSignalsFor(a.ProviderName()).FiresaleMode(), ""
 	if usableFiresaleAnnouncement(&a, now) && mode == "notify" && !s.redemptionDisabled {
 		action = "start"
 		event.Message += " Start a firesale to run queued work before it lands."
@@ -168,7 +168,7 @@ const landingMinUsed = .25
 // readingsSincePost returns the account's readings from the hour before the
 // reset was posted until now, oldest first.
 func (s *Server) readingsSincePost(ctx context.Context, id string, a resetsignal.Announcement) ([]store.WeeklyObservation, error) {
-	return s.store.ListWeeklyObservations(ctx, id, s.config.Providers[id].Provider, a.PublishedAt.Add(-time.Hour), s.now().Add(time.Nanosecond))
+	return s.store.ListWeeklyObservations(ctx, id, s.cfg().Providers[id].Provider, a.PublishedAt.Add(-time.Hour), s.now().Add(time.Nanosecond))
 }
 
 // showRefill reports whether any reading rises above the lowest one before it.
@@ -208,7 +208,7 @@ func readingsUnbroken(readings []store.WeeklyObservation, posted time.Time, maxA
 // from before the post until now, and enough used for a refill to be visible,
 // the reset may already have landed, and a firesale would burn the new allowance.
 func (s *Server) awaitingReset(ctx context.Context, id string, a resetsignal.Announcement) (bool, error) {
-	maxAge, err := s.config.SnapshotAge()
+	maxAge, err := s.cfg().SnapshotAge()
 	if err != nil {
 		return false, err
 	}
@@ -234,7 +234,7 @@ func (s *Server) awaitingReset(ctx context.Context, id string, a resetsignal.Ann
 // the post, so a refill recorded while the sale was starting is not taken as its
 // baseline. It returns the end reason and completion source, or "".
 func (s *Server) landingSaleEnd(ctx context.Context, sale store.ResetSignalFiresale) (string, string, error) {
-	maxAge, err := s.config.SnapshotAge()
+	maxAge, err := s.cfg().SnapshotAge()
 	if err != nil {
 		return "", "", err
 	}
@@ -252,7 +252,7 @@ func (s *Server) landingSaleEnd(ctx context.Context, sale store.ResetSignalFires
 
 func (s *Server) resetRetractionNotification(a resetsignal.Announcement, now time.Time) domain.NotificationEvent {
 	event := a.Notification(now, true)
-	event.Data["firesale_mode"], event.Data["firesale_action"] = s.config.ResetSignalsFor(a.ProviderName()).FiresaleMode(), ""
+	event.Data["firesale_mode"], event.Data["firesale_action"] = s.cfg().ResetSignalsFor(a.ProviderName()).FiresaleMode(), ""
 	return event
 }
 
@@ -332,11 +332,11 @@ func (s *Server) startResetFiresale(ctx context.Context, a resetsignal.Announcem
 	if manual && len(accounts) == 0 && a.Kind == resetsignal.KindCompleted {
 		return nil, fmt.Errorf("%w: no account's usage shows it is still waiting for this reset", store.ErrConflict)
 	}
-	mode := s.config.ResetSignalsFor(a.ProviderName()).FiresaleMode()
+	mode := s.cfg().ResetSignalsFor(a.ProviderName()).FiresaleMode()
 	var notices []firesaleNotice
 	var errs []error
 	for _, id := range accounts {
-		claimed, err := s.store.StartResetSignalFiresale(ctx, id, s.config.Providers[id].Provider, mode, a, s.now(), manual)
+		claimed, err := s.store.StartResetSignalFiresale(ctx, id, s.cfg().Providers[id].Provider, mode, a, s.now(), manual)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -392,13 +392,13 @@ func (s *Server) reconcileResetSignalFiresalesLocked(ctx context.Context) ([]fir
 		reason := ""
 		completionSource := firesaleCompletionSource(state, sale)
 		switch {
-		case s.config.ResetSignalsFor(saleProvider).FiresaleMode() == "off" || s.redemptionDisabled || !resetAppliesTo(sale.Announcement, s.config.Providers[sale.ProviderAccountID]):
+		case s.cfg().ResetSignalsFor(saleProvider).FiresaleMode() == "off" || s.redemptionDisabled || !resetAppliesTo(sale.Announcement, s.cfg().Providers[sale.ProviderAccountID]):
 			reason = "disabled"
 		case !sale.Deadline.After(s.now()):
 			reason = "deadline_passed"
 		case state.Report != nil && resetsignal.AnnouncementRetracted(*state.Report, sale.Announcement):
 			reason = "retracted"
-		case own != nil && own.Pools != nil && !resetAppliesTo(*own, s.config.Providers[sale.ProviderAccountID]):
+		case own != nil && own.Pools != nil && !resetAppliesTo(*own, s.cfg().Providers[sale.ProviderAccountID]):
 			// The trackers now agree on fewer model groups than when it started.
 			// Nil pools only mean that no tracker still current names any.
 			reason = "retracted"
@@ -433,7 +433,7 @@ func (s *Server) reconcileResetSignalFiresalesLocked(ctx context.Context) ([]fir
 	}
 	for _, provider := range resetsignal.Providers() {
 		a := firesaleAnnouncement(states[provider].Announcement, s.now())
-		if a != nil && s.config.ResetSignalsFor(provider).FiresaleMode() == "auto" && !s.redemptionDisabled {
+		if a != nil && s.cfg().ResetSignalsFor(provider).FiresaleMode() == "auto" && !s.redemptionDisabled {
 			started, err := s.startResetFiresale(ctx, *a, false)
 			notices = append(notices, started...)
 			errs = append(errs, err)
@@ -449,7 +449,7 @@ func (s *Server) resetFiresaleUsageRefilled(ctx context.Context, sale store.Rese
 		return false, nil
 	}
 	// Snapshots are keyed by the configured usage provider, not the account ID.
-	snapshot, _, err := s.store.LatestSnapshot(ctx, sale.ProviderAccountID, s.config.Providers[sale.ProviderAccountID].Provider)
+	snapshot, _, err := s.store.LatestSnapshot(ctx, sale.ProviderAccountID, s.cfg().Providers[sale.ProviderAccountID].Provider)
 	if errors.Is(err, store.ErrNotFound) {
 		return false, nil
 	}
@@ -461,7 +461,7 @@ func (s *Server) resetFiresaleUsageRefilled(ctx context.Context, sale store.Rese
 	if !snapshot.ObservedAt.After(*sale.BaselineObservedAt) || snapshot.WeeklyUnavailable {
 		return false, nil
 	}
-	maxAge, err := s.config.SnapshotAge()
+	maxAge, err := s.cfg().SnapshotAge()
 	if err != nil {
 		return false, err
 	}
@@ -592,7 +592,7 @@ func (s *Server) resetSignalFiresale(w http.ResponseWriter, r *http.Request) {
 			provider = resetsignal.ProviderAntigravity
 		}
 		a := firesaleAnnouncement(s.providerResetSignalState(provider).Announcement, s.now())
-		if s.config.ResetSignalsFor(provider).FiresaleMode() == "off" || a == nil || a.Key != body.AnnouncementKey {
+		if s.cfg().ResetSignalsFor(provider).FiresaleMode() == "off" || a == nil || a.Key != body.AnnouncementKey {
 			err = fmt.Errorf("%w: no matching viable announcement with a future deadline, or firesale is off", store.ErrConflict)
 		} else {
 			notices, err = s.startResetFiresale(r.Context(), *a, true)

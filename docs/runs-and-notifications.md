@@ -39,9 +39,14 @@ history silently on first use and persists its highest delivery ID across restar
 reset, firesale or account alert opens the dashboard. Only failed runs, redeem-now reminders,
 failed redemptions and account alerts play a sound (subject to macOS notification settings).
 
-Choose **Notifications…** in the menu-bar app to switch each kind of alert on or off on that Mac:
-banked resets, reset announcements, accounts needing attention, job failures, scheduler and primer
-errors, firesales, jobs starting, and jobs completing (including runs paused at a usage limit). All
+On the Mac running Redline, open **Settings → Notifications** in the local dashboard or choose
+**Notifications…** in the menu-bar app. Both control the same eight switches and save changes
+immediately. Paired devices cannot change these preferences. If the tab is missing, check
+that the Mac app is running its bundled service.
+
+You can choose alerts for banked resets, reset announcements, accounts needing attention, job
+failures, scheduler and primer errors, firesales, jobs starting, and jobs completing (including
+runs paused at a usage limit). All
 are on except scheduler and primer errors, because scheduler errors can repeat on every pass until
 fixed. Job alerts come from run history, so these switches, not `notifications.events`, control
 them; the other kinds need both the switch and their events listed. Alerts muted here, or recorded
@@ -106,6 +111,12 @@ hooks are recorded by the notification service but not retried. Disabled/filtere
 do not claim delivery. See [public reset signals](reset-signal-preview.md#optional-monitoring-and-announcement-alerts)
 for cached API/CLI access and interpretation limits.
 
+### Times in messages
+
+Payload messages give reset times and deadlines in UTC (`Thu 19:19 UTC`), which is what hooks and
+the API receive. The Mac and Android apps show the device's own time instead. Android
+shows local time only. The Mac app adds UTC after it, `Thu 12:19 PM · 19:19 UTC`, unless the two match.
+
 ### Firesale transitions
 
 Announcement-triggered sales emit these same events once per provider episode, using durable
@@ -154,14 +165,18 @@ Per-provider `banked_resets` defaults are `remind_before: [24h]`, `on_expiry: no
 ([how](scheduling.md#redeeming-banked-resets)) replace the config file's for that account.
 Durations must be positive. `remind_before: []` disables ordinary reminders;
 `on_expiry: off` disables the expiry action. `notify` asks the user to redeem at the action
-deadline; opt-in `redeem` automatically attempts redemption instead, without a `redeem_now`
-notification when automatic redemption is enabled. `redeem` is rejected at config load unless
-`usage_monitor.enabled: true`, and for providers pinned to `usage_source: openusage` (which has no
-itemized reset telemetry). Redeem mode suppresses `redeem_now` only for resets automatic
-redemption will actually attempt before they expire. Every other reset gets `redeem_now` as in
-notify mode, for example when automatic redemption cannot run at all (demo mode or multiple
-accounts of the provider type), or a Claude grant is unclaimable, not usable now, requires a
-limit, or stays in cooldown or retry backoff past its expiry.
+deadline; opt-in `redeem` automatically attempts redemption instead, and sends `redeem_now` only as
+a fallback, described below. `redeem` is rejected at config load unless `usage_monitor.enabled:
+true`, and for providers pinned to `usage_source: openusage` (which has no itemized reset
+telemetry). Redeem mode suppresses `redeem_now` only for resets automatic redemption will actually
+attempt before they expire. Every other reset gets `redeem_now` as in notify mode, for example when
+automatic redemption cannot run at all (demo mode or multiple accounts of the provider type), or a
+Claude grant is unclaimable, not usable now, requires a limit, or stays in cooldown or retry backoff
+past its expiry. If automatic redemption has still not used a reset 30 minutes before it expires (or
+half of `redeem_lead`, if shorter), or by the last check expected before expiry, `redeem_now` is
+sent for it too, while automatic retries continue. Each check attempts redemption before it sends
+reminders, and skips resets it knows were spent even if itemized telemetry still lists them. A reset
+count reported before the latest redemption is ignored, because it still includes the spent reset.
 Earlier ordinary reminders still send. Automatic redemption does not require notifications,
 scheduler enablement, or an unpaused provider.
 

@@ -45,7 +45,7 @@ func (s *Server) resetSignals(w http.ResponseWriter, _ *http.Request) {
 // viable announcement alive indefinitely.
 func (s *Server) ResetSignalState() resetsignal.State {
 	state := s.providerResetSignalState(resetsignal.ProviderCodex)
-	if s.config.ResetSignals.Antigravity.Enabled {
+	if s.cfg().ResetSignals.Antigravity.Enabled {
 		antigravity := s.providerResetSignalState(resetsignal.ProviderAntigravity)
 		state.Antigravity = &antigravity
 	}
@@ -56,7 +56,7 @@ func (s *Server) providerResetSignalState(provider string) resetsignal.State {
 	s.resetSignalMu.Lock()
 	state := *s.resetSignalStateRef(provider)
 	s.resetSignalMu.Unlock()
-	state.Enabled = s.config.ResetSignalsFor(provider).Enabled
+	state.Enabled = s.cfg().ResetSignalsFor(provider).Enabled
 	state.Errors = append([]string(nil), state.Errors...)
 	if state.Report != nil {
 		report := currentResetReport(s.now(), state.Report.Sources)
@@ -98,7 +98,7 @@ func (s *Server) resetSourcesFor(provider string) []resetsignal.Source {
 // ResetSignalCandidate exposes unverified Codex evidence, not opt-in authorization.
 // Only persisted announcement firesales become scheduler inputs.
 func (s *Server) ResetSignalCandidate() *decision.ResetEvent {
-	if !s.config.ResetSignals.Enabled {
+	if !s.cfg().ResetSignals.Enabled {
 		return nil
 	}
 	a := s.ResetSignalState().Announcement
@@ -129,7 +129,7 @@ func (s *Server) pollResetSignals(ctx context.Context, provider string) error {
 	if provider == "" {
 		provider = resetsignal.ProviderCodex
 	}
-	settings := s.config.ResetSignalsFor(provider)
+	settings := s.cfg().ResetSignalsFor(provider)
 	if !settings.Enabled {
 		return s.reconcileResetSignalFiresales(ctx)
 	}
@@ -212,7 +212,7 @@ func (s *Server) pollResetSignals(ctx context.Context, provider string) error {
 	if err := s.reconcileResetSignalFiresales(ctx); err != nil {
 		pollErrors = append(pollErrors, err)
 	}
-	notify := settings.Notifies() && s.config.Notifications.Enabled && s.config.NotificationEvents()[domain.EventResetAnnounced] && s.notifier != nil
+	notify := settings.Notifies() && s.cfg().Notifications.Enabled && s.cfg().NotificationEvents()[domain.EventResetAnnounced] && s.notifier != nil
 	if a := state.Announcement; a != nil {
 		needed, err := s.store.ObserveResetAnnouncement(ctx, *a, now)
 		if err != nil {

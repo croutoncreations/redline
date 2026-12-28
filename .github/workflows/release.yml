@@ -138,7 +138,7 @@ jobs:
         uses: goreleaser/goreleaser-action@v6
         with:
           distribution: goreleaser
-          version: "~> v2"
+          version: "v2.20.6" # same pin as ci.yml, which says why
           args: release --snapshot --clean --skip=publish,before
       - uses: Homebrew/actions/setup-homebrew@f9676f1ffe2e1a720f81b2c54c51cfb99915ec14 # main
       # Same pin as the homebrew job in ci.yml; remove both together.
@@ -166,7 +166,7 @@ jobs:
       - uses: goreleaser/goreleaser-action@v6
         with:
           distribution: goreleaser
-          version: "~> v2"
+          version: "v2.20.6" # same pin as ci.yml, which says why
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

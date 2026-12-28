@@ -10,7 +10,13 @@ umask 077
 mkdir -p .redline
 chmod 700 .redline
 
+# The service moves accounts out of its config file, so run an ignored copy
+# rather than the tracked one.
+if [[ ! -f .devx/redline.yaml ]]; then
+  cp .devx/redline.dev.yaml .devx/redline.yaml
+fi
+
 exec go run ./cmd/redline \
-  --config .devx/redline.dev.yaml \
+  --config .devx/redline.yaml \
   serve \
   --listen "127.0.0.1:${API}"

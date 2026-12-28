@@ -31,6 +31,7 @@ final class NotificationSettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
+        model.refresh()
         onActivate()
     }
 }
@@ -45,6 +46,11 @@ final class NotificationSettingsModel: ObservableObject {
 
     init(preferences: NotificationPreferences) {
         self.preferences = preferences
+        enabled = Set(NotificationCategory.allCases.filter(preferences.isEnabled))
+    }
+
+    // The local web dashboard can change these while this window is open.
+    func refresh() {
         enabled = Set(NotificationCategory.allCases.filter(preferences.isEnabled))
     }
 

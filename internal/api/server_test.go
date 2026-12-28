@@ -164,6 +164,9 @@ func TestDashboardPageAndAssetsAreServed(t *testing.T) {
 		{path: "/", contentType: "text/html", contains: `id="runtime-form-error" class="form-error" hidden role="alert"`},
 		{path: "/", contentType: "text/html", contains: `href="https://www.croutoncreations.com/?utm_source=redline&amp;utm_medium=product&amp;utm_campaign=redline"`},
 		{path: "/", contentType: "text/html", contains: `href="https://buttondown.com/croutoncreations?utm_source=redline&amp;utm_medium=product&amp;utm_campaign=redline"`},
+		{path: "/assets/blend.js", contentType: "text/javascript", contains: "createDashboardLayout"},
+		{path: "/assets/capacity.js", contentType: "text/javascript", contains: "ringSummary"},
+		{path: "/assets/blend.css", contentType: "text/css", contains: "#composeLive"},
 		{path: "/assets/dashboard.css", contentType: "text/css", contains: ":root"},
 		{path: "/assets/dashboard.js", contentType: "text/javascript", contains: "Recent errors"},
 		{path: "/assets/dashboard.js", contentType: "text/javascript", contains: "Resume & retry"},
@@ -173,6 +176,7 @@ func TestDashboardPageAndAssetsAreServed(t *testing.T) {
 		{path: "/assets/dashboard.js", contentType: "text/javascript", contains: "/concurrency"},
 		{path: "/", contentType: "text/html", contains: "profile-context-concurrency"},
 		{path: "/assets/claude.svg", contentType: "image/svg+xml", contains: "<title>Claude</title>"},
+		{path: "/assets/speedometer.svg", contentType: "image/svg+xml", contains: "<title>Redline speedometer</title>"},
 		{path: "/assets/codex.svg", contentType: "image/svg+xml", contains: "<title>Codex</title>"},
 	} {
 		resp, err := http.Get(server.URL + test.path)
@@ -1596,6 +1600,11 @@ func TestListAndTaskControlEndpoints(t *testing.T) {
 	}
 	requestStatus(t, http.MethodPost, server.URL+"/v1/tasks/missing/disable", `{}`, http.StatusNotFound)
 	requestStatus(t, http.MethodPost, server.URL+"/v1/tasks/controlled-task/archive", `{}`, http.StatusNotFound)
+	// The task exists, so refusing a control because of its state is a
+	// conflict, as editing or deleting it would be, not "not found".
+	requestStatus(t, http.MethodPost, server.URL+"/v1/tasks/controlled-task/retry", `{}`, http.StatusConflict)
+	requestStatus(t, http.MethodPost, server.URL+"/v1/tasks/missing/retry", `{}`, http.StatusNotFound)
+	requestStatus(t, http.MethodPost, server.URL+"/v1/tasks/missing/enable", `{}`, http.StatusNotFound)
 }
 
 func TestProfileAndTaskValidationErrorsOverServiceAPI(t *testing.T) {
@@ -2940,6 +2949,22 @@ func TestPausedProviderDoesNotSelectTask(t *testing.T) {
 	}
 }
 
+func TestPausedProviderDecisionWaits(t *testing.T) {
+	t.Parallel()
+	server, _ := newAPIServer(t, codexPayload)
+	decide := func() decisionResponseForTest {
+		return postJSON[decisionResponseForTest](t, server.URL+"/v1/providers/codex-main/decision", map[string]any{})
+	}
+	if before := decide(); before.Result.Decision != decision.Admit {
+		t.Fatalf("result before pause = %#v", before.Result)
+	}
+	postJSON[map[string]any](t, server.URL+"/v1/providers/codex-main/pause", map[string]any{})
+	paused := decide().Result
+	if paused.Decision != decision.Wait || paused.Mode != decision.ModePaused || paused.Reason != "provider is paused" {
+		t.Fatalf("result while paused = %#v", paused)
+	}
+}
+
 func TestProviderPolicyOverrideChangesDecisionAndPersistsInDashboard(t *testing.T) {
 	t.Parallel()
 	server, db := newAPIServer(t, codexPayload)
@@ -3020,6 +3045,57 @@ func TestProviderPolicyOverrideChangesDecisionAndPersistsInDashboard(t *testing.
 		`{"policy":"missing"}`, http.StatusBadRequest)
 	requestStatus(t, http.MethodPatch, server.URL+"/v1/providers/missing/policy",
 		`{"policy":"late"}`, http.StatusNotFound)
+}
+
+// A dashboard override outlives the policy it names when redline.yaml is
+// edited. That must hold only its own account, and leave the dashboard up so
+// the override can be changed there.
+func TestDashboardSurvivesOverrideNamingARemovedPolicy(t *testing.T) {
+	t.Parallel()
+	server, db := newAPIServer(t, codexPayload)
+	postJSON[map[string]any](t, server.URL+"/v1/scheduler/evaluate", map[string]any{
+		"provider_account_id": "codex-main",
+	})
+	if err := db.SetProviderPolicy(t.Context(), "codex-main", "removed"); err != nil {
+		t.Fatal(err)
+	}
+
+	var dashboard struct {
+		Providers []struct {
+			ID             string          `json:"id"`
+			Policy         string          `json:"policy"`
+			PolicySource   string          `json:"policy_source"`
+			Error          string          `json:"error"`
+			Scheduling     json.RawMessage `json:"scheduling"`
+			LatestDecision json.RawMessage `json:"latest_decision"`
+		} `json:"providers"`
+	}
+	getJSON(t, server.URL+"/v1/dashboard", &dashboard)
+	found, unaffected := false, false
+	for _, provider := range dashboard.Providers {
+		if provider.ID == "claude-main" {
+			unaffected = provider.Policy == "standard" && provider.Scheduling != nil
+		}
+		if provider.ID != "codex-main" {
+			continue
+		}
+		found = true
+		if provider.Policy != "removed" || provider.PolicySource != "override" ||
+			!strings.Contains(provider.Error, `policy "removed" is not configured`) {
+			t.Fatalf("provider = %+v", provider)
+		}
+		// Neither thresholds nor an earlier verdict describe what dispatch
+		// will do under a policy that does not exist.
+		if provider.Scheduling != nil || provider.LatestDecision != nil {
+			t.Fatalf("scheduling = %s, latest_decision = %s", provider.Scheduling, provider.LatestDecision)
+		}
+	}
+	if !found || !unaffected {
+		t.Fatalf("providers = %+v", dashboard.Providers)
+	}
+	// Dispatch still fails closed rather than falling back to another policy.
+	requestStatus(t, http.MethodPost, server.URL+"/v1/providers/codex-main/decision", `{}`, http.StatusNotFound)
+	requestStatus(t, http.MethodPatch, server.URL+"/v1/providers/codex-main/policy", `{"policy":""}`, http.StatusOK)
 }
 
 func TestProviderConcurrencyOverridePersistsInDashboardAndCanBeCleared(t *testing.T) {
@@ -4237,8 +4313,8 @@ func TestSessionCookieResponsesAreNeverStorable(t *testing.T) {
 // wantFingerprint below.
 func TestServiceWorkerCacheNameTracksShellAssets(t *testing.T) {
 	t.Parallel()
-	const wantCacheName = "redline-mobile-v40"
-	const wantFingerprint = "1a2d008df99c01e2"
+	const wantCacheName = "redline-mobile-v44"
+	const wantFingerprint = "0a0083c8e6cd44d2"
 
 	worker, err := os.ReadFile(filepath.Join("dashboard", "sw.js"))
 	if err != nil {

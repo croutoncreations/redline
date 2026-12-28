@@ -6,7 +6,52 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- iPhone and iPad now require an updated Redline desktop. They show Claude usage only from an optional local Claude Code status line, in view-only mode. Claude jobs, banked resets, Duet and Anthropic Console balances stay off the phone. Codex banked and announced resets remain available. Jobs with an external runtime or an ambiguous agent route stay on the Mac. Manage global scheduling on the Mac when any accounts or jobs are hidden.
+
 ### Added
+
+- Codex accounts can opt into local App Server usage and banked reset reads and redemption. Existing collectors stay unchanged by default. An optional Claude Code status line helper shows initial usage while Redline waits for a full sample.
+- Announced reset cards on iPhone and iPad link to the contributing trackers. With an older desktop, the card lists possible sources.
+
+- On iPhone and iPad, Redline may ask for an App Store rating after viewing at least three finished jobs and returning to Runs in a later session with new results. Demo sessions are excluded.
+
+- Raycast AI can now check allowance and scheduling status, find jobs and recent runs, and look up execution profiles for a disabled draft. The three tools are read-only and off by default. Redline Status and Raycast AI show when a scheduling decision was recorded and flag a missing dispatch policy.
+
+- Optional Raycast extension with Queue Redline Job, Search Redline Jobs, and Redline Status:
+  capture one-off jobs with explicit profiles and disabled drafts, inspect recent results and
+  delivery links, and view allowance and scheduler explanations with per-provider pause/resume.
+  Every disconnected command includes Redline download and setup instructions. The extension
+  connects to the existing local API and leaves dispatch decisions with the service.
+  The extension requires an updated service with a private launcher socket for API requests.
+  Search opens exact jobs and runs using short-lived, single-use browser codes. Run links
+  preserve unread activity until you select Mark as Read. Opening a run in Activity still
+  marks it read. The dashboard closes background streams and limits simultaneous live
+  connections in browsers that support Web Locks. A run paused at the account's usage limit shows
+  as "usage limit" in the extension and its AI search, not as failed.
+
+- Open a failed job to retry it with its saved settings. The Queue shows job IDs, searches by status, and supports `[` and `]` for paging. Compact navigation marks unread Activity.
+- Review opens while Hermes jobs load and explains when an existing Hermes job takes precedence over the draft prompt.
+
+- Dashboard Settings separates accounts, Mac notifications, five-hour window schedules and banked resets. Local Mac dashboards can change the same eight alert preferences as the menu app. Browser tabs now show a transparent speedometer matching the dashboard logo.
+
+- Queue and Activity now show job status with icons and labels. A blue New marker identifies unread runs.
+
+- Open account settings from Usage or an individual usage card in the new queue. Search larger account lists by name, ID or provider.
+
+- The iPhone and iPad privacy links now point to the dedicated Redline notice on CroutonHQ.
+
+- The native iPhone and iPad app shows usage rings, efficiency, account settings, queue controls, scheduling, firesales, run timelines and logs. It supports per-device notification preferences and a follow-up Inbox in Explore demo or with a compatible desktop. Try the built-in demo or connect to a temporary synthetic computer through the optional hosted demo.
+- The review host can use one dedicated hosted relay account. Each visit gets fresh data and pairing credentials. Temporary network fingerprints limit demo requests. The welcome screen points to Explore demo for offline use if the hosted session times out or the network reaches its limit.
+- The relay supports generic iOS notifications. Devices fetch details from the paired computer. Revoking a device removes its push registration.
+- Mobile clients switch to the relay sooner when a direct connection drops, avoid replaying commands and reconnect after stale usage streams.
+- Manage accounts in dashboard **Settings > Accounts**: add, rename, switch off, switch on and remove them. Account changes from the dashboard, Android and CLI now apply immediately, without a restart. Running jobs finish, and a reset already being used completes.
+- The opt-in Muse personal assistant beta tracks weekly allowance and reset time, then runs
+  scheduled jobs in separate side chats. Requires a separate `muse-cli` installation.
+  The web dashboard, Mac menu bar
+  and Android app show a weekly usage card with the next reset. Link it with
+  `redline account add personal --provider muse --muse-beta`.
 
 - Choose what happens when a banked reset is about to expire, per account, in dashboard Settings: use it automatically, get a reminder, or do nothing. Changes apply without a restart and take priority over `banked_resets` in the config file. If Settings shows them as view only on your own computer, reopen the dashboard from the Mac app or with `redline dashboard`.
 
@@ -31,6 +76,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Start five-hour windows on a schedule or after each reset from the dashboard or CLI. The optional window primer supports Claude Code and Antigravity’s shared Claude and GPT pool.
 
 ### Changed
+
+- The desktop dashboard now opens on a searchable job queue with editable templates,
+  profile search and grouped usage rings. The queue shows when a job can resume or
+  restart after a usage limit. Settings includes scheduling, window primers and banked
+  resets. Switch to Classic to keep the previous layout in this browser.
+- All accounts now live in `accounts.yaml`, so every account can be renamed, switched off or removed
+  from the apps and CLI, including ones first written in `redline.yaml`. When the service starts, it
+  backs up both files and moves accounts from `providers:` in `redline.yaml` with all their settings;
+  other settings and comments stay. Accounts you add there later move at the next start. If anything
+  is wrong, nothing changes and the service log says why. Paired devices can now edit these accounts
+  too. To downgrade, [restore the backups](docs/getting-started.md#where-accounts-live) first. Config
+  files that share a folder now need their own `accounts_file:`.
+
+- `redline demo serve` errors now start with the command and name the failing value: the address that is already in use (with a hint to pick another), the state directory that is not empty, or the scenario that does not exist.
+
+- `redline reset` with no or an unknown subcommand now lists `signals`, `firesale` and `redeem`
+  alongside `preview` in its usage message.
+
+- Reset and firesale notifications on the Mac and Android now show times in the device's own time
+  zone. The Mac also shows UTC after it, unless it matches local time.
 
 - GoReleaser now removes local checkout paths from CLI binaries.
 
@@ -69,12 +134,183 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
-- Cursor on-demand spend no longer shows as fully used when Cursor reports a limit and zero spend but no remaining amount.
+- `redline status`, `redline decision` and the MCP provider status tool now call Cursor's account window monthly, as the dashboard and apps do, instead of weekly.
+- `redline run list`, `run show`, `task list`, `profile list`, `scheduler status`, `account list` and `account discover` now reject extra arguments. Before, they were silently ignored, so `redline run list --limit 200` printed the default 50 runs and reported success. `--json` is still accepted.
+- The API now answers 400, not 500, when it refuses a gateway runtime connection with no URL, a negative `max_concurrent_runs` on a runtime connection or agent context, unsupported settings on a Muse or Duet execution profile, or a non-Claude Code harness on an account that reads a Claude Code profile.
+- The MCP `redline_provider_status` summary now gives an API credits account's promotional and paid dollar balance. It described the grant as a weekly window with no short-window limit.
+- A push relay that has no keys for one platform (APNs for iPhone and iPad, or Firebase for Android) no longer stops wakes to the other platform for an hour, and the log names the secrets that are missing.
+- The Android app no longer labels an account "Signed out" when its source only reports out-of-date numbers, and shows "Accounts differ" when Antigravity is signed in to a different Google account.
+- The firesale notification for an API credits account says when the promotional credit expires. It described the balance in weekly subscription terms, sometimes with a negative figure ("-2% behind weekly pace before the credit expiry").
+- A run's link to another site is no longer shown as a pull request or issue just because its address contains a `github.com/…/pull/…` or `…/issues/…` path.
+- Windows: notification commands, workspace hooks and Custom command harnesses keep their quotes. A quoted path or argument, including `bash -lc "..."`, reached `cmd.exe` with stray backslashes, so the command failed or received the wrong text.
+- iPhone and iPad no longer say "Eligible" for a paused account. The scheduling line now says it is paused, matching Android.
+- The reason an API credits account gives for holding work now states the configured `firesale_window` exactly. A 60 hour window read "within 2 days", though grants up to 60 hours from expiry were already being spent.
+- The Mac menu bar's Cursor usage times now read "1h" and "1d" instead of "60m" and "24h" just before the hour or day boundary.
 
+- `redline decision` and `POST /v1/providers/{account}/decision` now report `WAIT` with mode `paused` for a paused account. Before, they could report `RUN` although Redline would not dispatch anything.
+
+- The optional Claude Code status line helper now prints at most one decimal place, so floating-point noise no longer shows as `56.00000000000001%`.
+
+- The new dashboard's account sheet now says "View 1 job" instead of "View 1 jobs" when an account has a single job.
+- A job reviewed from the new dashboard's composer no longer gets a broken character at the end of its name when the 72-character limit falls inside an emoji.
+- `redline profile add` now rejects extra arguments. Before, `--file *.yaml` created only the first profile, silently ignored the other files and any flags after them, and reported success.
+- The phone web app no longer shows a pace surplus one point higher than the desktop dashboard: a 14% surplus read as "15% surplus".
+- The Android and iOS apps now state a configured API credits firesale window exactly. A 36h window read as "runs within 1 day of expiry"; it now reads "36 hours", matching the web dashboard.
+- The Mac app's API credits card no longer words a sample just under an hour or a day old as "60 mins ago" or "24 hrs ago"; it reads "1 hr ago" or "1 day ago".
+- The formatted log view in the web dashboard now shows Antigravity runs. Before, every line read
+  only `event`, hiding the reply, tool calls and errors; you had to switch to the raw view.
+- A job waiting to resume after a usage limit now starts again when Claude Code can no longer open its earlier session. Current Claude Code versions report this in a form Redline did not recognize, so the job failed instead.
+- On iPhone and iPad, background notification actions now finish on the main thread to prevent a crash after the computer accepts an action.
+- The hosted demo opens Queue on the Personal sample account so reviewers can see queued jobs immediately.
+- The hosted review demo frees its single seat after two minutes without a successful pairing or authenticated request. A connected foreground session can still use all ten minutes.
+- A timed manual firesale no longer ends early, reporting that the weekly window reset, when that reset happened before the firesale started and Redline had not read the new window yet.
+- When Redline can measure only one of your accounts, the Efficiency page now says "the one
+  account it can measure" instead of "the 1 accounts".
+- Choosing the Muse account for a new profile and then switching to another account no longer leaves the workspace on Existing directory, which ran that profile's jobs in your checkout without isolation. Check saved non-Muse profiles if you have linked Muse.
+- Run results no longer list GitHub's `/pull/new/<branch>` or `/issues/new`
+  links as a pull request or issue that was never created.
+- `redline account disable`, `enable` and `remove` now stop when given anything besides one account
+  ID. Before, they acted on the first ID and ignored the rest while reporting success, so a second
+  account stayed enabled and `remove <id> --dry-run` removed the account.
+- Claude Duet accounts now stay at one job at a time. A concurrency override (from the API, CLI or MCP) or `firesale_max_concurrent_runs` above 1 could start a second job, which Duet refuses. Such overrides are now rejected, stored ones are ignored, and a config that sets the firesale limit above 1 for Duet no longer loads.
+- `redline later - --tier expiring` (or anything else after `-`) now reports the extra argument.
+  Before, it never read stdin and queued `- --tier expiring` as the task, losing the piped text.
+- Commands that take only flags now reject a stray argument. Before, every flag after it was
+  silently dropped: `redline scheduler execute` could run without `--revision`, `redline health
+  7d` showed the last 24 hours, and `redline serve` could ignore `--listen`.
+- A job can report its result when `run_artifacts_dir` is relative, as in the example config. The
+  agent and hooks now get `REDLINE_RESULT_FILE` as an absolute path; before, they resolved it
+  inside the workspace, so writing it failed or the report was never read.
+- Creating a job, execution profile, Hermes connection or agent context with an ID that is already taken now returns 409 and says the ID exists, instead of 500 with a database error.
+- Editing a Hermes job keeps changes made while available jobs load. Retrying a failed job now confirms when scheduling will resume for the whole account and reports partial failures.
+- Mac alert settings require a local connection and reload after a save error so the switches reflect the stored preferences.
+
+- The search and new job shortcuts now return to Queue even when pressed immediately after navigating away.
+
+- Editing a job while its Hermes host is unavailable now keeps the saved Hermes job selection.
+
+- Failed job actions wrap on narrow dashboard windows in both layouts.
+
+- `redline account add`, `edit`, `add-profile`, `add-openai-credits` and `add-claude-credits` now
+  stop at a stray argument, such as the second word of an unquoted `--label`. Before, they reported
+  success but ignored every flag after it, including `--card` and `--dry-run`.
+
+- Removing an account now forgets its saved window primer and banked reset settings. An account
+  added later under the same ID started pinging again, and with the same login it could use banked
+  resets automatically, without being asked. Switching an account off still keeps both.
+- The MCP `redline_task_create` tool no longer says it created a queued task when it saved a disabled draft. It now says the task is disabled and will not run until enabled.
+
+- The Android app no longer shows a job as failed, or counts it under failures, when `on_usage_limit_command` finished it after the harness hit its usage limit.
+
+- The MCP `redline_scheduler_dispatch` tool no longer says "Dispatched" when nothing was launched. Its summary now names the new run, or says no job was launched and why.
+
+- `redline account discover --json` now exits with status 1 when OpenUsage cannot be read, as it
+  already did without `--json`, so scripts no longer take a failed discovery for an empty one.
+- `redline primer` now rejects unexpected arguments. Before, it silently ignored them and every flag after them: `--at 06:00, 11:00` saved only 06:00, and `--enable false` turned the primer on.
+
+- `redline later` and `redline task add --profile auto` run with `GIT_DIR` or `GIT_WORK_TREE` set (for
+  example from a Git hook) no longer match the profile against the wrong directory, which could queue
+  the job for another repository.
+- The `command` workspace provider now resolves a relative `working_directory` from
+  `prepare_command` against the repository, where the command runs. It was resolved against the
+  service's own directory, so `"."` started the agent there and other relative paths failed.
+- A service started with `GIT_DIR`, `GIT_WORK_TREE` or similar set (for example from a Git hook) no longer passes them to agent runs, workspace hooks or DevX. An agent's commits could land in that other repository instead of its workspace.
+- Disabling a running job, or retrying a job that isn't waiting for a retry, now answers 409
+  conflict and names the job's state, instead of saying the job was not found.
+- Using a banked reset after restarting Redline no longer asks the provider for the reset list again
+  while an earlier failed request (such as a rate limit) is still being waited out.
+- The dashboard job dialog no longer lets a slow Hermes host, asked about a previously selected profile, replace or clear the existing-job list of the profile now selected.
+- The mobile dashboard's Queue tab no longer shows another account's jobs when you switch accounts before the previous queue has loaded.
+- Dashboard Profiles: opening a second profile while a Hermes profile was still connecting could fill the form with the Hermes profile's repository and settings, so **Save profile** wrote them to the second profile.
+- Importing a Hermes Desktop session no longer fails or reads the wrong file when the Hermes Cookies path contains `#` or `%`.
+- A run summary that links a pull request as `[https://…](https://…)` now saves
+  that link correctly instead of joining both copies into one broken address.
+- On Windows, Redline can read the Cursor app's sign-in again. It could not open Cursor's state database, so built-in Cursor usage tracking reported Cursor as signed out and `provider: cursor` accounts were never scheduled.
+- Token-log import no longer reads an empty database when the Gatepost database path contains a `?`; it now opens that file read-only.
+- An OpenUsage 5-hour line with no `limit` now holds dispatch as unreadable, instead of being read
+  as a plan with no 5-hour limit and leaving the weekly window to decide alone.
+- The phone app's run log now shows why a Claude Code run ended with an error, such as reaching
+  its turn or budget limit. That final line was left out.
+- Usage from Claude Opus 5.6 and Sonnet 5.6 is now priced at their own
+  API rates instead of the higher Opus 5 and Sonnet 5 ones, which overstated
+  their cost in allowance and capacity estimates.
+- Launch metrics no longer count a run paused at a usage limit, and queued to continue, as a failed job, so it no longer lowers the completion rate.
+- Turning scheduling on or off no longer fails with "Cannot safely update scheduler.enabled" when the config file has a `scheduler:` section with no settings in it, for example with every setting commented out.
+- The dashboard no longer fails to load when an account's saved dispatch policy was
+  renamed or removed from `redline.yaml`. That account is held, says why, and its
+  policy selector can replace the override.
+- Claude and Codex token-refresh and credential-file errors now name the endpoint, HTTP status and OAuth error code, the credential file path, and the fix, without quoting response bodies or credential contents.
+- Jobs on a Claude Code profile account no longer inherit `CLAUDE_CODE_USE_FOUNDRY` and other cloud
+  switches, or `ANTHROPIC_CUSTOM_HEADERS`, from the Redline service. Only the Bedrock and Vertex
+  switches were removed, so a job could be billed to a cloud account instead of the profile's
+  subscription.
+
+- `redline serve` now starts from a group-writable folder, such as a fresh clone on Ubuntu, when the relay is off and has never been set up. Turning the relay on still requires removing group write access, and the error now shows the `chmod` command.
+- The usage-limit hook and notification command no longer inherit Redline's service-only variables (`REDLINE_OPENAI_SESSION_KEY` and the API-credit run markers), matching every other hook Redline starts.
+- A failed workspace preparation now saves command diagnostics in `prepare_stdout` when the command fails or returns invalid JSON. Successful workspace metadata stays out of the log.
+- `redline status` and `redline decision` now show an API credits account's dollar balance (promotional credit, next expiry and paid credit) instead of 5-hour and weekly windows it does not have.
+- The MCP `redline_provider_status` summary no longer says an account has no short-window limit when its five-hour window has not started yet or cannot be read.
+- The MCP run list no longer reports one more than the requested limit as the total number of runs (for example, "20 of 21"); it now says that more are available.
+- Android no longer repeats old notifications after push is set up when an earlier notification finished, or was recovered after a restart, later than newer ones.
+- The Android run timeline now describes usage-limit stops, resumes, paused accounts and usage
+  recording failures in words instead of showing identifiers such as `usage_limit.reached`.
+- The service log now says when the scheduler or usage monitor fails for an account, what failed, and
+  when it recovers. An unchanged failure is repeated every 6 hours rather than on every check.
+  Stale-usage errors give the time the data was observed and the `max_snapshot_age` limit, and when
+  both usage sources fail the error names both causes.
+- The Android Runs screen no longer shows a run that is queued to resume after a usage limit as failed, or counts it in the failed total.
+- The Android app no longer shows a made-up start time ("jobs from 6:09 PM if usage stays flat") for a waiting account when the desktop projects no start. It shows the weekly floor or the reason for waiting instead.
+- Upgrading an older database no longer fails at startup when the same usage snapshot was stored under two spellings of one instant (for example `Z` and `+05:00`); the newest is kept.
+- Antigravity usage checks now enforce their 256 KiB limit on `agy` output instead of reading all of it into memory.
+- Antigravity window primer pings no longer fail with "did not confirm a successful ping" when `agy` prints a long event stream.
+- Screen readers now announce which window each meter in an expanded dashboard usage card belongs to (for example "5-hour window: 45% remaining") instead of an unnamed "45% remaining".
+- The macOS run log window only makes `http` and `https` links clickable in a run's
+  result and artifacts, as the web dashboard does. An agent could previously put a
+  link there that opened a local file or another app.
+- A recurring job whose minimum interval is under a minute (for example `30s`, set through the CLI or API) now shows that interval in the dashboard job list instead of rounding it to "1m" or "0m".
+- On Windows, a Hermes connection can use a credential file again. Every file was rejected as
+  accessible to group or other users, because Windows does not report Unix permissions.
+- Saving an execution profile without changing it no longer makes jobs waiting on a usage limit
+  start over. They keep their workspace and Claude Code session.
+
+- Banked reset reminders are no longer thrown off by a paused or not-yet-started reset. Holding one
+  made reminders report every reset as expiring at the soonest deadline, and in automatic redemption
+  mode asked you to redeem a reset that Redline was already going to use.
+- Redeeming a banked reset no longer shows a paused or not-yet-started reset's deadline as the next
+  expiry of the resets you can still use.
+- Automatic redemption of expiring banked resets now runs. A timing bug meant it never attempted
+  one, so resets set to be used automatically expired unused without a warning. If a reset is still
+  unredeemed 30 minutes before it expires (or half of `redeem_lead`, if shorter), you now also get
+  a "redeem it now" alert. When several are due,
+  the one that expires first is used first.
+
+- OpenUsage allowances no longer read as full when a usage line arrives without its used amount; Redline now treats that response as incomplete and waits.
+- Cursor on-demand spend no longer shows as fully used when Cursor reports a limit and zero spend but no remaining amount.
+- `GET /v1/dashboard?fields=` can now select `reset_signal`, `host_os`, `listen_address` and `config_path`, so a trimmed client can read every dashboard member; the `fields` parameter is now documented in the API reference.
+
+- Jobs using a newer or dated Fable model ID, such as `claude-fable-5-2`, now wait for the Fable weekly
+  allowance. Before, they could start on shared allowance with the Fable allowance used up.
+- A Claude usage reply whose Fable limit has no percentage is now rejected instead of being read as unused, so Redline waits rather than treating that allowance as full.
+- The window primer no longer counts a ping as failed when the usage samples after it could not
+  read the five-hour window. Such pings are recorded as *unknown*, so they no longer raise a
+  `primer.failed` alert or delay the next ping as a failure.
 - Window primer schedules no longer list one day twice in time zones that change clocks at midnight, such as America/Havana.
 
+- A Hermes job whose turn ends in an error or is interrupted is now marked failed, with the reason, instead of completed.
 - Run summaries no longer skip the first line of an output log that is exactly one byte larger than the 512 KiB summary window.
+- `redline demo serve` now refuses Redline's production port when it is written with leading zeros, such as `127.0.0.1:07436`.
 - Usage history now keeps both accounts’ token counts when two accounts share a source ID.
+- Codex usage no longer reads as a full allowance when a usage window arrives without its used percentage; Redline now treats that response as incomplete and waits.
+- Codex jobs no longer pause an account when a failed run's command output or agent message says
+  “not logged in” or “login required”. Redline checks Codex’s stderr and its own error events.
+
+- Detailed health and the dashboard no longer count a run that is queued to resume after a usage limit as a failed job.
+
+### Security
+
+- Updated the relay's Wrangler and Cloudflare test tooling to clear high-severity `ws` and `zod`
+  advisories. Self-hosting the relay now needs Node.js 22.19 or later on the 22.x line, or 24 or
+  later.
 
 ## [0.1.14] - 2026-12-21
 

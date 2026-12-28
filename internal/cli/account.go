@@ -24,6 +24,7 @@ const accountUsage = `usage: redline account <list|add|edit|disable|enable|remov
   add-antigravity [--prefix antigravity] [--pools gemini,partner] [--label L] [--agy-path PATH] [--dry-run]
                                          watch Google Antigravity quota through the signed-in agy CLI, one
                                          account per model group; jobs run on it with the antigravity harness
+  add <id> --provider muse --muse-beta              link the personal assistant (requires a separate muse-cli installation and login)
   add <id> --provider duet --duet-beta               macOS only. Keep Claude Duet open on Tasks with the Claude Duet usage sheet open.
   add <id> --provider claude [--label L] [--card claude@abcd1234] [--openusage-url URL] [--source openusage|auto|native]
   edit <id> [--label L] [--card C] [--openusage-url URL] [--source S]
@@ -50,9 +51,10 @@ API credits (run on the machine running Redline; keys are read from standard inp
 add, edit and add-profile also accept --weekly-policy session_only and --session-reserve 0.50
 (Claude seats without reported weekly usage only; the reserve must be in [0,1)).
 
-Accounts in the main config file are listed but are changed by editing that file.
-Redline never signs in for you and stores no passwords or tokens. Changes apply
-when the Redline service restarts.`
+Accounts added to the main config file move to the accounts file when the service
+starts, and can then be changed here.
+Redline never signs in for you and stores no passwords or tokens. Changes made
+here apply to the running service immediately.`
 
 type cliAccount struct {
 	WeeklyPolicy    string   `json:"weekly_policy,omitempty"`
@@ -106,6 +108,9 @@ func runAccount(client apiclient.Client, args []string, stdout, stderr io.Writer
 		if err := flags.Parse(args[1:]); err != nil {
 			return 1
 		}
+		if rejectStrayArguments(flags, stderr) {
+			return 1
+		}
 		var response cliAccounts
 		if err := client.Do(ctx, http.MethodGet, "/v1/accounts", nil, &response); err != nil {
 			fmt.Fprintln(stderr, err)
@@ -128,6 +133,9 @@ func runAccount(client apiclient.Client, args []string, stdout, stderr io.Writer
 		if err := flags.Parse(args[2:]); err != nil {
 			return 1
 		}
+		if rejectStrayArguments(flags, stderr) {
+			return 1
+		}
 		var response struct {
 			Source string `json:"source"`
 			Error  string `json:"error"`
@@ -147,6 +155,9 @@ func runAccount(client apiclient.Client, args []string, stdout, stderr io.Writer
 		}
 		if *jsonOutput {
 			writeJSON(stdout, response)
+			if response.Error != "" {
+				return 1
+			}
 			return 0
 		}
 		if response.Error != "" {
@@ -186,8 +197,9 @@ func runAccount(client apiclient.Client, args []string, stdout, stderr io.Writer
 		id := args[1]
 		flags := flag.NewFlagSet("account "+args[0], flag.ContinueOnError)
 		flags.SetOutput(stderr)
+		museBeta := flags.Bool("muse-beta", false, "link the Muse personal assistant via muse-cli")
 		duetBeta := flags.Bool("duet-beta", false, "opt in to the macOS-only Claude Duet beta. Keep Claude Duet running with Tasks and the usage detail open")
-		provider := flags.String("provider", "", "provider type: claude, duet or codex (add only)")
+		provider := flags.String("provider", "", "provider type: claude, duet, muse or codex (add only)")
 		label := flags.String("label", "", "display name, e.g. Personal or Client (no email addresses)")
 		card := flags.String("card", "", "OpenUsage card id, e.g. claude@ab12cd34 (see `redline account discover`)")
 		openUsageURL := flags.String("openusage-url", "", "OpenUsage local API URL")
@@ -198,9 +210,19 @@ func runAccount(client apiclient.Client, args []string, stdout, stderr io.Writer
 		if err := flags.Parse(args[2:]); err != nil {
 			return 1
 		}
+		if rejectStrayArguments(flags, stderr) {
+			return 1
+		}
 		set := map[string]bool{}
 		flags.Visit(func(f *flag.Flag) { set[f.Name] = true })
 		body := map[string]any{}
+		if *museBeta != (args[0] == "add" && strings.EqualFold(strings.TrimSpace(*provider), "muse")) {
+			fmt.Fprintln(stderr, "Use account add ID --provider muse --muse-beta to link the personal assistant")
+			return 1
+		}
+		if *museBeta {
+			body["muse_beta"] = true
+		}
 		isDuet := args[0] == "add" && strings.EqualFold(strings.TrimSpace(*provider), "duet")
 		if *duetBeta != isDuet {
 			fmt.Fprintln(stderr, "To opt in, use account add ID --provider duet --duet-beta. macOS only. Keep Claude Duet running with Tasks and the usage detail open.")
@@ -240,14 +262,14 @@ func runAccount(client apiclient.Client, args []string, stdout, stderr io.Writer
 		}
 		return accountChange(client, method, path, body, id, args[0], *jsonOutput, stdout, stderr)
 	case "disable", "enable":
-		if len(args) < 2 {
+		if len(args) != 2 {
 			fmt.Fprintf(stderr, "usage: redline account %s <id>\n", args[0])
 			return 1
 		}
 		return accountChange(client, http.MethodPatch, "/v1/accounts/"+url.PathEscape(args[1]),
 			map[string]any{"disabled": args[0] == "disable"}, args[1], args[0], false, stdout, stderr)
 	case "remove":
-		if len(args) < 2 {
+		if len(args) != 2 {
 			fmt.Fprintln(stderr, "usage: redline account remove <id>")
 			return 1
 		}
@@ -256,6 +278,17 @@ func runAccount(client apiclient.Client, args []string, stdout, stderr io.Writer
 		fmt.Fprintln(stderr, accountUsage)
 		return 1
 	}
+}
+
+// rejectStrayArguments reports an argument left after flag parsing. Parsing
+// stops there, so every flag after it (such as a card or --dry-run) would be
+// silently dropped.
+func rejectStrayArguments(flags *flag.FlagSet, stderr io.Writer) bool {
+	if flags.NArg() == 0 {
+		return false
+	}
+	fmt.Fprintf(stderr, "unexpected argument %q; quote values that contain spaces\n", flags.Arg(0))
+	return true
 }
 
 func accountChange(client apiclient.Client, method, path string, body any, id, verb string, jsonOutput bool, stdout, stderr io.Writer) int {

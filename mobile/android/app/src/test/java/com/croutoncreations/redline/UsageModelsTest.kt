@@ -296,6 +296,30 @@ class UsageModelsTest {
         assertEquals(plainStale.error, providerProblem(plainStale))
         assertEquals("", providerProblem(ProviderUsage()))
     }
+
+    /** A stale reason is not by itself a sign-out: the badge must not claim one. */
+    @Test
+    fun onlyASignOutStaleReasonSaysSignedOut() {
+        val oldAtSource = ProviderUsage(
+            stale = true,
+            error = "OpenUsage reports this account's usage as out of date.",
+            staleReason = "OpenUsage says these numbers are out of date",
+        )
+        assertEquals("No data", providerStatus(oldAtSource))
+        assertEquals("Stale", providerStatus(oldAtSource.copy(error = "")))
+
+        val otherGoogleAccount = ProviderUsage(
+            stale = true,
+            staleReason = "agy is signed in to a different Google account than before · sign it back in on your Mac",
+        )
+        assertEquals("Accounts differ", providerStatus(otherGoogleAccount))
+
+        val openUsageSignedOut = ProviderUsage(
+            stale = true,
+            staleReason = "Signed out in OpenUsage · sign this account in to OpenUsage on your Mac",
+        )
+        assertEquals("Signed out", providerStatus(openUsageSignedOut))
+    }
 }
 
 /**
