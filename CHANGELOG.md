@@ -256,6 +256,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   result and artifacts, as the web dashboard does. An agent could previously put a
   link there that opened a local file or another app.
 - A recurring job whose minimum interval is under a minute (for example `30s`, set through the CLI or API) now shows that interval in the dashboard job list instead of rounding it to "1m" or "0m".
+- On Windows, a Hermes connection can use a credential file again. Every file was rejected as
+  accessible to group or other users, because Windows does not report Unix permissions.
 - Saving an execution profile without changing it no longer makes jobs waiting on a usage limit
   start over. They keep their workspace and Claude Code session.
 
