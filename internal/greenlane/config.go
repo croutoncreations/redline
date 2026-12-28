@@ -97,6 +97,6 @@ func DefaultDeniedPaths() []string {
 		"scripts/lib/macos-signing.sh",
 		"**/*.entitlements",
 		"macos/**/Info.plist",
-		"internal/store/sqlite.go",
+		"internal/store/migrations.go",
 	}
 }

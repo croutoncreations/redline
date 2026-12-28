@@ -2,6 +2,7 @@ package decision
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/croutoncreations/redline/internal/domain"
@@ -108,12 +109,38 @@ func EvaluateCredits(in Input) Result {
 		result.Reason = "promotional credit is on pace for this cycle"
 	default:
 		result.Decision = Wait
-		result.Reason = fmt.Sprintf("holding promotional credit until it is within %s of expiring", roundDuration(window))
+		result.Reason = fmt.Sprintf("holding promotional credit until it is within %s of expiring", windowDuration(window))
 	}
 	return applyForcedFiresale(in, result, true)
 }
 
 func dollars(amount float64) string { return fmt.Sprintf("$%.2f", amount) }
+
+// windowDuration states a configured window exactly, as the dashboards' rule
+// line does: whole days, otherwise hours, minutes and seconds. roundDuration
+// is for countdowns and would turn a 60 hour window into "2 days".
+func windowDuration(d time.Duration) string {
+	unit := func(n time.Duration, word string) string {
+		if n != 1 {
+			word += "s"
+		}
+		return fmt.Sprintf("%d %s", n, word)
+	}
+	if d%(24*time.Hour) == 0 {
+		return unit(d/(24*time.Hour), "day")
+	}
+	var parts []string
+	if hours := d / time.Hour; hours > 0 {
+		parts = append(parts, unit(hours, "hour"))
+	}
+	if minutes := d % time.Hour / time.Minute; minutes > 0 {
+		parts = append(parts, unit(minutes, "minute"))
+	}
+	if seconds := d % time.Minute / time.Second; seconds > 0 {
+		parts = append(parts, unit(seconds, "second"))
+	}
+	return strings.Join(parts, " ")
+}
 
 func roundDuration(d time.Duration) string {
 	switch {
