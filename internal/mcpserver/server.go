@@ -409,8 +409,12 @@ func (s *server) providerStatus(ctx context.Context, _ *mcp.CallToolRequest, inp
 	} else if snapshot.ShortWindowUnavailable {
 		short = "an unreadable short window (dispatch held)"
 	}
-	summary := fmt.Sprintf("%s has %.1f%% weekly remaining and %s.",
-		input.ProviderAccountID, snapshot.Weekly.Remaining*100, short)
+	window := "weekly"
+	if snapshot.Weekly.Monthly() {
+		window = "monthly"
+	}
+	summary := fmt.Sprintf("%s has %.1f%% %s remaining and %s.",
+		input.ProviderAccountID, snapshot.Weekly.Remaining*100, window, short)
 	if snapshot.WeeklyUnavailable {
 		summary = fmt.Sprintf("%s does not report a weekly limit and %s.", input.ProviderAccountID, short)
 	}
