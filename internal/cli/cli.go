@@ -927,7 +927,11 @@ func runStatus(client apiclient.Client, args []string, stdout, stderr io.Writer)
 		} else if snapshot.ShortWindowUnavailable {
 			short = "unavailable (dispatch held until readable)"
 		}
-		weekly := percent(snapshot.Weekly.Remaining) + " weekly remaining"
+		window := "weekly"
+		if snapshot.Weekly.Monthly() {
+			window = "monthly"
+		}
+		weekly := percent(snapshot.Weekly.Remaining) + " " + window + " remaining"
 		if snapshot.WeeklyUnavailable {
 			weekly = "weekly limit not reported"
 		}
@@ -1750,10 +1754,14 @@ func writeJSONLine(writer io.Writer, value any) {
 
 func writeDecisionText(w io.Writer, response decisionResponse) {
 	s, r := response.Snapshot, response.Result
+	window := "Weekly"
+	if s.Weekly.Monthly() {
+		window = "Monthly"
+	}
 	rows := [][2]string{
 		{"Provider", s.Provider}, {"Observed at", s.ObservedAt.Format(time.RFC3339)},
-		{"Weekly remaining", percent(s.Weekly.Remaining)},
-		{"Weekly reset", s.Weekly.ResetsAt.Format(time.RFC3339)},
+		{window + " remaining", percent(s.Weekly.Remaining)},
+		{window + " reset", s.Weekly.ResetsAt.Format(time.RFC3339)},
 		{"Decision mode", string(r.Mode)},
 	}
 	if s.WeeklyUnavailable {
