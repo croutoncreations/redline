@@ -207,6 +207,85 @@ func TestRedeemVerificationUsesClearedWindowsAndProviderWarning(t *testing.T) {
 	}
 }
 
+// A Fable reset refills the Fable allowance and returns only Fable's share of
+// the week, so verification has to look past the weekly gauge, without taking a
+// gauge that merely appeared, or the session window, as proof.
+func TestRedeemVerificationOfFableReset(t *testing.T) {
+	const absent = -1
+	for _, tc := range []struct {
+		name                  string
+		clears                []string
+		preFable, postFable   float64
+		weekly, short         float64
+		weeklyShift           time.Duration
+		wantVerified          bool
+		wantRemainingReported string
+	}{
+		{name: "fable allowance refilled", preFable: .1, postFable: 1, weekly: .5, short: .1, wantVerified: true, wantRemainingReported: "0.5"},
+		{name: "weekly share returned", preFable: .1, postFable: .1, weekly: .6, short: .1, wantVerified: true, wantRemainingReported: "0.6"},
+		{name: "weekly window moved", preFable: .1, postFable: .1, weekly: .5, short: .1, weeklyShift: 7 * 24 * time.Hour, wantVerified: true, wantRemainingReported: "0.5"},
+		{name: "nothing changed", preFable: .1, postFable: .1, weekly: .5, short: .1, wantRemainingReported: "0.5"},
+		{name: "only session refilled", preFable: .1, postFable: .1, weekly: .5, short: 1, wantRemainingReported: "0.5"},
+		{name: "fable gauge appeared", preFable: absent, postFable: 1, weekly: .5, short: .1, wantRemainingReported: "0.5"},
+		{name: "fable gauge disappeared", preFable: .1, postFable: absent, weekly: .5, short: .1, wantRemainingReported: "0.5"},
+		{name: "weekly also cleared", clears: []string{"weekly", "fable"}, preFable: .1, postFable: 1, weekly: .5, short: .1, wantRemainingReported: "0.5"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, db, pre := redemptionServer(t, "claude")
+			pre.ObservedAt = pre.ObservedAt.Add(time.Second)
+			now := pre.ObservedAt
+			s.now = func() time.Time { return now }
+			fable := func(remaining float64) []decision.AllowanceWindow {
+				if remaining == absent {
+					return nil
+				}
+				return []decision.AllowanceWindow{{Key: "model:fable:weekly", SourceLabel: "Fable", Scope: "model", Role: "weekly",
+					Remaining: remaining, ResetsAt: pre.Weekly.ResetsAt, PeriodDurationSeconds: 604800}}
+			}
+			pre.Weekly.Remaining = .5
+			pre.Short = &decision.UsageWindow{Remaining: .1, ResetsAt: pre.ObservedAt.Add(time.Hour)}
+			pre.Allowances = fable(tc.preFable)
+			clears := tc.clears
+			if clears == nil {
+				clears = []string{"fable"}
+			}
+			pre.BankedResetDetails[0].Clears = clears
+			if err := db.SaveSnapshot(t.Context(), pre, nil); err != nil {
+				t.Fatal(err)
+			}
+			post := pre
+			post.ObservedAt = pre.ObservedAt.Add(time.Second)
+			post.Weekly.Remaining = tc.weekly
+			post.Weekly.ResetsAt = pre.Weekly.ResetsAt.Add(tc.weeklyShift)
+			post.Short = &decision.UsageWindow{Remaining: tc.short, ResetsAt: pre.Short.ResetsAt}
+			post.Allowances = fable(tc.postFable)
+			source := freshRedemptionSource{fetch: func() decision.UsageSnapshot {
+				now = post.ObservedAt
+				return post
+			}}
+			s.usageSources = usage.NewManager(source, source, s.now)
+			notifier := &redemptionNotifier{}
+			s.notifier = notifier
+			s.redeemer = testRedeemer{prepare: func() nativeusage.RedeemRequest {
+				return nativeusage.RedeemRequest{ResetID: "reset", RequestID: "key"}
+			}, redeem: func(nativeusage.RedeemRequest) (nativeusage.RedeemResult, error) {
+				return nativeusage.RedeemResult{Outcome: "redeemed"}, nil
+			}}
+			got, err := s.RedeemBankedReset(t.Context(), "main", "manual", false)
+			if err != nil || got.Outcome != "redeemed" || got.Verified != tc.wantVerified {
+				t.Fatalf("result=%+v err=%v", got, err)
+			}
+			if strings.Contains(got.Reason, "Usage has not refilled yet") == tc.wantVerified {
+				t.Errorf("reason=%q with verified=%t", got.Reason, got.Verified)
+			}
+			if len(notifier.events) != 1 || notifier.events[0].Data["verified"] != fmt.Sprint(tc.wantVerified) ||
+				notifier.events[0].Data["weekly_remaining"] != tc.wantRemainingReported {
+				t.Errorf("events=%+v", notifier.events)
+			}
+		})
+	}
+}
+
 type selectingRedeemer struct{ testRedeemer }
 
 func (r selectingRedeemer) Prepare(_ context.Context, _ config.Provider, resetID string, _ bool) (nativeusage.RedeemRequest, error) {

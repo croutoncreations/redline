@@ -54,3 +54,26 @@ func TestAddAccountCommandsThatWriteTheFileRejectStrayArguments(t *testing.T) {
 		})
 	}
 }
+
+// Only the ID was read, so everything after it was dropped: disabling two
+// accounts left the second one running work, and `remove <id> --dry-run`
+// removed the account. Both reported success.
+func TestAccountDisableEnableAndRemoveRejectExtraArgumentsBeforeCallingTheService(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		_, _ = w.Write([]byte(accountsReply))
+	}))
+	defer server.Close()
+	for _, args := range [][]string{
+		{"disable", "claude-client", "claude-work"},
+		{"enable", "claude-client", "claude-work"},
+		{"remove", "claude-client", "claude-work"},
+		{"remove", "claude-client", "--dry-run"},
+	} {
+		code, stdout, stderr := runCLI(t, "", append([]string{"--api", server.URL, "account"}, args...)...)
+		usage := "usage: redline account " + args[0] + " <id>"
+		if code != 1 || !strings.Contains(stderr, usage) {
+			t.Errorf("%v: code = %d stdout = %q stderr = %q", args, code, stdout, stderr)
+		}
+	}
+}

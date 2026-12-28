@@ -460,6 +460,7 @@ public struct ProviderSummary: Codable, Sendable, Identifiable {
         switch provider.lowercased() {
         case "claude": "Claude"
         case "codex": "Codex"
+        case "muse": "Muse personal assistant"
         case "cursor": "Cursor"
         case "antigravity": "Antigravity"
         case "openai-api-credits": "OpenAI API credits"

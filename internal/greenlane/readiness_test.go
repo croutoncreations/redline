@@ -299,3 +299,76 @@ func TestHistoricalBodyNeedsLaterAuthenticProviderCompletion(t *testing.T) {
 		})
 	}
 }
+
+func TestStructuredClaudeReviewCheck(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.RequireAutomatedReview = true
+	head := strings.Repeat("b", 40)
+
+	makePR := func(check CheckRun, reviews []Review) PRInfo {
+		p := passingPR()
+		p.HeadSHA = head
+		p.AutomatedReviews = nil
+		p.Reviews = reviews
+		p.CheckRuns = append(p.CheckRuns, check)
+		return p
+	}
+
+	validCheck := CheckRun{
+		Name:       "claude-review",
+		Status:     "completed",
+		Conclusion: "success",
+		AppID:      15368,
+		WorkflowID: 381559497,
+		HeadSHA:    head,
+	}
+
+	// Valid pinned claude-review satisfies automated review even without Codex/CodeRabbit.
+	if r := NewEvaluator(cfg).checkReviewReadiness(makePR(validCheck, nil)); !r.Pass {
+		t.Fatalf("expected valid claude-review check to pass, got %+v", r)
+	}
+
+	// Valid pinned claude-review clears claude[bot] COMMENTED prose when threads are resolved.
+	claudeProse := []Review{{ID: 1, User: "claude[bot]", State: "COMMENTED", CommitID: head, Body: "Reviewed diff; nonblocking suggestion"}}
+	if r := NewEvaluator(cfg).checkReviewReadiness(makePR(validCheck, claudeProse)); !r.Pass {
+		t.Fatalf("expected claude-review to clear claude[bot] COMMENTED prose, got %+v", r)
+	}
+
+	// Other bots' review prose (CodeRabbit, Codex) must still block even when claude-review passes.
+	otherBotProse := []Review{{ID: 2, User: "coderabbitai[bot]", State: "COMMENTED", CommitID: head, Body: "Outside diff finding"}}
+	if r := NewEvaluator(cfg).checkReviewReadiness(makePR(validCheck, otherBotProse)); r.Pass {
+		t.Fatalf("other bot review prose must still block: %+v", r)
+	}
+
+	// Unresolved inline threads must still block even when claude-review passes.
+	withUnresolved := makePR(validCheck, claudeProse)
+	withUnresolved.ReviewThreads = []ReviewThread{{ID: "PRRT_unresolved", Resolved: false}}
+	if r := NewEvaluator(cfg).checkReviewReadiness(withUnresolved); r.Pass {
+		t.Fatalf("unresolved thread must still block: %+v", r)
+	}
+
+	// Human review prose still blocks even when claude-review passes.
+	humanProse := []Review{{ID: 3, User: "reviewer", State: "COMMENTED", CommitID: head, Body: "Please double-check edge case"}}
+	if r := NewEvaluator(cfg).checkReviewReadiness(makePR(validCheck, humanProse)); r.Pass {
+		t.Fatalf("human review prose must still block: %+v", r)
+	}
+
+	// Wrong workflow ID or failed conclusion must not pass.
+	for _, tc := range []struct {
+		name string
+		edit func(*CheckRun)
+	}{
+		{"wrong workflow", func(c *CheckRun) { c.WorkflowID = 999999 }},
+		{"wrong app", func(c *CheckRun) { c.AppID = 999999 }},
+		{"stale head", func(c *CheckRun) { c.HeadSHA = strings.Repeat("a", 40) }},
+		{"failed", func(c *CheckRun) { c.Conclusion = "failure" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := validCheck
+			tc.edit(&c)
+			if r := NewEvaluator(cfg).checkReviewReadiness(makePR(c, nil)); r.Pass {
+				t.Fatalf("%s unexpectedly passed: %+v", tc.name, r)
+			}
+		})
+	}
+}

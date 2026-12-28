@@ -519,3 +519,21 @@ func TestMutedWhileQueuedDoesNotWakeDevice(t *testing.T) {
 		t.Fatalf("sent a muted wake: %+v", result)
 	}
 }
+
+func TestIOSVisibilityDoesNotMuteAndroid(t *testing.T) {
+	st := &memoryStore{registrations: []store.PushRegistration{
+		{DeviceSessionID: "a", Platform: "ios", Token: "iphone"},
+		{DeviceSessionID: "b", Platform: "android", Token: "android"},
+	}}
+	tx := &recordingTransport{gate: make(chan struct{})}
+	close(tx.gate)
+	d := NewDispatcher(st, "owner", tx, log.Default())
+	defer d.Close()
+	d.AllowIOS = func(context.Context, domain.NotificationEvent) bool { return false }
+	d.DispatchEvent(t.Context(), 1, domain.NotificationEvent{Type: domain.EventResetExpiring}, true)
+	tx.mu.Lock()
+	defer tx.mu.Unlock()
+	if len(tx.tokens) != 1 || tx.tokens[0] != "android" {
+		t.Fatalf("unexpected wake targets %v", tx.tokens)
+	}
+}

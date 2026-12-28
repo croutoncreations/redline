@@ -68,21 +68,20 @@ public actor DemoService: MobileService, SchedulingService, AccountService, Effi
             providers = []
             object.removeValue(forKey: "cursor")
         } else if scenario == .attention {
-            providers.insert(["id": "travel", "provider": "claude", "label": "Travel laptop", "plan": "Pro", "account_status": "signed_out",
-                              "stale": true, "stale_reason": "Claude CLI signed out. Sign in again on your Mac.",
+            providers.insert(["id": "travel", "provider": "codex", "label": "Travel laptop", "plan": "Pro", "account_status": "signed_out",
+                              "stale": true, "stale_reason": "Codex CLI signed out. Sign in again on your Mac.",
                               "weekly": ["remaining_percent": 35, "elapsed_percent": 50]], at: 0)
             providers[2]["stale"] = true
         } else if scenario == .fleet {
             // A larger synthetic fleet for the filter chips and the three-column grid.
             let extra: [(id: String, label: String, from: Int, weekly: Int, session: Int?)] = [
                 ("docs", "Docs team", 0, 83, 90), ("design", "Design review", 0, 57, 61), ("pipeline", "Data pipeline", 2, 92, nil),
-                ("mobile", "Mobile app", 2, 46, nil), ("claude-api", "Support bot", 4, 0, nil)]
+                ("mobile", "Mobile app", 2, 46, nil), ("support-api", "Support bot", 4, 0, nil)]
             let base = providers
             for item in extra {
                 var copy = base[item.from]
                 copy["id"] = item.id; copy["label"] = item.label; copy.removeValue(forKey: "reset_credits"); copy.removeValue(forKey: "pools")
-                if item.id == "claude-api" { copy["provider"] = "anthropic-api-credits" }
-                else {
+                if copy["credits"] == nil {
                     var weekly = copy["weekly"] as! [String: Any]; weekly["remaining_percent"] = item.weekly; copy["weekly"] = weekly
                     if let session = item.session, var window = copy["session"] as? [String: Any] { window["remaining_percent"] = session; copy["session"] = window }
                 }

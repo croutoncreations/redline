@@ -186,7 +186,7 @@ function accountMismatch(item) {
   return Boolean(item.snapshot_stale && item.usage_source?.reason === 'account_mismatch');
 }
 function loginCommand(provider) {
-  return {claude: 'claude auth login', codex: 'codex login', cursor: 'agent login', antigravity: 'agy login'}[String(provider || '').toLowerCase()] || '';
+  return {muse: 'muse-cli auth export', claude: 'claude auth login', codex: 'codex login', cursor: 'agent login', antigravity: 'agy login'}[String(provider || '').toLowerCase()] || '';
 }
 function isMonthly(snap) {
   return (snap?.weekly?.period_seconds || 0) > 8 * 86400;
@@ -200,7 +200,7 @@ function cursorPoolRing(snap, stale) {
   return `<span class="m-ring-cell">${ring(tightest?.remaining ?? null, 58, stale)}<small>${esc(label)}</small><em>${tightest ? 'lowest pool' : 'not available'}</em></span>`;
 }
 function providerLabel(provider) {
-  return {duet: 'Claude Duet (beta)', claude: 'Claude', codex: 'Codex', cursor: 'Cursor', antigravity: 'Antigravity', [API_CREDITS]: 'OpenAI API credits', [CLAUDE_API_CREDITS]: 'Claude API credits'}[provider] || title(provider);
+  return {duet: 'Claude Duet (beta)', muse: 'Muse personal assistant', claude: 'Claude', codex: 'Codex', cursor: 'Cursor', antigravity: 'Antigravity', [API_CREDITS]: 'OpenAI API credits', [CLAUDE_API_CREDITS]: 'Claude API credits'}[provider] || title(provider);
 }
 // The Antigravity model group an account tracks, named where no label is set.
 const ANTIGRAVITY_POOLS = {gemini: 'Gemini', partner: 'Claude & GPT'};
@@ -327,7 +327,7 @@ function providerPressure(item) {
   const d = item.latest_decision;
   if (!d) return {label: 'Evaluating', tone: 'neutral'};
   if (d.decision === 'RUN') return {label: 'Run now', tone: 'triggered'};
-  const points = Math.max(0, Math.ceil((d.pace_gap || 0) * 100));
+  const points = Math.max(0, Math.round((d.pace_gap || 0) * 100));
   if (d.projected_trigger_at && new Date(d.projected_trigger_at) > Date.now()) {
     return {label: `Eligible ${relative(d.projected_trigger_at)}`, tone: 'neutral'};
   }
@@ -377,7 +377,7 @@ function renderUsageProvider(item) {
         <span class="m-provider-status ${esc(pressure.tone)}">${esc(pressure.label)}</span>
       </span>
       ${credits ? creditsHeadline(item) : `<span class="m-rings" aria-label="Account allowances">
-        ${monthly ? cursorPoolRing(snap, stale) : `<span class="m-ring-cell">${ring(session?.remaining ?? (snap?.short_window_not_started ? 1 : null), 58, stale)}<small>Session</small><em>${session ? relative(session.resets_at) : snap?.short_window_not_started ? 'on first use' : 'not available'}</em></span>`}
+        ${provider === 'muse' ? '' : monthly ? cursorPoolRing(snap, stale) : `<span class="m-ring-cell">${ring(session?.remaining ?? (snap?.short_window_not_started ? 1 : null), 58, stale)}<small>Session</small><em>${session ? relative(session.resets_at) : snap?.short_window_not_started ? 'on first use' : 'not available'}</em></span>`}
         <span class="m-ring-cell">${ring(weekly?.remaining ?? null, 58, stale)}<small>${monthly ? 'Monthly' : 'Weekly'}</small><em>${weekly ? `${weekly.reset_inferred ? '~ ' : ''}${relative(weekly.resets_at)}` : snap?.weekly_unavailable ? 'not reported' : 'not available'}</em></span>
       </span>`}
     </button>

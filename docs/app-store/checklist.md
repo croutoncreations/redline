@@ -6,7 +6,11 @@ In order. Items in **bold** need the account owner.
 
 - [x] Privacy manifest declares the Go runtime's required-reason APIs (file timestamp, system
       boot time) alongside UserDefaults, in both the app and the notification extension.
-- [x] `ITSAppUsesNonExemptEncryption = YES` in `Info.plist`. The export review is still required.
+- [ ] Complete the export compliance questionnaire for each build. Leave
+      [ITSAppUsesNonExemptEncryption](https://developer.apple.com/documentation/bundleresources/information-property-list/itsappusesnonexemptencryption)
+      unset pending a determination. Redline embeds encryption outside the OS.
+      Setting YES without a matching Apple-issued compliance code failed upload validation.
+      Do not declare an exemption without confirming it.
 - [x] Full-bleed 1024×1024 opaque app icon (iOS applies the mask), dark launch screen.
 - [x] Device-neutral wording for iPad; no purchase or subscription wording in the app.
 - [x] `release-ios.sh` works on stock macOS bash with automatic signing.
@@ -71,3 +75,9 @@ In order. Items in **bold** need the account owner.
 16. Paste [review-notes.md](review-notes.md) into App Review Information. Sign-in isn't
     required.
 17. Choose manual release. **Submit for review.**
+
+## First release with the scoped iOS API
+
+- Publish a compatible desktop and update the hosted broker before distributing the new phone build. Verify both direct and relay connections use `/v1/ios/` for data and controls. Pairing still uses the existing one-time exchange. The scope is a product filter, not a restricted bearer credential. Older clients still request legacy data.
+- Run the account-backed hosted smoke test. Check the Codex queue and run history, the offline demo, an older desktop, and a mixed desktop with and without a fresh [Claude status line](../claude-statusline.md). Verify hidden jobs produce no iOS alerts and that Codex banked and announced alerts and actions still work.
+- Replace screenshots and the walkthrough where they show unavailable features. Reconcile the listing and review notes with the signed build. Reassess content rights separately. This change does not establish authorization for desktop collection or remaining integrations.

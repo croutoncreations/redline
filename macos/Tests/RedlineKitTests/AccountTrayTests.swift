@@ -233,3 +233,20 @@ private enum Fixture {
     let tray = TrayState(snapshot: try Fixture.snapshot("\(Fixture.codex),\(codexTwo),\(Fixture.personal)"))
     #expect(tray.providerBadges.map(\.compact) == ["43%", "20%", "41%"])
 }
+
+@Test func museTrayShowsOneWeeklyWindow() throws {
+    let dashboard = try Fixture.snapshot(#"""
+    {"id":"muse","provider":"muse","label":"Muse","account_status":"ok",
+     "snapshot":{"observed_at":"2026-10-10T11:59:00Z",
+       "weekly":{"remaining":0.48,"resets_at":"2026-10-13T15:00:00Z"}}}
+    """#)
+    let account = try #require(dashboard.providers.first)
+    let row = AccountTrayRow(account: account, now: Fixture.now, calendar: Fixture.utc, locale: Fixture.locale)
+    #expect(account.displayName == "Muse personal assistant")
+    #expect(row.weekly.percent == 48)
+    #expect(!row.weekly.reset.isEmpty)
+    #expect(!row.showsSession)
+    #expect(!row.spoken.contains("5-hour"))
+    #expect(!row.details.contains { $0.label == "5-hour" })
+    #expect(ProviderRecovery.loginCommand(for: account.provider) == "muse-cli auth export")
+}

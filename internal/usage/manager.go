@@ -147,7 +147,8 @@ func (m *Manager) supplementBankedResets(ctx context.Context, accountID string, 
 	// Native Claude snapshots already asked for grants. OpenUsage carries only
 	// a count and the soonest expiry for both providers, so the per-reset
 	// details (kind, each expiry) come from the native lookup.
-	if m.BankedResets == nil || m.SkipsBankedResets(snapshot.Provider) || provider.EffectiveUsageSource() == "openusage" {
+	// App Server returns the credit list in the same response. Never mix in cached IDs from another login or transport.
+	if provider.CodexAppServer || m.BankedResets == nil || m.SkipsBankedResets(snapshot.Provider) || provider.EffectiveUsageSource() == "openusage" {
 		return
 	}
 	// The native lookup reads the default login on this Mac. An account bound

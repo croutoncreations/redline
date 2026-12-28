@@ -227,47 +227,66 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
         [.banner, .list, .sound]
     }
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        if response.actionIdentifier == UNNotificationDismissActionIdentifier { return }
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                             withCompletionHandler completionHandler: @escaping @Sendable () -> Void) {
+        Self.processResponse(Self.responseWork(response), completion: completionHandler)
+    }
+
+    // The async delegate bridge may finish on a cooperative executor. UIKit
+    // snapshots the background scene synchronously from this completion.
+    nonisolated static func processResponse(_ work: @escaping @Sendable () async -> Void,
+                                            completion: @escaping @Sendable () -> Void) {
+        Task { @MainActor in
+            await work()
+            completion()
+        }
+    }
+
+    // Extract the sendable values before leaving the delegate callback.
+    nonisolated private static func responseWork(_ response: UNNotificationResponse) -> @Sendable () async -> Void {
+        if response.actionIdentifier == UNNotificationDismissActionIdentifier { return {} }
         if [NotificationPolicy.startAction, NotificationPolicy.stopAction, NotificationPolicy.queueAction].contains(response.actionIdentifier) {
             guard let pairing = try? KeychainPairingStore().load(),
-                  let request = NotificationPolicy.request(actionIdentifier: response.actionIdentifier, info: response.notification.request.content.userInfo, pairing: pairing) else { return }
-            let gate = NotificationPairingGate(pairing: pairing)
-            let core = CoreService(configuration: pairing)
-            let outcome = await NotificationActionCoordinator.shared.execute(request, current: { gate.allowed() }) {
-                try await core.performNotificationAction(request)
-            }
-            // A canceled native tunnel may still be unwinding. Cleanup must not
-            // extend the user-notification callback's bounded action lifetime.
-            Task { await core.close() }
-            guard outcome != .stale, gate.allowed() else { return }
-            let message: String
-            switch outcome {
-            case .success:
-                switch request.operation {
-                case .queue: message = "Follow-up queued"
-                case .start: message = "Firesale started"
-                case .stop: message = "Firesale stopped"
-                }
-            case .failed: message = "The action could not be confirmed. Open Redline to check before retrying."
-            case .duplicate: message = "This action was already handled or is unavailable. Open Redline to check its result."
-            case .stale: return
-            }
-            await MainActor.run {
-                guard gate.allowed() else { return }
-                PushState.shared.actionResult(message)
-                let content = UNMutableNotificationContent()
-                content.title = "Redline"; content.body = message
-                content.categoryIdentifier = NotificationPolicy.openCategory
-                content.threadIdentifier = "redline"
-                if request.operation == .queue { content.userInfo["kind"] = "followup" }
-                // Queue this on the same actor as unpair's notification removal.
-                // No credential, account target or private text is copied.
-                UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "redline-action-\(request.deliveryID)", content: content, trigger: nil)) { _ in }
-            }
-            return
+                  let request = NotificationPolicy.request(actionIdentifier: response.actionIdentifier, info: response.notification.request.content.userInfo, pairing: pairing) else { return {} }
+            return { await performAction(request, pairing: pairing) }
         }
         let kind = response.notification.request.content.userInfo["kind"] as? String
-        await MainActor.run { PushState.shared.opened = (kind, UUID()) }
+        return { await MainActor.run { PushState.shared.opened = (kind, UUID()) } }
+    }
+
+    nonisolated private static func performAction(_ request: NotificationActionRequest, pairing: PairingConfiguration) async {
+        let gate = NotificationPairingGate(pairing: pairing)
+        let core = CoreService(configuration: pairing)
+        let outcome = await NotificationActionCoordinator.shared.execute(request, current: { gate.allowed() }) {
+            try await core.performNotificationAction(request)
+        }
+        // A canceled native tunnel may still be unwinding. Cleanup must not
+        // extend the user-notification callback's bounded action lifetime.
+        Task { await core.close() }
+        guard outcome != .stale, gate.allowed() else { return }
+        let message: String
+        switch outcome {
+        case .success:
+            switch request.operation {
+            case .queue: message = "Follow-up queued"
+            case .start: message = "Firesale started"
+            case .stop: message = "Firesale stopped"
+            }
+        case .failed: message = "The action could not be confirmed. Open Redline to check before retrying."
+        case .duplicate: message = "This action was already handled or is unavailable. Open Redline to check its result."
+        case .stale: return
+        }
+        await MainActor.run {
+            guard gate.allowed() else { return }
+            PushState.shared.actionResult(message)
+            let content = UNMutableNotificationContent()
+            content.title = "Redline"; content.body = message
+            content.categoryIdentifier = NotificationPolicy.openCategory
+            content.threadIdentifier = "redline"
+            if request.operation == .queue { content.userInfo["kind"] = "followup" }
+            // Queue this on the same actor as unpair's notification removal.
+            // No credential, account target or private text is copied.
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "redline-action-\(request.deliveryID)", content: content, trigger: nil)) { _ in }
+        }
     }
 }

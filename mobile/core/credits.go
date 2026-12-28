@@ -246,7 +246,7 @@ func fillCredits(view *CreditsView, balance *decision.CreditsBalance, weeklyUnav
 		if window <= 0 {
 			window = defaultCreditsFiresaleWindow
 		}
-		view.RuleLine += "Firesale: runs within " + creditsSpan(window) + " of expiry"
+		view.RuleLine += "Firesale: runs within " + creditsWindowText(window) + " of expiry"
 	}
 	if balance.PaidAvailable > 0 {
 		view.PaidLabel = usd(balance.PaidAvailable) + " · shown only, never scheduled"
@@ -291,6 +291,29 @@ func usd(amount float64) string {
 		whole = whole[:i] + "," + whole[i:]
 	}
 	return fmt.Sprintf("$%s.%02d", whole, cents%100)
+}
+
+// creditsWindowText states the configured firesale window exactly, as the web
+// dashboards do: whole days, else hours, minutes and seconds. Unlike a
+// countdown it is not rounded down, which would read 36h as "1 day".
+func creditsWindowText(window time.Duration) string {
+	unit := func(n time.Duration, word string) string {
+		return fmt.Sprintf("%d %s", n, plural(int(n), word, word+"s"))
+	}
+	if window%(24*time.Hour) == 0 {
+		return unit(window/(24*time.Hour), "day")
+	}
+	var parts []string
+	if hours := window / time.Hour; hours > 0 {
+		parts = append(parts, unit(hours, "hour"))
+	}
+	if minutes := window % time.Hour / time.Minute; minutes > 0 {
+		parts = append(parts, unit(minutes, "minute"))
+	}
+	if seconds := window % time.Minute / time.Second; seconds > 0 {
+		parts = append(parts, unit(seconds, "second"))
+	}
+	return strings.Join(parts, " ")
 }
 
 // creditsCountdown is "in 2 days", "in 5 hours" or "in 10 minutes": whole

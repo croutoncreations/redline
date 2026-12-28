@@ -29,6 +29,7 @@ type outcome struct {
 }
 
 type job struct {
+	allowIOS     bool
 	registration store.PushRegistration
 	hint         WakeHint
 	category     string
@@ -45,6 +46,8 @@ func (j job) answer(result outcome) {
 }
 
 type Dispatcher struct {
+	// AllowIOS is installed by the desktop before dispatch begins.
+	AllowIOS  func(context.Context, domain.NotificationEvent) bool
 	store     Store
 	issuer    string
 	transport Transport
@@ -142,7 +145,9 @@ func kind(event string) string {
 	}
 }
 func (d *Dispatcher) Dispatch(ctx context.Context, id int64, event string, wait bool) domain.PushResult {
-	return d.dispatch(ctx, id, event, category(event, ""), wait)
+	// A category alone cannot establish account eligibility. All real
+	// deliveries pass the complete event through DispatchEvent.
+	return d.dispatch(ctx, id, event, category(event, ""), wait, domain.NotificationEvent{Type: event})
 }
 
 // DispatchEvent keeps the detailed category local, including for test pushes.
@@ -151,10 +156,10 @@ func (d *Dispatcher) DispatchEvent(ctx context.Context, id int64, event domain.N
 	if test {
 		name = "test"
 	}
-	return d.dispatch(ctx, id, name, category(event.Type, event.Data["outcome"]), test)
+	return d.dispatch(ctx, id, name, category(event.Type, event.Data["outcome"]), test, event)
 }
 
-func (d *Dispatcher) dispatch(ctx context.Context, id int64, event, topic string, wait bool) domain.PushResult {
+func (d *Dispatcher) dispatch(ctx context.Context, id int64, event, topic string, wait bool, detail domain.NotificationEvent) domain.PushResult {
 	result := domain.PushResult{Configured: true}
 	hint := WakeHint{DeliveryID: id, Kind: kind(event)}
 	if disabled, ok := d.transport.(Disabled); ok {
@@ -166,6 +171,17 @@ func (d *Dispatcher) dispatch(ctx context.Context, id int64, event, topic string
 	if err != nil {
 		d.logger.Printf("push wake skipped for %s: list push registrations: %v", hint.describe(), err)
 		return result
+	}
+	// Never perform visibility lookups while holding the dispatcher mutex
+	// or for a desktop without iOS registrations.
+	allowIOS := d.AllowIOS == nil
+	if !allowIOS {
+		for _, r := range registrations {
+			if r.Platform == "ios" {
+				allowIOS = d.AllowIOS(ctx, detail)
+				break
+			}
+		}
 	}
 	var completions []chan outcome
 	d.mu.Lock()
@@ -181,11 +197,11 @@ func (d *Dispatcher) dispatch(ctx context.Context, id int64, event, topic string
 		}
 	}
 	for _, registration := range registrations {
-		if muted(registration.Muted, topic) {
+		if (!allowIOS && registration.Platform == "ios") || muted(registration.Muted, topic) {
 			continue
 		}
 		device := registration.DeviceSessionID
-		item := job{registration: registration, hint: hint, category: topic}
+		item := job{allowIOS: allowIOS, registration: registration, hint: hint, category: topic}
 		var done chan outcome
 		if wait {
 			done = make(chan outcome, 1)
@@ -247,7 +263,7 @@ func (d *Dispatcher) worker() {
 			case err != nil:
 				d.logger.Printf("push wake failed for %s to device %s: look up push registration: %v",
 					item.hint.describe(), item.registration.DeviceSessionID, err)
-			case active && !muted(r.Muted, item.category):
+			case active && (r.Platform != "ios" || item.allowIOS) && !muted(r.Muted, item.category):
 				err = d.transport.Wake(ctx, Wake{Provider: r.Provider, Token: r.Token, Platform: r.Platform, Hint: item.hint})
 				switch {
 				case err == nil:
