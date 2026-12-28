@@ -426,6 +426,15 @@ func (s *server) providerStatus(ctx context.Context, _ *mcp.CallToolRequest, inp
 	if snapshot.WeeklyUnavailable {
 		summary = fmt.Sprintf("%s does not report a weekly limit and %s.", input.ProviderAccountID, short)
 	}
+	// A dollar balance has no 5-hour or weekly window to describe.
+	if credits := snapshot.Credits; credits != nil {
+		expiry := ""
+		if credits.ExpiresAt != nil {
+			expiry = fmt.Sprintf(" ($%.2f expires %s)", credits.NextExpiring, credits.ExpiresAt.Format(time.RFC3339))
+		}
+		summary = fmt.Sprintf("%s has $%.2f of $%.2f promotional credit remaining%s and $%.2f paid credit.",
+			input.ProviderAccountID, credits.PromoRemaining, credits.PromoGranted, expiry, credits.PaidAvailable)
+	}
 	return nil, Output{Summary: summary, Data: snapshot}, nil
 }
 

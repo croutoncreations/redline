@@ -132,6 +132,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- The API now answers 400, not 500, when it refuses a gateway runtime connection with no URL, a negative `max_concurrent_runs` on a runtime connection or agent context, unsupported settings on a Muse or Duet execution profile, or a non-Claude Code harness on an account that reads a Claude Code profile.
+- The MCP `redline_provider_status` summary now gives an API credits account's promotional and paid dollar balance. It described the grant as a weekly window with no short-window limit.
+- A push relay that has no keys for one platform (APNs for iPhone and iPad, or Firebase for Android) no longer stops wakes to the other platform for an hour, and the log names the secrets that are missing.
+- The Android app no longer labels an account "Signed out" when its source only reports out-of-date numbers, and shows "Accounts differ" when Antigravity is signed in to a different Google account.
+- The firesale notification for an API credits account says when the promotional credit expires. It described the balance in weekly subscription terms, sometimes with a negative figure ("-2% behind weekly pace before the credit expiry").
+- A run's link to another site is no longer shown as a pull request or issue just because its address contains a `github.com/…/pull/…` or `…/issues/…` path.
+- Windows: notification commands, workspace hooks and Custom command harnesses keep their quotes. A quoted path or argument, including `bash -lc "..."`, reached `cmd.exe` with stray backslashes, so the command failed or received the wrong text.
+- iPhone and iPad no longer say "Eligible" for a paused account. The scheduling line now says it is paused, matching Android.
 - The reason an API credits account gives for holding work now states the configured `firesale_window` exactly. A 60 hour window read "within 2 days", though grants up to 60 hours from expiry were already being spent.
 - The Mac menu bar's Cursor usage times now read "1h" and "1d" instead of "60m" and "24h" just before the hour or day boundary.
 
@@ -256,6 +264,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   result and artifacts, as the web dashboard does. An agent could previously put a
   link there that opened a local file or another app.
 - A recurring job whose minimum interval is under a minute (for example `30s`, set through the CLI or API) now shows that interval in the dashboard job list instead of rounding it to "1m" or "0m".
+- On Windows, a Hermes connection can use a credential file again. Every file was rejected as
+  accessible to group or other users, because Windows does not report Unix permissions.
 - Saving an execution profile without changing it no longer makes jobs waiting on a usage limit
   start over. They keep their workspace and Claude Code session.
 - Banked reset reminders are no longer thrown off by a paused or not-yet-started reset. Holding one

@@ -26,7 +26,7 @@ func validateRuntimeConnection(item domain.RuntimeConnection) error {
 			return fmt.Errorf("unsupported runtime transport %q", item.Transport)
 		}
 		if item.Transport == "gateway" && strings.TrimSpace(item.URL) == "" && item.CredentialSource != "hermes_desktop" {
-			return fmt.Errorf("gateway runtime connection requires a URL or Hermes Desktop import")
+			return Invalid("gateway runtime connection requires a URL or Hermes Desktop import")
 		}
 		switch item.CredentialSource {
 		case "", "hermes_desktop":
@@ -81,7 +81,7 @@ func validateRuntimeConnection(item domain.RuntimeConnection) error {
 		return fmt.Errorf("unsupported runtime %q", item.Runtime)
 	}
 	if item.MaxConcurrentRuns < 0 {
-		return fmt.Errorf("runtime connection max_concurrent_runs cannot be negative")
+		return Invalid("runtime connection max_concurrent_runs cannot be negative")
 	}
 	return nil
 }
@@ -232,7 +232,7 @@ func validateAgentContext(item domain.AgentContext) error {
 		return fmt.Errorf("agent context session_mode must be isolated or persistent")
 	}
 	if item.MaxConcurrentRuns < 0 {
-		return fmt.Errorf("agent context max_concurrent_runs cannot be negative")
+		return Invalid("agent context max_concurrent_runs cannot be negative")
 	}
 	return nil
 }
