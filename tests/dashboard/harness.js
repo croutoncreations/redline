@@ -4,6 +4,9 @@ const path = require('node:path');
 
 const dashboardRoot = path.join(__dirname, '..', '..', 'internal', 'api', 'dashboard');
 const assets = {
+  '/assets/blend.js': [fs.readFileSync(path.join(dashboardRoot, 'blend.js')), 'text/javascript'],
+  '/assets/capacity.js': [fs.readFileSync(path.join(dashboardRoot, 'capacity.js')), 'text/javascript'],
+  '/assets/blend.css': [fs.readFileSync(path.join(dashboardRoot, 'blend.css')), 'text/css'],
   '/': [fs.readFileSync(path.join(dashboardRoot, 'index.html')), 'text/html'],
   '/efficiency': [fs.readFileSync(path.join(dashboardRoot, 'index.html')), 'text/html'],
   '/assets/efficiency.js': [fs.readFileSync(path.join(dashboardRoot, 'efficiency.js')), 'text/javascript'],
@@ -11,6 +14,7 @@ const assets = {
   '/assets/dashboard.js': [fs.readFileSync(path.join(dashboardRoot, 'dashboard.js')), 'text/javascript'],
   '/assets/dashboard.css': [fs.readFileSync(path.join(dashboardRoot, 'dashboard.css')), 'text/css'],
   '/assets/claude.svg': [fs.readFileSync(path.join(dashboardRoot, 'claude.svg')), 'image/svg+xml'],
+  '/assets/speedometer.svg': [fs.readFileSync(path.join(dashboardRoot, 'speedometer.svg')), 'image/svg+xml'],
   '/assets/codex.svg': [fs.readFileSync(path.join(dashboardRoot, 'codex.svg')), 'image/svg+xml'],
   '/m': [fs.readFileSync(path.join(dashboardRoot, 'mobile.html')), 'text/html'],
   '/pair': [fs.readFileSync(path.join(dashboardRoot, 'pair.html')), 'text/html'],
@@ -294,10 +298,17 @@ async function loadDashboard(page, options = {}) {
     'audit-auth': { id: 'audit-auth', name: 'Audit authentication', priority: 70, type: 'recurring', state: 'queued', enabled: true, execution_profile_id: 'codex-devx', min_interval: 86400000000000, prompt: 'Inspect one bounded area.', require_repo_change: true, dispatch_tier: 'well_behind' },
   };
 
+  // Existing specs exercise the Classic surface. New-layout tests start with
+  // clean browser storage so the default and switch both get exercised.
+  if (!options.newLayout) await page.addInitScript(() => {
+    if (!localStorage.getItem('redline.dashboard.layout')) localStorage.setItem('redline.dashboard.layout', 'classic');
+  });
+
   // Freeze the page clock to the fixture's reference instant so dashboard.js's
   // relative-time formatting can't drift across a bucket boundary (e.g. "1 day" vs
   // "24 hrs") based on how long the browser takes to load and render.
-  await page.clock.install({ time: new Date(FIXTURE_NOW) });
+  if (options.fixedTime) await page.clock.setFixedTime(new Date(FIXTURE_NOW));
+  else await page.clock.install({ time: new Date(FIXTURE_NOW) });
 
   await page.addInitScript(() => {
     window.__redlineEventSources = [];
@@ -306,7 +317,7 @@ async function loadDashboard(page, options = {}) {
       addEventListener(name, listener) { (this.listeners[name] ||= []).push(listener); }
       emit(name, data) { for (const listener of this.listeners[name] || []) listener({ data: JSON.stringify(data) }); }
       fail() { this.onerror?.({}); }
-      close() {}
+      close() { this.closed = true; }
     };
   });
 
@@ -337,6 +348,16 @@ async function loadDashboard(page, options = {}) {
       if (state.efficiencyStatus) return json(state.efficiencyStatus, { error: state.efficiencyStatus === 404 ? `unhandled ${method} ${url.pathname}` : 'efficiency unavailable' });
       const report = typeof state.efficiency === 'function' ? state.efficiency(params) : efficiencyFixture({ ...state.efficiency, range: params.range, excludeEarly: params.exclude_early === 'true' });
       return json(200, report);
+    }
+    if (url.pathname === '/v1/notifications/mac') {
+      state.alerts ||= { job_failed: true, scheduler_errors: false };
+      if (method === 'PATCH') {
+        const body = request.postDataJSON();
+        state.requests.push({method, path:url.pathname, body});
+        if (state.alertError) return json(403,{error:state.alertError});
+        state.alerts[body.category] = body.enabled;
+      }
+      return json(200, state.alerts);
     }
     if (url.pathname.startsWith('/v1/accounts')) {
       state.accounts ||= [];
@@ -422,6 +443,14 @@ async function loadDashboard(page, options = {}) {
       provider.policy = body.policy || provider.default_policy;
       provider.policy_source = body.policy ? 'override' : 'global';
       return json(200, { policy: provider.policy, source: provider.policy_source });
+    }
+    const resumeMatch = url.pathname.match(/^\/v1\/providers\/([^/]+)\/resume$/);
+    if (resumeMatch && method === 'POST') {
+      const provider = state.dashboard.providers.find(item => item.id === decodeURIComponent(resumeMatch[1]));
+      if (!provider) return json(404, { error: 'provider is not configured' });
+      state.requests.push({method, path: url.pathname});
+      provider.paused = false;
+      return json(200, provider);
     }
     const resetSettingsMatch = url.pathname.match(/^\/v1\/providers\/([^/]+)\/banked-resets\/settings$/);
     if (resetSettingsMatch) {
@@ -526,11 +555,19 @@ async function loadDashboard(page, options = {}) {
     const readMatch = url.pathname.match(/^\/v1\/runs\/([^/]+)\/read$/);
     if (readMatch && method === 'POST') { state.requests.push({ method, path: url.pathname }); return json(200, { read: true }); }
     if (url.pathname === '/v1/runs/read-all' && method === 'POST') { state.requests.push({ method, path: url.pathname }); return json(200, { read: true }); }
+    const runMatch = url.pathname.match(/^\/v1\/runs\/([^/]+)$/);
+    if (runMatch && method === 'GET') {
+      const id = decodeURIComponent(runMatch[1]);
+      const run = state.runDetails?.[id] || state.dashboard.runs.find(item => item.id === id);
+      return run ? json(200, run) : json(404, { error: 'run not found' });
+    }
     return json(404, { error: `unhandled ${method} ${url.pathname}` });
   });
 
-  await page.goto(`http://redline.test${state.path || '/'}`);
-	if (state.waitForReady) {
+  await page.goto(`http://redline.test${state.path || '/'}${state.hash || ''}`);
+	if (state.waitForReady && state.newLayout) {
+    await expect(page.locator('#jobsLive')).toContainText('Audit authentication');
+  } else if (state.waitForReady) {
 		await expect(page.getByRole('heading', { name: 'Scheduled jobs' })).toBeVisible();
 		await expect(page.locator('#tasks-body').getByText('Audit authentication')).toBeVisible();
 	}
@@ -578,7 +615,8 @@ async function loadMobileDashboard(page, options = {}) {
   if (!state.candidates['claude-main']) state.candidates['claude-main'] = candidatesFixture('claude-main');
   if (!state.candidates['codex-main']) state.candidates['codex-main'] = candidatesFixture('codex-main');
 
-  await page.clock.install({ time: new Date(FIXTURE_NOW) });
+  if (options.fixedTime) await page.clock.setFixedTime(new Date(FIXTURE_NOW));
+  else await page.clock.install({ time: new Date(FIXTURE_NOW) });
 
   await page.addInitScript(() => {
     window.__redlineEventSources = [];

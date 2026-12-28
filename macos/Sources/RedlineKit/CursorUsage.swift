@@ -249,9 +249,13 @@ public enum CursorUsageFormat {
     public static func relative(_ date: Date, now: Date = Date()) -> String {
         let seconds = date.timeIntervalSince(now)
         let magnitude = abs(seconds)
+        // Choose the unit from the rounded count, so 59m30s reads "1h" and
+        // 23h30m reads "1d" rather than "60m" and "24h".
+        let minutes = max(1, Int((magnitude / 60).rounded()))
+        let hours = Int((magnitude / 3600).rounded())
         let text: String
-        if magnitude < 3600 { text = "\(max(1, Int((magnitude / 60).rounded())))m" }
-        else if magnitude < 86400 { text = "\(Int((magnitude / 3600).rounded()))h" }
+        if minutes < 60 { text = "\(minutes)m" }
+        else if hours < 24 { text = "\(max(1, hours))h" }
         else { text = "\(Int((magnitude / 86400).rounded()))d" }
         return seconds >= 0 ? "in \(text)" : "\(text) ago"
     }

@@ -2,10 +2,12 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -581,5 +583,91 @@ func TestAccountReloadProtectsReferencedAccounts(t *testing.T) {
 				t.Fatalf("wrote a rejected change: %v", err)
 			}
 		})
+	}
+}
+
+// Changes made through the API apply at once, but a hand edit of the accounts
+// file waits for a restart: the account keeps running until then. A profile
+// must not be bound to it in the meantime, or its jobs are stranded when the
+// account goes away.
+func TestProfilesCannotTargetAnAccountLeavingAtTheNextRestart(t *testing.T) {
+	kept := config.ManagedAccount{ID: "other", Provider: "codex", UsageSource: "native"}
+	rewrite := func(accounts ...config.ManagedAccount) func(*testing.T, string) {
+		return func(t *testing.T, path string) {
+			t.Helper()
+			if err := config.WriteManagedAccounts(path, accounts); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, test := range []struct {
+		name   string
+		edit   func(*testing.T, string)
+		reason string
+	}{
+		{"switched off", rewrite(config.ManagedAccount{ID: "main", Provider: "claude", UsageSource: "native", Disabled: true}, kept), "has been switched off"},
+		{"removed", rewrite(kept), "has been removed"},
+		{"unreadable", func(t *testing.T, path string) {
+			t.Helper()
+			if err := os.WriteFile(path, []byte("accounts: ["), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, "the accounts file cannot be read"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s, db, path := liveServer(t)
+			create := func(id, account string) *httptest.ResponseRecorder {
+				body, err := json.Marshal(domain.ExecutionProfile{
+					ID: id, ProviderAccountID: account, HarnessType: "codex-cli", Model: "model",
+					WorkspaceProvider: "devx", Repository: "/tmp/repo", BaseBranch: "main", CleanupPolicy: "retain",
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return send(t, s, http.MethodPost, "/v1/profiles", string(body))
+			}
+			if response := create("elsewhere", "other"); response.Code != http.StatusCreated {
+				t.Fatalf("create on the other account = %d %s", response.Code, response.Body)
+			}
+
+			test.edit(t, path)
+
+			refused := func(step string, response *httptest.ResponseRecorder) {
+				t.Helper()
+				if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "account_conflict") || !strings.Contains(response.Body.String(), test.reason) {
+					t.Fatalf("%s = %d %s, want a conflict saying %q", step, response.Code, response.Body, test.reason)
+				}
+			}
+			refused("create", create("stranded", "main"))
+			if _, err := db.GetProfile(t.Context(), "stranded"); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("refused profile was saved: %v", err)
+			}
+			refused("move", send(t, s, http.MethodPatch, "/v1/profiles/elsewhere", `{"provider_account_id":"main"}`))
+			if profile, err := db.GetProfile(t.Context(), "elsewhere"); err != nil || profile.ProviderAccountID != "other" {
+				t.Fatalf("refused move changed the profile: %+v %v", profile, err)
+			}
+		})
+	}
+}
+
+func TestPendingResetPinsCodexTransport(t *testing.T) {
+	s, db, _ := liveServer(t)
+	was := config.Provider{Provider: "codex", UsageSource: "native"}
+	before := s.cfg()
+	before.Providers = map[string]config.Provider{"main": was}
+	s.live.Store(&before)
+	if _, err := db.BeginBankedResetRedemption(t.Context(), store.BankedResetRedemption{ProviderAccountID: "main", ResetID: "credit", RequestID: "pending", Trigger: "automatic", CreatedAt: s.now()}); err != nil {
+		t.Fatal(err)
+	}
+	next := before
+	changed := was
+	changed.CodexAppServer = true
+	next.Providers = map[string]config.Provider{"main": changed}
+	if err := s.applyAccounts(next, nil); err == nil || !strings.Contains(err.Error(), "result isn't known") {
+		t.Fatalf("allowed pending transport change: %v", err)
+	}
+	if release, err := s.holdForRedemption(t.Context(), "main", changed, "manual"); err == nil {
+		release()
+		t.Fatal("spent with changed transport")
 	}
 }

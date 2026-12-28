@@ -164,6 +164,9 @@ func TestDashboardPageAndAssetsAreServed(t *testing.T) {
 		{path: "/", contentType: "text/html", contains: `id="runtime-form-error" class="form-error" hidden role="alert"`},
 		{path: "/", contentType: "text/html", contains: `href="https://www.croutoncreations.com/?utm_source=redline&amp;utm_medium=product&amp;utm_campaign=redline"`},
 		{path: "/", contentType: "text/html", contains: `href="https://buttondown.com/croutoncreations?utm_source=redline&amp;utm_medium=product&amp;utm_campaign=redline"`},
+		{path: "/assets/blend.js", contentType: "text/javascript", contains: "createDashboardLayout"},
+		{path: "/assets/capacity.js", contentType: "text/javascript", contains: "ringSummary"},
+		{path: "/assets/blend.css", contentType: "text/css", contains: "#composeLive"},
 		{path: "/assets/dashboard.css", contentType: "text/css", contains: ":root"},
 		{path: "/assets/dashboard.js", contentType: "text/javascript", contains: "Recent errors"},
 		{path: "/assets/dashboard.js", contentType: "text/javascript", contains: "Resume & retry"},
@@ -173,6 +176,7 @@ func TestDashboardPageAndAssetsAreServed(t *testing.T) {
 		{path: "/assets/dashboard.js", contentType: "text/javascript", contains: "/concurrency"},
 		{path: "/", contentType: "text/html", contains: "profile-context-concurrency"},
 		{path: "/assets/claude.svg", contentType: "image/svg+xml", contains: "<title>Claude</title>"},
+		{path: "/assets/speedometer.svg", contentType: "image/svg+xml", contains: "<title>Redline speedometer</title>"},
 		{path: "/assets/codex.svg", contentType: "image/svg+xml", contains: "<title>Codex</title>"},
 	} {
 		resp, err := http.Get(server.URL + test.path)
@@ -2945,6 +2949,22 @@ func TestPausedProviderDoesNotSelectTask(t *testing.T) {
 	}
 }
 
+func TestPausedProviderDecisionWaits(t *testing.T) {
+	t.Parallel()
+	server, _ := newAPIServer(t, codexPayload)
+	decide := func() decisionResponseForTest {
+		return postJSON[decisionResponseForTest](t, server.URL+"/v1/providers/codex-main/decision", map[string]any{})
+	}
+	if before := decide(); before.Result.Decision != decision.Admit {
+		t.Fatalf("result before pause = %#v", before.Result)
+	}
+	postJSON[map[string]any](t, server.URL+"/v1/providers/codex-main/pause", map[string]any{})
+	paused := decide().Result
+	if paused.Decision != decision.Wait || paused.Mode != decision.ModePaused || paused.Reason != "provider is paused" {
+		t.Fatalf("result while paused = %#v", paused)
+	}
+}
+
 func TestProviderPolicyOverrideChangesDecisionAndPersistsInDashboard(t *testing.T) {
 	t.Parallel()
 	server, db := newAPIServer(t, codexPayload)
@@ -4293,8 +4313,8 @@ func TestSessionCookieResponsesAreNeverStorable(t *testing.T) {
 // wantFingerprint below.
 func TestServiceWorkerCacheNameTracksShellAssets(t *testing.T) {
 	t.Parallel()
-	const wantCacheName = "redline-mobile-v41"
-	const wantFingerprint = "3664e3b4ff194239"
+	const wantCacheName = "redline-mobile-v44"
+	const wantFingerprint = "0a0083c8e6cd44d2"
 
 	worker, err := os.ReadFile(filepath.Join("dashboard", "sw.js"))
 	if err != nil {

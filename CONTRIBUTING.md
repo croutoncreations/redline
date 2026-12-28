@@ -97,7 +97,7 @@ using provider quota.
 
 ### Relay
 
-CI also tests the relay Worker under `relay/`. If you change it, use Node.js 22.12+
+CI also tests the relay Worker under `relay/`. If you change it, use Node.js 22.19+
 on the 22.x line or Node.js 24 or later.
 
 ```bash
@@ -122,6 +122,17 @@ REDLINE_DUET_LIVE=submit-one go test ./internal/api -run '^TestDuetHiddenLiveDis
 ```
 
 ## macOS app
+
+### Raycast extension
+
+The optional launcher extension lives in `raycast-extension/`. Run `npm ci` and
+`npm run check` there for type checking, client tests, linting, and a standalone build.
+`npm run dev` imports it into Raycast. The same built folder can be added to Tinycast.
+See [user setup](raycast-extension/README.md) and
+[development and launcher verification](docs/raycast.md). The dedicated extension CI workflow also
+exercises the client against the real Go demo API without provider credentials.
+
+### Menu-bar app
 
 The native menu-bar shell lives under `macos/`. It adopts an already-running Redline service or
 starts the Go service embedded in its app bundle, so the install remains a single application

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -23,7 +24,10 @@ func (s *Server) firesaleAccountLabel(id string) string {
 	return id
 }
 
-func (s *Server) firesaleAccountUsable(id string) error {
+func (s *Server) firesaleAccountUsable(r *http.Request, id string) error {
+	if iosScoped(r) && !s.iosAllowedAccount(id) {
+		return store.ErrNotFound
+	}
 	if _, ok := s.cfg().Providers[id]; !ok {
 		if _, disabled := s.cfg().DisabledAccounts[id]; disabled {
 			return fmt.Errorf("%w: account %s is disabled", store.ErrConflict, id)
@@ -31,6 +35,23 @@ func (s *Server) firesaleAccountUsable(id string) error {
 		return store.ErrNotFound
 	}
 	return nil
+}
+
+// Account changes can occur while reconciliation sends its notices. Check
+// scope again and keep the account stable through the commit, releasing
+// both locks before invoking any notification hooks.
+func (s *Server) lockManualFiresaleAccount(r *http.Request, id string) (func(), error) {
+	s.accountGate.RLock()
+	s.manualFiresaleMu.Lock()
+	unlock := func() {
+		s.manualFiresaleMu.Unlock()
+		s.accountGate.RUnlock()
+	}
+	if err := s.firesaleAccountUsable(r, id); err != nil {
+		unlock()
+		return nil, err
+	}
+	return unlock, nil
 }
 
 type manualFiresaleNotice struct {
@@ -88,7 +109,9 @@ func (s *Server) reconcileManualFiresalesLocked(ctx context.Context) ([]manualFi
 		reason := ""
 		if !sale.Deadline.After(s.now()) {
 			reason = "deadline_passed"
-		} else if sale.BaselineWeeklyResetsAt != nil {
+		} else if sale.BaselineWeeklyResetsAt != nil && sale.BaselineWeeklyResetsAt.After(sale.StartedAt) {
+			// A baseline already past at the start came from an out-of-date
+			// snapshot: the window that follows it is no reset during the sale.
 			provider, ok := s.cfg().Providers[sale.ProviderAccountID]
 			if ok {
 				snapshot, _, err := s.store.LatestSnapshot(ctx, sale.ProviderAccountID, provider.Provider)
@@ -124,6 +147,13 @@ func (s *Server) manualFiresales(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	providers := s.cfg().Providers
+	if iosScoped(r) {
+		sales = slices.DeleteFunc(sales, func(sale store.ManualFiresale) bool {
+			provider, ok := providers[sale.ProviderAccountID]
+			return !ok || iosRestricted(provider.Provider)
+		})
+	}
 	type eligibleAccount struct {
 		Account           string     `json:"account"`
 		Label             string     `json:"label"`
@@ -132,17 +162,21 @@ func (s *Server) manualFiresales(w http.ResponseWriter, r *http.Request) {
 		ReasonUnavailable *string    `json:"reason_unavailable"`
 	}
 	eligible := []eligibleAccount{}
-	ids := make([]string, 0, len(s.cfg().Providers))
-	for id := range s.cfg().Providers {
+	ids := make([]string, 0, len(providers))
+	for id, provider := range providers {
+		if iosScoped(r) && iosRestricted(provider.Provider) {
+			continue
+		}
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
 	for _, id := range ids {
-		if s.firesaleAccountUsable(id) != nil {
-			continue
+		provider := providers[id]
+		label := strings.TrimSpace(provider.Label)
+		if label == "" {
+			label = id
 		}
-		provider := s.cfg().Providers[id]
-		item := eligibleAccount{Account: id, Label: s.firesaleAccountLabel(id), Provider: provider.Provider}
+		item := eligibleAccount{Account: id, Label: label, Provider: provider.Provider}
 		snapshot, _, err := s.store.LatestSnapshot(r.Context(), id, provider.Provider)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			writeError(w, err)
@@ -193,7 +227,7 @@ func (s *Server) startManualFiresale(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, problem{Error: "account is required"})
 		return
 	}
-	if err := s.firesaleAccountUsable(body.Account); err != nil {
+	if err := s.firesaleAccountUsable(r, body.Account); err != nil {
 		writeError(w, err)
 		return
 	}
@@ -229,22 +263,19 @@ func (s *Server) startManualFiresale(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	s.manualFiresaleMu.Lock()
-	// Notification hooks above can take a while. Removing an account ends its
-	// firesale under this lock, so one started after that would be left over.
-	if err := s.firesaleAccountUsable(body.Account); err != nil {
-		s.manualFiresaleMu.Unlock()
+	unlock, err := s.lockManualFiresaleAccount(r, body.Account)
+	if err != nil {
 		writeError(w, err)
 		return
 	}
 	snapshot, _, err := s.store.LatestSnapshot(r.Context(), body.Account, s.cfg().Providers[body.Account].Provider)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		s.manualFiresaleMu.Unlock()
+		unlock()
 		writeError(w, err)
 		return
 	}
 	if err == nil && snapshot.WeeklyUnavailable && !s.cfg().Providers[body.Account].SessionOnlyApplies(true) {
-		s.manualFiresaleMu.Unlock()
+		unlock()
 		writeError(w, fmt.Errorf("%w: weekly usage not reported", store.ErrConflict))
 		return
 	}
@@ -255,14 +286,14 @@ func (s *Server) startManualFiresale(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Until == "weekly_reset" {
 		if baseline == nil || !baseline.After(now) {
-			s.manualFiresaleMu.Unlock()
+			unlock()
 			writeError(w, fmt.Errorf("%w: weekly reset is unknown", store.ErrConflict))
 			return
 		}
 		deadline = *baseline
 	}
 	sale, claimed, err := s.store.StartManualFiresale(r.Context(), body.Account, now, deadline, by, baseline)
-	s.manualFiresaleMu.Unlock()
+	unlock()
 	if err != nil {
 		writeError(w, err)
 		return
@@ -277,7 +308,7 @@ func (s *Server) startManualFiresale(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) stopManualFiresale(w http.ResponseWriter, r *http.Request) {
 	account := r.PathValue("account")
-	if err := s.firesaleAccountUsable(account); err != nil {
+	if err := s.firesaleAccountUsable(r, account); err != nil {
 		writeError(w, err)
 		return
 	}
@@ -285,13 +316,17 @@ func (s *Server) stopManualFiresale(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	s.manualFiresaleMu.Lock()
+	unlock, err := s.lockManualFiresaleAccount(r, account)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
 	sale, err := s.store.ActiveManualFiresaleFor(r.Context(), account)
 	claimed := false
 	if err == nil {
 		claimed, err = s.store.EndManualFiresale(r.Context(), sale.ID, "stopped", s.now())
 	}
-	s.manualFiresaleMu.Unlock()
+	unlock()
 	if err != nil {
 		writeError(w, err)
 		return

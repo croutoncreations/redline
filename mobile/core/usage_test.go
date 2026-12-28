@@ -967,3 +967,13 @@ func TestNoSchedulingBlockMeansNoZones(t *testing.T) {
 		t.Error("zones were invented for a desktop that sent none")
 	}
 }
+
+func TestMuseWeeklyCard(t *testing.T) {
+	view := fetchView(t, `{"providers":[{"id":"muse","provider":"muse","label":"Muse","account_status":"ok",
+ "snapshot":{"provider":"muse","observed_at":"2026-07-20T19:00:00Z","weekly":{"remaining":0.48,"resets_at":"2026-07-21T19:00:00Z"},
+ "allowances":[{"key":"weekly","scope":"account","role":"weekly","remaining":0.48,"resets_at":"2026-07-21T19:00:00Z"}]}}]}`, fixedNow)
+	p := view.Providers[0]
+	if p.Provider != "muse" || p.Weekly == nil || p.Weekly.RemainingPercent != 48 || p.Weekly.ResetsInSeconds != 86400 || p.Session != nil || p.SessionUnknown || len(p.Pools) != 0 {
+		t.Fatalf("wrong Muse card: %+v", p)
+	}
+}

@@ -39,9 +39,41 @@ let currentRun = null, currentLogContent = '', currentLogView = 'formatted';
 let latestRuns = [], latestAttempts = [], taskNames = new Map();
 let showAllRuns = false, showAllAttempts = false;
 const ACTIVITY_PREVIEW = 8;
-let profiles = [], profilesLoaded = false, taskTemplates = [], providerAccounts = [], providerCatalog = [], harnessCatalog = [], editingProfile = '', policyCatalog = {};
+let profiles = [], profilesLoaded = false, taskTemplates = [], providerAccounts = [], providerCatalog = [], harnessCatalog = [], editingProfile = '', workspaceBeforeMuse = '', policyCatalog = {};
 let runtimeConnections = [], agentContexts = [], hermesDiscovery = null, editingRuntimeConnection = '', profileFormError = '', profileDiscoveryError = '';
 let latestDashboard = null, onboardingStep = 1, onboardingEvaluated = false, onboardingProfileID = '';
+// Tabs such as #Activity belong to the dashboard layout. Only #/ routes
+// address records. Leaving a record also cancels its outstanding requests.
+const recordRoute = () => location.hash.startsWith('#/') ? location.hash : '';
+let dashboardRoute = '', dashboardRouteRevision = 0, dashboardRouteError = '';
+
+// Fragments survive the local sign-in redirect without becoming API paths or credentials.
+// Apply each navigation once; live dashboard events must not reopen dismissed dialogs.
+async function applyDashboardRoute() {
+  if (!latestDashboard || dashboardRoute === recordRoute()) return;
+  dashboardRoute = recordRoute();
+  dashboardRouteError = '';
+  $('#error-banner').hidden = true;
+  const revision = ++dashboardRouteRevision;
+  const isCurrent = () => revision === dashboardRouteRevision && dashboardRoute === recordRoute();
+  for (const selector of ['#task-dialog', '#logs-dialog']) {
+    if ($(selector).open) $(selector).close();
+  }
+  if (!dashboardRoute) return;
+  try {
+    const match = dashboardRoute.match(/^#\/(jobs|runs)\/([^/]+)$/);
+    if (!match) throw new Error('Invalid link. Open a job or run from search again.');
+    const id = decodeURIComponent(match[2]);
+    if (!id.trim()) throw new Error('The link is missing a job or run ID.');
+    const opened = match[1] === 'jobs' ? await openTask(id, '', isCurrent) : await openLogs(id, { isCurrent, acknowledge: false });
+    if (opened === false && isCurrent()) dashboardRouteError = $('#error-banner').textContent;
+  } catch (error) {
+    if (!isCurrent()) return;
+    $('#error-banner').hidden = false;
+    dashboardRouteError = `Could not open Redline link: ${error.message}`;
+    $('#error-banner').textContent = dashboardRouteError;
+  }
+}
 const capacityCache = new Map();
 
 const onboardingStorage = {
@@ -51,7 +83,7 @@ const onboardingStorage = {
 };
 
 function providerName(provider) {
-  return provider === 'duet' ? 'Claude Duet (beta)' : provider === 'claude' ? 'Claude' : provider === 'codex' ? 'Codex' : provider === 'cursor' ? 'Cursor' : provider === 'antigravity' ? 'Antigravity' : API_CREDITS_NAMES[provider] || title(provider);
+  return provider === 'duet' ? 'Claude Duet (beta)' : provider === 'muse' ? 'Muse' : provider === 'claude' ? 'Claude' : provider === 'codex' ? 'Codex' : provider === 'cursor' ? 'Cursor' : provider === 'antigravity' ? 'Antigravity' : API_CREDITS_NAMES[provider] || title(provider);
 }
 // An Antigravity account tracks one model group of the Google plan; the
 // group is named next to the account so two Antigravity tiles are told apart.
@@ -90,7 +122,7 @@ function usageSourceName(source) {
 }
 
 function directHarnessFor(provider) {
-  const id = provider === 'duet' ? 'duet' : provider === 'claude' ? 'claude-code' : provider === 'codex' ? 'codex-cli' : provider === 'cursor' ? 'cursor-agent' : provider === 'antigravity' ? 'antigravity' : isClaudeCredits(provider) ? 'claude-code' : isAPICredits(provider) ? 'pi' : '';
+  const id = provider === 'duet' ? 'duet' : provider === 'muse' ? 'muse' : provider === 'claude' ? 'claude-code' : provider === 'codex' ? 'codex-cli' : provider === 'cursor' ? 'cursor-agent' : provider === 'antigravity' ? 'antigravity' : isClaudeCredits(provider) ? 'claude-code' : isAPICredits(provider) ? 'pi' : '';
   return harnessCatalog.find(item => item.id === id);
 }
 
@@ -100,6 +132,7 @@ function providerSetupGuidance(provider, accountID = '<id>') {
   if (isAPICredits(provider)) return {label:'Pi',login:`redline account set-session-key ${accountID}`,url:'https://pi.dev'};
   if (provider === 'claude') return {label:'Claude Code',login:'claude auth login',url:'https://docs.anthropic.com/en/docs/claude-code/getting-started'};
   if (provider === 'codex') return {label:'Codex CLI',login:'codex login',url:'https://developers.openai.com/codex/cli/'};
+  if (provider === 'muse') return {label:'Muse personal assistant',login:'muse-cli auth export',url:''};
   if (provider === 'cursor') return {label:'Cursor CLI',login:'agent login',url:'https://cursor.com/docs/cli/installation'};
   if (provider === 'duet') return {label:'Claude Duet',login:'Keep Duet open on Tasks with Settings → Usage → Claude Duet usage open. Grant Accessibility access to Redline.',url:''};
   if (provider === 'antigravity') return {label:'Antigravity CLI',login:'agy login',url:'https://antigravity.google/'};
@@ -107,7 +140,7 @@ function providerSetupGuidance(provider, accountID = '<id>') {
 }
 
 function installedHarnessesFor(provider) {
-  const preferred = provider === 'duet' ? ['duet'] : provider === 'claude' ? ['claude-code','pi'] : provider === 'codex' ? ['codex-cli','pi'] : provider === 'cursor' ? ['cursor-agent'] : provider === 'antigravity' ? ['antigravity'] : [];
+  const preferred = provider === 'duet' ? ['duet'] : provider === 'muse' ? ['muse'] : provider === 'claude' ? ['claude-code','pi'] : provider === 'codex' ? ['codex-cli','pi'] : provider === 'cursor' ? ['cursor-agent'] : provider === 'antigravity' ? ['antigravity'] : [];
   const authenticationRank = harness => harness.authentication === 'authenticated' ? 0 : harness.authentication === 'signed_out' ? 2 : 1;
   return preferred.map(id => harnessCatalog.find(item => item.id === id))
     .filter(item => item?.installed && (item.id !== 'pi' || (item.models?.[provider] || []).length > 0))
@@ -132,6 +165,10 @@ function renderOnboardingAccounts() {
       <div><strong>Claude Duet · opt-in beta</strong><span>${escapeHTML(item.id)}</span></div>
       <ul><li>macOS only. Keep Claude Duet running with Tasks and Settings → Usage → Claude Duet usage open. You can hide it with ⌘H.</li>
       <li class="${authenticated && usageReady ? 'ready' : 'needs-action'}">${escapeHTML(harness?.error || item.usage_source?.last_error || (authenticated && usageReady ? 'Native usage verified' : 'Check Accessibility access and refresh usage.'))}</li></ul></article>`;
+    if (item.provider === 'muse') return `<article class="onboarding-account">
+      <div><strong>Muse personal assistant · beta</strong><span>${escapeHTML(item.id)}</span></div>
+      <ul><li>Jobs go to separate Muse side chats. Muse can use your connected services.</li>
+      <li class="${authenticated && usageReady ? 'ready' : 'needs-action'}">${escapeHTML(item.usage_source?.last_error || harness?.error || (authenticated && usageReady ? 'Weekly usage verified' : 'Check muse-cli status and refresh usage.'))}</li></ul></article>`;
     if (isAPICredits(item.provider)) return creditsOnboardingAccount(item, usageReady, source);
     return `<article class="onboarding-account">
       <div><strong>${escapeHTML(providerName(item.provider))}</strong><span>${escapeHTML(item.id)}</span></div>
@@ -167,7 +204,7 @@ function setOnboardingDefaults(preserveProvider=false) {
   if (!choices.length) $('#onboarding-harness').innerHTML = '<option value="">No supported agent CLI found</option>';
   syncOnboardingHarness();
   $('#onboarding-profile-id').value = onboardingProfileID || `${provider || 'agent'}-worktree`;
-  if (!onboardingProfileID) $('#onboarding-workspace').value = 'git-worktree';
+  if (!onboardingProfileID) $('#onboarding-workspace').value = provider === 'muse' ? 'existing-directory' : 'git-worktree';
 }
 
 function setOnboardingModels() {
@@ -406,7 +443,7 @@ async function considerFirstRun(data) {
   renderGettingStarted(data);
   if (onboardingEvaluated) return;
   onboardingEvaluated = true;
-  if (!data.tasks.length && !profiles.length && !onboardingStorage.get('dismissed') && !onboardingStorage.get('completed')) await openOnboarding(1);
+  if (!recordRoute() && !data.tasks.length && !profiles.length && !onboardingStorage.get('dismissed') && !onboardingStorage.get('completed')) await openOnboarding(1);
 }
 // name is the window's accessible name when the visible label does not say
 // which window it is (a Duet balance such as "$5.00 left").
@@ -595,7 +632,7 @@ function concurrencyStatus(item) {
 // The command that signs a provider's CLI back in, or '' if unknown. Matches
 // ProviderRecovery.loginCommand on macOS.
 function loginCommand(provider) {
-  return {claude:'claude auth login', codex:'codex login', cursor:'agent login', antigravity:'agy login'}[String(provider || '').toLowerCase()] || '';
+  return {muse:'muse-cli auth export', claude:'claude auth login', codex:'codex login', cursor:'agent login', antigravity:'agy login'}[String(provider || '').toLowerCase()] || '';
 }
 // Stale because the provider's CLI signed out: the one stale cause a person
 // fixes, so it is named rather than left as "usage unavailable".
@@ -823,7 +860,7 @@ function providerCompact(item) {
   const snap = item.snapshot, provider = String(item.provider || item.id).toLowerCase();
   const stale = Boolean(item.snapshot_stale);
   const source = item.usage_source?.active || snap?.source || 'unknown';
-  const icon = provider === 'claude' || provider === 'duet' ? 'claude.svg' : provider === 'cursor' || provider === 'antigravity' ? '' : 'codex.svg';
+  const icon = provider === 'claude' || provider === 'duet' ? 'claude.svg' : provider === 'cursor' || provider === 'antigravity' || provider === 'muse' ? '' : 'codex.svg';
   // A Team seat reports no weekly window: no weekly number and no weekly
   // bar. Its 5-hour window is the number it does have, so the headline and
   // the bar show that instead, labelled 5h -- never as a weekly figure.
@@ -848,7 +885,8 @@ function providerCompact(item) {
     ? `5h ${percent(snap.short.remaining)}% · resets ${relative(snap.short.resets_at)}`
     : snap?.short_window_not_started ? '5h 100% · starts on first use'
     : snap?.short_window_unavailable ? '5h unavailable · dispatch held'
-    : 'No 5h limit';
+    : provider === 'muse' ? 'Personal assistant'
+    : snap ? 'No 5h limit' : '5h unavailable';
   let details = `<p class="no-data">${escapeHTML(item.error || 'Waiting for usage data.')}</p>`;
   if (snap) {
     const windows = [];
@@ -1032,7 +1070,7 @@ function syncProviderExpanded() {
 // Re-render once the report crosses its expiry, even if no new data arrives.
 setInterval(() => {
   const report = latestDashboard?.cursor_usage;
-  if (report && cursorStale(report) !== cursorRenderedStale) renderCursorCard(report);
+  if (report && cursorStale(report) !== cursorRenderedStale) { renderCursorCard(report); layout?.cursorExpired(); }
 }, 1000);
 // The details panel opens below its tile, left-aligned; a tile in the
 // right-hand columns would push it past the window, so it opens leftwards.
@@ -1043,6 +1081,11 @@ function alignProviderDetail(card) {
   if (getComputedStyle(detail).position === 'fixed') { card.classList.remove('detail-left'); return; }
   const width = detail.offsetWidth || 390;
   card.classList.toggle('detail-left', card.getBoundingClientRect().left + 8 + width > document.documentElement.clientWidth - 8);
+}
+function providerError(message) {
+  const banner = $('#accountSheet')?.open ? $('#account-error') : $('#error-banner');
+  banner.hidden = false;
+  banner.textContent = message;
 }
 function wireProviderDetails() {
   document.querySelectorAll('.provider-compact:not(.cursor-compact)').forEach(card => {
@@ -1059,7 +1102,7 @@ function wireProviderDetails() {
       if (card.classList.contains('open')) loadCapacityEvidence(card);
     });
   });
-  document.querySelectorAll('[data-provider-policy]').forEach(select => {
+  document.querySelectorAll('#usage-strip [data-provider-policy]').forEach(select => {
     select.addEventListener('click', event => event.stopPropagation());
     select.addEventListener('change', async event => {
       event.stopPropagation();
@@ -1071,21 +1114,19 @@ function wireProviderDetails() {
         });
         await refresh();
       } catch (error) {
-        $('#error-banner').hidden = false;
-        $('#error-banner').textContent = `Could not update provider policy: ${error.message}`;
+        providerError(`Could not update provider policy: ${error.message}`);
         control.disabled = false;
       }
     });
   });
-  document.querySelectorAll('[data-provider-concurrency]').forEach(input => {
+  document.querySelectorAll('#usage-strip [data-provider-concurrency]').forEach(input => {
     input.addEventListener('click', event => event.stopPropagation());
     input.addEventListener('change', async event => {
       event.stopPropagation();
       const control = event.currentTarget, providerID = control.dataset.providerConcurrency;
       const limit = Number(control.value);
       if (!Number.isInteger(limit) || limit < 1 || limit > 32) {
-        $('#error-banner').hidden = false;
-        $('#error-banner').textContent = 'Provider parallel runs must be between 1 and 32.';
+        providerError('Provider parallel runs must be between 1 and 32.');
         return;
       }
       control.disabled = true;
@@ -1095,19 +1136,18 @@ function wireProviderDetails() {
         });
         await refresh();
       } catch (error) {
-        $('#error-banner').hidden = false;
-        $('#error-banner').textContent = `Could not update provider concurrency: ${error.message}`;
+        providerError(`Could not update provider concurrency: ${error.message}`);
         control.disabled = false;
       }
     });
   });
-  document.querySelectorAll('[data-primer-configure]').forEach(button => {
+  document.querySelectorAll('#usage-strip [data-primer-configure]').forEach(button => {
     button.addEventListener('click', event => {
       event.stopPropagation();
       openPrimer(event.currentTarget.dataset.primerConfigure);
     });
   });
-  document.querySelectorAll('[data-provider-concurrency-reset]').forEach(button => {
+  document.querySelectorAll('#usage-strip [data-provider-concurrency-reset]').forEach(button => {
     button.addEventListener('click', async event => {
       event.stopPropagation();
       const control = event.currentTarget, providerID = control.dataset.providerConcurrencyReset;
@@ -1118,8 +1158,7 @@ function wireProviderDetails() {
         });
         await refresh();
       } catch (error) {
-        $('#error-banner').hidden = false;
-        $('#error-banner').textContent = `Could not reset provider concurrency: ${error.message}`;
+        providerError(`Could not reset provider concurrency: ${error.message}`);
         control.disabled = false;
       }
     });
@@ -1164,7 +1203,40 @@ async function loadCapacityEvidence(card) {
     target.innerHTML = `<span class="capacity-loading error">Capacity evidence unavailable: ${escapeHTML(error.message)}</span>`;
   } finally { target.dataset.loading = 'false'; }
 }
+function resetHold(task, now = Date.now()) {
+  if (task.state !== 'queued' || !task.retry_not_before) return null;
+  const retry = new Date(task.retry_not_before);
+  return retry.getTime() > now ? retry : null;
+}
+function taskSchedule(task, now = Date.now()) {
+  const schedulerOff = !latestDashboard?.scheduler?.enabled && task.enabled && task.state === 'queued';
+  const firesaleInterval = task.type === 'recurring' && task.firesale_min_interval > 0
+    ? ` · ${duration(task.firesale_min_interval).replace(' minimum','')} in firesale` : '';
+  // One-off jobs never re-run after success, so an interval has no effect on them.
+  const interval = task.type === 'recurring' ? duration(task.min_interval) : 'Runs once';
+  // A run that stopped at the usage limit leaves its task queued until the reset.
+  const retryNotBefore = resetHold(task, now);
+  const recurrence = (schedulerOff ? 'Waiting for global scheduling'
+    : retryNotBefore ? `Usage limit reached · ${task.resume_run_id ? 'continues' : 'restarts'} after reset` : interval) + firesaleInterval;
+  const status = schedulerOff ? 'Ready · scheduler off' : retryNotBefore ? (task.resume_run_id ? `Resumes ${relative(retryNotBefore)}` : `Retry after ${shortTime(retryNotBefore)}`) : task.state;
+  const statusClass = schedulerOff || retryNotBefore ? 'wait' : task.state;
+  return { recurrence, status, statusClass, retryNotBefore, schedulerOff };
+}
+const statusIcons = new Map([
+  ['queued', 'M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13 M8 4v4l3 1.5'],
+  ['running', 'M4 2.5v11L13 8Z'],
+  ['completed', 'M2 8l4 4 8-8'],
+  ['failed', 'M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13 M8 4.5v4 M8 11.3v.2'],
+  ['disabled', 'M5.5 3v10 M10.5 3v10'],
+  ['wait', 'M3 2h10 M3 14h10 M4 2v2q0 2 4 4-4 2-4 4v2 M12 2v2q0 2-4 4 4 2 4 4v2'],
+]);
+function statusBadge(state, label, held = false) {
+  const kind = statusIcons.has(state) ? state : 'unknown';
+  const path = statusIcons.get(kind) || 'M3 8h10';
+  return `<span class="status job-badge ${kind}"${held ? ' data-testid="usage-limit-hold"' : ''}><svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>${escapeHTML(label)}</span>`;
+}
 function renderTasks(tasks) {
+  if (layout) return layout.queue(tasks);
   const byState = (state) => tasks.filter(task => task.state === state).length;
   const running = byState('running'), failed = byState('failed'), disabled = byState('disabled');
   const summary = [`${tasks.length} job${tasks.length === 1 ? '' : 's'}`];
@@ -1174,18 +1246,8 @@ function renderTasks(tasks) {
   $('#task-count').textContent = summary.join(' · ');
   $('#task-count').classList.toggle('count-attention', failed > 0);
   $('#tasks-body').innerHTML = tasks.length ? tasks.map(task => {
-    const schedulerOff = !latestDashboard?.scheduler?.enabled && task.enabled && task.state === 'queued';
-    const firesaleInterval = task.type === 'recurring' && task.firesale_min_interval > 0
-      ? ` · ${duration(task.firesale_min_interval).replace(' minimum','')} in firesale` : '';
-    // One-off jobs never re-run after success, so an interval has no effect on them.
-    const interval = task.type === 'recurring' ? duration(task.min_interval) : 'Runs once';
-    // A run that stopped at the usage limit leaves its task queued until the reset.
-    const retryNotBefore = task.state === 'queued' && task.retry_not_before && new Date(task.retry_not_before) > new Date() ? new Date(task.retry_not_before) : null;
-    const recurrence = (schedulerOff ? 'Waiting for global scheduling'
-      : retryNotBefore ? `Usage limit reached · ${task.resume_run_id ? 'continues' : 'restarts'} after reset` : interval) + firesaleInterval;
-    const status = schedulerOff ? 'Ready · scheduler off' : retryNotBefore ? (task.resume_run_id ? `Resumes ${relative(retryNotBefore)}` : `Retry after ${shortTime(retryNotBefore)}`) : task.state;
-    const statusClass = schedulerOff || retryNotBefore ? 'wait' : task.state;
-    return `<tr class="task-row" data-task-row="${escapeHTML(task.id)}" tabindex="0"><td><span class="priority">P${task.priority}</span></td><td><span class="job-name">${escapeHTML(task.name)}</span><span class="subtle">${escapeHTML(task.id)}</span></td><td><span class="tier tier-${escapeHTML(task.dispatch_tier || 'behind')}">${escapeHTML(dispatchTierLabel(task.dispatch_tier || 'behind'))}</span></td><td><span class="tag">${escapeHTML(task.provider_account_id)}</span><span class="tag">${escapeHTML(task.model || task.harness_type)}</span></td><td><span class="job-name">${escapeHTML(task.type === 'one_off' ? 'One-off' : title(task.type))}</span><span class="subtle">${escapeHTML(recurrence)}${task.require_repo_change ? ' · repo change required' : ''}</span></td><td><span class="status ${escapeHTML(statusClass)}"${retryNotBefore ? ' data-testid="usage-limit-hold"' : ''}>${escapeHTML(status)}</span></td><td><button class="manage-button" type="button" data-task="${escapeHTML(task.id)}" aria-label="Manage ${escapeHTML(task.name)}">Manage</button></td></tr>`;
+    const { recurrence, status, statusClass, retryNotBefore } = taskSchedule(task);
+    return `<tr class="task-row" data-task-row="${escapeHTML(task.id)}" tabindex="0"><td><span class="priority">P${task.priority}</span></td><td><span class="job-name">${escapeHTML(task.name)}</span><span class="subtle">${escapeHTML(task.id)}</span></td><td><span class="tier tier-${escapeHTML(task.dispatch_tier || 'behind')}">${escapeHTML(dispatchTierLabel(task.dispatch_tier || 'behind'))}</span></td><td><span class="tag">${escapeHTML(task.provider_account_id)}</span><span class="tag">${escapeHTML(task.model || task.harness_type)}</span></td><td><span class="job-name">${escapeHTML(task.type === 'one_off' ? 'One-off' : title(task.type))}</span><span class="subtle">${escapeHTML(recurrence)}${task.require_repo_change ? ' · repo change required' : ''}</span></td><td>${statusBadge(statusClass, status === task.state ? title(status) : status, retryNotBefore)}</td><td><button class="manage-button" type="button" data-task="${escapeHTML(task.id)}" aria-label="Manage ${escapeHTML(task.name)}">Manage</button></td></tr>`;
   }).join('') : '<tr><td colspan="7" class="empty">No jobs are queued yet. Create one to start using spare capacity.</td></tr>';
   document.querySelectorAll('.manage-button').forEach(button => button.addEventListener('click',event => { event.stopPropagation(); openTask(button.dataset.task); }));
   document.querySelectorAll('[data-task-row]').forEach(row => {
@@ -1215,17 +1277,20 @@ function artifactLinks(artifacts = []) {
 function renderRuns(runs, unreadRuns = 0) {
   latestRuns = runs;
   $('#run-count').textContent = unreadRuns
-    ? `${unreadRuns} new · ${runs.length} total`
+    ? unreadRuns > runs.length ? `${unreadRuns} new` : `${unreadRuns} new · ${runs.length} total`
     : `${runs.length} run${runs.length === 1 ? '' : 's'}`;
-  $('#run-count').classList.toggle('count-attention', unreadRuns > 0);
+  $('#run-count').classList.toggle('has-unread', unreadRuns > 0);
   $('#mark-runs-read').hidden = unreadRuns === 0;
   const visible = showAllRuns ? runs : runs.slice(0, ACTIVITY_PREVIEW);
   $('#runs-list').innerHTML = runs.length
     ? visible.map(run => {
       const unread = (run.state === 'completed' || run.state === 'failed') && !run.activity_read_at;
       const route = [run.actual_provider || run.provider_account_id, run.actual_model].filter(Boolean).join(' · ');
+      const limited = run.outcome === 'usage_limit_waiting';
+      const badge = limited ? statusBadge('wait', 'Usage limit') : statusBadge(run.state, title(run.state));
+      const outcome = !limited && run.outcome && run.outcome !== run.state ? title(run.outcome) : '';
       const summary = run.summary || run.error || `${title(run.state)} run`;
-      return `<div class="activity-shell ${unread ? 'unread' : ''}"><button type="button" class="activity activity-action" data-run="${escapeHTML(run.id)}"><i class="activity-dot ${escapeHTML(run.state)}"></i><span class="activity-body"><strong>${escapeHTML(taskNames.get(run.task_id) || run.task_id)}${unread ? '<em class="new-label">New</em>' : ''}</strong><span class="activity-desc result-summary">${escapeHTML(summary)}</span><span class="activity-meta">${escapeHTML(route)} · ${escapeHTML(title(run.outcome || run.state))}</span></span><span class="activity-side"><time>${escapeHTML(relative(run.completed_at || run.started_at))}</time><span class="activity-open">View details →</span></span></button>${run.artifacts?.some(artifact => artifact.url) ? `<div class="activity-artifacts">${artifactLinks(run.artifacts)}</div>` : ''}</div>`;
+      return `<div class="activity-shell ${unread ? 'unread' : ''}"><button type="button" class="activity activity-action" data-run="${escapeHTML(run.id)}"><span class="activity-body"><strong>${escapeHTML(taskNames.get(run.task_id) || run.task_id)}${unread ? '<em class="new-label">New</em>' : ''}</strong><span class="activity-desc result-summary">${escapeHTML(summary)}</span><span class="activity-meta">${escapeHTML([route, outcome].filter(Boolean).join(' · '))}</span></span><span class="activity-side">${badge}<time>${escapeHTML(relative(run.completed_at || run.started_at))}</time><span class="activity-open">View details →</span></span></button>${run.artifacts?.some(artifact => artifact.url) ? `<div class="activity-artifacts">${artifactLinks(run.artifacts)}</div>` : ''}</div>`;
     }).join('') + showMoreButton(runs.length, 'runs', showAllRuns, 'runs')
     : '<p class="empty">No runs yet. Completed and failed runs will appear here.</p>';
   document.querySelectorAll('[data-run]').forEach(button => button.addEventListener('click', () => openLogs(button.dataset.run)));
@@ -1244,6 +1309,19 @@ function failureMessage(run,task) {
     return 'Codex CLI stopped unexpectedly. Open the logs for details. If its session expired, run `codex login`, then retry.';
   }
   return run.error || 'The agent stopped unexpectedly. Open the run logs for details.';
+}
+async function retrySavedJob(id, pausedAccount) {
+  if (pausedAccount) {
+    await apiRequest(`/v1/providers/${encodeURIComponent(pausedAccount)}/resume`,{method:'POST',body:'{}'});
+  }
+  try {
+    await apiRequest(`/v1/tasks/${encodeURIComponent(id)}/retry`,{method:'POST',body:'{}'});
+  } catch (error) {
+    if (!pausedAccount) throw error;
+    // Re-pausing could interrupt unrelated scheduling changes made since resume.
+    await refresh();
+    throw new Error(`Scheduling resumed for all jobs on ${pausedAccount}. Retry could not be confirmed. ${error.message}`);
+  }
 }
 function renderFailure(tasks,runs,providers) {
   const failure = runs.find(run => {
@@ -1265,12 +1343,10 @@ function renderFailure(tasks,runs,providers) {
   alert.querySelector('[data-failure-logs]').addEventListener('click',event => openLogs(event.currentTarget.dataset.failureLogs));
   alert.querySelector('[data-failure-retry]').addEventListener('click',async event => {
     const button = event.currentTarget;
+    if (providerPaused && !confirm(`Resume scheduling for all jobs on ${failure.provider_account_id} and retry “${taskName}”?`)) return;
     button.disabled = true;
     try {
-      if (providerPaused) {
-        await apiRequest(`/v1/providers/${encodeURIComponent(failure.provider_account_id)}/resume`,{method:'POST',body:'{}'});
-      }
-      await apiRequest(`/v1/tasks/${encodeURIComponent(button.dataset.failureRetry)}/retry`,{method:'POST',body:'{}'});
+      await retrySavedJob(button.dataset.failureRetry, providerPaused && failure.provider_account_id);
       await refresh();
     } catch(error) {
       $('#error-banner').hidden = false;
@@ -1309,6 +1385,7 @@ function renderHealth(health, attempts) {
   $('#health-explainer').innerHTML = `<strong>${healthy ? 'Operational health' : 'Recent failures'}</strong><p>${escapeHTML(detail)}</p>`;
 }
 function render(data) {
+  const editing = layout?.beforeRender(data);
 	 document.body.dataset.updatedAt = data.generated_at;
   latestDashboard = data;
   document.body.classList.toggle('demo-mode', Boolean(data.demo?.synthetic));
@@ -1332,15 +1409,18 @@ function render(data) {
   $('#policy').textContent = policies.size > 1 ? 'per provider' : ([...policies][0] || data.active_policy || '—');
   $('#next-check').textContent = data.scheduler.next_cycle_at ? relative(data.scheduler.next_cycle_at) : data.scheduler.enabled ? 'starting' : 'disabled';
   $('#settings').hidden = false;
+  settingsButton('notification-settings').hidden = !data.mac_alerts;
   const eligible = data.providers.filter(item => item.primer);
-  $('#primer-settings').hidden = !eligible.length;
+  settingsButton('primer-settings').hidden = !eligible.length;
   $('#primer-accounts').innerHTML = eligible.map(item => {
     const { settings, supported, antigravity_partner } = item.primer;
     const state = supported === false ? 'Unavailable' : !settings.enabled ? 'Off' : settings.mode === 'reset' ? 'After every reset' : settings.times.join(', ');
     const name = antigravity_partner ? 'Antigravity · Claude and GPT' : 'Claude Code';
-    return `<button type="button" class="quiet-button" data-primer-account="${escapeHTML(item.id)}"><span>${name}<small>${escapeHTML(item.label || item.id)}</small></span><b>${escapeHTML(state)} ›</b></button>`;
+    return `<button type="button" class="quiet-button" data-primer-account="${escapeHTML(item.id)}"><span>${escapeHTML(item.label || item.id)}<small>${name}</small></span><b>${escapeHTML(state)}</b></button>`;
   }).join('');
   renderResetAccounts(data.providers);
+  if ($('#settings-nav [aria-pressed=true]').hidden) selectSettings('account-settings');
+  $('#scheduling-state').classList.toggle('enabled', data.scheduler.enabled);
   $('#scheduling-state').textContent = data.scheduler.enabled ? 'on' : 'off';
   $('#scheduler-stop').hidden = !data.scheduler.enabled;
   $('#scheduler-banner').hidden = data.scheduler.enabled;
@@ -1351,12 +1431,25 @@ function render(data) {
   $('#active-runs').textContent = data.health.active_runs;
   $('#updated-at').textContent = `Updated ${shortTime(data.generated_at)}`;
   renderHealth(data.health,data.attempts); renderFailure(data.tasks,data.runs,data.providers); renderTasks(data.tasks); renderRuns(data.runs,data.unread_runs || 0); renderAttempts(data.attempts);
-  $('#error-banner').hidden = true;
+  $('#error-banner').hidden = !dashboardRouteError;
+  if (dashboardRouteError) $('#error-banner').textContent = dashboardRouteError;
+  layout?.afterRender(data, editing);
   // The first-run guide belongs to the control room, not the Efficiency page.
   if (!document.body.classList.contains('efficiency-page')) considerFirstRun(data).catch(() => {});
+  applyDashboardRoute();
 }
-async function openLogs(runID) {
-  const run = latestRuns.find(item => item.id === runID);
+async function openLogs(runID, { isCurrent = () => true, acknowledge = true } = {}) {
+  let run;
+  try {
+    run = latestRuns.find(item => item.id === runID) || await apiRequest(`/v1/runs/${encodeURIComponent(runID)}`);
+  } catch (error) {
+    if (isCurrent()) {
+      $('#error-banner').hidden = false;
+      $('#error-banner').textContent = `Could not open run: ${error.message}`;
+    }
+    return false;
+  }
+  if (!isCurrent()) return;
   currentRun = runID; currentLogView = 'formatted';
   $('#log-title').textContent = run ? (taskNames.get(run.task_id) || run.task_id) : runID;
   $('#log-context').textContent = run
@@ -1373,20 +1466,40 @@ async function openLogs(runID) {
   $('#logs-dialog').showModal();
   document.querySelectorAll('.log-tabs button[data-stream]').forEach(b => setToggleActive(b,b.dataset.stream === 'stdout'));
   document.querySelectorAll('[data-log-view]').forEach(b => setToggleActive(b,b.dataset.logView === currentLogView));
-  if (run && !run.activity_read_at && (run.state === 'completed' || run.state === 'failed')) {
-    apiRequest(`/v1/runs/${encodeURIComponent(runID)}/read`,{method:'POST'}).then(() => {
+  // A saved URL may be opened by another site, a reload, or browser history.
+  // Only an explicit dashboard action should acknowledge shared activity.
+  const mark = $('#mark-run-read');
+  const unread = !run.activity_read_at && (run.state === 'completed' || run.state === 'failed');
+  mark.hidden = !unread || acknowledge;
+  mark.disabled = false;
+  mark.textContent = 'Mark as Read';
+  async function markRead() {
+    if (mark.disabled || currentRun !== runID || !isCurrent()) return;
+    mark.disabled = true;
+    try {
+      await apiRequest(`/v1/runs/${encodeURIComponent(runID)}/read`, {method:'POST'});
       run.activity_read_at = new Date().toISOString();
+      if (currentRun === runID) mark.hidden = true;
       refresh();
-    }).catch(() => {});
+    } catch {
+      if (currentRun !== runID || !isCurrent()) return;
+      mark.disabled = false;
+      mark.hidden = false;
+      mark.textContent = 'Could not mark as read. Retry';
+    }
   }
+  mark.onclick = markRead;
+  if (unread && acknowledge) markRead();
   await loadLog('stdout');
 }
 function logUsage(usage = {}) {
   const parts = [];
   if (usage.input_tokens != null || usage.input != null) parts.push(`${tokenNumber(usage.input_tokens ?? usage.input)} input`);
-  if (usage.cached_input_tokens != null || usage.cache_read_input_tokens != null) parts.push(`${tokenNumber(usage.cached_input_tokens ?? usage.cache_read_input_tokens)} cached`);
+  const cached = usage.cached_input_tokens ?? usage.cache_read_input_tokens ?? usage.cache_read_tokens;
+  if (cached != null) parts.push(`${tokenNumber(cached)} cached`);
   if (usage.output_tokens != null || usage.output != null) parts.push(`${tokenNumber(usage.output_tokens ?? usage.output)} output`);
-  if (usage.reasoning_output_tokens != null || usage.reasoning != null) parts.push(`${tokenNumber(usage.reasoning_output_tokens ?? usage.reasoning)} reasoning`);
+  const reasoning = usage.reasoning_output_tokens ?? usage.reasoning ?? usage.thinking_tokens;
+  if (reasoning != null) parts.push(`${tokenNumber(reasoning)} reasoning`);
   return parts.join(' · ');
 }
 function contentText(content) {
@@ -1396,10 +1509,33 @@ function contentText(content) {
 }
 // A message's content is a plain string or an array of blocks.
 function contentBlocks(content) { return Array.isArray(content) ? content : []; }
+// Antigravity's agy names its stream records with "event", not "type".
+function formattedAgyEvent(event) {
+  if (event.event === 'init') return `SESSION STARTED\n${event.init?.model || ''}`.trim();
+  if (event.event === 'step_update') {
+    const step = event.step_update || {};
+    if (step.step_type === 'tool') {
+      const error = step.tool_info?.error?.message;
+      return `TOOL · ${step.tool_name || step.tool_info?.name || 'call'}${error ? `\n${error}` : ''}`;
+    }
+    if (step.step_type === 'agent_response' && step.text_delta?.trim()) return `ASSISTANT\n${step.text_delta.trimEnd()}`;
+    return `STEP · ${title(step.step_type || 'update')}`;
+  }
+  if (event.event === 'result') {
+    const result = event.result || {};
+    const refused = (result.denied_actions || []).map(item => item?.action).filter(Boolean);
+    const text = [result.response?.trim(), result.error].filter(Boolean).join('\n') || '(no response)';
+    const usage = logUsage(result.usage);
+    return `RESULT · ${title(String(result.status || 'complete').toLowerCase())}\n${text}${refused.length ? `\nRefused: ${refused.join(' · ')}` : ''}${usage ? `\n${usage}` : ''}`;
+  }
+  return title(event.event);
+}
 function formattedLogLine(line) {
   let event;
   try { event = JSON.parse(line); } catch (_) { return line; }
+  if (!event.type && typeof event.event === 'string') return formattedAgyEvent(event);
   const type = event.type || 'event';
+  if (type === 'muse.result') return `RESULT · Muse\n${event.output || '(no response)'}`;
   if (type === 'hermes.result') {
     const usage = logUsage(event.usage);
     return `RESULT · ${event.provider || 'Hermes'} / ${event.model || 'default'}\n${event.output || '(no response)'}${usage ? `\n${usage}` : ''}`;
@@ -1436,9 +1572,27 @@ function formattedLogLine(line) {
   if (type === 'system') return `SYSTEM · ${title(event.subtype || 'event')}`;
   return `${title(type)}${event.subtype ? ` · ${title(event.subtype)}` : ''}`;
 }
+// agy streams one reply as several text_delta records of the same step; join them into one record.
+function joinedAgyDeltas(lines) {
+  const joined = [];
+  let reply = null;
+  for (const line of lines) {
+    let step = null;
+    try { const event = JSON.parse(line); if (!event.type && event.event === 'step_update') step = event.step_update; } catch (_) {}
+    const delta = step?.step_type === 'agent_response' && typeof step.text_delta === 'string';
+    if (delta && reply && reply.step_index === step.step_index) { reply.text_delta += step.text_delta; continue; }
+    reply = delta ? {...step} : null;
+    joined.push(reply ? {event: 'step_update', step_update: reply} : line);
+  }
+  return joined.map(item => typeof item === 'string' ? item : JSON.stringify(item));
+}
+// A record with unexpected field types shows as written instead of hiding the whole log.
+function safeFormattedLogLine(line) {
+  try { return formattedLogLine(line); } catch (_) { return line; }
+}
 function formatLogContent(content) {
   if (!content) return '(empty log)';
-  return content.split(/\r?\n/).filter(line => line.trim()).map(formattedLogLine).join('\n\n');
+  return joinedAgyDeltas(content.split(/\r?\n/).filter(line => line.trim())).map(safeFormattedLogLine).join('\n\n');
 }
 function renderLogContent() {
   $('#log-content').textContent = currentLogView === 'raw'
@@ -1451,13 +1605,14 @@ let logRequestID = 0;
 async function loadLog(stream) {
   const requestID = ++logRequestID;
   const output = $('#log-content'); output.textContent = 'Loading…';
+  const runID = currentRun;
   try {
-    const response = await fetch(`/v1/runs/${encodeURIComponent(currentRun)}/logs?stream=${stream}&tail_bytes=100000`), data = await response.json();
-    if (requestID !== logRequestID) return;
+    const response = await fetch(`/v1/runs/${encodeURIComponent(runID)}/logs?stream=${stream}&tail_bytes=100000`), data = await response.json();
+    if (requestID !== logRequestID || currentRun !== runID || !$('#logs-dialog').open) return;
     if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
     currentLogContent = data.content || '';
     renderLogContent();
-  } catch (error) { if (requestID === logRequestID) output.textContent = `Log unavailable: ${error.message}`; }
+  } catch (error) { if (requestID === logRequestID && currentRun === runID && $('#logs-dialog').open) output.textContent = `Log unavailable: ${error.message}`; }
 }
 function durationInput(nanos) {
   if (!nanos) return '';
@@ -1490,7 +1645,15 @@ async function loadProfiles(force=false) {
     profiles = await apiRequest('/v1/profiles');
     profilesLoaded = true;
   }
+  // A profile refresh must never silently change an open job's account.
+  const editing = $('#task-dialog').open;
+  const selected = $('#task-profile').value;
   $('#task-profile').innerHTML = profiles.map(profile => `<option value="${escapeHTML(profile.id)}">${escapeHTML(profile.id)} · ${escapeHTML(profile.provider_account_id)}${profile.model ? ` · ${escapeHTML(profile.model)}` : ''}</option>`).join('');
+  if (editing) {
+    $('#task-profile').value = selected;
+    if ($('#task-profile').value !== selected) $('#task-profile').dispatchEvent(new Event('change', {bubbles:true}));
+  }
+  layout?.profilesLoaded();
 }
 async function loadProfileOptions(force=false) {
   const catalog = await apiRequest(`/v1/profile-options${force ? '?refresh=true' : ''}`);
@@ -1534,7 +1697,19 @@ function installHermesModels() {
   const harness = harnessCatalog.find(item => item.id === 'hermes');
   if (harness) harness.models = {...(harness.models || {}),[provider]:models};
 }
+// Loading a different profile can fail. Keep the displayed form's discovery
+// alive until we actually replace that form. Connection switches and refreshes
+// within a form also supersede earlier discovery requests.
+let profileFormSeq = 0, hermesDiscoverySeq = 0;
+function clearHermesDiscovery() {
+  ++hermesDiscoverySeq;
+  hermesDiscovery = null;
+  $('#profile-runtime-profile').replaceChildren();
+  $('#profile-runtime-project').replaceChildren();
+  $('#profile-hermes-status').textContent = '';
+}
 async function discoverSelectedHermes(selectedProfile='',selectedProject='',selectedModel='default') {
+  clearHermesDiscovery();
   const connection = $('#profile-runtime-connection').value;
   if (!connection) {
     $('#profile-hermes-status').textContent = 'Import Hermes Desktop or configure a connection first.';
@@ -1542,10 +1717,15 @@ async function discoverSelectedHermes(selectedProfile='',selectedProject='',sele
   }
   $('#profile-hermes-status').textContent = 'Connecting to Hermes Gateway…';
   const provider = providerKind(), providerSlug = provider === 'codex' ? 'openai-codex' : provider === 'claude' ? 'anthropic' : '';
-  hermesDiscovery = await apiRequest(`/v1/runtime-connections/${encodeURIComponent(connection)}/discover`,{
+  const token = hermesDiscoverySeq;
+  const current = () => token === hermesDiscoverySeq && connection === $('#profile-runtime-connection').value &&
+    provider === providerKind() && $('#profile-harness').value === 'hermes';
+  const discovery = await apiRequest(`/v1/runtime-connections/${encodeURIComponent(connection)}/discover`,{
     method:'POST',
     body:JSON.stringify({provider:providerSlug,include_models:true,model_limit:200})
-  }).catch(error => { error.hermesDiscovery = true; throw error; });
+  }).catch(error => { if (!current()) return null; error.hermesDiscovery = true; throw error; });
+  if (!current()) return;
+  hermesDiscovery = discovery;
   $('#profile-runtime-profile').innerHTML = (hermesDiscovery.profiles || []).map(item =>
     `<option value="${escapeHTML(item.name)}">${escapeHTML(item.name)} · ${escapeHTML(item.provider || 'provider')} / ${escapeHTML(item.model || 'default')}</option>`
   ).join('');
@@ -1617,11 +1797,11 @@ const resetAction = values => `${RESET_ACTIONS[values.on_expiry] || values.on_ex
 let editingReset = '', resetLoadSeq = 0, resetSettings = null, savingReset = false;
 function renderResetAccounts(providers) {
   const accounts = providers.filter(item => item.banked_reset_settings);
-  $('#reset-settings').hidden = !accounts.length;
+  settingsButton('reset-settings').hidden = !accounts.length;
   $('#reset-accounts').innerHTML = accounts.map(item => {
     const settings = item.banked_reset_settings;
     const blocked = settings.on_expiry === 'redeem' && !settings.automatic_available;
-    return `<button type="button" class="quiet-button" data-reset-account="${escapeHTML(item.id)}"><span>${escapeHTML(title(item.provider))}<small>${escapeHTML(item.label || item.id)}</small></span><b>${escapeHTML(blocked ? 'Automatic use unavailable' : resetAction(settings))} ›</b></button>`;
+    return `<button type="button" class="quiet-button" data-reset-account="${escapeHTML(item.id)}"><span>${escapeHTML(item.label || item.id)}<small>${escapeHTML(title(item.provider))}</small></span><b>${escapeHTML(blocked ? 'Automatic use unavailable' : resetAction(settings))}</b></button>`;
   }).join('');
 }
 function showResetError(message) {
@@ -1705,29 +1885,158 @@ function saveResetSettings(event) {
   })});
 }
 const ACCOUNT_STATES = { ok:'On', stale:'Out of date', signed_out:'Signed out', error:"Can't read usage", no_data:'Waiting for first reading' };
+const settingsButton = id => $(`#settings-nav [aria-controls="${id}"]`);
+function selectSettings(id) {
+  for (const button of document.querySelectorAll('#settings-nav button')) {
+    const panel = document.getElementById(button.getAttribute('aria-controls'));
+    panel.hidden = panel.id !== id;
+    button.setAttribute('aria-pressed', String(!panel.hidden));
+    if (!panel.hidden) panel.scrollTop = 0;
+  }
+  if (id === 'notification-settings') loadMacAlerts();
+}
+$('#settings-nav').addEventListener('click', event => {
+  const target = event.target.closest('button');
+  if (target) selectSettings(target.getAttribute('aria-controls'));
+});
+
+const alertGroups = [
+  ['Jobs', [
+    ['job_started', 'Jobs starting'],
+    ['job_completed', 'Jobs completing', 'Includes pauses at a usage limit'],
+    ['job_failed', 'Job failures'],
+  ]],
+  ['Usage and resets', [
+    ['banked_resets', 'Banked resets', 'Expiring, redeemed or unsuccessful'],
+    ['reset_announcements', 'Reset announcements', 'Changes to upcoming Codex resets'],
+    ['firesales', 'Firesales', 'When a firesale starts or ends'],
+  ]],
+  ['Needs attention', [
+    ['accounts', 'Account problems', 'Signed out or an expired session key'],
+    ['scheduler_errors', 'Scheduler and primer errors', 'May repeat until resolved'],
+  ]],
+];
+const alertPath = '/v1/notifications/mac';
+let alertLoad = 0, savingAlert = false;
+async function loadMacAlerts() {
+  if (savingAlert) return;
+  const seq = ++alertLoad;
+  const options = $('#alert-options'), feedback = $('#alert-feedback');
+  $('#notification-scope').textContent = latestDashboard?.demo?.synthetic
+    ? 'Demo alerts only. Changes here won’t affect your Mac.'
+    : 'Choose which alerts Redline shows on this Mac. Changes save automatically.';
+  options.replaceChildren();
+  feedback.textContent = 'Loading preferences…';
+  try {
+    const values = await apiRequest(alertPath);
+    if (seq !== alertLoad) return;
+    options.innerHTML = alertGroups.map(([group, rows]) =>
+      `<fieldset><legend>${group}</legend>${rows.map(([key, name, detail]) =>
+        `<label><span>${name}${detail ? `<small>${detail}</small>` : ''}</span><input type="checkbox" role="switch" aria-label="${name}" data-alert="${key}" ${values[key] ? 'checked' : ''}></label>`
+      ).join('')}</fieldset>`
+    ).join('');
+    feedback.textContent = '';
+  } catch (error) {
+    if (seq === alertLoad) feedback.textContent = error.message;
+  }
+}
+$('#alert-options').addEventListener('change', async event => {
+  const input = event.target;
+  if (!input.dataset.alert) return;
+  const feedback = $('#alert-feedback');
+  const inputs = document.querySelectorAll('#alert-options input');
+  savingAlert = true;
+  inputs.forEach(el => { el.disabled = true; });
+  feedback.textContent = '';
+  try {
+    const values = await apiRequest(alertPath, {
+      method:'PATCH', body:JSON.stringify({category:input.dataset.alert, enabled:input.checked}),
+    });
+    inputs.forEach(el => { el.checked = values[el.dataset.alert]; });
+    feedback.textContent = '';
+  } catch (error) {
+    // A lost response does not tell us whether the preference was written.
+    try {
+      const current = await apiRequest(alertPath);
+      const applied = current[input.dataset.alert] === input.checked;
+      inputs.forEach(el => { el.checked = current[el.dataset.alert]; });
+      feedback.textContent = applied ? 'Reloaded preferences. Your change is in effect.' : error.message;
+    } catch {
+      $('#alert-options').replaceChildren();
+      feedback.textContent = 'Could not confirm the change or reload preferences. ';
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'quiet-button';
+      retry.textContent = 'Reload preferences';
+      retry.onclick = loadMacAlerts;
+      feedback.append(retry);
+    }
+    feedback.scrollIntoView({block:'nearest'});
+  } finally {
+    savingAlert = false;
+    inputs.forEach(el => { el.disabled = false; });
+    if (document.activeElement === document.body || document.activeElement === $('#settings-dialog')) input.focus({preventScroll:true});
+  }
+});
+
 let accountsView = { accounts:[] }, accountsLoadSeq = 0, editingAccount = null, savingAccount = false, cardLoadSeq = 0, confirmedChange = null, confirmOpener = null;
 const accountName = account => account.label || account.id;
 function accountState(account) {
   if (account.pending) return 'Restart needed';
   return account.disabled ? 'Off' : ACCOUNT_STATES[account.status] || 'On';
 }
+function filterAccounts() {
+  const query = $('#account-search').value.trim().toLowerCase();
+  const rows = $('#account-list').children;
+  let matches = 0;
+  accountsView.accounts.forEach((account, index) => {
+    const text = [account.label, account.id, account.provider, title(account.provider)].join(' ');
+    rows[index].hidden = !text.toLowerCase().includes(query);
+    if (!rows[index].hidden) matches++;
+  });
+  $('#accounts-empty').hidden = !query || matches > 0;
+}
 function renderAccountList(view) {
+  $('#account-search').hidden = view.accounts.length < 4;
+  if ($('#account-search').hidden) $('#account-search').value = '';
+  $('#accounts-empty').hidden = true;
   accountsView = view;
   const note = $('#account-settings-note');
   note.textContent = view.restart_required ? 'The accounts file was changed outside Redline. Restart Redline to apply that.' : '';
   note.hidden = !note.textContent;
   $('#account-list').innerHTML = view.accounts.map(account => {
     const problem = !account.disabled && ['signed_out','error'].includes(account.status);
-    return `<button type="button" class="quiet-button" data-account="${escapeHTML(account.id)}"><span>${escapeHTML(accountName(account))}<small>${escapeHTML(title(account.provider))}${account.label ? ` · ${escapeHTML(account.id)}` : ''}</small></span><b${problem ? ' class="problem"' : ''}>${escapeHTML(accountState(account))} ›</b></button>`;
+    return `<button type="button" class="quiet-button" data-settings-account="${escapeHTML(account.id)}"><span>${escapeHTML(accountName(account))}<small>${escapeHTML(title(account.provider))}${account.label ? ` · ${escapeHTML(account.id)}` : ''}</small></span><b class="${problem ? 'problem' : account.disabled ? 'off' : account.status === 'ok' ? 'on' : ''}">${escapeHTML(accountState(account))}</b></button>`;
   }).join('');
+  filterAccounts();
 }
-async function loadAccounts() {
+async function showAccountSettings(id) {
+  const dialog = $('#settings-dialog');
+  selectSettings('account-settings');
+  dialog.showModal();
   const token = ++accountsLoadSeq;
+  renderAccountList({accounts: []});
+  const note = $('#account-settings-note');
+  note.hidden = false;
+  note.textContent = 'Loading accounts…';
   try {
     const view = await apiRequest('/v1/accounts');
-    if (token === accountsLoadSeq) renderAccountList(view);
+    if (token !== accountsLoadSeq || !dialog.open) return;
+    renderAccountList(view);
+    if (id === undefined || $('#account-settings').hidden) return;
+    const row = id && accountRow(id);
+    if (row) {
+      row.focus();
+      row.click();
+    } else {
+      if (id) {
+        note.hidden = false;
+        note.textContent = 'This account is unavailable in Settings. ' + note.textContent;
+      }
+      ($('#account-search').hidden ? $('#add-account') : $('#account-search')).focus();
+    }
   } catch (error) {
-    if (token !== accountsLoadSeq) return;
+    if (token !== accountsLoadSeq || !dialog.open) return;
     $('#account-settings-note').hidden = false;
     $('#account-settings-note').textContent = `Could not load accounts: ${error.message}`;
   }
@@ -1793,7 +2102,12 @@ async function changeAccount(path, options) {
   // The list was rebuilt, so the button that opened the dialog is gone.
   if ($('#settings-dialog').open && !$('#account-dialog').open) {
     const id = account ? account.id : JSON.parse(options.body).id;
-    (document.querySelector(`[data-account="${CSS.escape(id)}"]`) || $('#add-account')).focus();
+    const row = accountRow(id);
+    if (row?.hidden) {
+      $('#account-search').value = '';
+      filterAccounts();
+    }
+    (row || $('#add-account')).focus();
   }
   await refresh();
 }
@@ -1980,22 +2294,38 @@ function syncNewTaskActivation() {
   }
   $('#save-task').textContent = creating ? ($('#task-enabled').checked ? 'Create enabled job' : 'Create disabled job') : 'Save changes';
 }
+// Only the latest call may fill the job list, so a slow host cannot replace the
+// jobs of the profile now selected.
+let runtimeJobsRequest=0;
+function syncRuntimePrompt() {
+  $('#runtime-prompt-note').hidden = $('#task-runtime-job-field').hidden || !$('#task-runtime-job').value;
+}
+$('#task-runtime-job').addEventListener('change', syncRuntimePrompt);
 async function updateTaskRuntimeJobs(selected='') {
+  const request=++runtimeJobsRequest;
   const profile=profiles.find(item => item.id === $('#task-profile').value);
   const field=$('#task-runtime-job-field'), select=$('#task-runtime-job'), status=$('#task-runtime-job-status');
+  $('#runtime-prompt-note').hidden = true;
   if (profile?.harness_type !== 'hermes') {
     field.hidden=true; select.innerHTML='<option value="">Not a Hermes profile</option>'; return;
   }
   field.hidden=false;
+  // Changing profiles clears the old host's jobs. Editing a saved job keeps
+  // its binding even if this host cannot list jobs right now.
+  select.replaceChildren(new Option('New Hermes session from prompt', ''));
+  if (selected) select.add(new Option(selected + ' - unavailable', selected, false, true));
+  syncRuntimePrompt();
   const context=agentContexts.find(item => item.id === profile.agent_context_id);
   if (!context?.runtime_connection_id) {
-    select.innerHTML='<option value="">New Hermes session from prompt</option>';
     status.textContent='This profile has no Hermes connection.';
     return;
   }
   status.textContent='Discovering existing Hermes jobs…';
   try {
     const jobs=await apiRequest(`/v1/runtime-connections/${encodeURIComponent(context.runtime_connection_id)}/jobs`);
+    if (request !== runtimeJobsRequest) return;
+    // The user can clear a saved binding while discovery is in flight.
+    selected = select.value;
     select.innerHTML='<option value="">New Hermes session from prompt</option>' + jobs.map(job => {
       const details=[job.provider,job.model,job.enabled ? '' : 'disabled'].filter(Boolean).join(' · ');
       return `<option value="${escapeHTML(job.id)}">${escapeHTML(job.name || job.id)}${details ? ` - ${escapeHTML(details)}` : ''}</option>`;
@@ -2004,24 +2334,28 @@ async function updateTaskRuntimeJobs(selected='') {
       select.innerHTML += `<option value="${escapeHTML(selected)}">${escapeHTML(selected)} - unavailable</option>`;
     }
     select.value=selected || '';
+    syncRuntimePrompt();
     status.textContent=`${jobs.length} existing job${jobs.length === 1 ? '' : 's'} available from ${context.runtime_connection_id}.`;
   } catch(error) {
-    select.innerHTML='<option value="">New Hermes session from prompt</option>';
+    if (request !== runtimeJobsRequest) return;
     status.textContent=`Could not load Hermes jobs: ${error.message}`;
   }
 }
-async function openTask(id='') {
+async function openTask(id='', profileID='', isCurrent = () => true) {
   try {
-    await Promise.all([loadProfiles(),loadTaskTemplates(),loadRuntimeConfiguration()]); showTaskError(''); $('#task-form').reset(); $('#task-id').value = id;
+    await Promise.all([loadProfiles(),loadTaskTemplates(),loadRuntimeConfiguration()]);
+    if (!isCurrent()) return;
     let task = null;
     if (id) task = await apiRequest(`/v1/tasks/${encodeURIComponent(id)}`);
+    if (!isCurrent()) return;
+    showTaskError(''); $('#task-form').reset(); $('#task-id').value = id;
     $('#task-dialog-title').textContent = task ? 'Manage scheduled job' : 'New scheduled job';
     $('#task-template-field').hidden = !!task;
     $('#task-template').innerHTML = '<option value="">Blank job</option>' + taskTemplates.map(template => `<option value="${escapeHTML(template.id)}">${escapeHTML(template.name)}</option>`).join('');
     $('#task-template-description').textContent = 'Choose an editable starter prompt or begin from scratch.';
     $('#task-name').value = task?.name || '';
-    $('#task-profile').value = task?.execution_profile_id || profiles[0]?.id || '';
-    await updateTaskRuntimeJobs(task?.runtime_job_id || '');
+    $('#task-profile').value = task?.execution_profile_id || (layout ? profileID : profiles[0]?.id) || '';
+    updateTaskRuntimeJobs(task?.runtime_job_id || '');
     $('#task-priority').value = task?.priority ?? 50;
     $('#task-tier').value = task?.dispatch_tier || 'behind';
     $('#task-type').value = task?.type || 'one_off';
@@ -2036,12 +2370,14 @@ async function openTask(id='') {
     $('#task-enabled').checked = task?.enabled ?? true;
     $('#task-schedule').checked = !task && firstJob();
     syncNewTaskActivation();
+    $('#retry-task').hidden = task?.state !== 'failed';
     $('#delete-task').hidden = !task || task.state === 'running';
     $('#toggle-task').hidden = !task || task.state === 'running';
     $('#toggle-task').textContent = task?.enabled ? 'Disable' : 'Enable';
     $('#toggle-task').dataset.action = task?.enabled ? 'disable' : 'enable';
     $('#task-dialog').showModal();
-  } catch (error) { $('#error-banner').hidden = false; $('#error-banner').textContent = `Could not open job: ${error.message}`; }
+    layout?.taskOpened(id);
+  } catch (error) { if (isCurrent()) { $('#error-banner').hidden = false; $('#error-banner').textContent = `Could not open job: ${error.message}`; } return false; }
 }
 function applyTaskTemplate() {
   const template = taskTemplates.find(item => item.id === $('#task-template').value);
@@ -2094,7 +2430,7 @@ function validTaskDuration(value) {
 async function saveTask(event) {
   event.preventDefault(); showTaskError('');
   if (!$('#task-name').value.trim()) { showTaskError('Name the job before saving it.'); $('#task-name').focus(); return; }
-  if (!$('#task-profile').value) { showTaskError('Create or choose an execution profile before saving this job.'); $('#task-profile').focus(); return; }
+  if (!$('#task-profile').value) { showTaskError('Create or choose an execution profile before saving this job.'); ($('#task-profileSearch') || $('#task-profile')).focus(); return; }
   const priorityInput = $('#task-priority').value.trim(), priority = Number(priorityInput);
   if (!priorityInput || !Number.isInteger(priority) || priority < 0 || priority > 100) { showTaskError('Priority must be a whole number between 0 and 100.'); $('#task-priority').focus(); return; }
   const recurring = $('#task-type').value === 'recurring';
@@ -2122,6 +2458,7 @@ async function saveTask(event) {
     const start = !id && payload.enabled && !$('#task-schedule-field').hidden && $('#task-schedule').checked;
     if (!id && payload.enabled && !$('#task-schedule-field').hidden) payload.require_scheduler_off = true;
     const saved = await apiRequest(id ? `/v1/tasks/${encodeURIComponent(id)}` : '/v1/tasks',{method:id ? 'PATCH' : 'POST',body:JSON.stringify(payload)});
+    if (!id) layout?.taskCreated();
     $('#task-dialog').close(); await finishJobCreation(saved,start);
   } catch (error) {
     if (!id && error.status === 409 && !(await refresh())) syncNewTaskActivation();
@@ -2190,6 +2527,9 @@ function suggestedModels(harness) {
 }
 function setHarnessControl(selected='') {
   let options = harnessCatalog.length ? harnessCatalog : [{id:'command',label:'Custom command',installed:true}];
+  const museAccount = providerKind() === 'muse';
+  options = options.filter(option => (option.id === 'muse') === museAccount);
+  if (museAccount || selected === 'muse') selected = preferredHarness();
   if (isAPICredits(providerKind())) {
     const allowed = API_CREDITS_HARNESSES[String(providerKind()).toLowerCase()];
     options = options.filter(option => allowed.includes(option.id));
@@ -2227,7 +2567,7 @@ function populateRepositoryChoices(selected='') {
 }
 function preferredHarness() {
   const provider = providerCatalog.find(item => item.id === $('#profile-provider').value)?.provider;
-  return provider === 'duet' ? 'duet' : provider === 'claude' ? 'claude-code' : provider === 'codex' ? 'codex-cli' : provider === 'cursor' ? 'cursor-agent' : provider === 'antigravity' ? 'antigravity' : isClaudeCredits(provider) ? 'claude-code' : isAPICredits(provider) ? 'pi' : 'command';
+  return provider === 'duet' ? 'duet' : provider === 'muse' ? 'muse' : provider === 'claude' ? 'claude-code' : provider === 'codex' ? 'codex-cli' : provider === 'cursor' ? 'cursor-agent' : provider === 'antigravity' ? 'antigravity' : isClaudeCredits(provider) ? 'claude-code' : isAPICredits(provider) ? 'pi' : 'command';
 }
 function preferredModel(harness) {
   if (creditsPi(harness)) return creditsPiModels()[0]?.id || '';
@@ -2241,14 +2581,37 @@ function updateHarnessFields(selectedModelValue) {
   $('#profile-hermes-fields').hidden = harness !== 'hermes';
   // Usage-limit handling reads CLI transcripts, which Hermes runs do not produce.
   const hermes = harness === 'hermes';
+  // Hermes owns its workspace. An existing runtime-owned value otherwise
+  // leaves the required local workspace selector empty and blocks saving.
+  const workspace = $('#profile-workspace');
+  workspace.disabled = hermes;
+  const runtime = workspace.querySelector('option[value="runtime-owned"]');
+  if (hermes) {
+    if (!runtime) workspace.add(new Option('Managed by Hermes', 'runtime-owned'));
+    workspace.value = 'runtime-owned';
+  } else if (runtime) {
+    runtime.remove();
+    workspace.value = 'git-worktree';
+  }
   $('#profile-on-usage-limit').disabled = hermes; $('#profile-retry-usage-limit').disabled = hermes;
   $('#profile-usage-limit-note').textContent = hermes ? 'Hermes runs do not support usage-limit handling.' : 'Leave empty to stop the job at the limit and keep its workspace so it can be resumed.';
-  $('#profile-model-field').hidden = custom; $('#profile-command-field').hidden = !custom;
+  // A new Muse profile uses the existing directory. Undo that default on leaving
+  // Muse so another harness is not silently left without an isolated workspace.
+  if (!editingProfile) {
+    if (harness === 'muse') {
+      workspaceBeforeMuse ||= workspace.value;
+      workspace.value = 'existing-directory';
+    } else if (workspaceBeforeMuse) {
+      if (workspace.value === 'existing-directory') workspace.value = workspaceBeforeMuse;
+      workspaceBeforeMuse = '';
+    }
+  }
+  $('#profile-model-field').hidden = custom || harness === 'muse'; $('#profile-command-field').hidden = !custom;
   if (creditsPi(harness)) setModelControl(harness, isCreditsPiModel(selectedModelValue) ? selectedModelValue : preferredModel(harness));
   else setModelControl(harness, selectedModelValue || 'default');
 }
 function resetProfileForm() {
-  editingProfile = ''; $('#profile-form').reset(); $('#profile-id').disabled = false; $('#profile-id').value = '';
+  ++profileFormSeq; clearHermesDiscovery(); editingProfile = ''; workspaceBeforeMuse = ''; $('#profile-form').reset(); $('#profile-id').disabled = false; $('#profile-id').value = '';
   $('#profile-provider').innerHTML = providerAccounts.map(id => `<option value="${escapeHTML(id)}">${escapeHTML(id)}</option>`).join('');
   setHarnessControl(preferredHarness()); $('#profile-workspace').value = 'git-worktree'; $('#profile-budget-group').value = ''; $('#profile-context-concurrency').value = 1;
   updateHarnessFields(preferredModel($('#profile-harness').value)); updateProfileExample(); populateRepositoryChoices(); $('#delete-profile').hidden = true; showProfileError(''); renderProfiles();
@@ -2258,11 +2621,20 @@ async function openProfiles() {
   catch (error) { $('#error-banner').hidden = false; $('#error-banner').textContent = `Could not load profiles: ${error.message}`; }
 }
 async function editProfile(id) {
+  const token = ++profileFormSeq;
   try {
-    const profile = await apiRequest(`/v1/profiles/${encodeURIComponent(id)}`); editingProfile = id; showProfileError('');
+    const profile = await apiRequest(`/v1/profiles/${encodeURIComponent(id)}`);
+    if (token !== profileFormSeq) return;
+    clearHermesDiscovery();
+    editingProfile = id; showProfileError('');
     $('#profile-provider').innerHTML = providerAccounts.map(account => `<option value="${escapeHTML(account)}">${escapeHTML(account)}</option>`).join('');
     $('#profile-id').value = profile.id; $('#profile-id').disabled = true; $('#profile-provider').value = profile.provider_account_id;
     setHarnessControl(profile.harness_type || preferredHarness()); updateHarnessFields(profile.model || 'default'); $('#profile-budget-group').value = profile.budget_model_group || '';
+    $('#profile-workspace').value = profile.workspace_provider || 'devx'; $('#profile-repository').value = profile.repository || ''; $('#profile-base-branch').value = profile.base_branch || '';
+    populateRepositoryChoices(profile.repository || '');
+    $('#profile-cleanup').value = profile.cleanup_policy || ''; $('#profile-require-clean').checked = !!profile.require_clean;
+    $('#profile-harness-command').value = profile.harness_command || ''; $('#profile-harness-args').value = (profile.harness_args || []).join('\n'); $('#profile-workspace-args').value = (profile.workspace_args || []).join('\n');
+    $('#profile-prepare').value = profile.prepare_command || ''; $('#profile-finalize').value = profile.finalize_command || ''; $('#profile-on-usage-limit').value = profile.on_usage_limit_command || ''; $('#profile-retry-usage-limit').checked = !!profile.retry_after_usage_limit; $('#delete-profile').hidden = false; renderProfiles();
     if (profile.harness_type === 'hermes') {
       const context = agentContexts.find(item => item.id === profile.agent_context_id);
       if (context) {
@@ -2272,12 +2644,7 @@ async function editProfile(id) {
         await discoverSelectedHermes(context.profile,context.project,profile.model || 'default');
       }
     }
-    $('#profile-workspace').value = profile.workspace_provider || 'devx'; $('#profile-repository').value = profile.repository || ''; $('#profile-base-branch').value = profile.base_branch || '';
-    populateRepositoryChoices(profile.repository || '');
-    $('#profile-cleanup').value = profile.cleanup_policy || ''; $('#profile-require-clean').checked = !!profile.require_clean;
-    $('#profile-harness-command').value = profile.harness_command || ''; $('#profile-harness-args').value = (profile.harness_args || []).join('\n'); $('#profile-workspace-args').value = (profile.workspace_args || []).join('\n');
-    $('#profile-prepare').value = profile.prepare_command || ''; $('#profile-finalize').value = profile.finalize_command || ''; $('#profile-on-usage-limit').value = profile.on_usage_limit_command || ''; $('#profile-retry-usage-limit').checked = !!profile.retry_after_usage_limit; $('#delete-profile').hidden = false; renderProfiles();
-  } catch (error) { showProfileError(error.message,!!error.hermesDiscovery); }
+  } catch (error) { if (token === profileFormSeq) showProfileError(error.message,!!error.hermesDiscovery); }
 }
 async function saveProfile(event) {
   event.preventDefault(); showProfileError('');
@@ -2333,26 +2700,91 @@ async function deleteTask() {
   try { await apiRequest(`/v1/tasks/${encodeURIComponent(id)}`,{method:'DELETE'}); $('#task-dialog').close(); await refresh(); }
   catch (error) { showTaskError(error.message); }
 }
-async function refresh() {
-  const button = $('#refresh'); button.disabled = true;
+async function refresh(poll = null) {
+  const button = $('#refresh');
+  if (!poll) button.disabled = true;
   try {
     const response = await fetch('/v1/dashboard',{headers:{Accept:'application/json'}}), data = await response.json();
     if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
-    render(data);
+    if (!poll || poll === liveConnection) render(data);
     return '';
   } catch (error) {
+    if (poll && poll !== liveConnection) return '';
     $('#error-banner').hidden = false; $('#error-banner').textContent = `Dashboard refresh failed: ${error.message}`;
     return error.message;
-  } finally { button.disabled = false; }
+  } finally { if (!poll) button.disabled = false; }
+}
+// Hidden tabs must release their HTTP/1 connection. The server sends a
+// fresh snapshot immediately on reconnect, including after a bfcache restore.
+let liveConnection = null;
+function disconnectLive() {
+  const connection = liveConnection;
+  liveConnection = null;
+  connection?.stream?.close();
+  clearTimeout(connection?.retry);
+  connection?.release?.();
 }
 function connectLive() {
-  const stream = new EventSource('/v1/dashboard/events'), pill = $('#live-pill');
-  stream.onopen = () => { pill.className = 'live-pill'; pill.innerHTML = '<i></i><span>live</span>'; };
-  stream.addEventListener('dashboard', event => { try { render(JSON.parse(event.data)); } catch (_) {} });
-  stream.onerror = () => { pill.className = 'live-pill offline'; pill.innerHTML = '<i></i><span>reconnecting</span>'; };
+  if (document.hidden) return disconnectLive();
+  if (liveConnection) return;
+  const connection = liveConnection = {};
+  // Several windows may all be visible. Reserve one streaming connection
+  // per origin and use short requests elsewhere, leaving room for navigation.
+  if (!navigator.locks) return startStream(connection);
+  navigator.locks.request('redline-dashboard-live', { ifAvailable: true }, lock => {
+    if (connection !== liveConnection) return;
+    if (!lock) {
+      const pill = $('#live-pill');
+      pill.className = 'live-pill';
+      pill.textContent = 'polling';
+      connection.retry = setTimeout(async () => {
+        if (connection !== liveConnection) return;
+        await refresh(connection);
+        if (connection !== liveConnection) return;
+        disconnectLive();
+        connectLive();
+      }, 10000);
+      return;
+    }
+    startStream(connection);
+    return new Promise(resolve => { connection.release = resolve; });
+  }).catch(() => {
+    // Some browsing contexts expose the API but restrict lock access.
+    if (connection === liveConnection && !connection.stream) startStream(connection);
+  });
 }
+function startStream(connection) {
+  const stream = new EventSource('/v1/dashboard/events'), pill = $('#live-pill');
+  connection.stream = stream;
+  stream.onopen = () => {
+    if (liveConnection !== connection) return;
+    pill.className = 'live-pill'; pill.innerHTML = '<i></i><span>live</span>';
+  };
+  stream.addEventListener('dashboard', event => {
+    if (liveConnection !== connection) return;
+    try { render(JSON.parse(event.data)); } catch (_) {}
+  });
+  stream.onerror = () => {
+    if (liveConnection !== connection) return;
+    pill.className = 'live-pill offline'; pill.innerHTML = '<i></i><span>reconnecting</span>';
+    // EventSource retries transient disconnects itself. A terminal error
+    // must also release the lock so another window can take over.
+    if (stream.readyState === 2) {
+      disconnectLive();
+      const waiting = liveConnection = {};
+      waiting.retry = setTimeout(() => {
+        if (liveConnection !== waiting) return;
+        disconnectLive();
+        connectLive();
+      }, 10000);
+    }
+  };
+}
+document.addEventListener('visibilitychange', connectLive);
+window.addEventListener('pagehide', disconnectLive);
+window.addEventListener('pageshow', connectLive);
 
-$('#refresh').addEventListener('click',refresh);
+$('#refresh').addEventListener('click',() => refresh());
 $('#new-task').addEventListener('click',async () => {
   try {
     await loadProfiles(true);
@@ -2425,6 +2857,22 @@ $('#add-primer-time').addEventListener('click',() => renderPrimerTimes([...prime
 document.querySelectorAll('[name="primer-mode"]').forEach(input => input.addEventListener('change', syncPrimerMode));
 $('#close-task').addEventListener('click',() => $('#task-dialog').close());
 $('#cancel-task').addEventListener('click',() => $('#task-dialog').close());
+$('#retry-task').addEventListener('click', async event => {
+  const button = event.currentTarget, id = $('#task-id').value;
+  const job = latestDashboard.tasks.find(item => item.id === id);
+  if (job?.state !== 'failed') return showTaskError('This job is no longer awaiting retry.');
+  const paused = latestDashboard.providers.find(item => item.id === job.provider_account_id && item.paused);
+  const message = paused ? `Resume scheduling for all jobs on ${paused.label || paused.id} and retry` : 'Retry';
+  if (!confirm(`${message} “${job.name}” with its saved settings? Unsaved edits will be discarded.`)) return;
+  button.disabled = true;
+  try {
+    await retrySavedJob(id, paused?.id);
+    if ($('#task-id').value === id) $('#task-dialog').close();
+    await refresh();
+  } catch (error) {
+    if ($('#task-id').value === id) showTaskError(error.message);
+  } finally { button.disabled = false; }
+});
 $('#toggle-task').addEventListener('click',toggleTask);
 $('#delete-task').addEventListener('click',deleteTask);
 $('#profile-form').addEventListener('submit',saveProfile);
@@ -2485,10 +2933,23 @@ $('#close-reset').addEventListener('click',() => $('#reset-dialog').close());
 $('#cancel-reset').addEventListener('click',() => $('#reset-dialog').close());
 $('#reset-dialog').addEventListener('cancel', event => { if (savingReset) event.preventDefault(); });
 document.querySelectorAll('[name="reset-action"]').forEach(input => input.addEventListener('change', syncResetAction));
-$('#settings').addEventListener('click', () => { $('#settings-dialog').showModal(); loadAccounts(); });
+const accountRow = id => document.querySelector(`[data-settings-account="${CSS.escape(id)}"]`);
+$('#settings').addEventListener('click', () => showAccountSettings());
+$('#account-search').addEventListener('input', filterAccounts);
+$('#account-search').addEventListener('keydown', event => {
+  if (event.key === 'Escape' && event.target.value) {
+    event.preventDefault();
+    event.target.value = '';
+    filterAccounts();
+  }
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    $('#account-list button:not([hidden])')?.focus();
+  }
+});
 $('#account-list').addEventListener('click', event => {
-  const button = event.target.closest('[data-account]');
-  const account = button && accountsView.accounts.find(item => item.id === button.dataset.account);
+  const button = event.target.closest('[data-settings-account]');
+  const account = button && accountsView.accounts.find(item => item.id === button.dataset.settingsAccount);
   if (account) openAccount(account);
 });
 $('#add-account').addEventListener('click',() => openAccount(null));
@@ -2531,6 +2992,24 @@ function showSchedulerSetup(jobQueued=false) {
 $('#scheduler-setup').addEventListener('click', () => showSchedulerSetup());
 $('#close-scheduler-setup').addEventListener('click', () => $('#scheduler-setup-dialog').close());
 
+// Only the layout preference is stored locally. Both views use the same API.
+const layoutKey = 'redline.dashboard.layout';
+let classic = false;
+try { classic = localStorage.getItem(layoutKey) === 'classic'; } catch {}
+const layoutSwitch = $('#layout-switch');
+layoutSwitch.textContent = classic ? 'Use new dashboard' : 'Switch to Classic';
+layoutSwitch.addEventListener('click', () => {
+  if ($('#draftPrompt')?.value && !confirm('Switch layouts and discard your unsaved job prompt?')) return;
+  try {
+    localStorage.setItem(layoutKey, classic ? 'new' : 'classic');
+    location.reload();
+  } catch {
+    $('#error-banner').hidden = false;
+    $('#error-banner').textContent = 'Allow site storage to save your dashboard preference.';
+  }
+});
+$('#layout-style').media = classic ? 'not all' : 'all';
+const layout = classic ? null : createDashboardLayout();
 // Help icons ("?") are focusable but their text lives in a CSS tooltip that screen
 // readers cannot reach. Expose each one as a named note carrying its help text, and
 // keep a wrapped control's name to its field text.
@@ -2547,4 +3026,5 @@ function labelHelpIcons(root = document) {
 labelHelpIcons();
 new MutationObserver(() => labelHelpIcons()).observe(document.body, { childList: true, subtree: true });
 
+window.addEventListener('hashchange', applyDashboardRoute);
 refresh(); connectLive();

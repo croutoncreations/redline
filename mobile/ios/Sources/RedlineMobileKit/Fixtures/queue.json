@@ -1,0 +1,30 @@
+{
+  "provider_account_id": "studio",
+  "snapshot_label": "Synthetic sample \u00b7 demo",
+  "snapshot_stale": false,
+  "dispatch_available": true,
+  "provider_reason": "Weekly surplus ahead of pace",
+  "candidates": [
+    {
+      "task_id": "docs",
+      "name": "Refresh developer docs",
+      "eligible": true,
+      "is_next_up": true,
+      "reason": "Ready to run"
+    },
+    {
+      "task_id": "deps",
+      "name": "Review dependency updates",
+      "eligible": true,
+      "is_next_up": false,
+      "reason": "Ready to run"
+    },
+    {
+      "task_id": "tests",
+      "name": "Expand integration coverage",
+      "eligible": false,
+      "is_next_up": false,
+      "reason": "Cooldown \u00b7 ready in 30 minutes"
+    }
+  ]
+}

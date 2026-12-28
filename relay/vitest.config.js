@@ -39,7 +39,7 @@ export default defineConfig({
         ],
       },
       {
-        test: { name: "push", include: ["test/push.spec.js"] },
+        test: { name: "push", include: ["test/push.spec.js", "test/apns.spec.js"] },
         plugins: [cloudflareTest({ wrangler: { configPath: "./wrangler.toml" } })],
       },
       {

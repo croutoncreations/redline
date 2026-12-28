@@ -283,6 +283,9 @@ func runDemo(args []string, stdout, stderr io.Writer, now func() time.Time) int 
 	if err := flags.Parse(args[1:]); err != nil {
 		return 1
 	}
+	if rejectStrayArguments(flags, stderr) {
+		return 1
+	}
 	if *runDuration < 0 || *runDuration > 10*time.Minute {
 		fmt.Fprintln(stderr, "--run-duration must be between 0 and 10m")
 		return 1
@@ -319,6 +322,7 @@ func runDemo(args []string, stdout, stderr io.Writer, now func() time.Time) int 
 	apiServer := api.NewDemoServer(env.Config, env.Database, now, env.Snapshots,
 		demo.Discoverer{Now: now}, demo.Executor{Store: env.Database, Root: root, Now: now, Delay: *runDuration, Shutdown: ctx.Done()})
 	server := &http.Server{Addr: *listen, Handler: apiServer, ReadHeaderTimeout: 5 * time.Second}
+	serveLauncherSocket(server, listener.Addr(), root, stderr)
 	address := "http://" + listener.Addr().String()
 	fmt.Fprintf(stdout, "Redline demo (%s) listening on %s\n", *scenario, address)
 	fmt.Fprintf(stdout, "Synthetic state: %s\n", root)
@@ -442,6 +446,9 @@ func runMetrics(client apiclient.Client, args []string, stdout, stderr io.Writer
 		}
 		return 1
 	}
+	if rejectStrayArguments(flags, stderr) {
+		return 1
+	}
 	values := url.Values{"days": {strconv.Itoa(*days)}}
 	if *provider != "" {
 		values.Set("provider", *provider)
@@ -519,6 +526,9 @@ func runTokenRotate(args []string, configPath string, stdout, stderr io.Writer) 
 	if err := flags.Parse(args); err != nil {
 		return 1
 	}
+	if rejectStrayArguments(flags, stderr) {
+		return 1
+	}
 	resolvedPath := resolveTokenConfigPath(configPath)
 	tokenPath := apiauth.TokenPath(resolvedPath)
 	if !*confirmed {
@@ -559,6 +569,9 @@ func runHealth(client apiclient.Client, args []string, stdout, stderr io.Writer)
 	flags.SetOutput(stderr)
 	window := flags.String("window", "24h", "summary duration")
 	if err := flags.Parse(args); err != nil {
+		return 1
+	}
+	if rejectStrayArguments(flags, stderr) {
 		return 1
 	}
 	var health domain.OperationalHealth
@@ -606,6 +619,9 @@ func runServe(args []string, configPath string, stdout, stderr io.Writer, now fu
 	flags.SetOutput(stderr)
 	listen := flags.String("listen", "127.0.0.1:7436", "listen address")
 	if err := flags.Parse(args); err != nil {
+		return 1
+	}
+	if rejectStrayArguments(flags, stderr) {
 		return 1
 	}
 	// Before anything can start a child process that would inherit it.
@@ -717,6 +733,7 @@ func runServe(args []string, configPath string, stdout, stderr io.Writer, now fu
 		Handler:           apiServer,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
+	serveLauncherSocket(server, listener.Addr(), filepath.Dir(apiauth.TokenPath(configPath)), stderr)
 	fmt.Fprintf(stdout, "Redline API listening on http://%s\n", listener.Addr())
 	fmt.Fprintf(stdout, "Open the dashboard: redline --config %s --api %s dashboard\n", shellQuote(configPath), dashboardOrigin(listener.Addr().String()))
 
@@ -892,6 +909,14 @@ func runStatus(client apiclient.Client, args []string, stdout, stderr io.Writer)
 	}
 	if jsonOutput {
 		writeJSON(stdout, snapshot)
+	} else if snapshot.Credits != nil {
+		// A dollar balance has no 5-hour or weekly window to describe.
+		var balance []string
+		for _, row := range creditsRows(*snapshot.Credits) {
+			balance = append(balance, strings.ToLower(row[0])+" "+row[1])
+		}
+		fmt.Fprintf(stdout, "%s: %s (observed %s)\n",
+			snapshot.Provider, strings.Join(balance, ", "), snapshot.ObservedAt.Format(time.RFC3339))
 	} else {
 		short := "unrestricted"
 		if snapshot.Short != nil {
@@ -1026,6 +1051,9 @@ func runResource(
 			}
 			return 1
 		}
+		if rejectStrayArguments(flags, stderr) {
+			return 1
+		}
 		request, err := readYAML(*file)
 		if err != nil {
 			fmt.Fprintf(stderr, "load %s definition %q: %v\n", resourceName, *file, err)
@@ -1125,6 +1153,9 @@ func runCandidates(client apiclient.Client, args []string, stdout, stderr io.Wri
 	flags.SetOutput(stderr)
 	provider := flags.String("provider", "", "provider account")
 	if err := flags.Parse(args); err != nil {
+		return 1
+	}
+	if rejectStrayArguments(flags, stderr) {
 		return 1
 	}
 	if strings.TrimSpace(*provider) == "" {
@@ -1313,6 +1344,9 @@ func runPair(client apiclient.Client, args []string, configPath string, stdout, 
 	if err := flags.Parse(args); err != nil {
 		return 1
 	}
+	if rejectStrayArguments(flags, stderr) {
+		return 1
+	}
 	if !*qrOutput {
 		fmt.Fprintln(stderr, "--qr is required")
 		return 1
@@ -1497,6 +1531,9 @@ func runScheduler(client apiclient.Client, args []string, stdout, stderr io.Writ
 		}
 		return 1
 	}
+	if rejectStrayArguments(flags, stderr) {
+		return 1
+	}
 	var response schedulerResponse
 	body := map[string]string{"provider_account_id": *provider, "current_revision": *revision}
 	if err := client.Do(context.Background(), http.MethodPost, "/v1/scheduler/"+command, body, &response); err != nil {
@@ -1556,6 +1593,9 @@ func runRuns(client apiclient.Client, args []string, stdout, stderr io.Writer) i
 			}
 			return 1
 		}
+		if rejectStrayArguments(flags, stderr) {
+			return 1
+		}
 		path := "/v1/runs/" + url.PathEscape(args[1]) + "/events?limit=" + strconv.Itoa(*limit)
 		var events []domain.RunEvent
 		if err := client.Do(context.Background(), http.MethodGet, path, nil, &events); err != nil {
@@ -1581,6 +1621,9 @@ func runRuns(client apiclient.Client, args []string, stdout, stderr io.Writer) i
 			if *tailBytes <= 0 {
 				fmt.Fprintln(stderr, "--tail-bytes must be positive")
 			}
+			return 1
+		}
+		if rejectStrayArguments(flags, stderr) {
 			return 1
 		}
 		path := "/v1/runs/" + url.PathEscape(args[1]) + "/logs?stream=" + url.QueryEscape(*stream) +
@@ -1655,6 +1698,9 @@ func providerFlagsMissing(name string, args []string, stderr io.Writer, missing 
 		fmt.Fprintln(stderr, message)
 		return "", false, false
 	}
+	if rejectStrayArguments(flags, stderr) {
+		return "", false, false
+	}
 	return *provider, *jsonOutput, true
 }
 
@@ -1692,7 +1738,10 @@ func writeDecisionText(w io.Writer, response decisionResponse) {
 	if s.WeeklyUnavailable {
 		rows[2], rows[3] = [2]string{"Weekly remaining", "not reported"}, [2]string{"Weekly reset", "not reported"}
 	}
-	if s.Short == nil && s.ShortWindowNotStarted {
+	if s.Credits != nil {
+		rows = append(rows[:2:2], creditsRows(*s.Credits)...)
+		rows = append(rows, [2]string{"Decision mode", string(r.Mode)})
+	} else if s.Short == nil && s.ShortWindowNotStarted {
 		rows = append(rows, [2]string{"5-hour window", "100% remaining (starts on first use)"})
 	} else if s.Short == nil && s.ShortWindowUnavailable {
 		rows = append(rows, [2]string{"5-hour window", "unavailable (dispatch held until readable)"})
@@ -1719,6 +1768,15 @@ func writeDecisionText(w io.Writer, response decisionResponse) {
 	for _, row := range rows {
 		fmt.Fprintf(w, "%-29s %s\n", row[0]+":", row[1])
 	}
+}
+
+// creditsRows describes an API credits balance as label and value pairs.
+func creditsRows(c decision.CreditsBalance) [][2]string {
+	rows := [][2]string{{"Promotional credit", fmt.Sprintf("$%.2f of $%.2f remaining", c.PromoRemaining, c.PromoGranted)}}
+	if c.ExpiresAt != nil {
+		rows = append(rows, [2]string{"Next expiry", fmt.Sprintf("$%.2f expires %s", c.NextExpiring, c.ExpiresAt.Format(time.RFC3339))})
+	}
+	return append(rows, [2]string{"Paid credit", fmt.Sprintf("$%.2f", c.PaidAvailable)})
 }
 
 func percent(value float64) string { return fmt.Sprintf("%.1f%%", value*100) }

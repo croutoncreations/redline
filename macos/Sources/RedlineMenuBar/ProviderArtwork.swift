@@ -13,6 +13,9 @@ enum ProviderArtwork {
             }
             return monogram("G", provider: provider, size: size)
         }
+        if provider.lowercased() == "muse" {
+            return monogram("M", provider: provider, size: size)
+        }
         if provider.lowercased() == "duet" {
             return monogram("D", provider: provider, size: size)
         }
