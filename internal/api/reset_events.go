@@ -26,12 +26,7 @@ func (s *Server) availableAutomaticBankedResets(ctx context.Context, providerID,
 	if err != nil {
 		return nil, err
 	}
-	consumed := consumedBankedResets(completed, details, observedAt)
-	for _, attempt := range attempts {
-		if attempt.Outcome == "gone" || attempt.Outcome == "unknown" {
-			consumed[attempt.ResetID] = true
-		}
-	}
+	consumed := spentBankedResets(completed, details, observedAt, attempts)
 	available := make([]decision.BankedReset, 0, len(details))
 	for _, reset := range details {
 		if !consumed[reset.ID] && !(provider == "claude" && reset.RequiresLimit != nil && *reset.RequiresLimit) {
@@ -39,6 +34,26 @@ func (s *Server) availableAutomaticBankedResets(ctx context.Context, providerID,
 		}
 	}
 	return available, nil
+}
+
+// redeemedSince reports whether the account redeemed a reset at or
+// after observedAt, so a snapshot from then still counts the spent reset.
+func redeemedSince(completed []store.BankedResetRedemption, observedAt time.Time) bool {
+	return slices.ContainsFunc(completed, func(prior store.BankedResetRedemption) bool {
+		return prior.CompletedAt != nil && !observedAt.After(*prior.CompletedAt)
+	})
+}
+
+// spentBankedResets reports the reset IDs known to be used up even though
+// telemetry may still list them.
+func spentBankedResets(completed []store.BankedResetRedemption, details []decision.BankedReset, observedAt time.Time, attempts []store.AutomaticBankedResetRedemption) map[string]bool {
+	spent := consumedBankedResets(completed, details, observedAt)
+	for _, attempt := range attempts {
+		if attempt.Outcome == "gone" || attempt.Outcome == "unknown" {
+			spent[attempt.ResetID] = true
+		}
+	}
+	return spent
 }
 
 type automaticResetState struct {
@@ -90,24 +105,32 @@ func (s *Server) automaticResetState(ctx context.Context, providerID, name strin
 
 // nextAutomaticBankedReset is the single timing/selection rule for both spending
 // and the effective horizon. A pending request owns the provider until resolved.
-func (s *Server) nextAutomaticBankedReset(provider config.Provider, state automaticResetState) (decision.BankedReset, time.Time) {
+// A reset that is due already is due at now, so callers must compare the result
+// with the same now: a second clock read is later and would never match.
+func (s *Server) nextAutomaticBankedReset(provider config.Provider, state automaticResetState, now time.Time) (decision.BankedReset, time.Time) {
 	var selected decision.BankedReset
 	var selectedAt time.Time
 	for _, reset := range state.details {
-		at, ok := s.automaticAttemptAt(provider, state, reset)
-		if ok && (selected.ID == "" || at.Before(selectedAt)) {
+		at, ok := s.automaticAttemptAt(provider, state, reset, now)
+		// Resets due at the same time go in expiry order: only one is spent per
+		// cycle, and the others may not last until the next.
+		if ok && (selected.ID == "" || at.Before(selectedAt) || at.Equal(selectedAt) && expiresBefore(reset, selected)) {
 			selected, selectedAt = reset, at
 		}
 	}
 	return selected, selectedAt
 }
 
+func expiresBefore(a, b decision.BankedReset) bool {
+	return a.ExpiresAt != nil && (b.ExpiresAt == nil || a.ExpiresAt.Before(*b.ExpiresAt))
+}
+
 // automaticAttemptAt is the earliest time automatic redemption may attempt
 // reset, and whether that is before it expires. Reminders use the same rule to
 // decide whether redeem mode will really handle a deadline.
-func (s *Server) automaticAttemptAt(provider config.Provider, state automaticResetState, reset decision.BankedReset) (time.Time, bool) {
+func (s *Server) automaticAttemptAt(provider config.Provider, state automaticResetState, reset decision.BankedReset, now time.Time) (time.Time, bool) {
 	name := strings.ToLower(strings.TrimSpace(provider.Provider))
-	at := s.now()
+	at := now
 	later := func(deadline time.Time) {
 		if deadline.After(at) {
 			at = deadline
@@ -115,10 +138,10 @@ func (s *Server) automaticAttemptAt(provider config.Provider, state automaticRes
 	}
 	later(s.usageSources.LoginBlockedUntil(provider))
 	if state.pending.ID != 0 {
-		later(state.pending.CreatedAt.Add(5 * time.Minute))
+		later(state.pending.CreatedAt.Add(automaticRetryInterval))
 	}
 	for _, a := range state.attempts {
-		later(a.LastAttemptAt.Add(5 * time.Minute))
+		later(a.LastAttemptAt.Add(automaticRetryInterval))
 	}
 	if reset.ExpiresAt != nil {
 		later(reset.ExpiresAt.Add(-provider.BankedResetRedeemLead()))
@@ -152,9 +175,10 @@ func (s *Server) automaticallyRedeemable(ctx context.Context, providerID string,
 	if err != nil {
 		return nil, err
 	}
+	now := s.now()
 	handled := make(map[string]bool, len(state.details))
 	for _, reset := range state.details {
-		if _, ok := s.automaticAttemptAt(provider, state, reset); ok {
+		if _, ok := s.automaticAttemptAt(provider, state, reset, now); ok {
 			handled[reset.ID] = true
 		}
 	}
@@ -189,8 +213,8 @@ func (s *Server) providerResetEvents(ctx context.Context, providerID string, sna
 	if err := s.deliverFiresaleNotices(ctx, notices); err != nil {
 		log.Printf("redline reset firesale alert: %v", err)
 	}
-	provider := s.config.Providers[providerID]
-	if strings.EqualFold(strings.TrimSpace(provider.Provider), "codex") && s.config.ResetSignalsFiresale() != "off" && !s.redemptionDisabled {
+	provider := s.cfg().Providers[providerID]
+	if strings.EqualFold(strings.TrimSpace(provider.Provider), "codex") && s.cfg().ResetSignalsFiresale() != "off" && !s.redemptionDisabled {
 		sales, err := s.store.ActiveResetSignalFiresales(ctx)
 		if err != nil {
 			return nil, err
@@ -213,7 +237,7 @@ func (s *Server) providerResetEvents(ctx context.Context, providerID string, sna
 	if err != nil {
 		return nil, err
 	}
-	reset, at := s.nextAutomaticBankedReset(provider, state)
+	reset, at := s.nextAutomaticBankedReset(provider, state, s.now())
 	if reset.ID != "" && reset.ExpiresAt != nil && at.Before(snapshot.Weekly.ResetsAt) && slices.Contains(reset.Clears, "weekly") {
 		events = append(events, decision.ResetEvent{Source: decision.ResetBankedReset, At: at, Clears: reset.Clears, Confidence: "high", Detail: reset.ID})
 	}

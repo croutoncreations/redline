@@ -60,6 +60,7 @@ func (r RedeemResult) MarshalJSON() ([]byte, error) {
 }
 
 type Redeemer struct {
+	appServer   CodexAppServer
 	credentials ReadOnlyCredentials
 	httpClient  *http.Client
 	// These overrides are deliberately private: bearer tokens must never be
@@ -91,6 +92,19 @@ func (r *Redeemer) Prepare(ctx context.Context, provider config.Provider, resetI
 	if dryRun {
 		return dryRequest(name, req), nil
 	}
+	if name == "codex" && provider.CodexAppServer {
+		s, err := r.appServer.open(ctx, provider)
+		if err != nil {
+			return req, err
+		}
+		defer s.close()
+		account, err := s.redemptionAccount(resetID, r.appServer.Now)
+		if err != nil {
+			return req, err
+		}
+		req.RequestID = appServerPrefix + codexRequestKey(account, resetID)
+		return req, nil
+	}
 	if name == "codex" {
 		credential, err := r.credential(ctx, name, provider)
 		if err != nil {
@@ -100,7 +114,7 @@ func (r *Redeemer) Prepare(ctx context.Context, provider config.Provider, resetI
 		if account == "" {
 			account = "local"
 		}
-		req.RequestID = uuid.NewSHA1(redemptionNamespace, []byte(account+":"+resetID)).String()
+		req.RequestID = codexRequestKey(account, resetID)
 	}
 	return req, nil
 }
@@ -144,7 +158,7 @@ func (r *Redeemer) credential(ctx context.Context, name string, provider config.
 	if name == "claude" && err != nil {
 		return Credential{}, fmt.Errorf("Claude login needs refreshing; run claude to refresh, then retry or redeem in Claude Code (/limit-reset)")
 	}
-	if name == "codex" && ((err != nil && strings.Contains(err.Error(), "credentials are invalid")) || strings.HasPrefix(c.AccessToken, "sk-")) {
+	if name == "codex" && ((err != nil && errors.Is(err, errInvalidCredentials)) || strings.HasPrefix(c.AccessToken, "sk-")) {
 		return Credential{}, fmt.Errorf("Codex reset credits require a ChatGPT login")
 	}
 	if err != nil {
@@ -167,6 +181,12 @@ func (r *Redeemer) Redeem(ctx context.Context, provider config.Provider, req Red
 	result := RedeemResult{Outcome: "failed", ResetID: req.ResetID, RequestID: req.RequestID}
 	if !requestIDPattern.MatchString(req.RequestID) || (name == "claude" && !grantIDPattern.MatchString(req.ResetID)) || req.ResetID == "" {
 		return result, fmt.Errorf("invalid reset id or request id")
+	}
+	if name == "codex" && !req.DryRun && strings.HasPrefix(req.RequestID, appServerPrefix) != provider.CodexAppServer {
+		return result, errors.New("restore the original Codex collector before retrying this pending reset")
+	}
+	if name == "codex" && provider.CodexAppServer {
+		return r.appServer.redeem(ctx, provider, req, result)
 	}
 	credential, err := r.credential(ctx, name, provider)
 	if err != nil {
@@ -228,9 +248,11 @@ func (r *Redeemer) Redeem(ctx context.Context, provider config.Provider, req Red
 			result.Outcome = "nothing_to_reset"
 		case "cooldown", "paused", "low_priority_active":
 			result.Outcome = "cooldown"
-		case "no_grant", "unknown_grant", "not_next_grant":
+		case "no_grant", "unknown_grant":
 			result.Outcome = "gone"
-		case "ineligible", "unavailable":
+		// not_next_grant means another grant goes first, not that this one is
+		// used up, so it stays eligible for retries and reminders.
+		case "ineligible", "unavailable", "not_next_grant":
 		default:
 			determinate = false
 		}

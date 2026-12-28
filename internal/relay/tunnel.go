@@ -75,35 +75,6 @@ type TunnelResponse struct {
 	Body   []byte      `json:"body,omitempty"`
 }
 
-// EncodeRequest serialises an outgoing HTTP request into a frame.
-//
-// The request's URL is stored as the raw RequestURI so query strings survive
-// without double-encoding.
-func EncodeRequest(r *http.Request) ([]byte, error) {
-	var body []byte
-	if r.Body != nil {
-		var err error
-		body, err = io.ReadAll(io.LimitReader(r.Body, maxTunnelBody))
-		if err != nil {
-			return nil, fmt.Errorf("read request body: %w", err)
-		}
-	}
-
-	// RequestURI carries path + raw query without the host, which is what the
-	// phone sets when it targets a specific endpoint.
-	path := r.RequestURI
-	if path == "" {
-		path = r.URL.RequestURI()
-	}
-
-	return json.Marshal(TunnelRequest{
-		Method: r.Method,
-		Path:   path,
-		Header: r.Header,
-		Body:   body,
-	})
-}
-
 // DecodeRequest deserialises a frame back into a TunnelRequest.
 func DecodeRequest(frame []byte) (TunnelRequest, error) {
 	if len(frame) == 0 {
@@ -117,28 +88,6 @@ func DecodeRequest(frame []byte) (TunnelRequest, error) {
 		return TunnelRequest{}, errors.New("frame is missing method")
 	}
 	return req, nil
-}
-
-// EncodeResponse serialises the desktop's HTTP response into a frame.
-//
-// Bodies are read with a limit so a runaway local handler cannot fill the
-// tunnel buffer. A response larger than maxTunnelBody is an error; the
-// caller should return 502 rather than trying to stream.
-func EncodeResponse(r *http.Response) ([]byte, error) {
-	limited := io.LimitReader(r.Body, maxTunnelBody+1)
-	body, err := io.ReadAll(limited)
-	if err != nil {
-		return nil, fmt.Errorf("read response body: %w", err)
-	}
-	if int64(len(body)) > maxTunnelBody {
-		return nil, fmt.Errorf("response body exceeds the %d-byte tunnel limit", maxTunnelBody)
-	}
-
-	return encodeTunnelResponse(TunnelResponse{
-		Status: r.StatusCode,
-		Header: r.Header,
-		Body:   body,
-	})
 }
 
 // encodeTunnelResponse applies the encrypted payload ceiling before Noise Seal

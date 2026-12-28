@@ -190,6 +190,24 @@ func TestClaudeAdapterReportsRejectedResume(t *testing.T) {
 	}
 }
 
+// Claude Code (seen on 2.1.330, 2.1.332 and 2.1.358) refuses a --resume of a
+// missing session with a result event on stdout as well as the stderr line.
+// Captured from 2.1.358, with the usage counters removed.
+func TestClaudeAdapterReportsRejectedResumeWithResultEvent(t *testing.T) {
+	runner := &scriptedRunner{exitCode: 1,
+		stdout: `{"type":"result","subtype":"error_during_execution","duration_ms":0,"duration_api_ms":0,"is_error":true,"num_turns":0,"stop_reason":null,"session_id":"sess-gone","total_cost_usd":0,"errors":["No conversation found with session ID: sess-gone"],"startup_failure_reason":"resume_target_not_found","result_index":0}` + "\n",
+		stderr: "No conversation found with session ID: sess-gone\n"}
+	request := claudeRequest(t, "run-gone")
+	request.ResumeSessionID = "sess-gone"
+	result, err := (harness.Adapter{Runner: runner}).Run(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.ResumeRejected {
+		t.Fatalf("rejected resume was not reported: %#v", result)
+	}
+}
+
 func TestUsageLimitWinsOverSignOutTextInTaskOutput(t *testing.T) {
 	stdout := `{"type":"user","session_id":"s","message":{"content":[{"type":"tool_result","content":"gh: not logged in"}]}}` + "\n" + claudeUsageLimitedStream
 	runner := &scriptedRunner{stdout: stdout, exitCode: 1}

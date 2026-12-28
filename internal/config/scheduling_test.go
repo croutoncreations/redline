@@ -31,3 +31,56 @@ func TestSaveScheduling(t *testing.T) {
 		}
 	}
 }
+
+// A section whose settings are all commented out loads as an empty section, so
+// the toggle must be able to fill it in.
+func TestSaveSchedulingFillsAnEmptySection(t *testing.T) {
+	for _, test := range []struct{ original, want string }{
+		{"scheduler:\ndatabase: example.db\n", "scheduler:\n  enabled: true\ndatabase: example.db\n"},
+		{"scheduler: # note\n  # poll_interval: 7m\n", "scheduler: # note\n  enabled: true\n  # poll_interval: 7m\n"},
+		{"scheduler: ~ # note\n", "scheduler:  # note\n  enabled: true\n"},
+		{"scheduler: null\n", "scheduler: \n  enabled: true\n"},
+		{"scheduler:\r\ndatabase: example.db\r\n", "scheduler:\r\n  enabled: true\r\ndatabase: example.db\r\n"},
+		{"scheduler:", "scheduler:\n  enabled: true"},
+	} {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte(test.original), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := SaveScheduling(path, false, true); err != nil {
+			t.Errorf("%q: %v", test.original, err)
+			continue
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(data) != test.want {
+			t.Errorf("%q: got %q, want %q", test.original, data, test.want)
+		}
+		if err := SaveScheduling(path, true, false); err != nil {
+			t.Errorf("%q: disable again: %v", test.original, err)
+		}
+	}
+}
+
+// yaml.v3 counts additional Unicode line breaks. They cannot be addressed
+// with LF-based indexing, even when the line number happens to be in range.
+func TestSaveSchedulingRefusesAmbiguousLineNumbers(t *testing.T) {
+	for _, separator := range []string{"\u0085", "\u2028", "\u2029"} {
+		for _, section := range []string{"scheduler:", "scheduler: null", "scheduler: {}", "scheduler: {enabled: false}", "scheduler:\n  poll_interval: 7m"} {
+			original := "database: example.db" + separator + section
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := SaveScheduling(path, false, true); err != errSchedulerEdit {
+				t.Errorf("%q: %v", original, err)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil || string(data) != original {
+				t.Fatalf("unsafe edit for %q: %q, %v", original, data, err)
+			}
+		}
+	}
+}

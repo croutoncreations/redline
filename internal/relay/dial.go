@@ -472,7 +472,6 @@ func (d *Dialer) readLoop(ctx context.Context, conn *websocket.Conn, writes *wri
 	}
 }
 
-// sessionURL builds the relay WebSocket URL for this session.
 // redactToken removes an entitlement token from a message.
 //
 // Takes the token rather than pattern-matching a URL, so it cannot be fooled by
@@ -489,14 +488,6 @@ func redactToken(message string, secrets ...string) string {
 	}
 	return message
 }
-
-// sessionURL builds the address this desktop dials.
-//
-// Encoding the path segment stops a corrupted session id from adding its own
-// query parameters or climbing out of the path. The entitlement is deliberately
-// absent: it travels in a handshake header so infrastructure URL logs cannot
-// retain the bearer credential.
-func (d *Dialer) sessionHeaders() http.Header { return entitlementHeader(d.currentToken()) }
 
 func entitlementHeader(token string) http.Header {
 	headers := http.Header{}
@@ -533,6 +524,12 @@ func ValidateSessionID(sessionID string) error {
 	return nil
 }
 
+// sessionURL builds the address this desktop dials.
+//
+// Encoding the path segment stops a corrupted session id from adding its own
+// query parameters or climbing out of the path. The entitlement is deliberately
+// absent: it travels in a handshake header so infrastructure URL logs cannot
+// retain the bearer credential.
 func (d *Dialer) sessionURL() string {
 	base, err := url.Parse(d.opts.RelayURL)
 	if err != nil {

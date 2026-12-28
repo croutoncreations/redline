@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/croutoncreations/redline/internal/domain"
-	"github.com/croutoncreations/redline/internal/store"
+	"github.com/croutoncreations/redline/internal/store/storetest"
 	"github.com/croutoncreations/redline/internal/tokenlog"
 )
 
@@ -17,7 +17,7 @@ func TestRunUsageRecorderIgnoresNegativeHarnessCounters(t *testing.T) {
 	if err := os.WriteFile(artifact, []byte(`{"type":"result","usage":{"inputTokens":-1,"outputTokens":2}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

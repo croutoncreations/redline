@@ -257,6 +257,7 @@ func (c Config) SchedulerInterval() (time.Duration, error) {
 }
 
 type Provider struct {
+	MuseIdentity string `yaml:"muse_identity,omitempty" json:"-"`
 	DuetIdentity string `yaml:"duet_identity,omitempty" json:"-"`
 	WeeklyPolicy string `yaml:"weekly_policy"`
 	// A pointer distinguishes an explicit zero from the conservative default.
@@ -271,6 +272,9 @@ type Provider struct {
 	// in account and organization its own card; empty keeps the historical
 	// behaviour of reading the bare provider card from /v1/usage.
 	OpenUsageCard string `yaml:"openusage_card"`
+	// Prefer the selected provider's local CLI telemetry for this account.
+	CodexAppServer       bool   `yaml:"codex_app_server,omitempty" json:"-"`
+	ClaudeStatusLineFile string `yaml:"claude_status_line_file,omitempty" json:"-"`
 	// ClaudeConfigDir names a Claude Code profile directory (what Claude
 	// Code calls CLAUDE_CONFIG_DIR), for example ~/.claude-cc-work. The
 	// account reads that profile's own login, read-only, and runs dispatched
@@ -298,6 +302,27 @@ type BankedResets struct {
 	RemindBefore []string `yaml:"remind_before"`
 	OnExpiry     string   `yaml:"on_expiry"`
 	RedeemLead   string   `yaml:"redeem_lead"`
+}
+
+// IsZero tells the YAML encoder when banked_resets can be left out. An empty
+// RemindBefore is a choice (no reminders) and nil is the default, so they must
+// not be confused.
+func (b BankedResets) IsZero() bool {
+	return b.RemindBefore == nil && b.OnExpiry == "" && b.RedeemLead == ""
+}
+
+// MarshalYAML writes only what is set. By default a nil RemindBefore would be
+// written as [], which turns reminders off.
+func (b BankedResets) MarshalYAML() (any, error) {
+	out := struct {
+		RemindBefore *[]string `yaml:"remind_before,omitempty"`
+		OnExpiry     string    `yaml:"on_expiry,omitempty"`
+		RedeemLead   string    `yaml:"redeem_lead,omitempty"`
+	}{OnExpiry: b.OnExpiry, RedeemLead: b.RedeemLead}
+	if b.RemindBefore != nil {
+		out.RemindBefore = &b.RemindBefore
+	}
+	return out, nil
 }
 
 func (p Provider) BankedResetRemindBefore() []time.Duration {
@@ -401,6 +426,8 @@ func (p Provider) EffectiveMaxConcurrentRuns() int {
 	return p.MaxConcurrentRuns
 }
 
+func (p Provider) IsMuse() bool { return strings.EqualFold(strings.TrimSpace(p.Provider), "muse") }
+
 func (p Provider) IsDuet() bool { return strings.EqualFold(strings.TrimSpace(p.Provider), "duet") }
 
 func (p Provider) EffectiveUsageSource() string {
@@ -409,12 +436,12 @@ func (p Provider) EffectiveUsageSource() string {
 	}
 	// A Claude Code profile is read only from its own login: "auto" would
 	// try OpenUsage's default card first, which is a different account.
-	if strings.TrimSpace(p.ClaudeConfigDir) != "" {
+	if p.CodexAppServer || p.ClaudeStatusLineFile != "" || strings.TrimSpace(p.ClaudeConfigDir) != "" {
 		return "native"
 	}
 	// API credits come only from the vendor's console; OpenUsage has none.
 	// Antigravity comes only from the agy CLI; OpenUsage has no card for it.
-	if p.IsDuet() || p.IsAPICredits() || p.IsAntigravity() {
+	if p.IsMuse() || p.IsDuet() || p.IsAPICredits() || p.IsAntigravity() {
 		return "native"
 	}
 	return "auto"
@@ -505,6 +532,12 @@ func (p Provider) ResolveModelGroup(model, explicit string) (group, routing stri
 			return CursorModelsGroup, "cursor_pool", nil
 		}
 		return CursorOtherModelsGroup, "cursor_pool", nil
+	}
+	// Fable releases and dated IDs (claude-fable-5-2, claude-fable-5-20260701)
+	// all draw on the Fable pool. An ID missing from the aliases must not skip
+	// that pool and run on shared allowance alone.
+	if strings.EqualFold(p.Provider, "claude") && strings.HasPrefix(normalizedModel, "claude-fable-") {
+		return "fable", "model_family", nil
 	}
 	return "", "account_only_unmatched", nil
 }
@@ -608,6 +641,11 @@ func load(path string, validateBootstrapRelay bool) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("read config: %w", err)
 	}
+	return loadData(path, data, validateBootstrapRelay)
+}
+
+// loadData is load for contents already read from path.
+func loadData(path string, data []byte, validateBootstrapRelay bool) (Config, error) {
 	cfg, warnings, err := decode(data)
 	if err != nil {
 		return Config{}, fmt.Errorf("decode config %s: %w", path, err)
@@ -758,7 +796,16 @@ func validateAccountFields(name string, provider Provider) error {
 		return fmt.Errorf("provider %q: %w", name, err)
 	}
 	source := provider.EffectiveUsageSource()
-	if provider.IsDuet() && (provider.DuetIdentity == "" || source != "native" || provider.OpenUsageURL != "" || provider.EffectiveMaxConcurrentRuns() != 1) {
+	if provider.CodexAppServer && (!strings.EqualFold(provider.Provider, "codex") || source != "native") {
+		return fmt.Errorf("provider %q: codex_app_server requires codex with native usage", name)
+	}
+	if path := provider.ClaudeStatusLineFile; path != "" && (!strings.EqualFold(provider.Provider, "claude") || source != "native" || !filepath.IsAbs(path)) {
+		return fmt.Errorf("provider %q: claude_status_line_file requires an absolute path and claude with native usage", name)
+	}
+	if provider.IsMuse() && (provider.MuseIdentity == "" || source != "native" || provider.OpenUsageURL != "" || provider.OpenUsageCard != "" || provider.EffectiveMaxConcurrentRuns() != 1 || provider.FiresaleMaxConcurrentRuns > 1) {
+		return fmt.Errorf("Muse requires one linked native login and one concurrent run. Use redline account add ID --provider muse --muse-beta")
+	}
+	if provider.IsDuet() && (provider.DuetIdentity == "" || source != "native" || provider.OpenUsageURL != "" || provider.EffectiveMaxConcurrentRuns() != 1 || provider.FiresaleMaxConcurrentRuns > 1) {
 		return fmt.Errorf("Duet requires one native login and one concurrent run. Use redline account add ID --provider duet --duet-beta")
 	}
 	if source != "auto" && source != "openusage" && source != "native" {
@@ -793,7 +840,7 @@ func (cfg *Config) validate(validateBootstrapRelay bool) error {
 		return fmt.Errorf("active_policy %q is not defined under policies (defined: %s)", cfg.ActivePolicy, sortedKeys(cfg.Policies))
 	}
 	if len(cfg.Providers) == 0 {
-		return fmt.Errorf("at least one provider is required: add an entry under providers")
+		return fmt.Errorf("at least one provider is required: keep one account on, or add an entry under providers")
 	}
 	if validateBootstrapRelay {
 		bootstrap, err := ResolveRelayBootstrap(cfg.Relay)

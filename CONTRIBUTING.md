@@ -8,7 +8,9 @@ running the test suites, and packaging the macOS app. End-user installation is c
 
 - Go with automatic toolchain downloads enabled (`go.mod` declares the required version, and Go
   downloads a compatible toolchain when the installed one is too old)
-- Node.js 20 or later and npm (dashboard tests only)
+- A C compiler such as `gcc` for `go test -race` on Linux (`sudo apt install build-essential` on
+  Debian and Ubuntu; macOS gets one from the Xcode command-line tools)
+- Node.js 20 or later and npm (dashboard and Green Lane tests)
 - Xcode command-line tools with a recent Swift toolchain (macOS app only)
 - Network access on the first run so Go, npm, Playwright, and SwiftPM can fetch pinned dependencies
 
@@ -30,7 +32,8 @@ go run ./cmd/redline --config redline.yaml serve
 go run ./cmd/redline --config redline.yaml dashboard
 ```
 
-The copy creates `redline.yaml`; starting the service adds `redline.db` and `api-token`, and task
+The copy creates `redline.yaml`; starting the service moves its accounts to `accounts.yaml` (keeping a
+backup of `redline.yaml`) and adds `redline.db` and `api-token`, and task
 runs place their artifacts under `.redline/runs`. These local files are ignored by Git. Treat
 `api-token` as a secret even though the API listens only on loopback.
 
@@ -83,7 +86,7 @@ They skip when macOS has no default keychain for the test process, such as under
 
 ```bash
 npm ci
-npx playwright install chromium # first run only
+npx playwright install chromium # first run only; on Linux add --with-deps (uses sudo)
 npm run test:dashboard
 ```
 
@@ -94,7 +97,7 @@ using provider quota.
 
 ### Relay
 
-CI also tests the relay Worker under `relay/`. If you change it, use Node.js 22.12+
+CI also tests the relay Worker under `relay/`. If you change it, use Node.js 22.19+
 on the 22.x line or Node.js 24 or later.
 
 ```bash
@@ -119,6 +122,17 @@ REDLINE_DUET_LIVE=submit-one go test ./internal/api -run '^TestDuetHiddenLiveDis
 ```
 
 ## macOS app
+
+### Raycast extension
+
+The optional launcher extension lives in `raycast-extension/`. Run `npm ci` and
+`npm run check` there for type checking, client tests, linting, and a standalone build.
+`npm run dev` imports it into Raycast. The same built folder can be added to Tinycast.
+See [user setup](raycast-extension/README.md) and
+[development and launcher verification](docs/raycast.md). The dedicated extension CI workflow also
+exercises the client against the real Go demo API without provider credentials.
+
+### Menu-bar app
 
 The native menu-bar shell lives under `macos/`. It adopts an already-running Redline service or
 starts the Go service embedded in its app bundle, so the install remains a single application
