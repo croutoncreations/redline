@@ -125,6 +125,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- A push relay that has no keys for one platform (APNs for iPhone and iPad, or Firebase for Android) no longer stops wakes to the other platform for an hour, and the log names the secrets that are missing.
 - A run's link to another site is no longer shown as a pull request or issue just because its address contains a `github.com/…/pull/…` or `…/issues/…` path.
 - Windows: notification commands, workspace hooks and Custom command harnesses keep their quotes. A quoted path or argument, including `bash -lc "..."`, reached `cmd.exe` with stray backslashes, so the command failed or received the wrong text.
 - iPhone and iPad no longer say "Eligible" for a paused account. The scheduling line now says it is paused, matching Android.
