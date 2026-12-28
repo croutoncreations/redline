@@ -126,6 +126,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Fixed
 
 - The API now answers 400, not 500, when it refuses a gateway runtime connection with no URL, a negative `max_concurrent_runs` on a runtime connection or agent context, or unsupported settings on a Muse or Duet execution profile.
+- The MCP `redline_provider_status` summary now gives an API credits account's promotional and paid dollar balance. It described the grant as a weekly window with no short-window limit.
 - A push relay that has no keys for one platform (APNs for iPhone and iPad, or Firebase for Android) no longer stops wakes to the other platform for an hour, and the log names the secrets that are missing.
 - The Android app no longer labels an account "Signed out" when its source only reports out-of-date numbers, and shows "Accounts differ" when Antigravity is signed in to a different Google account.
 - The firesale notification for an API credits account says when the promotional credit expires. It described the balance in weekly subscription terms, sometimes with a negative figure ("-2% behind weekly pace before the credit expiry").
@@ -256,6 +257,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   result and artifacts, as the web dashboard does. An agent could previously put a
   link there that opened a local file or another app.
 - A recurring job whose minimum interval is under a minute (for example `30s`, set through the CLI or API) now shows that interval in the dashboard job list instead of rounding it to "1m" or "0m".
+- On Windows, a Hermes connection can use a credential file again. Every file was rejected as
+  accessible to group or other users, because Windows does not report Unix permissions.
 - Saving an execution profile without changing it no longer makes jobs waiting on a usage limit
   start over. They keep their workspace and Claude Code session.
 

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"runtime/pprof"
 	"strings"
 	"sync/atomic"
@@ -701,6 +702,9 @@ func TestFilePasswordCredentialLogsInWithoutPersistingSecret(t *testing.T) {
 }
 
 func TestCredentialFileRejectsGroupReadableSecrets(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not report POSIX permission bits")
+	}
 	path := filepath.Join(t.TempDir(), "hermes-credential.json")
 	if err := os.WriteFile(path, []byte(`{"session_token":"secret"}`), 0o644); err != nil {
 		t.Fatal(err)
