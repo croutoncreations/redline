@@ -7,6 +7,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CapacityRingsModelsTest {
+    @Test
+    fun musePersonalAssistantUsesOnlyTheWeeklyRing() {
+        val muse = account("muse", provider = "muse", weekly = 48, session = null)
+        assertTrue(muse.isMuse)
+        assertEquals("Muse personal assistant", ringProviderName(muse.provider))
+        assertEquals("M", providerGlyph(muse.provider))
+        assertEquals(48, ringWindow(muse.weekly, false)?.remainingPercent)
+        assertNull(ringWindow(muse.session, false))
+        assertFalse(account("claude").isMuse)
+    }
+
 
     private fun account(
         id: String,

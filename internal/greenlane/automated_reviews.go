@@ -114,6 +114,28 @@ func completedAutomatedReview(pr PRInfo) bool {
 	return false
 }
 
+// completedAutomatedReviewCheck returns true when a pinned structured-review
+// check (such as Redline's claude-review workflow) completed cleanly on the
+// exact PR head.
+func completedAutomatedReviewCheck(pr PRInfo, cfg Config) bool {
+	if !fullHead.MatchString(pr.HeadSHA) || len(cfg.AutomatedReviewChecks) == 0 {
+		return false
+	}
+	for _, name := range cfg.AutomatedReviewChecks {
+		src, ok := cfg.CheckSources[name]
+		if !ok || src.AppID <= 0 || src.WorkflowID <= 0 {
+			continue
+		}
+		for _, c := range pr.CheckRuns {
+			if c.Name == name && c.AppID == src.AppID && c.WorkflowID == src.WorkflowID &&
+				c.HeadSHA == pr.HeadSHA && c.Status == "completed" && c.Conclusion == "success" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Both review types use the same exact-head completion protocol. A populated
 // security review must finish and clear findings even without inline threads.
 func completedCodexComponent(raw json.RawMessage, head string) bool {

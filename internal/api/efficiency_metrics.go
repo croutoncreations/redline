@@ -83,9 +83,11 @@ func (s *Server) efficiencyMetrics(w http.ResponseWriter, r *http.Request) {
 		}
 		excludeEarly = parsed
 	}
+	providers := s.cfg().Providers
+	scoped := iosScoped(r)
 	providerFilter := strings.TrimSpace(query.Get("provider"))
 	if providerFilter != "" {
-		if _, ok := s.config.Providers[providerFilter]; !ok {
+		if provider, ok := providers[providerFilter]; !ok || (scoped && iosRestricted(provider.Provider)) {
 			writeJSON(w, http.StatusNotFound, problem{Error: "provider is not configured"})
 			return
 		}
@@ -101,10 +103,10 @@ func (s *Server) efficiencyMetrics(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	accountIDs := make([]string, 0, len(s.config.Providers))
-	for accountID, configured := range s.config.Providers {
+	accountIDs := make([]string, 0, len(providers))
+	for accountID, configured := range providers {
 		// Credits accounts have grant expiries, not allowance windows.
-		if configured.IsAPICredits() {
+		if configured.IsAPICredits() || (scoped && iosRestricted(configured.Provider)) {
 			continue
 		}
 		if providerFilter == "" || accountID == providerFilter {
@@ -114,7 +116,7 @@ func (s *Server) efficiencyMetrics(w http.ResponseWriter, r *http.Request) {
 	sort.Strings(accountIDs)
 	accounts := make([]efficiency.Account, 0, len(accountIDs))
 	for _, accountID := range accountIDs {
-		configured := s.config.Providers[accountID]
+		configured := providers[accountID]
 		rollovers, observations, err := s.efficiencyHistory(r.Context(), accountID, configured.Provider, now, excludeEarly)
 		if err != nil {
 			writeError(w, err)

@@ -356,23 +356,26 @@ func execRunner(ctx context.Context, binary string, args ...string) (int, []byte
 	if stdout.overflow {
 		return -1, nil, fmt.Errorf("agy %s printed more than %d bytes", strings.Join(args, " "), maxOutput)
 	}
-	return code, stdout.Bytes(), err
+	return code, stdout.data.Bytes(), err
 }
 
+// limitedBuffer keeps at most limit bytes. The buffer is a named field so
+// that its ReadFrom is not promoted: os/exec copies output with io.Copy,
+// which would call ReadFrom and skip the limit in Write.
 type limitedBuffer struct {
-	bytes.Buffer
+	data     bytes.Buffer
 	limit    int
 	overflow bool
 }
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
-	if b.Len()+len(p) > b.limit {
+	if b.data.Len()+len(p) > b.limit {
 		b.overflow = true
-		room := b.limit - b.Len()
+		room := b.limit - b.data.Len()
 		if room > 0 {
-			b.Buffer.Write(p[:room])
+			b.data.Write(p[:room])
 		}
 		return len(p), nil
 	}
-	return b.Buffer.Write(p)
+	return b.data.Write(p)
 }

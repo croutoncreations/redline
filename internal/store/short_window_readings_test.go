@@ -7,13 +7,13 @@ import (
 	"time"
 
 	"github.com/croutoncreations/redline/internal/decision"
-	"github.com/croutoncreations/redline/internal/store"
+	"github.com/croutoncreations/redline/internal/store/storetest"
 )
 
 // One account's readings in range, oldest first; readings without a 5-hour
 // window, marked stale, outside the range, or another account's are left out.
 func TestListShortWindowReadings(t *testing.T) {
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

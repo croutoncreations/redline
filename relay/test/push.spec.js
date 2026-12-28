@@ -98,6 +98,18 @@ describe("POST /v1/push configuration and authorization", () => {
     expect(upstream).not.toHaveBeenCalled();
   });
 
+  it.each(["apns", "apns_sandbox"])("never reaches APNs for %s without the desktop bearer", async (provider) => {
+    Object.assign(env, { APNS_AUTH_KEY_P8: "unused", APNS_KEY_ID: "ABCDEFGHIJ", APNS_TEAM_ID: "VALSDN267N",
+      APNS_TOPIC: "com.croutoncreations.redline" });
+    const body = wake({ provider, platform: "ios", token: "ab".repeat(32) });
+    for (const authorization of [null, "Bearer wrong"]) {
+      await expectResult(await send(body, { authorization }), 401, { code: "unauthorized" });
+    }
+    delete env.PUSH_AUTH_TOKENS;
+    await expectResult(await send(body), 501, { code: "push_not_configured" });
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
   it("accepts a rotated token from a comma-separated digest list", async () => {
     env.PUSH_AUTH_TOKENS = `${await digest("old")}, ${env.PUSH_AUTH_TOKENS.toUpperCase()}`;
     await expectResult(await send(), 202, { ok: true });
@@ -112,7 +124,7 @@ describe("POST /v1/push configuration and authorization", () => {
 
 describe("push body validation", () => {
   it("rejects unsupported providers", async () => {
-    await expectResult(await send(wake({ provider: "apns" })), 400, { code: "unsupported_provider" });
+    await expectResult(await send(wake({ provider: "unknown" })), 400, { code: "unsupported_provider" });
   });
 
   it.each([
@@ -184,13 +196,15 @@ describe("Google JWT, caching, and FCM request", () => {
       android: { priority: "high", ttl: "3600s" } } });
   });
 
-  it("adds only background APNs configuration for iOS", async () => {
+  it("adds a generic visible APNs alert for iOS without private content", async () => {
     await expectResult(await send(wake({ platform: "ios" })), 202, { ok: true });
     expect(JSON.parse(upstream.mock.calls[1][1].body)).toEqual({ message: { token: deviceToken,
       data: { type: "wake", delivery_id: "123", kind: "reset" },
       android: { priority: "high", ttl: "3600s" },
-      apns: { headers: { "apns-priority": "5", "apns-push-type": "background" },
-        payload: { aps: { "content-available": 1 } } } } });
+      apns: { headers: { "apns-priority": "10", "apns-push-type": "alert", "apns-collapse-id": "redline-123" },
+        payload: { aps: { alert: { title: "Redline", body: "A Redline update is available. Open the app to view it." },
+          "mutable-content": 1, sound: "default", category: "REDLINE_UPDATE", "thread-id": "redline" },
+          type: "wake", delivery_id: "123", kind: "reset" } } } });
   });
 
   it("caches one OAuth exchange for two sends, refreshing five minutes early", async () => {

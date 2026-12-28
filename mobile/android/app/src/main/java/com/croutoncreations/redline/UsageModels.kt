@@ -658,6 +658,7 @@ fun overviewEmptyState(account: ProviderUsage): OverviewEmptyState = when {
 /** The provider's name as people know it. */
 fun providerDisplayName(provider: String): String = when (provider.lowercase()) {
     "claude" -> "Claude"
+    "muse" -> "Muse personal assistant"
     "codex" -> "Codex"
     "cursor" -> "Cursor"
     "antigravity" -> "Antigravity"

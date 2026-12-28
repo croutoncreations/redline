@@ -21,6 +21,7 @@ import (
 
 	"github.com/croutoncreations/redline/internal/apiclient"
 	"github.com/croutoncreations/redline/internal/domain"
+	redprocess "github.com/croutoncreations/redline/internal/process"
 )
 
 // maxInlinePromptBytes bounds prompts read from flags or stdin so a runaway
@@ -177,6 +178,12 @@ func runLater(client apiclient.Client, args []string, stdin io.Reader, stdout, s
 		fmt.Fprintln(stderr, "--prompt cannot be combined with positional text")
 		return 1
 	}
+	// Flag parsing stops at "-", so anything after it would be queued as the
+	// task text, "-" included, and stdin would never be read.
+	if values.prompt == "" && flags.NArg() > 1 && flags.Arg(0) == "-" {
+		fmt.Fprintf(stderr, "unexpected argument %q after \"-\"; put flags before it\n", flags.Arg(1))
+		return 1
+	}
 	text := values.prompt
 	if text == "" {
 		text = strings.Join(flags.Args(), " ")
@@ -318,6 +325,8 @@ func gitTopLevel(ctx context.Context, directory string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, "git", "-C", directory, "rev-parse", "--show-toplevel")
+	// Inherited GIT_DIR or GIT_WORK_TREE, as in a Git hook, outrank -C.
+	command.Env = redprocess.ServiceEnvironment()
 	output, err := command.Output()
 	if err != nil {
 		return "", fmt.Errorf("find git repository for %s: %w", directory, err)
@@ -404,6 +413,9 @@ func runWatch(ctx context.Context, client apiclient.Client, args []string, stdou
 	interval := flags.Duration("interval", 10*time.Second, "poll interval (minimum 100ms)")
 	count := flags.Int("count", 0, "exit after this many finished runs; 0 watches until interrupted")
 	if err := flags.Parse(args); err != nil {
+		return 1
+	}
+	if rejectStrayArguments(flags, stderr) {
 		return 1
 	}
 	if !*jsonl {

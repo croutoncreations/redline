@@ -2,7 +2,6 @@ package relay
 
 import (
 	"math/rand/v2"
-	"sync"
 	"time"
 )
 
@@ -77,41 +76,4 @@ func (b *backoff) next() time.Duration {
 // the previous outage.
 func (b *backoff) reset() {
 	b.current = initialBackoff
-}
-
-// idleTracker records when traffic last crossed the relay tunnel.
-//
-// It is safe for concurrent use because a reader goroutine may call sawTraffic
-// from the receive path while a ticker goroutine calls expired from the idle
-// check. Both touch lastSeen, so they must coordinate.
-type idleTracker struct {
-	mu       sync.Mutex
-	timeout  time.Duration
-	lastSeen time.Time
-}
-
-func newIdleTracker(d time.Duration) *idleTracker {
-	return &idleTracker{
-		timeout:  d,
-		lastSeen: time.Now(),
-	}
-}
-
-// sawTraffic resets the idle clock. Calling it with a past time is correct in
-// tests that control the clock.
-func (t *idleTracker) sawTraffic(at time.Time) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if at.After(t.lastSeen) {
-		t.lastSeen = at
-	}
-}
-
-// expired reports whether the session has been idle long enough to close.
-// Passing a future time is correct in tests that want to fast-forward the
-// clock without sleeping.
-func (t *idleTracker) expired(now time.Time) bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return now.Sub(t.lastSeen) >= t.timeout
 }

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
@@ -838,7 +839,18 @@ func (t sessionTokenTransport) RoundTrip(request *http.Request) (*http.Response,
 }
 
 func seedDesktopCookies(path, baseURL string, jar http.CookieJar) error {
-	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	// Escape the path: "#", "?" and "%" in a directory name are URI syntax.
+	// Make it absolute first: a relative path would become the URI authority.
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return fmt.Errorf("open Hermes Desktop session: %w", err)
+	}
+	uriPath := filepath.ToSlash(absolute)
+	if !strings.HasPrefix(uriPath, "/") {
+		uriPath = "/" + uriPath
+	}
+	dsn := (&url.URL{Scheme: "file", Path: uriPath, RawQuery: "mode=ro"}).String()
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return fmt.Errorf("open Hermes Desktop session: %w", err)
 	}
@@ -1125,6 +1137,8 @@ func (g *gatewayClient) waitForCompletion(ctx context.Context, sessionID string)
 				Payload   struct {
 					Text    string `json:"text"`
 					Message string `json:"message"`
+					Status  string `json:"status"`
+					Error   string `json:"error"`
 				} `json:"payload"`
 			}
 			if json.Unmarshal(frame.Params, &event) != nil || event.SessionID != sessionID {
@@ -1132,6 +1146,14 @@ func (g *gatewayClient) waitForCompletion(ctx context.Context, sessionID string)
 			}
 			switch event.Type {
 			case "message.complete":
+				// Hermes closes a failed or stopped turn with this event too.
+				switch status := event.Payload.Status; status {
+				case "error", "interrupted":
+					// "error" is absent when the turn returned a failure; its
+					// account is then the text.
+					detail := emptyFallback(event.Payload.Error, emptyFallback(event.Payload.Text, status))
+					return "", fmt.Errorf("hermes run ended with %s: %s", status, boundedDetail(detail))
+				}
 				return event.Payload.Text, nil
 			case "error":
 				return "", fmt.Errorf("hermes run failed: %s", event.Payload.Message)
@@ -1142,6 +1164,20 @@ func (g *gatewayClient) waitForCompletion(ctx context.Context, sessionID string)
 			return "", ctx.Err()
 		}
 	}
+}
+
+// boundedDetail keeps a failure's account short enough for a run error: the
+// text of a failed turn can be a long partial reply.
+func boundedDetail(detail string) string {
+	const limit = 500
+	if len(detail) <= limit {
+		return detail
+	}
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(detail[cut]) {
+		cut--
+	}
+	return detail[:cut] + "..."
 }
 
 func (g *gatewayClient) readLoop() {
