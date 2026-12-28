@@ -121,6 +121,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- `redline decision` and `POST /v1/providers/{account}/decision` now report `WAIT` with mode `paused` for a paused account. Before, they could report `RUN` although Redline would not dispatch anything.
+
 - The optional Claude Code status line helper now prints at most one decimal place, so floating-point noise no longer shows as `56.00000000000001%`.
 
 - A job reviewed from the new dashboard's composer no longer gets a broken character at the end of its name when the 72-character limit falls inside an emoji.

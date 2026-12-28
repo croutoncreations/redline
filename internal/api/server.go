@@ -1706,8 +1706,15 @@ func (s *Server) providerDecision(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	paused, err := s.store.ProviderPaused(r.Context(), providerID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
 	// The budget read stays visible, but the decision is what dispatch does.
-	if reason := config.RunLoginUnknown(s.cfg().Providers[providerID]); reason != "" {
+	if paused {
+		result.Decision, result.Mode, result.Reason = decision.Wait, decision.ModePaused, "provider is paused"
+	} else if reason := config.RunLoginUnknown(s.cfg().Providers[providerID]); reason != "" {
 		result.Decision, result.Mode, result.Reason = decision.Wait, decision.ModeLoginUnknown, reason
 	}
 	writeJSON(w, http.StatusOK, decisionResponse{Snapshot: snapshot, Result: result})
