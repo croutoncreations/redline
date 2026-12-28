@@ -25,8 +25,9 @@ func TestRejectedSettingsAreBadRequests(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 	cfg := testConfig("http://127.0.0.1:1")
 	cfg.Providers = map[string]config.Provider{
-		"duet-mac": {Provider: "duet", DuetIdentity: "account", UsageSource: "native"},
-		"muse-web": {Provider: "muse", MuseIdentity: "account", UsageSource: "native"},
+		"duet-mac":    {Provider: "duet", DuetIdentity: "account", UsageSource: "native"},
+		"muse-web":    {Provider: "muse", MuseIdentity: "account", UsageSource: "native"},
+		"claude-work": {Provider: "claude", UsageSource: "native", ClaudeConfigDir: filepath.Join(t.TempDir(), "claude-work")},
 	}
 	server := httptest.NewServer(api.NewServer(cfg, db, func() time.Time { return apiNow }))
 	t.Cleanup(server.Close)
@@ -53,6 +54,8 @@ func TestRejectedSettingsAreBadRequests(t *testing.T) {
 			`{"provider_account_id":"muse-web","harness_type":"muse","model":"other","workspace_provider":"runtime-owned"}`, "Muse uses"},
 		{"Duet profile with a command", http.MethodPost, "/v1/profiles",
 			`{"provider_account_id":"duet-mac","harness_type":"duet","harness_command":"duet","workspace_provider":"runtime-owned"}`, "Duet uses"},
+		{"Claude Code profile with another harness", http.MethodPost, "/v1/profiles",
+			`{"provider_account_id":"claude-work","harness_type":"pi","model":"anthropic/claude-sonnet-4-6","workspace_provider":"runtime-owned"}`, "must use the claude-code harness"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			request, err := http.NewRequest(test.method, server.URL+test.path, strings.NewReader(test.body))

@@ -2968,7 +2968,7 @@ func profileHarnessFitsAccount(profile domain.ExecutionProfile, account config.P
 	if strings.TrimSpace(account.ClaudeConfigDir) == "" || profile.HarnessType == "claude-code" {
 		return nil
 	}
-	return fmt.Errorf("account %q reads Claude Code profile %s, so its execution profiles must use the claude-code harness, not %q",
+	return store.Invalid("account %q reads Claude Code profile %s, so its execution profiles must use the claude-code harness, not %q",
 		profile.ProviderAccountID, config.DisplayClaudeConfigDir(account.ClaudeConfigDir), profile.HarnessType)
 }
 
