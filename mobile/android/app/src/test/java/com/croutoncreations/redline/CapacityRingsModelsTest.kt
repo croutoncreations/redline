@@ -204,6 +204,15 @@ class CapacityRingsModelsTest {
     }
 
     @Test
+    fun shortCountdownRollsRoundedMinutesOverToAnHour() {
+        assertEquals("59m", shortCountdown(59 * 60))
+        assertEquals("1h", shortCountdown(59 * 60 + 1))
+        assertEquals("1h", shortCountdown(3599))
+        assertEquals("1h", shortCountdown(3600))
+        assertEquals("2h", shortCountdown(3601))
+    }
+
+    @Test
     fun floorsLineSaysArmedOrWhenItArms() {
         val scheduling = Scheduling(weeklyFloors = listOf(WeeklyFloor(50, 0, armed = true), WeeklyFloor(20, 7200)))
         assertEquals("50% armed · 20% arms in 2h", weeklyFloorsLine(scheduling))

@@ -208,6 +208,14 @@ final class CapacityRingsModelsTests: XCTestCase {
         XCTAssertEqual(resetChip(account("a", extra: ["banked_resets": 1]), now: now), ResetChip(count: 1, soonSeconds: nil))
     }
 
+    func testShortCountdownRollsRoundedMinutesOverToAnHour() {
+        XCTAssertEqual(shortCountdown(59 * 60), "59m")
+        XCTAssertEqual(shortCountdown(59 * 60 + 1), "1h")
+        XCTAssertEqual(shortCountdown(3599), "1h")
+        XCTAssertEqual(shortCountdown(3600), "1h")
+        XCTAssertEqual(shortCountdown(3601), "2h")
+    }
+
     func testFloorsLineSaysArmedOrWhenItArms() {
         let scheduling = decode(Scheduling.self, #"{"weekly_floors":[{"percent":50,"arms_in_seconds":0,"armed":true},{"percent":20,"arms_in_seconds":7200}]}"#)
         XCTAssertEqual(weeklyFloorsLine(scheduling), "50% armed · 20% arms in 2h")

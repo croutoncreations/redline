@@ -125,6 +125,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- The banked reset countdown in the Mac menu bar, iPhone, iPad and Android apps says "1h", not "60m", when just under an hour is left.
 - The Mac menu bar's Cursor usage times now read "1h" and "1d" instead of "60m" and "24h" just before the hour or day boundary.
 
 - `redline decision` and `POST /v1/providers/{account}/decision` now report `WAIT` with mode `paused` for a paused account. Before, they could report `RUN` although Redline would not dispatch anything.

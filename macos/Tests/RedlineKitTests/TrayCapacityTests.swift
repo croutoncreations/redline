@@ -32,6 +32,18 @@ struct TrayCapacityTests {
         #expect(TrayResetBadge(nil, status: .ok, now: now) == nil)
     }
 
+    @Test func roundedMinutesRollOverToAnHour() {
+        func expiry(_ seconds: Int) -> String? {
+            let snapshot = UsageSnapshot(short: nil, weekly: nil, allowances: [], source: nil, bankedResets: 1, bankedResetsExpireAt: stamp(seconds))
+            return TrayResetBadge(snapshot, status: .ok, now: now)?.expiry
+        }
+        #expect(expiry(59 * 60) == "59m")
+        #expect(expiry(59 * 60 + 1) == "1h")
+        #expect(expiry(3599) == "1h")
+        #expect(expiry(3600) == "1h")
+        #expect(expiry(3601) == "2h")
+    }
+
     @Test func partialBreakdownCannotOverrideSummary() throws {
         let partial = [BankedResetDetail(id: "a", expiresAt: stamp(60), resetsLeft: 1)]
         let balance = UsageSnapshot(short: nil, weekly: nil, allowances: [], source: nil, bankedResets: 2,
