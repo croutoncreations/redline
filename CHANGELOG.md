@@ -6,9 +6,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- iPhone and iPad now require an updated Redline desktop. They show Claude usage only from an optional local Claude Code status line, in view-only mode. Claude jobs, banked resets, Duet and Anthropic Console balances stay off the phone. Codex banked and announced resets remain available. Jobs with an external runtime or an ambiguous agent route stay on the Mac. Manage global scheduling on the Mac when any accounts or jobs are hidden.
+
 ### Added
 
+- Codex accounts can opt into local App Server usage and banked reset reads and redemption. Existing collectors stay unchanged by default. An optional Claude Code status line helper shows initial usage while Redline waits for a full sample.
+- Announced reset cards on iPhone and iPad link to the contributing trackers. With an older desktop, the card lists possible sources.
+
 - On iPhone and iPad, Redline may ask for an App Store rating after viewing at least three finished jobs and returning to Runs in a later session with new results. Demo sessions are excluded.
+
+- Raycast AI can now check allowance and scheduling status, find jobs and recent runs, and look up execution profiles for a disabled draft. The three tools are read-only and off by default. Redline Status and Raycast AI show when a scheduling decision was recorded and flag a missing dispatch policy.
+
+- Optional Raycast extension with Queue Redline Job, Search Redline Jobs, and Redline Status:
+  capture one-off jobs with explicit profiles and disabled drafts, inspect recent results and
+  delivery links, and view allowance and scheduler explanations with per-provider pause/resume.
+  Every disconnected command includes Redline download and setup instructions. The extension
+  connects to the existing local API and leaves dispatch decisions with the service.
+  The extension requires an updated service with a private launcher socket for API requests.
+  Search opens exact jobs and runs using short-lived, single-use browser codes. Run links
+  preserve unread activity until you select Mark as Read. Opening a run in Activity still
+  marks it read. The dashboard closes background streams and limits simultaneous live
+  connections in browsers that support Web Locks. A run paused at the account's usage limit shows
+  as "usage limit" in the extension and its AI search, not as failed.
+
 - Open a failed job to retry it with its saved settings. The Queue shows job IDs, searches by status, and supports `[` and `]` for paging. Compact navigation marks unread Activity.
 - Review opens while Hermes jobs load and explains when an existing Hermes job takes precedence over the draft prompt.
 
@@ -104,6 +126,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Fixed
 
 - Windows: notification commands, workspace hooks and Custom command harnesses keep their quotes. A quoted path or argument, including `bash -lc "..."`, reached `cmd.exe` with stray backslashes, so the command failed or received the wrong text.
+- iPhone and iPad no longer say "Eligible" for a paused account. The scheduling line now says it is paused, matching Android.
+- The reason an API credits account gives for holding work now states the configured `firesale_window` exactly. A 60 hour window read "within 2 days", though grants up to 60 hours from expiry were already being spent.
+- The Mac menu bar's Cursor usage times now read "1h" and "1d" instead of "60m" and "24h" just before the hour or day boundary.
+
+- `redline decision` and `POST /v1/providers/{account}/decision` now report `WAIT` with mode `paused` for a paused account. Before, they could report `RUN` although Redline would not dispatch anything.
+
+- The optional Claude Code status line helper now prints at most one decimal place, so floating-point noise no longer shows as `56.00000000000001%`.
+
+- The new dashboard's account sheet now says "View 1 job" instead of "View 1 jobs" when an account has a single job.
+- A job reviewed from the new dashboard's composer no longer gets a broken character at the end of its name when the 72-character limit falls inside an emoji.
+- `redline profile add` now rejects extra arguments. Before, `--file *.yaml` created only the first profile, silently ignored the other files and any flags after them, and reported success.
+- The phone web app no longer shows a pace surplus one point higher than the desktop dashboard: a 14% surplus read as "15% surplus".
+- The Android and iOS apps now state a configured API credits firesale window exactly. A 36h window read as "runs within 1 day of expiry"; it now reads "36 hours", matching the web dashboard.
+- The Mac app's API credits card no longer words a sample just under an hour or a day old as "60 mins ago" or "24 hrs ago"; it reads "1 hr ago" or "1 day ago".
 - The formatted log view in the web dashboard now shows Antigravity runs. Before, every line read
   only `event`, hiding the reply, tool calls and errors; you had to switch to the raw view.
 - A job waiting to resume after a usage limit now starts again when Claude Code can no longer open its earlier session. Current Claude Code versions report this in a form Redline did not recognize, so the job failed instead.

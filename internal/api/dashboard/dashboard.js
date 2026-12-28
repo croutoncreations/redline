@@ -42,6 +42,38 @@ const ACTIVITY_PREVIEW = 8;
 let profiles = [], profilesLoaded = false, taskTemplates = [], providerAccounts = [], providerCatalog = [], harnessCatalog = [], editingProfile = '', workspaceBeforeMuse = '', policyCatalog = {};
 let runtimeConnections = [], agentContexts = [], hermesDiscovery = null, editingRuntimeConnection = '', profileFormError = '', profileDiscoveryError = '';
 let latestDashboard = null, onboardingStep = 1, onboardingEvaluated = false, onboardingProfileID = '';
+// Tabs such as #Activity belong to the dashboard layout. Only #/ routes
+// address records. Leaving a record also cancels its outstanding requests.
+const recordRoute = () => location.hash.startsWith('#/') ? location.hash : '';
+let dashboardRoute = '', dashboardRouteRevision = 0, dashboardRouteError = '';
+
+// Fragments survive the local sign-in redirect without becoming API paths or credentials.
+// Apply each navigation once; live dashboard events must not reopen dismissed dialogs.
+async function applyDashboardRoute() {
+  if (!latestDashboard || dashboardRoute === recordRoute()) return;
+  dashboardRoute = recordRoute();
+  dashboardRouteError = '';
+  $('#error-banner').hidden = true;
+  const revision = ++dashboardRouteRevision;
+  const isCurrent = () => revision === dashboardRouteRevision && dashboardRoute === recordRoute();
+  for (const selector of ['#task-dialog', '#logs-dialog']) {
+    if ($(selector).open) $(selector).close();
+  }
+  if (!dashboardRoute) return;
+  try {
+    const match = dashboardRoute.match(/^#\/(jobs|runs)\/([^/]+)$/);
+    if (!match) throw new Error('Invalid link. Open a job or run from search again.');
+    const id = decodeURIComponent(match[2]);
+    if (!id.trim()) throw new Error('The link is missing a job or run ID.');
+    const opened = match[1] === 'jobs' ? await openTask(id, '', isCurrent) : await openLogs(id, { isCurrent, acknowledge: false });
+    if (opened === false && isCurrent()) dashboardRouteError = $('#error-banner').textContent;
+  } catch (error) {
+    if (!isCurrent()) return;
+    $('#error-banner').hidden = false;
+    dashboardRouteError = `Could not open Redline link: ${error.message}`;
+    $('#error-banner').textContent = dashboardRouteError;
+  }
+}
 const capacityCache = new Map();
 
 const onboardingStorage = {
@@ -411,7 +443,7 @@ async function considerFirstRun(data) {
   renderGettingStarted(data);
   if (onboardingEvaluated) return;
   onboardingEvaluated = true;
-  if (!data.tasks.length && !profiles.length && !onboardingStorage.get('dismissed') && !onboardingStorage.get('completed')) await openOnboarding(1);
+  if (!recordRoute() && !data.tasks.length && !profiles.length && !onboardingStorage.get('dismissed') && !onboardingStorage.get('completed')) await openOnboarding(1);
 }
 // name is the window's accessible name when the visible label does not say
 // which window it is (a Duet balance such as "$5.00 left").
@@ -1399,13 +1431,25 @@ function render(data) {
   $('#active-runs').textContent = data.health.active_runs;
   $('#updated-at').textContent = `Updated ${shortTime(data.generated_at)}`;
   renderHealth(data.health,data.attempts); renderFailure(data.tasks,data.runs,data.providers); renderTasks(data.tasks); renderRuns(data.runs,data.unread_runs || 0); renderAttempts(data.attempts);
-  $('#error-banner').hidden = true;
+  $('#error-banner').hidden = !dashboardRouteError;
+  if (dashboardRouteError) $('#error-banner').textContent = dashboardRouteError;
   layout?.afterRender(data, editing);
   // The first-run guide belongs to the control room, not the Efficiency page.
   if (!document.body.classList.contains('efficiency-page')) considerFirstRun(data).catch(() => {});
+  applyDashboardRoute();
 }
-async function openLogs(runID) {
-  const run = latestRuns.find(item => item.id === runID);
+async function openLogs(runID, { isCurrent = () => true, acknowledge = true } = {}) {
+  let run;
+  try {
+    run = latestRuns.find(item => item.id === runID) || await apiRequest(`/v1/runs/${encodeURIComponent(runID)}`);
+  } catch (error) {
+    if (isCurrent()) {
+      $('#error-banner').hidden = false;
+      $('#error-banner').textContent = `Could not open run: ${error.message}`;
+    }
+    return false;
+  }
+  if (!isCurrent()) return;
   currentRun = runID; currentLogView = 'formatted';
   $('#log-title').textContent = run ? (taskNames.get(run.task_id) || run.task_id) : runID;
   $('#log-context').textContent = run
@@ -1422,12 +1466,30 @@ async function openLogs(runID) {
   $('#logs-dialog').showModal();
   document.querySelectorAll('.log-tabs button[data-stream]').forEach(b => setToggleActive(b,b.dataset.stream === 'stdout'));
   document.querySelectorAll('[data-log-view]').forEach(b => setToggleActive(b,b.dataset.logView === currentLogView));
-  if (run && !run.activity_read_at && (run.state === 'completed' || run.state === 'failed')) {
-    apiRequest(`/v1/runs/${encodeURIComponent(runID)}/read`,{method:'POST'}).then(() => {
+  // A saved URL may be opened by another site, a reload, or browser history.
+  // Only an explicit dashboard action should acknowledge shared activity.
+  const mark = $('#mark-run-read');
+  const unread = !run.activity_read_at && (run.state === 'completed' || run.state === 'failed');
+  mark.hidden = !unread || acknowledge;
+  mark.disabled = false;
+  mark.textContent = 'Mark as Read';
+  async function markRead() {
+    if (mark.disabled || currentRun !== runID || !isCurrent()) return;
+    mark.disabled = true;
+    try {
+      await apiRequest(`/v1/runs/${encodeURIComponent(runID)}/read`, {method:'POST'});
       run.activity_read_at = new Date().toISOString();
+      if (currentRun === runID) mark.hidden = true;
       refresh();
-    }).catch(() => {});
+    } catch {
+      if (currentRun !== runID || !isCurrent()) return;
+      mark.disabled = false;
+      mark.hidden = false;
+      mark.textContent = 'Could not mark as read. Retry';
+    }
   }
+  mark.onclick = markRead;
+  if (unread && acknowledge) markRead();
   await loadLog('stdout');
 }
 function logUsage(usage = {}) {
@@ -1543,13 +1605,14 @@ let logRequestID = 0;
 async function loadLog(stream) {
   const requestID = ++logRequestID;
   const output = $('#log-content'); output.textContent = 'Loading…';
+  const runID = currentRun;
   try {
-    const response = await fetch(`/v1/runs/${encodeURIComponent(currentRun)}/logs?stream=${stream}&tail_bytes=100000`), data = await response.json();
-    if (requestID !== logRequestID) return;
+    const response = await fetch(`/v1/runs/${encodeURIComponent(runID)}/logs?stream=${stream}&tail_bytes=100000`), data = await response.json();
+    if (requestID !== logRequestID || currentRun !== runID || !$('#logs-dialog').open) return;
     if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
     currentLogContent = data.content || '';
     renderLogContent();
-  } catch (error) { if (requestID === logRequestID) output.textContent = `Log unavailable: ${error.message}`; }
+  } catch (error) { if (requestID === logRequestID && currentRun === runID && $('#logs-dialog').open) output.textContent = `Log unavailable: ${error.message}`; }
 }
 function durationInput(nanos) {
   if (!nanos) return '';
@@ -2278,11 +2341,14 @@ async function updateTaskRuntimeJobs(selected='') {
     status.textContent=`Could not load Hermes jobs: ${error.message}`;
   }
 }
-async function openTask(id='', profileID='') {
+async function openTask(id='', profileID='', isCurrent = () => true) {
   try {
-    await Promise.all([loadProfiles(),loadTaskTemplates(),loadRuntimeConfiguration()]); showTaskError(''); $('#task-form').reset(); $('#task-id').value = id;
+    await Promise.all([loadProfiles(),loadTaskTemplates(),loadRuntimeConfiguration()]);
+    if (!isCurrent()) return;
     let task = null;
     if (id) task = await apiRequest(`/v1/tasks/${encodeURIComponent(id)}`);
+    if (!isCurrent()) return;
+    showTaskError(''); $('#task-form').reset(); $('#task-id').value = id;
     $('#task-dialog-title').textContent = task ? 'Manage scheduled job' : 'New scheduled job';
     $('#task-template-field').hidden = !!task;
     $('#task-template').innerHTML = '<option value="">Blank job</option>' + taskTemplates.map(template => `<option value="${escapeHTML(template.id)}">${escapeHTML(template.name)}</option>`).join('');
@@ -2311,7 +2377,7 @@ async function openTask(id='', profileID='') {
     $('#toggle-task').dataset.action = task?.enabled ? 'disable' : 'enable';
     $('#task-dialog').showModal();
     layout?.taskOpened(id);
-  } catch (error) { $('#error-banner').hidden = false; $('#error-banner').textContent = `Could not open job: ${error.message}`; }
+  } catch (error) { if (isCurrent()) { $('#error-banner').hidden = false; $('#error-banner').textContent = `Could not open job: ${error.message}`; } return false; }
 }
 function applyTaskTemplate() {
   const template = taskTemplates.find(item => item.id === $('#task-template').value);
@@ -2634,26 +2700,91 @@ async function deleteTask() {
   try { await apiRequest(`/v1/tasks/${encodeURIComponent(id)}`,{method:'DELETE'}); $('#task-dialog').close(); await refresh(); }
   catch (error) { showTaskError(error.message); }
 }
-async function refresh() {
-  const button = $('#refresh'); button.disabled = true;
+async function refresh(poll = null) {
+  const button = $('#refresh');
+  if (!poll) button.disabled = true;
   try {
     const response = await fetch('/v1/dashboard',{headers:{Accept:'application/json'}}), data = await response.json();
     if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
-    render(data);
+    if (!poll || poll === liveConnection) render(data);
     return '';
   } catch (error) {
+    if (poll && poll !== liveConnection) return '';
     $('#error-banner').hidden = false; $('#error-banner').textContent = `Dashboard refresh failed: ${error.message}`;
     return error.message;
-  } finally { button.disabled = false; }
+  } finally { if (!poll) button.disabled = false; }
+}
+// Hidden tabs must release their HTTP/1 connection. The server sends a
+// fresh snapshot immediately on reconnect, including after a bfcache restore.
+let liveConnection = null;
+function disconnectLive() {
+  const connection = liveConnection;
+  liveConnection = null;
+  connection?.stream?.close();
+  clearTimeout(connection?.retry);
+  connection?.release?.();
 }
 function connectLive() {
-  const stream = new EventSource('/v1/dashboard/events'), pill = $('#live-pill');
-  stream.onopen = () => { pill.className = 'live-pill'; pill.innerHTML = '<i></i><span>live</span>'; };
-  stream.addEventListener('dashboard', event => { try { render(JSON.parse(event.data)); } catch (_) {} });
-  stream.onerror = () => { pill.className = 'live-pill offline'; pill.innerHTML = '<i></i><span>reconnecting</span>'; };
+  if (document.hidden) return disconnectLive();
+  if (liveConnection) return;
+  const connection = liveConnection = {};
+  // Several windows may all be visible. Reserve one streaming connection
+  // per origin and use short requests elsewhere, leaving room for navigation.
+  if (!navigator.locks) return startStream(connection);
+  navigator.locks.request('redline-dashboard-live', { ifAvailable: true }, lock => {
+    if (connection !== liveConnection) return;
+    if (!lock) {
+      const pill = $('#live-pill');
+      pill.className = 'live-pill';
+      pill.textContent = 'polling';
+      connection.retry = setTimeout(async () => {
+        if (connection !== liveConnection) return;
+        await refresh(connection);
+        if (connection !== liveConnection) return;
+        disconnectLive();
+        connectLive();
+      }, 10000);
+      return;
+    }
+    startStream(connection);
+    return new Promise(resolve => { connection.release = resolve; });
+  }).catch(() => {
+    // Some browsing contexts expose the API but restrict lock access.
+    if (connection === liveConnection && !connection.stream) startStream(connection);
+  });
 }
+function startStream(connection) {
+  const stream = new EventSource('/v1/dashboard/events'), pill = $('#live-pill');
+  connection.stream = stream;
+  stream.onopen = () => {
+    if (liveConnection !== connection) return;
+    pill.className = 'live-pill'; pill.innerHTML = '<i></i><span>live</span>';
+  };
+  stream.addEventListener('dashboard', event => {
+    if (liveConnection !== connection) return;
+    try { render(JSON.parse(event.data)); } catch (_) {}
+  });
+  stream.onerror = () => {
+    if (liveConnection !== connection) return;
+    pill.className = 'live-pill offline'; pill.innerHTML = '<i></i><span>reconnecting</span>';
+    // EventSource retries transient disconnects itself. A terminal error
+    // must also release the lock so another window can take over.
+    if (stream.readyState === 2) {
+      disconnectLive();
+      const waiting = liveConnection = {};
+      waiting.retry = setTimeout(() => {
+        if (liveConnection !== waiting) return;
+        disconnectLive();
+        connectLive();
+      }, 10000);
+    }
+  };
+}
+document.addEventListener('visibilitychange', connectLive);
+window.addEventListener('pagehide', disconnectLive);
+window.addEventListener('pageshow', connectLive);
 
-$('#refresh').addEventListener('click',refresh);
+$('#refresh').addEventListener('click',() => refresh());
 $('#new-task').addEventListener('click',async () => {
   try {
     await loadProfiles(true);
@@ -2895,4 +3026,5 @@ function labelHelpIcons(root = document) {
 labelHelpIcons();
 new MutationObserver(() => labelHelpIcons()).observe(document.body, { childList: true, subtree: true });
 
+window.addEventListener('hashchange', applyDashboardRoute);
 refresh(); connectLive();

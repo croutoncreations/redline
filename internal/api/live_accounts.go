@@ -37,7 +37,16 @@ func (s *Server) applyAccounts(next config.Config, save func() error) error {
 	// Waits for any admission or redemption that has passed its last check,
 	// so a reset request recorded just before this is seen here.
 	s.accountGate.Lock()
-	err := s.checkLeaving(leaving, next)
+	// A transport switch keeps the same login and firesale, but must not
+	// redirect an unresolved redemption to another service.
+	guarded := slices.Clone(leaving)
+	after := allAccountSettings(next)
+	for id, old := range allAccountSettings(before) {
+		if current, ok := after[id]; ok && sameLogin(old, current) && current.CodexAppServer != old.CodexAppServer {
+			guarded = append(guarded, id)
+		}
+	}
+	err := s.checkLeaving(guarded, next)
 	// A removal while stopped, or a previous cleanup failure, can leave
 	// saved automation behind. Never activate a newly added ID with it.
 	// Existing accounts (including disabled ones) keep their settings.
@@ -111,22 +120,23 @@ func (s *Server) applyAccounts(next config.Config, save func() error) error {
 	return nil
 }
 
+func allAccountSettings(cfg config.Config) map[string]config.Provider {
+	accounts := maps.Clone(cfg.Providers)
+	if accounts == nil {
+		accounts = map[string]config.Provider{}
+	}
+	for id, account := range cfg.DisabledAccounts {
+		accounts[id] = account.ProviderConfig()
+	}
+	return accounts
+}
+
 // leavingLogins lists accounts, on or off, that next removes or points at
 // another login. Switching an account off keeps its login.
 func leavingLogins(before, next config.Config) []string {
-	all := func(cfg config.Config) map[string]config.Provider {
-		accounts := maps.Clone(cfg.Providers)
-		if accounts == nil {
-			accounts = map[string]config.Provider{}
-		}
-		for id, account := range cfg.DisabledAccounts {
-			accounts[id] = account.ProviderConfig()
-		}
-		return accounts
-	}
-	after := all(next)
+	after := allAccountSettings(next)
 	var ids []string
-	for id, old := range all(before) {
+	for id, old := range allAccountSettings(before) {
 		if now, ok := after[id]; !ok || !sameLogin(old, now) {
 			ids = append(ids, id)
 		}
@@ -218,7 +228,7 @@ func (s *Server) holdAccount(id string, was config.Provider) (release func(), er
 func (s *Server) holdForRedemption(ctx context.Context, id string, was config.Provider, trigger string) (release func(), err error) {
 	s.accountGate.RLock()
 	now, ok := s.cfg().Providers[id]
-	if !ok || !sameLogin(was, now) || was.EffectiveUsageSource() != now.EffectiveUsageSource() {
+	if !ok || !sameLogin(was, now) || was.CodexAppServer != now.CodexAppServer || was.EffectiveUsageSource() != now.EffectiveUsageSource() {
 		s.accountGate.RUnlock()
 		return nil, fmt.Errorf("%w: account %q was changed or switched off meanwhile", store.ErrConflict, id)
 	}
@@ -334,12 +344,16 @@ func (s *Server) reloadAccounts(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, response)
 }
 
-// dashboardData builds the dashboard, starting again if accounts changed
-// underneath it: a half-old, half-new view fails on the missing account.
 func (s *Server) dashboardData(ctx context.Context) (dashboardResponse, error) {
+	return s.dashboardDataForFields(ctx, nil)
+}
+
+// dashboardDataForFields builds the dashboard, starting again if accounts changed
+// underneath it: a half-old, half-new view fails on the missing account.
+func (s *Server) dashboardDataForFields(ctx context.Context, fields map[string]bool) (dashboardResponse, error) {
 	for {
 		live := s.live.Load()
-		result, err := s.buildDashboard(ctx)
+		result, err := s.buildDashboard(ctx, fields)
 		if err == nil || ctx.Err() != nil || s.live.Load() == live {
 			return result, err
 		}

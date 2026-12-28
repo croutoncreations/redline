@@ -39,7 +39,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer os.RemoveAll(root)
-	env, err := demo.CreateForProvider(context.Background(), "multi-account", "claude-main", root, time.Now())
+	env, err := demo.CreateForProvider(context.Background(), "multi-account", "codex-main", root, time.Now())
 	if err != nil {
 		log.Fatal(err)
 	}

@@ -21,6 +21,7 @@ import (
 	"github.com/croutoncreations/redline/internal/decision"
 	"github.com/croutoncreations/redline/internal/domain"
 	"github.com/croutoncreations/redline/internal/duet"
+	"github.com/croutoncreations/redline/internal/nativeusage"
 	"github.com/croutoncreations/redline/internal/primer"
 	"github.com/croutoncreations/redline/internal/resetsignal"
 	"github.com/croutoncreations/redline/internal/scheduler"
@@ -119,9 +120,10 @@ type dashboardPendingReset struct {
 	ExpectedBy      time.Time `json:"expected_by"`
 	WindowCertainty string    `json:"window_certainty,omitempty"`
 	// Source is the announcing account's handle ("thsottiaux"), when known.
-	Source          string `json:"source,omitempty"`
-	URL             string `json:"url,omitempty"`
-	AnnouncementKey string `json:"announcement_key"`
+	Source          string   `json:"source,omitempty"`
+	Feeds           []string `json:"feeds,omitempty"`
+	URL             string   `json:"url,omitempty"`
+	AnnouncementKey string   `json:"announcement_key"`
 	// Firesale is true while this account runs a firesale for this reset.
 	Firesale bool `json:"firesale"`
 }
@@ -135,10 +137,27 @@ func pendingResetFor(state *resetsignal.State, id, provider string, now time.Tim
 	a := state.Announcement
 	pending := &dashboardPendingReset{
 		Kind: string(a.Kind), ExpectedBy: a.WindowEnd.UTC(), WindowCertainty: string(a.WindowCertainty),
-		Source: a.Account, URL: a.URL, AnnouncementKey: a.Key,
+		Source: a.Account, URL: a.URL, AnnouncementKey: a.Key, Feeds: slices.Clone(a.Feeds),
 	}
 	pending.Firesale = state.Firesale.Active && state.Firesale.AnnouncementKey == a.Key && slices.Contains(state.Firesale.Providers, id)
 	return pending
+}
+
+// showStatusLine supplies a display-only reading before the first complete
+// sample. It never replaces grant or model data and never enters the store.
+func (item *dashboardProvider) showStatusLine(ctx context.Context, p config.Provider, source nativeusage.ClaudeStatusLine) {
+	if item.Snapshot != nil || p.ClaudeStatusLineFile == "" {
+		return
+	}
+	reading, _, err := source.Fetch(ctx, p)
+	if err != nil {
+		return
+	}
+	reading.Account = item.ID
+	reading.SourceStale = true
+	item.Snapshot = &reading
+	item.SnapshotStale = true
+	item.Error = "Claude Code status line only. Waiting for full usage before scheduling."
 }
 
 // accountStatus condenses one account's collection state into a word every
@@ -290,19 +309,36 @@ func (s *Server) serveDashboardFile(w http.ResponseWriter, name, contentType str
 	_, _ = w.Write(contents)
 }
 
-func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
+// A phone's dashboard is a usage feed. Other reads (jobs, activity, and
+// notifications) go through their own scoped routes. Apply this allowlist
+// even to an unqualified dashboard request and to every stream subscription.
+func dashboardRequestFields(r *http.Request) (map[string]bool, error) {
 	fields, err := parseDashboardFields(r.URL.Query().Get("fields"))
+	if err != nil || !iosScoped(r) {
+		return fields, err
+	}
+	selected := make(map[string]bool)
+	for _, key := range []string{"providers", "cursor_usage", "scheduler", "health", "demo", "host_os"} {
+		if fields == nil || fields[key] {
+			selected[key] = true
+		}
+	}
+	return selected, nil
+}
+
+func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
+	fields, err := dashboardRequestFields(r)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, problem{Error: err.Error()})
 		return
 	}
-	result, err := s.dashboardData(r.Context())
+	result, err := s.dashboardDataForFields(r.Context(), fields)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	if fields != nil {
-		writeJSON(w, http.StatusOK, selectDashboardFields(result, fields))
+		writeJSON(w, http.StatusOK, s.dashboardFieldsFor(r, result, fields))
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
@@ -433,7 +469,7 @@ func (s *Server) dashboardEvents(w http.ResponseWriter, r *http.Request) {
 	// The stream is where trimming compounds: it re-sends the whole read model
 	// every few seconds, so a client that renders only providers should not
 	// receive every run each time.
-	fields, fieldsErr := parseDashboardFields(r.URL.Query().Get("fields"))
+	fields, fieldsErr := dashboardRequestFields(r)
 	if fieldsErr != nil {
 		writeJSON(w, http.StatusBadRequest, problem{Error: fieldsErr.Error()})
 		return
@@ -449,13 +485,13 @@ func (s *Server) dashboardEvents(w http.ResponseWriter, r *http.Request) {
 		if principal.deviceID != "" && !s.deviceSessionActive(r.Context(), principal.token) {
 			return errDeviceRevoked
 		}
-		result, err := s.dashboardData(r.Context())
+		result, err := s.dashboardDataForFields(r.Context(), fields)
 		if err != nil {
 			return err
 		}
 		var body any = result
 		if fields != nil {
-			body = selectDashboardFields(result, fields)
+			body = s.dashboardFieldsFor(r, result, fields)
 		}
 		payload, err := json.Marshal(body)
 		if err != nil {
@@ -488,7 +524,7 @@ func (s *Server) dashboardEvents(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) buildDashboard(ctx context.Context) (dashboardResponse, error) {
+func (s *Server) buildDashboard(ctx context.Context, fields map[string]bool) (dashboardResponse, error) {
 	maxSnapshotAge, err := s.cfg().SnapshotAge()
 	if err != nil {
 		return dashboardResponse{}, err
@@ -502,6 +538,11 @@ func (s *Server) buildDashboard(ctx context.Context) (dashboardResponse, error) 
 		Providers: make([]dashboardProvider, 0, len(s.cfg().Providers)),
 		Tasks:     make([]dashboardTask, 0), Runs: make([]domain.Run, 0), Attempts: make([]domain.DispatchAttempt, 0),
 	}
+	scoped := iosScopedContext(ctx)
+	if scoped {
+		// Per-provider scheduler entries can carry private decisions and errors.
+		result.Scheduler = scheduler.Status{Enabled: result.Scheduler.Enabled}
+	}
 	if s.cfg().ResetSignals.Enabled {
 		state := s.ResetSignalState()
 		result.ResetSignal = &state
@@ -514,18 +555,39 @@ func (s *Server) buildDashboard(ctx context.Context) (dashboardResponse, error) 
 			result.Scheduler.NextCycleAt = &next
 		}
 	}
+	if len(fields) == 1 && fields["demo"] {
+		return result, nil
+	}
 	result.Health, err = s.cachedDashboardHealth(ctx)
 	if err != nil {
 		return dashboardResponse{}, err
 	}
 
-	providerIDs := make([]string, 0, len(s.cfg().Providers))
-	for id := range s.cfg().Providers {
+	providers := s.cfg().Providers
+	providerIDs := make([]string, 0, len(providers))
+	for id := range providers {
 		providerIDs = append(providerIDs, id)
 	}
 	sort.Strings(providerIDs)
 	for _, id := range providerIDs {
-		configured := s.cfg().Providers[id]
+		configured := providers[id]
+		if scoped && iosRestricted(configured.Provider) {
+			// Build a new card from the profile's local report only. Never reuse a
+			// stored snapshot, collector error, banked reset, or scheduling state.
+			if strings.EqualFold(configured.Provider, "claude") && configured.ClaudeStatusLineFile != "" {
+				source := nativeusage.ClaudeStatusLine{Now: s.now, MaxAge: maxSnapshotAge}
+				if reading, _, readErr := source.Fetch(ctx, configured); readErr == nil {
+					reading.Account = id
+					result.Providers = append(result.Providers, dashboardProvider{
+						ID: id, Provider: "claude", Label: configured.Label,
+						Snapshot: &reading, SnapshotStale: true, AccountStatus: "stale",
+						UsageSource: usage.Status{Active: source.Name()},
+						Error:       "Claude Code status line only. View only on iPhone.",
+					})
+				}
+			}
+			continue
+		}
 		if configured.IsDuet() && duet.Expired(s.now()) {
 			continue
 		}
@@ -589,6 +651,7 @@ func (s *Server) buildDashboard(ctx context.Context) (dashboardResponse, error) 
 		if snapshotErr != nil {
 			if errors.Is(snapshotErr, store.ErrNotFound) {
 				item.Error = "No usage snapshot has been collected yet."
+				item.showStatusLine(ctx, configured, nativeusage.ClaudeStatusLine{Now: s.now, MaxAge: maxSnapshotAge})
 			} else {
 				item.Error = snapshotErr.Error()
 			}
@@ -611,6 +674,9 @@ func (s *Server) buildDashboard(ctx context.Context) (dashboardResponse, error) 
 				// updates blocked upstream), however recently we asked.
 				item.SnapshotStale = true
 				item.Error = "OpenUsage reports this account's usage as out of date."
+				if configured.CodexAppServer {
+					item.Error = "Codex App Server did not confirm available usage. Check the active workspace and limits."
+				}
 			}
 		}
 		if primer.Supported(s.primer.Kind(id)) {
@@ -675,34 +741,43 @@ func (s *Server) buildDashboard(ctx context.Context) (dashboardResponse, error) 
 	orderDashboardProviders(result.Providers, s.now())
 	sort.Slice(result.Attempts, func(i, j int) bool { return result.Attempts[i].CompletedAt.After(result.Attempts[j].CompletedAt) })
 
-	tasks, err := s.store.ListTasks(ctx)
-	if err != nil {
-		return dashboardResponse{}, err
-	}
-	for _, task := range tasks {
-		profile, profileErr := s.store.GetProfile(ctx, task.ExecutionProfileID)
-		if profileErr != nil {
-			return dashboardResponse{}, profileErr
+	// Skip the per-job profile lookups and history reads for lightweight clients.
+	if fields == nil || fields["tasks"] {
+		tasks, err := s.store.ListTasks(ctx)
+		if err != nil {
+			return dashboardResponse{}, err
 		}
-		result.Tasks = append(result.Tasks, dashboardTask{
-			ID: task.ID, Name: task.Name, Priority: task.Priority, Type: task.Type, State: task.State, Enabled: task.Enabled,
-			ExecutionProfileID: task.ExecutionProfileID, ProviderAccountID: profile.ProviderAccountID,
-			HarnessType: profile.HarnessType, Model: profile.Model, WorkspaceProvider: profile.WorkspaceProvider,
-			MinInterval: task.MinInterval, FiresaleMinInterval: task.FiresaleMinInterval, RequireRepoChange: task.RequireRepoChange,
-			DispatchTier:  task.DispatchTier,
-			LastStartedAt: task.LastStartedAt, LastCompletedAt: task.LastCompletedAt,
-			RetryNotBefore: task.RetryNotBefore, ResumeRunID: resumeRunForDisplay(task),
-		})
+		for _, task := range tasks {
+			profile, profileErr := s.store.GetProfile(ctx, task.ExecutionProfileID)
+			if profileErr != nil {
+				return dashboardResponse{}, profileErr
+			}
+			result.Tasks = append(result.Tasks, dashboardTask{
+				ID: task.ID, Name: task.Name, Priority: task.Priority, Type: task.Type, State: task.State, Enabled: task.Enabled,
+				ExecutionProfileID: task.ExecutionProfileID, ProviderAccountID: profile.ProviderAccountID,
+				HarnessType: profile.HarnessType, Model: profile.Model, WorkspaceProvider: profile.WorkspaceProvider,
+				MinInterval: task.MinInterval, FiresaleMinInterval: task.FiresaleMinInterval, RequireRepoChange: task.RequireRepoChange,
+				DispatchTier:  task.DispatchTier,
+				LastStartedAt: task.LastStartedAt, LastCompletedAt: task.LastCompletedAt,
+				RetryNotBefore: task.RetryNotBefore, ResumeRunID: resumeRunForDisplay(task),
+			})
+		}
 	}
-	result.Runs, err = s.store.ListRuns(ctx, 20)
-	if err != nil {
-		return dashboardResponse{}, err
+	if fields == nil || fields["runs"] {
+		result.Runs, err = s.store.ListRuns(ctx, 20)
+		if err != nil {
+			return dashboardResponse{}, err
+		}
 	}
-	result.UnreadRuns, err = s.store.UnreadRunActivityCount(ctx)
-	if err != nil {
-		return dashboardResponse{}, err
+	if fields == nil || fields["unread_runs"] {
+		result.UnreadRuns, err = s.store.UnreadRunActivityCount(ctx)
+		if err != nil {
+			return dashboardResponse{}, err
+		}
 	}
-	result.CursorUsage = s.cursorUsageSnapshot()
+	if fields == nil || fields["cursor_usage"] {
+		result.CursorUsage = s.cursorUsageSnapshot()
+	}
 	return result, nil
 }
 
@@ -744,4 +819,12 @@ func upperFirst(text string) string {
 		return text
 	}
 	return string(unicode.ToUpper(first)) + text[size:]
+}
+
+func (s *Server) dashboardFieldsFor(r *http.Request, result dashboardResponse, fields map[string]bool) map[string]any {
+	selected := selectDashboardFields(result, fields)
+	if iosScoped(r) && fields["scheduler"] && !s.iosGlobalScheduling(r.Context()) {
+		delete(selected, "scheduler")
+	}
+	return selected
 }

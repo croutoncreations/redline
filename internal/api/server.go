@@ -163,6 +163,7 @@ type Server struct {
 	loopWorkers       sync.WaitGroup
 	startMu           sync.Mutex
 	started           bool
+	launches          dashboardLaunches
 	pairingMu         sync.Mutex
 	pairing           map[string]time.Time
 	// redeemed remembers a spent token for a short while after the fact, so
@@ -406,6 +407,9 @@ func newServer(
 	}
 	if service, ok := notifier.(notification.Service); ok {
 		server.push = service.Push
+		if server.push != nil {
+			server.push.AllowIOS = server.iosNotificationAllowed
+		}
 	}
 	credentials := nativeusage.NewDefaultCredentials()
 	server.redeemer = nativeusage.NewRedeemer(credentials)
@@ -489,6 +493,7 @@ func newServer(
 	mux.HandleFunc("GET /v1/health", server.health)
 	mux.HandleFunc("GET /v1/health/details", server.healthDetails)
 	mux.HandleFunc("GET /v1/dashboard", server.dashboard)
+	mux.HandleFunc("POST /v1/dashboard/launch", server.createDashboardLaunch)
 	mux.HandleFunc("GET /v1/accounts", server.listAccounts)
 	mux.HandleFunc("POST /v1/accounts", server.createAccount)
 	mux.HandleFunc("POST /v1/accounts/reload", server.reloadAccounts)
@@ -636,6 +641,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, problem{Error: "cross-origin Redline API requests are not allowed"})
 		return
 	}
+	if s.serveDashboardLaunch(w, r) {
+		return
+	}
 	if publicPairingRequest(r) {
 		s.mux.ServeHTTP(w, r)
 		return
@@ -678,6 +686,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodDelete && strings.HasPrefix(r.URL.EscapedPath(), "/v1/relay/devices/") && !validRelayActivationRequestPath(r) {
 		writeJSON(w, http.StatusBadRequest, problem{Code: "invalid_request", Error: "activation id is malformed"})
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/v1/ios/") {
+		s.serveIOS(w, r)
 		return
 	}
 	s.mux.ServeHTTP(w, r)
@@ -1301,7 +1313,7 @@ func (s *Server) usageMonitorStatus(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "dashboard_launch": "v1"})
 }
 
 func (s *Server) healthDetails(w http.ResponseWriter, r *http.Request) {
@@ -1332,8 +1344,16 @@ func (s *Server) listNotifications(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, problem{Error: "after_id must be a nonnegative int64"})
 			return
 		}
-		deliveries, err = s.store.ListNotificationDeliveriesAfter(r.Context(), afterID, limit)
+		if iosScoped(r) {
+			deliveries, err = s.iosDeliveries(r.Context(), afterID, limit)
+		} else {
+			deliveries, err = s.store.ListNotificationDeliveriesAfter(r.Context(), afterID, limit)
+		}
 	} else {
+		if iosScoped(r) {
+			s.iosLatestDelivery(w, r)
+			return
+		}
 		deliveries, err = s.store.ListNotificationDeliveries(r.Context(), limit)
 	}
 	if err != nil {
@@ -1701,8 +1721,15 @@ func (s *Server) providerDecision(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	paused, err := s.store.ProviderPaused(r.Context(), providerID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
 	// The budget read stays visible, but the decision is what dispatch does.
-	if reason := config.RunLoginUnknown(s.cfg().Providers[providerID]); reason != "" {
+	if paused {
+		result.Decision, result.Mode, result.Reason = decision.Wait, decision.ModePaused, "provider is paused"
+	} else if reason := config.RunLoginUnknown(s.cfg().Providers[providerID]); reason != "" {
 		result.Decision, result.Mode, result.Reason = decision.Wait, decision.ModeLoginUnknown, reason
 	}
 	writeJSON(w, http.StatusOK, decisionResponse{Snapshot: snapshot, Result: result})
@@ -2176,6 +2203,10 @@ func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	if iosScoped(r) {
+		s.listIOSTasks(w, r, tasks)
+		return
+	}
 	writeJSON(w, http.StatusOK, tasks)
 }
 
@@ -2300,6 +2331,18 @@ func (s *Server) taskControl(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, problem{Error: "unknown task control"})
 		return
 	}
+	if iosScoped(r) {
+		profile, resumeID, err := s.iosTaskBinding(r.Context(), r.PathValue("task"))
+		if err == nil {
+			err = s.store.SetTaskControlForProfile(r.Context(), r.PathValue("task"), control, s.now(), profile, resumeID)
+		}
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"updated": true})
+		return
+	}
 	if err := s.store.SetTaskControl(r.Context(), r.PathValue("task"), control, s.now()); err != nil {
 		writeError(w, err)
 		return
@@ -2396,6 +2439,14 @@ func (s *Server) providerCandidates(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	if iosScoped(r) {
+		visible, err := s.iosTaskAccounts(r.Context(), tasks)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		tasks = slices.DeleteFunc(tasks, func(t domain.Task) bool { return visible[t.ID] != providerID })
+	}
 	response := candidatesResponse{GeneratedAt: s.now().UTC(), ProviderAccountID: providerID,
 		Candidates: make([]candidateView, 0, len(tasks))}
 	snapshot, _, err := s.store.LatestSnapshot(r.Context(), providerID, configured.Provider)
@@ -2489,6 +2540,10 @@ func (s *Server) dispatchTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	if iosScoped(r) && !s.iosTaskMatches(r.Context(), task, profile) {
+		writeError(w, store.ErrNotFound)
+		return
+	}
 	if !task.Enabled || task.State != domain.Queued {
 		reason := "task is disabled"
 		if task.Enabled {
@@ -2520,6 +2575,14 @@ func (s *Server) dispatchTask(w http.ResponseWriter, r *http.Request) {
 	status := http.StatusOK
 	if admitted {
 		status = http.StatusAccepted
+	}
+	if iosScoped(r) {
+		result := map[string]any{"result": map[string]any{"decision": response.Result.Decision, "mode": response.Result.Mode, "reason": response.Result.Reason}}
+		if response.Run != nil {
+			result["run"] = map[string]string{"id": response.Run.ID}
+		}
+		writeJSON(w, status, result)
+		return
 	}
 	writeJSON(w, status, response)
 }
@@ -2675,6 +2738,9 @@ func (s *Server) dispatchCore(
 	if !configured {
 		return response, false, fmt.Errorf("provider %q is not configured", request.ProviderAccountID)
 	}
+	if iosScopedContext(ctx) && iosRestricted(configuredProvider.Provider) {
+		return response, false, store.ErrNotFound
+	}
 	// Every dispatch path (automatic, manual, a requested task) passes here.
 	// A run on an account whose login is unknown would start as the default
 	// login and spend its allowance, whatever this account's numbers say.
@@ -2744,6 +2810,9 @@ func (s *Server) dispatchCore(
 	}
 	if err != nil {
 		return response, false, err
+	}
+	if iosScopedContext(ctx) && (!s.iosTaskMatches(ctx, task, profile) || profile.ProviderAccountID != request.ProviderAccountID) {
+		return response, false, store.ErrNotFound
 	}
 	// Checked again before admission: a profile saved before the account
 	// was bound to a directory must not spend another login's allowance.
@@ -3521,7 +3590,16 @@ func (s *Server) listRunCompletions(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	runs, err := s.store.ListRuns(r.Context(), limit)
+	var accept func(domain.Run) bool
+	if iosScoped(r) {
+		var err error
+		accept, err = s.iosRunFilter(r.Context())
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+	}
+	runs, err := s.store.ListRunsMatching(r.Context(), limit, accept)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -3535,10 +3613,17 @@ func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	if iosScoped(r) && !s.iosRunVisible(r.Context(), run) {
+		writeError(w, store.ErrNotFound)
+		return
+	}
 	writeJSON(w, http.StatusOK, run)
 }
 
 func (s *Server) markRunActivityRead(w http.ResponseWriter, r *http.Request) {
+	if !s.iosCheckRun(w, r) {
+		return
+	}
 	if err := s.store.MarkRunActivityRead(r.Context(), r.PathValue("run"), s.now()); err != nil {
 		writeError(w, err)
 		return
@@ -3547,7 +3632,17 @@ func (s *Server) markRunActivityRead(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) markAllRunActivityRead(w http.ResponseWriter, r *http.Request) {
-	if err := s.store.MarkAllRunActivityRead(r.Context(), s.now()); err != nil {
+	var err error
+	if iosScoped(r) {
+		var accept func(domain.Run) bool
+		accept, err = s.iosRunFilter(r.Context())
+		if err == nil {
+			err = s.store.MarkMatchingRunActivityRead(r.Context(), s.now(), accept)
+		}
+	} else {
+		err = s.store.MarkAllRunActivityRead(r.Context(), s.now())
+	}
+	if err != nil {
 		writeError(w, err)
 		return
 	}
@@ -3555,6 +3650,9 @@ func (s *Server) markAllRunActivityRead(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) listRunEvents(w http.ResponseWriter, r *http.Request) {
+	if !s.iosCheckRun(w, r) {
+		return
+	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	events, err := s.store.ListRunEvents(r.Context(), r.PathValue("run"), limit)
 	if err != nil {
@@ -3568,6 +3666,10 @@ func (s *Server) getRunLogs(w http.ResponseWriter, r *http.Request) {
 	run, err := s.store.GetRun(r.Context(), r.PathValue("run"))
 	if err != nil {
 		writeError(w, err)
+		return
+	}
+	if iosScoped(r) && !s.iosRunVisible(r.Context(), run) {
+		writeError(w, store.ErrNotFound)
 		return
 	}
 	stream := r.URL.Query().Get("stream")
