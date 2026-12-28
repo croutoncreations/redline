@@ -10,14 +10,17 @@ Each session runs on the macOS host so Go and native Swift builds use the same
 toolchains as the installed app. DevX assigns an isolated API port, while
 `.devx/redline.dev.yaml` keeps the session's SQLite database and run artifacts
 inside that worktree's ignored `.redline/` directory. The development scheduler
-and background usage monitor are disabled.
+and background usage monitor are disabled. The service runs an ignored copy,
+`.devx/redline.yaml`, because it moves accounts from its config file into
+`accounts.yaml`. To start again from the tracked file, delete that copy and
+`.devx/accounts.yaml`.
 
 The `service` window starts the API automatically. From its shell pane:
 
 ```bash
 .devx/open_dashboard.sh
 go run ./cmd/redline \
-  --config .devx/redline.dev.yaml \
+  --config .devx/redline.yaml \
   --api "$REDLINE_DEV_API" \
   health
 ```

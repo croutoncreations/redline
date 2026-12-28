@@ -68,7 +68,8 @@ async function existingCardsHTML(page, load, withAccount) {
   const dashboard = dashboardFixture();
   dashboard.providers.push(cursorProviderFixture());
   if (withAccount) dashboard.providers.push(apiCreditsProviderFixture());
-  await load(page, { dashboard });
+  // Both renders must format the same elapsed sample time, even on a slow worker.
+  await load(page, { dashboard, fixedTime: true });
   const html = {};
   for (const id of ['claude-main', 'codex-main', 'cursor-main']) {
     const card = page.locator(`[data-provider-id="${id}"]`).first();

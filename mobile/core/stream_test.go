@@ -1,13 +1,17 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -409,7 +413,116 @@ func TestStreamReportsRelayedRatherThanReconnectingForever(t *testing.T) {
 	}
 }
 
+// A tailnet peer that drops off does not refuse connections: packets vanish and
+// the dial hangs. Observed on an iPhone with Tailscale switched off, the app
+// showed "reconnecting" for ~40s before reaching the relay. With a relay
+// configured, a silent direct route must give way within a few seconds.
+func TestHangingDirectRouteGivesWayToTheRelayQuickly(t *testing.T) {
+	client := NewClient("http://"+hangingAddress(t), "token")
+	client.SetRelayFallback(RelayFallbackWithStatus(
+		func(method, path, body string) (int, string, error) {
+			return 200, `{"providers":[]}`, nil
+		}))
+	start := time.Now()
+	if _, err := client.FetchUsage(); err != nil {
+		t.Fatalf("usage over the relay: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 8*time.Second {
+		t.Fatalf("request reached the relay after %s, want well under the 20s request timeout", elapsed)
+	}
+
+	states := make(chan string, 8)
+	stream := client.StreamUsage(stateRecorder{states: states})
+	defer stream.Stop()
+	deadline := time.After(8 * time.Second)
+	for {
+		select {
+		case state := <-states:
+			if state == StreamStateRelayed {
+				return
+			}
+		case <-deadline:
+			t.Fatal("stream sat on a hanging direct route instead of reporting relayed")
+		}
+	}
+}
+
+// hangingAddress accepts nothing and never refuses: a listener whose backlog is
+// full is the portable stand-in for a peer that has left the network.
+func hangingAddress(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	// Accept connections but never answer, so the request hangs after connect.
+	go func() {
+		var held []net.Conn
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				for _, c := range held {
+					c.Close()
+				}
+				return
+			}
+			held = append(held, conn)
+		}
+	}()
+	return listener.Addr().String()
+}
+
 type stateRecorder struct{ states chan string }
 
 func (s stateRecorder) OnUsage(payload string) {}
 func (s stateRecorder) OnState(state string)   { s.states <- state }
+
+type streamTransport func(*http.Request) (*http.Response, error)
+
+func (f streamTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// A VPN drop can leave a response body open indefinitely. Headers, keepalives
+// and unusable events must never establish or extend a live connection.
+func TestStreamLivenessRequiresDashboardFrames(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reader, writer := io.Pipe()
+		defer writer.Close()
+		client := NewClient("https://desktop.test", "token")
+		attempts := 0
+		client.httpClient.Transport = streamTransport(func(r *http.Request) (*http.Response, error) {
+			attempts++
+			if attempts > 1 {
+				return nil, io.EOF
+			}
+			context.AfterFunc(r.Context(), func() { reader.CloseWithError(r.Context().Err()) })
+			return &http.Response{StatusCode: http.StatusOK, Body: reader}, nil
+		})
+		client.SetRelayFallback(RelayFallbackWithStatus(func(string, string, string) (int, string, error) {
+			return 200, `{"providers":[]}`, nil
+		}))
+		sink := &recorder{}
+		stream := client.StreamUsage(sink)
+		defer stream.Stop()
+		check := func(state string, count int) {
+			t.Helper()
+			synctest.Wait()
+			payloads, states := sink.snapshot()
+			if len(states) == 0 || states[len(states)-1] != state || len(payloads) != count {
+				t.Fatalf("states %v, %d payloads, want last state %q with %d payloads", states, len(payloads), state, count)
+			}
+		}
+		check(StreamStateConnecting, 0)
+		time.Sleep(10 * time.Second)
+		fmt.Fprintf(writer, "data: %s\n\n", usageFrame(time.Now(), 0.5))
+		check(StreamStateLive, 1)
+		time.Sleep(12 * time.Second)
+		fmt.Fprint(writer, ": ping\n\ndata: {bad\n\ndata: null\n\n")
+		fmt.Fprintf(writer, "data: {\"generated_at\":%q}\n\n", time.Now().Format(time.RFC3339))
+		check(StreamStateLive, 1)
+		time.Sleep(9 * time.Second)
+		check(StreamStateReconnecting, 1)
+		time.Sleep(2 * time.Second)
+		check(StreamStateRelayed, 1)
+	})
+}

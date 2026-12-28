@@ -16,7 +16,8 @@ The report deliberately separates exact operational counters from empirical allo
 - **RUN, WAIT, and UNKNOWN** count automatic scheduler decisions. Manual evaluations and executions are excluded.
 - **Wait rate** is `WAIT / (RUN + WAIT + UNKNOWN)`. Dispatch errors with no decision are reported separately and excluded from the denominator.
 - **Admitted, completed, failed, and active jobs** follow automatic admissions by their persisted run ID. A terminal run only counts when it completed inside the requested report window.
-- **Completion rate** is `completed / (completed + failed)`.
+- **Completion rate** is `completed / (completed + failed)`. A run paused at a usage limit and queued to
+  continue (`usage_limit_waiting`) is admitted but counts as neither completed, failed nor active.
 
 `RUN` can be higher than admitted jobs. A RUN decision may find no eligible queued task, which is reported separately as `no_eligible_task`.
 

@@ -16,6 +16,16 @@ import (
 	"github.com/croutoncreations/redline/internal/config"
 )
 
+// Managed relay state requires a private parent, even under umask 002.
+func privateRelayStatePath(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(dir, "relay-state.json")
+}
+
 type fakeLicenseStore struct {
 	mu      sync.Mutex
 	value   string
@@ -108,7 +118,7 @@ func TestRelayStateStoreWritesOnlyManagedNonSecretFieldsAt0600(t *testing.T) {
 }
 
 func TestRelayStateStoreUpdateIsReadModifyWrite(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "relay-state.json")
+	path := privateRelayStatePath(t)
 	store := config.NewRelayStateStore(path)
 	original := config.RelayManagedState{
 		Mode: config.RelayModeSelfHosted, URL: "https://relay.example.com",
@@ -144,7 +154,7 @@ func TestRelayStateLoadFailsClosed(t *testing.T) {
 		"trailing json": valid + `{}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "relay-state.json")
+			path := privateRelayStatePath(t)
 			if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -155,7 +165,7 @@ func TestRelayStateLoadFailsClosed(t *testing.T) {
 	}
 
 	t.Run("overpermissive", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "relay-state.json")
+		path := privateRelayStatePath(t)
 		if err := os.WriteFile(path, []byte(valid), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -193,7 +203,7 @@ func TestRelayBootstrapValidationAgreesWithServiceResolution(t *testing.T) {
 				t.Fatalf("service structural load: %v", serviceLoadErr)
 			}
 			resolved, resolveErr := config.NewRelayResolver(
-				config.NewRelayStateStore(filepath.Join(t.TempDir(), "relay-state.json")),
+				config.NewRelayStateStore(privateRelayStatePath(t)),
 				&fakeLicenseStore{},
 			).Resolve(context.Background(), serviceConfig.Relay)
 			if tt.wantError != "" {
@@ -234,7 +244,7 @@ func TestResolveRelayBootstrapUsesManagedStatePersistencePredicate(t *testing.T)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			state, bootstrapErr := config.ResolveRelayBootstrap(tt.bootstrap)
-			persistenceErr := config.NewRelayStateStore(filepath.Join(t.TempDir(), "relay-state.json")).Save(tt.managed)
+			persistenceErr := config.NewRelayStateStore(privateRelayStatePath(t)).Save(tt.managed)
 			if (bootstrapErr == nil) != (persistenceErr == nil) {
 				t.Fatalf("bootstrap error=%v persistence error=%v", bootstrapErr, persistenceErr)
 			}
@@ -278,7 +288,7 @@ func TestRelayResolutionPrecedenceAndReadiness(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "relay-state.json")
+			path := privateRelayStatePath(t)
 			store := config.NewRelayStateStore(path)
 			if tt.managed != nil {
 				if err := store.Save(*tt.managed); err != nil {
@@ -351,7 +361,7 @@ func TestYAMLRejectsManagedSessionAndHostSecrets(t *testing.T) {
 // Only YAML bootstrap reinterprets the hosted address; persisted managed
 // state claiming a self-hosted relay at the hosted address is still invalid.
 func TestManagedStateRejectsHostedURLAsSelfHosted(t *testing.T) {
-	err := config.NewRelayStateStore(filepath.Join(t.TempDir(), "relay-state.json")).Save(
+	err := config.NewRelayStateStore(privateRelayStatePath(t)).Save(
 		config.RelayManagedState{Mode: config.RelayModeSelfHosted, URL: config.DefaultHostedRelayURL, SessionID: "session-custom-url-1234"})
 	if err == nil || !strings.Contains(err.Error(), "custom url") {
 		t.Fatalf("save error = %v, want custom url rejection", err)
@@ -384,7 +394,7 @@ func TestEffectiveRelayValidationUsesManagedPrecedence(t *testing.T) {
 	})
 
 	t.Run("valid managed state ignores stale invalid YAML", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "relay-state.json")
+		path := privateRelayStatePath(t)
 		store := config.NewRelayStateStore(path)
 		managed := config.RelayManagedState{Mode: config.RelayModeSelfHosted, URL: "https://managed.example.com", SessionID: "managed-session-abcdefghij"}
 		if err := store.Save(managed); err != nil {
@@ -405,7 +415,7 @@ func TestEffectiveRelayValidationUsesManagedPrecedence(t *testing.T) {
 
 func TestLicenseSentinelNeverCrossesResolutionBoundary(t *testing.T) {
 	const sentinel = "rl_fake_boundary_sentinel_never_emit"
-	path := filepath.Join(t.TempDir(), "relay-state.json")
+	path := privateRelayStatePath(t)
 	store := config.NewRelayStateStore(path)
 	resolved, err := config.NewRelayResolver(store, &fakeLicenseStore{value: sentinel}).Resolve(context.Background(), config.Relay{Enabled: true})
 	if err != nil {
@@ -427,7 +437,7 @@ func TestLicenseSentinelNeverCrossesResolutionBoundary(t *testing.T) {
 }
 
 func TestUnavailableLicenseStoreDisablesOnlyHostedRelay(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "relay-state.json")
+	path := privateRelayStatePath(t)
 	store := config.NewRelayStateStore(path)
 	if err := store.Save(config.RelayManagedState{Mode: config.RelayModeHosted, URL: config.DefaultHostedRelayURL, IssuerURL: config.DefaultIssuerURL, SessionID: "managed-session-abcdefghij"}); err != nil {
 		t.Fatal(err)
@@ -442,7 +452,7 @@ func TestUnavailableLicenseStoreDisablesOnlyHostedRelay(t *testing.T) {
 }
 
 func TestCorruptManagedStateNeverFallsBackToYAML(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "relay-state.json")
+	path := privateRelayStatePath(t)
 	if err := os.WriteFile(path, []byte(`{"mode":"broken"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -454,7 +464,7 @@ func TestCorruptManagedStateNeverFallsBackToYAML(t *testing.T) {
 }
 
 func TestResolverGeneratesAndPersistsOneSessionConcurrently(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "relay-state.json")
+	path := privateRelayStatePath(t)
 	store := config.NewRelayStateStore(path)
 	bootstrap := config.Relay{Enabled: true, URL: "https://relay.example.com"}
 	const workers = 40
@@ -555,7 +565,7 @@ func runRelayStateHelpers(t *testing.T, path, action string, values []string) []
 }
 
 func TestResolverGeneratesOneSessionAcrossProcesses(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "relay-state.json")
+	path := privateRelayStatePath(t)
 	outputs := runRelayStateHelpers(t, path, "resolve", []string{"a", "b", "c", "d", "e", "f"})
 	for _, output := range outputs[1:] {
 		if output != outputs[0] {
@@ -569,7 +579,7 @@ func TestResolverGeneratesOneSessionAcrossProcesses(t *testing.T) {
 }
 
 func TestRelayStateUpdateDoesNotLoseCrossProcessMutations(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "relay-state.json")
+	path := privateRelayStatePath(t)
 	store := config.NewRelayStateStore(path)
 	if err := store.Save(config.RelayManagedState{Mode: config.RelayModeSelfHosted, URL: "https://relay.example.com", SessionID: "session-abcdefghij0123"}); err != nil {
 		t.Fatal(err)
@@ -588,7 +598,7 @@ func TestRelayStateUpdateDoesNotLoseCrossProcessMutations(t *testing.T) {
 }
 
 func TestRelayStatePrePublicationFailurePreservesOldState(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "relay-state.json")
+	path := privateRelayStatePath(t)
 	store := config.NewRelayStateStore(path)
 	original := config.RelayManagedState{Mode: config.RelayModeSelfHosted, URL: "https://relay.example.com", SessionID: "session-abcdefghij0123"}
 	if err := store.Save(original); err != nil {
@@ -604,7 +614,7 @@ func TestRelayStatePrePublicationFailurePreservesOldState(t *testing.T) {
 }
 
 func TestRelayStateRejectsSymlinkAndHostileParent(t *testing.T) {
-	root := t.TempDir()
+	root := filepath.Dir(privateRelayStatePath(t))
 	target := filepath.Join(root, "target")
 	if err := os.WriteFile(target, []byte(`{}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -665,7 +675,7 @@ func TestHostedRelayEndpointsOnlySwitchBetweenCroutonHQHosts(t *testing.T) {
 }
 
 func TestRelayStateAcceptsLegacyHostedRelayURLForUpgradeCompatibility(t *testing.T) {
-	store := config.NewRelayStateStore(filepath.Join(t.TempDir(), "relay-state.json"))
+	store := config.NewRelayStateStore(privateRelayStatePath(t))
 	legacy := `{"mode":"hosted","url":"https://redline-relay.croutoncreations.com","issuer_url":"https://issuer.example/v1","label":"Old Mac","session_id":"session-abcdefghij0123"}`
 	if err := os.WriteFile(store.Path(), []byte(legacy), 0o600); err != nil {
 		t.Fatal(err)
