@@ -386,6 +386,15 @@ public func schedulingLine(_ scheduling: Scheduling, formatTime: (String) -> Str
     return "Waiting · \(reason)"
 }
 
+/// The scheduling sentence for the ring layout. A paused account never says
+/// "Eligible", whatever decision the core last copied, so the text agrees
+/// with the tile's "Paused" badge.
+public func ringSchedulingLine(_ account: ProviderUsage, _ scheduling: Scheduling, formatTime: (String) -> String = { formatResetAt($0) }) -> String {
+    if scheduling.decision?.isEmpty != false { return "" }
+    if account.paused == true { return "Paused · no new jobs start until you resume" }
+    return schedulingLine(scheduling, formatTime: formatTime)
+}
+
 public let outOfDateDispatchLine = "Scheduler waits for fresh numbers"
 
 /// The problem line under an account's name, or "" when there is none.

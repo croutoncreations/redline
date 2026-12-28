@@ -86,7 +86,7 @@ func TestRelayDispatchPrivacyAuthAndErrors(t *testing.T) {
 					t.Fatal("relay unavailable reported configured")
 				}
 				transport.mu.Lock()
-				remaining := time.Until(transport.unavailableUntil)
+				remaining := time.Until(transport.backoffs["example"].until)
 				transport.mu.Unlock()
 				if remaining < 59*time.Minute || remaining > time.Hour {
 					t.Fatalf("backoff=%s", remaining)
@@ -129,7 +129,7 @@ func TestRelayOutageLoggedOncePerOutage(t *testing.T) {
 	transport := &RelayTransport{BaseURL: relay.URL, AuthToken: "s"}
 	d := NewDispatcher(data, "issuer", transport, log.New(&logs, "", 0))
 	defer d.Close()
-	expire := func() { transport.mu.Lock(); transport.unavailableUntil = time.Time{}; transport.mu.Unlock() }
+	expire := func() { transport.mu.Lock(); clear(transport.backoffs); transport.mu.Unlock() }
 	d.Dispatch(t.Context(), 1, "reset.announced", true)
 	d.Dispatch(t.Context(), 2, "reset.announced", true) // still backing off
 	expire()

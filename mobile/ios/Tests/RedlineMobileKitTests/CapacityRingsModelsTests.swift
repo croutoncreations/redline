@@ -164,6 +164,17 @@ final class CapacityRingsModelsTests: XCTestCase {
         XCTAssertEqual(tileStatus(account("a"), stale: true).label, "Out of date")
     }
 
+    func testAPausedAccountNeverSaysEligible() {
+        // The desktop keeps the last recorded decision after a pause.
+        let scheduling: [String: Any] = ["decision": "RUN", "reason": "surplus"]
+        let paused = account("p", paused: true, extra: ["scheduling": scheduling])
+        XCTAssertEqual(ringSchedulingLine(paused, paused.scheduling!), "Paused · no new jobs start until you resume")
+        let running = account("r", extra: ["scheduling": scheduling])
+        XCTAssertEqual(ringSchedulingLine(running, running.scheduling!), "Eligible · surplus")
+        let undecided = account("n", paused: true, extra: ["scheduling": ["reserve_percent": 25]])
+        XCTAssertEqual(ringSchedulingLine(undecided, undecided.scheduling!), "")
+    }
+
     func testStaleNumbersAreNotTheLowest() {
         XCTAssertNil(tightestRemaining(account("a", weekly: 3, extra: ["stale": true])))
     }
