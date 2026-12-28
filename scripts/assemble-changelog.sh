@@ -13,11 +13,19 @@ DATE="$(date +%Y-%m-%d)"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --version)
-      VERSION="${2:-}"
+      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        echo "Missing value for --version" >&2
+        exit 2
+      fi
+      VERSION="$2"
       shift 2
       ;;
     --date)
-      DATE="${2:-}"
+      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        echo "Missing value for --date" >&2
+        exit 2
+      fi
+      DATE="$2"
       shift 2
       ;;
     --apply)
@@ -40,16 +48,60 @@ import glob
 import os
 import re
 import sys
+import tempfile
 
 version, release_date, apply_flag = sys.argv[1], sys.argv[2], sys.argv[3] == "true"
-categories = [
+
+if version and not re.match(r"^\d+\.\d+\.\d+([-.][0-9A-Za-z.]+)?$", version):
+    print(f"Invalid --version (expected semver like 0.1.15): {version}", file=sys.stderr)
+    sys.exit(2)
+
+canonical = [
     ("added", "Added"),
     ("changed", "Changed"),
     ("fixed", "Fixed"),
     ("removed", "Removed"),
 ]
-cat_map = dict(categories)
-grouped = {name: [] for _, name in categories}
+cat_map = dict(canonical)
+order = [title for _, title in canonical]
+
+def parse_sections(body):
+    sections = {}
+    extra_order = []
+    preamble = []
+    current = None
+    for raw_line in body.splitlines():
+        line = raw_line.rstrip()
+        if line.startswith("### "):
+            current = line[4:].strip()
+            if current not in sections:
+                sections[current] = []
+                if current not in order:
+                    extra_order.append(current)
+            continue
+        if not line:
+            continue
+        if current is None:
+            preamble.append(line)
+        else:
+            sections[current].append(line)
+    return preamble, sections, extra_order
+
+def render_sections(preamble, sections, extra_order):
+    out = []
+    if preamble:
+        out.extend(preamble)
+        out.append("")
+    for title in order + extra_order:
+        items = sections.get(title) or []
+        if items:
+            out.append(f"### {title}")
+            out.append("")
+            out.extend(items)
+            out.append("")
+    return "\n".join(out).rstrip()
+
+frag_sections = {title: [] for title in order}
 consumed = []
 
 for path in sorted(glob.glob("changelog.d/*.md")):
@@ -62,6 +114,7 @@ for path in sorted(glob.glob("changelog.d/*.md")):
         sys.exit(1)
     section = cat_map[m.group(1)]
     text = open(path, encoding="utf-8").read().strip()
+    consumed.append(path)
     if not text:
         continue
     for line in text.splitlines():
@@ -70,24 +123,14 @@ for path in sorted(glob.glob("changelog.d/*.md")):
             continue
         if not line.startswith("- ") and not line.startswith("  "):
             line = "- " + line
-        grouped[section].append(line)
-    consumed.append(path)
-
-lines = []
-for _, title in categories:
-    if grouped[title]:
-        lines.append(f"### {title}")
-        lines.append("")
-        lines.extend(grouped[title])
-        lines.append("")
-
-rendered = "\n".join(lines).rstrip()
+        frag_sections[section].append(line)
 
 if not apply_flag:
-    if not rendered:
+    preview = render_sections([], frag_sections, [])
+    if not preview:
         print("No changelog.d fragments found.")
     else:
-        print(rendered)
+        print(preview)
     sys.exit(0)
 
 if not os.path.exists("CHANGELOG.md"):
@@ -106,8 +149,12 @@ next_heading = re.search(r"\n## \[", changelog[after_marker:])
 unreleased_end = after_marker + next_heading.start() if next_heading else len(changelog)
 existing_unreleased = changelog[after_marker:unreleased_end].strip()
 
-combined_parts = [p for p in (existing_unreleased, rendered) if p]
-combined = "\n\n".join(combined_parts)
+preamble, merged_sections, extra_order = parse_sections(existing_unreleased)
+for title in order:
+    if frag_sections[title]:
+        merged_sections.setdefault(title, []).extend(frag_sections[title])
+
+combined = render_sections(preamble, merged_sections, extra_order)
 
 if version:
     if not combined:
@@ -118,7 +165,15 @@ else:
     replacement = f"\n\n{combined}\n" if combined else "\n"
 
 updated = changelog[:after_marker] + replacement + changelog[unreleased_end:]
-open("CHANGELOG.md", "w", encoding="utf-8").write(updated)
+fd, tmp_path = tempfile.mkstemp(prefix=".CHANGELOG.", dir=".")
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(updated)
+    os.replace(tmp_path, "CHANGELOG.md")
+except Exception:
+    if os.path.exists(tmp_path):
+        os.remove(tmp_path)
+    raise
 
 for path in consumed:
     os.remove(path)
