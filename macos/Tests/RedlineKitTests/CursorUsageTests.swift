@@ -76,6 +76,18 @@ private let fetched = ISO8601DateFormatter().date(from: "2026-10-09T15:40:00Z")!
     #expect(CursorUsageFormat.resetLine(for: other, now: fetched, timeZone: la, locale: locale).hasPrefix("Available again in 4d"))
 }
 
+@Test func cursorRelativeTimesRollRoundedUnitsOver() {
+    let relative = { (seconds: TimeInterval) in
+        CursorUsageFormat.relative(fetched.addingTimeInterval(seconds), now: fetched)
+    }
+    #expect(relative(59 * 60) == "in 59m")
+    #expect(relative(59 * 60 + 30) == "in 1h")
+    #expect(relative(-(59 * 60 + 30)) == "1h ago")
+    #expect(relative(23 * 3600) == "in 23h")
+    #expect(relative(23 * 3600 + 1800) == "in 1d")
+    #expect(relative(-(23 * 3600 + 1800)) == "1d ago")
+}
+
 @Test func cursorFreshnessUsesExpiryOnThisClock() throws {
     let report = try #require(try decode("\(health),\(providers),\(cursor)").cursorUsage)
     #expect(report.freshness(now: fetched) == .upToDate)
