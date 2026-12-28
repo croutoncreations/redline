@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -30,10 +29,6 @@ type SessionHandler struct {
 	mu        sync.Mutex
 	session   *core.NoiseSession
 	forwarder *Forwarder
-	// lastSeen is the time of the most recent frame (handshake or application).
-	// It is zero until the first frame arrives; callers use IdleSince to
-	// convert "zero" into a meaningful fallback.
-	lastSeen time.Time
 }
 
 // NewSessionHandler creates a handler that holds a fresh Noise responder
@@ -54,15 +49,8 @@ func NewSessionHandler(keypair noise.DHKey, forwarder *Forwarder) *SessionHandle
 	}
 }
 
-// HandleFrame drives the session state machine with a single frame, using the
-// real wall clock to update the idle timer.
+// HandleFrame drives the session state machine with a single frame.
 func (h *SessionHandler) HandleFrame(ctx context.Context, frame []byte) ([]byte, error) {
-	return h.HandleFrameAt(ctx, frame, time.Now())
-}
-
-// HandleFrameAt is HandleFrame with an injected clock, for tests that need to
-// fast-forward time without sleeping.
-func (h *SessionHandler) HandleFrameAt(ctx context.Context, frame []byte, at time.Time) ([]byte, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
@@ -75,7 +63,6 @@ func (h *SessionHandler) HandleFrameAt(ctx context.Context, frame []byte, at tim
 		if err != nil {
 			return nil, fmt.Errorf("handshake: %w", err)
 		}
-		h.updateLastSeen(at)
 		return reply, nil
 	}
 
@@ -95,13 +82,6 @@ func (h *SessionHandler) HandleFrameAt(ctx context.Context, frame []byte, at tim
 		// without disturbing any other phone.
 		return nil, fmt.Errorf("decrypt: %w", err)
 	}
-
-	// A frame that decrypted is authenticated traffic from the paired phone,
-	// whatever happens to it next. The idle clock is about whether anyone is
-	// still there, so it advances here rather than only on success -- otherwise
-	// a phone actively retrying while the local API is down would be reaped as
-	// idle, which is exactly the outage the sealed 502 path exists to survive.
-	h.updateLastSeen(at)
 
 	req, err := DecodeRequest(plaintext)
 	if err != nil {
@@ -145,27 +125,6 @@ func (h *SessionHandler) sealResponse(resp TunnelResponse) ([]byte, error) {
 		return nil, fmt.Errorf("%w: sealed response is %d bytes", errResponseTooLarge, len(sealed))
 	}
 	return sealed, nil
-}
-
-// updateLastSeen records the most recent traffic time. Called while h.mu is
-// held.
-func (h *SessionHandler) updateLastSeen(at time.Time) {
-	if at.After(h.lastSeen) {
-		h.lastSeen = at
-	}
-}
-
-// IdleSince returns when the handler last saw traffic. Before any frame has
-// been processed, lastSeen is zero; in that case the caller's fallback is
-// returned so "idle since the handler was created" maps to a meaningful time
-// rather than the zero time.
-func (h *SessionHandler) IdleSince(fallback time.Time) time.Time {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.lastSeen.IsZero() {
-		return fallback
-	}
-	return h.lastSeen
 }
 
 // relayChannel identifies one phone on the relay's host WebSocket. An array is
@@ -349,12 +308,6 @@ func (m *sessionMultiplexer) writeResponse(channel relayChannel, entry *multiple
 	return m.write(m.ctx, wire)
 }
 
-func (m *sessionMultiplexer) active(channel relayChannel, entry *multiplexedSession) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return !m.closed && m.sessions[channel] == entry
-}
-
 func (m *sessionMultiplexer) startProcessing(channel relayChannel, entry *multiplexedSession) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -423,12 +376,6 @@ func (m *sessionMultiplexer) evictIfIdle(channel relayChannel, expected *multipl
 	entry.cancel()
 }
 
-func (m *sessionMultiplexer) count() int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return len(m.sessions)
-}
-
 // Close discards every channel and Noise state for this host connection.
 func (m *sessionMultiplexer) Close() {
 	m.mu.Lock()
@@ -453,9 +400,7 @@ func (m *sessionMultiplexer) Close() {
 // EncodeRequestParts encodes an HTTP request's parts into a tunnel frame.
 //
 // This is a convenience wrapper over the TunnelRequest type that avoids
-// constructing an *http.Request just to encode it. The format is identical to
-// EncodeRequest, so the phone and desktop are always speaking the same frame
-// dialect.
+// constructing an *http.Request just to encode it.
 func EncodeRequestParts(method, path string, header http.Header, body []byte) ([]byte, error) {
 	return json.Marshal(TunnelRequest{
 		Method: method,
@@ -538,21 +483,4 @@ func generateAndSaveKeypair(path string) (noise.DHKey, error) {
 	}
 
 	return kp, nil
-}
-
-// fileMode returns the permission bits of a file. It is used by tests to
-// verify that the keypair file is not world-readable.
-func fileMode(path string) (fs.FileMode, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return 0, err
-	}
-	return info.Mode().Perm(), nil
-}
-
-// writeFileForTest writes content to path, creating the file if necessary. It
-// is used by tests to plant a corrupt keypair file that LoadOrCreateKeypair
-// must reject.
-func writeFileForTest(path, content string) error {
-	return os.WriteFile(path, []byte(content), 0o600)
 }

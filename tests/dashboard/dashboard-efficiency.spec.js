@@ -6,24 +6,28 @@ const { efficiencyFixture, loadDashboard } = require('./harness');
 
 test.use({ timezoneId: 'UTC', locale: 'en-US' });
 
+const newLayout = () => test.info().project.name === 'queue';
+
 async function openEfficiency(page, options = {}) {
-  const state = await loadDashboard(page, { path: options.query ? `/efficiency?${options.query}` : '/efficiency', waitForReady: false, ...options });
+  const state = await loadDashboard(page, { newLayout: newLayout(), path: options.query ? `/efficiency?${options.query}` : '/efficiency', waitForReady: false, ...options });
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   return state;
 }
 
 test('topbar navigation reaches Efficiency and returns to the control room', async ({ page }) => {
-  const state = await loadDashboard(page);
+  const state = await loadDashboard(page, { newLayout: newLayout() });
+  const home = newLayout() ? 'Queue' : 'Control room';
+  const jobs = newLayout() ? 'Jobs' : 'Scheduled jobs';
   const nav = page.getByRole('navigation', { name: 'Dashboard pages' });
-  await expect(nav.getByRole('link', { name: 'Control room' })).toHaveAttribute('aria-current', 'page');
+  await expect(nav.getByRole('link', { name: home })).toHaveAttribute('aria-current', 'page');
   await nav.getByRole('link', { name: 'Efficiency' }).click();
   await expect(page).toHaveURL(/\/efficiency$/);
   await expect(nav.getByRole('link', { name: 'Efficiency' })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('heading', { name: 'How much of the last window did you use?' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Scheduled jobs' })).toBeHidden();
+  await expect(page.getByRole('heading', { name: jobs })).toBeHidden();
   expect(state.efficiencyRequests[0]).toEqual({ range: 'last' });
-  await page.getByRole('navigation', { name: 'Dashboard pages' }).getByRole('link', { name: 'Control room' }).click();
-  await expect(page.getByRole('heading', { name: 'Scheduled jobs' })).toBeVisible();
+  await page.getByRole('navigation', { name: 'Dashboard pages' }).getByRole('link', { name: home }).click();
+  await expect(page.getByRole('heading', { name: jobs })).toBeVisible();
 });
 
 test('range control requests the range, retitles the page and keeps it in the URL', async ({ page }) => {
@@ -188,6 +192,21 @@ test('recovered share only counts lost allowance on measured accounts', async ({
   await expect(page.locator('.eff-callout')).toContainText(`Without queued jobs those accounts would have lost about ${(redline + lost).toFixed(2)} weeks, not ${lost.toFixed(2)}.`);
   await expect(page.locator('.eff-callout')).not.toContainText('the rest show');
   expect(state.efficiencyRequests.length).toBeGreaterThan(0);
+});
+
+test('a Redline share measured on one account is described in the singular', async ({ page }) => {
+  // Two accounts, only the second (Claude) measured.
+  const efficiency = params => {
+    const report = efficiencyFixture({ accounts: 2, range: params.range });
+    const [group] = report.groups;
+    const codex = group.accounts.find(account => account.provider_account_id === 'codex-main');
+    group.totals.redline -= codex.redline;
+    codex.redline = null;
+    return report;
+  };
+  await openEfficiency(page, { efficiency });
+  await expect(page.locator('.eff-callout b')).toContainText('On the one account it can measure, Redline recovered');
+  await expect(page.locator('.eff-callout')).toContainText('Without queued jobs that account would have lost about');
 });
 
 // Comparing all time with itself is always "▲ 0 pts"; show the account instead.

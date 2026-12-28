@@ -8,7 +8,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	core "github.com/croutoncreations/redline/mobile/core"
 )
@@ -360,10 +359,11 @@ func TestKeypairFileIsNotWorldReadable(t *testing.T) {
 		t.Fatalf("create: %v", err)
 	}
 
-	mode, err := fileMode(path)
+	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatalf("stat: %v", err)
 	}
+	mode := info.Mode().Perm()
 	if mode&0o077 != 0 {
 		t.Fatalf("keypair file mode %#o allows access beyond the owner", mode)
 	}
@@ -394,30 +394,10 @@ func TestKeypairRejectsExistingBroadPermissions(t *testing.T) {
 func TestCorruptKeypairFileIsAnError(t *testing.T) {
 	dir := t.TempDir()
 	path := dir + "/relay-key.json"
-	if err := writeFileForTest(path, "this is not a keypair"); err != nil {
+	if err := os.WriteFile(path, []byte("this is not a keypair"), 0o600); err != nil {
 		t.Fatalf("write: %v", err)
 	}
 	if _, err := LoadOrCreateKeypair(path); err == nil {
 		t.Fatal("a corrupt keypair file was silently replaced")
-	}
-}
-
-// The idle timeout has to actually be wired into the session, not merely
-// defined.
-func TestSessionHandlerTracksIdleTime(t *testing.T) {
-	keypair, _ := core.NewDesktopKeypair()
-	handler := NewSessionHandler(keypair, NewForwarder("http://127.0.0.1:1", http.DefaultClient))
-
-	start := time.Now()
-	if handler.IdleSince(start).IsZero() {
-		t.Fatal("a handler must track when it last saw traffic")
-	}
-
-	phone, _ := core.NewInitiatorSession(core.DesktopPublicKey(keypair))
-	first, _ := phone.StartHandshake()
-	later := start.Add(time.Minute)
-	handler.HandleFrameAt(context.Background(), first, later)
-	if !handler.IdleSince(start).Equal(later) {
-		t.Fatal("handling a frame must reset the idle clock")
 	}
 }

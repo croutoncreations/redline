@@ -183,10 +183,12 @@ deadlines on each cycle:
 - At `expires_at − redeem_lead`:
   - `notify`: emit `reset.expiring` with `action: redeem_now` (deduplicated the same way).
   - `redeem`: attempt redemption (below), retrying until expiry on transient failures with
-    persisted backoff (at least five minutes per provider; 30 minutes for `nothing_to_reset`).
+    persisted backoff (about five minutes per provider; 30 minutes for `nothing_to_reset`).
     Respect cooldowns and 429 lockouts; `redeemed` and `gone` stop retries. Do not send
     `redeem_now` for a deadline only when automatic redemption is eligible for every reset at that
-    deadline (it will attempt them before expiry); otherwise fall back to `notify` for it.
+    deadline (it will attempt them before expiry); otherwise fall back to `notify` for it. Also
+    send it if a reset is still unredeemed 30 minutes before expiry (or half of `redeem_lead`, if
+    shorter), or on the last check before expiry.
     Failed resets that expire unused notify once via `expired_unredeemed`.
     A pending real request of any trigger is retried first with its stored key, even if telemetry
     no longer lists it. An unresolved request at expiry is finalized as `unknown` and notifies
@@ -212,7 +214,7 @@ User-Agent: <same Claude Code UA as the grants read>
 - `grant_id` must match `^[a-z0-9_-]{1,40}$`, `request_id` `^[A-Za-z0-9_-]{1,64}$`; both checked
   before sending.
 - Results: `reset` and `already_used` → redeemed; `not_limited` → nothing to reset;
-  `cooldown` / `paused` → retry after `cooldown_until`; `ineligible`, `unavailable` → failed.
+  `cooldown` / `paused` → retry after `cooldown_until`; `ineligible`, `unavailable`, `not_next_grant` → failed.
   `reset_unconfirmed`, `stamp_indeterminate`, and unrecognized values are indeterminate: never
   assumed successful, but the request stays pending and retries reuse the same `request_id`, so a
   response that followed an applied redemption cannot lead to a second spend. Unrecognized Codex

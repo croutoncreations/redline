@@ -150,16 +150,17 @@ type Config struct {
 	// MergeQueue: PRs may be behind the base branch, because GitHub's merge
 	// queue tests each one combined with the latest base before merging.
 	// Adds the Main Drift rule.
-	MergeQueue          bool                     `json:"merge_queue"`
-	AllowedAuthors      []string                 `json:"allowed_authors"`
-	AllowedBaseBranches []string                 `json:"allowed_base_branches"`
-	CheckSources        map[string]CheckSource   `json:"check_sources"`
-	ProvenanceIssuers   map[string]ReceiptIssuer `json:"provenance_issuers"`
-	DeniedPaths         []string                 `yaml:"denied_paths" json:"denied_paths"`
-	MaxChangedLines     int                      `yaml:"max_changed_lines" json:"max_changed_lines"`
-	MaxLockfileChanges  int                      `yaml:"max_lockfile_changes" json:"max_lockfile_changes"`
-	MaxFiles            int                      `yaml:"max_files" json:"max_files"`
-	RequiredChecks      []string                 `yaml:"required_checks" json:"required_checks"`
+	MergeQueue            bool                     `json:"merge_queue"`
+	AllowedAuthors        []string                 `json:"allowed_authors"`
+	AllowedBaseBranches   []string                 `json:"allowed_base_branches"`
+	CheckSources          map[string]CheckSource   `json:"check_sources"`
+	ProvenanceIssuers     map[string]ReceiptIssuer `json:"provenance_issuers"`
+	DeniedPaths           []string                 `yaml:"denied_paths" json:"denied_paths"`
+	MaxChangedLines       int                      `yaml:"max_changed_lines" json:"max_changed_lines"`
+	MaxLockfileChanges    int                      `yaml:"max_lockfile_changes" json:"max_lockfile_changes"`
+	MaxFiles              int                      `yaml:"max_files" json:"max_files"`
+	RequiredChecks        []string                 `yaml:"required_checks" json:"required_checks"`
+	AutomatedReviewChecks []string                 `yaml:"automated_review_checks" json:"automated_review_checks"`
 	// DocsDeps holds the tighter caps for the docs/changelog/dependency lane.
 	DocsDeps SizeLimits `yaml:"docs_deps" json:"docs_deps"`
 }

@@ -54,7 +54,7 @@ func TestAddAntigravityAddsOneAccountPerPool(t *testing.T) {
 		t.Fatal("a dry run wrote the accounts file")
 	}
 	exit, out := run("--label", "Ultra")
-	if exit != 0 || !strings.Contains(out, "antigravity-partner") || !strings.Contains(out, "Restart") {
+	if exit != 0 || !strings.Contains(out, "antigravity-partner") || !strings.Contains(out, "when its service next starts") {
 		t.Fatalf("add: %d %s", exit, out)
 	}
 	if strings.Contains(out, "@") {

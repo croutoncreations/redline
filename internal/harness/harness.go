@@ -18,6 +18,7 @@ import (
 	"github.com/croutoncreations/redline/internal/domain"
 	"github.com/croutoncreations/redline/internal/duet"
 	"github.com/croutoncreations/redline/internal/hermes"
+	"github.com/croutoncreations/redline/internal/muse"
 	redprocess "github.com/croutoncreations/redline/internal/process"
 )
 
@@ -50,8 +51,15 @@ type Request struct {
 	ResumeSessionID string
 }
 
+// ResultFilePath is where a run reports its own outcome. It is absolute
+// because the agent and hooks that write it run in the workspace, while
+// outputDirectory may be relative to the service's working directory.
 func ResultFilePath(outputDirectory, runID string) string {
-	return filepath.Join(outputDirectory, runID+".result.json")
+	path := filepath.Join(outputDirectory, runID+".result.json")
+	if absolute, err := filepath.Abs(path); err == nil {
+		return absolute
+	}
+	return path
 }
 
 type Result struct {
@@ -122,6 +130,26 @@ func (a Adapter) Run(ctx context.Context, request Request) (Result, error) {
 		if err != nil {
 			return Result{}, err
 		}
+	}
+	if request.Profile.HarnessType == "muse" {
+		reply, err := muse.Submit(ctx, a.runner(), request.Profile.MuseIdentity, request.RunID, prompt, func(thread string) error {
+			if request.OnExternalStarted == nil {
+				return nil
+			}
+			return request.OnExternalStarted(domain.ExternalRun{SessionID: thread})
+		})
+		if err != nil {
+			result.ExitCode = 1
+			if err == muse.ErrUnconfirmed {
+				result.Failure = err.Error()
+				return result, nil
+			}
+			return result, err
+		}
+		if err := json.NewEncoder(stdout).Encode(map[string]string{"type": "muse.result", "output": reply}); err != nil {
+			return result, err
+		}
+		return result, nil
 	}
 	if request.Profile.HarnessType == "duet" {
 		cmd, err := duet.Prepare(ctx, request.Profile.DuetIdentity, request.RunID, prompt, request.Now)
@@ -223,6 +251,10 @@ func diagnoseFailure(harnessType string, paths ...string) string {
 	for i, path := range paths {
 		data, err := artifacts.ReadFileTail(path, 64*1024)
 		if err == nil {
+			// The Codex transcript carries the task's own output too.
+			if harnessType == "codex-cli" && i == 0 {
+				data = codexErrorMessages(data)
+			}
 			if harnessType == "claude-code" && i == 1 {
 				stderr = strings.ToLower(string(data))
 			}
@@ -255,6 +287,27 @@ func diagnoseFailure(harnessType string, paths ...string) string {
 		}
 	}
 	return ""
+}
+
+// codexErrorMessages returns the messages of Codex CLI's own error events in a
+// `codex exec --json` transcript, leaving out agent and command output.
+func codexErrorMessages(transcript []byte) []byte {
+	var messages []byte
+	eachJSONLine(transcript, func(line map[string]json.RawMessage) bool {
+		switch jsonString(line["type"]) {
+		case "error":
+			messages = append(messages, jsonString(line["message"])+"\n"...)
+		case "turn.failed":
+			var failure struct {
+				Message string `json:"message"`
+			}
+			if json.Unmarshal(line["error"], &failure) == nil {
+				messages = append(messages, failure.Message+"\n"...)
+			}
+		}
+		return true
+	})
+	return messages
 }
 
 func (a Adapter) runHermesJob(
@@ -647,11 +700,11 @@ func buildHarnessCommand(
 			// take precedence over the profile's login; drop them so the
 			// run spends only this profile's allowance.
 			// The routing variables would send the profile's token to
-			// another host or bill another cloud account.
-			for _, name := range []string{"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
-				"ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"} {
-				base.Env = withoutVariable(base.Env, name)
-			}
+			// another host or bill another cloud account. Every cloud
+			// switch goes, by prefix, as the window primer drops them.
+			base.Env = redprocess.WithoutPrefixes(runtime.GOOS, base.Env, "CLAUDE_CODE_USE_")
+			base.Env = redprocess.WithoutVariables(runtime.GOOS, base.Env, "CLAUDE_CODE_OAUTH_TOKEN",
+				"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS")
 			base.Env = append(base.Env, "CLAUDE_CONFIG_DIR="+dir)
 		}
 		base.Args = []string{"--print", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto"}

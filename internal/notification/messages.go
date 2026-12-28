@@ -39,6 +39,8 @@ func defaultTitle(event domain.NotificationEvent) string {
 }
 
 // WithMessage renders reset and firesale events without changing their data.
+// The Mac and Android apps find the "Mon 15:04 UTC" text of the matching data
+// timestamp and replace it with the device's local time, so keep that format.
 func WithMessage(event domain.NotificationEvent, provider string) domain.NotificationEvent {
 	name := event.ProviderAccountID
 	switch strings.ToLower(provider) {

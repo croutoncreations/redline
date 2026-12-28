@@ -22,10 +22,12 @@ func (d *DB) OperationalHealth(
 WHERE state IN ('preparing', 'running')`).Scan(&health.ActiveRuns); err != nil {
 		return domain.OperationalHealth{}, fmt.Errorf("count active runs: %w", err)
 	}
+	// A run queued to continue after a usage limit resets is stored as failed,
+	// but its job has not failed, so it counts as neither.
 	if err := d.db.QueryRowContext(ctx, `SELECT
 COALESCE(SUM(CASE WHEN state = 'completed' THEN 1 ELSE 0 END), 0),
-COALESCE(SUM(CASE WHEN state = 'failed' THEN 1 ELSE 0 END), 0)
-FROM runs WHERE completed_at >= ?`, formatTime(since)).Scan(&health.CompletedRuns, &health.FailedRuns); err != nil {
+COALESCE(SUM(CASE WHEN state = 'failed' AND activity_outcome <> ? THEN 1 ELSE 0 END), 0)
+FROM runs WHERE completed_at >= ?`, domain.RunOutcomeUsageLimited, formatTime(since)).Scan(&health.CompletedRuns, &health.FailedRuns); err != nil {
 		return domain.OperationalHealth{}, fmt.Errorf("summarize completed runs: %w", err)
 	}
 	if err := d.db.QueryRowContext(ctx, `SELECT COUNT(*),

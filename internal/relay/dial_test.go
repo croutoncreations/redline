@@ -510,7 +510,7 @@ func TestEntitlementTokenUsesAHandshakeHeaderNotTheURL(t *testing.T) {
 	if got := parsed.Query().Get("entitlement"); got != "" {
 		t.Fatalf("entitlement leaked into URL: %q", got)
 	}
-	if got := dialer.sessionHeaders().Get("X-Redline-Entitlement"); got != token {
+	if got := entitlementHeader(dialer.currentToken()).Get("X-Redline-Entitlement"); got != token {
 		t.Fatalf("entitlement header = %q, want %q", got, token)
 	}
 	if got := parsed.Query().Get("role"); got != "host" {
@@ -1517,4 +1517,16 @@ func TestTwoMobileClientsMultiplexThroughOneDesktop(t *testing.T) {
 	if answer, err := fresh.Request(http.MethodGet, "/after-reconnect", ""); err != nil || answer != "/after-reconnect" {
 		t.Fatalf("fresh Noise after host reconnect: answer=%q err=%v", answer, err)
 	}
+}
+
+func (m *sessionMultiplexer) active(channel relayChannel, entry *multiplexedSession) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return !m.closed && m.sessions[channel] == entry
+}
+
+func (m *sessionMultiplexer) count() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.sessions)
 }

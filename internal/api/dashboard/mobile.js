@@ -129,7 +129,7 @@ let taskNames = new Map();
 let providerMap = new Map(); // id → dashboardProvider
 let activeTab = 'usage';
 let selectedQueueProvider = '';
-let candidatesCache = new Map(); // provider → candidatesResponse
+let displayedCandidates = null;
 let openProviderIDs = new Set(); // independently collapsible usage cards
 // Multi-account carousel: the page shown per provider family (0 = Overview),
 // held by account id so a reorder or refresh keeps the same account.
@@ -186,7 +186,7 @@ function accountMismatch(item) {
   return Boolean(item.snapshot_stale && item.usage_source?.reason === 'account_mismatch');
 }
 function loginCommand(provider) {
-  return {claude: 'claude auth login', codex: 'codex login', cursor: 'agent login', antigravity: 'agy login'}[String(provider || '').toLowerCase()] || '';
+  return {muse: 'muse-cli auth export', claude: 'claude auth login', codex: 'codex login', cursor: 'agent login', antigravity: 'agy login'}[String(provider || '').toLowerCase()] || '';
 }
 function isMonthly(snap) {
   return (snap?.weekly?.period_seconds || 0) > 8 * 86400;
@@ -200,7 +200,7 @@ function cursorPoolRing(snap, stale) {
   return `<span class="m-ring-cell">${ring(tightest?.remaining ?? null, 58, stale)}<small>${esc(label)}</small><em>${tightest ? 'lowest pool' : 'not available'}</em></span>`;
 }
 function providerLabel(provider) {
-  return {duet: 'Claude Duet (beta)', claude: 'Claude', codex: 'Codex', cursor: 'Cursor', antigravity: 'Antigravity', [API_CREDITS]: 'OpenAI API credits', [CLAUDE_API_CREDITS]: 'Claude API credits'}[provider] || title(provider);
+  return {duet: 'Claude Duet (beta)', muse: 'Muse personal assistant', claude: 'Claude', codex: 'Codex', cursor: 'Cursor', antigravity: 'Antigravity', [API_CREDITS]: 'OpenAI API credits', [CLAUDE_API_CREDITS]: 'Claude API credits'}[provider] || title(provider);
 }
 // The Antigravity model group an account tracks, named where no label is set.
 const ANTIGRAVITY_POOLS = {gemini: 'Gemini', partner: 'Claude & GPT'};
@@ -327,7 +327,7 @@ function providerPressure(item) {
   const d = item.latest_decision;
   if (!d) return {label: 'Evaluating', tone: 'neutral'};
   if (d.decision === 'RUN') return {label: 'Run now', tone: 'triggered'};
-  const points = Math.max(0, Math.ceil((d.pace_gap || 0) * 100));
+  const points = Math.max(0, Math.round((d.pace_gap || 0) * 100));
   if (d.projected_trigger_at && new Date(d.projected_trigger_at) > Date.now()) {
     return {label: `Eligible ${relative(d.projected_trigger_at)}`, tone: 'neutral'};
   }
@@ -377,7 +377,7 @@ function renderUsageProvider(item) {
         <span class="m-provider-status ${esc(pressure.tone)}">${esc(pressure.label)}</span>
       </span>
       ${credits ? creditsHeadline(item) : `<span class="m-rings" aria-label="Account allowances">
-        ${monthly ? cursorPoolRing(snap, stale) : `<span class="m-ring-cell">${ring(session?.remaining ?? (snap?.short_window_not_started ? 1 : null), 58, stale)}<small>Session</small><em>${session ? relative(session.resets_at) : snap?.short_window_not_started ? 'on first use' : 'not available'}</em></span>`}
+        ${provider === 'muse' ? '' : monthly ? cursorPoolRing(snap, stale) : `<span class="m-ring-cell">${ring(session?.remaining ?? (snap?.short_window_not_started ? 1 : null), 58, stale)}<small>Session</small><em>${session ? relative(session.resets_at) : snap?.short_window_not_started ? 'on first use' : 'not available'}</em></span>`}
         <span class="m-ring-cell">${ring(weekly?.remaining ?? null, 58, stale)}<small>${monthly ? 'Monthly' : 'Weekly'}</small><em>${weekly ? `${weekly.reset_inferred ? '~ ' : ''}${relative(weekly.resets_at)}` : snap?.weekly_unavailable ? 'not reported' : 'not available'}</em></span>
       </span>`}
     </button>
@@ -1168,6 +1168,7 @@ function wireProviderAction(btn) {
   const action = btn.dataset.action, providerID = btn.dataset.provider;
   btn.addEventListener('click', async () => {
     if (action === 'view-queue') {
+      $('#m-queue-provider').value = providerID;
       selectedQueueProvider = providerID;
       switchTab('queue');
       return;
@@ -1213,16 +1214,26 @@ function renderQueueSelector(providers) {
   selectedQueueProvider = sel.value;
 }
 
+// Only the latest request for the selected provider may draw the queue.
+let candidatesRequest = 0;
+
 async function loadCandidates(providerID) {
-  $('#m-snapshot-meta').textContent = 'Loading…';
+  if (providerID !== selectedQueueProvider) return;
+  const request = ++candidatesRequest;
+  displayedCandidates = null;
+  $('#m-snapshot-meta').className = 'm-snapshot-meta';
+  $('#m-snapshot-meta').textContent = providerID ? 'Loading…' : 'No accounts available';
   $('#m-candidates-list').innerHTML = '';
   $('#m-next-up').hidden = true;
   $('#m-queue-empty').hidden = true;
+  if (!providerID) return;
   try {
     const data = await apiFetch(`/v1/providers/${encodeURIComponent(providerID)}/candidates`);
-    candidatesCache.set(providerID, data);
+    if (request !== candidatesRequest || providerID !== selectedQueueProvider) return;
+    displayedCandidates = data;
     renderCandidates(data, providerID);
   } catch (err) {
+    if (request !== candidatesRequest || providerID !== selectedQueueProvider) return;
     $('#m-snapshot-meta').textContent = `Error: ${err.message}`;
     $('#m-snapshot-meta').className = 'm-snapshot-meta stale';
   }
@@ -1573,7 +1584,7 @@ function switchTab(name) {
     panel.hidden = !active;
   });
 
-  if (name === 'queue' && selectedQueueProvider) {
+  if (name === 'queue') {
     loadCandidates(selectedQueueProvider);
   }
   if (name === 'usage') fixCarouselHeights(document);
@@ -1613,10 +1624,14 @@ function render(data) {
   providerMap = new Map((data.providers || []).map(p => [p.id, p]));
 
   if (activeTab === 'usage') renderUsage(data.providers || []);
+  const previousQueueProvider = selectedQueueProvider;
   renderQueueSelector(data.providers || []);
-  if (activeTab === 'queue' && selectedQueueProvider) {
-    const cached = candidatesCache.get(selectedQueueProvider);
-    if (cached) renderCandidates(cached, selectedQueueProvider);
+  if (activeTab === 'queue') {
+    if (previousQueueProvider !== selectedQueueProvider) {
+      loadCandidates(selectedQueueProvider);
+    } else if (displayedCandidates) {
+      renderCandidates(displayedCandidates, selectedQueueProvider);
+    }
   }
   renderRuns(data.runs || [], data.unread_runs || 0);
   renderHealth(data);
@@ -1854,10 +1869,4 @@ if ('serviceWorker' in navigator) {
 }
 
 // ── Initial load ──────────────────────────────────────────────────────────────
-refreshDashboard().then(() => {
-  // After first data, initialise queue selector
-  const providers = dashboard?.providers || [];
-  if (providers.length) selectedQueueProvider = providers[0].id;
-  renderQueueSelector(providers);
-  connectSSE();
-});
+refreshDashboard().then(connectSSE);
