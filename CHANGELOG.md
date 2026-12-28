@@ -125,6 +125,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Antigravity usage no longer stops updating while a quota reset lands. A remaining fraction slightly above 1 now reads as full instead of failing the whole reading, and a rejected value is named in the error.
 - `redline status`, `redline decision` and the MCP provider status tool now call Cursor's account window monthly, as the dashboard and apps do, instead of weekly.
 - `redline run list`, `run show`, `task list`, `profile list`, `scheduler status`, `account list` and `account discover` now reject extra arguments. Before, they were silently ignored, so `redline run list --limit 200` printed the default 50 runs and reported success. `--json` is still accepted.
 - The API now answers 400, not 500, when it refuses a gateway runtime connection with no URL, a negative `max_concurrent_runs` on a runtime connection or agent context, unsupported settings on a Muse or Duet execution profile, or a non-Claude Code harness on an account that reads a Claude Code profile.

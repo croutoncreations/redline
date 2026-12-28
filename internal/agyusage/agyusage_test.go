@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -67,6 +68,54 @@ func TestRealOutputMapsEachPoolToItsOwnWindows(t *testing.T) {
 			}
 			if len(got.Allowances) != 2 || got.Allowances[0].Key != "weekly" || got.Allowances[1].Key != "session" {
 				t.Fatalf("allowances = %+v", got.Allowances)
+			}
+		})
+	}
+}
+
+// While a quota reset lands, a bucket can report more than all of its allowance.
+// That reads as full; a value no refill explains is still an error.
+func TestFractionAboveOneReadsAsFullOnlyWhenPlausible(t *testing.T) {
+	for _, tc := range []struct {
+		window string
+		value  float64
+		ok     bool
+	}{
+		{"weekly", 1.0000001, true},
+		{"weekly", 1.84, true},
+		{"5h", 1.02, true},
+		{"weekly", 2.01, false},
+		{"weekly", 96, false},
+		{"5h", 84, false},
+		{"weekly", -0.01, false},
+	} {
+		t.Run(fmt.Sprintf("%s %g", tc.window, tc.value), func(t *testing.T) {
+			report, err := agyusage.ParseReport(fixture(t, "usage-2026-12-11.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			buckets := report.Command.Data.Groups[0].Buckets
+			for i := range buckets {
+				if buckets[i].Window == tc.window {
+					buckets[i].RemainingFraction = &tc.value
+				}
+			}
+			got, err := agyusage.Snapshot(report, config.AntigravityPoolGemini, observed)
+			if !tc.ok {
+				if want := fmt.Sprintf("%g is out of range", tc.value); err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("err = %v, want it to mention %q", err, want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			remaining := got.Weekly.Remaining
+			if tc.window == "5h" {
+				remaining = got.Short.Remaining
+			}
+			if remaining != 1 {
+				t.Fatalf("remaining = %v, want 1", remaining)
 			}
 		})
 	}
