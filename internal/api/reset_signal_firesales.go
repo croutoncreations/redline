@@ -57,12 +57,15 @@ func (s *Server) resetFiresaleState(ctx context.Context) resetsignal.FiresaleSta
 	return state
 }
 
+// firesaleInvitation ends an announcement the person can start a firesale from.
+const firesaleInvitation = " Start a firesale to run queued work before it lands."
+
 func (s *Server) resetAnnouncementNotification(a resetsignal.Announcement, now time.Time) domain.NotificationEvent {
 	event := a.Notification(now, false)
 	mode, action := s.cfg().ResetSignalsFiresale(), ""
 	if usableFiresaleAnnouncement(&a, now) && mode == "notify" && !s.redemptionDisabled {
 		action = "start"
-		event.Message += " Start a firesale to run queued work before it lands."
+		event.Message += firesaleInvitation
 	}
 	if mode == "auto" && s.resetFiresaleState(context.Background()).AnnouncementKey == a.Key {
 		action = "active"
