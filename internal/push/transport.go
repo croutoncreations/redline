@@ -184,7 +184,7 @@ var relayCodeRemedies = map[string]string{
 var apnsCodeRemedies = map[string]string{
 	"push_upstream_auth":        "APNs refused the relay's credentials; check its APNS_AUTH_KEY_P8, APNS_KEY_ID and APNS_TEAM_ID secrets",
 	"push_upstream_unavailable": "APNs is unavailable or rate limiting the relay; this wake is not retried",
-	"push_upstream_error":       "the relay could not send through APNs; check its APNS_AUTH_KEY_P8 and APNS_TOPIC secrets and that the token matches the APNs environment",
+	"push_upstream_error":       "the relay could not send through APNs; check that the relay can reach APNs, its APNS_AUTH_KEY_P8 and APNS_TOPIC secrets, that the token matches the APNs environment, and the relay logs",
 }
 
 // statusRemedy applies when the response carries no code listed above.

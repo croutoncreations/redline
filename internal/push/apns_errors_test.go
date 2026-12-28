@@ -18,7 +18,8 @@ func TestRelayTransportExplainsAPNsFailuresWithAPNsRemedies(t *testing.T) {
 	}{
 		{502, "push_upstream_auth", []string{"APNS_AUTH_KEY_P8", "APNS_KEY_ID", "APNS_TEAM_ID"}},
 		{503, "push_upstream_unavailable", []string{"APNs", "not retried"}},
-		{502, "push_upstream_error", []string{"APNs", "APNS_AUTH_KEY_P8", "APNS_TOPIC"}},
+		// The relay also reports a failed fetch to APNs (DNS, TLS, socket) this way.
+		{502, "push_upstream_error", []string{"can reach APNs", "APNS_AUTH_KEY_P8", "APNS_TOPIC", "relay logs"}},
 		{400, "unsupported_provider", []string{"update the relay"}},
 	}
 	for _, provider := range []string{"apns", "apns_sandbox"} {
