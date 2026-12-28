@@ -19,6 +19,13 @@ func TestLinksClassifiesOnlyNumberedPullRequestsAndIssues(t *testing.T) {
 		{"https://github.com/o/r/issues/new?next=/artifacts/log", "link"},
 		{"https://example.com/artifacts/report.html", "report"},
 		{"https://github.com/o/r/actions/runs/1/artifacts/2", "report"},
+		{"https://www.github.com/o/r/pull/12", "pull_request"},
+		// Only the address's own host makes it GitHub's.
+		{"https://notgithub.com/o/r/pull/12", "link"},
+		{"https://notgithub.com/o/r/issues/7", "link"},
+		{"https://example.com/github.com/o/r/pull/12", "link"},
+		{"https://example.com/?next=https://github.com/o/r/pull/12", "link"},
+		{"https://example.com/#github.com/o/r/issues/7", "link"},
 	}
 	for _, test := range tests {
 		got := links("See " + test.url)
