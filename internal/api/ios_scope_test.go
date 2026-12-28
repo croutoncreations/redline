@@ -32,7 +32,7 @@ func TestIOSBoundary(t *testing.T) {
 			if w.Code != 200 {
 				t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
 			}
-		} else if w.Code != 404 && w.Code != 403 {
+		} else if w.Code != 404 && (strings.Contains(path, "followups") || w.Code != 403) {
 			t.Errorf("%s should be blocked: %d %s", path, w.Code, w.Body.String())
 		}
 		return w.Body.String()
@@ -48,6 +48,33 @@ func TestIOSBoundary(t *testing.T) {
 	call("POST", "ios/providers/hidden-a/pause", "")
 	call("GET", "ios/providers/hidden-a/candidates", "")
 	call("GET", "ios/devices", "")
+	// This desktop has no follow-ups API. Keep the same unsupported signal
+	// that hides the optional Inbox until scoped handlers are available.
+	for _, prefix := range []string{"", "ios/"} {
+		for _, path := range []string{"followups", "followups/summary", "settings/followups"} {
+			call("GET", prefix+path, "")
+		}
+		for _, path := range []string{"followups/read", "followups/1/queue"} {
+			call("POST", prefix+path, "")
+		}
+	}
+	for _, typ := range []string{domain.EventFiresaleStarted, domain.EventFiresaleEnded} {
+		e := domain.NotificationEvent{Type: typ, ProviderAccountID: "personal", Data: map[string]string{
+			"trigger": "reset_announcement", "announcement_key": "key", "account": "public-handle",
+		}}
+		if !s.iosNotificationAllowed(t.Context(), e) {
+			t.Errorf("%s rejected public source", typ)
+		}
+		e.ProviderAccountID = "hidden-a"
+		if s.iosNotificationAllowed(t.Context(), e) {
+			t.Errorf("%s accepted hidden account", typ)
+		}
+		e.ProviderAccountID = "personal"
+		e.Data["trigger"] = "manual"
+		if s.iosNotificationAllowed(t.Context(), e) {
+			t.Errorf("%s skipped manual account validation", typ)
+		}
+	}
 	call("GET", "ios/x/../dashboard", "")
 	call("GET", "ios/x/%2e%2e/dashboard", "")
 	call("GET", "ios/providers/hidden-a%2Fcandidates", "")

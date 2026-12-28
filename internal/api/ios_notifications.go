@@ -30,6 +30,11 @@ func (s *Server) iosNotificationAllowed(ctx context.Context, e domain.Notificati
 	if e.Type == domain.EventResetAnnounced {
 		return true
 	}
+	// notifyResetFiresale puts the public announcer in account. Require
+	// the validated local account for both start and end events.
+	if (e.Type == domain.EventFiresaleStarted || e.Type == domain.EventFiresaleEnded) && e.Data["trigger"] == "reset_announcement" {
+		return e.ProviderAccountID != ""
+	}
 	if id := e.Data["account"]; id != "" && !s.iosAllowedAccount(id) {
 		return false
 	}

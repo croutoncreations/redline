@@ -42,6 +42,9 @@ func (s *Server) serveIOS(w http.ResponseWriter, r *http.Request) {
 	r.URL.Path = "/v1" + strings.TrimPrefix(r.URL.Path, "/v1/ios")
 	r.URL.RawPath = ""
 	_, pattern := s.mux.Handler(r)
+	// Follow-ups are an optional extension absent from this desktop. Keep
+	// returning 404 (InboxService.unsupported) until there are scoped
+	// handlers for its jobs, runs, settings and notification actions.
 	switch pattern {
 	case "POST /v1/scheduler/enable", "POST /v1/scheduler/disable",
 		"GET /v1/dashboard", "GET /v1/dashboard/events", "GET /v1/metrics/efficiency",
