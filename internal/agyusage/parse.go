@@ -24,6 +24,10 @@ const (
 	// fullFraction is how close to 1 a bucket with no reset time must be to
 	// count as not started rather than unreadable.
 	fullFraction = 0.9999
+	// maxFraction is the most a bucket can plausibly report: a whole refill
+	// granted on top of an unused allowance. Anything above it is another unit,
+	// such as a percentage, and is rejected.
+	maxFraction = 2
 )
 
 // Report is the part of `agy usage --json` Redline reads. Unknown fields are
@@ -238,10 +242,13 @@ func fraction(bucket Bucket, pool string) (float64, error) {
 		return 0, fmt.Errorf("antigravity %s pool %s bucket has no remaining fraction", pool, bucket.Window)
 	}
 	value := *bucket.RemainingFraction
-	if math.IsNaN(value) || value < 0 || value > 1 {
-		return 0, fmt.Errorf("antigravity %s pool %s bucket remaining fraction is out of range", pool, bucket.Window)
+	if math.IsNaN(value) || value < 0 || value > maxFraction {
+		return 0, fmt.Errorf("antigravity %s pool %s bucket remaining fraction %g is out of range", pool, bucket.Window, value)
 	}
-	return value, nil
+	// Readings failed the range check for 40 minutes while the 2026-12-28 quota
+	// reset landed, between 84% and 100% left. More than all of it is all of it;
+	// the reported value stays in the payload stored beside the snapshot.
+	return min(value, 1), nil
 }
 
 func resetTime(bucket Bucket) (time.Time, bool, error) {
