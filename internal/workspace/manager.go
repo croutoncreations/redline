@@ -84,6 +84,13 @@ func (m Manager) RunUsageLimitHook(ctx context.Context, request UsageLimitReques
 		return err
 	}
 	defer closeArtifacts()
+	repository := request.Profile.Repository
+	if request.Profile.WorkspaceProvider == "git-worktree" && repository != "" {
+		// Match Prepare: the hook runs in the worktree, not the service's directory.
+		if repository, err = physicalPath(repository); err != nil {
+			return fmt.Errorf("resolve repository %s: %w", request.Profile.Repository, err)
+		}
+	}
 	shellName, shellArgs := redprocess.ShellCommand(request.Profile.OnUsageLimitCommand)
 	exitCode, err := m.runner().Run(ctx, redprocess.Command{
 		Name: shellName, Args: shellArgs, Dir: request.Workspace.Directory,
@@ -94,7 +101,7 @@ func (m Manager) RunUsageLimitHook(ctx context.Context, request UsageLimitReques
 			"REDLINE_PROVIDER_ACCOUNT_ID="+request.ProviderAccountID,
 			"REDLINE_HARNESS="+request.Profile.HarnessType,
 			"REDLINE_MODEL="+request.Profile.Model,
-			"REDLINE_REPO="+request.Profile.Repository,
+			"REDLINE_REPO="+repository,
 			"REDLINE_BASE_BRANCH="+request.Profile.BaseBranch,
 			"REDLINE_WORKSPACE_DIR="+request.Workspace.Directory,
 			"REDLINE_WORKSPACE_BRANCH="+request.Workspace.Branch,
@@ -151,7 +158,7 @@ func (m Manager) Prepare(
 	if profile.WorkspaceProvider == "git-worktree" {
 		// git -C resolves a relative worktree path inside the repository, and
 		// hooks run in the worktree, so neither may see a relative repository.
-		absolute, err := filepath.Abs(profile.Repository)
+		absolute, err := physicalPath(profile.Repository)
 		if err != nil {
 			return domain.Workspace{}, fmt.Errorf("resolve repository %s: %w", profile.Repository, err)
 		}
@@ -238,12 +245,13 @@ func (m Manager) Cleanup(ctx context.Context, request CleanupRequest) error {
 		}
 	case "git-worktree":
 		// Both may be relative to the service's working directory, while git
-		// -C would read the workspace path relative to the repository.
-		repository, err := filepath.Abs(request.Profile.Repository)
+		// -C would read the workspace path relative to the repository. Compare
+		// physical paths so a symlinked workspace cannot point outside the root.
+		repository, err := physicalPath(request.Profile.Repository)
 		if err != nil {
 			return fmt.Errorf("resolve repository %s: %w", request.Profile.Repository, err)
 		}
-		directory, err := filepath.Abs(request.Workspace.Directory)
+		directory, err := physicalPath(request.Workspace.Directory)
 		if err != nil {
 			return fmt.Errorf("resolve workspace %s: %w", request.Workspace.Directory, err)
 		}
@@ -598,4 +606,14 @@ func safeName(value string) string {
 		return "run"
 	}
 	return clean
+}
+
+// physicalPath makes path absolute after resolving its symlinks, so ".." after
+// a symlink names the same directory git -C would. A path that does not exist
+// yet is only made absolute.
+func physicalPath(path string) (string, error) {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		path = resolved
+	}
+	return filepath.Abs(path)
 }
