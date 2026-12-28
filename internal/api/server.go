@@ -2903,13 +2903,13 @@ func profileHarnessFitsAccount(profile domain.ExecutionProfile, account config.P
 		return fmt.Errorf("Muse accounts and the muse harness must be used together")
 	}
 	if account.IsMuse() && ((profile.Model != "" && profile.Model != "default") || profile.HarnessCommand != "" || len(profile.HarnessArgs) > 0 || profile.AgentContextID != "" || profile.BudgetModelGroup != "") {
-		return fmt.Errorf("Muse uses the linked assistant and default model with no harness command, arguments, agent context or model group")
+		return store.Invalid("Muse uses the linked assistant and default model with no harness command, arguments, agent context or model group")
 	}
 	if account.IsDuet() != (profile.HarnessType == "duet") {
 		return fmt.Errorf("Duet accounts and the duet harness must be used together")
 	}
 	if account.IsDuet() && ((profile.Model != "" && profile.Model != "default") || len(profile.HarnessArgs) > 0 || profile.HarnessCommand != "") {
-		return fmt.Errorf("Duet uses the app's model and accepts no harness arguments or command")
+		return store.Invalid("Duet uses the app's model and accepts no harness arguments or command")
 	}
 	if account.IsAntigravity() != (profile.HarnessType == harness.HarnessAntigravity) {
 		if account.IsAntigravity() {
@@ -2968,7 +2968,7 @@ func profileHarnessFitsAccount(profile domain.ExecutionProfile, account config.P
 	if strings.TrimSpace(account.ClaudeConfigDir) == "" || profile.HarnessType == "claude-code" {
 		return nil
 	}
-	return fmt.Errorf("account %q reads Claude Code profile %s, so its execution profiles must use the claude-code harness, not %q",
+	return store.Invalid("account %q reads Claude Code profile %s, so its execution profiles must use the claude-code harness, not %q",
 		profile.ProviderAccountID, config.DisplayClaudeConfigDir(account.ClaudeConfigDir), profile.HarnessType)
 }
 
@@ -4122,6 +4122,8 @@ func writeError(w http.ResponseWriter, err error) {
 		status = http.StatusNotFound
 	} else if errors.Is(err, store.ErrConflict) {
 		status = http.StatusConflict
+	} else if errors.Is(err, store.ErrInvalid) {
+		status = http.StatusBadRequest
 	} else if strings.Contains(err.Error(), "not configured") {
 		status = http.StatusNotFound
 	} else if strings.Contains(err.Error(), "required") || strings.Contains(err.Error(), "must be") ||
