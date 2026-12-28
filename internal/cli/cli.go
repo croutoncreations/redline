@@ -1027,6 +1027,9 @@ func runResource(
 	}
 	switch args[0] {
 	case "list":
+		if !onlyJSONFlag(strings.TrimSuffix(resource, "s")+" list", args[1:], stderr) {
+			return 1
+		}
 		var output any
 		if resource == "tasks" {
 			output = &[]domain.Task{}
@@ -1479,6 +1482,9 @@ func runScheduler(client apiclient.Client, args []string, stdout, stderr io.Writ
 		return 0
 	}
 	if args[0] == "status" {
+		if !onlyJSONFlag("scheduler status", args[1:], stderr) {
+			return 1
+		}
 		var status autoscheduler.Status
 		if err := client.Do(context.Background(), http.MethodGet, "/v1/scheduler/status", nil, &status); err != nil {
 			fmt.Fprintln(stderr, err)
@@ -1560,6 +1566,9 @@ func runRuns(client apiclient.Client, args []string, stdout, stderr io.Writer) i
 	}
 	switch args[0] {
 	case "list":
+		if !onlyJSONFlag("run list", args[1:], stderr) {
+			return 1
+		}
 		var runs []domain.Run
 		if err := client.Do(context.Background(), http.MethodGet, "/v1/runs", nil, &runs); err != nil {
 			fmt.Fprintln(stderr, err)
@@ -1570,6 +1579,9 @@ func runRuns(client apiclient.Client, args []string, stdout, stderr io.Writer) i
 	case "show":
 		if len(args) < 2 {
 			fmt.Fprintln(stderr, "usage: redline run show <id>")
+			return 1
+		}
+		if !onlyJSONFlag("run show", args[2:], stderr) {
 			return 1
 		}
 		var run domain.Run
@@ -1653,6 +1665,15 @@ func validRunLogStream(stream string) bool {
 	default:
 		return false
 	}
+}
+
+// onlyJSONFlag checks the arguments of a command that takes no options and
+// always prints JSON. --json is accepted because it has never been an error.
+func onlyJSONFlag(name string, args []string, stderr io.Writer) bool {
+	flags := flag.NewFlagSet(name, flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	flags.Bool("json", true, "emit JSON (always on)")
+	return flags.Parse(args) == nil && !rejectStrayArguments(flags, stderr)
 }
 
 func providerFlags(name string, args []string, stderr io.Writer) (string, bool, bool) {
