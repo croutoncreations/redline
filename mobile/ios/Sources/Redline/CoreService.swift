@@ -12,9 +12,16 @@ actor CoreService: MobileService, AccountService, EfficiencyService {
     private var sink: StreamSink?
     private var streamToken = UUID()
 
+    /// Keep actions, notification enrichment and foreground reads on the same scoped API.
+    static func scopedClient(_ configuration: PairingConfiguration) -> CoreClient {
+        let client = CoreNewClient(configuration.baseUrl, configuration.token)!
+        client.enableIOSScope()
+        return client
+    }
+
     init(configuration: PairingConfiguration) {
         self.configuration = configuration
-        client = CoreNewClient(configuration.baseUrl, configuration.token)!
+        client = Self.scopedClient(configuration)
         transport = RelayTransport(relayUrl: configuration.relayUrl, session: configuration.relaySession,
                                    key: configuration.desktopKey, token: configuration.token)
         if configuration.hasRelay { client.setRelayFallback(transport.bridge) }
@@ -77,7 +84,7 @@ actor CoreService: MobileService, AccountService, EfficiencyService {
     func performNotificationAction(_ request: NotificationActionRequest) throws {
         try Task.checkCancellation()
         let gate = NotificationPairingGate(pairing: configuration, expiresAt: Date().addingTimeInterval(8))
-        let actionClient = CoreNewClient(configuration.baseUrl, configuration.token)!
+        let actionClient = Self.scopedClient(configuration)
         if configuration.hasRelay { actionClient.setRelayFallback(transport.guardedBridge(allowed: { gate.allowed() })) }
         do { try actionClient.performNotificationAction(request.deliveryID, action: request.operation.rawValue, gate: gate) }
         catch { throw CoreFailure(error as NSError) }
@@ -251,6 +258,7 @@ struct CoreFailure: LocalizedError, Sendable {
     init(_ error: NSError) {
         unauthorized = CoreIsUnauthorized(error)
         if unauthorized { message = "Your Mac rejected this pairing. Unpair and scan a fresh code." }
+        else if CoreIsIOSUpgradeRequired(error) { message = "Update Redline on your Mac to use this version of the iPhone app." }
         else if CoreIsNotFound(error) { message = "The requested item is no longer available. Refresh to check its current state." }
         else if CoreIsForbidden(error) { message = "Your Mac refused this action for this paired device." }
         else if CoreIsHostOffline(error) { message = "Your Mac is offline. Open Redline on the Mac and try again." }

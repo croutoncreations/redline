@@ -226,3 +226,30 @@ func TestCreditsExpiryReasonUsesSingularUnits(t *testing.T) {
 		}
 	}
 }
+
+// The hold reason names the window the user configured, so it must not round
+// it down: a grant 55 hours out is spent under a 60 hour window, which
+// "within 2 days" says it would not be.
+func TestCreditsHoldReasonStatesTheConfiguredFiresaleWindow(t *testing.T) {
+	for _, tc := range []struct {
+		window time.Duration
+		want   string
+	}{
+		{45 * time.Second, "45 seconds"},
+		{90 * time.Second, "1 minute 30 seconds"},
+		{90 * time.Minute, "1 hour 30 minutes"},
+		{150 * time.Minute, "2 hours 30 minutes"},
+		{24 * time.Hour, "1 day"},
+		{36 * time.Hour, "36 hours"},
+		{60 * time.Hour, "60 hours"},
+		{72 * time.Hour, "3 days"},
+	} {
+		snapshot := creditsSnapshot(80, 10*24*time.Hour, "firesale")
+		snapshot.Credits.FiresaleWindowSeconds = int64(tc.window / time.Second)
+		result := decision.EvaluateCredits(creditsInput(snapshot))
+		want := "holding promotional credit until it is within " + tc.want + " of expiring"
+		if result.Decision != decision.Wait || result.Reason != want {
+			t.Errorf("window %s: %s %q, want %q", tc.window, result.Decision, result.Reason, want)
+		}
+	}
+}

@@ -1454,3 +1454,27 @@ func TestLiveSchedulerControl(t *testing.T) {
 		}
 	}
 }
+
+// "profile add --file *.yaml" expands to several paths. Only the first is the
+// value of --file; the rest, and any flag after them, were silently ignored.
+func TestProfileAddRejectsExtraArguments(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "profile.yaml")
+	if err := os.WriteFile(file, []byte("id: first\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		_, _ = fmt.Fprint(w, `{"id":"first"}`)
+	}))
+	defer server.Close()
+
+	var stdout, stderr bytes.Buffer
+	exit := cli.Run(
+		[]string{"--api", server.URL, "profile", "add", "--file", file, "second.yaml", "--json"},
+		&stdout, &stderr, time.Now,
+	)
+	if exit != 1 || requests != 0 || !strings.Contains(stderr.String(), `unexpected argument "second.yaml"`) {
+		t.Fatalf("exit=%d requests=%d stdout=%q stderr=%q", exit, requests, stdout.String(), stderr.String())
+	}
+}

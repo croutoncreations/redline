@@ -277,3 +277,17 @@ private enum CreditsFixture {
     let nextCard = try #require(APICreditsCard(account: next, now: CreditsFixture.now, calendar: pacific, locale: CreditsFixture.locale))
     #expect(nextCard.grants.first?.expires == "expires Fri, Jan 1, 2027")
 }
+
+@Test func apiCreditsSampleAgeRollsRoundedUnitsOver() throws {
+    // Relative to the fixture's now, 2026-11-24T19:00:00Z.
+    let cases = [
+        ("2026-11-24T18:00:31Z", "Last sample 59 mins ago"),
+        ("2026-11-24T18:00:30Z", "Last sample 1 hr ago"),
+        ("2026-11-23T19:30:01Z", "Last sample 23 hrs ago"),
+        ("2026-11-23T19:30:00Z", "Last sample 1 day ago"),
+    ]
+    for (observedAt, expected) in cases {
+        let account = CreditsFixture.stale.replacingOccurrences(of: "2026-11-24T17:00:00Z", with: observedAt)
+        #expect(try CreditsFixture.card(account).secondary == expected, "observed \(observedAt)")
+    }
+}

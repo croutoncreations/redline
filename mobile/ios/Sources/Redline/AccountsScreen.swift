@@ -33,7 +33,7 @@ private struct AccountList: View {
                     if data.restartRequired {
                         Label("Saved. Restart Redline on your Mac to apply account changes.", systemImage: "arrow.clockwise.circle").foregroundStyle(Palette.amber).accessibilityIdentifier("accounts-restart")
                     }
-                    ForEach(data.accounts) { account in
+                    ForEach(data.accounts.filter { allowsAccountControls($0.provider) }) { account in
                         Panel {
                             VStack(alignment: .leading, spacing: 12) {
                                 HStack { Text(account.label).font(.headline); Spacer(); Text(account.provider.capitalized).font(.caption).foregroundStyle(.secondary) }
@@ -100,13 +100,13 @@ private struct AccountLabelSheet: View {
 
 private struct AccountDiscoverySheet: View {
     @Bindable var model: AccountsModel
-    @State private var provider = AccountProvider.claude
+    private let provider = AccountProvider.codex
     @State private var linking: DiscoveredCard?
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         NavigationStack {
             List {
-                Picker("Provider", selection: $provider) { ForEach(AccountProvider.allCases) { Text($0.label).tag($0) } }.pickerStyle(.segmented).disabled(model.busy)
+                Text("Link a Codex account").font(.headline)
                 if model.discovering { ProgressView("Looking for cards on your Mac…") }
                 if let error = model.discoveryError { ErrorNotice(message: error) { Task { await model.discover(provider) } } }
                 if let found = model.discovery, found.provider == provider.rawValue {

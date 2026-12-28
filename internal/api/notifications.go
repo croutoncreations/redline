@@ -33,7 +33,9 @@ func (s *Server) testNotification(w http.ResponseWriter, r *http.Request) {
 	if body.Provider == "" {
 		ids := make([]string, 0, len(s.cfg().Providers))
 		for id := range s.cfg().Providers {
-			ids = append(ids, id)
+			if !iosScoped(r) || s.iosAllowedAccount(id) {
+				ids = append(ids, id)
+			}
 		}
 		sort.Strings(ids)
 		if len(ids) > 0 {
@@ -45,6 +47,10 @@ func (s *Server) testNotification(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
+	}
+	if iosScoped(r) && (!s.iosAllowedAccount(body.Provider) || body.Event != domain.EventResetAnnounced) {
+		http.NotFound(w, r)
+		return
 	}
 	provider, ok := s.cfg().Providers[body.Provider]
 	if !ok {

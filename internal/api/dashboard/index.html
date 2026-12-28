@@ -420,7 +420,7 @@
   </dialog>
 
   <dialog id="logs-dialog" aria-labelledby="log-title">
-    <div class="dialog-head"><div><p class="eyebrow">RUN ARTIFACTS</p><h2 id="log-title">Run logs</h2><small id="log-context" class="dialog-note"></small></div><button id="close-logs" type="button" aria-label="Close">×</button></div>
+    <div class="dialog-head"><div><p class="eyebrow">RUN ARTIFACTS</p><h2 id="log-title">Run logs</h2><small id="log-context" class="dialog-note"></small> <button id="mark-run-read" type="button" class="quiet-button" hidden>Mark as Read</button></div><button id="close-logs" type="button" aria-label="Close">×</button></div>
     <section id="run-result" class="run-result" hidden></section>
     <div class="log-toolbar"><div class="log-tabs" role="group" aria-label="Log stream"><button type="button" class="active" aria-pressed="true" data-stream="stdout">stdout</button><button type="button" aria-pressed="false" data-stream="stderr">stderr</button></div><div class="log-view-tabs" role="group" aria-label="Log display"><button type="button" class="active" aria-pressed="true" data-log-view="formatted">Formatted</button><button type="button" aria-pressed="false" data-log-view="raw">Raw</button></div></div>
     <pre id="log-content">Select a stream.</pre>
