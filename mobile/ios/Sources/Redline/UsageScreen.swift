@@ -50,10 +50,12 @@ struct UsageScreen: View {
         }
         SchedulingBanner(model: model)
         if let error = model.usageError { ErrorNotice(message: error) { Task { await model.refreshUsage() } } }
-        if model.usageData == nil && model.usageError == nil {
-            ProgressView("Loading capacity…").frame(maxWidth: .infinity).padding(50)
+        if model.usageData == nil {
+            if model.usageError == nil {
+                ProgressView("Loading capacity…").frame(maxWidth: .infinity).padding(50)
+            }
         } else if accounts.isEmpty && model.usageData?.cursor == nil {
-            ContentUnavailableView("No accounts yet", systemImage: "chart.pie", description: Text("Add a provider account on your Mac to see its usage here."))
+            ContentUnavailableView("No accounts yet", systemImage: "chart.pie", description: Text("Add a supported account on your Mac. For Claude, configure the Redline status line helper and use Claude Code to send a fresh reading."))
         } else {
             if !accounts.isEmpty { SummaryStrip(summary: capacitySummary(accounts, stale: old, now: now)) }
             if showFilters { filterChips }
@@ -198,7 +200,7 @@ private struct GridTile: View {
     let now: Date
     let firesales: FiresalesView?
     let firesalesStale: Bool
-    private var outOfDate: Bool { old || account.isOutOfDate }
+    private var outOfDate: Bool { old || account.displayOutOfDate(at: now) }
     var body: some View {
         let weekly = ringWindow(account.weekly, outOfDate: outOfDate, now: now), session = ringWindow(account.session, outOfDate: outOfDate, now: now)
         TileFrame(border: tileBorder(account, old: old), dashed: outOfDate || account.accountStatus == "signed_out") {
@@ -270,7 +272,7 @@ private struct WideTile: View {
     let old: Bool
     let now: Date
     @Environment(\.dynamicTypeSize) private var typeSize
-    private var outOfDate: Bool { old || account.isOutOfDate }
+    private var outOfDate: Bool { old || account.displayOutOfDate(at: now) }
     var body: some View {
         let weekly = ringWindow(account.weekly, outOfDate: outOfDate, now: now), session = ringWindow(account.session, outOfDate: outOfDate, now: now)
         TileFrame(border: tileBorder(account, old: old), dashed: outOfDate || account.accountStatus == "signed_out") {
@@ -293,7 +295,7 @@ private struct WideTile: View {
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.padding(.top, 12)
                 // A decision with no reason would end in a dangling " ·".
-                if !outOfDate, let scheduling = account.scheduling {
+                if account.allowsControls, !outOfDate, let scheduling = account.scheduling {
                     let line = schedulingLine(scheduling).replacingOccurrences(of: " · $", with: "", options: .regularExpression)
                     if !line.isEmpty {
                         Rectangle().fill(Palette.line).frame(height: 1).padding(.top, 12)
@@ -422,7 +424,7 @@ struct PlanChip: View {
     }
 }
 
-/// "Capacity / Claude · 1 of 2" in the bar, with previous/next among the provider's accounts.
+/// "Capacity / Codex · 1 of 2" in the bar, with previous/next among the provider's accounts.
 struct CapacityPager: ToolbarContent {
     let title: String
     let index: Int
@@ -479,7 +481,7 @@ struct AccountDetail: View {
         .refreshable { await model.refreshUsage(); await model.refreshFiresales() }
     }
     @ViewBuilder private func content(_ account: ProviderUsage, now: Date) -> some View {
-        let old = model.snapshotStale || account.isOutOfDate
+        let old = model.snapshotStale || account.displayOutOfDate(at: now)
         let weekly = ringWindow(account.weekly, outOfDate: old, now: now), session = ringWindow(account.session, outOfDate: old, now: now)
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
@@ -497,7 +499,7 @@ struct AccountDetail: View {
                 AccountRing(account: account, weekly: weekly, session: session, old: old, size: 196).frame(maxWidth: .infinity)
                 RingLegend().padding(.top, 10)
             }
-            if let reset = account.pendingReset, let date = DisplayTime.date(reset.expectedBy), date > now {
+            if account.allowsControls, let reset = account.pendingReset, let date = DisplayTime.date(reset.expectedBy), date > now {
                 DetailCard(border: Palette.amber.opacity(0.4)) {
                     Text(pendingResetLine(reset, secondsLeft: Int(date.timeIntervalSince(now)))).scaledFont(13).foregroundStyle(Palette.textPrimary)
                     Text(pendingResetSourceLine(reset)).scaledFont(12).foregroundStyle(Palette.textMuted)
@@ -512,7 +514,7 @@ struct AccountDetail: View {
             }
             if let credits = account.credits { CreditsCard(credits: credits, old: old, now: now) }
             meters(account, weekly: weekly, session: session, old: old)
-            if let scheduling = account.scheduling, account.credits == nil {
+            if account.allowsControls, let scheduling = account.scheduling, account.credits == nil {
                 DetailCard {
                     Eyebrow("Scheduling")
                     if old { Text(outOfDateDispatchLine).scaledFont(13).foregroundStyle(Palette.textMuted).padding(.top, 8) }
@@ -531,17 +533,25 @@ struct AccountDetail: View {
                     }
                 }
             }
-            bankedResets(account, old: old)
-            FiresaleControls(model: model, account: account.id)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { actions(account, old: old) }
-                VStack(alignment: .leading, spacing: 8) { actions(account, old: old) }
+            if account.allowsControls {
+                bankedResets(account, old: old)
+                FiresaleControls(model: model, account: account.id)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { actions(account, old: old) }
+                    VStack(alignment: .leading, spacing: 8) { actions(account, old: old) }
+                }
+            } else {
+                DetailCard {
+                    Eyebrow("Claude Code status line")
+                    Text("These readings update when you use Claude Code on your Mac. Manage jobs and banked resets on your Mac.")
+                        .scaledFont(13).foregroundStyle(Palette.textMuted)
+                }
             }
         }
     }
     @ViewBuilder private func meters(_ account: ProviderUsage, weekly: RingWindow?, session: RingWindow?, old: Bool) -> some View {
         // Out of date, the scheduler's lines come from the same old read; not drawn.
-        let scheduling = old ? nil : account.scheduling
+        let scheduling = old || !account.allowsControls ? nil : account.scheduling
         let pools = account.pools ?? []
         if weekly != nil || session != nil || !pools.isEmpty || account.weeklyNotReported == true || account.sessionUnknown == true {
             DetailCard {

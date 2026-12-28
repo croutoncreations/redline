@@ -17,6 +17,8 @@ Redline for iPhone and iPad is a companion to Redline, a free, open-source app f
 DATA AND CONTROL
 The iPhone and iPad app pairs with a computer controlled by the user. It never asks for AI provider passwords, session cookies or API keys. The desktop collects usage and reset information from the user's configured services and local tools. The mobile app displays that information and job output, and sends controls to the desktop. The desktop runs jobs, including work the user has configured to run around resets. The optional relay forwards end-to-end encrypted messages. The review demo uses synthetic data.
 
+The mobile app uses a dedicated desktop API. For Claude, the only usage shown is a recent, read-only report from the optional local Claude Code status line. Claude account controls, jobs, alerts, reset credits and Anthropic billing data are excluded. Codex supports banked and announced resets. Some actions, including global scheduling, are available only on the Mac when any accounts or jobs are hidden.
+
 HOW TO REVIEW WITHOUT A MAC
 1. Tap "Connect to hosted demo". A temporary computer with synthetic accounts is already signed in to our hosted relay. No credentials are needed. Open Usage, Queue and Runs. In Queue, open Tasks and toggle a simulated task.
 2. Choose Settings → Leave demo when finished. One reviewer can connect at a time for up to ten minutes. Keep the app open and connected. After two minutes offline or in the background, you may need to leave the demo and connect again.
@@ -29,7 +31,7 @@ HOW TO REVIEW WITHOUT A MAC
    - Runs: open a run to see its timeline and logs.
    - Gear icon → Settings: switch the layout to Classic, or "Leave demo".
 PAIRING WITH A REAL MAC (optional)
-Install Redline on a Mac, open its menu-bar app, choose Pair a Device, and scan the QR code with "Scan pairing code" (the camera is used only for this). A pairing URL can also be pasted.
+Install the latest Redline on a Mac, open its menu-bar app, choose Pair a Device, and scan the QR code with "Scan pairing code" (the camera is used only for this). A pairing URL can also be pasted.
 
 PERMISSIONS
 - Camera: only to scan the pairing QR code. Frames are not stored or sent.

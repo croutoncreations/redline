@@ -531,3 +531,33 @@ func TestRateKeysAreEphemeralAndExpireWithoutTraffic(t *testing.T) {
 	}
 	t.Fatal("idle broker retained expired client keys")
 }
+
+func TestIOSScopedHostedDemo(t *testing.T) {
+	b, _ := newTestBroker(t, nil)
+	lease, status := createLease(t, b)
+	if status != 201 {
+		t.Fatalf("lease status %d", status)
+	}
+	client, relayClient := pairedClient(t, lease)
+	defer relayClient.Close()
+	client.EnableIOSScope()
+	view := usage(t, client)
+	if len(view.Providers) != 1 || view.Providers[0].ID != "codex-main" {
+		t.Fatalf("unexpected scoped demo providers: %+v", view.Providers)
+	}
+	for _, get := range []func() (string, error){client.FetchTasks, client.FetchRuns, func() (string, error) { return client.FetchQueue("codex-main") }} {
+		raw, err := get()
+		if err != nil || strings.Contains(strings.ToLower(raw), "claude") || !strings.Contains(raw, "bug-hunt") {
+			t.Fatalf("unexpected scoped demo result: %.300s (%v)", raw, err)
+		}
+	}
+	if err := client.ControlProvider("codex-main", "pause"); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.ControlTask("bug-hunt", "disable"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.FetchAccounts(); err == nil {
+		t.Fatal("scoped demo accepted account management")
+	}
+}

@@ -135,11 +135,26 @@ final class AppModel {
             try Task.checkCancellation()
             guard identity == generation else { return }
             if !hosted { try store.save(configuration) }
+            let core = CoreService(configuration: configuration)
+            // A broker can still redeem a pairing even if it predates the scoped API.
+            // Stay on the welcome screen so the caller releases the unused lease.
+            var preview: UsageView?
+            if hosted {
+                do { preview = try await core.usage() }
+                catch { await core.close(); throw error }
+                guard !Task.isCancelled, identity == generation else { await core.close(); return }
+            }
             hostedSession = hosted
-            attach(CoreService(configuration: configuration), pairing: configuration)
+            attach(core, pairing: configuration)
             isDemo = hosted
+            if let preview { acceptUsage(preview) }
         } catch is CancellationError { }
-        catch { pairingError = error.localizedDescription }
+        catch {
+            guard identity == generation, !Task.isCancelled else { return }
+            pairingError = hosted
+                ? HostedDemoBootstrap.BootstrapError.unavailable.localizedDescription
+                : error.localizedDescription
+        }
     }
     func startHostedDemo() async {
         guard let endpoint = demoEndpoint, !pairingBusy else { return }
@@ -321,12 +336,13 @@ final class AppModel {
         if account != selectedAccount { selectedAccount = account }
     }
     static func queueAccount(in view: UsageView, selected: String, hosted: Bool) -> String {
-        if view.providers.contains(where: { $0.id == selected }) { return selected }
+        let accounts = view.queueAccounts
+        if accounts.contains(where: { $0.id == selected }) { return selected }
         // The hosted fixture also has a deliberately stale account with no jobs.
-        if hosted, let personal = view.providers.first(where: { $0.id == "claude-main" && !$0.isStale }) {
+        if hosted, let personal = accounts.first(where: { $0.id == "codex-main" && !$0.isStale }) {
             return personal.id
         }
-        return view.providers.first?.id ?? ""
+        return accounts.first?.id ?? ""
     }
     func refreshUsage() async {
         guard !Task.isCancelled, !foregroundSuspended, let service else { return }
@@ -446,7 +462,7 @@ final class AppModel {
     }
     /// Pause or resume by default; `action` "refresh" asks the Mac to re-read the account now.
     func control(_ account: ProviderUsage, action: String? = nil) async {
-        guard let service, !actionBusy else { return }
+        guard let service, account.allowsControls, !actionBusy else { return }
         if hostedDemoExpired { actionMessage = "This demo session has ended. Start a new session from Settings."; return }
         let identity = generation
         actionBusy = true
@@ -509,7 +525,7 @@ final class AppModel {
     }
     func startFiresale(account: String, duration: FiresaleDuration) async -> Bool {
         guard let service, firesaleActionsAvailable, firesaleData?.canStart(account: account, duration: duration) == true,
-              usageData?.providers.first(where: { $0.id == account }).map({ !$0.isStale && $0.paused != true }) == true else { return false }
+              usageData?.queueAccounts.first(where: { $0.id == account }).map({ !$0.isStale && $0.paused != true }) == true else { return false }
         let identity = generation
         firesalesRequest = UUID(); actionBusy = true
         defer { if generation == identity { actionBusy = false } }
@@ -525,7 +541,8 @@ final class AppModel {
         }
     }
     func stopFiresale(account: String) async {
-        guard let service, firesaleActionsAvailable, firesaleData?.active(account: account) != nil else { return }
+        guard let service, firesaleActionsAvailable, usageData?.queueAccounts.contains(where: { $0.id == account }) == true,
+              firesaleData?.active(account: account) != nil else { return }
         let identity = generation
         firesalesRequest = UUID(); actionBusy = true
         defer { if generation == identity { actionBusy = false } }
