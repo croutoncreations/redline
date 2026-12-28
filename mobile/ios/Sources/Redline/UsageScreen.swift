@@ -296,7 +296,7 @@ private struct WideTile: View {
                 }.padding(.top, 12)
                 // A decision with no reason would end in a dangling " ·".
                 if account.allowsControls, !outOfDate, let scheduling = account.scheduling {
-                    let line = schedulingLine(scheduling).replacingOccurrences(of: " · $", with: "", options: .regularExpression)
+                    let line = ringSchedulingLine(account, scheduling).replacingOccurrences(of: " · $", with: "", options: .regularExpression)
                     if !line.isEmpty {
                         Rectangle().fill(Palette.line).frame(height: 1).padding(.top, 12)
                         Text(line).scaledFont(12).foregroundStyle(Palette.textMuted).padding(.top, 10)
@@ -519,10 +519,10 @@ struct AccountDetail: View {
                     Eyebrow("Scheduling")
                     if old { Text(outOfDateDispatchLine).scaledFont(13).foregroundStyle(Palette.textMuted).padding(.top, 8) }
                     else {
-                        let line = schedulingLine(scheduling)
+                        let line = ringSchedulingLine(account, scheduling)
                         if !line.isEmpty {
                             HStack(spacing: 8) {
-                                Circle().fill(scheduling.admits ? Palette.good : Palette.amber).frame(width: 7, height: 7)
+                                Circle().fill(scheduling.admits && account.paused != true ? Palette.good : Palette.amber).frame(width: 7, height: 7)
                                 Text(line).scaledFont(13).foregroundStyle(Palette.textPrimary)
                             }.padding(.top, 8)
                         }
