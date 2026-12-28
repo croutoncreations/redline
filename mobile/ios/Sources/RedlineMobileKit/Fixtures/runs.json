@@ -3,7 +3,7 @@
     {
       "id": "demo-run-1",
       "name": "Improve onboarding copy",
-      "meta_label": "Claude Code \u00b7 example repository",
+      "meta_label": "Codex \u00b7 example repository",
       "state": "completed",
       "running": false,
       "succeeded": true,

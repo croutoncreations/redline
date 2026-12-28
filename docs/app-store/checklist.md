@@ -75,3 +75,9 @@ In order. Items in **bold** need the account owner.
 16. Paste [review-notes.md](review-notes.md) into App Review Information. Sign-in isn't
     required.
 17. Choose manual release. **Submit for review.**
+
+## First release with the scoped iOS API
+
+- Publish a compatible desktop and update the hosted broker before distributing the new phone build. Verify both direct and relay connections use `/v1/ios/` for data and controls. Pairing still uses the existing one-time exchange. The scope is a product filter, not a restricted bearer credential. Older clients still request legacy data.
+- Run the account-backed hosted smoke test. Check the Codex queue and run history, the offline demo, an older desktop, and a mixed desktop with and without a fresh [Claude status line](../claude-statusline.md). Verify hidden jobs produce no iOS alerts and that Codex banked and announced alerts and actions still work.
+- Replace screenshots and the walkthrough where they show unavailable features. Reconcile the listing and review notes with the signed build. Reassess content rights separately. This change does not establish authorization for desktop collection or remaining integrations.

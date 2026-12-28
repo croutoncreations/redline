@@ -101,6 +101,17 @@ test('account controls stay connected through live refresh and address the right
   expect(state.tasks['audit-auth'].priority).toBe(92);
 });
 
+test('the account sheet counts a single job in the singular', async ({
+  page,
+}) => {
+  const state = await open(page);
+  await page.click('[data-account="codex-main"]');
+  await expect(page.locator('#seeJobs')).toHaveText('View 1 job →');
+  state.dashboard.tasks.push({ ...state.dashboard.tasks[0], id: 'second' });
+  await emit(page, state.dashboard);
+  await expect(page.locator('#seeJobs')).toHaveText('View 2 jobs →');
+});
+
 test('Usage keeps credit issuers separate and suppresses stale telemetry', async ({
   page,
 }) => {

@@ -47,6 +47,7 @@ public struct UsageView: Decodable, Sendable {
         return incoming >= previous
     }
     public let providers: [ProviderUsage]
+    public var queueAccounts: [ProviderUsage] { providers.filter(\.allowsControls) }
     public let relayed: Bool?
     public let sampledAgeSeconds: Int?
     public let cursor: CursorUsage?
@@ -70,6 +71,14 @@ public struct UsagePool: Decodable, Sendable, Identifiable {
     public let resetsAt: String?
     public let resetsInSeconds: Int?
     public var id: String { key }
+}
+
+/// Keep user controls off restricted accounts even across an in-flight refresh.
+public func allowsAccountControls(_ provider: String) -> Bool {
+    switch provider.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+    case "", "claude", "duet", "anthropic", "anthropic-api-credits": false
+    default: true
+    }
 }
 
 public struct ProviderUsage: Decodable, Sendable, Identifiable {
@@ -100,7 +109,18 @@ public struct ProviderUsage: Decodable, Sendable, Identifiable {
     public var windowName: String { longWindowName.hasSuffix(" allowance") ? String(longWindowName.dropLast(" allowance".count)) : longWindowName }
     public var shortWindowName: String { longWindowName.localizedCaseInsensitiveContains("monthly") ? "Mo" : "Wk" }
     public var providerName: String { ringProviderName(provider) }
-    /// The account's own numbers are an old read (Android's isOutOfDate).
+    /// Scoped desktops only send Claude Code status-line readings for display.
+    public var allowsControls: Bool { allowsAccountControls(provider) }
+    /// A scoped desktop emits Claude only after validating the status-line sample's
+    /// age and both windows. Its scheduler still marks that sample stale. Never
+    /// use this presentation rule for an action or for dispatch eligibility.
+    public func displayOutOfDate(at now: Date) -> Bool {
+        guard provider == "claude" else { return isOutOfDate }
+        guard let shortEnd = DisplayTime.date(session?.resetsAt),
+              let longEnd = DisplayTime.date(weekly?.resetsAt) else { return true }
+        return now >= shortEnd || now >= longEnd
+    }
+
     public var isOutOfDate: Bool { stale == true || accountStatus == "stale" }
     public var isStale: Bool { stale == true || accountStatus == "stale" || credits?.stale == true }
     public var ringRemaining: Int? {
@@ -108,7 +128,8 @@ public struct ProviderUsage: Decodable, Sendable, Identifiable {
         return weekly?.remainingPercent
     }
     public var needsAttention: Bool {
-        accountStatus == "signed_out" || accountStatus == "error" || credits?.signedOut == true ||
+        guard allowsControls else { return false }
+        return accountStatus == "signed_out" || accountStatus == "error" || credits?.signedOut == true ||
         !(error ?? "").isEmpty || (isOutOfDate && !(staleReason ?? "").isEmpty)
     }
 }

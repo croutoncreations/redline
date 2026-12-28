@@ -10,7 +10,7 @@ final class DesktopIntegrationTests: XCTestCase {
         struct Code: Decodable { let pairing_url: String }
         let core = CoreService(configuration: try CoreService.pair(JSONDecoder().decode(Code.self, from: data).pairing_url))
         let id = "ios-managed-fixture"
-        let added = try await core.changeAccount(.add(id: id, provider: .claude, label: "iOS fixture", card: "claude@e5f6a7b8"))
+        let added = try await core.changeAccount(.add(id: id, provider: .codex, label: "iOS fixture", card: "codex@e5f6a7b8"))
         XCTAssertFalse(added.restartRequired)
         XCTAssertEqual(added.accounts.first { $0.id == id }?.editable, true)
         XCTAssertEqual(added.accounts.first { $0.id == id }?.running, true)
@@ -42,7 +42,7 @@ final class DesktopIntegrationTests: XCTestCase {
         try await core.unregisterPush()
         let usage = try await core.usage()
         XCTAssertFalse(usage.providers.isEmpty)
-        let account = try XCTUnwrap(usage.providers.first)
+        let account = try XCTUnwrap(usage.providers.first { $0.id == "codex-main" })
         let queue = try await core.queue(account: account.id)
         XCTAssertEqual(queue.providerAccountId, account.id)
         let runs = try await core.runs()
