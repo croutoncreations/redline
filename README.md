@@ -48,6 +48,10 @@ Jobs are called *tasks* in the CLI and API; the dashboard and this page say *job
   its expiry, and starts queued jobs on it before it lapses, only while it is above a floor you
   set; purchased credit is never counted. A running job isn't stopped, so use a spend-limited
   project or workspace key as the hard cap. See [API credits](docs/scheduling.md#openai-api-credits).
+- **[Muse personal assistant](docs/profiles-and-tasks.md#muse-personal-assistant)** (opt-in beta).
+  Track weekly usage and send scheduled prompts to separate side chats.
+  **Requires [`muse-cli`](https://github.com/nikships/muse-cli)** installed and signed in
+  on the computer running Redline.
 - **Works with your agents.** Codex CLI, Claude Code, Pi, Hermes, or any command. Redline does
   not replace your harness; it decides when to launch it.
 - **Isolated by design.** Jobs run in Git worktrees or DevX sessions, and completed runs keep
@@ -101,6 +105,10 @@ redline --config redline.yaml serve   # leave running; in another terminal:
 redline --config redline.yaml dashboard # opens and authenticates your browser
 redline status --provider codex-main
 ```
+
+If `serve` stops with `relay state directory permissions ... are invalid` (release 0.1.14 and
+earlier, common on Linux where new folders are group-writable), run `chmod go-w .` in that
+directory and start it again.
 
 The dashboard needs the `api-token` that `serve` creates beside `redline.yaml`. Run one of these
 from that directory to sign the browser in once (the bare URL returns `401`):
@@ -316,6 +324,7 @@ See [docs/green-lane-shadow.md](docs/green-lane-shadow.md) for:
 | [Runs, logs, and notifications](docs/runs-and-notifications.md) | [Hermes integration](docs/hermes.md) |
 | [Public reset-signal preview](docs/reset-signal-preview.md) | [Scheduling and allowance model](docs/scheduling.md) |
 | [MCP and agent access](docs/mcp.md) · [Claude Code plugin](docs/claude-code-plugin.md) | [Native macOS app](docs/native-macos.md) |
+| [Raycast extension](raycast-extension/README.md) | [Raycast and Tinycast setup](docs/raycast.md) |
 | [Mobile dashboard](docs/mobile.md) · [launchd](docs/launchd.md) | [Outcome metrics](docs/launch-metrics.md) |
 | [Troubleshooting](docs/troubleshooting.md) | [Changelog](CHANGELOG.md) · [Releasing](docs/releasing.md) |
 | [Agent-assisted install](docs/agent-install.md) | [LLM and coding-agent index](llms.txt) |

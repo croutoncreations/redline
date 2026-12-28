@@ -30,12 +30,16 @@ jobs:
           persist-credentials: false
       - name: Check for tracked Firebase secrets
         run: bash scripts/check-no-firebase-secrets.sh
-      - name: Download actionlint
+      - name: Install verified actionlint
+        working-directory: ${{ runner.temp }}
         run: |
-          bash <(curl -s https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
-          echo "$PWD" >> "$GITHUB_PATH"
+          curl --fail --silent --show-error --location --retry 4 --retry-all-errors \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
+            --output actionlint.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tar.gz" | sha256sum --check
+          tar -xzf actionlint.tar.gz actionlint
       - name: Run actionlint
-        run: actionlint
+        run: '"$RUNNER_TEMP/actionlint"'
 
   # Green Lane merge-queue gate (required once the merge queue is on). On
   # merge_group runs it re-decides whether the queued PR may land: full Green
@@ -97,6 +101,9 @@ jobs:
         run: test -z "$(gofmt -l .)"
       - name: Test green-lane workflow helpers
         run: node --test .github/green-lane/*.test.cjs
+      - name: Test the iOS hosted-demo ingress
+        working-directory: deploy/ios-beta
+        run: node --check worker.js && node --check ingress.js && node --test ingress.test.js
       - name: Vet
         run: go vet ./...
       - name: Test with race detector
@@ -292,6 +299,9 @@ jobs:
         run: |
           $env:CGO_ENABLED = "0"
           go build -o redline.exe ./cmd/redline
+      - name: Read Cursor SQLite state on a Windows drive
+        shell: pwsh
+        run: go test -count=1 -run '^TestCursorStateDB' ./internal/nativeusage
       - name: Write minimal smoke config
         shell: pwsh
         run: |
@@ -403,6 +413,49 @@ jobs:
         run: tests/macos/release-packaging.sh
       - name: Validate Tart release rehearsal commands
         run: tests/macos/tart-release-rehearsal.sh
+
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Select the newest Xcode
+        run: |
+          sudo xcode-select -s "$(find /Applications -maxdepth 1 -name 'Xcode_*.app' | sort -V | tail -1)"
+          xcodebuild -version
+      - name: Install XcodeGen and gomobile
+        run: |
+          brew install xcodegen
+          go install golang.org/x/mobile/cmd/gomobile
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Initialise gomobile
+        run: gomobile init
+      # Model tests, the Go core through its gomobile binding, native bridge and
+      # session tests against a loopback synthetic desktop, then UI tests.
+      - name: Test the iOS app on a fresh simulator
+        run: |
+          runtime="$(xcrun simctl list runtimes iOS -j | jq -r '[.runtimes[] | select(.isAvailable)] | last | .identifier')"
+          device="$(xcrun simctl list devicetypes -j | jq -r '[.devicetypes[] | select(.name | test("^iPhone [0-9]+$"))] | max_by(.name | [scan("[0-9]+") | tonumber]) | .identifier')"
+          simulator="$(xcrun simctl create redline-ci "${device}" "${runtime}")"
+          xcrun simctl boot "${simulator}"
+          ./scripts/test-ios.sh "${simulator}"
+      - name: Compile the device build
+        run: |
+          cd mobile/ios
+          xcodebuild -project Redline.xcodeproj -scheme Redline -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath .build-xcode \
+            CODE_SIGNING_ALLOWED=NO build
+      - name: Keep test evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-test-results
+          path: .artifacts/ios-tests.*/tests.xcresult
+          if-no-files-found: ignore
 
   macos-intel:
     runs-on: macos-15-intel

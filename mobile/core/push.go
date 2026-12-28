@@ -6,17 +6,58 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 )
 
 // RegisterPush associates this paired device with a push provider token.
 func (c *Client) RegisterPush(platform, provider, token string) error {
+	return c.registerPush(platform, provider, token, "", nil)
+}
+
+// RegisterPushWithStatus also reports the desktop's local delivery configuration.
+// Older desktops accept the registration but omit status.
+func (c *Client) RegisterPushWithStatus(platform, provider, token string) (string, error) {
+	return c.pushStatus(platform, provider, token, nil)
+}
+
+// RegisterFilteredPush requests a comma-separated set of muted categories.
+// The delivery status has an |unfiltered suffix if the desktop accepted
+// the token without confirming the requested category choices.
+func (c *Client) RegisterFilteredPush(platform, provider, token, muted string) (string, error) {
+	return c.pushStatus(platform, provider, token, &muted)
+}
+
+func (c *Client) pushStatus(platform, provider, token string, muted *string) (string, error) {
+	var status struct {
+		Delivery string  `json:"delivery"`
+		Muted    *string `json:"muted"`
+	}
+	query := "?status=1"
+	if muted != nil {
+		query += "&muted=" + url.QueryEscape(*muted)
+	}
+	if err := c.registerPush(platform, provider, token, query, &status); err != nil {
+		return "", err
+	}
+	switch status.Delivery {
+	case "configured", "push_unavailable", "notifications_disabled":
+	default:
+		status.Delivery = "unknown"
+	}
+	if muted != nil && (status.Muted == nil || *status.Muted != *muted) {
+		return status.Delivery + "|unfiltered", nil
+	}
+	return status.Delivery, nil
+}
+
+func (c *Client) registerPush(platform, provider, token, query string, output any) error {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultTimeout)
 	defer cancel()
-	return c.do(ctx, http.MethodPut, "/v1/push/registration", map[string]string{
+	return c.do(ctx, http.MethodPut, "/v1/push/registration"+query, map[string]string{
 		"platform": platform, "provider": provider, "token": token,
-	}, nil)
+	}, output)
 }
 
 // IsExchangeRefused reports that the desktop answered a device-session
@@ -109,18 +150,36 @@ func (c *Client) FetchNotificationsAfter(afterID int64, limit int) (string, erro
 	return string(encoded), nil
 }
 
-// LatestNotificationID returns zero when the desktop has no deliveries.
+// LatestNotificationID returns the highest delivery ID, or zero when the
+// desktop has no deliveries.
 func (c *Client) LatestNotificationID() (int64, error) {
 	ctx, cancel := pushContext()
 	defer cancel()
-	var deliveries []pushDelivery
-	if err := c.get(ctx, "/v1/notifications?limit=1", &deliveries); err != nil {
-		return 0, err
+	// Start near the end of the history. The first page is ordered by
+	// update time, so a batch of late completions can hide newer IDs.
+	// Continue in ID order using the existing desktop pagination API.
+	const pageSize = 50
+	path := "/v1/notifications?limit=" + strconv.Itoa(pageSize)
+	var latest int64
+	for {
+		var page []struct {
+			ID int64 `json:"id"`
+		}
+		if err := c.get(ctx, path, &page); err != nil {
+			return 0, err
+		}
+		before := latest
+		for _, d := range page {
+			latest = max(latest, d.ID)
+		}
+		if len(page) < pageSize {
+			return latest, nil
+		}
+		if latest <= before {
+			return 0, fmt.Errorf("notification cursor did not advance after %d", before)
+		}
+		path = "/v1/notifications?after_id=" + strconv.FormatInt(latest, 10) + "&limit=" + strconv.Itoa(pageSize)
 	}
-	if len(deliveries) == 0 {
-		return 0, nil
-	}
-	return deliveries[0].ID, nil
 }
 
 // FiresaleAction starts or stops the firesale for an announcement.

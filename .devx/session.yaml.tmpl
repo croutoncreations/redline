@@ -62,7 +62,7 @@ windows:
       - pane_name: shell
         shell_command: >-
           echo "API: $REDLINE_DEV_API" &&
-          echo "Health: go run ./cmd/redline --config .devx/redline.dev.yaml --api $REDLINE_DEV_API health" &&
+          echo "Health: go run ./cmd/redline --config .devx/redline.yaml --api $REDLINE_DEV_API health" &&
           echo "Dashboard: .devx/open_dashboard.sh" &&
           bash
 

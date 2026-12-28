@@ -47,7 +47,7 @@ func (s *Server) ResetSignalState() resetsignal.State {
 	s.resetSignalMu.Lock()
 	state := s.resetSignalState
 	s.resetSignalMu.Unlock()
-	state.Enabled = s.config.ResetSignals.Enabled
+	state.Enabled = s.cfg().ResetSignals.Enabled
 	state.Errors = append([]string(nil), state.Errors...)
 	if state.Report != nil {
 		report := currentResetReport(s.now(), state.Report.Sources)
@@ -61,7 +61,7 @@ func (s *Server) ResetSignalState() resetsignal.State {
 // ResetSignalCandidate exposes unverified evidence, not opt-in authorization.
 // Only persisted announcement firesales become scheduler inputs.
 func (s *Server) ResetSignalCandidate() *decision.ResetEvent {
-	if !s.config.ResetSignals.Enabled {
+	if !s.cfg().ResetSignals.Enabled {
 		return nil
 	}
 	a := s.ResetSignalState().Announcement
@@ -88,7 +88,7 @@ func currentResetReport(now time.Time, results []resetsignal.SourceResult) reset
 }
 
 func (s *Server) pollResetSignals(ctx context.Context, _ string) error {
-	if !s.config.ResetSignals.Enabled {
+	if !s.cfg().ResetSignals.Enabled {
 		return s.reconcileResetSignalFiresales(ctx)
 	}
 	s.resetPollMu.Lock()
@@ -167,7 +167,7 @@ func (s *Server) pollResetSignals(ctx context.Context, _ string) error {
 	if err := s.reconcileResetSignalFiresales(ctx); err != nil {
 		pollErrors = append(pollErrors, err)
 	}
-	notify := s.config.ResetSignalsNotify() && s.config.Notifications.Enabled && s.config.NotificationEvents()[domain.EventResetAnnounced] && s.notifier != nil
+	notify := s.cfg().ResetSignalsNotify() && s.cfg().Notifications.Enabled && s.cfg().NotificationEvents()[domain.EventResetAnnounced] && s.notifier != nil
 	if a := state.Announcement; a != nil {
 		needed, err := s.store.ObserveResetAnnouncement(ctx, *a, now)
 		if err != nil {

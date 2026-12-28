@@ -19,7 +19,8 @@ redline decision --provider claude-main --json
 ## Claude Team seats without a reported weekly cap
 
 Such seats display weekly usage as **Not reported** and hold dispatch by default.
-Opt in per account in the main config's provider entry or managed `accounts.yaml`:
+Opt in per account with `redline account edit <id> --weekly-policy session_only`, or in its entry in
+[`accounts.yaml`](getting-started.md#where-accounts-live):
 
 ```yaml
 weekly_policy: session_only
@@ -266,7 +267,8 @@ Starting again replaces the deadline; one manual sale can be active per account.
 Manual sales are independent of public announcements and `reset_signals.firesale` mode.
 They persist across restarts and end at the deadline, when stopped, or when the account's
 weekly reset moves later by at least one hour. Remaining allowance increasing alone does not
-end a manual sale; without usage at start, only stop or the deadline ends it.
+end a manual sale; without usage at start, or when the last known weekly reset had already
+passed, only stop or the deadline ends it.
 
 Manual forcing overrides **pacing only** and unlocks the `firesale` tier. It does not change the
 effective reset horizon or overflow math, create allowance, spend a banked reset, bypass the
@@ -370,7 +372,8 @@ config file, and win over it until you choose **Go back to config file** (or **d
 Automatic use spends the reset even if you have plenty of allowance left. A paired phone or browser
 can view these settings but needs `api.paired_devices.allow_reset_redemption: true` to change them.
 
-You can also set them in the config file, which is read at startup:
+You can also set them in the account's entry in
+[`accounts.yaml`](getting-started.md#where-accounts-live), which is read at startup:
 
 ```yaml
 banked_resets:

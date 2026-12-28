@@ -52,7 +52,7 @@ max_concurrent_runs, created_at
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, item.ID, item.Runtime, item.Transport, item.URL,
 		item.CredentialSource, item.CredentialRef, item.DesktopConfigPath, item.MaxConcurrentRuns, formatTime(now))
 	if err != nil {
-		return fmt.Errorf("create runtime connection: %w", err)
+		return createError("runtime connection", item.ID, err)
 	}
 	return nil
 }
@@ -166,7 +166,7 @@ max_concurrent_runs, created_at
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, item.ID, item.RuntimeConnectionID, item.Profile, item.Agent,
 		item.Project, item.WorkingDirectory, item.SessionMode, item.MaxConcurrentRuns, formatTime(now))
 	if err != nil {
-		return fmt.Errorf("create agent context: %w", err)
+		return createError("agent context", item.ID, err)
 	}
 	return nil
 }

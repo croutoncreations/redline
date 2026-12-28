@@ -46,6 +46,7 @@ func (ExecRunner) Run(ctx context.Context, command Command) (int, error) {
 	if command.KillGroup {
 		configureKillGroup(cmd)
 	}
+	configureShellCommandLine(cmd, command)
 	err := cmd.Run()
 	if err == nil {
 		return 0, nil

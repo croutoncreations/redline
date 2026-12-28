@@ -1,6 +1,7 @@
 package api
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -64,7 +65,9 @@ func TestPendingResetForSkipsUntimedOtherProvidersAndPassed(t *testing.T) {
 			t.Errorf("%s: pending=%+v", name, got)
 		}
 	}
-	if got := pendingResetFor(announced(resetsignal.KindScheduled, &end), "main", "Codex", now); got == nil || got.Kind != "SCHEDULED" {
+	scheduled := announced(resetsignal.KindScheduled, &end)
+	scheduled.Announcement.Feeds = []string{"codex-reset", "resetbeacon"}
+	if got := pendingResetFor(scheduled, "main", "Codex", now); got == nil || got.Kind != "SCHEDULED" || !slices.Equal(got.Feeds, scheduled.Announcement.Feeds) {
 		t.Fatalf("scheduled codex: %+v", got)
 	}
 }

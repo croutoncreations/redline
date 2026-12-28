@@ -568,6 +568,23 @@ func TestClaudeModelRoutingAcceptsProviderQualifiedPiModel(t *testing.T) {
 	}
 }
 
+// A Fable ID that no alias names still belongs to the Fable pool, unless the
+// configuration gives that ID to another group.
+func TestClaudeModelRoutingKeepsUnlistedFableIDsInTheFableGroup(t *testing.T) {
+	provider := config.Provider{Provider: "claude"}
+	for _, model := range []string{"claude-fable-5-2", "Claude-Fable-5-20260701", "claude-fable-5[1m]"} {
+		group, routing, err := provider.ResolveModelGroup(model, "")
+		if err != nil || group != "fable" || routing != "model_family" {
+			t.Fatalf("model %q group=%q routing=%q err=%v", model, group, routing, err)
+		}
+	}
+	provider.ModelGroups = map[string]config.ModelGroup{"next": {Aliases: []string{"claude-fable-6"}}}
+	group, routing, err := provider.ResolveModelGroup("claude-fable-6", "")
+	if err != nil || group != "next" || routing != "alias" {
+		t.Fatalf("configured alias: group=%q routing=%q err=%v", group, routing, err)
+	}
+}
+
 func TestExplicitBudgetModelGroupMustExist(t *testing.T) {
 	provider := config.Provider{Provider: "claude"}
 	if _, _, err := provider.ResolveModelGroup("custom", "missing"); err == nil {

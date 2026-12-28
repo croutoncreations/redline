@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/croutoncreations/redline/internal/domain"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 func (d *DB) CreateProfile(ctx context.Context, p domain.ExecutionProfile, now time.Time) error {
@@ -33,9 +35,18 @@ prepare_command, finalize_command, on_usage_limit_command, retry_after_usage_lim
 		p.PrepareCommand, p.FinalizeCommand, p.OnUsageLimitCommand, p.RetryAfterUsageLimit, formatTime(now),
 	)
 	if err != nil {
-		return fmt.Errorf("create execution profile: %w", err)
+		return createError("execution profile", p.ID, err)
 	}
 	return nil
+}
+
+// createError reports a taken ID as a conflict rather than a storage failure.
+func createError(kind, id string, err error) error {
+	var sqliteErr *sqlite.Error
+	if errors.As(err, &sqliteErr) && sqliteErr.Code() == sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY {
+		return fmt.Errorf("%w: %s %q already exists", ErrConflict, kind, id)
+	}
+	return fmt.Errorf("create %s: %w", kind, err)
 }
 
 func (d *DB) UpdateProfile(ctx context.Context, p domain.ExecutionProfile) error {
@@ -221,7 +232,7 @@ last_started_at, last_completed_at, last_successful_source_revision, created_at,
 		task.LastSuccessfulSourceRevision, formatTime(now), formatTime(now),
 	)
 	if err != nil {
-		return fmt.Errorf("create task: %w", err)
+		return createError("task", task.ID, err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit task creation: %w", err)
@@ -349,11 +360,40 @@ func (d *DB) GetTask(ctx context.Context, id string) (domain.Task, error) {
 }
 
 func (d *DB) SetTaskControl(ctx context.Context, id, action string, now time.Time) error {
+	return d.setTaskControl(ctx, id, action, now, nil, "")
+}
+
+// SetTaskControlForProfile checks the reviewed routing fields in the same
+// transaction as the mutation. A profile or continuation can be reassigned
+// between the client's authorization check and the control request.
+func (d *DB) SetTaskControlForProfile(ctx context.Context, id, action string, now time.Time, profile domain.ExecutionProfile, resumeID string) error {
+	return d.setTaskControl(ctx, id, action, now, &profile, resumeID)
+}
+
+func (d *DB) setTaskControl(ctx context.Context, id, action string, now time.Time, profile *domain.ExecutionProfile, resumeID string) error {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin task control: %w", err)
 	}
 	defer tx.Rollback()
+	if profile != nil {
+		args, err := json.Marshal(profile.HarnessArgs)
+		if err != nil {
+			return err
+		}
+		var matched int
+		err = tx.QueryRowContext(ctx, `SELECT 1 FROM tasks t JOIN execution_profiles p ON p.id=t.execution_profile_id
+WHERE t.id=? AND t.runtime_job_id='' AND t.resume_run_id=? AND p.id=? AND p.provider_account_id=? AND p.harness_type=?
+AND p.model=? AND p.harness_command=? AND p.prepare_command=? AND p.finalize_command=? AND p.on_usage_limit_command=?
+AND COALESCE(NULLIF(p.harness_args_json,'null'),'[]')=COALESCE(NULLIF(?,'null'),'[]')`,
+			id, resumeID, profile.ID, profile.ProviderAccountID, profile.HarnessType, profile.Model, profile.HarnessCommand, profile.PrepareCommand, profile.FinalizeCommand, profile.OnUsageLimitCommand, string(args)).Scan(&matched)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("check task control binding: %w", err)
+		}
+	}
 	var result sql.Result
 	switch action {
 	case "disable":
@@ -388,7 +428,14 @@ queue_sequence = ?, updated_at = ? WHERE id = ? AND (state = 'failed' OR (state 
 		return fmt.Errorf("read task control result: %w", err)
 	}
 	if rows == 0 {
-		return fmt.Errorf("%w: task %q cannot be %s", ErrNotFound, id, action)
+		// The task is missing, or it exists and its state refuses the control.
+		var state domain.TaskState
+		if err := tx.QueryRowContext(ctx, `SELECT state FROM tasks WHERE id = ?`, id).Scan(&state); errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: task %q", ErrNotFound, id)
+		} else if err != nil {
+			return fmt.Errorf("read task state: %w", err)
+		}
+		return fmt.Errorf("%w: cannot %s %s task %q", ErrConflict, action, state, id)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit task control: %w", err)

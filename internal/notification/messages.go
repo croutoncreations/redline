@@ -39,6 +39,8 @@ func defaultTitle(event domain.NotificationEvent) string {
 }
 
 // WithMessage renders reset and firesale events without changing their data.
+// The Mac and Android apps find the "Mon 15:04 UTC" text of the matching data
+// timestamp and replace it with the device's local time, so keep that format.
 func WithMessage(event domain.NotificationEvent, provider string) domain.NotificationEvent {
 	name := event.ProviderAccountID
 	switch strings.ToLower(provider) {
@@ -146,6 +148,12 @@ func WithMessage(event domain.NotificationEvent, provider string) domain.Notific
 		}
 		reset, _ := time.Parse(time.RFC3339, d["effective_reset_at"])
 		deadline := reset.UTC().Format("Mon 15:04 UTC")
+		// A credit balance has no weekly pace or capacity: its firesale is
+		// about money that is about to lapse.
+		if d["effective_reset_source"] == "credit_expiry" {
+			event.Message = "Promotional API credit expires " + deadline + ". All job tiers unlocked."
+			break
+		}
 		if source := d["effective_reset_source"]; source != "" && source != "weekly" {
 			label := strings.ReplaceAll(source, "_", " ")
 			switch source {
