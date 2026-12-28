@@ -38,7 +38,7 @@ const SENSITIVE_PATTERNS = [
   /^scripts\/(brew-lint|check-homebrew-versions|update-homebrew-cask|package-macos-release|generate-sparkle-appcast|rehearse-macos-release-vm)\.sh$/i,
   /^scripts\/lib\/macos-signing\.sh$/i,
   /^macos\/(.*\/)?Info\.plist$/i,
-  /^internal\/store\/sqlite\.go$/i,
+  /^internal\/store\/migrations\.go$/i,
   /^internal\/greenlane\//i,
   /^cmd\/green-lane-(check|provenance|repro-analyze)\//i,
 ];
