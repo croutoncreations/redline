@@ -179,11 +179,14 @@ var (
 // looks like a credential, an email address or a local path. Errors are shown
 // on a phone.
 func sanitizeMessage(message string) string {
-	// OpenUsage words card errors with the account's email. Redacted before
-	// truncation, which could otherwise cut an address down to its name.
+	// Credentials first: an email pattern would otherwise swallow the
+	// "cookie=" marker in front of an address. OpenUsage words card errors
+	// with the account's email; that goes before JWTs (so a token in front of
+	// an "@" cannot leave the domain behind) and before truncation (which could
+	// cut an address down to its name).
+	message = bearerLike.ReplaceAllString(message, "$1 [redacted]")
 	message = openusage.RedactEmails(message)
 	message = jwtLike.ReplaceAllString(message, "[redacted]")
-	message = bearerLike.ReplaceAllString(message, "$1 [redacted]")
 	message = homePathish.ReplaceAllString(message, "[path]")
 	message = strings.Join(strings.Fields(message), " ")
 	if len(message) > 200 {

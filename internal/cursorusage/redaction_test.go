@@ -53,3 +53,19 @@ func TestOpenUsageCardErrorsNeverCarryTheAccountEmail(t *testing.T) {
 		})
 	}
 }
+
+// Email redaction must not swallow the marker that credential redaction keys
+// on, and a JWT in front of an "@" must not leave part of an address behind.
+func TestSanitizeMessageRedactsCredentialsAndEmailsTogether(t *testing.T) {
+	jwt := "eyJhbGciOi.eyJzdWIiOi.c2lnbmF0dXJl"
+	for input, want := range map[string]string{
+		"Cookie=account=someone@example.com;session=secret": "Cookie [redacted]",
+		jwt + "@corp.com":               "[account]",
+		"someone@example.com":           "[account]",
+		"token=" + jwt + " for x@y.com": "token [redacted] for [account]",
+	} {
+		if got := sanitizeMessage(input); got != want {
+			t.Errorf("sanitizeMessage(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
