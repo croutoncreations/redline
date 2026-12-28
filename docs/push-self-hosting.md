@@ -112,8 +112,9 @@ and the desktop deletes that registration. Google authentication failures return
 `502 push_upstream_auth`; temporary network, quota, or Google server failures
 return `503 push_upstream_unavailable`. Other upstream errors return
 `502 push_upstream_error`. Fix credentials/project or check provider availability
-without logging request bodies. The desktop backs off for one hour on an
-unconfigured relay and does not retry transient send failures.
+without logging request bodies. When the relay is unconfigured for a provider
+(FCM or APNs), the desktop backs off that provider for one hour; the other keeps
+working. It does not retry transient send failures.
 
 ## Privacy and credential handling
 

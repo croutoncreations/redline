@@ -54,19 +54,25 @@ func (d Disabled) Wake(context.Context, Wake) error {
 // here. They deliberately never include response bodies, request URLs, or HTTP
 // error strings: any of them could reflect tokens or credentials.
 type RelayTransport struct {
-	BaseURL          string
-	AuthToken        string
-	mu               sync.Mutex
-	unavailableUntil time.Time
-	unavailableErr   error // explains the backoff until unavailableUntil
+	BaseURL   string
+	AuthToken string
+	mu        sync.Mutex
+	// backoffs is keyed by push provider: the relay holds each provider's
+	// secrets separately and reports only the one it lacks. Guarded by mu.
+	backoffs map[string]relayBackoff
+}
+
+type relayBackoff struct {
+	until time.Time
+	err   error // explains the backoff
 }
 
 func (t *RelayTransport) Wake(ctx context.Context, wake Wake) error {
 	t.mu.Lock()
-	backingOff, reason := time.Now().Before(t.unavailableUntil), t.unavailableErr
+	backoff := t.backoffs[wake.Provider]
 	t.mu.Unlock()
-	if backingOff {
-		return reason
+	if time.Now().Before(backoff.until) {
+		return backoff.err
 	}
 	payload, err := json.Marshal(wake)
 	if err != nil {
@@ -86,7 +92,7 @@ func (t *RelayTransport) Wake(ctx context.Context, wake Wake) error {
 	}
 	defer response.Body.Close()
 	if response.StatusCode == 404 || response.StatusCode == 501 {
-		return t.backOff(response.StatusCode)
+		return t.backOff(wake.Provider, response.StatusCode)
 	}
 	if response.StatusCode == 410 {
 		return ErrUnregistered
@@ -129,18 +135,25 @@ func (t *RelayTransport) failure(kind error, detail string) error {
 	return fmt.Errorf("%w: POST /v1/push on %s: %s", kind, host, detail)
 }
 
-// backOff suppresses sends for an hour after a relay reports that it cannot
-// push at all. Suppressed wakes return the same explanation.
-func (t *RelayTransport) backOff(status int) error {
+// backOff suppresses a provider's sends for an hour after a relay reports that
+// it cannot push to it. Suppressed wakes return the same explanation.
+func (t *RelayTransport) backOff(provider string, status int) error {
 	cause := "no push endpoint there; check that push.relay_url points at a relay with push support"
 	if status == http.StatusNotImplemented {
-		cause = "the relay has push unconfigured; set its PUSH_AUTH_TOKENS, FCM_SERVICE_ACCOUNT_JSON and FCM_PROJECT_ID secrets"
+		secrets := "FCM_SERVICE_ACCOUNT_JSON and FCM_PROJECT_ID"
+		if strings.HasPrefix(provider, "apns") {
+			secrets = "APNS_AUTH_KEY_P8, APNS_KEY_ID, APNS_TEAM_ID and APNS_TOPIC"
+		}
+		cause = "the relay has push unconfigured; set its PUSH_AUTH_TOKENS, " + secrets + " secrets"
 	}
 	until := time.Now().Add(time.Hour)
-	err := t.failure(ErrNotConfigured, fmt.Sprintf("HTTP %d: %s; suppressing wakes until %s, then retrying (logged once until a wake succeeds; restart Redline to retry sooner)",
-		status, cause, until.UTC().Format(time.RFC3339)))
+	err := t.failure(ErrNotConfigured, fmt.Sprintf("HTTP %d: %s; suppressing wakes until %s for provider %q, then retrying (logged once until such a wake succeeds; restart Redline to retry sooner)",
+		status, cause, until.UTC().Format(time.RFC3339), provider))
 	t.mu.Lock()
-	t.unavailableUntil, t.unavailableErr = until, err
+	if t.backoffs == nil {
+		t.backoffs = map[string]relayBackoff{}
+	}
+	t.backoffs[provider] = relayBackoff{until: until, err: err}
 	t.mu.Unlock()
 	return err
 }
