@@ -16,6 +16,8 @@ import (
 var (
 	ErrNotFound = errors.New("record not found")
 	ErrConflict = errors.New("record conflicts with current state")
+	// ErrInvalid matches errors made by Invalid.
+	ErrInvalid = errors.New("invalid input")
 )
 
 type DB struct {
