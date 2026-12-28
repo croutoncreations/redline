@@ -125,6 +125,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- The firesale notification for an API credits account says when the promotional credit expires. It described the balance in weekly subscription terms, sometimes with a negative figure ("-2% behind weekly pace before the credit expiry").
 - The reason an API credits account gives for holding work now states the configured `firesale_window` exactly. A 60 hour window read "within 2 days", though grants up to 60 hours from expiry were already being spent.
 - The Mac menu bar's Cursor usage times now read "1h" and "1d" instead of "60m" and "24h" just before the hour or day boundary.
 
