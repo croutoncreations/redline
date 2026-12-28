@@ -472,3 +472,31 @@ func TestAutomaticRedemptionSelectionAndOptIn(t *testing.T) {
 		})
 	}
 }
+
+func TestExhaustedCodexPermissionHoldStillRetriesBankedReset(t *testing.T) {
+	_, db, snapshot := redemptionServer(t, "codex")
+	snapshot.SourceStale = true
+	snapshot.Weekly.Remaining = 0
+	now := snapshot.ObservedAt
+	preparations, calls := 0, 0
+	r := testRedeemer{prepare: func() nativeusage.RedeemRequest {
+		preparations++
+		return nativeusage.RedeemRequest{ResetID: "reset", RequestID: "same-key"}
+	}, redeem: func(req nativeusage.RedeemRequest) (nativeusage.RedeemResult, error) {
+		calls++
+		if req.RequestID != "same-key" || req.ResetID != "reset" {
+			return nativeusage.RedeemResult{}, fmt.Errorf("unexpected request")
+		}
+		if calls == 1 {
+			return nativeusage.RedeemResult{}, nativeusage.ErrIndeterminate
+		}
+		return nativeusage.RedeemResult{Outcome: "redeemed"}, nil
+	}}
+	notifier := &redemptionNotifier{}
+	automaticMonitorCycle(t, db, snapshot, now, "redeem", r, notifier)
+	snapshot.BankedResetDetails = nil
+	automaticMonitorCycle(t, db, snapshot, now.Add(5*time.Minute), "redeem", r, notifier)
+	if calls != 2 || preparations != 1 {
+		t.Fatalf("calls %d, preparations %d", calls, preparations)
+	}
+}

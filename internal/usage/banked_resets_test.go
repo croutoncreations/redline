@@ -756,3 +756,20 @@ func TestRedemptionKeepsARestoredResetLockout(t *testing.T) {
 		t.Fatalf("lookups = %d: the lockout did not expire", resets.calls)
 	}
 }
+
+func TestCodexAppServerNeverSupplementsWithLegacyCredits(t *testing.T) {
+	now := time.Now().UTC()
+	s := snapshot("native", now)
+	s.Provider = "codex"
+	available := 2
+	s.BankedResets = &available
+	legacy := &fakeResets{results: []resetResult{{resets: &decision.BankedResets{Available: 3, Details: []decision.BankedReset{{ID: "other"}}}}}}
+	m := usage.NewManager(nil, repeatSource(s, 2), func() time.Time { return now })
+	m.BankedResets = legacy
+	p := config.Provider{Provider: "codex", CodexAppServer: true}
+	fetch(t, m, "account", p)
+	got := fetch(t, m, "account", p)
+	if legacy.calls != 0 || len(got.BankedResetDetails) != 0 || *got.BankedResets != 2 {
+		t.Fatalf("mixed reset sources, legacy calls %d", legacy.calls)
+	}
+}

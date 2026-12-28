@@ -302,3 +302,27 @@ func TestCreditsPoolPaceWeighsEachGrantOverItsOwnLife(t *testing.T) {
 		t.Fatal("no grants should not be known")
 	}
 }
+
+// The window is configuration, so it is stated exactly, as the web dashboards
+// word it: rounding 36h down to "1 day" says jobs start half a day later than
+// they do.
+func TestCreditsRuleLineStatesTheConfiguredFiresaleWindow(t *testing.T) {
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	for window, want := range map[time.Duration]string{
+		0:                "3 days",
+		24 * time.Hour:   "1 day",
+		72 * time.Hour:   "3 days",
+		36 * time.Hour:   "36 hours",
+		47 * time.Hour:   "47 hours",
+		12 * time.Hour:   "12 hours",
+		90 * time.Minute: "1 hour 30 minutes",
+		30 * time.Minute: "30 minutes",
+		45 * time.Second: "45 seconds",
+	} {
+		view := &CreditsView{}
+		fillCredits(view, &decision.CreditsBalance{FiresaleWindowSeconds: int64(window / time.Second)}, false, false, 0, now)
+		if rule := "Jobs start above $0.00 · Firesale: runs within " + want + " of expiry"; view.RuleLine != rule {
+			t.Errorf("window %v: RuleLine = %q, want %q", window, view.RuleLine, rule)
+		}
+	}
+}

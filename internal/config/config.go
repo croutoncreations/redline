@@ -272,6 +272,9 @@ type Provider struct {
 	// in account and organization its own card; empty keeps the historical
 	// behaviour of reading the bare provider card from /v1/usage.
 	OpenUsageCard string `yaml:"openusage_card"`
+	// Prefer the selected provider's local CLI telemetry for this account.
+	CodexAppServer       bool   `yaml:"codex_app_server,omitempty" json:"-"`
+	ClaudeStatusLineFile string `yaml:"claude_status_line_file,omitempty" json:"-"`
 	// ClaudeConfigDir names a Claude Code profile directory (what Claude
 	// Code calls CLAUDE_CONFIG_DIR), for example ~/.claude-cc-work. The
 	// account reads that profile's own login, read-only, and runs dispatched
@@ -433,7 +436,7 @@ func (p Provider) EffectiveUsageSource() string {
 	}
 	// A Claude Code profile is read only from its own login: "auto" would
 	// try OpenUsage's default card first, which is a different account.
-	if strings.TrimSpace(p.ClaudeConfigDir) != "" {
+	if p.CodexAppServer || p.ClaudeStatusLineFile != "" || strings.TrimSpace(p.ClaudeConfigDir) != "" {
 		return "native"
 	}
 	// API credits come only from the vendor's console; OpenUsage has none.
@@ -793,6 +796,12 @@ func validateAccountFields(name string, provider Provider) error {
 		return fmt.Errorf("provider %q: %w", name, err)
 	}
 	source := provider.EffectiveUsageSource()
+	if provider.CodexAppServer && (!strings.EqualFold(provider.Provider, "codex") || source != "native") {
+		return fmt.Errorf("provider %q: codex_app_server requires codex with native usage", name)
+	}
+	if path := provider.ClaudeStatusLineFile; path != "" && (!strings.EqualFold(provider.Provider, "claude") || source != "native" || !filepath.IsAbs(path)) {
+		return fmt.Errorf("provider %q: claude_status_line_file requires an absolute path and claude with native usage", name)
+	}
 	if provider.IsMuse() && (provider.MuseIdentity == "" || source != "native" || provider.OpenUsageURL != "" || provider.OpenUsageCard != "" || provider.EffectiveMaxConcurrentRuns() != 1 || provider.FiresaleMaxConcurrentRuns > 1) {
 		return fmt.Errorf("Muse requires one linked native login and one concurrent run. Use redline account add ID --provider muse --muse-beta")
 	}

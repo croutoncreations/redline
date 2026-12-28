@@ -3,12 +3,21 @@ import XCTest
 @testable import RedlineMobileKit
 
 final class MobileModelsTests: XCTestCase {
+    func testDemosOnlyOfferManageableSources() async throws {
+        XCTAssertEqual(AccountProvider.allCases.map(\.rawValue), ["codex"])
+        for scenario in [DemoService.Scenario.overview, .attention, .fleet] {
+            let view = try await DemoService(scenario: scenario).usage()
+            XCTAssertFalse(view.providers.contains { ["claude", "anthropic-api-credits", "duet"].contains($0.provider) })
+            XCTAssertTrue(view.providers.contains { $0.provider == "codex" && $0.resetCredits?.available == 3 })
+        }
+    }
+
     func testProductionShapedDemoCoversWindowsCreditsAndUsageOnly() async throws {
         let view = try await DemoService().usage()
         XCTAssertEqual(view.providers.count, 6)
         let studio = try XCTUnwrap(view.providers.first { $0.id == "studio" })
         XCTAssertEqual(studio.session?.remainingPercent, 54)
-        XCTAssertEqual(studio.resetCredits?.kinds?.last?.available, 2)
+        XCTAssertEqual(studio.resetCredits?.expiries?.count, 3)
         let build = try XCTUnwrap(view.providers.first { $0.id == "build" })
         XCTAssertEqual(build.longWindowName, "Monthly allowance")
         XCTAssertEqual(build.shortWindowName, "Mo")
@@ -19,7 +28,7 @@ final class MobileModelsTests: XCTestCase {
     }
 
     func testMissingOptionalFieldsAreNotInvented() throws {
-        let view = try MobileJSON.decode(UsageView.self, from: #"{"providers":[{"id":"team","provider":"claude","label":"Team","weekly_not_reported":true}],"new_field":"ignored"}"#)
+        let view = try MobileJSON.decode(UsageView.self, from: #"{"providers":[{"id":"team","provider":"codex","label":"Team","weekly_not_reported":true}],"new_field":"ignored"}"#)
         XCTAssertNil(view.providers[0].weekly)
         XCTAssertNil(view.providers[0].session)
         XCTAssertEqual(view.providers[0].weeklyNotReported, true)

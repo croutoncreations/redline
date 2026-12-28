@@ -3,11 +3,31 @@ import XCTest
 
 /// Ported from Android's CapacityRingsModelsTest so both apps keep the same rules.
 final class CapacityRingsModelsTests: XCTestCase {
+    func testPendingResetCreditsUseOnlyKnownFeedsAndStaticLinks() {
+        let reset = decode(PendingReset.self, #"""
+        {"kind":"PROMISED","expected_by":"2026-11-03T08:00:00Z","source":"author","url":"https://example.org/",
+         "feeds":["willreset","codex-reset","codex-reset","https://example.org/","resetbeacon.invalid"]}
+        """#)
+        XCTAssertEqual(reset.trackers.map(\.url.absoluteString), ["https://codex-reset.com/", "https://willreset.com/"])
+        XCTAssertEqual(reset.trackers.map(\.label), ["Data: codex-reset.com", "Data: willreset.com"])
+        XCTAssertFalse(reset.usesFallbackTrackers)
+        XCTAssertTrue(pendingResetSourceLine(reset).contains("@author"))
+    }
+
+    func testPendingResetCreditsIncludeAllPossibleSourcesOnLegacyHosts() {
+        for extra in ["", #","feeds":[]"#, #","feeds":["unknown"]"#] {
+            let reset = decode(PendingReset.self, #"{"kind":"SCHEDULED","expected_by":"2026-11-03T08:00:00Z"\#(extra)}"#)
+            XCTAssertTrue(reset.usesFallbackTrackers)
+            XCTAssertEqual(reset.trackers.map(\.url.absoluteString),
+                           ["https://codex-reset.com/", "https://resetbeacon.com/", "https://willreset.com/"])
+        }
+    }
+
     func testAntigravityIdentity() {
         XCTAssertEqual(providerDisplayName("antigravity"), "Antigravity")
         XCTAssertEqual(providerGlyph("antigravity"), "Ag")
     }
-    private func account(_ id: String, provider: String = "claude", weekly: Int? = 60, session: Int? = 70,
+    private func account(_ id: String, provider: String = "codex", weekly: Int? = 60, session: Int? = 70,
                          decision: String = "RUN", paused: Bool = false, status: String = "ok", extra: [String: Any] = [:]) -> ProviderUsage {
         var object: [String: Any] = ["id": id, "provider": provider, "label": id, "account_status": status, "paused": paused,
                                      "scheduling": ["decision": decision]]
@@ -100,6 +120,40 @@ final class CapacityRingsModelsTests: XCTestCase {
         XCTAssertEqual(providerDisplayName("cursor"), "Cursor")
     }
 
+    func testFreshStatusLineRendersCurrentButStaysUnschedulable() throws {
+        let claude = try MobileJSON.decode(ProviderUsage.self, from: #"""
+        {"id":"work","provider":"claude","label":"Work","stale":true,"account_status":"stale",
+         "session":{"remaining_percent":60,"elapsed_percent":10,"resets_at":"2026-12-28T01:00:00Z"},
+         "weekly":{"remaining_percent":70,"elapsed_percent":20,"resets_at":"2026-12-29T00:00:00Z"}}
+        """#)
+        let now = try XCTUnwrap(DisplayTime.date("2026-12-28T00:00:00Z"))
+        XCTAssertTrue(account("incomplete", provider: "claude").displayOutOfDate(at: now))
+        XCTAssertTrue(account("stale", extra: ["stale": true]).displayOutOfDate(at: now))
+        let text = tileSentence(claude, now: now)
+        XCTAssertTrue(text.contains("View only"))
+        XCTAssertTrue(text.contains("5-hour 60 percent left, resets in 1h"))
+        XCTAssertFalse(text.contains("out of date"))
+        XCTAssertTrue(tileSentence(claude, stale: true, now: now).contains("out of date"))
+        XCTAssertTrue(tileSentence(claude, now: now.addingTimeInterval(3600)).contains("out of date"))
+        XCTAssertTrue(claude.isStale)
+        XCTAssertFalse(claude.allowsControls)
+        XCTAssertEqual(capacitySummary([claude], now: now).dispatching, 0)
+    }
+
+    func testStatusLineNeverEnablesControlsOrCountsAsDispatching() {
+        let claude = account("Work", provider: "claude", extra: ["stale": true, "stale_reason": "Status line only"])
+        XCTAssertEqual(tileStatus(claude).label, "View only")
+        XCTAssertFalse(claude.needsAttention)
+        XCTAssertNil(resetChip(account("Work", provider: "claude", extra: ["banked_resets": 4])))
+        XCTAssertEqual(capacitySummary([claude]).dispatching, 0)
+        XCTAssertFalse(account("other", provider: "CLAUDE").allowsControls)
+        XCTAssertFalse(allowsAccountControls(" Anthropic "))
+        XCTAssertFalse(allowsAccountControls(""))
+        XCTAssertFalse(account("other", provider: "duet").allowsControls)
+        XCTAssertFalse(account("other", provider: "anthropic-api-credits").allowsControls)
+        XCTAssertTrue(account("main", provider: "codex").allowsControls)
+    }
+
     func testStatusFollowsDispatchNotUsage() {
         XCTAssertEqual(tileStatus(account("a", weekly: 5)).label, "Eligible")
         XCTAssertEqual(tileStatus(account("a", weekly: 0, decision: "WAIT")).label, "Held · used up")
@@ -122,7 +176,7 @@ final class CapacityRingsModelsTests: XCTestCase {
     }
 
     func testFiltersOnlyForAMixedFleet() {
-        let claudes = (1...8).map { account("c\($0)") }
+        let claudes = (1...8).map { account("c\($0)", provider: "claude") }
         XCTAssertFalse(showProviderFilters(claudes))
         XCTAssertTrue(showProviderFilters(claudes + [account("x", provider: "codex")]))
         XCTAssertFalse(showProviderFilters([account("a"), account("b", provider: "codex")]))
@@ -160,9 +214,9 @@ final class CapacityRingsModelsTests: XCTestCase {
     }
 
     func testTileSentenceReadsStatusChipAndWindows() {
-        let studio = account("Studio", extra: ["plan": "Max 20x", "banked_resets": 2])
+        let studio = account("Studio", extra: ["plan": "Pro", "banked_resets": 2])
         XCTAssertEqual(tileSentence(studio),
-                       "Studio, Claude Max 20x. Eligible. 2 banked resets. Weekly 60 percent left, resets in 1h, on pace. 5-hour 70 percent left, resets in 10m, on pace.")
+                       "Studio, Codex Pro. Eligible. 2 banked resets. Weekly 60 percent left, resets in 1h, on pace. 5-hour 70 percent left, resets in 10m, on pace.")
     }
 
     func testCountdownKeepsTheUnitBelow() {

@@ -15,8 +15,12 @@ Choose `vars.DEMO_MODE` in `wrangler.jsonc` before deployment.
 Account mode serves only the broker endpoints. Relay routes, including the local
 relay's `/health`, return 404. The broker requests ordinary entitlements for one
 stable session. Each lease gets fresh pairing credentials and isolated synthetic
-data. Leaving the demo releases the seat. A force-quit can leave the seat busy
-until the lease expires. Use **Explore demo** while it is busy.
+data. Leaving the demo releases the seat. The broker also releases it after
+two minutes without a successful pairing or authenticated request. The phone
+polls every twenty seconds while the app is active, even on detail screens.
+Leaving the app in the background or losing connectivity for two minutes can
+end a session early. Foreground activity cannot extend the ten-minute limit.
+Use **Explore demo** while the seat is busy.
 
 Both modes use one private container per deployment, selected by a fixed name.
 The broker limits creation to five sessions per client in ten minutes, and
@@ -93,3 +97,10 @@ then releases the first lease and verifies fresh pairing credentials and isolate
 synthetic data on the same relay seat. For the beta deployment, run
 `go run ./tests/ios/hostedsmoke -mode beta` to check concurrent isolation.
 Both tests use real demo capacity and avoid printing pairing or release credentials.
+
+
+For a staged account deployment, leave Usage open for three minutes without
+touching it and verify refresh still works. Force-quit the app without selecting
+Leave demo. After two minutes plus teardown time, verify a fresh connection can
+claim the seat and shows clean synthetic data. Use a dedicated staging seat
+for this test to avoid occupying the review account.
