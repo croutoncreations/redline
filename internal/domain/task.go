@@ -54,6 +54,7 @@ func (t DispatchTier) Unlocks(required DispatchTier) bool {
 }
 
 type ExecutionProfile struct {
+	MuseIdentity      string   `json:"-"`
 	ID                string   `json:"id"`
 	ProviderAccountID string   `json:"provider_account_id"`
 	AgentContextID    string   `json:"agent_context_id,omitempty"`

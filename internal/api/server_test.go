@@ -2949,6 +2949,22 @@ func TestPausedProviderDoesNotSelectTask(t *testing.T) {
 	}
 }
 
+func TestPausedProviderDecisionWaits(t *testing.T) {
+	t.Parallel()
+	server, _ := newAPIServer(t, codexPayload)
+	decide := func() decisionResponseForTest {
+		return postJSON[decisionResponseForTest](t, server.URL+"/v1/providers/codex-main/decision", map[string]any{})
+	}
+	if before := decide(); before.Result.Decision != decision.Admit {
+		t.Fatalf("result before pause = %#v", before.Result)
+	}
+	postJSON[map[string]any](t, server.URL+"/v1/providers/codex-main/pause", map[string]any{})
+	paused := decide().Result
+	if paused.Decision != decision.Wait || paused.Mode != decision.ModePaused || paused.Reason != "provider is paused" {
+		t.Fatalf("result while paused = %#v", paused)
+	}
+}
+
 func TestProviderPolicyOverrideChangesDecisionAndPersistsInDashboard(t *testing.T) {
 	t.Parallel()
 	server, db := newAPIServer(t, codexPayload)
@@ -4297,8 +4313,8 @@ func TestSessionCookieResponsesAreNeverStorable(t *testing.T) {
 // wantFingerprint below.
 func TestServiceWorkerCacheNameTracksShellAssets(t *testing.T) {
 	t.Parallel()
-	const wantCacheName = "redline-mobile-v41"
-	const wantFingerprint = "3664e3b4ff194239"
+	const wantCacheName = "redline-mobile-v44"
+	const wantFingerprint = "0a0083c8e6cd44d2"
 
 	worker, err := os.ReadFile(filepath.Join("dashboard", "sw.js"))
 	if err != nil {

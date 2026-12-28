@@ -62,7 +62,7 @@ function createDashboardLayout() {
 <dialog id="templatePicker" aria-labelledby="templatesTitle"><header class="dialog-head"><h2 id="templatesTitle">Choose a template</h2><button type="button" aria-label="Close">×</button></header><input type="search" id="templateSearch" aria-label="Search templates" placeholder="Search templates…" autocomplete="off" autofocus><p id="templateHint"></p><div></div></dialog>
 <section id="capacityView">
 <div class="blendHead"><h2>Usage</h2><button class="quiet-button" id="manageAccounts">Manage accounts</button><div class="seg"><button data-style="rings">Rings</button><button data-style="bars">Bars</button></div></div>
-<div id="ringLegend">${ringKey}</div><div id="families"></div>
+<div id="ringLegend"></div><div id="families"></div>
 </section>`,
   );
   add(
@@ -493,7 +493,8 @@ function createDashboardLayout() {
         templateNote.hidden = false;
         syncSummary();
       } else if (prompt)
-        $("#task-name").value = prompt.split("\n")[0].slice(0, 72);
+        // By code point: slicing UTF-16 units can cut an emoji in half.
+        $("#task-name").value = Array.from(prompt.split("\n")[0]).slice(0, 72).join("");
       $("#task-prompt").value = prompt;
       reviewedDraft = { starter, text: draft.value };
       $("#task-name").focus();
@@ -842,8 +843,9 @@ function createDashboardLayout() {
       .filter((n) => groups.has(n) || credits.has(n))
       .map((n) => providerSection(n, groups.get(n) || [], credits.get(n)));
     const grok = grokSection(groups.get("cursor") || [], data.cursor_usage);
-    $("#ringLegend").hidden =
-      chart !== "rings" || !data.providers.some((p) => !extra(p));
+    const rings = data.providers.filter((p) => !extra(p));
+    $("#ringLegend").hidden = chart !== "rings" || !rings.length;
+    update($("#ringLegend"), ringKey(rings.every((p) => p.provider === "muse")));
     const cols = [[], []];
     sections.forEach((s, i) => cols[i % 2].push(s));
     if (grok) cols[sections.length === 1 ? 1 : 0].push(grok);
@@ -889,7 +891,7 @@ function createDashboardLayout() {
       : "Grok · Cursor usage";
     const hero =
       p && !extra(p)
-        ? `<div class="heroRing">${ringSummary(p, true)}</div>${ringKey}`
+        ? `<div class="heroRing">${ringSummary(p, true)}</div>${ringKey(p.provider === "muse")}`
         : "";
     if (p) loadCapacityEvidence(card);
     body.innerHTML =
@@ -932,7 +934,7 @@ function createDashboardLayout() {
       ).length;
       body.insertAdjacentHTML(
         "beforeend",
-        `<button class="quiet-button" id="seeJobs">View ${count} jobs →</button> <button class="quiet-button" id="manageAccount">Manage account</button>`,
+        `<button class="quiet-button" id="seeJobs">View ${count} job${count === 1 ? "" : "s"} →</button> <button class="quiet-button" id="manageAccount">Manage account</button>`,
       );
       click("#manageAccount", () => {
         sheet.close();

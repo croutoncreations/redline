@@ -10,10 +10,18 @@ func (s *Server) setScheduling(w http.ResponseWriter, r *http.Request) {
 	enabled := r.URL.Path == "/v1/scheduler/enable"
 	s.schedulerMu.Lock()
 	defer s.schedulerMu.Unlock()
+	if iosScoped(r) && !s.iosGlobalScheduling(r.Context()) {
+		writeJSON(w, http.StatusForbidden, problem{Error: "Manage scheduling on your Mac when some accounts or jobs are unavailable on iPhone."})
+		return
+	}
 	current := s.scheduler.Status()
 	if current.Enabled == enabled {
 		if r.URL.Query().Has("only_task_id") {
 			writeJSON(w, http.StatusConflict, problem{Error: "Scheduling already changed. Review the current queue."})
+			return
+		}
+		if iosScoped(r) {
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		writeJSON(w, http.StatusOK, current)
@@ -46,5 +54,9 @@ func (s *Server) setScheduling(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.scheduler.SetEnabled(enabled)
+	if iosScoped(r) {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	writeJSON(w, http.StatusOK, s.scheduler.Status())
 }

@@ -267,7 +267,8 @@ Starting again replaces the deadline; one manual sale can be active per account.
 Manual sales are independent of public announcements and `reset_signals.firesale` mode.
 They persist across restarts and end at the deadline, when stopped, or when the account's
 weekly reset moves later by at least one hour. Remaining allowance increasing alone does not
-end a manual sale; without usage at start, only stop or the deadline ends it.
+end a manual sale; without usage at start, or when the last known weekly reset had already
+passed, only stop or the deadline ends it.
 
 Manual forcing overrides **pacing only** and unlocks the `firesale` tier. It does not change the
 effective reset horizon or overflow math, create allowance, spend a banked reset, bypass the

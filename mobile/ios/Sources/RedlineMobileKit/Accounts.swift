@@ -1,9 +1,9 @@
 import Foundation
 
 public enum AccountProvider: String, CaseIterable, Sendable, Identifiable {
-    case claude, codex
+    case codex
     public var id: String { rawValue }
-    public var label: String { self == .claude ? "Claude" : "Codex" }
+    public var label: String { "Codex" }
 }
 public struct AccountsView: Decodable, Sendable {
     public let accounts: [AccountEntry]
@@ -79,7 +79,7 @@ public actor DemoAccountService: AccountService {
         let current = try accounts()
         let cards: [[String: Any]] = ["\(provider.rawValue)@studio", "\(provider.rawValue)@new-example"].map { card in
             var row: [String: Any] = ["id": card, "plan": "Example plan", "stale": false, "has_weekly": true]
-            if card.hasSuffix("@studio") && provider == .claude { row["linked_account"] = "studio" }
+            if card.hasSuffix("@studio") { row["linked_account"] = "studio" }
             if let linked = current.accounts.first(where: { $0.reads == "OpenUsage card \(card)" }) { row["linked_account"] = linked.id }
             return row
         }

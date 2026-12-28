@@ -203,7 +203,10 @@ func (e Executor) Execute(
 	// headless mode refused an action the job needed.
 	agentSucceeded := harnessErr == nil && harnessResult.ExitCode == 0 && harnessResult.Failure == "" && !usageLimit
 	// Pause before releasing the concurrency slot. A later run uses a new
-	// marker and cannot know whether Duet accepted an earlier send.
+	// marker and cannot know whether Muse or Duet accepted an earlier send.
+	if profile.HarnessType == "muse" && !agentSucceeded && harnessResult.Failure != "" {
+		e.pauseProvider(context.WithoutCancel(ctx), run, "Muse completion unconfirmed")
+	}
 	if profile.HarnessType == "duet" && !agentSucceeded && harnessResult.Failure != "" {
 		e.pauseProvider(context.WithoutCancel(ctx), run, "Duet completion unconfirmed")
 	}

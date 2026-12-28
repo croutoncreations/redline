@@ -129,3 +129,22 @@ func TestDuetExpiredDispatchAndDiscovery(t *testing.T) {
 		t.Fatalf("dispatch %v %v %v", response.Result, admitted, err)
 	}
 }
+
+func TestMuseProfileBoundToAssistant(t *testing.T) {
+	account := config.Provider{Provider: "muse", MuseIdentity: "linked"}
+	good := domain.ExecutionProfile{HarnessType: "muse", Model: "default"}
+	if err := profileHarnessFitsAccount(good, account); err != nil {
+		t.Fatal(err)
+	}
+	if profileForAccount(good, account).MuseIdentity != "linked" {
+		t.Fatal("lost binding")
+	}
+	if err := profileHarnessFitsAccount(good, config.Provider{Provider: "codex"}); err == nil {
+		t.Fatal("cross-account send allowed")
+	}
+	for _, p := range []domain.ExecutionProfile{{HarnessType: "command"}, {HarnessType: "muse", Model: "other"}, {HarnessType: "muse", HarnessArgs: []string{"--thread"}}, {HarnessType: "muse", HarnessCommand: "muse-cli"}} {
+		if err := profileHarnessFitsAccount(p, account); err == nil {
+			t.Fatalf("allowed %#v", p)
+		}
+	}
+}
