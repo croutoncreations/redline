@@ -410,6 +410,7 @@ func newServer(
 	if service, ok := notifier.(notification.Service); ok {
 		server.push = service.Push
 		if server.push != nil {
+			server.push.AllowMobile = server.mobileEventAllowed
 			server.push.AllowIOS = server.iosNotificationAllowed
 		}
 	}
@@ -688,6 +689,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodDelete && strings.HasPrefix(r.URL.EscapedPath(), "/v1/relay/devices/") && !validRelayActivationRequestPath(r) {
 		writeJSON(w, http.StatusBadRequest, problem{Code: "invalid_request", Error: "activation id is malformed"})
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/v1/android/") {
+		s.serveAndroid(w, r)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/v1/ios/") {
@@ -1348,13 +1353,13 @@ func (s *Server) listNotifications(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, problem{Error: "after_id must be a nonnegative int64"})
 			return
 		}
-		if iosScoped(r) {
+		if mobileScoped(r.Context()) {
 			deliveries, err = s.iosDeliveries(r.Context(), afterID, limit)
 		} else {
 			deliveries, err = s.store.ListNotificationDeliveriesAfter(r.Context(), afterID, limit)
 		}
 	} else {
-		if iosScoped(r) {
+		if mobileScoped(r.Context()) {
 			s.iosLatestDelivery(w, r)
 			return
 		}
@@ -1369,6 +1374,14 @@ func (s *Server) listNotifications(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 	snapshot, _, err := s.fetchAndStore(r.Context(), r.PathValue("provider"))
+	if mobileScoped(r.Context()) {
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, problem{Error: "Usage refresh failed. Check this account on your Mac."})
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if err != nil {
 		writeError(w, err)
 		return
@@ -2604,7 +2617,7 @@ func (s *Server) dispatchTask(w http.ResponseWriter, r *http.Request) {
 	if admitted {
 		status = http.StatusAccepted
 	}
-	if iosScoped(r) {
+	if mobileScoped(r.Context()) {
 		result := map[string]any{"result": map[string]any{"decision": response.Result.Decision, "mode": response.Result.Mode, "reason": response.Result.Reason}}
 		if response.Run != nil {
 			result["run"] = map[string]string{"id": response.Run.ID}
@@ -2923,6 +2936,9 @@ func (s *Server) dispatchCore(
 // default login (or whichever one the service inherited) while being
 // scheduled against this account.
 func profileHarnessFitsAccount(profile domain.ExecutionProfile, account config.Provider) error {
+	if account.CodexHome != "" && profile.HarnessType != "codex-cli" {
+		return errors.New("a Codex profile requires the codex-cli harness")
+	}
 	// An Antigravity account's quota is spent only by the agy CLI, and each
 	// account is one model group: the profile's model must draw on it.
 	// Every other harness bills a different provider, and the agy harness
@@ -3036,6 +3052,12 @@ func piModelUnder(model, prefix string) bool {
 // plus the run's account login. Only claude-code runs read the profile
 // directory; the field is ignored by every other harness.
 func profileForAccount(profile domain.ExecutionProfile, account config.Provider) domain.ExecutionProfile {
+	profile.CodexHome = account.CodexHome
+	if account.CodexAppServer && profile.CodexHome == "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			profile.CodexHome = filepath.Join(home, ".codex")
+		}
+	}
 	profile.ClaudeConfigDir = ""
 	profile.APICreditsVendor, profile.APICreditsKey, profile.APICreditsOrganization = "", "", ""
 	profile.MuseIdentity = account.MuseIdentity

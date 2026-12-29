@@ -700,6 +700,7 @@ internal fun ProviderDetails(
                 ) {
                     Text(pendingResetLine(reset, secondsLeft), color = TextPrimary, fontSize = 12.sp)
                     Text(pendingResetSourceLine(reset), color = TextMuted, fontSize = 11.sp)
+                    ResetFeedLinks(reset)
                 }
             }
             // On a carousel page, out-of-date numbers read as last known: "was"
@@ -1398,3 +1399,18 @@ internal fun CreditsBreakdown(credits: CreditsView) {
 }
 
 const val CREDITS_HEADLINE_TAG = "credits-headline"
+
+
+// Only fixed tracker URLs can be opened from a paired desktop's feed names.
+@Composable
+internal fun ResetFeedLinks(reset: PendingReset) {
+    val handler = androidx.compose.ui.platform.LocalUriHandler.current
+    resetFeedHosts(reset.feeds).forEach { host ->
+        Text(
+            "Data: $host",
+            modifier = Modifier.clickable { handler.openUri("https://$host/") },
+            color = TextPrimary,
+            fontSize = 12.sp,
+        )
+    }
+}

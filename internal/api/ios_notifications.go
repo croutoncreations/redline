@@ -79,7 +79,7 @@ func (s *Server) iosDeliveries(ctx context.Context, after int64, limit int) ([]d
 		for _, d := range page {
 			after = d.ID
 			var e domain.NotificationEvent
-			if json.Unmarshal(d.Payload, &e) != nil || e.Type != d.EventType || !s.iosNotificationAllowed(ctx, e) {
+			if json.Unmarshal(d.Payload, &e) != nil || e.Type != d.EventType || !s.mobileEventAllowed(e) || (iosScopedContext(ctx) && !s.iosNotificationAllowed(ctx, e)) {
 				continue
 			}
 			if e.Type == domain.EventResetAnnounced {

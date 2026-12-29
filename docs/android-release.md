@@ -60,6 +60,7 @@ Do these once, before the first upload.
 5. **Add repository secrets** (Settings → Secrets and variables → Actions → New repository
    secret, or an `android-release` environment's secrets if you want a manual-approval gate
    in front of every upload):
+   - `REDLINE_GOOGLE_SERVICES_B64` — the base64 Android Firebase client configuration for `com.croutoncreations.redline`. The workflow decodes this into a temporary runner file and requires it for Play builds. Keep service account keys separate.
    - `REDLINE_ANDROID_KEYSTORE_B64` — the base64 file from step 3.
    - `REDLINE_ANDROID_KEYSTORE_PASSWORD`, `REDLINE_ANDROID_KEY_ALIAS`,
      `REDLINE_ANDROID_KEY_PASSWORD` — from the same keystore.
@@ -70,10 +71,10 @@ Do these once, before the first upload.
 7. **Complete Data safety for the actual release build.** Include third-party SDK behavior.
    Review on-device Play Services barcode scanning, encrypted relay routing and network
    metadata, and the hosted broker if enabled. The offline demo uses in-memory sample data.
-   The default workflow does not supply Firebase client configuration. For push-enabled builds,
-   review installation IDs, delivery tokens, routing metadata, notification previews and
+   The release workflow enables Firebase messaging. Review installation IDs, delivery tokens, routing metadata, notification previews and
    unregister behavior. Verify alerts are opt-in on a fresh installation. Do not infer
    that no data is collected from the encryption of the desktop connection.
+   On a paired test device, verify the public announcement, saved reset expiry, and Firesale action before advertising push. Check that an unverified credit never sends a wake or appears in the notification history.
 8. **Prepare listing assets**: 4–8 phone screenshots, a 1024×500 feature graphic, a 512×512
    icon, and short/long descriptions. `tests/dashboard/mobile-screenshots.spec.js` and the
    on-device Compose screenshot tests under `mobile/android/app/src/androidTest` can produce

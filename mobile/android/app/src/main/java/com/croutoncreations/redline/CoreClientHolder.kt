@@ -55,6 +55,7 @@ class CoreClientHolder(private val settings: ClientCredentials) {
             return existing
         }
         val created = Core.newClient(current.first, current.second)
+        created.enableAndroidScope()
         // Installed on every client, so fallback cannot be present on one
         // screen and missing on another. The core calls this only after a
         // direct transport failure; an HTTP error means the desktop answered

@@ -569,6 +569,9 @@ func nativeLoginKey(provider config.Provider) string {
 	if provider.IsAPICredits() {
 		return config.MeteringIdentity(provider)
 	}
+	if provider.CodexHome != "" {
+		return config.MeteringIdentity(provider)
+	}
 	if dir := config.NormalizeClaudeConfigDir(provider.ClaudeConfigDir); dir != "" && key == "claude" {
 		return key + "@profile:" + dir
 	}

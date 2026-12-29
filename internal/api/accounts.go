@@ -311,6 +311,11 @@ func (s *Server) createAccount(w http.ResponseWriter, r *http.Request) {
 		account.MuseIdentity = identity
 	}
 	applyAccountRequest(&account, request)
+	// New native accounts use the CLI. Existing accounts and explicit
+	// OpenUsage cards keep their collector until the owner switches it.
+	if account.Provider == "codex" && account.UsageSource == "native" && (account.OpenUsageCard == "" || account.OpenUsageCard == "codex") {
+		account.CodexAppServer = true
+	}
 	if request.DuetBeta != (account.Provider == "duet") {
 		writeJSON(w, http.StatusBadRequest, problem{Error: "Claude Duet requires explicit opt-in with duet_beta=true. " + duet.Guidance})
 		return
@@ -697,7 +702,8 @@ func (s *Server) accountLeaving(id string) string {
 func (response accountsResponse) forIOS() accountsResponse {
 	visible := accountsResponse{Accounts: []accountView{}}
 	for _, a := range response.Accounts {
-		if !iosRestricted(a.Provider) {
+		if !desktopOnlyUsage(config.Provider{Provider: a.Provider}) {
+			a.LastError = ""
 			visible.Accounts = append(visible.Accounts, a)
 			visible.RestartRequired = visible.RestartRequired || a.Pending != ""
 		}

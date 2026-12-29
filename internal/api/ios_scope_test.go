@@ -21,7 +21,7 @@ func TestIOSBoundary(t *testing.T) {
 	}
 	defer db.Close()
 	s := NewServer(config.Config{AccountsFile: filepath.Join(root, "accounts.yaml"), Providers: map[string]config.Provider{
-		"personal": {Provider: "codex"}, "hidden-a": {Provider: "claude"}, "hidden-b": {Provider: "duet"}, "hidden-c": {Provider: "anthropic-api-credits"},
+		"personal": {Provider: "codex", CodexAppServer: true}, "hidden-a": {Provider: "claude"}, "hidden-b": {Provider: "duet"}, "hidden-c": {Provider: "anthropic-api-credits"},
 	}}, db, time.Now)
 	defer s.push.Close()
 	call := func(method, path, body string) string {
@@ -79,7 +79,7 @@ func TestIOSBoundary(t *testing.T) {
 	call("GET", "ios/x/%2e%2e/dashboard", "")
 	call("GET", "ios/providers/hidden-a%2Fcandidates", "")
 	for _, id := range []string{"hidden-a", "hidden-c", "personal"} {
-		e := domain.NotificationEvent{Type: domain.EventResetExpiring, ProviderAccountID: id, Message: id}
+		e := domain.NotificationEvent{Type: domain.EventResetExpiring, ProviderAccountID: id, Message: id, Data: map[string]string{"collector": "codex-app-server"}}
 		b, _ := json.Marshal(e)
 		if _, err := db.CreateNotificationDelivery(t.Context(), e.Type, b, time.Now()); err != nil {
 			t.Fatal(err)

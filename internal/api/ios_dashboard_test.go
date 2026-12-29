@@ -22,6 +22,9 @@ func TestIOSDashboardStatusLineNeverFallsBackToNative(t *testing.T) {
 	s, db, _ := liveServer(t)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	file := filepath.Join(t.TempDir(), "status.json")
+	other := s.config.Providers["other"]
+	other.CodexAppServer = true
+	s.config.Providers["other"] = other
 	p := s.config.Providers["main"]
 	p.ClaudeStatusLineFile = file
 	s.config.Providers["main"] = p
@@ -33,7 +36,7 @@ func TestIOSDashboardStatusLineNeverFallsBackToNative(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := db.SaveSnapshot(t.Context(), decision.UsageSnapshot{
-		Account: "other", Provider: "codex", Source: "native", ObservedAt: s.now(),
+		Account: "other", Provider: "codex", Source: "native", CodexAppServer: true, ObservedAt: s.now(),
 		Weekly:             decision.UsageWindow{Remaining: .3, ResetsAt: s.now().Add(time.Hour)},
 		BankedResetDetails: []decision.BankedReset{{ID: "codex-bank", ResetsLeft: 1, Clears: []string{"weekly"}}},
 	}, nil); err != nil {
@@ -115,7 +118,7 @@ func TestIOSEfficiencyExcludesRestrictedHistoryFromTotals(t *testing.T) {
 			offset, period time.Duration
 			amount         float64
 		}{{-5 * 24 * time.Hour, 0, .9}, {-10 * time.Minute, 0, .4}, {5 * time.Minute, 7 * 24 * time.Hour, 1}} {
-			if err := db.SaveSnapshot(t.Context(), decision.UsageSnapshot{Account: account, Provider: provider, Source: "native", ObservedAt: reset.Add(reading.offset), Weekly: decision.UsageWindow{Remaining: reading.amount, ResetsAt: reset.Add(reading.period)}}, nil); err != nil {
+			if err := db.SaveSnapshot(t.Context(), decision.UsageSnapshot{Account: account, Provider: provider, Source: "native", CodexAppServer: provider == "codex", ObservedAt: reset.Add(reading.offset), Weekly: decision.UsageWindow{Remaining: reading.amount, ResetsAt: reset.Add(reading.period)}}, nil); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -165,5 +168,30 @@ func TestIOSManualFiresalesRejectRestrictedStartStopAndHideActive(t *testing.T) 
 	}
 	if w := request("DELETE", "other", ""); w.Code != 204 {
 		t.Fatalf("stop allowed: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestAndroidScopeFiltersCollectorsAcrossAccounts(t *testing.T) {
+	s, db, _ := liveServer(t)
+	for _, id := range []string{"work", "private"} {
+		s.config.Providers[id] = config.Provider{Provider: "codex", CodexAppServer: true}
+		snap := decision.UsageSnapshot{Account: id, Provider: "codex", Source: "native", CodexAppServer: id == "work", ObservedAt: s.now(), Weekly: decision.UsageWindow{Remaining: .4, ResetsAt: s.now().Add(time.Hour)}, BankedResetDetails: []decision.BankedReset{{ID: id + "-bank", ResetsLeft: 1, Clears: []string{"weekly"}}}}
+		if err := db.SaveSnapshot(t.Context(), snap, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.config.Providers["console"] = config.Provider{Provider: config.ProviderAPICredits, Label: "hidden-console"}
+	for _, scope := range []string{"android", "ios"} {
+		w := send(t, s, "GET", "/v1/"+scope+"/dashboard?fields=providers,scheduler", "")
+		b := w.Body.String()
+		if w.Code != 200 || strings.Contains(b, "private-bank") || strings.Contains(b, "hidden-console") || strings.Contains(b, `"id":"reset"`) || !strings.Contains(b, "work-bank") || !strings.Contains(b, `"id":"private"`) {
+			t.Fatalf("bad %s scope: %s", scope, b)
+		}
+		if scope == "android" && (!strings.Contains(b, `"id":"main"`) || !strings.Contains(b, `"scheduler"`)) {
+			t.Fatal("lost Android account or scheduler")
+		}
+	}
+	if w := send(t, s, "GET", "/v1/dashboard?fields=providers", ""); !strings.Contains(w.Body.String(), "private-bank") {
+		t.Fatal("desktop data lost")
 	}
 }

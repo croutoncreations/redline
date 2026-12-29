@@ -7,7 +7,7 @@ import (
 
 func TestProviderInputs(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "windows.json")
-	for _, p := range []Provider{{Provider: "codex", CodexAppServer: true}, {Provider: "claude", ClaudeStatusLineFile: path}} {
+	for _, p := range []Provider{{Provider: "codex", CodexAppServer: true, CodexHome: t.TempDir()}, {Provider: "codex", CodexAppServer: true}, {Provider: "claude", ClaudeStatusLineFile: path}} {
 		if err := validateAccountFields("test", p); err != nil || p.EffectiveUsageSource() != "native" {
 			t.Fatalf("valid input: %v, %s", err, p.EffectiveUsageSource())
 		}
@@ -21,7 +21,7 @@ func TestProviderInputs(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := accounts[0].ProviderConfig()
-		if got.CodexAppServer != p.CodexAppServer || got.ClaudeStatusLineFile != p.ClaudeStatusLineFile {
+		if got.CodexHome != p.CodexHome || got.CodexAppServer != p.CodexAppServer || got.ClaudeStatusLineFile != p.ClaudeStatusLineFile {
 			t.Fatal("lost input on round trip")
 		}
 	}
@@ -40,5 +40,21 @@ func TestCodexAppServerRequiresOneDefaultLogin(t *testing.T) {
 				t.Fatalf("accepted duplicate login: %s", id)
 			}
 		}
+	}
+}
+
+func TestCodexAppServerDistinctHomes(t *testing.T) {
+	work := Provider{Provider: "codex", CodexAppServer: true, CodexHome: t.TempDir()}
+	accounts := map[string]Provider{"default": {Provider: "codex", CodexAppServer: true}, "work": work}
+	if _, err := accountIdentityConflicts(accounts, nil); err != nil {
+		t.Fatal(err)
+	}
+	accounts["alias"] = work
+	if _, err := accountIdentityConflicts(accounts, nil); err == nil {
+		t.Fatal("duplicate profile accepted")
+	}
+	work.CodexHome = "relative"
+	if validateAccountFields("work", work) == nil {
+		t.Fatal("relative profile accepted")
 	}
 }

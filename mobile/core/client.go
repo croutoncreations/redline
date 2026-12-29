@@ -43,7 +43,19 @@ var errIOSUpgrade = errors.New("Update Redline on your Mac to use this version o
 
 func IsIOSUpgradeRequired(err error) bool { return errors.Is(err, errIOSUpgrade) }
 
+// EnableAndroidScope must be called before making requests.
+func (c *Client) EnableAndroidScope() { c.androidScope = true }
 func (c *Client) scopedPath(path string) string {
+	if c.androidScope {
+		endpoint, _, _ := strings.Cut(path, "?")
+		if (strings.HasPrefix(endpoint, "/v1/tasks/") && strings.HasSuffix(endpoint, "/dispatch")) || (strings.HasPrefix(endpoint, "/v1/providers/") && strings.HasSuffix(endpoint, "/refresh")) {
+			return "/v1/android/" + strings.TrimPrefix(path, "/v1/")
+		}
+		switch endpoint {
+		case "/v1/scheduler/enable", "/v1/scheduler/disable", "/v1/firesales", "/v1/dashboard", "/v1/dashboard/events", "/v1/notifications", "/v1/metrics/efficiency":
+			return "/v1/android/" + strings.TrimPrefix(path, "/v1/")
+		}
+	}
 	if c.iosScope {
 		return "/v1/ios/" + strings.TrimPrefix(path, "/v1/")
 	}
@@ -56,6 +68,7 @@ func (c *Client) scopedPath(path string) string {
 // struct literal and holds no exported fields: gomobile binds methods, not
 // struct internals.
 type Client struct {
+	androidScope   bool
 	iosScope       bool
 	baseURL        string
 	token          string
@@ -375,7 +388,7 @@ func (c *Client) send(ctx context.Context, method, path string, body any) (*http
 		httpClient.Timeout = timeout
 	}
 	readOnly := method == http.MethodGet || method == http.MethodHead
-	if !readOnly || c.iosScope {
+	if !readOnly || c.iosScope || c.androidScope {
 		// A redirected GET could leave the scoped namespace. Redirected writes
 		// could also cause a 307/308 replay.
 		httpClient.CheckRedirect = refuseRedirect
@@ -556,6 +569,9 @@ func (c *Client) doWithStatus(ctx context.Context, method, path string, body, ou
 	defer response.Body.Close()
 
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		if c.androidScope && response.StatusCode == http.StatusNotFound && strings.HasPrefix(path, "/v1/dashboard?") {
+			return response.StatusCode, errors.New("Update Redline on your Mac to use this version of the Android app.")
+		}
 		if c.iosScope && response.StatusCode == http.StatusNotFound && strings.HasPrefix(path, "/v1/dashboard?") {
 			return response.StatusCode, errIOSUpgrade
 		}

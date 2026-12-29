@@ -18,7 +18,7 @@ import (
 	"github.com/croutoncreations/redline/internal/version"
 )
 
-// CodexAppServer queries the default Codex CLI login via its documented
+// CodexAppServer queries the selected Codex CLI login via its documented
 // stdio interface. Redline never needs to read or forward an OAuth token.
 type CodexAppServer struct {
 	Binary string
@@ -71,13 +71,19 @@ var errCodexProtocol = errors.New("Codex app-server did not return a valid respo
 func (c CodexAppServer) open(parent context.Context, p config.Provider) (*codexSession, error) {
 	card := strings.ToLower(strings.TrimSpace(p.OpenUsageCard))
 	if !strings.EqualFold(strings.TrimSpace(p.Provider), "codex") || card != "" && card != "codex" {
-		return nil, errors.New("Codex app-server supports only the default Codex login")
+		return nil, errors.New("Codex app-server requires a Codex login without a separate OpenUsage card")
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, errors.New("cannot locate the Codex home directory")
 	}
-	if dir := os.Getenv("CODEX_HOME"); dir != "" && filepath.Clean(dir) != filepath.Join(home, ".codex") {
+	expected := filepath.Join(home, ".codex")
+	if p.CodexHome != "" {
+		expected = p.CodexHome
+		if fi, e := os.Stat(expected); e != nil || !fi.IsDir() || !filepath.IsAbs(expected) {
+			return nil, errors.New("Codex profile directory unavailable")
+		}
+	} else if dir := os.Getenv("CODEX_HOME"); dir != "" && filepath.Clean(dir) != filepath.Join(home, ".codex") {
 		return nil, errors.New("Codex app-server requires the default CODEX_HOME")
 	}
 	binary := c.Binary
@@ -99,7 +105,7 @@ func (c CodexAppServer) open(parent context.Context, p config.Provider) (*codexS
 		defer output.Close()
 		_, _ = (process.ExecRunner{}).Run(ctx, process.Command{
 			Name: binary, Args: []string{"app-server", "--listen", "stdio://"}, Dir: home,
-			Env:   process.WithoutVariables(runtime.GOOS, process.ServiceEnvironment(), "OPENAI_API_KEY", "CODEX_API_KEY"),
+			Env:   append(process.WithoutVariables(runtime.GOOS, process.ServiceEnvironment(), "OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_HOME", "CODEX_ACCESS_TOKEN"), "CODEX_HOME="+expected),
 			Stdin: input, Stdout: output, KillGroup: true, WaitDelay: time.Second,
 		})
 	}()
@@ -115,14 +121,14 @@ func (c CodexAppServer) open(parent context.Context, p config.Provider) (*codexS
 		<-done
 	}}
 	s.output.Buffer(nil, 1<<20)
-	if err := s.initialize(filepath.Join(home, ".codex")); err != nil {
+	if err := s.initialize(expected, p.CodexHome != ""); err != nil {
 		s.close()
 		return nil, err
 	}
 	return s, nil
 }
 
-func (s *codexSession) initialize(expectedHome string) error {
+func (s *codexSession) initialize(expectedHome string, requireHome bool) error {
 	raw, err := s.call("initialize", map[string]any{"clientInfo": map[string]string{"name": "redline", "version": version.Version}})
 	if err != nil {
 		return err
@@ -130,6 +136,9 @@ func (s *codexSession) initialize(expectedHome string) error {
 	var init struct{ CodexHome string }
 	if json.Unmarshal(raw, &init) != nil {
 		return errCodexProtocol
+	}
+	if requireHome && init.CodexHome == "" {
+		return errors.New("Codex did not confirm the selected profile")
 	}
 	if init.CodexHome != "" && filepath.Clean(init.CodexHome) != expectedHome {
 		actual, e1 := os.Stat(init.CodexHome)

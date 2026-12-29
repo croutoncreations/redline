@@ -183,7 +183,9 @@ func (s *Server) manualFiresales(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		reason := ""
+		hidden := mobileScoped(r.Context()) && !mobileReadingAllowed(provider, snapshot)
 		switch {
+		case hidden: // The Mac can still enforce capacity for duration-based work.
 		case err == nil && provider.SessionOnlyApplies(snapshot.WeeklyUnavailable):
 			// A duration-based firesale can spend session room, never the reserve.
 		case errors.Is(err, store.ErrNotFound) || snapshot.Weekly.ResetsAt.IsZero():
@@ -191,7 +193,7 @@ func (s *Server) manualFiresales(w http.ResponseWriter, r *http.Request) {
 		case snapshot.Weekly.Remaining <= 0:
 			reason = "weekly allowance used up"
 		}
-		if err == nil && !snapshot.Weekly.ResetsAt.IsZero() {
+		if !hidden && err == nil && !snapshot.Weekly.ResetsAt.IsZero() {
 			reset := snapshot.Weekly.ResetsAt
 			item.WeeklyResetsAt = &reset
 		}
@@ -285,6 +287,11 @@ func (s *Server) startManualFiresale(w http.ResponseWriter, r *http.Request) {
 		baseline = &reset
 	}
 	if body.Until == "weekly_reset" {
+		if mobileScoped(r.Context()) && !mobileReadingAllowed(s.cfg().Providers[body.Account], snapshot) {
+			unlock()
+			writeError(w, fmt.Errorf("%w: choose a duration on mobile", store.ErrConflict))
+			return
+		}
 		if baseline == nil || !baseline.After(now) {
 			unlock()
 			writeError(w, fmt.Errorf("%w: weekly reset is unknown", store.ErrConflict))
