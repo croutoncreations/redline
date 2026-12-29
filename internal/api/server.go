@@ -130,11 +130,13 @@ type Server struct {
 	legacyDeviceID          string
 	resetSignalMu           sync.Mutex
 	resetPollMu             sync.Mutex
-	resetSignalState        resetsignal.State
-	resetNextRead           map[string]time.Time
-	resetDeferred           map[string]resetsignal.SourceError
-	resetLastResults        map[string]resetsignal.SourceResult
-	discovery               HarnessDiscoverer
+	// resetSignalState is Codex's; antigravitySignalState is Antigravity's.
+	resetSignalState       resetsignal.State
+	antigravitySignalState resetsignal.State
+	resetNextRead          map[string]time.Time
+	resetDeferred          map[string]resetsignal.SourceError
+	resetLastResults       map[string]resetsignal.SourceResult
+	discovery              HarnessDiscoverer
 	// cursorAccounts confirms the Cursor CLI and app share one account
 	// before a Cursor account's usage is read.
 	cursorAccounts cursorusage.AccountCheck
@@ -483,7 +485,7 @@ func newServer(
 	resetInterval, _ := cfg.ResetSignalsInterval()
 	server.resetSignalFetcher = resetsignal.Fetcher{Now: now}
 	server.resetSignalSleep = waitResetSignalStartup
-	server.resetSignalLoop = autoscheduler.NewLoop(cfg.ResetSignals.Enabled, resetInterval, []string{"global"}, server.pollResetSignals)
+	server.resetSignalLoop = autoscheduler.NewLoop(cfg.ResetSignalsEnabled(), resetInterval, resetsignal.Providers(), server.pollResetSignals)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/reset-signals", server.resetSignals)
 	mux.HandleFunc("POST /v1/reset-signals/firesale", server.resetSignalFiresale)
@@ -1290,7 +1292,7 @@ func (s *Server) StartScheduler(ctx context.Context) {
 			s.cursorUsage.Run(ctx)
 		}()
 	}
-	if s.cfg().ResetSignals.Enabled {
+	if s.cfg().ResetSignalsEnabled() {
 		s.loopWorkers.Add(1)
 		go func() { defer s.loopWorkers.Done(); s.runResetSignals(ctx) }()
 	}
@@ -2331,9 +2333,27 @@ func (s *Server) taskControl(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, problem{Error: "unknown task control"})
 		return
 	}
+	var request struct {
+		ResumeAccount string `json:"resume_account"`
+	}
+	if control == "retry" {
+		// Clients may send no body at all, which decodes as io.EOF.
+		if err := decodeJSON(r, &request); err != nil && !errors.Is(err, io.EOF) {
+			writeJSON(w, http.StatusBadRequest, problem{Error: err.Error()})
+			return
+		}
+	}
+	if account := request.ResumeAccount; account != "" {
+		if _, ok := s.cfg().Providers[account]; !ok || (iosScoped(r) && !s.iosAllowedAccount(account)) {
+			writeJSON(w, http.StatusNotFound, problem{Error: "provider is not configured"})
+			return
+		}
+	}
 	if iosScoped(r) {
 		profile, resumeID, err := s.iosTaskBinding(r.Context(), r.PathValue("task"))
-		if err == nil {
+		if err == nil && request.ResumeAccount != "" {
+			err = s.store.ResumeAndRetryTask(r.Context(), r.PathValue("task"), request.ResumeAccount, s.now(), &profile, resumeID)
+		} else if err == nil {
 			err = s.store.SetTaskControlForProfile(r.Context(), r.PathValue("task"), control, s.now(), profile, resumeID)
 		}
 		if err != nil {
@@ -2343,7 +2363,13 @@ func (s *Server) taskControl(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]bool{"updated": true})
 		return
 	}
-	if err := s.store.SetTaskControl(r.Context(), r.PathValue("task"), control, s.now()); err != nil {
+	var err error
+	if request.ResumeAccount != "" {
+		err = s.store.ResumeAndRetryTask(r.Context(), r.PathValue("task"), request.ResumeAccount, s.now(), nil, "")
+	} else {
+		err = s.store.SetTaskControl(r.Context(), r.PathValue("task"), control, s.now())
+	}
+	if err != nil {
 		writeError(w, err)
 		return
 	}

@@ -222,9 +222,7 @@ func mapPeriodUsage(usage map[string]any, report *Report) error {
 	monthly("totalUsage", "totalPercentUsed")
 
 	if spend := object(usage["spendLimitUsage"]); spend != nil {
-		limit := firstNumber(spend, "individualLimit", "pooledLimit")
-		remaining, hasRemaining := firstNumberOK(spend, "individualRemaining", "pooledRemaining")
-		spent := onDemandSpentCents(spend, limit, remaining, hasRemaining)
+		limit, spent := onDemandBudget(spend)
 		definition, _ := resourceFor("onDemand")
 		switch {
 		case limit > 0:
@@ -241,23 +239,36 @@ func mapPeriodUsage(usage map[string]any, report *Report) error {
 	return nil
 }
 
-func firstNumber(values map[string]any, keys ...string) float64 {
-	value, _ := firstNumberOK(values, keys...)
-	return value
-}
-
-func firstNumberOK(values map[string]any, keys ...string) (float64, bool) {
-	for _, key := range keys {
-		if value, ok := number(values[key]); ok {
-			return value, true
+// onDemandBudget picks the budget the response describes, the member's own
+// or else the team pool, and reads its limit, spend and remainder together.
+// A team response carries both, and mixing them shows the pool's spend
+// against the member's cap. This matches OpenUsage's Cursor mapping.
+func onDemandBudget(spend map[string]any) (limit, spent float64) {
+	individual, hasIndividual := number(spend["individualLimit"])
+	pooled, _ := number(spend["pooledLimit"])
+	switch {
+	case hasIndividual:
+		keys := []string{"individualUsed"}
+		// totalSpend is the whole team's when there is a pool.
+		pooledUsed, _ := number(spend["pooledUsed"])
+		if limitType, _ := spend["limitType"].(string); !strings.EqualFold(limitType, "team") && pooled <= 0 && pooledUsed <= 0 {
+			keys = append(keys, "totalSpend")
 		}
+		return individual, onDemandSpentCents(spend, individual, "individualRemaining", keys...)
+	case pooled > 0:
+		keys := []string{"pooledUsed"}
+		if _, ok := number(spend["pooledUsed"]); !ok {
+			keys = []string{"totalSpend"}
+		}
+		return pooled, onDemandSpentCents(spend, pooled, "pooledRemaining", keys...)
+	default:
+		return 0, onDemandSpentCents(spend, 0, "", "individualUsed", "pooledUsed", "totalSpend")
 	}
-	return 0, false
 }
 
-func onDemandSpentCents(spend map[string]any, limit, remaining float64, hasRemaining bool) float64 {
+func onDemandSpentCents(spend map[string]any, limit float64, remainingKey string, usedKeys ...string) float64 {
 	var reported []float64
-	for _, key := range []string{"individualUsed", "pooledUsed", "totalSpend"} {
+	for _, key := range usedKeys {
 		// A negative spend is invalid, not a report of zero spend.
 		if value, ok := number(spend[key]); ok && value >= 0 {
 			reported = append(reported, value)
@@ -271,6 +282,7 @@ func onDemandSpentCents(spend map[string]any, limit, remaining float64, hasRemai
 	// Infer spend from the limit only when Cursor reported a remaining
 	// amount, or reported no spend at all: unknown spend must never read as
 	// available quota.
+	remaining, hasRemaining := number(spend[remainingKey])
 	if inferred := limit - remaining; (hasRemaining || len(reported) == 0) && limit > 0 && inferred > 0 {
 		return inferred
 	}
