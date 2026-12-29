@@ -917,7 +917,7 @@ func viewTask(item domain.Task, includePrompt bool) taskView {
 		ID: item.ID, Name: item.Name, PromptFile: item.PromptFile, Priority: item.Priority,
 		QueueSequence: item.QueueSequence, ExecutionProfileID: item.ExecutionProfileID,
 		RuntimeJobID: item.RuntimeJobID,
-		Type:         item.Type, DispatchTier: item.DispatchTier, MinInterval: item.MinInterval.String(), FiresaleMinInterval: item.FiresaleMinInterval.String(),
+		Type:         item.Type, DispatchTier: item.DispatchTier, MinInterval: intervalString(item.MinInterval), FiresaleMinInterval: intervalString(item.FiresaleMinInterval),
 		RequireRepoChange: item.RequireRepoChange, Enabled: item.Enabled, State: item.State,
 		LastStartedAt: item.LastStartedAt, LastCompletedAt: item.LastCompletedAt,
 		LastSuccessfulSourceRevision: item.LastSuccessfulSourceRevision,
@@ -927,6 +927,15 @@ func viewTask(item domain.Task, includePrompt bool) taskView {
 		result.Prompt, result.PromptTruncated = truncateString(item.Prompt, maxPromptBytes)
 	}
 	return result
+}
+
+// intervalString writes a task interval the way the create and update tools
+// accept it: an unset one is "", because they reject "0s".
+func intervalString(interval time.Duration) string {
+	if interval == 0 {
+		return ""
+	}
+	return interval.String()
 }
 
 func summarizeRun(run domain.Run) runSummary {
