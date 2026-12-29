@@ -2633,3 +2633,14 @@ test('a result link keeps focus in its own run when another run links the same U
   await page.evaluate(next => window.__redlineEventSources[0].emit('dashboard', next), dashboard);
   await expect(link).toBeFocused();
 });
+
+test('the new layout keeps focus on Show all accounts after it redraws the account list', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  for (const id of ['claude-b', 'claude-c', 'claude-d']) dashboard.providers.push({ ...dashboard.providers[0], id });
+  await loadDashboard(page, { dashboard, newLayout: true });
+  const more = page.locator('[data-more="claude"]');
+  await more.focus();
+  await page.keyboard.press('Enter');
+  await expect(more).toHaveText(/Show fewer/);
+  await expect(more).toBeFocused();
+});

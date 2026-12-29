@@ -992,7 +992,8 @@ function createDashboardLayout() {
       const key = b.dataset.more;
       expanded.has(key) ? expanded.delete(key) : expanded.add(key);
     }
-    if (latestDashboard) capacity(latestDashboard);
+    // The redraw replaces the clicked toggle, so its replacement takes focus.
+    if (latestDashboard) keepingFocus(() => capacity(latestDashboard));
   });
   // Refresh the report when its grace period expires between live events.
   function cursorExpired() {
