@@ -134,6 +134,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Redline for Raycast no longer cuts an emoji in half when its AI tools shorten a long job title or scheduling reason.
 - iPhone and iPad alerts keep Redline's own wording. A sample announcement says it is a sample instead of reading like a real Codex reset, and an announcement you can start a firesale from says so again.
 - Antigravity usage no longer stops updating while a quota reset lands. A remaining fraction slightly above 1 now reads as full instead of failing the whole reading, and a rejected value is named in the error.
 - `redline status`, `redline decision` and the MCP provider status tool now call Cursor's account window monthly, as the dashboard and apps do, instead of weekly.
