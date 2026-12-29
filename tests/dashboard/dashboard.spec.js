@@ -2623,3 +2623,13 @@ test('redraws keep keyboard focus on failure actions, result links, usage tiles 
   await expect(more).toHaveText(/Show latest/);
   await expect(more).toBeFocused();
 });
+
+test('a result link keeps focus in its own run when another run links the same URL', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  dashboard.runs.push({ ...dashboard.runs[0], id: 'run-2' });
+  await loadDashboard(page, { dashboard });
+  const link = page.locator('[data-artifacts-run="run-2"] a').first();
+  await link.focus();
+  await page.evaluate(next => window.__redlineEventSources[0].emit('dashboard', next), dashboard);
+  await expect(link).toBeFocused();
+});

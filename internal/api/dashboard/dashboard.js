@@ -1290,7 +1290,7 @@ function renderRuns(runs, unreadRuns = 0) {
       const badge = limited ? statusBadge('wait', 'Usage limit') : statusBadge(run.state, title(run.state));
       const outcome = !limited && run.outcome && run.outcome !== run.state ? title(run.outcome) : '';
       const summary = run.summary || run.error || `${title(run.state)} run`;
-      return `<div class="activity-shell ${unread ? 'unread' : ''}"><button type="button" class="activity activity-action" data-run="${escapeHTML(run.id)}"><span class="activity-body"><strong>${escapeHTML(taskNames.get(run.task_id) || run.task_id)}${unread ? '<em class="new-label">New</em>' : ''}</strong><span class="activity-desc result-summary">${escapeHTML(summary)}</span><span class="activity-meta">${escapeHTML([route, outcome].filter(Boolean).join(' · '))}</span></span><span class="activity-side">${badge}<time>${escapeHTML(relative(run.completed_at || run.started_at))}</time><span class="activity-open">View details →</span></span></button>${run.artifacts?.some(artifact => artifact.url) ? `<div class="activity-artifacts">${artifactLinks(run.artifacts)}</div>` : ''}</div>`;
+      return `<div class="activity-shell ${unread ? 'unread' : ''}"><button type="button" class="activity activity-action" data-run="${escapeHTML(run.id)}"><span class="activity-body"><strong>${escapeHTML(taskNames.get(run.task_id) || run.task_id)}${unread ? '<em class="new-label">New</em>' : ''}</strong><span class="activity-desc result-summary">${escapeHTML(summary)}</span><span class="activity-meta">${escapeHTML([route, outcome].filter(Boolean).join(' · '))}</span></span><span class="activity-side">${badge}<time>${escapeHTML(relative(run.completed_at || run.started_at))}</time><span class="activity-open">View details →</span></span></button>${run.artifacts?.some(artifact => artifact.url) ? `<div class="activity-artifacts" data-artifacts-run="${escapeHTML(run.id)}">${artifactLinks(run.artifacts)}</div>` : ''}</div>`;
     }).join('') + showMoreButton(runs.length, 'runs', showAllRuns, 'runs')
     : '<p class="empty">No runs yet. Completed and failed runs will appear here.</p>';
   document.querySelectorAll('[data-run]').forEach(button => button.addEventListener('click', () => openLogs(button.dataset.run)));
@@ -1400,7 +1400,8 @@ function focusSelector(element) {
   let target = '';
   if (name) target = `[${name}="${CSS.escape(element.getAttribute(name))}"]`;
   else if (tile) target = `[data-provider-id="${CSS.escape(tile.dataset.providerId)}"] .provider-trigger`;
-  else if (element.matches('.activity-artifacts a')) target = `a[href="${CSS.escape(element.getAttribute('href'))}"]`;
+  // Two runs can link the same URL, so a result link is found within its own run.
+  else if (element.matches('.activity-artifacts a')) target = `[data-artifacts-run="${CSS.escape(element.closest('[data-artifacts-run]').dataset.artifactsRun)}"] a[href="${CSS.escape(element.getAttribute('href'))}"]`;
   return target && `#${CSS.escape(container.id)} ${target}`;
 }
 function keepingFocus(draw) {
