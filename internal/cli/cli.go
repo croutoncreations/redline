@@ -1740,11 +1740,26 @@ func readYAML(path string) (any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read file: %w; check the --file path and permissions", err)
 	}
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	var value any
-	if err := yaml.Unmarshal(data, &value); err != nil {
+	if err := decoder.Decode(&value); err != nil && !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("decode YAML: %w; fix the YAML syntax in the file", err)
 	}
-	return value, nil
+	// Only one definition is created, so content after it must not be dropped
+	// silently. Empty documents, as a trailing "---" leaves, are harmless.
+	for {
+		var extra any
+		err := decoder.Decode(&extra)
+		if errors.Is(err, io.EOF) {
+			return value, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("decode YAML: %w; fix the YAML syntax in the file", err)
+		}
+		if extra != nil {
+			return nil, errors.New("decode YAML: the file holds more than one document; put each definition in its own file")
+		}
+	}
 }
 
 func writeJSON(writer io.Writer, value any) {
