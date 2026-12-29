@@ -4393,8 +4393,8 @@ func TestSessionCookieResponsesAreNeverStorable(t *testing.T) {
 // wantFingerprint below.
 func TestServiceWorkerCacheNameTracksShellAssets(t *testing.T) {
 	t.Parallel()
-	const wantCacheName = "redline-mobile-v44"
-	const wantFingerprint = "0a0083c8e6cd44d2"
+	const wantCacheName = "redline-mobile-v45"
+	const wantFingerprint = "554fb1a4b53f0bc4"
 
 	worker, err := os.ReadFile(filepath.Join("dashboard", "sw.js"))
 	if err != nil {
