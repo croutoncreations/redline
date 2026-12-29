@@ -1741,9 +1741,16 @@ func readYAML(path string) (any, error) {
 		return nil, fmt.Errorf("read file: %w; check the --file path and permissions", err)
 	}
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	// Skip empty documents, such as a leading "---", before the definition.
 	var value any
-	if err := decoder.Decode(&value); err != nil && !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("decode YAML: %w; fix the YAML syntax in the file", err)
+	for value == nil {
+		err := decoder.Decode(&value)
+		if errors.Is(err, io.EOF) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("decode YAML: %w; fix the YAML syntax in the file", err)
+		}
 	}
 	// Only one definition is created, so content after it must not be dropped
 	// silently. Empty documents, as a trailing "---" leaves, are harmless.

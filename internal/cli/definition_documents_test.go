@@ -50,6 +50,7 @@ func TestAddAcceptsOneDocumentWithMarkers(t *testing.T) {
 	for _, definition := range []string{
 		"---\nname: only\n", "name: only\n---\n", "name: only\n...\n",
 		"name: only\n---\n# nothing else\n", "\ufeffname: only\n",
+		"---\n---\nname: only\n",
 	} {
 		posts := 0
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
