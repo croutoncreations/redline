@@ -93,6 +93,27 @@ func TestSaveSchedulingKeepsAByteOrderMark(t *testing.T) {
 	}
 }
 
+// Only one byte order mark is stripped when the file loads, so a second one
+// is content: the toggle must leave such a file unchanged.
+func TestSaveSchedulingRefusesRepeatedByteOrderMarks(t *testing.T) {
+	const bom = "\ufeff"
+	for _, original := range []string{
+		bom + bom + "database: example.db\n",
+		bom + bom + bom + "scheduler: {enabled: false}\n",
+	} {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := SaveScheduling(path, false, true); err == nil {
+			t.Errorf("%q: saved, want refusal", original)
+		}
+		if data, err := os.ReadFile(path); err != nil || string(data) != original {
+			t.Errorf("%q: file changed to %q (%v)", original, data, err)
+		}
+	}
+}
+
 // yaml.v3 counts additional Unicode line breaks. They cannot be addressed
 // with LF-based indexing, even when the line number happens to be in range.
 func TestSaveSchedulingRefusesAmbiguousLineNumbers(t *testing.T) {

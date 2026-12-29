@@ -62,6 +62,10 @@ func schedulerYAML(data []byte, previous, enabled bool) ([]byte, error) {
 	// A byte order mark is not part of the first line: yaml.v3 does not count
 	// it in columns, and nothing may be inserted before it. Edit without it.
 	if body, ok := bytes.CutPrefix(data, []byte("\ufeff")); ok {
+		// Only one mark is stripped when the file loads; a second is content.
+		if bytes.HasPrefix(body, []byte("\ufeff")) {
+			return nil, errSchedulerEdit
+		}
 		updated, err := schedulerYAML(body, previous, enabled)
 		if err != nil {
 			return nil, err
