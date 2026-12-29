@@ -59,6 +59,15 @@ func SaveScheduling(path string, previous, enabled bool) error {
 }
 
 func schedulerYAML(data []byte, previous, enabled bool) ([]byte, error) {
+	// A byte order mark is not part of the first line: yaml.v3 does not count
+	// it in columns, and nothing may be inserted before it. Edit without it.
+	if body, ok := bytes.CutPrefix(data, []byte("\ufeff")); ok {
+		updated, err := schedulerYAML(body, previous, enabled)
+		if err != nil {
+			return nil, err
+		}
+		return append([]byte("\ufeff"), updated...), nil
+	}
 	var doc yaml.Node
 	// yaml.v3 counts these line breaks but the editor splits on LF only.
 	if bytes.ContainsAny(data, "\u0085\u2028\u2029") || bytes.Contains(bytes.ReplaceAll(data, []byte("\r\n"), nil), []byte("\r")) {
