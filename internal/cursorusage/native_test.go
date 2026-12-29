@@ -179,6 +179,44 @@ func TestNativeClientOnDemandBoundedAndSpendOnly(t *testing.T) {
 	}
 }
 
+// A team response carries the member's own budget and the team pool side by
+// side. The limit, spend and remainder must all come from one of them.
+func TestNativeClientOnDemandReadsOneBudget(t *testing.T) {
+	for name, tc := range map[string]struct {
+		spend               string
+		wantUsed, wantLimit float64
+	}{
+		"own cap unspent, pool spent": {`{"individualLimit":10000,"individualUsed":0,"individualRemaining":10000,` +
+			`"pooledLimit":50000,"pooledUsed":12000,"pooledRemaining":38000,"totalSpend":12000,"limitType":"user"}`, 0, 100},
+		"own spend inferred beside a pool":  {`{"individualLimit":10000,"individualRemaining":7500,"pooledUsed":12000,"totalSpend":12000}`, 25, 100},
+		"pool cap, member spend beside it":  {`{"pooledLimit":50000,"pooledUsed":12000,"pooledRemaining":38000,"individualUsed":3400,"limitType":"team"}`, 120, 500},
+		"pool cap, other scope's remainder": {`{"individualLimit":5000,"pooledRemaining":0,"individualUsed":0}`, 0, 50},
+		"own cap, only an own total":        {`{"individualLimit":5000,"individualUsed":0,"individualRemaining":4500,"totalSpend":1200}`, 12, 50},
+		"pool cap, only a total":            {`{"pooledLimit":50000,"totalSpend":12000,"limitType":"team"}`, 120, 500},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, server := newFakeCursorAPI(t, map[string]string{
+				usagePath: `{"planUsage":{"totalPercentUsed":10},"spendLimitUsage":` + tc.spend + `}`,
+			})
+			report, err := (NativeClient{Credentials: &fakeCursorCredentials{token: fakeCursorToken}, BaseURL: server.URL, Now: func() time.Time { return fixedNow }}).Fetch(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			meter, ok := meterByKey(report, "onDemand")
+			if !ok || meter.Limit == nil || meter.Used != tc.wantUsed || *meter.Limit != tc.wantLimit {
+				t.Fatalf("on-demand = %v of %v, want %v of %v", meter.Used, derefLimit(meter.Limit), tc.wantUsed, tc.wantLimit)
+			}
+		})
+	}
+}
+
+func derefLimit(limit *float64) any {
+	if limit == nil {
+		return "no limit"
+	}
+	return *limit
+}
+
 func TestNativeClientGrokBotIneligibleOrPooledIsOmitted(t *testing.T) {
 	for _, body := range []string{
 		`{"usagePercent":42,"usesPooledEnterpriseAllowance":true}`,
