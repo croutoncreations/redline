@@ -2336,6 +2336,14 @@ func TestServiceHealth(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d", resp.StatusCode)
 	}
+	var health map[string]string
+	if err := json.NewDecoder(resp.Body).Decode(&health); err != nil {
+		t.Fatal(err)
+	}
+	// The Mac app falls back to separate resume and retry requests without this.
+	if health["resume_retry"] != "v1" {
+		t.Fatalf("health = %v, want resume_retry v1", health)
+	}
 }
 
 func TestDetailedHealthStartsHealthy(t *testing.T) {

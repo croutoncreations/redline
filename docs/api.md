@@ -280,7 +280,8 @@ that restarts without saving its cursor should request a new baseline; it won't 
 scheduling for all jobs on that paused account. Both changes happen together or not at all. It returns
 **409** if the job now uses another account or its state can't be retried, and **404** if the job or
 account doesn't exist. Without the field (`{}` or no body), a retry never resumes an account. Malformed
-JSON and unknown fields return **400**.
+JSON and unknown fields return **400**. Services that support the field report `"resume_retry":"v1"` in
+`GET /v1/health`; older ones ignore it and leave the account paused.
 
 `PATCH /v1/providers/{account}/primer` is a partial update of the window primer: send only the
 fields to change (`enabled`, `mode` = `schedule`|`reset`, `times` as `HH:MM`, `days`,
