@@ -54,6 +54,10 @@ func mobileReadingAllowed(p config.Provider, snapshot decision.UsageSnapshot) bo
 // Announcements come from public feeds. Account-specific banked credit
 // events need a supported collector, including when replaying past alerts.
 func (s *Server) mobileEventAllowed(e domain.NotificationEvent) bool {
+	// The desktop constructs these samples from fixed test data, with no provider reading.
+	if e.Data["test"] == "true" {
+		return true
+	}
 	switch e.Type {
 	case domain.EventResetExpiring, domain.EventResetRedeemed, domain.EventResetRedeemFailed:
 		p, ok := s.cfg().Providers[e.ProviderAccountID]
