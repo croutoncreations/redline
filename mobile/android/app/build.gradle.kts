@@ -24,6 +24,9 @@ if (pushEnabled) {
 }
 
 android {
+    // Share the synthetic desktop responses with the iOS offline demo.
+    sourceSets.getByName("main").resources.srcDir("../../ios/Sources/RedlineMobileKit/Fixtures")
+
     namespace = "com.croutoncreations.redline"
     compileSdk = 36
 

@@ -110,13 +110,18 @@ class MainActivity : ComponentActivity() {
             val pairedStore = remember(pairingGeneration) { PairedViewModelStore() }
             DisposableEffect(pairedStore) { onDispose { pairedStore.viewModelStore.clear() } }
 
-            if (!paired) {
-                PairingScreen(state = pairingState, onScanned = pairingModel::pair)
+            val demo by pairingModel.demo.collectAsState()
+            if (!paired && demo == null) {
+                PairingScreen(state = pairingState, onExplore = pairingModel::explore, onScanned = pairingModel::pair)
                 return
             }
 
             val unpair: () -> Unit = {
-                if (!unpairing) scope.launch {
+                if (demo != null) {
+                    settingsOpen = false
+                    pairingModel.demo.value = null
+                    pairingGeneration++
+                } else if (!unpairing) scope.launch {
                     unpairing = true
                     try {
                         push.unpair()
@@ -131,7 +136,18 @@ class MainActivity : ComponentActivity() {
             }
 
             CompositionLocalProvider(LocalViewModelStoreOwner provides pairedStore) {
-                PairedContent(settings, holder, push, pairingState.isPaired, unpair, settingsOpen) { settingsOpen = it }
+                Column(Modifier.fillMaxSize()) {
+                    if (demo != null) {
+                        Row(Modifier.fillMaxWidth().background(AccentSoft).padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text("Offline demo", color = TextPrimary, modifier = Modifier.weight(1f))
+                            androidx.compose.material3.TextButton(onClick = unpair) {
+                                Text("Leave demo", color = TextPrimary)
+                            }
+                        }
+                    }
+                    PairedContent(settings, holder, push, demo, pairingState.isPaired, unpair, settingsOpen) { settingsOpen = it }
+                }
             }
     }
 
@@ -140,6 +156,7 @@ class MainActivity : ComponentActivity() {
         settings: RedlineSettings,
         holder: CoreClientHolder,
         push: PushClient,
+        demo: DemoSession?,
         isPaired: Boolean,
         unpair: () -> Unit,
         settingsOpen: Boolean,
@@ -150,7 +167,7 @@ class MainActivity : ComponentActivity() {
                 factory = object : ViewModelProvider.Factory {
                     @Suppress("UNCHECKED_CAST")
                     override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                        FiresaleViewModel(CoreFiresaleSource(holder)) as T
+                        FiresaleViewModel(demo ?: CoreFiresaleSource(holder)) as T
                 },
             )
             val firesaleState by firesaleModel.state.collectAsState()
@@ -160,21 +177,21 @@ class MainActivity : ComponentActivity() {
                 factory = object : ViewModelProvider.Factory {
                     @Suppress("UNCHECKED_CAST")
                     override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                        UsageViewModel(CoreUsageSource(holder)) as T
+                        UsageViewModel(demo ?: CoreUsageSource(holder)) as T
                 },
             )
             val runsModel: RunsViewModel = viewModel(
                 factory = object : ViewModelProvider.Factory {
                     @Suppress("UNCHECKED_CAST")
                     override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                        RunsViewModel(CoreRunsSource(holder)) as T
+                        RunsViewModel(demo ?: CoreRunsSource(holder)) as T
                 },
             )
             val queueModel: QueueViewModel = viewModel(
                 factory = object : ViewModelProvider.Factory {
                     @Suppress("UNCHECKED_CAST")
                     override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                        QueueViewModel(CoreQueueSource(holder)) as T
+                        QueueViewModel(demo ?: CoreQueueSource(holder)) as T
                 },
             )
 
@@ -186,7 +203,7 @@ class MainActivity : ComponentActivity() {
                 factory = object : ViewModelProvider.Factory {
                     @Suppress("UNCHECKED_CAST")
                     override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                        EfficiencyViewModel(CoreEfficiencySource(holder), saved = efficiencySaved) as T
+                        EfficiencyViewModel(demo ?: CoreEfficiencySource(holder), saved = efficiencySaved) as T
                 },
             )
             val efficiencyState by efficiencyModel.state.collectAsState()
@@ -195,7 +212,7 @@ class MainActivity : ComponentActivity() {
                 factory = object : ViewModelProvider.Factory {
                     @Suppress("UNCHECKED_CAST")
                     override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                        AccountsViewModel(CoreAccountsSource(holder)) as T
+                        AccountsViewModel(demo ?: CoreAccountsSource(holder)) as T
                 },
             )
             val accountsState by accountsModel.state.collectAsState()
@@ -214,11 +231,11 @@ class MainActivity : ComponentActivity() {
             val usageState by usageModel.state.collectAsState()
             val display = remember { DisplayPreferences(this) }
             var ringsLayout by remember { mutableStateOf(display.ringsLayout) }
-            PushSettings(push, isPaired, settingsOpen,
+            PushSettings(push, isPaired, settingsOpen, demo = demo != null,
                 schedulingEnabled = usageState.view?.schedulingEnabled,
                 onDisableScheduling = { usageModel.setScheduling(false) },
                 ringsLayout = ringsLayout,
-                onRingsLayout = { ringsLayout = it; display.ringsLayout = it },
+                onRingsLayout = { ringsLayout = it; if (demo == null) display.ringsLayout = it },
                 host = android.net.Uri.parse(settings.baseUrl).host ?: "Paired Mac (relay-only)",
                 connection = when {
                     usageState.failure != null -> "Unavailable · last route ${if (usageState.transport == Transport.Relay) "relay" else "direct"}"
@@ -239,7 +256,7 @@ class MainActivity : ComponentActivity() {
             // something the app knows.
             val providerIds = usageState.view?.providers?.map { it.id }.orEmpty()
             LaunchedEffect(providerIds) {
-                if (providerIds.isNotEmpty()) queueModel.setProviders(providerIds)
+                if (usageState.view != null) queueModel.setProviders(providerIds)
             }
             // Firesales change on the desktop too (deadline, weekly reset, a
             // stop from the Mac), so reload the list whenever the usage view
@@ -278,7 +295,7 @@ class MainActivity : ComponentActivity() {
             // is backgrounded, would keep the radio awake for data nobody is
             // reading. Refresh-on-resume remains the floor underneath it.
             OnStartStop(
-                active = tab == Tab.CAPACITY && !accountsOpen,
+                active = demo == null && tab == Tab.CAPACITY && !accountsOpen,
                 onStart = usageModel::startLive,
                 onStop = usageModel::stopLive,
             )
@@ -308,6 +325,7 @@ class MainActivity : ComponentActivity() {
                     when (tab) {
                         Tab.CAPACITY -> UsageScreen(
                             state = usageState,
+                            demo = demo != null,
                             onRetry = { usageModel.refresh(); firesaleModel.refresh() },
                             firesale = FiresaleControls(
                                 state = firesaleState,
@@ -328,7 +346,7 @@ class MainActivity : ComponentActivity() {
                             },
                             accountSelection = accountSelection,
                             onOpenSettings = { setSettingsOpen(true) },
-                            onUnpair = unpair,
+                            onUnpair = if (demo == null) unpair else null,
                             rings = ringsLayout,
                             closeDetails = closeUsageDetails,
                         )
@@ -346,12 +364,17 @@ class MainActivity : ComponentActivity() {
                             state = queueState,
                             onSelectProvider = queueModel::selectProvider,
                             onRefresh = queueModel::refreshUsage,
-                            onRun = { candidate -> runsModel.dispatch(candidate.taskId) },
+                            demo = demo != null,
+                            onRun = { candidate ->
+                                tab = Tab.RUNS
+                                runsModel.dispatch(candidate.taskId)
+                            },
                             onRetry = queueModel::refresh,
                         )
 
                         Tab.RUNS -> RunsScreen(
                             state = runsState,
+                            demo = demo != null,
                             onRetry = runsModel::refresh,
                             onSelectRun = { run -> runsModel.loadLogs(run.id) },
                             onDismissRun = runsModel::clearLogs,

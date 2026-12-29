@@ -72,6 +72,11 @@ class QueueViewModel(
      * something the app already knows.
      */
     fun setProviders(providers: List<String>) {
+        if (providers.isEmpty()) {
+            loadJob?.cancel()
+            _state.value = QueueUiState()
+            return
+        }
         val current = _state.value.selectedProvider
         val selected = if (current.isNotBlank() && providers.contains(current)) {
             current

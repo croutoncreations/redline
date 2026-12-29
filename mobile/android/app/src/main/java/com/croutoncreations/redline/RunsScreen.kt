@@ -65,6 +65,7 @@ fun RunsScreen(
     onDismissDispatch: () -> Unit,
     onSelectStream: (RunSummary, String) -> Unit = { _, _ -> },
     onControlTask: (String, String) -> Unit = { _, _ -> },
+    demo: Boolean = false,
 ) {
     var selected by remember { mutableStateOf<RunSummary?>(null) }
     var showTasks by remember { mutableStateOf(false) }
@@ -74,7 +75,7 @@ fun RunsScreen(
 
     Surface(color = Background, modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            RunsHeader(state, onRunNow = { showTasks = true })
+            RunsHeader(state, demo, onRunNow = { showTasks = true })
 
             state.lastDispatch?.let { DispatchBanner(it, onDismissDispatch) }
 
@@ -129,7 +130,7 @@ fun RunsScreen(
                 )
             } else {
                 DispatchConfirm(
-                    task = pending,
+                    task = pending, demo = demo,
                     onCancel = { confirming = null },
                     onConfirm = {
                         confirming = null
@@ -149,19 +150,19 @@ fun RunsScreen(
  * mis-tap has a cost that is not trivially undone.
  */
 @Composable
-private fun DispatchConfirm(task: TaskSummary, onCancel: () -> Unit, onConfirm: () -> Unit) {
+private fun DispatchConfirm(task: TaskSummary, demo: Boolean, onCancel: () -> Unit, onConfirm: () -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
             .padding(bottom = 28.dp),
     ) {
-        Text("Run this task now?", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Text(if (demo) "Simulate this task?" else "Run this task now?", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(6.dp))
         Text(task.name.ifBlank { task.id }, color = TextPrimary, fontSize = 14.sp)
         Spacer(Modifier.height(2.dp))
         Text(
-            "This spends provider capacity. The scheduler can still hold it back.",
+            dispatchExplanation(demo),
             color = TextMuted,
             fontSize = 12.sp,
         )
@@ -179,7 +180,7 @@ private fun DispatchConfirm(task: TaskSummary, onCancel: () -> Unit, onConfirm: 
             )
             Spacer(Modifier.width(10.dp))
             Text(
-                "Run now",
+                if (demo) "Simulate run" else "Run now",
                 color = Accent,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
@@ -194,7 +195,7 @@ private fun DispatchConfirm(task: TaskSummary, onCancel: () -> Unit, onConfirm: 
 }
 
 @Composable
-private fun RunsHeader(state: RunsUiState, onRunNow: () -> Unit) {
+private fun RunsHeader(state: RunsUiState, demo: Boolean, onRunNow: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -215,7 +216,7 @@ private fun RunsHeader(state: RunsUiState, onRunNow: () -> Unit) {
                 Spacer(Modifier.width(12.dp))
             }
             Text(
-                "Run now",
+                if (demo) "Simulate run" else "Run now",
                 color = Accent,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
@@ -685,3 +686,8 @@ private fun RunsPreview() {
         onDispatch = {}, onDismissDispatch = {},
     )
 }
+
+
+internal fun dispatchExplanation(demo: Boolean) = if (demo)
+    "This adds a sample run to Runs. No command will execute or use provider capacity."
+else "This spends provider capacity. The scheduler can still hold it back."

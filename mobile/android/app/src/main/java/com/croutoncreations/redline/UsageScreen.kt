@@ -79,10 +79,11 @@ fun UsageScreen(
     rings: Boolean = false,
     /** Bumped when the Usage tab is tapped again; the ring layout closes any open detail. */
     closeDetails: Int = 0,
+    demo: Boolean = false,
     onSetScheduling: (Boolean) -> Unit = {},
 ) {
     CompositionLocalProvider(LocalFiresale provides firesale) {
-        UsageScreenContent(state, onRetry, onUnpair, onControlProvider, onViewQueue, onOpenAccounts, accountSelection, onOpenSettings, rings, closeDetails, onSetScheduling)
+        UsageScreenContent(state, onRetry, onUnpair, onControlProvider, onViewQueue, onOpenAccounts, accountSelection, onOpenSettings, rings, closeDetails, demo, onSetScheduling)
     }
 }
 
@@ -98,11 +99,12 @@ private fun UsageScreenContent(
     onOpenSettings: (() -> Unit)?,
     rings: Boolean,
     closeDetails: Int,
+    demo: Boolean,
     onSetScheduling: (Boolean) -> Unit,
 ) {
     Surface(color = Background, modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            Header(state, onUnpair, onOpenAccounts, onOpenSettings)
+            Header(state, onUnpair, onOpenAccounts, onOpenSettings, demo)
             if (state.schedulingUnconfirmed) {
                 Text("Scheduling change unconfirmed. Check the current setting and the desktop configuration.",
                     color = Warn, modifier = Modifier.padding(horizontal = 16.dp), fontSize = 14.sp)
@@ -181,7 +183,7 @@ private fun RefreshableProviderList(
 }
 
 @Composable
-private fun Header(state: UsageUiState, onUnpair: (() -> Unit)? = null, onOpenAccounts: (() -> Unit)? = null, onOpenSettings: (() -> Unit)? = null) {
+private fun Header(state: UsageUiState, onUnpair: (() -> Unit)?, onOpenAccounts: (() -> Unit)?, onOpenSettings: (() -> Unit)?, demo: Boolean) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -211,7 +213,7 @@ private fun Header(state: UsageUiState, onUnpair: (() -> Unit)? = null, onOpenAc
                 Text(health.status, color = Warn, fontSize = 11.sp)
                 Spacer(Modifier.width(10.dp))
             }
-            ConnectionPill(state.connection, state.view?.sampledAgeSeconds ?: 0)
+            if (!demo) ConnectionPill(state.connection, state.view?.sampledAgeSeconds ?: 0)
             // Unpairing lives behind the overflow rather than on the surface:
             // it is rare, destructive, and next to controls people press often.
             if (onUnpair != null || onOpenAccounts != null || onOpenSettings != null) {

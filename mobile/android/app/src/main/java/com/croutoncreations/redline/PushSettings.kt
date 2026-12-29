@@ -31,7 +31,7 @@ import kotlinx.coroutines.launch
 fun PushSettings(push: PushClient, newlyPaired: Boolean, open: Boolean, host: String, connection: String,
                  schedulingEnabled: Boolean?, onDisableScheduling: () -> Unit,
                  onUnpair: () -> Unit, onClose: () -> Unit,
-                 ringsLayout: Boolean = false, onRingsLayout: ((Boolean) -> Unit)? = null) {
+                 demo: Boolean = false, ringsLayout: Boolean = false, onRingsLayout: ((Boolean) -> Unit)? = null) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -44,7 +44,7 @@ fun PushSettings(push: PushClient, newlyPaired: Boolean, open: Boolean, host: St
     var confirming by remember { mutableStateOf(false) }
     var testForbidden by remember { mutableStateOf(false) }
 
-    DisposableEffect(push, owner) {
+    if (!demo) DisposableEffect(push, owner) {
         fun update() { enabled = push.enabled; permissionGranted = push.canNotify(); registration = push.lastRegistrationResult }
         val listener = push.observeRegistration { update() }
         val observer = LifecycleEventObserver { _, event ->
@@ -79,7 +79,7 @@ fun PushSettings(push: PushClient, newlyPaired: Boolean, open: Boolean, host: St
         else change(true)
     }
 
-    LaunchedEffect(newlyPaired) {
+    if (!demo) LaunchedEffect(newlyPaired) {
         if (!BuildConfig.PUSH_ENABLED) return@LaunchedEffect
         if (newlyPaired && push.enabled && Build.VERSION.SDK_INT >= 33 && !push.canNotify()) rationale = true
         else try { push.refreshRegistration() } catch (error: Exception) { if (error is CancellationException) throw error }
@@ -122,6 +122,12 @@ fun PushSettings(push: PushClient, newlyPaired: Boolean, open: Boolean, host: St
                         modifier = Modifier.toggleable(value = ringsLayout, role = Role.Switch, onValueChange = set),
                     )
                     HorizontalDivider(color = Line)
+                }
+                HelpLinks()
+                if (demo) {
+                    Text("Changes stay in this demo. Leaving resets the sample data.", color = TextMuted)
+                    TextButton(onClick = onUnpair) { Text("Leave demo", color = TextPrimary) }
+                    return@Column
                 }
                 Text("Notifications", color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 val status = pushSettingsStatus(BuildConfig.PUSH_ENABLED, enabled, permissionGranted, registration)

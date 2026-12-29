@@ -2,6 +2,7 @@ package com.croutoncreations.redline
 
 import android.Manifest
 import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -11,24 +12,29 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,114 +43,126 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import java.util.concurrent.Executors
 
-/**
- * The pairing screen: point the phone at the QR code from `redline pair --qr`.
- *
- * Scanning happens entirely on device. Sending a frame containing a pairing
- * credential to a cloud recogniser would hand it to a third party, which is
- * exactly what pairing exists to avoid.
- */
 @Composable
-fun PairingScreen(state: PairingUiState, onScanned: (String) -> Unit) {
+internal fun HelpLinks() {
+    val uri = androidx.compose.ui.platform.LocalUriHandler.current
     val context = LocalContext.current
-    var hasCamera by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-                PackageManager.PERMISSION_GRANTED,
-        )
+    fun open(page: String) {
+        try {
+            uri.openUri("https://croutonhq.com/redline/$page")
+        } catch (_: IllegalArgumentException) {
+            android.widget.Toast.makeText(context, "No browser available. Visit croutonhq.com/redline/$page", android.widget.Toast.LENGTH_LONG).show()
+        }
     }
-    val requestCamera = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted -> hasCamera = granted }
-
-    LaunchedEffect(Unit) {
-        if (!hasCamera) requestCamera.launch(Manifest.permission.CAMERA)
+    Row {
+        TextButton(onClick = { open("privacy") }) { Text("Privacy policy", color = TextPrimary) }
+        TextButton(onClick = { open("support") }) { Text("Support", color = TextPrimary) }
     }
+}
 
+@Composable
+fun PairingScreen(state: PairingUiState, onExplore: () -> Unit, onScanned: (String) -> Unit) {
+    val context = LocalContext.current
+    var scanning by remember { mutableStateOf(false) }
+    var paste by remember { mutableStateOf(false) }
+    // Never save a pairing credential to the activity state bundle.
+    var code by remember { mutableStateOf("") }
+    var cameraError by remember { mutableStateOf(false) }
+    val requestCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        scanning = it
+        cameraError = !it
+    }
+    BackHandler(scanning || paste) {
+        scanning = false
+        paste = false
+        code = ""
+    }
     Surface(color = Background, modifier = Modifier.fillMaxSize()) {
         Column(
-            Modifier
-                .fillMaxSize()
-                .padding(24.dp),
+            Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Image(
-                painter = painterResource(R.drawable.redline_mark),
-                contentDescription = null,
-                modifier = Modifier.height(40.dp),
-            )
-            Spacer(Modifier.height(20.dp))
-            Text("Pair with Redline", color = TextPrimary, fontSize = 20.sp)
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "Run redline pair --qr on your Mac, then point the camera at the code.",
-                color = TextMuted,
-                fontSize = 13.sp,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(24.dp))
-
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(320.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Panel),
-                contentAlignment = Alignment.Center,
-            ) {
-                when {
-                    state.working -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator(color = Accent)
-                        Spacer(Modifier.height(12.dp))
-                        Text("Pairing", color = TextMuted, fontSize = 13.sp)
-                    }
-
-                    hasCamera -> QrScanner(onScanned = onScanned)
-
-                    else -> Column(
-                        Modifier.padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(
-                            "Redline needs the camera to scan the pairing code.",
-                            color = TextMuted,
-                            fontSize = 13.sp,
-                            textAlign = TextAlign.Center,
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        Text(
-                            "Allow camera access",
-                            color = Accent,
-                            fontSize = 14.sp,
-                            modifier = Modifier.clickable {
-                                requestCamera.launch(Manifest.permission.CAMERA)
-                            },
-                        )
-                    }
+            Column(Modifier.widthIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Image(painterResource(R.drawable.redline_mark), null, Modifier.height(28.dp))
+                    Text("  REDLINE", color = Accent, fontWeight = FontWeight.Black, letterSpacing = 3.sp)
                 }
-            }
-
-            if (state.error != null) {
-                Spacer(Modifier.height(16.dp))
-                Text(
-                    state.error,
-                    color = Danger,
-                    fontSize = 13.sp,
-                    textAlign = TextAlign.Center,
-                )
+                Text("Your Mac.\nWithin reach.", color = TextPrimary, fontSize = 36.sp,
+                    lineHeight = 40.sp, fontWeight = FontWeight.Bold)
+                Text("Check your remaining capacity, manage the queue and follow your agents from anywhere.",
+                    color = TextMuted, fontSize = 17.sp, lineHeight = 24.sp)
+                Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(16.dp)).padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Pair with your Mac", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text("Open Redline on your Mac and choose Pair a Device. The camera only scans the QR code on this device.",
+                        color = TextMuted)
+                    when {
+                        state.working -> Text("Connecting securely…", color = TextPrimary)
+                        scanning -> {
+                            Box(Modifier.fillMaxWidth().height(280.dp).clip(RoundedCornerShape(12.dp))) {
+                                QrScanner(onFailure = { scanning = false; cameraError = true }) { raw ->
+                                    if (scanning) {
+                                        scanning = false
+                                        onScanned(raw)
+                                    }
+                                }
+                            }
+                            TextButton(onClick = { scanning = false }) { Text("Cancel", color = TextPrimary) }
+                        }
+                        else -> {
+                            Button(onClick = {
+                                cameraError = false
+                                paste = false
+                                code = ""
+                                if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                                    PackageManager.PERMISSION_GRANTED) scanning = true
+                                else requestCamera.launch(Manifest.permission.CAMERA)
+                            }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Accent)) {
+                                Text("Scan pairing code", color = Background, fontWeight = FontWeight.Bold)
+                            }
+                            if (cameraError) Text("Camera unavailable. Check camera access in Android Settings or paste a pairing URL.", color = Warn)
+                            TextButton(onClick = { paste = !paste; code = "" }) {
+                                Text(if (paste) "Cancel paste" else "Paste a pairing code", color = TextPrimary)
+                            }
+                            if (paste) {
+                                OutlinedTextField(code, { code = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                                    label = { Text("Pairing URL", color = TextMuted) },
+                                    textStyle = TextStyle(color = TextPrimary),
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                                TextButton(enabled = code.isNotBlank(), onClick = {
+                                    val raw = code.trim()
+                                    code = ""
+                                    onScanned(raw)
+                                }) { Text("Pair this device", color = if (code.isBlank()) TextMuted else Accent) }
+                            }
+                        }
+                    }
+                    state.error?.let { Text(it, color = Danger) }
+                }
+                if (!scanning && !state.working) {
+                    OutlinedButton(onClick = onExplore, modifier = Modifier.fillMaxWidth()) {
+                        Text("Explore demo", color = TextPrimary, fontWeight = FontWeight.Bold)
+                    }
+                    Text("Try sample accounts and jobs offline. No Mac or account needed.", color = TextMuted)
+                }
+                HelpLinks()
             }
         }
     }
@@ -158,7 +176,7 @@ fun PairingScreen(state: PairingUiState, onScanned: (String) -> Unit) {
  * flight.
  */
 @Composable
-private fun QrScanner(onScanned: (String) -> Unit) {
+private fun QrScanner(onFailure: () -> Unit, onScanned: (String) -> Unit) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val executor = remember { Executors.newSingleThreadExecutor() }
@@ -170,8 +188,10 @@ private fun QrScanner(onScanned: (String) -> Unit) {
         )
     }
 
+    var boundProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
     DisposableEffect(Unit) {
         onDispose {
+            boundProvider?.unbindAll()
             executor.shutdown()
             scanner.close()
         }
@@ -183,23 +203,30 @@ private fun QrScanner(onScanned: (String) -> Unit) {
             val previewView = PreviewView(viewContext)
             val providerFuture = ProcessCameraProvider.getInstance(viewContext)
             providerFuture.addListener({
-                val provider = providerFuture.get()
-                val preview = androidx.camera.core.Preview.Builder().build().also {
-                    it.setSurfaceProvider(previewView.surfaceProvider)
+                if (executor.isShutdown) return@addListener
+                try {
+                    val provider = providerFuture.get()
+                    boundProvider = provider
+                    val preview = androidx.camera.core.Preview.Builder().build().also {
+                        it.setSurfaceProvider(previewView.surfaceProvider)
+                    }
+                    val analysis = ImageAnalysis.Builder()
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        .build()
+                    analysis.setAnalyzer(executor) { image ->
+                        scanFrame(image, scanner, { if (!executor.isShutdown) onScanned(it) },
+                            { if (!executor.isShutdown) onFailure() })
+                    }
+                    provider.unbindAll()
+                    provider.bindToLifecycle(
+                        lifecycleOwner,
+                        CameraSelector.DEFAULT_BACK_CAMERA,
+                        preview,
+                        analysis,
+                    )
+                } catch (_: Exception) {
+                    onFailure()
                 }
-                val analysis = ImageAnalysis.Builder()
-                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                    .build()
-                analysis.setAnalyzer(executor) { image ->
-                    scanFrame(image, scanner, onScanned)
-                }
-                provider.unbindAll()
-                provider.bindToLifecycle(
-                    lifecycleOwner,
-                    CameraSelector.DEFAULT_BACK_CAMERA,
-                    preview,
-                    analysis,
-                )
             }, ContextCompat.getMainExecutor(viewContext))
             previewView
         },
@@ -211,6 +238,7 @@ private fun scanFrame(
     proxy: ImageProxy,
     scanner: com.google.mlkit.vision.barcode.BarcodeScanner,
     onScanned: (String) -> Unit,
+    onFailure: () -> Unit,
 ) {
     val media = proxy.image
     if (media == null) {
@@ -222,6 +250,7 @@ private fun scanFrame(
         .addOnSuccessListener { barcodes ->
             barcodes.firstNotNullOfOrNull { it.rawValue }?.let(onScanned)
         }
+        .addOnFailureListener { onFailure() }
         // The frame must be closed whatever happens, or the camera stalls once
         // the buffer fills.
         .addOnCompleteListener { proxy.close() }

@@ -53,6 +53,16 @@ class PairingViewModel(
     private val _state = MutableStateFlow(PairingUiState())
     val state: StateFlow<PairingUiState> = _state.asStateFlow()
 
+    // Retain only across rotations. A new process or a new visit starts clean.
+    internal val demo = MutableStateFlow<DemoSession?>(null)
+
+    internal fun explore() {
+        if (!_state.value.working && !_state.value.isPaired) {
+            clearError()
+            demo.value = DemoSession()
+        }
+    }
+
     private var pairingJob: Job? = null
 
     /**
@@ -79,7 +89,7 @@ class PairingViewModel(
      * first would fail: the token is deliberately single-use.
      */
     fun pair(scanned: String) {
-        if (pairingJob?.isActive == true) return
+        if (demo.value != null || _state.value.isPaired || pairingJob?.isActive == true) return
 
         pairingJob = viewModelScope.launch {
             _state.update { it.copy(working = true, error = null) }

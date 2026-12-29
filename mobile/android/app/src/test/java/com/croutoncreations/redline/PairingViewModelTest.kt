@@ -19,6 +19,19 @@ class PairingViewModelTest {
 
     private val dispatcher = StandardTestDispatcher()
 
+    @Test fun demoIgnoresLateScansAndCanReturnToPairing() = runTest(dispatcher) {
+        val settings = FakeSettings()
+        val model = PairingViewModel(source(), settings, dispatcher)
+        model.explore()
+        model.pair(validScan)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(0, settings.pairingTransactions)
+        model.demo.value = null
+        model.pair(validScan)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(1, settings.pairingTransactions)
+    }
+
     @Before fun setUp() = Dispatchers.setMain(dispatcher)
 
     @After fun tearDown() = Dispatchers.resetMain()
