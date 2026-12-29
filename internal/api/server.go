@@ -1315,7 +1315,9 @@ func (s *Server) usageMonitorStatus(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "dashboard_launch": "v1"})
+	// resume_retry tells clients that retry honors resume_account; older
+	// services ignore the field and would leave the account paused.
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "dashboard_launch": "v1", "resume_retry": "v1"})
 }
 
 func (s *Server) healthDetails(w http.ResponseWriter, r *http.Request) {

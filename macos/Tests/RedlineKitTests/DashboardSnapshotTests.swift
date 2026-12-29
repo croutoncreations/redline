@@ -220,6 +220,22 @@ import Testing
     #expect(TrayState(snapshot: snapshot).activity == .attention)
 }
 
+@Test(arguments: [("claude-main", nil), ("codex-main", "codex-main")] as [(String, String?)])
+func retryResumesTheMovedJobsCurrentAccount(paused: String, expected: String?) throws {
+    let providers = ["claude-main", "codex-main"].map {
+        #"{"id":"\#($0)","provider":"codex","paused":\#($0 == paused)}"#
+    }.joined(separator: ",")
+    // The run failed on claude-main; the job has since moved to codex-main.
+    let snapshot = try DashboardSnapshot.decode(Data(#"""
+    {"health":{"status":"healthy","window":"24h","active_runs":0,"dispatch_errors":0},"scheduler":{"enabled":true,"running":false},"providers":[\#(providers)],"attempts":[],"tasks":[
+      {"id":"moved","name":"Moved","priority":80,"state":"failed","provider_account_id":"codex-main","dispatch_tier":"behind"}
+    ],"runs":[
+      {"id":"run","task_id":"moved","provider_account_id":"claude-main","state":"failed","started_at":"2026-07-21T02:00:00Z"}
+    ]}
+    """#.utf8))
+    #expect(snapshot.pausedRetryAccount?.id == expected)
+}
+
 @Test func trayStateUsesWorstRelevantSignal() throws {
     let healthy = TrayState(snapshot: .fixture(health: "healthy", activeRuns: 0, lowestWeekly: 0.75))
     #expect(healthy.level == .comfortable)
