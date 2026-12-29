@@ -1318,10 +1318,10 @@ async function retrySavedJob(id, pausedAccount) {
     await apiRequest(`/v1/tasks/${encodeURIComponent(id)}/retry`,{method:'POST',body});
   } catch (error) {
     if (!pausedAccount) throw error;
-    await refresh();
-    if (error.status < 500) throw error;
+    const stale = await refresh() ? ' The dashboard could not refresh, so it may be out of date.' : '';
+    if (error.status < 500) throw new Error(error.message + stale);
     // The response was lost or failed, so the change may still have been made.
-    throw new Error(`Could not confirm the retry. Scheduling may have resumed for all jobs on ${pausedAccount}. ${error.message}`);
+    throw new Error(`Could not confirm the retry. Scheduling may have resumed for all jobs on ${pausedAccount}. ${error.message}${stale}`);
   }
 }
 function renderFailure(tasks,runs,providers) {

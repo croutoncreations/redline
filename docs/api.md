@@ -279,7 +279,8 @@ that restarts without saving its cursor should request a new baseline; it won't 
 `POST /v1/tasks/{id}/retry` accepts an optional `{"resume_account":"codex-main"}`, which also resumes
 scheduling for all jobs on that paused account. Both changes happen together or not at all. It returns
 **409** if the job now uses another account or its state can't be retried, and **404** if the job or
-account doesn't exist. Without the field (`{}` or no body), a retry never resumes an account.
+account doesn't exist. Without the field (`{}` or no body), a retry never resumes an account. Malformed
+JSON and unknown fields return **400**.
 
 `PATCH /v1/providers/{account}/primer` is a partial update of the window primer: send only the
 fields to change (`enabled`, `mode` = `schedule`|`reset`, `times` as `HH:MM`, `days`,

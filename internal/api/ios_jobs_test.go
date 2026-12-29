@@ -168,20 +168,23 @@ func TestIOSRetryResumesOnlyAccountsItControls(t *testing.T) {
 	defer db.Close()
 	s := NewServer(config.Config{Providers: map[string]config.Provider{"work": {Provider: "codex"}, "personal": {Provider: "claude"}}}, db, func() time.Time { return now })
 	defer s.push.Close()
-	for _, account := range []string{"work", "personal"} {
-		if err := db.CreateProfile(ctx, domain.ExecutionProfile{ID: account, ProviderAccountID: account, HarnessType: "codex-cli", WorkspaceProvider: "devx"}, now); err != nil {
+	// "hidden" uses an account iOS controls, but its harness keeps it out of scope.
+	for _, job := range []struct{ id, account, harness string }{
+		{"work", "work", "codex-cli"}, {"personal", "personal", "codex-cli"}, {"hidden", "work", "claude-code"},
+	} {
+		if err := db.CreateProfile(ctx, domain.ExecutionProfile{ID: job.id, ProviderAccountID: job.account, HarnessType: job.harness, WorkspaceProvider: "devx"}, now); err != nil {
 			t.Fatal(err)
 		}
-		if err := db.CreateTask(ctx, domain.Task{ID: account, Name: account, ExecutionProfileID: account, Type: domain.OneOff}, now); err != nil {
+		if err := db.CreateTask(ctx, domain.Task{ID: job.id, Name: job.id, ExecutionProfileID: job.id, Type: domain.OneOff}, now); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := db.AdmitTask(ctx, "r-"+account, account, account, "", now); err != nil {
+		if _, err := db.AdmitTask(ctx, "r-"+job.id, job.id, job.account, "", now); err != nil {
 			t.Fatal(err)
 		}
-		if err := db.CompleteRun(ctx, "r-"+account, domain.RunCompletion{State: domain.RunFailed}, now); err != nil {
+		if err := db.CompleteRun(ctx, "r-"+job.id, domain.RunCompletion{State: domain.RunFailed}, now); err != nil {
 			t.Fatal(err)
 		}
-		if err := db.SetProviderPaused(ctx, account, true); err != nil {
+		if err := db.SetProviderPaused(ctx, job.account, true); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -191,6 +194,7 @@ func TestIOSRetryResumesOnlyAccountsItControls(t *testing.T) {
 	}{
 		{"personal", "personal", http.StatusNotFound},
 		{"work", "personal", http.StatusNotFound},
+		{"hidden", "work", http.StatusNotFound},
 		{"work", "work", http.StatusOK},
 	} {
 		w := httptest.NewRecorder()
@@ -204,8 +208,10 @@ func TestIOSRetryResumesOnlyAccountsItControls(t *testing.T) {
 			}
 		}
 	}
-	if task, err := db.GetTask(ctx, "personal"); err != nil || task.State != domain.Failed {
-		t.Errorf("hidden job changed: %#v, %v", task, err)
+	for _, id := range []string{"personal", "hidden"} {
+		if task, err := db.GetTask(ctx, id); err != nil || task.State != domain.Failed {
+			t.Errorf("out-of-scope job changed: %#v, %v", task, err)
+		}
 	}
 }
 

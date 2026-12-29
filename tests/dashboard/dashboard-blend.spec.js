@@ -782,6 +782,19 @@ test('clearing a saved Hermes binding during discovery survives save', async ({p
   expect(state.tasks['audit-auth'].runtime_job_id).toBe('');
 });
 
+test('a refused retry says so when the dashboard cannot refresh', async ({page}) => {
+  const dashboard = dashboardFixture();
+  dashboard.runs[0].state = dashboard.tasks[0].state = 'failed';
+  dashboard.providers[1].paused = true;
+  const state = await open(page, {dashboard});
+  dashboard.tasks[0].provider_account_id = 'claude-main';
+  state.dashboardError = true;
+  page.once('dialog', d => d.accept());
+  await page.click('[data-failure-retry]');
+  await expect(page.locator('#error-banner')).toContainText('now uses account claude-main');
+  await expect(page.locator('#error-banner')).toContainText('may be out of date');
+});
+
 test('a lost retry response is reported as uncertain and refreshes provider state', async ({page}) => {
   const dashboard = dashboardFixture();
   dashboard.runs[0].state = dashboard.tasks[0].state = 'failed';
