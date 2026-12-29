@@ -16,6 +16,11 @@ const emit = (page, data) =>
     (data) => window.__redlineEventSources[0].emit('dashboard', data),
     data,
   );
+const resumeRetry = (account) => ({
+  method: 'POST',
+  path: '/v1/tasks/audit-auth/retry',
+  body: { resume_account: account },
+});
 
 test('defaults to Queue, protects the draft and remembers both layouts at phone width', async ({
   page,
@@ -221,7 +226,7 @@ test('profile search handles keyboard selection and large lists on desktop and p
     await p.click('#close-profiles');
   }
 });
-test('a paused provider resumes before retrying a failed job', async ({
+test('a paused provider resumes with the retry of a failed job', async ({
   page,
 }) => {
   const dashboard = dashboardFixture();
@@ -236,10 +241,44 @@ test('a paused provider resumes before retrying a failed job', async ({
   await page.click('[data-failure-retry]');
   await expect
     .poll(() =>
-      state.requests.filter((r) => r.method === 'POST').map((r) => r.path),
+      state.requests.filter((r) => r.method === 'POST'),
     )
-    .toEqual(['/v1/providers/codex-main/resume', '/v1/tasks/audit-auth/retry']);
+    .toEqual([resumeRetry('codex-main')]);
 });
+for (const from of ['banner', 'dialog'])
+  test(`a job that moves before a ${from} retry resumes nothing until confirmed again`, async ({
+    page,
+  }) => {
+    const dashboard = dashboardFixture();
+    dashboard.runs[0].state = dashboard.tasks[0].state = 'failed';
+    for (const provider of dashboard.providers) provider.paused = true;
+    const state = await open(page, { dashboard });
+    state.tasks['audit-auth'].state = 'failed';
+    if (from === 'dialog') await page.click('[data-job="audit-auth"]');
+    const button = from === 'dialog' ? '#retry-task' : '[data-failure-retry]';
+    const error = from === 'dialog' ? '#task-form-error' : '#error-banner';
+    const confirmations = [];
+    page.on('dialog', (d) => {
+      confirmations.push(d.message());
+      return d.accept();
+    });
+    // Another client moves the job after this page loaded it.
+    dashboard.tasks[0].provider_account_id = 'claude-main';
+    await page.click(button);
+    await expect(page.locator(error)).toContainText(
+      'now uses account claude-main',
+    );
+    await expect(page.locator(error)).not.toContainText('may have resumed');
+    expect(state.requests).toEqual([resumeRetry('codex-main')]);
+    expect(dashboard.providers.map((p) => p.paused)).toEqual([true, true]);
+    await page.click(button);
+    await expect
+      .poll(() => state.requests)
+      .toEqual([resumeRetry('codex-main'), resumeRetry('claude-main')]);
+    expect(confirmations[0]).toContain('all jobs on codex-main');
+    expect(confirmations[1]).toContain('all jobs on claude-main');
+    expect(dashboard.providers.map((p) => p.paused)).toEqual([false, true]);
+  });
 // A failed job stays failed when it is moved to another account's profile, so
 // the run that failed can name an account the retry will not use.
 for (const paused of ['claude-main', 'codex-main'])
@@ -260,11 +299,12 @@ for (const paused of ['claude-main', 'codex-main'])
     await page.click('[data-failure-retry]');
     await expect
       .poll(() =>
-        state.requests.filter((r) => r.method === 'POST').map((r) => r.path),
+        state.requests.filter((r) => r.method === 'POST'),
       )
       .toEqual([
-        ...(resumes ? ['/v1/providers/codex-main/resume'] : []),
-        '/v1/tasks/audit-auth/retry',
+        resumes
+          ? resumeRetry('codex-main')
+          : { method: 'POST', path: '/v1/tasks/audit-auth/retry' },
       ]);
   });
 
@@ -688,7 +728,7 @@ test('a saved failed job can be retried even if another run owns the banner', as
   page.once('dialog', d => d.accept());
   await page.click('#retry-task');
   await expect(page.locator('#task-dialog')).toBeHidden();
-  expect(state.requests.map(r => r.path)).toEqual(['/v1/providers/codex-main/resume','/v1/tasks/audit-auth/retry']);
+  expect(state.requests).toEqual([resumeRetry('codex-main')]);
 });
 
 test('Review opens during Hermes discovery and explains a saved prompt override', async ({page}) => {
@@ -742,18 +782,20 @@ test('clearing a saved Hermes binding during discovery survives save', async ({p
   expect(state.tasks['audit-auth'].runtime_job_id).toBe('');
 });
 
-test('failed retry reports account-wide resume and refreshes provider state', async ({page}) => {
+test('a lost retry response is reported as uncertain and refreshes provider state', async ({page}) => {
   const dashboard = dashboardFixture();
   dashboard.runs[0].state = dashboard.tasks[0].state = 'failed';
   dashboard.providers[1].paused = true;
   const state = await open(page, {dashboard});
   state.tasks['audit-auth'].state = 'failed';
-  await page.route('**/tasks/audit-auth/retry', route => route.fulfill({status:409, json:{error:'Already queued'}}));
+  await page.route('**/tasks/audit-auth/retry', route => {
+    dashboard.providers[1].paused = false;
+    return route.abort();
+  });
   await page.click('[data-job="audit-auth"]');
   page.once('dialog', d => d.accept());
   await page.click('#retry-task');
-  await expect(page.locator('#task-form-error')).toContainText('Scheduling resumed for all jobs on codex-main');
-  await expect(page.locator('#task-form-error')).toContainText('Already queued');
+  await expect(page.locator('#task-form-error')).toContainText('Could not confirm the retry. Scheduling may have resumed for all jobs on codex-main');
   await expect(page.locator('[data-failure-retry]')).toHaveText('Retry job');
 });
 

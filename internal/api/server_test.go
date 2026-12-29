@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -1605,6 +1606,77 @@ func TestListAndTaskControlEndpoints(t *testing.T) {
 	requestStatus(t, http.MethodPost, server.URL+"/v1/tasks/controlled-task/retry", `{}`, http.StatusConflict)
 	requestStatus(t, http.MethodPost, server.URL+"/v1/tasks/missing/retry", `{}`, http.StatusNotFound)
 	requestStatus(t, http.MethodPost, server.URL+"/v1/tasks/missing/enable", `{}`, http.StatusNotFound)
+}
+
+func TestRetryResumesOnlyTheConfirmedAccount(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name, task, body string
+		queued, moved    bool
+		want             int
+		resumed          bool
+	}{
+		{name: "matching account", body: `{"resume_account":"codex-main"}`, want: http.StatusOK, resumed: true},
+		{name: "moved job", body: `{"resume_account":"codex-main"}`, moved: true, want: http.StatusConflict},
+		{name: "not retryable", body: `{"resume_account":"codex-main"}`, queued: true, want: http.StatusConflict},
+		{name: "missing job", task: "missing", body: `{"resume_account":"codex-main"}`, want: http.StatusNotFound},
+		{name: "unknown account", body: `{"resume_account":"nope"}`, want: http.StatusNotFound},
+		{name: "misspelled field", body: `{"resume_acount":"codex-main"}`, want: http.StatusBadRequest},
+		{name: "no field", body: `{}`, want: http.StatusOK},
+		{name: "empty body", want: http.StatusOK},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			server, db := newAPIServer(t, codexPayload)
+			for _, account := range []string{"codex-main", "claude-main"} {
+				if err := db.CreateProfile(t.Context(), domain.ExecutionProfile{ID: account, ProviderAccountID: account, HarnessType: "command", WorkspaceProvider: "devx"}, apiNow); err != nil {
+					t.Fatal(err)
+				}
+				if err := db.SetProviderPaused(t.Context(), account, true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := db.CreateTask(t.Context(), domain.Task{ID: "job", Name: "Job", Prompt: "test", ExecutionProfileID: "codex-main", Type: domain.OneOff}, apiNow); err != nil {
+				t.Fatal(err)
+			}
+			if !test.queued {
+				if _, err := db.AdmitTask(t.Context(), "run", "job", "codex-main", "", apiNow); err != nil {
+					t.Fatal(err)
+				}
+				if err := db.CompleteRun(t.Context(), "run", domain.RunCompletion{State: domain.RunFailed}, apiNow); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if test.moved {
+				requestStatus(t, http.MethodPatch, server.URL+"/v1/tasks/job", `{"execution_profile_id":"claude-main"}`, http.StatusOK)
+			}
+			before, err := db.GetTask(t.Context(), "job")
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := "job"
+			if test.task != "" {
+				id = test.task
+			}
+			requestStatus(t, http.MethodPost, server.URL+"/v1/tasks/"+id+"/retry", test.body, test.want)
+			after, err := db.GetTask(t.Context(), "job")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.want == http.StatusOK {
+				if before.State != domain.Failed || after.State != domain.Queued {
+					t.Fatalf("state = %s, then %s; want failed, then queued", before.State, after.State)
+				}
+			} else if !reflect.DeepEqual(before, after) {
+				t.Fatalf("refused retry changed the job: %#v, then %#v", before, after)
+			}
+			for account, want := range map[string]bool{"codex-main": !test.resumed, "claude-main": true} {
+				if paused, err := db.ProviderPaused(t.Context(), account); err != nil || paused != want {
+					t.Errorf("%s paused = %v, want %v (err %v)", account, paused, want, err)
+				}
+			}
+		})
+	}
 }
 
 func TestProfileAndTaskValidationErrorsOverServiceAPI(t *testing.T) {

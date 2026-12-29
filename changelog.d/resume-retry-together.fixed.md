@@ -1,0 +1,1 @@
+- **Resume & retry** on the dashboard now resumes the account and retries the job in one step, or changes nothing. If the job moved to another account in the meantime, the dashboard refreshes so you can confirm the right one.

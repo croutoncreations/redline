@@ -276,6 +276,11 @@ transactionally allocated completion sequence, not a wall clock; it covers tied 
 delayed commits, and service-recovered failed runs. A client
 that restarts without saving its cursor should request a new baseline; it won't replay old runs.
 
+`POST /v1/tasks/{id}/retry` accepts an optional `{"resume_account":"codex-main"}`, which also resumes
+scheduling for all jobs on that paused account. Both changes happen together or not at all. It returns
+**409** if the job now uses another account or its state can't be retried, and **404** if the job or
+account doesn't exist. Without the field (`{}` or no body), a retry never resumes an account.
+
 `PATCH /v1/providers/{account}/primer` is a partial update of the window primer: send only the
 fields to change (`enabled`, `mode` = `schedule`|`reset`, `times` as `HH:MM`, `days`,
 `timezone` as an IANA name or `""` for the service's zone, `prompt`, `model`,
