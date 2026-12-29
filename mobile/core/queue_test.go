@@ -259,3 +259,33 @@ func TestSchedulingControls(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The service also sends eligible_at for a job held until a usage limit
+// resets. That is not a cooldown, and the phone must not call it one.
+func TestFetchQueueDoesNotCallAUsageLimitWaitACooldown(t *testing.T) {
+	now := time.Date(2026, 9, 2, 12, 0, 0, 0, time.UTC)
+	for eligibleAt, want := range map[string]string{
+		"2026-09-02T16:30:00Z": "waiting 4h 30m for the usage limit to reset",
+		// The answer can cross the deadline on its way to the phone.
+		"2026-09-02T12:00:00Z": "usage limit wait just ended",
+	} {
+		body := `{"provider_account_id":"c","dispatch_available":true,"candidates":[
+		  {"task_id":"t","name":"T","priority":70,"eligible":false,
+		   "reason":"waiting for the usage limit to reset at ` + eligibleAt + `",
+		   "eligible_at":"` + eligibleAt + `"}]}`
+		server, _ := runsServer(t, body, http.StatusOK)
+
+		client := NewClientWithClock(server.URL, "token", fixedClock(now))
+		raw, err := client.FetchQueue("c")
+		if err != nil {
+			t.Fatalf("FetchQueue: %v", err)
+		}
+		var view QueueView
+		if err := json.Unmarshal([]byte(raw), &view); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if got := view.Candidates[0].Reason; got != want {
+			t.Errorf("reason = %q, want %q", got, want)
+		}
+	}
+}
