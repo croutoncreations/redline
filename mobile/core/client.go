@@ -538,7 +538,12 @@ func (c *Client) errorFromResponse(response *http.Response) error {
 	}
 	_ = json.NewDecoder(response.Body).Decode(&problem)
 	if problem.Error == "" {
-		problem.Error = response.Status
+		// Not response.Status: it already starts with the code apiError
+		// prints, and a relayed answer has none at all.
+		problem.Error = http.StatusText(response.StatusCode)
+		if problem.Error == "" {
+			problem.Error = "unexpected status"
+		}
 	}
 	return &apiError{StatusCode: response.StatusCode, Message: problem.Error}
 }
