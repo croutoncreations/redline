@@ -206,6 +206,17 @@ import Testing
     #expect(snapshot.unresolvedFailure == nil)
 }
 
+@Test func usageLimitedRunIsNotLabelledFailed() throws {
+    let snapshot = try DashboardSnapshot.decode(Data(#"""
+    {"health":{"status":"healthy","window":"24h","active_runs":0,"dispatch_errors":0},"scheduler":{"enabled":true,"running":false},"providers":[],"tasks":[],"attempts":[],"runs":[
+      {"id":"limited","task_id":"task-a","provider_account_id":"claude-main","state":"failed","outcome":"usage_limit_waiting","started_at":"2026-07-21T03:00:00Z"},
+      {"id":"stopped","task_id":"task-b","provider_account_id":"claude-main","state":"failed","outcome":"usage_limited","started_at":"2026-07-21T02:00:00Z"}
+    ]}
+    """#.utf8))
+    #expect(snapshot.runs.map(\.stateLabel) == ["usage limit", "failed"])
+    #expect(snapshot.runs.map(\.isUsageLimited) == [true, false])
+}
+
 @Test func snapshotExposesLatestUnresolvedTaskFailure() throws {
     let snapshot = try DashboardSnapshot.decode(Data(#"""
     {"health":{"status":"degraded","window":"24h","active_runs":0,"completed_runs":0,"failed_runs":1,"dispatch_attempts":1,"dispatch_errors":0,"notification_failures":0},"scheduler":{"enabled":true,"running":false},"providers":[],"attempts":[],"tasks":[

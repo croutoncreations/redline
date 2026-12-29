@@ -502,8 +502,8 @@ struct StatusPopoverView: View {
                             if run.isUnread {
                                 Circle().fill(.blue).frame(width: 6, height: 6)
                             }
-                            Image(systemName: runSymbol(run.state))
-                                .foregroundStyle(run.state == "failed" ? .red : run.state == "completed" ? .green : .blue)
+                            Image(systemName: runSymbol(run))
+                                .foregroundStyle(run.isUsageLimited ? .orange : run.state == "failed" ? .red : run.state == "completed" ? .green : .blue)
                                 .frame(width: 14)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(taskName(run.taskID)).font(.system(size: 12, weight: .medium)).lineLimit(1)
@@ -557,7 +557,7 @@ struct StatusPopoverView: View {
     }
 
     private func runDetail(_ run: RunSummary) -> String {
-        var parts = ["\(run.providerAccountID) · \(run.state)"]
+        var parts = ["\(run.providerAccountID) · \(run.stateLabel)"]
         if let age = relativeAge(run.completedAt ?? run.startedAt) {
             parts.append(age)
         }
@@ -683,8 +683,9 @@ struct StatusPopoverView: View {
         return snapshot?.providers.first { $0.id == run.providerAccountID }
     }
 
-    private func runSymbol(_ state: String) -> String {
-        switch state {
+    private func runSymbol(_ run: RunSummary) -> String {
+        if run.isUsageLimited { return "pause.circle.fill" }
+        return switch run.state {
         case "completed": "checkmark.circle.fill"
         case "failed": "xmark.circle.fill"
         default: "bolt.circle.fill"
