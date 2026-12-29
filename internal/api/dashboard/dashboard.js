@@ -1336,17 +1336,21 @@ function renderFailure(tasks,runs,providers) {
     return;
   }
   const task = tasks.find(item => item.id === failure.task_id);
-  const providerPaused = providers.find(item => item.id === failure.provider_account_id)?.paused === true;
+  // A failed job can be moved to another account before it is retried, so the
+  // retry follows the job's account, not the one the failed run used.
+  const retryAccount = task?.provider_account_id || failure.provider_account_id;
+  const providerPaused = providers.find(item => item.id === retryAccount)?.paused === true;
+  const pausedNote = retryAccount === failure.provider_account_id ? 'scheduling paused' : `${retryAccount} scheduling paused`;
   const taskName = task?.name || failure.task_id;
-  alert.innerHTML = `<span class="failure-icon" aria-hidden="true">!</span><span class="failure-copy"><span class="eyebrow">JOB NEEDS ATTENTION</span><strong>${escapeHTML(taskName)}</strong><span>${escapeHTML(failureMessage(failure,task))}</span><small>${escapeHTML(failure.provider_account_id)} · failed ${escapeHTML(relative(failure.completed_at || failure.started_at))}${providerPaused ? ' · scheduling paused' : ''}</small></span><span class="failure-actions"><button class="quiet-button" type="button" data-failure-logs="${escapeHTML(failure.id)}">View logs</button><button class="primary-button" type="button" data-failure-retry="${escapeHTML(failure.task_id)}">${providerPaused ? 'Resume & retry' : 'Retry job'}</button></span>`;
+  alert.innerHTML = `<span class="failure-icon" aria-hidden="true">!</span><span class="failure-copy"><span class="eyebrow">JOB NEEDS ATTENTION</span><strong>${escapeHTML(taskName)}</strong><span>${escapeHTML(failureMessage(failure,task))}</span><small>${escapeHTML(failure.provider_account_id)} · failed ${escapeHTML(relative(failure.completed_at || failure.started_at))}${providerPaused ? ` · ${escapeHTML(pausedNote)}` : ''}</small></span><span class="failure-actions"><button class="quiet-button" type="button" data-failure-logs="${escapeHTML(failure.id)}">View logs</button><button class="primary-button" type="button" data-failure-retry="${escapeHTML(failure.task_id)}">${providerPaused ? 'Resume & retry' : 'Retry job'}</button></span>`;
   alert.hidden = false;
   alert.querySelector('[data-failure-logs]').addEventListener('click',event => openLogs(event.currentTarget.dataset.failureLogs));
   alert.querySelector('[data-failure-retry]').addEventListener('click',async event => {
     const button = event.currentTarget;
-    if (providerPaused && !confirm(`Resume scheduling for all jobs on ${failure.provider_account_id} and retry “${taskName}”?`)) return;
+    if (providerPaused && !confirm(`Resume scheduling for all jobs on ${retryAccount} and retry “${taskName}”?`)) return;
     button.disabled = true;
     try {
-      await retrySavedJob(button.dataset.failureRetry, providerPaused && failure.provider_account_id);
+      await retrySavedJob(button.dataset.failureRetry, providerPaused && retryAccount);
       await refresh();
     } catch(error) {
       $('#error-banner').hidden = false;

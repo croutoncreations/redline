@@ -175,6 +175,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `redline account disable`, `enable` and `remove` now stop when given anything besides one account
   ID. Before, they acted on the first ID and ignored the rest while reporting success, so a second
   account stayed enabled and `remove <id> --dry-run` removed the account.
+- **Retry job** on the dashboard's failed-job banner now follows the job's current account. After a failed job moved to another account, it could resume scheduling on the old, paused account, or leave the new one paused.
 - Claude Duet accounts now stay at one job at a time. A concurrency override (from the API, CLI or MCP) or `firesale_max_concurrent_runs` above 1 could start a second job, which Duet refuses. Such overrides are now rejected, stored ones are ignored, and a config that sets the firesale limit above 1 for Duet no longer loads.
 - `redline later - --tier expiring` (or anything else after `-`) now reports the extra argument.
   Before, it never read stdin and queued `- --tier expiring` as the task, losing the piped text.
