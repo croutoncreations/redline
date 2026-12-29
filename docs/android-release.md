@@ -5,28 +5,33 @@ under Apache-2.0; there is no GitHub APK and no other binary channel to keep in 
 
 ## Review on a clean install
 
-The standard build includes **Explore demo**. For Play Console → App access, describe pairing
-as restricted and provide these steps after verifying them against the submitted bundle.
+The standard build includes **Explore demo** and **Connect to hosted demo**. For
+Play Console → Sign in details, mark real pairing as restricted. Verify both
+paths on the submitted bundle before using these instructions.
 
-> Open Redline and tap Explore demo. No sign-in, Mac, network connection or camera permission
-> is needed. Usage shows sample accounts. Tap a ring for details. In Efficiency, change the
-> history range and open an account. In Queue, select studio, tap Simulate run on a ready job
-> and confirm. Open the result in Runs to inspect its timeline and logs. In Usage, open the
-> menu for account controls and Settings. Leave demo resets all sample changes.
-> To pair a real Mac instead, choose Pair a Device in Redline on the Mac. Scan its code or
-> paste its pairing URL on the welcome screen. Never send a real pairing code to a reviewer.
+> Tap Explore demo. No login, Mac, camera or payment needed. Try Usage, Efficiency,
+> Queue → studio → Simulate run, then Runs. Tap Simulate reset and allow
+> notifications to try Start firesale and Stop firesale on sample data. Leave demo
+> clears changes. Tap Connect to hosted demo for a temporary paired computer with
+> sample jobs. Leave demo releases it. If busy, offline samples open instead.
+> Live pairing and push require your own configured Redline Mac.
 
 Check both links on the welcome screen and in Settings. Deny camera permission and verify
 that paste and the demo still work. Rotate during a demo, exit and enter again, then verify
 real pairing, reconnection and unpairing. Use only synthetic data for screenshots.
 
-**Optional hosted review build.** Set `REDLINE_ANDROID_HOSTED_DEMO=true` for Gradle only
-after coordinating the single shared [review seat](../deploy/ios-beta/README.md) with iOS.
-The default tag workflow leaves it off. Verify a connection, a task toggle, a busy response,
-expiry and a fresh connection after Leave demo. The broker supports a subset of actions.
-Use Explore demo for efficiency, account editing, scheduling and firesales. Hosted sessions
-use the production relay with a synthetic desktop and never register push or save a pairing.
-Only mention Connect to hosted demo to reviewers when it appears in the submitted build.
+**Hosted review.** The app uses the restricted synthetic API on the
+[review broker](../deploy/ios-beta/README.md). The shared hosted seat lasts up to
+ten minutes. HTTP 429 or 503 opens an independent in-memory demo with a notice.
+Other failures leave the manual Explore demo path available. Never pass a real
+pairing credential to a reviewer. Set `REDLINE_ANDROID_HOSTED_DEMO=false` only
+to omit this option, and adjust the instructions for that build.
+
+Use an unpaired test install for `ReviewDemoTest`. Grant notification permission
+for `offlineReset`. Run `hosted` with instrumentation argument `reviewDemo=hosted`
+when the seat is free. Run `busyHost` with `reviewDemo=busy` while another
+synthetic client holds the seat. Verify the first client still works and release it.
+Demo alerts are local and never register for push. Check live delivery separately.
 
 ## One-time Play Console setup
 

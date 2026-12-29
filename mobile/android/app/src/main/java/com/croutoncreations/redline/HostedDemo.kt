@@ -24,13 +24,15 @@ internal interface DemoBroker {
     fun release(token: String)
 }
 
+internal class DemoUnavailable : Exception()
+
 internal object ReviewBroker : DemoBroker {
     private fun connection(method: String) = (URL(BROKER).openConnection() as HttpsURLConnection).apply {
         requestMethod = method
         instanceFollowRedirects = false
         useCaches = false
         connectTimeout = 10000
-        readTimeout = 10000
+        readTimeout = if (method == "POST") 30000 else 10000
         setRequestProperty("Accept", "application/json")
     }
 
@@ -40,7 +42,11 @@ internal object ReviewBroker : DemoBroker {
             request.doOutput = true
             request.setFixedLengthStreamingMode(0)
             request.outputStream.close()
-            check(request.responseCode == 201)
+            when (request.responseCode) {
+                201 -> Unit
+                429, 503 -> throw DemoUnavailable()
+                else -> error("Demo request failed")
+            }
             val buffer = ByteArray(16385)
             var size = 0
             request.inputStream.use { input ->
@@ -97,7 +103,7 @@ internal class HostedDemo private constructor(
                 val token = source.redeem(request)
                 require(token.isNotBlank() && expiry > Instant.now())
                 val credentials = PairingConfiguration("", token, request.relayUrl, request.desktopKey, request.relaySession)
-                return HostedDemo(CoreClientHolder(credentials), expiry, release)
+                return HostedDemo(CoreClientHolder.forReview(credentials), expiry, release)
             } catch (failure: Exception) {
                 runCatching { release() }
                 throw failure

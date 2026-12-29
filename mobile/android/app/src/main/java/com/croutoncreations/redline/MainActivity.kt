@@ -153,9 +153,14 @@ class MainActivity : ComponentActivity() {
             CompositionLocalProvider(LocalViewModelStoreOwner provides pairedStore) {
                 Column(Modifier.fillMaxSize()) {
                     if (inDemo) {
+                        if (demo?.hostUnavailable == true) {
+                            Text("Hosted demo busy or unavailable. Using offline samples.", color = TextMuted,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                        }
                         Row(Modifier.fillMaxWidth().background(AccentSoft).padding(horizontal = 16.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             Text(if (hosted == null) "Offline demo" else "Hosted demo", color = TextPrimary, modifier = Modifier.weight(1f))
+                            if (demo != null) DemoResetButton(checkNotNull(demo))
                             androidx.compose.material3.TextButton(onClick = unpair) {
                                 Text("Leave demo", color = TextPrimary)
                             }
@@ -291,6 +296,7 @@ class MainActivity : ComponentActivity() {
             // stop from the Mac), so reload the list whenever the usage view
             // does rather than only on resume or after a tap here.
             val usageView = usageState.view
+            if (demo != null) LaunchedEffect(demo) { demo.alertChanges.collect { firesaleModel.refresh() } }
             LaunchedEffect(usageView) {
                 if (!hosted && usageView != null) firesaleModel.refresh()
             }

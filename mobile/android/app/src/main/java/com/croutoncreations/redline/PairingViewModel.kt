@@ -86,6 +86,11 @@ class PairingViewModel(
                 _state.value = PairingUiState()
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
+                if (error is DemoUnavailable) {
+                    offline.value = DemoSession(hostUnavailable = true)
+                    _state.value = PairingUiState()
+                    return@launch
+                }
                 _state.value = PairingUiState(error = "Hosted demo busy or unavailable. Choose Explore demo to continue offline.")
             } finally {
                 acquired?.close()

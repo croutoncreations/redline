@@ -1,10 +1,11 @@
 package com.croutoncreations.redline
 
 import java.time.Instant
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.encodeToString
 
 /** One offline desktop. View models call these sources from separate IO coroutines. */
-internal class DemoSession(private val now: () -> Instant = Instant::now) :
+internal class DemoSession(val hostUnavailable: Boolean = false, private val now: () -> Instant = Instant::now) :
     UsageSource, QueueSource, RunsSource, AccountsSource, FiresaleSource, EfficiencySource {
 
     private fun fixture(name: String) = checkNotNull(javaClass.getResourceAsStream("/$name.json"))
@@ -25,6 +26,23 @@ internal class DemoSession(private val now: () -> Instant = Instant::now) :
     private val disabled = mutableSetOf<String>()
     private val sales = mutableMapOf<String, ManualFiresale>()
     private var automatic = true
+    private val changes = kotlinx.coroutines.flow.MutableStateFlow(0)
+    val alertChanges = changes.asStateFlow()
+    val alertId = java.util.UUID.randomUUID().toString()
+
+    // A notification never resolves a paired account, even if it has the same ID.
+    @Synchronized fun applyDemoAlert(startSale: Boolean): Boolean {
+        if (startSale) {
+            val account = accounts["studio"] ?: return false
+            if (!automatic || account.paused || account.id in disabled) return false
+            if (sales[account.id]?.let { Instant.parse(it.deadline) > now() } == true) return false
+            start(account.id, "15m")
+        } else {
+            stop("studio")
+        }
+        changes.value++
+        return true
+    }
     private val queue = redlineJson.decodeFromString<QueueView>(fixture("queue"))
     private val disabledTasks = mutableSetOf("tests")
     private val runs = redlineJson.decodeFromString<RunListView>(fixture("runs")).runs.toMutableList()

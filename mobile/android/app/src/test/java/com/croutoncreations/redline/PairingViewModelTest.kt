@@ -40,6 +40,22 @@ class PairingViewModelTest {
         }
     }
 
+    @Test fun busyHostOpensIndependentOfflineSession() = runTest(dispatcher) {
+        val settings = FakeSettings()
+        val model = PairingViewModel(source(), settings, dispatcher)
+        model.connectHosted(object : DemoBroker {
+            override fun acquire(): DemoLease = throw DemoUnavailable()
+            override fun release(token: String) = error("No lease")
+        })
+        dispatcher.scheduler.advanceUntilIdle()
+        assertTrue(model.demo.value?.hostUnavailable == true)
+        assertNull(model.hosted.value)
+        assertEquals(0, settings.pairingTransactions)
+        model.leaveDemo()
+        model.explore()
+        assertFalse(checkNotNull(model.demo.value).hostUnavailable)
+    }
+
     @Test fun hostedSessionNeverWritesARealPairingAndReleasesItsSeat() = runTest(dispatcher) {
         val settings = FakeSettings()
         val broker = TestBroker()

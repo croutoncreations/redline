@@ -23,9 +23,13 @@ import core.Core
  * HTTP client would need its own allowance. Phase 3 moves this traffic inside
  * an encrypted session, which removes the question.
  */
-class CoreClientHolder(private val settings: ClientCredentials) {
+class CoreClientHolder private constructor(private val settings: ClientCredentials, private val review: Boolean) {
+    constructor(settings: ClientCredentials) : this(settings, false)
 
     companion object {
+        // The synthetic broker serves the same restricted API used by the iPhone demo.
+        internal fun forReview(credentials: PairingConfiguration) = CoreClientHolder(credentials, true)
+
         private const val TAG = "RedlineRelay"
         private var shared: CoreClientHolder? = null
 
@@ -55,7 +59,7 @@ class CoreClientHolder(private val settings: ClientCredentials) {
             return existing
         }
         val created = Core.newClient(current.first, current.second)
-        created.enableAndroidScope()
+        if (review) created.enableIOSScope() else created.enableAndroidScope()
         // Installed on every client, so fallback cannot be present on one
         // screen and missing on another. The core calls this only after a
         // direct transport failure; an HTTP error means the desktop answered

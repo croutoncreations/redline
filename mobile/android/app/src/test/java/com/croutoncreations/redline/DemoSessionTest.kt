@@ -10,6 +10,24 @@ class DemoSessionTest {
     private fun usage() = redlineJson.decodeFromString<UsageView>(demo.fetchUsageJson())
     private fun queue() = redlineJson.decodeFromString<QueueView>(demo.fetchQueueJson("studio"))
 
+    @Test fun sampleAlertIsIsolatedAndRespectsAccountState() {
+        val other = DemoSession { now }
+        assertNotEquals(demo.alertId, other.alertId)
+        assertTrue(demo.applyDemoAlert(true))
+        assertTrue(demo.list().contains("2026-12-28T12:15:00Z"))
+        assertFalse(other.list().contains("2026-12-28T12:15:00Z"))
+        assertFalse(demo.applyDemoAlert(true))
+        assertTrue(demo.applyDemoAlert(false))
+        assertFalse(demo.list().contains("2026-12-28T12:15:00Z"))
+        demo.controlProvider("studio", "pause")
+        assertFalse(demo.applyDemoAlert(true))
+        demo.controlProvider("studio", "resume")
+        demo.setDisabled("studio", true)
+        assertFalse(demo.applyDemoAlert(true))
+        demo.removeAccount("studio")
+        assertFalse(demo.applyDemoAlert(true))
+    }
+
     @Test fun sampleAccountsStayLocalAndResetOnExit() {
         assertEquals(6, usage().providers.size)
         assertFalse(demo.fetchUsageJson().contains("_RESET}"))

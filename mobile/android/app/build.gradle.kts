@@ -48,8 +48,8 @@ android {
         versionName = System.getenv("REDLINE_VERSION") ?: "0.1.0-dev"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "PUSH_ENABLED", pushEnabled.toString())
-        // The public broker has one review seat. Opt in only for a coordinated review build.
-        buildConfigField("boolean", "HOSTED_DEMO", (System.getenv("REDLINE_ANDROID_HOSTED_DEMO") == "true").toString())
+        // Allow local builds to opt out of the synthetic hosted environment.
+        buildConfigField("boolean", "HOSTED_DEMO", (System.getenv("REDLINE_ANDROID_HOSTED_DEMO") != "false").toString())
         manifestPlaceholders["pushEnabled"] = pushEnabled.toString()
     }
 

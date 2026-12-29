@@ -163,7 +163,7 @@ fun PairingScreen(state: PairingUiState, onExplore: () -> Unit, onHosted: (() ->
                     Text("Try sample accounts and jobs offline. No Mac or account needed.", color = TextMuted)
                     if (onHosted != null) {
                         TextButton(onClick = onHosted) { Text("Connect to hosted demo", color = TextPrimary) }
-                        Text("Try a temporary computer over the relay for up to 10 minutes. One visitor at a time. Use sample information only.", color = TextMuted)
+                        Text("Try a temporary computer over the relay for up to 10 minutes. If busy, the offline demo opens instead. Use sample data only.", color = TextMuted)
                     }
                 }
                 HelpLinks()
