@@ -1,0 +1,1 @@
+- Windows: phone push no longer stays disabled because `push.auth_token_file` "has mode 0666". Windows has no mode bits to change, so Redline no longer checks them there.

@@ -35,7 +35,7 @@ push:
 Both push keys default to empty. An empty `push.relay_url` selects the disabled transport.
 Otherwise, the URL must use HTTPS (HTTP is permitted only for loopback), with no URL
 credentials, query, or fragment. `push.auth_token_file` must exist, be a regular file with
-mode **0600**, and hold a nonempty single-line shared secret. It is read at startup and sent
+mode **0600**, and hold a nonempty single-line shared secret. (Windows has no mode bits, so\nRedline does not check permissions there; keep the file readable only by your account.) It is read at startup and sent
 as `Authorization: Bearer ...`; never put the secret in YAML. Restart after changing it.
 
 The desktop posts to `{relay_url}/v1/push`:

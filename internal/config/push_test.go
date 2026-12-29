@@ -5,11 +5,26 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/croutoncreations/redline/internal/config"
 )
+
+// Windows reports 0666 for every writable file, whatever its ACL, so a mode
+// requirement there would refuse every secret file and disable push.
+func TestPushAcceptsAPrivateSecretFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth")
+	if err := os.WriteFile(path, []byte("shared-secret\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	token, err := (config.Push{RelayURL: "https://relay.example", AuthTokenFile: path}).ReadAuthToken()
+	if err != nil || token != "shared-secret" {
+		t.Fatalf("token read = %v, err = %v", token == "shared-secret", err)
+	}
+}
 
 func TestPushConfigValidation(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "auth")
@@ -28,7 +43,11 @@ func TestPushConfigValidation(t *testing.T) {
 			t.Errorf("url=%s valid=%v err=%v", tt.url, tt.valid, err)
 		}
 	}
-	for _, mode := range []os.FileMode{0644, 0400, 0700} {
+	modes := []os.FileMode{0644, 0400, 0700}
+	if runtime.GOOS == "windows" {
+		modes = nil // Windows has no permission bits to reject.
+	}
+	for _, mode := range modes {
 		if err := os.Chmod(path, mode); err != nil {
 			t.Fatal(err)
 		}
@@ -96,6 +115,19 @@ func TestPushConfigErrorsSayWhatWasWrong(t *testing.T) {
 		{"plain http", "http://relay.example/shared-secret", good, []string{"push.relay_url requires HTTPS", "got http://relay.example"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			if runtime.GOOS == "windows" {
+				switch tt.name {
+				case "loose mode":
+					t.Skip("Windows has no permission bits to reject")
+				case "missing file", "relative path":
+					tt.wants = append([]string{}, tt.wants...)
+					for i, want := range tt.wants {
+						if want == "no such file or directory" {
+							tt.wants[i] = syscall.ENOENT.Error()
+						}
+					}
+				}
+			}
 			_, err := (config.Push{RelayURL: tt.url, AuthTokenFile: tt.file}).ReadAuthToken()
 			if err == nil {
 				t.Fatal("expected an error")

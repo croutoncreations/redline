@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -56,7 +57,8 @@ func (p Push) Validate() error {
 		}
 		return fmt.Errorf("push.auth_token_file must be a regular file, but the configured path is %s", found)
 	}
-	if mode := info.Mode().Perm(); mode != 0600 {
+	// Windows reports fixed permission bits regardless of the file's ACL.
+	if mode := info.Mode().Perm(); runtime.GOOS != "windows" && mode != 0600 {
 		return fmt.Errorf("push.auth_token_file has mode %04o, want 0600; run chmod 600 on that file", mode)
 	}
 	return nil
