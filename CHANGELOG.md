@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Android
 
+- Confirm a job before running it from Queue. Notifications are opt-in for new installations with push support. Review builds can also enable a temporary hosted demo.
 - Explore sample accounts, efficiency, jobs and logs offline before pairing. Scan a QR code or paste a pairing URL, and open privacy and support from the welcome screen or Settings.
 
 ### Changed

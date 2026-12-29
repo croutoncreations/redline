@@ -77,7 +77,7 @@ fun RunsScreen(
         Column(modifier = Modifier.fillMaxSize()) {
             RunsHeader(state, demo, onRunNow = { showTasks = true })
 
-            state.lastDispatch?.let { DispatchBanner(it, onDismissDispatch) }
+            state.lastDispatch?.let { DispatchBanner(it, demo, onDismissDispatch) }
 
             when {
                 state.loading && !state.hasData -> CenteredSpinner()
@@ -585,7 +585,7 @@ private fun TaskPicker(
  * get different colours and the scheduler's own reason is shown verbatim.
  */
 @Composable
-private fun DispatchBanner(result: DispatchView, onDismiss: () -> Unit) {
+private fun DispatchBanner(result: DispatchView, demo: Boolean, onDismiss: () -> Unit) {
     val tone = if (result.started) Good else Warn
     Row(
         Modifier
@@ -598,6 +598,7 @@ private fun DispatchBanner(result: DispatchView, onDismiss: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(
                 when {
+                    result.started && demo -> "Simulation started"
                     result.started -> "Run started"
                     result.refused -> "Not run"
                     else -> "Held back"

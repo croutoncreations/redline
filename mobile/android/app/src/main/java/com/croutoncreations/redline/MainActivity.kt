@@ -28,6 +28,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import androidx.lifecycle.repeatOnLifecycle
+import java.time.Duration
+import java.time.Instant
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.Saver
@@ -107,20 +111,31 @@ class MainActivity : ComponentActivity() {
             // activity. Unpairing clears it: their in-flight work is
             // cancelled and none of the previous desktop's data, kept on
             // failed refreshes by design, can show under a new pairing.
-            val pairedStore = remember(pairingGeneration) { PairedViewModelStore() }
-            DisposableEffect(pairedStore) { onDispose { pairedStore.viewModelStore.clear() } }
-
             val demo by pairingModel.demo.collectAsState()
-            if (!paired && demo == null) {
-                PairingScreen(state = pairingState, onExplore = pairingModel::explore, onScanned = pairingModel::pair)
+            val hosted by pairingModel.hosted.collectAsState()
+            val inDemo = demo != null || hosted != null
+            if (!paired && !inDemo) {
+                PairingScreen(state = pairingState, onExplore = pairingModel::explore,
+                    onHosted = if (BuildConfig.HOSTED_DEMO) ({ pairingModel.connectHosted() }) else null,
+                    onScanned = pairingModel::pair)
                 return
             }
 
-            val unpair: () -> Unit = {
-                if (demo != null) {
+            val pairedStore = remember(pairingGeneration, demo, hosted) { PairedViewModelStore() }
+            DisposableEffect(pairedStore) { onDispose { pairedStore.viewModelStore.clear() } }
+
+            LaunchedEffect(hosted) {
+                val session = hosted ?: return@LaunchedEffect
+                delay(Duration.between(Instant.now(), session.expires).toMillis().coerceAtLeast(0L))
+                if (pairingModel.hosted.value === session) {
                     settingsOpen = false
-                    pairingModel.demo.value = null
-                    pairingGeneration++
+                    pairingModel.leaveDemo(expired = true)
+                }
+            }
+            val unpair: () -> Unit = {
+                if (inDemo) {
+                    settingsOpen = false
+                    pairingModel.leaveDemo()
                 } else if (!unpairing) scope.launch {
                     unpairing = true
                     try {
@@ -137,16 +152,16 @@ class MainActivity : ComponentActivity() {
 
             CompositionLocalProvider(LocalViewModelStoreOwner provides pairedStore) {
                 Column(Modifier.fillMaxSize()) {
-                    if (demo != null) {
+                    if (inDemo) {
                         Row(Modifier.fillMaxWidth().background(AccentSoft).padding(horizontal = 16.dp),
                             verticalAlignment = Alignment.CenterVertically) {
-                            Text("Offline demo", color = TextPrimary, modifier = Modifier.weight(1f))
+                            Text(if (hosted == null) "Offline demo" else "Hosted demo", color = TextPrimary, modifier = Modifier.weight(1f))
                             androidx.compose.material3.TextButton(onClick = unpair) {
                                 Text("Leave demo", color = TextPrimary)
                             }
                         }
                     }
-                    PairedContent(settings, holder, push, demo, pairingState.isPaired, unpair, settingsOpen) { settingsOpen = it }
+                    PairedContent(settings, hosted?.holder ?: holder, push, demo, hosted != null, pairingState.isPaired, unpair, settingsOpen) { settingsOpen = it }
                 }
             }
     }
@@ -157,12 +172,14 @@ class MainActivity : ComponentActivity() {
         holder: CoreClientHolder,
         push: PushClient,
         demo: DemoSession?,
+        hosted: Boolean,
         isPaired: Boolean,
         unpair: () -> Unit,
         settingsOpen: Boolean,
         setSettingsOpen: (Boolean) -> Unit,
     ) {
 
+            val inDemo = hosted || demo != null
             val firesaleModel: FiresaleViewModel = viewModel(
                 factory = object : ViewModelProvider.Factory {
                     @Suppress("UNCHECKED_CAST")
@@ -230,12 +247,21 @@ class MainActivity : ComponentActivity() {
             var closeUsageDetails by rememberSaveable { mutableIntStateOf(0) }
             val usageState by usageModel.state.collectAsState()
             val display = remember { DisplayPreferences(this) }
-            var ringsLayout by remember { mutableStateOf(display.ringsLayout) }
-            PushSettings(push, isPaired, settingsOpen, demo = demo != null,
-                schedulingEnabled = usageState.view?.schedulingEnabled,
+            var ringsLayout by rememberSaveable { mutableStateOf(if (inDemo) true else display.ringsLayout) }
+            val owner = LocalLifecycleOwner.current
+            if (hosted) LaunchedEffect(owner, usageModel) {
+                owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    while (true) {
+                        delay(20000L)
+                        if (!usageModel.state.value.loading) usageModel.refresh()
+                    }
+                }
+            }
+            PushSettings(push, isPaired, settingsOpen, demo = inDemo,
+                schedulingEnabled = usageState.view?.schedulingEnabled.takeUnless { hosted },
                 onDisableScheduling = { usageModel.setScheduling(false) },
                 ringsLayout = ringsLayout,
-                onRingsLayout = { ringsLayout = it; if (demo == null) display.ringsLayout = it },
+                onRingsLayout = { ringsLayout = it; if (!inDemo) display.ringsLayout = it },
                 host = android.net.Uri.parse(settings.baseUrl).host ?: "Paired Mac (relay-only)",
                 connection = when {
                     usageState.failure != null -> "Unavailable · last route ${if (usageState.transport == Transport.Relay) "relay" else "direct"}"
@@ -254,8 +280,11 @@ class MainActivity : ComponentActivity() {
             // The queue picker needs the provider list, which the usage screen
             // already fetched. Passing it across avoids a second request for
             // something the app knows.
-            val providerIds = usageState.view?.providers?.map { it.id }.orEmpty()
-            LaunchedEffect(providerIds) {
+            val providers = usageState.view?.providers.orEmpty()
+            // The hosted sample includes intentionally stale accounts. Start on one with work.
+            val providerIds = (if (hosted) providers.sortedByDescending { it.dispatching && !it.stale }
+                else providers).map { it.id }
+            LaunchedEffect(providerIds, usageState.hasData) {
                 if (usageState.view != null) queueModel.setProviders(providerIds)
             }
             // Firesales change on the desktop too (deadline, weekly reset, a
@@ -263,7 +292,7 @@ class MainActivity : ComponentActivity() {
             // does rather than only on resume or after a tap here.
             val usageView = usageState.view
             LaunchedEffect(usageView) {
-                if (usageView != null) firesaleModel.refresh()
+                if (!hosted && usageView != null) firesaleModel.refresh()
             }
 
             // Refreshing on resume is the guaranteed floor: whatever background
@@ -283,8 +312,8 @@ class MainActivity : ComponentActivity() {
                     return@OnResume
                 }
                 when (tab) {
-                    Tab.CAPACITY -> { usageModel.refresh(); firesaleModel.refresh() }
-                    Tab.EFFICIENCY -> efficiencyModel.refresh()
+                    Tab.CAPACITY -> { usageModel.refresh(); if (!hosted) firesaleModel.refresh() }
+                    Tab.EFFICIENCY -> if (hosted) Unit else efficiencyModel.refresh()
                     Tab.QUEUE -> queueModel.refresh()
                     Tab.RUNS -> runsModel.refresh()
                 }
@@ -295,7 +324,7 @@ class MainActivity : ComponentActivity() {
             // is backgrounded, would keep the radio awake for data nobody is
             // reading. Refresh-on-resume remains the floor underneath it.
             OnStartStop(
-                active = demo == null && tab == Tab.CAPACITY && !accountsOpen,
+                active = !inDemo && tab == Tab.CAPACITY && !accountsOpen,
                 onStart = usageModel::startLive,
                 onStop = usageModel::stopLive,
             )
@@ -324,10 +353,10 @@ class MainActivity : ComponentActivity() {
                     tabStates.SaveableStateProvider(tab.name) {
                     when (tab) {
                         Tab.CAPACITY -> UsageScreen(
-                            state = usageState,
+                            state = if (hosted) usageState.copy(view = usageState.view?.copy(schedulingEnabled = null)) else usageState,
                             demo = demo != null,
-                            onRetry = { usageModel.refresh(); firesaleModel.refresh() },
-                            firesale = FiresaleControls(
+                            onRetry = { usageModel.refresh(); if (!hosted) firesaleModel.refresh() },
+                            firesale = if (hosted) null else FiresaleControls(
                                 state = firesaleState,
                                 onOpen = { id -> firesaleModel.selectAccount(id); firesaleSheetOpen = true },
                                 onStop = firesaleModel::stop,
@@ -340,18 +369,21 @@ class MainActivity : ComponentActivity() {
                                 queueModel.selectProvider(id)
                                 tab = Tab.QUEUE
                             },
-                            onOpenAccounts = {
+                            onOpenAccounts = if (hosted) null else ({
                                 accountsModel.refresh()
                                 accountsOpen = true
-                            },
+                            }),
                             accountSelection = accountSelection,
                             onOpenSettings = { setSettingsOpen(true) },
-                            onUnpair = if (demo == null) unpair else null,
+                            onUnpair = if (!inDemo) unpair else null,
                             rings = ringsLayout,
                             closeDetails = closeUsageDetails,
                         )
 
-                        Tab.EFFICIENCY -> EfficiencyScreen(
+                        Tab.EFFICIENCY -> if (hosted) {
+                            Text("Choose Explore demo on the welcome screen to see sample efficiency history.",
+                                color = TextPrimary, modifier = Modifier.padding(24.dp))
+                        } else EfficiencyScreen(
                             state = efficiencyState,
                             onSelectRange = efficiencyModel::selectRange,
                             onSetIncludeEarly = efficiencyModel::setIncludeEarly,
@@ -364,7 +396,7 @@ class MainActivity : ComponentActivity() {
                             state = queueState,
                             onSelectProvider = queueModel::selectProvider,
                             onRefresh = queueModel::refreshUsage,
-                            demo = demo != null,
+                            demo = inDemo,
                             onRun = { candidate ->
                                 tab = Tab.RUNS
                                 runsModel.dispatch(candidate.taskId)
@@ -374,7 +406,7 @@ class MainActivity : ComponentActivity() {
 
                         Tab.RUNS -> RunsScreen(
                             state = runsState,
-                            demo = demo != null,
+                            demo = inDemo,
                             onRetry = runsModel::refresh,
                             onSelectRun = { run -> runsModel.loadLogs(run.id) },
                             onDismissRun = runsModel::clearLogs,
@@ -398,8 +430,8 @@ class MainActivity : ComponentActivity() {
                         // Switching tabs should show current data, not whatever
                         // was loaded the last time this tab was open.
                         when (chosen) {
-                            Tab.CAPACITY -> { usageModel.refresh(); firesaleModel.refresh() }
-                            Tab.EFFICIENCY -> efficiencyModel.refresh()
+                            Tab.CAPACITY -> { usageModel.refresh(); if (!hosted) firesaleModel.refresh() }
+                            Tab.EFFICIENCY -> if (hosted) Unit else efficiencyModel.refresh()
                             Tab.QUEUE -> queueModel.refresh()
                             Tab.RUNS -> {
                                 runsModel.refresh()

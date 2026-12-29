@@ -26,10 +26,48 @@ class PairingViewModelTest {
         model.pair(validScan)
         dispatcher.scheduler.advanceUntilIdle()
         assertEquals(0, settings.pairingTransactions)
-        model.demo.value = null
+        model.leaveDemo()
         model.pair(validScan)
         dispatcher.scheduler.advanceUntilIdle()
         assertEquals(1, settings.pairingTransactions)
+    }
+
+    private class TestBroker : DemoBroker {
+        val released = java.util.concurrent.CountDownLatch(1)
+        override fun acquire() = DemoLease("sample", "a".repeat(43), java.time.Instant.now().plusSeconds(300).toString())
+        override fun release(token: String) {
+            if (token == "a".repeat(43)) released.countDown()
+        }
+    }
+
+    @Test fun hostedSessionNeverWritesARealPairingAndReleasesItsSeat() = runTest(dispatcher) {
+        val settings = FakeSettings()
+        val broker = TestBroker()
+        val model = PairingViewModel(source(parse = {
+            """{"base_url":"","pairing_token":"sample","relay_url":"https://redline-relay.croutonhq.com","relay_session":"sample","desktop_key":"sample"}"""
+        }), settings, dispatcher)
+        model.connectHosted(broker)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertTrue(model.hosted.value != null)
+        assertFalse(model.state.value.isPaired)
+        assertEquals(0, settings.pairingTransactions)
+        model.leaveDemo()
+        assertNull(model.hosted.value)
+        assertTrue(broker.released.await(3, java.util.concurrent.TimeUnit.SECONDS))
+    }
+
+    @Test fun hostedSessionRefusesDirectEndpointsAndOffersOfflineFallback() = runTest(dispatcher) {
+        val broker = TestBroker()
+        var redeemed = false
+        val model = PairingViewModel(source(redeem = { redeemed = true; "sample" }), FakeSettings(), dispatcher)
+        model.connectHosted(broker)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertFalse(redeemed)
+        assertNull(model.hosted.value)
+        assertEquals(0L, broker.released.count)
+        assertTrue(model.state.value.error.orEmpty().contains("Explore demo"))
+        model.explore()
+        assertTrue(model.demo.value != null)
     }
 
     @Before fun setUp() = Dispatchers.setMain(dispatcher)

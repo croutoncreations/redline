@@ -76,7 +76,7 @@ internal fun HelpLinks() {
 }
 
 @Composable
-fun PairingScreen(state: PairingUiState, onExplore: () -> Unit, onScanned: (String) -> Unit) {
+fun PairingScreen(state: PairingUiState, onExplore: () -> Unit, onHosted: (() -> Unit)?, onScanned: (String) -> Unit) {
     val context = LocalContext.current
     var scanning by remember { mutableStateOf(false) }
     var paste by remember { mutableStateOf(false) }
@@ -161,6 +161,10 @@ fun PairingScreen(state: PairingUiState, onExplore: () -> Unit, onScanned: (Stri
                         Text("Explore demo", color = TextPrimary, fontWeight = FontWeight.Bold)
                     }
                     Text("Try sample accounts and jobs offline. No Mac or account needed.", color = TextMuted)
+                    if (onHosted != null) {
+                        TextButton(onClick = onHosted) { Text("Connect to hosted demo", color = TextPrimary) }
+                        Text("Try a temporary computer over the relay for up to 10 minutes. One visitor at a time. Use sample information only.", color = TextMuted)
+                    }
                 }
                 HelpLinks()
             }
@@ -177,7 +181,6 @@ fun PairingScreen(state: PairingUiState, onExplore: () -> Unit, onScanned: (Stri
  */
 @Composable
 private fun QrScanner(onFailure: () -> Unit, onScanned: (String) -> Unit) {
-    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val executor = remember { Executors.newSingleThreadExecutor() }
     val scanner = remember {

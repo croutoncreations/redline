@@ -3,6 +3,31 @@
 Redline's Android app is distributed through Google Play only. The source remains public
 under Apache-2.0; there is no GitHub APK and no other binary channel to keep in sync.
 
+## Review on a clean install
+
+The standard build includes **Explore demo**. For Play Console → App access, describe pairing
+as restricted and provide these steps after verifying them against the submitted bundle.
+
+> Open Redline and tap Explore demo. No sign-in, Mac, network connection or camera permission
+> is needed. Usage shows sample accounts. Tap a ring for details. In Efficiency, change the
+> history range and open an account. In Queue, select studio, tap Simulate run on a ready job
+> and confirm. Open the result in Runs to inspect its timeline and logs. In Usage, open the
+> menu for account controls and Settings. Leave demo resets all sample changes.
+> To pair a real Mac instead, choose Pair a Device in Redline on the Mac. Scan its code or
+> paste its pairing URL on the welcome screen. Never send a real pairing code to a reviewer.
+
+Check both links on the welcome screen and in Settings. Deny camera permission and verify
+that paste and the demo still work. Rotate during a demo, exit and enter again, then verify
+real pairing, reconnection and unpairing. Use only synthetic data for screenshots.
+
+**Optional hosted review build.** Set `REDLINE_ANDROID_HOSTED_DEMO=true` for Gradle only
+after coordinating the single shared [review seat](../deploy/ios-beta/README.md) with iOS.
+The default tag workflow leaves it off. Verify a connection, a task toggle, a busy response,
+expiry and a fresh connection after Leave demo. The broker supports a subset of actions.
+Use Explore demo for efficiency, account editing, scheduling and firesales. Hosted sessions
+use the production relay with a synthetic desktop and never register push or save a pairing.
+Only mention Connect to hosted demo to reviewers when it appears in the submitted build.
+
 ## One-time Play Console setup
 
 Do these once, before the first upload.
@@ -39,24 +64,16 @@ Do these once, before the first upload.
    - `REDLINE_ANDROID_KEYSTORE_PASSWORD`, `REDLINE_ANDROID_KEY_ALIAS`,
      `REDLINE_ANDROID_KEY_PASSWORD` — from the same keystore.
    - `PLAY_SERVICE_ACCOUNT_JSON` — the full JSON key from step 4, pasted as plain text.
-6. **Publish a privacy policy** at a stable URL (e.g. `redline.croutoncreations.com/privacy`)
-   and enter it in Play Console → App content → Privacy policy. Camera permission alone
-   makes this mandatory.
-7. **Complete the Data Safety form.** Do not assume "no data collected" — verify each answer
-   against Google's current definitions:
-   - The bundled `play-services-mlkit-barcode-scanning` dependency decodes the pairing QR
-     entirely on-device; no frame or decoded value leaves the phone through it. Confirm this
-     against the dependency's current privacy documentation before answering, since Google's
-     collection/sharing definitions and the library's behavior can both change between
-     releases.
-   - When the hosted relay route is used, the phone's IP address and connection timing are
-     visible to Cloudflare as the relay operator, the same way they would be to any network
-     intermediary. This is "app functionality" data under Play's definitions, not personal
-     data the app itself collects — but confirm the current form's category boundaries
-     rather than assuming last year's answer still applies.
-   - The app collects no account, contact, financial, or health data of any kind. It sends
-     no credential to the relay: the desktop is the only side of the connection with a
-     credential to present at all (`docs/relay-entitlement.md`).
+6. **Verify the [privacy policy](https://croutonhq.com/redline/privacy)** and enter its URL
+   in Play Console → App content → Privacy policy. Confirm the
+   [support page](https://croutonhq.com/redline/support) and contact email work.
+7. **Complete Data safety for the actual release build.** Include third-party SDK behavior.
+   Review on-device Play Services barcode scanning, encrypted relay routing and network
+   metadata, and the hosted broker if enabled. The offline demo uses in-memory sample data.
+   The default workflow does not supply Firebase client configuration. For push-enabled builds,
+   review installation IDs, delivery tokens, routing metadata, notification previews and
+   unregister behavior. Verify alerts are opt-in on a fresh installation. Do not infer
+   that no data is collected from the encryption of the desktop connection.
 8. **Prepare listing assets**: 4–8 phone screenshots, a 1024×500 feature graphic, a 512×512
    icon, and short/long descriptions. `tests/dashboard/mobile-screenshots.spec.js` and the
    on-device Compose screenshot tests under `mobile/android/app/src/androidTest` can produce

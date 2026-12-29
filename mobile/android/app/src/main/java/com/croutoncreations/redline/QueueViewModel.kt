@@ -17,7 +17,7 @@ import kotlinx.coroutines.launch
 /** Where queue data and provider controls come from. */
 interface QueueSource {
     fun fetchQueueJson(providerAccountId: String): String
-    fun controlProvider(providerAccountId: String, control2: String)
+    fun controlProvider(providerAccountId: String, control: String)
     fun isUnauthorized(error: Throwable): Boolean
 
     /**
