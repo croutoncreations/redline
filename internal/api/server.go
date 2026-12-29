@@ -1354,13 +1354,13 @@ func (s *Server) listNotifications(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if mobileScoped(r.Context()) {
-			deliveries, err = s.iosDeliveries(r.Context(), afterID, limit)
+			deliveries, err = s.mobileDeliveries(r.Context(), afterID, limit)
 		} else {
 			deliveries, err = s.store.ListNotificationDeliveriesAfter(r.Context(), afterID, limit)
 		}
 	} else {
 		if mobileScoped(r.Context()) {
-			s.iosLatestDelivery(w, r)
+			s.mobileLatestDelivery(w, r)
 			return
 		}
 		deliveries, err = s.store.ListNotificationDeliveries(r.Context(), limit)

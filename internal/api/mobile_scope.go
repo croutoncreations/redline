@@ -2,12 +2,12 @@ package api
 
 import (
 	"context"
-	"github.com/croutoncreations/redline/internal/decision"
 	"net/http"
 	"path"
 	"strings"
 
 	"github.com/croutoncreations/redline/internal/config"
+	"github.com/croutoncreations/redline/internal/decision"
 	"github.com/croutoncreations/redline/internal/domain"
 )
 
@@ -17,6 +17,7 @@ type androidScopeKey struct{}
 
 func androidScoped(ctx context.Context) bool { return ctx.Value(androidScopeKey{}) == true }
 func mobileScoped(ctx context.Context) bool  { return androidScoped(ctx) || iosScopedContext(ctx) }
+
 func (s *Server) serveAndroid(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if path.Clean(r.URL.Path) != r.URL.Path || strings.Contains(strings.ToLower(r.URL.EscapedPath()), "%2f") {
@@ -37,7 +38,7 @@ func (s *Server) serveAndroid(w http.ResponseWriter, r *http.Request) {
 }
 
 func desktopOnlyUsage(p config.Provider) bool {
-	return iosRestricted(p.Provider) || p.IsAPICredits() || p.IsMuse()
+	return iosRestricted(p.Provider)
 }
 
 func mobileReadingAllowed(p config.Provider, snapshot decision.UsageSnapshot) bool {

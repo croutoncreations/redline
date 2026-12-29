@@ -89,7 +89,8 @@ jobs:
           REDLINE_VERSION: ${{ steps.version.outputs.name }}
         run: |
           : "${REDLINE_GOOGLE_SERVICES_B64:?Missing Firebase client configuration}"
-          export REDLINE_GOOGLE_SERVICES_JSON="$(mktemp "$RUNNER_TEMP/redline-firebase.XXXXXX")"
+          REDLINE_GOOGLE_SERVICES_JSON="$(mktemp "$RUNNER_TEMP/redline-firebase.XXXXXX")"
+          export REDLINE_GOOGLE_SERVICES_JSON
           trap 'rm -f "$REDLINE_GOOGLE_SERVICES_JSON"' EXIT
           printf '%s' "$REDLINE_GOOGLE_SERVICES_B64" | base64 --decode > "$REDLINE_GOOGLE_SERVICES_JSON"
           unset REDLINE_GOOGLE_SERVICES_B64

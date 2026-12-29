@@ -141,3 +141,26 @@ func TestIOSAccountMutationsPreserveMixedDesktop(t *testing.T) {
 		t.Fatal("hidden account changed")
 	}
 }
+
+func TestAndroidScopeNotificationProvenance(t *testing.T) {
+	s, db, _ := liveServer(t)
+	p := s.config.Providers["other"]
+	p.CodexAppServer = true
+	s.config.Providers["other"] = p
+	for _, e := range []domain.NotificationEvent{
+		{Type: domain.EventResetExpiring, ProviderAccountID: "other", Message: "old collector"},
+		{Type: domain.EventResetExpiring, ProviderAccountID: "main", Message: "private credit"},
+		{Type: domain.EventResetExpiring, ProviderAccountID: "other", Message: "supported credit", Data: map[string]string{"collector": "codex-app-server"}},
+		{Type: domain.EventResetAnnounced, Message: "public announcement"},
+	} {
+		b, _ := json.Marshal(e)
+		if _, err := db.CreateNotificationDelivery(t.Context(), e.Type, b, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := send(t, s, "GET", "/v1/android/notifications?after_id=0&limit=2", "")
+	b := w.Body.String()
+	if w.Code != 200 || strings.Contains(b, "private credit") || strings.Contains(b, "old collector") || !strings.Contains(b, "supported credit") || !strings.Contains(b, "public announcement") {
+		t.Fatalf("wrong mobile deliveries: %s", b)
+	}
+}
