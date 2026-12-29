@@ -169,6 +169,7 @@ DMG and its cask are produced locally. See [Releasing](docs/releasing.md).
 
 - Keep pull requests focused; one behavior change per PR is easiest to review.
 - Add or update tests for behavior you change.
-- Update `CHANGELOG.md` under `[Unreleased]` for user-visible changes.
+- Add a changelog fragment in `changelog.d/<slug>.<added|changed|fixed|removed>.md` (see
+  `changelog.d/README.md`) for user-visible changes instead of editing `CHANGELOG.md` directly.
 - Run the Go suite before opening a PR, plus the Playwright or relay suite if you changed the
   dashboard or relay.

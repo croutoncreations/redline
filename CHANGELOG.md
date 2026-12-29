@@ -64,6 +64,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   missing the others. The new channels start on, even if you had turned **Jobs** or **Resets** off.
   Job, scheduler and primer alerts now have a `title`, on phones and in hook payloads.
 
+- Google Antigravity quota resets can be monitored like Codex ones. `reset_signals.antigravity`
+  (`enabled`, `notify`, `firesale: off|notify|auto`) reads geminireset.com, antigravityreset.app
+  and costgoat.com,
+  sends `reset.announced`, and can run a firesale on the Antigravity pools the reset covers. These
+  resets are posted as they roll out, so the firesale runs only on accounts whose own usage shows the
+  reset has not reached them yet. It stops when the reset lands, or two hours after the post. It is
+  off by default, and the existing `reset_signals` keys still mean Codex. `redline reset preview` and
+  `redline reset firesale start|stop` accept `--provider antigravity`.
+
 - Start five-hour windows on a schedule or after each reset from the dashboard or CLI. The optional window primer supports Claude Code and Antigravity’s shared Claude and GPT pool.
 
 ### Changed
@@ -126,6 +135,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Fixed
 
 - Redline for Raycast no longer cuts an emoji in half when its AI tools shorten a long job title or scheduling reason.
+- iPhone and iPad alerts keep Redline's own wording. A sample announcement says it is a sample instead of reading like a real Codex reset, and an announcement you can start a firesale from says so again.
 - Antigravity usage no longer stops updating while a quota reset lands. A remaining fraction slightly above 1 now reads as full instead of failing the whole reading, and a rejected value is named in the error.
 - `redline status`, `redline decision` and the MCP provider status tool now call Cursor's account window monthly, as the dashboard and apps do, instead of weekly.
 - `redline run list`, `run show`, `task list`, `profile list`, `scheduler status`, `account list` and `account discover` now reject extra arguments. Before, they were silently ignored, so `redline run list --limit 200` printed the default 50 runs and reported success. `--json` is still accepted.

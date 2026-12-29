@@ -130,11 +130,13 @@ type Server struct {
 	legacyDeviceID          string
 	resetSignalMu           sync.Mutex
 	resetPollMu             sync.Mutex
-	resetSignalState        resetsignal.State
-	resetNextRead           map[string]time.Time
-	resetDeferred           map[string]resetsignal.SourceError
-	resetLastResults        map[string]resetsignal.SourceResult
-	discovery               HarnessDiscoverer
+	// resetSignalState is Codex's; antigravitySignalState is Antigravity's.
+	resetSignalState       resetsignal.State
+	antigravitySignalState resetsignal.State
+	resetNextRead          map[string]time.Time
+	resetDeferred          map[string]resetsignal.SourceError
+	resetLastResults       map[string]resetsignal.SourceResult
+	discovery              HarnessDiscoverer
 	// cursorAccounts confirms the Cursor CLI and app share one account
 	// before a Cursor account's usage is read.
 	cursorAccounts cursorusage.AccountCheck
@@ -483,7 +485,7 @@ func newServer(
 	resetInterval, _ := cfg.ResetSignalsInterval()
 	server.resetSignalFetcher = resetsignal.Fetcher{Now: now}
 	server.resetSignalSleep = waitResetSignalStartup
-	server.resetSignalLoop = autoscheduler.NewLoop(cfg.ResetSignals.Enabled, resetInterval, []string{"global"}, server.pollResetSignals)
+	server.resetSignalLoop = autoscheduler.NewLoop(cfg.ResetSignalsEnabled(), resetInterval, resetsignal.Providers(), server.pollResetSignals)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/reset-signals", server.resetSignals)
 	mux.HandleFunc("POST /v1/reset-signals/firesale", server.resetSignalFiresale)
@@ -1290,7 +1292,7 @@ func (s *Server) StartScheduler(ctx context.Context) {
 			s.cursorUsage.Run(ctx)
 		}()
 	}
-	if s.cfg().ResetSignals.Enabled {
+	if s.cfg().ResetSignalsEnabled() {
 		s.loopWorkers.Add(1)
 		go func() { defer s.loopWorkers.Done(); s.runResetSignals(ctx) }()
 	}

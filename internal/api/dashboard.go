@@ -107,8 +107,8 @@ type dashboardProvider struct {
 	// and the weekly floors it waits for as the reset nears. The decision
 	// alone said "waiting" and not where the line was.
 	Scheduling *dashboardScheduling `json:"scheduling,omitempty"`
-	// PendingReset is a publicly announced Codex reset with a deadline that
-	// has not landed yet. It is tracker evidence about a global reset, not
+	// PendingReset is a publicly announced reset of this account's provider
+	// with a deadline that has not landed yet. It is tracker evidence, not
 	// proof this account will refill; usage telemetry stays the authority.
 	PendingReset *dashboardPendingReset `json:"pending_reset,omitempty"`
 }
@@ -129,9 +129,10 @@ type dashboardPendingReset struct {
 }
 
 // pendingResetFor returns the timed, not-yet-landed announcement that applies
-// to a provider account, or nil. Only Codex resets are announced this way.
-func pendingResetFor(state *resetsignal.State, id, provider string, now time.Time) *dashboardPendingReset {
-	if state == nil || !strings.EqualFold(strings.TrimSpace(provider), "codex") || !usableFiresaleAnnouncement(state.Announcement, now) {
+// to a provider account, or nil.
+func pendingResetFor(state *resetsignal.State, id string, provider config.Provider, now time.Time) *dashboardPendingReset {
+	state = state.For(resetSignalProvider(provider))
+	if state == nil || !usableFiresaleAnnouncement(state.Announcement, now) || !resetAppliesTo(*state.Announcement, provider) {
 		return nil
 	}
 	a := state.Announcement
@@ -543,7 +544,7 @@ func (s *Server) buildDashboard(ctx context.Context, fields map[string]bool) (da
 		// Per-provider scheduler entries can carry private decisions and errors.
 		result.Scheduler = scheduler.Status{Enabled: result.Scheduler.Enabled}
 	}
-	if s.cfg().ResetSignals.Enabled {
+	if s.cfg().ResetSignalsEnabled() {
 		state := s.ResetSignalState()
 		result.ResetSignal = &state
 	}
@@ -727,7 +728,7 @@ func (s *Server) buildDashboard(ctx context.Context, fields map[string]bool) (da
 		if policyMissing {
 			item.Error = fmt.Sprintf("Dispatch held: %v. Choose another dispatch policy.", selectionErr)
 		}
-		item.PendingReset = pendingResetFor(result.ResetSignal, id, configured.Provider, s.now())
+		item.PendingReset = pendingResetFor(result.ResetSignal, id, configured, s.now())
 		item.AccountStatus = accountStatus(item)
 		if configured.IsDuet() && item.Snapshot != nil && !item.SnapshotStale {
 			item.DisplayBalance = duet.Balance(*item.Snapshot)
