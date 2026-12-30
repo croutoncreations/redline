@@ -113,11 +113,11 @@ object CarouselFixtures {
         personal.copy(accountCount = 3),
         client.copy(
             stale = true, accountStatus = "stale", accountIndex = 2, accountCount = 3,
-            staleReason = "Signed out in OpenUsage · sign this account in to OpenUsage on your Mac",
+            staleReason = "Signed out in OpenUsage · sign this account in to OpenUsage on your computer",
         ),
         side.copy(
             accountStatus = "signed_out", stale = true, accountIndex = 3, accountCount = 3,
-            staleReason = "Claude Code is signed out · run claude auth login on your Mac",
+            staleReason = "Claude Code is signed out · run claude auth login on your computer",
         ),
     )
 

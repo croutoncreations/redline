@@ -1209,7 +1209,7 @@ func runRelay(client apiclient.Client, args []string, stdout, stderr io.Writer) 
 	case "signin":
 		flags := flag.NewFlagSet("relay signin", flag.ContinueOnError)
 		flags.SetOutput(stderr)
-		label := flags.String("label", "", "name shown for this Mac on your Crouton HQ account")
+		label := flags.String("label", "", "name shown for this computer on your Crouton HQ account")
 		noBrowser := flags.Bool("no-browser", false, "print the sign-in link instead of opening it")
 		if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
 			return 1

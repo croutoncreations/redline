@@ -74,7 +74,7 @@ func renderAccounts(payload accountsPayload) AccountsView {
 		if account.Label == "" {
 			account.Label = item.ID
 		}
-		account.Reads = "Default " + displayProvider(item.Provider) + " login on the Mac"
+		account.Reads = "Default " + displayProvider(item.Provider) + " login on the computer"
 		if item.OpenUsageCard != "" && !strings.EqualFold(item.OpenUsageCard, item.Provider) {
 			account.Reads = "OpenUsage card " + item.OpenUsageCard
 		} else if strings.EqualFold(item.OpenUsageCard, item.Provider) {
@@ -108,11 +108,11 @@ func displayProvider(provider string) string {
 func accountState(pending string, disabled bool, status string) (string, string) {
 	switch pending {
 	case "add", "enable", "change":
-		return "Saved · restart Redline on the Mac to apply", "warn"
+		return "Saved · restart Redline on the computer to apply", "warn"
 	case "disable":
-		return "Turning off · restart Redline on the Mac to apply", "warn"
+		return "Turning off · restart Redline on the computer to apply", "warn"
 	case "remove":
-		return "Removing · restart Redline on the Mac to apply", "warn"
+		return "Removing · restart Redline on the computer to apply", "warn"
 	}
 	if disabled {
 		return "Off", "muted"

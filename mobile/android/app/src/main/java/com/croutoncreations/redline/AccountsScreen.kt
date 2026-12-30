@@ -93,7 +93,7 @@ fun AccountsScreen(
             }
             if (state.view?.restartRequired == true) {
                 Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp)) {
-                    Notice("Saved. Restart Redline on your Mac to apply account changes.", Warn, null)
+                    Notice("Saved. Restart Redline on your computer to apply account changes.", Warn, null)
                 }
             }
             when {
@@ -132,7 +132,7 @@ fun AccountsScreen(
                             ActionChip("Link another Claude account") { onDiscover("claude") }
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                "Sign in to each Claude account in OpenUsage on your Mac first. Redline never asks " +
+                                "Sign in to each Claude account in OpenUsage on your computer first. Redline never asks " +
                                     "for a password or token, and never moves work between accounts: a task runs on " +
                                     "the account its profile names.",
                                 color = TextMuted, fontSize = 11.sp,
@@ -203,7 +203,7 @@ fun AccountsScreen(
             text = {
                 Text(
                     "Redline stops watching this account and forgets its name. Banked resets can expire unused. " +
-                        "Its usage history stays on the Mac. Nothing is signed out. Accounts that task profiles " +
+                        "Its usage history stays on the computer. Nothing is signed out. Accounts that task profiles " +
                         "use can only be switched off.",
                     color = TextMuted, fontSize = 13.sp,
                 )
@@ -283,7 +283,7 @@ private fun AccountCard(account: AccountEntry, onRename: () -> Unit, onToggle: (
                     ActionChip("Remove", danger = true, onClick = onRemove)
                 }
             } else {
-                Text("Still in the Mac's Redline config file. The Redline log there says why.", color = TextMuted, fontSize = 11.sp)
+                Text("Still in the Redline config file on your computer. Check the log there for details.", color = TextMuted, fontSize = 11.sp)
             }
         }
     }

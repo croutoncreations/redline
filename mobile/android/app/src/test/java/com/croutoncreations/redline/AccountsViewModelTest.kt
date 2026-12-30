@@ -23,7 +23,7 @@ class AccountsViewModelTest {
     @After fun tearDown() = Dispatchers.resetMain()
 
     private val listJson = """{"restart_required":false,"accounts":[
-        {"id":"claude-main","provider":"claude","label":"Personal","reads":"Default Claude login on the Mac",
+        {"id":"claude-main","provider":"claude","label":"Personal","reads":"Default Claude login on the computer",
          "editable":false,"running":true,"state":"Up to date","tone":"good","sign_in":"Run claude auth login."}]}"""
 
     private class Fake(val list: String) : AccountsSource {
