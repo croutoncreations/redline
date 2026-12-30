@@ -211,3 +211,14 @@ func TestAndroidScopeFiltersCollectorsAcrossAccounts(t *testing.T) {
 		t.Fatal("desktop data lost")
 	}
 }
+
+func TestAndroidScopeClaudeProfileGuidance(t *testing.T) {
+	s, _, _ := liveServer(t)
+	s.config.Providers["secondary"] = config.Provider{Provider: "claude", ClaudeConfigDir: "/private/example-profile"}
+	for _, path := range []string{"/v1/accounts", "/v1/android/accounts"} {
+		w := send(t, s, "GET", path, "")
+		if w.Code != 200 || !strings.Contains(w.Body.String(), "secondary") || strings.Contains(w.Body.String(), "example-profile") != (path == "/v1/accounts") {
+			t.Fatalf("incorrect profile visibility for %s (status %d)", path, w.Code)
+		}
+	}
+}

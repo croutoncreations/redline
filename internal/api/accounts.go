@@ -735,6 +735,7 @@ func (response accountsResponse) forAndroid() accountsResponse {
 		a.LastError, a.ClaudeConfigDir, a.OpenUsageURL = "", "", ""
 		if strings.EqualFold(a.Provider, "claude") {
 			a.Status = ""
+			a.SignIn = "Sign in to this Claude account on the computer running Redline."
 		}
 		visible.Accounts = append(visible.Accounts, a)
 		visible.RestartRequired = visible.RestartRequired || a.Pending != ""

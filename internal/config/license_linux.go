@@ -20,11 +20,17 @@ func (s relayKeyring) vault(ctx context.Context, op vaultOperation, value string
 		collection = "org.freedesktop.Secret.Collection"
 		item       = "org.freedesktop.Secret.Item"
 	)
-	bus, err := dbus.ConnectSessionBus(dbus.WithContext(ctx))
+	bus, err := dbus.SessionBusPrivateNoAutoStartup(dbus.WithContext(ctx))
 	if err != nil {
 		return "", err
 	}
 	defer bus.Close()
+	if err := bus.Auth(nil); err != nil {
+		return "", err
+	}
+	if err := bus.Hello(); err != nil {
+		return "", err
+	}
 	svc := bus.Object(name, root)
 	var paths []dbus.ObjectPath
 	var collections dbus.Variant
