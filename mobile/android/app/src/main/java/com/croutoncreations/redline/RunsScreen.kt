@@ -65,6 +65,7 @@ fun RunsScreen(
     onDismissDispatch: () -> Unit,
     onSelectStream: (RunSummary, String) -> Unit = { _, _ -> },
     onControlTask: (String, String) -> Unit = { _, _ -> },
+    demo: Boolean = false,
 ) {
     var selected by remember { mutableStateOf<RunSummary?>(null) }
     var showTasks by remember { mutableStateOf(false) }
@@ -74,9 +75,9 @@ fun RunsScreen(
 
     Surface(color = Background, modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            RunsHeader(state, onRunNow = { showTasks = true })
+            RunsHeader(state, demo, onRunNow = { showTasks = true })
 
-            state.lastDispatch?.let { DispatchBanner(it, onDismissDispatch) }
+            state.lastDispatch?.let { DispatchBanner(it, demo, onDismissDispatch) }
 
             when {
                 state.loading && !state.hasData -> CenteredSpinner()
@@ -129,7 +130,7 @@ fun RunsScreen(
                 )
             } else {
                 DispatchConfirm(
-                    task = pending,
+                    task = pending, demo = demo,
                     onCancel = { confirming = null },
                     onConfirm = {
                         confirming = null
@@ -149,19 +150,19 @@ fun RunsScreen(
  * mis-tap has a cost that is not trivially undone.
  */
 @Composable
-private fun DispatchConfirm(task: TaskSummary, onCancel: () -> Unit, onConfirm: () -> Unit) {
+private fun DispatchConfirm(task: TaskSummary, demo: Boolean, onCancel: () -> Unit, onConfirm: () -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
             .padding(bottom = 28.dp),
     ) {
-        Text("Run this task now?", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Text(if (demo) "Simulate this task?" else "Run this task now?", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(6.dp))
         Text(task.name.ifBlank { task.id }, color = TextPrimary, fontSize = 14.sp)
         Spacer(Modifier.height(2.dp))
         Text(
-            "This spends provider capacity. The scheduler can still hold it back.",
+            dispatchExplanation(demo),
             color = TextMuted,
             fontSize = 12.sp,
         )
@@ -179,7 +180,7 @@ private fun DispatchConfirm(task: TaskSummary, onCancel: () -> Unit, onConfirm: 
             )
             Spacer(Modifier.width(10.dp))
             Text(
-                "Run now",
+                if (demo) "Simulate run" else "Run now",
                 color = Accent,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
@@ -194,7 +195,7 @@ private fun DispatchConfirm(task: TaskSummary, onCancel: () -> Unit, onConfirm: 
 }
 
 @Composable
-private fun RunsHeader(state: RunsUiState, onRunNow: () -> Unit) {
+private fun RunsHeader(state: RunsUiState, demo: Boolean, onRunNow: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -215,7 +216,7 @@ private fun RunsHeader(state: RunsUiState, onRunNow: () -> Unit) {
                 Spacer(Modifier.width(12.dp))
             }
             Text(
-                "Run now",
+                if (demo) "Simulate run" else "Run now",
                 color = Accent,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
@@ -584,7 +585,7 @@ private fun TaskPicker(
  * get different colours and the scheduler's own reason is shown verbatim.
  */
 @Composable
-private fun DispatchBanner(result: DispatchView, onDismiss: () -> Unit) {
+private fun DispatchBanner(result: DispatchView, demo: Boolean, onDismiss: () -> Unit) {
     val tone = if (result.started) Good else Warn
     Row(
         Modifier
@@ -597,6 +598,7 @@ private fun DispatchBanner(result: DispatchView, onDismiss: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(
                 when {
+                    result.started && demo -> "Simulation started"
                     result.started -> "Run started"
                     result.refused -> "Not run"
                     else -> "Held back"
@@ -636,7 +638,8 @@ private fun RunsFailure(failure: UsageUiState.Failure, onRetry: () -> Unit) {
                     UsageUiState.Failure.UNREACHABLE -> "Cannot reach Redline"
                     UsageUiState.Failure.ENTITLEMENT_REFUSED ->
                         "Remote access needs a current subscription"
-                    UsageUiState.Failure.HOST_OFFLINE -> "Your Mac is not connected to the relay"
+                    UsageUiState.Failure.HOST_OFFLINE -> "Your computer is not connected to the relay"
+                    UsageUiState.Failure.UPDATE_REQUIRED -> "Update Redline on your computer"
                     UsageUiState.Failure.TOO_MANY_PHONES -> "Too many phones are connected"
                 },
                 color = TextPrimary,
@@ -650,6 +653,7 @@ private fun RunsFailure(failure: UsageUiState.Failure, onRetry: () -> Unit) {
                     UsageUiState.Failure.ENTITLEMENT_REFUSED ->
                         "Renew to use the relay. Your own network still works."
                     UsageUiState.Failure.HOST_OFFLINE -> "Check that Redline is running there."
+                    UsageUiState.Failure.UPDATE_REQUIRED -> "Install the latest desktop version, then tap to retry."
                     UsageUiState.Failure.TOO_MANY_PHONES -> "Disconnect one, then tap to retry."
                 },
                 color = TextMuted,
@@ -685,3 +689,8 @@ private fun RunsPreview() {
         onDispatch = {}, onDismissDispatch = {},
     )
 }
+
+
+internal fun dispatchExplanation(demo: Boolean) = if (demo)
+    "This adds a sample run to Runs. No command will execute or use provider capacity."
+else "This spends provider capacity. The scheduler can still hold it back."

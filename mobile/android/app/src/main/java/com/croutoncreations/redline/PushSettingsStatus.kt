@@ -9,5 +9,5 @@ internal fun pushSettingsStatus(pushEnabled: Boolean, enabled: Boolean, permissi
     !permission -> "Permission needed: tap to allow"
     result == null -> "Couldn't register: registration pending"
     result.error != null -> "Couldn't register: ${result.error.lineSequence().joinToString(" ").take(90)}"
-    else -> "On · this phone is registered with your Mac"
+    else -> "On · this phone is registered with your computer"
 }

@@ -23,9 +23,13 @@ import core.Core
  * HTTP client would need its own allowance. Phase 3 moves this traffic inside
  * an encrypted session, which removes the question.
  */
-class CoreClientHolder(private val settings: RedlineSettings) {
+class CoreClientHolder private constructor(private val settings: ClientCredentials, private val review: Boolean) {
+    constructor(settings: ClientCredentials) : this(settings, false)
 
     companion object {
+        // The synthetic broker serves the same restricted API used by the iPhone demo.
+        internal fun forReview(credentials: PairingConfiguration) = CoreClientHolder(credentials, true)
+
         private const val TAG = "RedlineRelay"
         private var shared: CoreClientHolder? = null
 
@@ -55,6 +59,7 @@ class CoreClientHolder(private val settings: RedlineSettings) {
             return existing
         }
         val created = Core.newClient(current.first, current.second)
+        if (review) created.enableIOSScope() else created.enableAndroidScope()
         // Installed on every client, so fallback cannot be present on one
         // screen and missing on another. The core calls this only after a
         // direct transport failure; an HTTP error means the desktop answered
@@ -76,7 +81,7 @@ class CoreClientHolder(private val settings: RedlineSettings) {
         override fun do_(method: String, path: String, body: String): String {
             val relay = relayClient()
             if (relay == null) {
-                Log.w(TAG, "relay fallback for $method $path: nothing to dial (configured=${settings.relayConfigured})")
+                Log.w(TAG, "No relay available")
                 throw IllegalStateException("no relay is paired")
             }
             return try {
@@ -89,10 +94,10 @@ class CoreClientHolder(private val settings: RedlineSettings) {
                 // what raced: one holder serves three view models, each
                 // refreshing on its own thread.
                 relay.answer(method, path, body).also {
-                    Log.i(TAG, "relay carried $method $path: ${it.take(3)} ${it.length} bytes")
+                    Log.i(TAG, "Relay response: ${it.length} bytes")
                 }
             } catch (error: Exception) {
-                Log.w(TAG, "relay request $method $path failed: ${error.message}")
+                Log.w(TAG, "Relay request failed")
                 // Only a genuine transport or crypto failure reaches here.
                 // Noise sessions do not resume: once a frame fails, every later
                 // frame on that session fails too, so discard it and let the
@@ -136,13 +141,13 @@ class CoreClientHolder(private val settings: RedlineSettings) {
             ).also {
                 it.setAuthToken(settings.token)
                 relay = it
-                Log.i(TAG, "relay session established via ${settings.relayUrl}")
+                Log.i(TAG, "Relay session established")
             }
         } catch (error: Exception) {
-            // The dial reason must reach both the log and the caller. Swallowing
+            // The dial reason must reach the caller. Swallowing
             // it here made an expired entitlement indistinguishable from an
             // unconfigured relay, so the renewal UI could never be reached.
-            Log.w(TAG, "relay dial to ${settings.relayUrl} failed: ${error.message}")
+            Log.w(TAG, "Relay dial failed")
             throw error
         }
     }
@@ -202,6 +207,11 @@ class CoreClientHolder(private val settings: RedlineSettings) {
     fun isTooManyPhones(error: Throwable): Boolean {
         val exception = error as? Exception ?: return false
         return runCatching { Core.isTooManyPhones(exception) }.getOrDefault(false)
+    }
+
+    fun isAndroidUpgradeRequired(error: Throwable): Boolean {
+        val exception = error as? Exception ?: return false
+        return runCatching { Core.isAndroidUpgradeRequired(exception) }.getOrDefault(false)
     }
 
     /** Reports whether an error means the credential was rejected. */

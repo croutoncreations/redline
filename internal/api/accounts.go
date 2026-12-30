@@ -82,14 +82,14 @@ type accountRequest struct {
 	// which local login the service reads and which login dispatched runs
 	// use, and phones reach this API through Tailscale Serve and the relay,
 	// which both arrive on loopback. Profiles are bound only by
-	// `redline account add-profile` on the Mac, which edits the accounts
+	// `redline account add-profile` on the computer, which edits the accounts
 	// file directly.
 	ClaudeConfigDir *string `json:"claude_config_dir,omitempty"`
 	Disabled        *bool   `json:"disabled,omitempty"`
 }
 
 // errProfileOverHTTP is the refusal for a claude_config_dir sent to the API.
-var errProfileOverHTTP = "claude_config_dir can only be set on the Mac running Redline, with `redline account add-profile`"
+var errProfileOverHTTP = "claude_config_dir can only be set on the computer running Redline, with `redline account add-profile`"
 
 // signInGuidance is the owner-facing setup text for a provider account.
 func signInGuidance(provider, card string, profileDir ...string) string {
@@ -101,23 +101,23 @@ func signInGuidance(provider, card string, profileDir ...string) string {
 	case "claude":
 		if len(profileDir) > 0 && strings.TrimSpace(profileDir[0]) != "" {
 			dir := config.DisplayClaudeConfigDir(profileDir[0])
-			return "Reads the Claude Code profile in " + dir + " on the Mac running Redline, read-only. " +
+			return "Reads the Claude Code profile in " + dir + " on the computer running Redline, read-only. " +
 				"To connect it, sign in there yourself with `CLAUDE_CONFIG_DIR=" + dir + " claude auth login`; " +
 				"Redline never asks for a password or token, and never refreshes or copies that profile's login."
 		}
 		if card == "" || strings.EqualFold(card, "claude") {
-			return "Uses the Claude account signed in to Claude Code (or OpenUsage's default Claude card) on the Mac running Redline. " +
+			return "Uses the Claude account signed in to Claude Code (or OpenUsage's default Claude card) on the computer running Redline. " +
 				"To connect it, sign in there yourself with `claude auth login`; Redline never asks for a password or token."
 		}
-		return "Reads OpenUsage card " + card + ". Sign in to this Claude account in OpenUsage on the Mac running Redline " +
+		return "Reads OpenUsage card " + card + ". Sign in to this Claude account in OpenUsage on the computer running Redline " +
 			"(OpenUsage › Settings › Accounts), then run `redline account discover claude` to confirm the card reports usage. " +
 			"Redline never asks for a password or token."
 	case "codex":
-		return "Uses the Codex login on the Mac running Redline. Sign in there yourself with `codex login`."
+		return "Uses the Codex login on the computer running Redline. Sign in there yourself with `codex login`."
 	case config.ProviderAntigravity:
-		return "Reads Google Antigravity quota through the agy CLI signed in on the Mac running Redline (`agy usage --json`). " +
+		return "Reads Google Antigravity quota through the agy CLI signed in on the computer running Redline (`agy usage --json`). " +
 			"Sign in there yourself with `agy login`; Redline never asks for a password or token and never calls Antigravity itself. " +
-			"Add accounts with `redline account add-antigravity` on that Mac."
+			"Add accounts with `redline account add-antigravity` on that computer."
 	case config.ProviderAPICredits:
 		return "Reads the OpenAI API credit grants of the linked organization with a platform session key, and runs pi and command jobs with " +
 			"that organization's API key. On the machine running Redline, paste the Authorization value of the credit_grants request from " +
@@ -130,7 +130,7 @@ func signInGuidance(provider, card string, profileDir ...string) string {
 			"sk-ant-api… workspace key, from the linked Console org and scoped to one workspace (ideally a dedicated redline workspace " +
 			"with a spend limit) into `redline account set-api-key ID`. Keys are stored on that machine only and never sent to phones."
 	default:
-		return "Sign in with the provider's own app or CLI on the Mac running Redline."
+		return "Sign in with the provider's own app or CLI on the computer running Redline."
 	}
 }
 
@@ -152,6 +152,8 @@ func (s *Server) listAccounts(w http.ResponseWriter, r *http.Request) {
 	}
 	if iosScoped(r) {
 		response = response.forIOS()
+	} else if androidScoped(r.Context()) {
+		response = response.forAndroid()
 	}
 	writeJSON(w, http.StatusOK, response)
 }
@@ -253,7 +255,7 @@ func (s *Server) createAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	account := config.ManagedAccount{ID: strings.TrimSpace(request.ID), Provider: strings.ToLower(strings.TrimSpace(request.Provider))}
-	if iosScoped(r) && account.Provider != "codex" {
+	if (iosScoped(r) && account.Provider != "codex") || (androidScoped(r.Context()) && !androidAccountVisible(account.Provider)) {
 		http.NotFound(w, r)
 		return
 	}
@@ -311,6 +313,11 @@ func (s *Server) createAccount(w http.ResponseWriter, r *http.Request) {
 		account.MuseIdentity = identity
 	}
 	applyAccountRequest(&account, request)
+	// New native accounts use the CLI. Existing accounts and explicit
+	// OpenUsage cards keep their collector until the owner switches it.
+	if account.Provider == "codex" && account.UsageSource == "native" && (account.OpenUsageCard == "" || account.OpenUsageCard == "codex") {
+		account.CodexAppServer = true
+	}
 	if request.DuetBeta != (account.Provider == "duet") {
 		writeJSON(w, http.StatusBadRequest, problem{Error: "Claude Duet requires explicit opt-in with duet_beta=true. " + duet.Guidance})
 		return
@@ -394,7 +401,7 @@ func (s *Server) updateAccount(w http.ResponseWriter, r *http.Request) {
 		}
 		for index := range saved {
 			if saved[index].ID == id {
-				if iosScoped(r) && iosRestricted(saved[index].Provider) {
+				if hiddenMobileAccount(r, saved[index].Provider) {
 					return nil, errAccountNotFound
 				}
 				applyAccountRequest(&saved[index], request)
@@ -441,7 +448,7 @@ func (s *Server) deleteAccount(w http.ResponseWriter, r *http.Request) {
 		}
 		for index := range saved {
 			if saved[index].ID == id {
-				if iosScoped(r) && iosRestricted(saved[index].Provider) {
+				if hiddenMobileAccount(r, saved[index].Provider) {
 					return nil, errAccountNotFound
 				}
 				return append(saved[:index], saved[index+1:]...), nil
@@ -482,9 +489,9 @@ func (s *Server) mutateAccounts(w http.ResponseWriter, r *http.Request, status i
 		writeError(w, err)
 		return
 	}
-	if iosScoped(r) {
+	if mobileScoped(r.Context()) {
 		id := r.PathValue("account")
-		if p, exists := s.cfg().Providers[id]; exists && iosRestricted(p.Provider) {
+		if p, exists := s.cfg().Providers[id]; exists && hiddenMobileAccount(r, p.Provider) {
 			http.NotFound(w, r)
 			return
 		}
@@ -505,14 +512,14 @@ func (s *Server) mutateAccounts(w http.ResponseWriter, r *http.Request, status i
 			return nil
 		})
 	}
-	if iosScoped(r) && err != nil {
+	if mobileScoped(r.Context()) && err != nil {
 		// Validation covers the whole file, including accounts absent from iOS.
 		// Avoid returning other accounts' names or the config file path.
 		if errors.Is(err, errAccountNotFound) {
 			http.NotFound(w, r)
 			return
 		}
-		writeJSON(w, http.StatusConflict, problem{Code: "account_conflict", Error: "Could not apply this account change. Check your account settings on the Mac."})
+		writeJSON(w, http.StatusConflict, problem{Code: "account_conflict", Error: "Could not apply this account change. Check your account settings on the computer."})
 		return
 	}
 	switch {
@@ -536,6 +543,8 @@ func (s *Server) mutateAccounts(w http.ResponseWriter, r *http.Request, status i
 	}
 	if iosScoped(r) {
 		response = response.forIOS()
+	} else if androidScoped(r.Context()) {
+		response = response.forAndroid()
 	}
 	writeJSON(w, status, response)
 }
@@ -573,7 +582,7 @@ func (s *Server) discoverAccounts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := discoverResponse{Provider: provider, Source: url, Cards: []discoveredCard{},
-		Hint: "Sign in to more " + provider + " accounts in OpenUsage on this Mac to see them here. Redline never signs in for you."}
+		Hint: "Sign in to more " + provider + " accounts in OpenUsage on this computer to see them here. Redline never signs in for you."}
 	if s.cfg().DemoScenario != "" {
 		// Never show this computer's real cards in a demo.
 		writeJSON(w, http.StatusOK, response)
@@ -581,7 +590,10 @@ func (s *Server) discoverAccounts(w http.ResponseWriter, r *http.Request) {
 	}
 	cards, err := (openusage.Client{BaseURL: url}).ListCards(r.Context(), provider)
 	if err != nil {
-		response.Error = "OpenUsage is not reachable: " + openusage.RedactEmails(err.Error())
+		response.Error = "OpenUsage is not reachable."
+		if !mobileScoped(r.Context()) {
+			response.Error = "OpenUsage is not reachable: " + openusage.RedactEmails(err.Error())
+		}
 		writeJSON(w, http.StatusOK, response)
 		return
 	}
@@ -697,10 +709,36 @@ func (s *Server) accountLeaving(id string) string {
 func (response accountsResponse) forIOS() accountsResponse {
 	visible := accountsResponse{Accounts: []accountView{}}
 	for _, a := range response.Accounts {
-		if !iosRestricted(a.Provider) {
+		if !desktopOnlyUsage(config.Provider{Provider: a.Provider}) {
+			a.LastError = ""
 			visible.Accounts = append(visible.Accounts, a)
 			visible.RestartRequired = visible.RestartRequired || a.Pending != ""
 		}
+	}
+	return visible
+}
+
+func androidAccountVisible(provider string) bool {
+	return !iosRestricted(provider) || strings.EqualFold(provider, "claude")
+}
+func hiddenMobileAccount(r *http.Request, provider string) bool {
+	return (iosScoped(r) && iosRestricted(provider)) || (androidScoped(r.Context()) && !androidAccountVisible(provider))
+}
+
+// Keep manageable Claude profiles, but never expose their desktop collector status.
+func (response accountsResponse) forAndroid() accountsResponse {
+	visible := accountsResponse{Accounts: []accountView{}}
+	for _, a := range response.Accounts {
+		if !androidAccountVisible(a.Provider) {
+			continue
+		}
+		a.LastError, a.ClaudeConfigDir, a.OpenUsageURL = "", "", ""
+		if strings.EqualFold(a.Provider, "claude") {
+			a.Status = ""
+			a.SignIn = "Sign in to this Claude account on the computer running Redline."
+		}
+		visible.Accounts = append(visible.Accounts, a)
+		visible.RestartRequired = visible.RestartRequired || a.Pending != ""
 	}
 	return visible
 }
