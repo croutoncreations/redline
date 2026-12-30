@@ -31,7 +31,7 @@ func (s *Server) serveAndroid(w http.ResponseWriter, r *http.Request) {
 	switch pattern {
 	case "GET /v1/providers/{provider}/candidates", "GET /v1/accounts", "POST /v1/accounts", "GET /v1/accounts/discover/{provider}", "PATCH /v1/accounts/{account}", "DELETE /v1/accounts/{account}",
 		"GET /v1/dashboard", "GET /v1/dashboard/events", "GET /v1/notifications", "GET /v1/metrics/efficiency",
-		"POST /v1/tasks/{task}/dispatch", "POST /v1/providers/{provider}/refresh", "POST /v1/scheduler/enable", "POST /v1/scheduler/disable", "GET /v1/firesales", "POST /v1/firesales":
+		"POST /v1/tasks/{task}/dispatch", "POST /v1/providers/{provider}/refresh", "POST /v1/scheduler/enable", "POST /v1/scheduler/disable", "GET /v1/firesales", "POST /v1/firesales", "DELETE /v1/firesales/{account}":
 		s.mux.ServeHTTP(w, r)
 	default:
 		http.NotFound(w, r)

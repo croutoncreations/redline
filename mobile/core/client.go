@@ -53,7 +53,10 @@ func (c *Client) EnableAndroidScope() { c.androidScope = true }
 func (c *Client) scopedPath(path string) string {
 	if c.androidScope {
 		endpoint, _, _ := strings.Cut(path, "?")
-		if endpoint == "/v1/accounts" || strings.HasPrefix(endpoint, "/v1/accounts/") || (strings.HasPrefix(endpoint, "/v1/tasks/") && strings.HasSuffix(endpoint, "/dispatch")) || (strings.HasPrefix(endpoint, "/v1/providers/") && (strings.HasSuffix(endpoint, "/refresh") || strings.HasSuffix(endpoint, "/candidates"))) {
+		if endpoint == "/v1/accounts" || strings.HasPrefix(endpoint, "/v1/accounts/") ||
+			strings.HasPrefix(endpoint, "/v1/firesales/") ||
+			(strings.HasPrefix(endpoint, "/v1/tasks/") && strings.HasSuffix(endpoint, "/dispatch")) ||
+			(strings.HasPrefix(endpoint, "/v1/providers/") && (strings.HasSuffix(endpoint, "/refresh") || strings.HasSuffix(endpoint, "/candidates"))) {
 			return "/v1/android/" + strings.TrimPrefix(path, "/v1/")
 		}
 		switch endpoint {

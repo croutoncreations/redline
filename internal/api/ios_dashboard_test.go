@@ -181,6 +181,22 @@ func TestAndroidScopeFiltersCollectorsAcrossAccounts(t *testing.T) {
 		}
 	}
 	s.config.Providers["console"] = config.Provider{Provider: config.ProviderAPICredits, Label: "hidden-console"}
+	// A desktop-only sale must neither appear on Android nor accept changes there.
+	if _, _, err := db.StartManualFiresale(t.Context(), "console", s.now(), s.now().Add(time.Hour), "owner", nil); err != nil {
+		t.Fatal(err)
+	}
+	if w := send(t, s, "GET", "/v1/android/firesales", ""); w.Code != 200 || strings.Contains(w.Body.String(), "console") || !strings.Contains(w.Body.String(), `"account":"work"`) {
+		t.Fatalf("firesales: %d %s", w.Code, w.Body.String())
+	}
+	if w := send(t, s, "POST", "/v1/android/firesales", `{"account":"console","until":"15m"}`); w.Code != 404 {
+		t.Fatalf("start hidden: %d", w.Code)
+	}
+	if w := send(t, s, "DELETE", "/v1/android/firesales/console", ""); w.Code != 404 {
+		t.Fatalf("stop hidden: %d", w.Code)
+	}
+	if w := send(t, s, "GET", "/v1/firesales", ""); !strings.Contains(w.Body.String(), "hidden-console") {
+		t.Fatal("desktop sale lost")
+	}
 	for _, scope := range []string{"android", "ios"} {
 		w := send(t, s, "GET", "/v1/"+scope+"/dashboard?fields=providers,scheduler", "")
 		b := w.Body.String()
