@@ -168,7 +168,7 @@ func TestSignedOutProviderCarriesAShortReason(t *testing.T) {
 		t.Fatal(err)
 	}
 	view := decodeUsage(t, raw)
-	if got, want := view.Providers[0].StaleReason, "Claude Code is signed out · run claude auth login on your Mac"; got != want {
+	if got, want := view.Providers[0].StaleReason, "Claude Code is signed out · run claude auth login on your computer"; got != want {
 		t.Errorf("claude stale reason = %q, want %q", got, want)
 	}
 	if got := view.Providers[1].StaleReason; got != "" {

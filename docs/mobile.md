@@ -71,13 +71,13 @@ Setting `url` to the hosted relay's own address (`https://redline-relay.croutonc
 as earlier builds did, is read as hosted mode rather than self-hosted.
 
 With no `url`, bootstrap selects Redline's hosted relay and reports `needs_license` until
-a license is present in Keychain. The service then exchanges it with the configured
+a license is present in the credential store. The service then exchanges it with the configured
 HTTPS issuer and dials only with a validated, unexpired session-bound entitlement. A
 valid cache is usable immediately while startup renewal runs. Issuer lifetime validation
 allows bounded clock skew, but desktop dial authority ends at the signed raw `exp`, matching
 the relay alarm. Issuer outages produce `renew_pending` only until that instant and
 `unavailable` afterward; retry timers retain nonzero exponential backoff. Issuer 401, 402,
-and 409 responses publish `invalid_key`, `lapsed`, and `no_seat`. If Keychain is locked,
+and 409 responses publish `invalid_key`, `lapsed`, and `no_seat`. If the credential store is locked,
 denied, or unavailable, hosted relay reports `unavailable`. Cache-write failures are exposed
 as sanitized `persistence_degraded` status but do not block expiry, issuer renewal, relay
 signals, or license replacement; newer accepted authority supersedes older pending writes.
@@ -86,7 +86,8 @@ while a successful live refresh preserves the existing socket. All of these fail
 the local API, scheduler, and database running. A custom `url` selects self-hosted mode,
 which never reads a license or sends a token. `off` never dials.
 
-The service creates `relay-state.json` beside `relay-identity.json` with mode `0600`, an
+The service creates `relay-state.json` beside `relay-identity.json` with owner-only access
+(Unix mode `0600` or a protected Windows DACL), an
 inter-process transaction lock, descriptor-based no-follow checks, and durable atomic
 replacement. Its closed JSON shape is exactly `mode`, `url`, `issuer_url`, `label`, and
 `session_id`; it contains no license or entitlement. The separate
@@ -96,7 +97,7 @@ atomic durability rules and contains schema version, credential fingerprint, `to
 `relay-entitlement-revocation.json` has the exact closed schema
 `{"schema_version":3,"revocations":{"<credential_fingerprint>":["<SHA-256 lowercase hex>"]}}`.
 Each credential maps to sorted, unique hashes of exact revoked entitlement-token
-bytes—never token plaintext or a reversible license. Startup loads the Keychain license,
+bytes—never token plaintext or a reversible license. Startup loads the stored license,
 then the cache, then the ledger immediately before publication. The cache credential's
 entry rejects authority if and only if its exact token hash is listed; timestamps do not
 affect revocation, so clock rollback and switching away from and back to a credential
@@ -122,11 +123,22 @@ refuses to start with an error naming each key and how to recover: remove them, 
 `redline relay activate <key>` (or use Pair a Device), and re-pair phones, since the new
 session id differs from the old one.
 
-Hosted licenses are generic-password items in macOS Keychain. The exact identifiers are
-service `ai.redline.mac.relay-license`, account `hosted`. Only the local service reads the
-item; the CLI and menu-bar app call authenticated service endpoints rather than accessing
-Keychain. Linux builds expose the same `LicenseStore` interface for fake-backed tests but
-do not provide plaintext file fallback.
+Run `redline relay signin` as a client of the running service. The service
+stores the hosted credential under **its own OS account**. The phone never
+receives the credential. There is no plaintext fallback.
+
+- **Windows** uses Credential Manager. Use a private folder in your profile for
+  the database and relay files. Run the service in a session with access to the
+  credential vault. A public-key SSH session may not have this access.
+- **Linux** uses Secret Service on the user's D-Bus session. An unlocked login
+  collection is required, including on a headless machine. For example, start
+  GNOME Keyring through PAM and run Redline as a user service in that session.
+  If the vault is unavailable, direct pairing and self-hosted relay still work.
+- **macOS** uses Keychain service `ai.redline.mac.relay-license`, account
+  `hosted`.
+
+Check `redline relay status` for a connected relay, then use
+`redline pair --qr --relay-only` to pair without a direct route.
 
 A closed relay verifies an entitlement only on the desktop `host` connection. Phone
 `client` connections present none: pairing URLs contain only `relay`, `key`, and `session`,
@@ -173,8 +185,8 @@ Relay lifecycle commands all use the same authenticated local API:
 
 ```sh
 redline relay status
-redline relay signin --label "work mac"
-redline relay activate <license-key> --label "work mac"
+redline relay signin --label "work computer"
+redline relay activate <license-key> --label "work computer"
 redline relay devices
 redline relay device deactivate <opaque-id>
 redline relay setup --url https://your-relay.example
@@ -183,18 +195,18 @@ redline relay deactivate
 ```
 
 `relay deactivate` first makes the local relay non-dialable, durably records a non-secret
-retry intent, requires exactly one issuer activation marked as the current Mac, and then
+retry intent, requires exactly one issuer activation marked as the current computer, and then
 deletes that activation. If the issuer already reports no current activation for this
 credential (it was already deleted remotely, e.g. by a prior interrupted attempt), the
 deactivation is treated as idempotently complete rather than an error, so it can never
 strand the intent. If issuer deletion fails, relay access stays off while the intent
-and Keychain credential remain available for a retry (including after service restart);
+and stored credential remain available for a retry (including after service restart);
 a pending intent unconditionally gates the entitlement controller from any renewal call for
 the rest of that process's lifetime, even if the retry attempt embedded in service startup
-itself fails transiently. After remote deletion succeeds, Redline clears the Keychain
+itself fails transiently. After remote deletion succeeds, Redline clears the stored
 credential and the intent and commits `off`. Reconfiguration is refused while an intent is
 pending. Deleting the current id with `relay device deactivate` uses this same transaction;
-deleting another id does not turn off this Mac. Activation ids contain only ASCII letters,
+deleting another id does not turn off this computer. Activation ids contain only ASCII letters,
 digits, `_`, and `-`.
 
 A stored hosted credential is bound to the issuer it was activated against. Switching
@@ -232,6 +244,14 @@ is direct-only; the relay carries the native app.
 The session cookie lasts 30 days and is renewed on every authenticated request. A browser
 left unused past that window, or one whose cookie was cleared, shows a "Session expired"
 prompt on `/m` and needs a fresh scan.
+
+## Android data and job controls
+
+Android filters quota readings, history, alerts, account details and firesale
+choices at the service. Job lists and run logs remain available from the
+paired desktop, including jobs without a supported mobile quota source. A
+timed firesale requests extra work and leaves capacity checks to the desktop.
+It does not grant a new quota or guarantee that a job will start.
 
 ## The ring layout (Android)
 

@@ -284,10 +284,10 @@ class UsageModelsTest {
         val signedOut = ProviderUsage(
             stale = true,
             error = "Usage data is stale; scheduling is paused until a fresh snapshot is available. Claude Code is signed out on this Mac; run `claude auth login` to sign in again",
-            staleReason = "Claude Code is signed out · run claude auth login on your Mac",
+            staleReason = "Claude Code is signed out · run claude auth login on your computer",
         )
         assertEquals("Signed out", providerStatus(signedOut))
-        assertEquals("Claude Code is signed out · run claude auth login on your Mac", providerProblem(signedOut))
+        assertEquals("Claude Code is signed out · run claude auth login on your computer", providerProblem(signedOut))
 
         // Unchanged for any other stale cause: an error string outranks "Stale",
         // exactly as before this change.
@@ -310,13 +310,13 @@ class UsageModelsTest {
 
         val otherGoogleAccount = ProviderUsage(
             stale = true,
-            staleReason = "agy is signed in to a different Google account than before · sign it back in on your Mac",
+            staleReason = "agy is signed in to a different Google account than before · sign it back in on your computer",
         )
         assertEquals("Accounts differ", providerStatus(otherGoogleAccount))
 
         val openUsageSignedOut = ProviderUsage(
             stale = true,
-            staleReason = "Signed out in OpenUsage · sign this account in to OpenUsage on your Mac",
+            staleReason = "Signed out in OpenUsage · sign this account in to OpenUsage on your computer",
         )
         assertEquals("Signed out", providerStatus(openUsageSignedOut))
     }

@@ -497,7 +497,9 @@ func allowedDemoRoute(r *http.Request) bool {
 	// Check the same narrow allowlist for the scoped phone routes, without
 	// dropping the scope on the actual request forwarded to the desktop.
 	path := r.URL.Path
-	if strings.HasPrefix(path, "/v1/ios/") {
+	if strings.HasPrefix(path, "/v1/android/") {
+		path = "/v1/" + strings.TrimPrefix(path, "/v1/android/")
+	} else if strings.HasPrefix(path, "/v1/ios/") {
 		path = "/v1/" + strings.TrimPrefix(path, "/v1/ios/")
 	}
 	if r.Method == "GET" {

@@ -229,6 +229,26 @@ jobs:
         working-directory: mobile/android
         run: ./gradlew --no-daemon --console=plain checkNoTestOnlyDeclarations checkCoreFreshness testDebugUnitTest assembleDebug
 
+      # A manual run in the upstream repository can check the real Firebase
+      # client without signing, publishing, or passing it to pull requests.
+      - name: Verify Android release push configuration
+        if: github.event_name == 'workflow_dispatch' && github.repository == 'croutoncreations/redline'
+        working-directory: mobile/android
+        env:
+          REDLINE_GOOGLE_SERVICES_B64: ${{ secrets.REDLINE_GOOGLE_SERVICES_B64 }}
+        run: |
+          if [[ -z "$REDLINE_GOOGLE_SERVICES_B64" ]]; then
+            echo "::notice::No Firebase client configuration available"
+            exit 0
+          fi
+          REDLINE_GOOGLE_SERVICES_JSON="$(mktemp "$RUNNER_TEMP/redline-firebase.XXXXXX")"
+          export REDLINE_GOOGLE_SERVICES_JSON
+          trap 'rm -f "$REDLINE_GOOGLE_SERVICES_JSON"' EXIT
+          printf '%s' "$REDLINE_GOOGLE_SERVICES_B64" | base64 --decode > "$REDLINE_GOOGLE_SERVICES_JSON"
+          unset REDLINE_GOOGLE_SERVICES_B64
+          ./gradlew --no-daemon --console=plain :app:processReleaseGoogleServices :app:generateReleaseBuildConfig
+          grep -q 'PUSH_ENABLED = true' app/build/generated/source/buildConfig/release/com/croutoncreations/redline/BuildConfig.java
+
   linux-smoke:
     runs-on: ubuntu-24.04
     steps:
@@ -239,6 +259,18 @@ jobs:
           cache: true
       - name: Build redline
         run: CGO_ENABLED=0 go build -o redline ./cmd/redline
+      - name: Test hosted credentials with an isolated Secret Service
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends dbus-x11 gnome-keyring
+          go test -c -o "$RUNNER_TEMP/config.test" ./internal/config
+          dbus-run-session -- bash -eu <<'KEYRING'
+            export HOME="$(mktemp -d)" XDG_RUNTIME_DIR="$(mktemp -d)"
+            unset GNOME_KEYRING_CONTROL XDG_DATA_HOME XDG_CONFIG_HOME
+            head -c 32 /dev/urandom | base64 | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+            gnome-keyring-daemon --start --components=secrets >/dev/null
+            REDLINE_TEST_KEYRING=1 "$RUNNER_TEMP/config.test" -test.run "^TestRelayKeyringLifecycle$" -test.timeout 45s
+          KEYRING
       - name: Write minimal smoke config
         run: |
           cat > smoke-config.yaml <<'EOF'
@@ -299,6 +331,10 @@ jobs:
         run: |
           $env:CGO_ENABLED = "0"
           go build -o redline.exe ./cmd/redline
+      - name: Exercise private relay state and cache on Windows
+        shell: pwsh
+        run: |
+          go test -count=1 -run '^Test(PrivateState|RelayKeyringGuards|VaultWaitHonorsCancellation|RelayStateInterruptedBeforeRenamePreservesOldState|RelayStateFailureAfterRenameReportsUncertainCommit|ResolverGeneratesOneSessionAcrossProcesses|RelayStateUpdateDoesNotLoseCrossProcessMutations|EntitlementRevocationLedgerPreservesDifferentCredentials|ExactRevocationRejectsOldSaveAndAllowsDistinctAuthority)$' ./internal/winstate ./internal/config ./internal/relay
       - name: Read Cursor SQLite state on a Windows drive
         shell: pwsh
         run: go test -count=1 -run '^TestCursorStateDB' ./internal/nativeusage
