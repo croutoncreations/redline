@@ -107,8 +107,8 @@ type dashboardProvider struct {
 	// and the weekly floors it waits for as the reset nears. The decision
 	// alone said "waiting" and not where the line was.
 	Scheduling *dashboardScheduling `json:"scheduling,omitempty"`
-	// PendingReset is a publicly announced Codex reset with a deadline that
-	// has not landed yet. It is tracker evidence about a global reset, not
+	// PendingReset is a publicly announced reset of this account's provider
+	// with a deadline that has not landed yet. It is tracker evidence, not
 	// proof this account will refill; usage telemetry stays the authority.
 	PendingReset *dashboardPendingReset `json:"pending_reset,omitempty"`
 }
@@ -129,9 +129,10 @@ type dashboardPendingReset struct {
 }
 
 // pendingResetFor returns the timed, not-yet-landed announcement that applies
-// to a provider account, or nil. Only Codex resets are announced this way.
-func pendingResetFor(state *resetsignal.State, id, provider string, now time.Time) *dashboardPendingReset {
-	if state == nil || !strings.EqualFold(strings.TrimSpace(provider), "codex") || !usableFiresaleAnnouncement(state.Announcement, now) {
+// to a provider account, or nil.
+func pendingResetFor(state *resetsignal.State, id string, provider config.Provider, now time.Time) *dashboardPendingReset {
+	state = state.For(resetSignalProvider(provider))
+	if state == nil || !usableFiresaleAnnouncement(state.Announcement, now) || !resetAppliesTo(*state.Announcement, provider) {
 		return nil
 	}
 	a := state.Announcement
@@ -314,7 +315,7 @@ func (s *Server) serveDashboardFile(w http.ResponseWriter, name, contentType str
 // even to an unqualified dashboard request and to every stream subscription.
 func dashboardRequestFields(r *http.Request) (map[string]bool, error) {
 	fields, err := parseDashboardFields(r.URL.Query().Get("fields"))
-	if err != nil || !iosScoped(r) {
+	if err != nil || !mobileScoped(r.Context()) {
 		return fields, err
 	}
 	selected := make(map[string]bool)
@@ -538,12 +539,12 @@ func (s *Server) buildDashboard(ctx context.Context, fields map[string]bool) (da
 		Providers: make([]dashboardProvider, 0, len(s.cfg().Providers)),
 		Tasks:     make([]dashboardTask, 0), Runs: make([]domain.Run, 0), Attempts: make([]domain.DispatchAttempt, 0),
 	}
-	scoped := iosScopedContext(ctx)
+	scoped := mobileScoped(ctx)
 	if scoped {
 		// Per-provider scheduler entries can carry private decisions and errors.
 		result.Scheduler = scheduler.Status{Enabled: result.Scheduler.Enabled}
 	}
-	if s.cfg().ResetSignals.Enabled {
+	if s.cfg().ResetSignalsEnabled() {
 		state := s.ResetSignalState()
 		result.ResetSignal = &state
 	}
@@ -571,9 +572,30 @@ func (s *Server) buildDashboard(ctx context.Context, fields map[string]bool) (da
 	sort.Strings(providerIDs)
 	for _, id := range providerIDs {
 		configured := providers[id]
-		if scoped && iosRestricted(configured.Provider) {
+		if scoped && desktopOnlyUsage(configured) {
 			// Build a new card from the profile's local report only. Never reuse a
 			// stored snapshot, collector error, banked reset, or scheduling state.
+			if androidScoped(ctx) && strings.EqualFold(configured.Provider, "claude") {
+				card := dashboardProvider{ID: id, Provider: configured.Provider, Label: configured.Label, AccountStatus: "no_data", Error: "Enable the Claude Code status line on your computer to see usage."}
+				card.Paused, err = s.store.ProviderPaused(ctx, id)
+				if err != nil {
+					return dashboardResponse{}, err
+				}
+				if configured.ClaudeStatusLineFile != "" {
+					source := nativeusage.ClaudeStatusLine{Now: s.now, MaxAge: maxSnapshotAge}
+					if reading, _, e := source.Fetch(ctx, configured); e == nil {
+						reading.Account = id
+						card.Snapshot = &reading
+						card.UsageSource = usage.Status{Active: source.Name()}
+						card.Error = ""
+						card.AccountStatus = accountStatus(card)
+					} else {
+						card.Error = "Waiting for a fresh Claude Code status line on your computer."
+					}
+				}
+				result.Providers = append(result.Providers, card)
+				continue
+			}
 			if strings.EqualFold(configured.Provider, "claude") && configured.ClaudeStatusLineFile != "" {
 				source := nativeusage.ClaudeStatusLine{Now: s.now, MaxAge: maxSnapshotAge}
 				if reading, _, readErr := source.Fetch(ctx, configured); readErr == nil {
@@ -648,6 +670,31 @@ func (s *Server) buildDashboard(ctx context.Context, fields map[string]bool) (da
 			return dashboardResponse{}, err
 		}
 		snapshot, _, snapshotErr := s.store.LatestSnapshotFromSource(ctx, id, configured.Provider, item.UsageSource.Active)
+		if scoped && snapshotErr != nil && !errors.Is(snapshotErr, store.ErrNotFound) {
+			return dashboardResponse{}, snapshotErr
+		}
+		if scoped && strings.EqualFold(configured.Provider, "codex") && s.cfg().DemoScenario == "" {
+			// Never send private collector errors or a previously cached native reading.
+			item.UsageSource = usage.Status{Active: item.UsageSource.Active}
+			if !mobileReadingAllowed(configured, snapshot) {
+				item.Error = "Enable Codex App Server on your computer to see usage."
+				if configured.CodexAppServer {
+					item.Error = "Waiting for a Codex App Server reading."
+				} else if configured.EffectiveUsageSource() == "openusage" || item.UsageSource.Active == "openusage" {
+					item.Error = "Waiting for an OpenUsage reading."
+				}
+				item.AccountStatus = "no_data"
+				item.PendingReset = pendingResetFor(result.ResetSignal, id, configured, s.now())
+				result.Providers = append(result.Providers, item)
+				continue
+			}
+			if !snapshot.CodexAppServer {
+				snapshot.BankedResets = nil
+				snapshot.BankedResetDetails = nil
+				snapshot.BankedResetsExpireAt = nil
+				snapshot.BankedResetsExpiries = nil
+			}
+		}
 		if snapshotErr != nil {
 			if errors.Is(snapshotErr, store.ErrNotFound) {
 				item.Error = "No usage snapshot has been collected yet."
@@ -679,7 +726,7 @@ func (s *Server) buildDashboard(ctx context.Context, fields map[string]bool) (da
 				}
 			}
 		}
-		if primer.Supported(s.primer.Kind(id)) {
+		if !scoped && primer.Supported(s.primer.Kind(id)) {
 			// The primer is optional; a problem reading it must not blank
 			// the whole dashboard.
 			if status, primerErr := s.primer.Status(ctx, id); primerErr != nil {
@@ -689,7 +736,7 @@ func (s *Server) buildDashboard(ctx context.Context, fields map[string]bool) (da
 				item.Primer = &status
 			}
 		}
-		if supportsBankedResets(configured) {
+		if !scoped && supportsBankedResets(configured) {
 			settings, settingsErr := s.bankedResetSettingsStatus(ctx, id)
 			if settingsErr != nil {
 				return dashboardResponse{}, settingsErr
@@ -727,7 +774,7 @@ func (s *Server) buildDashboard(ctx context.Context, fields map[string]bool) (da
 		if policyMissing {
 			item.Error = fmt.Sprintf("Dispatch held: %v. Choose another dispatch policy.", selectionErr)
 		}
-		item.PendingReset = pendingResetFor(result.ResetSignal, id, configured.Provider, s.now())
+		item.PendingReset = pendingResetFor(result.ResetSignal, id, configured, s.now())
 		item.AccountStatus = accountStatus(item)
 		if configured.IsDuet() && item.Snapshot != nil && !item.SnapshotStale {
 			item.DisplayBalance = duet.Balance(*item.Snapshot)

@@ -47,16 +47,17 @@ func (j job) answer(result outcome) {
 
 type Dispatcher struct {
 	// AllowIOS is installed by the desktop before dispatch begins.
-	AllowIOS  func(context.Context, domain.NotificationEvent) bool
-	store     Store
-	issuer    string
-	transport Transport
-	logger    *log.Logger
-	ctx       context.Context
-	cancel    context.CancelFunc
-	mu        sync.Mutex
-	queue     chan job
-	pending   map[string]bool
+	AllowMobile func(domain.NotificationEvent) bool
+	AllowIOS    func(context.Context, domain.NotificationEvent) bool
+	store       Store
+	issuer      string
+	transport   Transport
+	logger      *log.Logger
+	ctx         context.Context
+	cancel      context.CancelFunc
+	mu          sync.Mutex
+	queue       chan job
+	pending     map[string]bool
 	// inFlight marks devices whose wake is being sent. A delivery that
 	// arrives then may postdate the device's fetch, so it records one
 	// follow-up wake instead of being dropped. A waited dispatch always
@@ -68,16 +69,16 @@ type Dispatcher struct {
 	started  bool
 	stats    Stats
 	workers  sync.WaitGroup
-	// unavailable is set while push is known to be unconfigured, so each
-	// outage logs once; a successful wake clears it. Guarded by mu.
-	unavailable bool
+	// unavailable marks providers known to be unconfigured, so each outage
+	// logs once; that provider's next successful wake clears it. Guarded by mu.
+	unavailable map[string]bool
 }
 
 // noteUnavailable logs the first "not configured" signal of an outage.
-func (d *Dispatcher) noteUnavailable(reason error) {
+func (d *Dispatcher) noteUnavailable(provider string, reason error) {
 	d.mu.Lock()
-	first := !d.unavailable
-	d.unavailable = true
+	first := !d.unavailable[provider]
+	d.unavailable[provider] = true
 	d.mu.Unlock()
 	if first {
 		d.logger.Print(reason)
@@ -96,9 +97,9 @@ func (d *Dispatcher) drop(item job) {
 		cap(d.queue), item.hint.describe(), item.registration.DeviceSessionID, d.stats.Dropped)
 }
 
-func (d *Dispatcher) noteAvailable() {
+func (d *Dispatcher) noteAvailable(provider string) {
 	d.mu.Lock()
-	d.unavailable = false
+	delete(d.unavailable, provider)
 	d.mu.Unlock()
 }
 
@@ -110,7 +111,7 @@ func NewDispatcher(s Store, issuer string, t Transport, logger *log.Logger) *Dis
 		logger = log.Default()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	d := &Dispatcher{store: s, issuer: issuer, transport: t, logger: logger, ctx: ctx, cancel: cancel, queue: make(chan job, 256), pending: map[string]bool{}, inFlight: map[string]bool{}, followUp: map[string]job{}}
+	d := &Dispatcher{store: s, issuer: issuer, transport: t, logger: logger, ctx: ctx, cancel: cancel, queue: make(chan job, 256), pending: map[string]bool{}, inFlight: map[string]bool{}, followUp: map[string]job{}, unavailable: map[string]bool{}}
 	return d
 }
 
@@ -163,8 +164,11 @@ func (d *Dispatcher) dispatch(ctx context.Context, id int64, event, topic string
 	result := domain.PushResult{Configured: true}
 	hint := WakeHint{DeliveryID: id, Kind: kind(event)}
 	if disabled, ok := d.transport.(Disabled); ok {
-		d.noteUnavailable(disabled.Wake(ctx, Wake{}))
+		d.noteUnavailable("", disabled.Wake(ctx, Wake{}))
 		result.Configured = false
+		return result
+	}
+	if d.AllowMobile != nil && !d.AllowMobile(detail) {
 		return result
 	}
 	registrations, err := d.store.ActivePushRegistrations(ctx, d.issuer)
@@ -268,10 +272,10 @@ func (d *Dispatcher) worker() {
 				switch {
 				case err == nil:
 					ok = true
-					d.noteAvailable()
+					d.noteAvailable(r.Provider)
 				case errors.Is(err, ErrNotConfigured):
 					configured = false
-					d.noteUnavailable(err)
+					d.noteUnavailable(r.Provider, err)
 				case errors.Is(err, ErrUnregistered):
 					if err := d.store.DeletePushRegistrationToken(ctx, r.DeviceSessionID, r.Token); err != nil {
 						d.logger.Printf("push registration removal failed for device %s after its token was reported unregistered on %s: %v",

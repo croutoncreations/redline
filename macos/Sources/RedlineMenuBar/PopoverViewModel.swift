@@ -158,18 +158,17 @@ final class PopoverViewModel: ObservableObject {
         }
     }
 
-    func recoverFailedTask(_ taskID: String, providerID: String, providerPaused: Bool) async {
+    func recoverFailedTask(_ taskID: String, resuming account: String?) async {
         guard tasksBeingControlled.insert(taskID).inserted else { return }
         actionError = nil
         defer { tasksBeingControlled.remove(taskID) }
         do {
-            _ = try await client.recoverFailedTask(
-                taskID,
-                providerID: providerID,
-                providerPaused: providerPaused
-            )
+            _ = try await client.recoverFailedTask(taskID, resuming: account)
             await reloadDashboard(.afterAction)
         } catch {
+            // The job may have moved, so show its current account before the
+            // next try. Reloading clears actionError, so set it afterwards.
+            await reloadDashboard(.afterAction)
             actionError = error.localizedDescription
         }
     }

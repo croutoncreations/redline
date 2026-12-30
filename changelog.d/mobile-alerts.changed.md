@@ -1,0 +1,1 @@
+- Mobile alerts exclude private collector errors and account login prompts. Review those on the computer. Turn on Android notifications in Settings after pairing.

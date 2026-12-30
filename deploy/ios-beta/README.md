@@ -1,4 +1,20 @@
-# Hosted iOS demo
+# Hosted mobile demos
+
+## Android
+
+Use `wrangler.android.jsonc` for the separate Android Worker, container and closed
+relay. It uses beta mode with a dedicated signing seed and a ten-minute lifetime
+(eight isolated sessions, two per client). Keep the seed outside the checkout.
+Verify the configured issuer and secret names from this directory with
+`PATH="$PWD/node_modules/.bin:$PATH" node preflight.js --android --remote`.
+For an authorized Android deploy use `npx wrangler deploy --config wrangler.android.jsonc`.
+Run this live isolation check from the repo root with two free slots available.
+
+```sh
+go run ./tests/ios/hostedsmoke -mode beta -endpoint https://redline-android-demo.croutonhq.com/v1/mobile/demo/session
+```
+
+## iOS
 
 The demo broker at `https://redline-demo.croutonhq.com` creates synthetic desktops.
 A phone creates or releases a lease with `POST` or `DELETE` on

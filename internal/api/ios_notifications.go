@@ -45,7 +45,9 @@ func (s *Server) iosNotificationAllowed(ctx context.Context, e domain.Notificati
 // Keep the action key, timing, uncertainty, source URL and tracker attribution.
 func iosAnnouncement(e domain.NotificationEvent) domain.NotificationEvent {
 	data := e.Data
-	if data["quote"] == "" {
+	// A sample quotes no post: its text is Redline's own, and rebuilding it
+	// from facts would make it read like a real reset.
+	if data["quote"] == "" || data["test"] == "true" {
 		return e
 	}
 	a := resetsignal.Announcement{Kind: resetsignal.Kind(data["kind"]), Account: data["account"], Feeds: strings.Split(data["feeds"], ","), Attribution: data["attribution"], WindowCertainty: resetsignal.WindowCertainty(data["window_certainty"])}
@@ -53,6 +55,9 @@ func iosAnnouncement(e domain.NotificationEvent) domain.NotificationEvent {
 		a.WindowEnd = &end
 	}
 	e.Message = a.Notification(e.OccurredAt, data["retracted"] == "true").Message
+	if data["firesale_action"] == "start" {
+		e.Message += firesaleInvitation
+	}
 	delete(data, "quote")
 	delete(data, "quote_source")
 	return e
@@ -60,7 +65,7 @@ func iosAnnouncement(e domain.NotificationEvent) domain.NotificationEvent {
 
 // Read past hidden rows before applying the page size. Otherwise a page of
 // excluded events can permanently strand later eligible notifications.
-func (s *Server) iosDeliveries(ctx context.Context, after int64, limit int) ([]domain.NotificationDelivery, error) {
+func (s *Server) mobileDeliveries(ctx context.Context, after int64, limit int) ([]domain.NotificationDelivery, error) {
 	if limit <= 0 {
 		limit = 50
 	}
@@ -74,7 +79,7 @@ func (s *Server) iosDeliveries(ctx context.Context, after int64, limit int) ([]d
 		for _, d := range page {
 			after = d.ID
 			var e domain.NotificationEvent
-			if json.Unmarshal(d.Payload, &e) != nil || e.Type != d.EventType || !s.iosNotificationAllowed(ctx, e) {
+			if json.Unmarshal(d.Payload, &e) != nil || e.Type != d.EventType || !s.mobileEventAllowed(e) || (iosScopedContext(ctx) && !s.iosNotificationAllowed(ctx, e)) {
 				continue
 			}
 			if e.Type == domain.EventResetAnnounced {
@@ -96,7 +101,7 @@ func (s *Server) iosDeliveries(ctx context.Context, after int64, limit int) ([]d
 	}
 }
 
-func (s *Server) iosLatestDelivery(w http.ResponseWriter, r *http.Request) {
+func (s *Server) mobileLatestDelivery(w http.ResponseWriter, r *http.Request) {
 	// The phone requests this only to initialize its delivery cursor. No alert
 	// contents are required, even if the most recent delivery was scoped out.
 	id, err := s.store.LatestNotificationID(r.Context())

@@ -200,6 +200,7 @@ data class PendingReset(
     @SerialName("expected_in_seconds") val expectedInSeconds: Long = 0,
     /** The announcing account's handle, when known. */
     val source: String = "",
+    val feeds: List<String> = emptyList(),
     val url: String = "",
     /** This account is running a firesale ahead of the reset. */
     val firesale: Boolean = false,
@@ -679,8 +680,10 @@ fun isAPICreditsProvider(provider: String): Boolean =
  */
 fun providerStatus(provider: ProviderUsage): String = when {
     provider.credits?.signedOut == true -> "Signed out"
-    provider.stale && provider.staleReason.startsWith("Cursor CLI and app") -> "Accounts differ"
-    provider.stale && provider.staleReason.isNotEmpty() -> "Signed out"
+    provider.stale && (provider.staleReason.startsWith("Cursor CLI and app") ||
+        provider.staleReason.startsWith("agy is signed in to a different")) -> "Accounts differ"
+    // Not every stale reason is a sign-out: a source can report old numbers.
+    provider.stale && provider.staleReason.contains("signed out", ignoreCase = true) -> "Signed out"
     provider.error.isNotEmpty() -> "No data"
     provider.paused -> "Paused"
     provider.stale -> "Stale"
@@ -886,4 +889,9 @@ fun resetLabel(seconds: Long, inferred: Boolean): String {
     }
     val countdown = formatCountdown(seconds)
     return if (inferred) "Resets ~$countdown" else "Resets in $countdown"
+}
+
+internal fun resetFeedHosts(feeds: List<String>): List<String> {
+    val hosts = mapOf("codex-reset" to "codex-reset.com", "resetbeacon" to "resetbeacon.com", "willreset" to "willreset.com")
+    return hosts.filterKeys { it in feeds }.values.toList().ifEmpty { hosts.values.toList() }
 }

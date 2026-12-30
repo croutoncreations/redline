@@ -178,7 +178,7 @@ authority renews around half of the maximum fourteen-day lifetime; the ledger
 is intentionally unbounded rather than risk dropping an unexpired revoked
 authority during unusually frequent accepted refreshes.
 
-Startup loads the Keychain credential, then the credential-bound cache, and
+Startup loads the stored credential, then the credential-bound cache, and
 finally the marker immediately before publication. A matching marker rejects a
 cache if and only if SHA-256 of its exact token bytes is present. This is
 independent of `obtained_at`, so clock rollback and a future-dated cache cannot
@@ -263,14 +263,14 @@ The remaining calls authenticate with exactly
 The issuer signs `{exp, sid, max_clients}`, sets `exp` to issuance time plus 14
 days, and currently sets `max_clients` to `5`. Desktop clients sample receipt time
 after the complete issuer response body has been handled (independently of caller
-or Keychain timing) and reject responses whose token claims disagree with the
+or credential store timing) and reject responses whose token claims disagree with the
 surrounding response, exceed the 14-day lifetime plus bounded validation skew, or
 carry out-of-range seat/client counts. That skew applies only to issuer-response
 coherence: cached and in-memory dial authority ends at signed `exp`, exactly when
 the relay alarm expires it. Each accepted desktop authority owns an independent,
 generation-bound expiry watcher rather than sharing the serialized renewal or
 persistence loop, and the live dialer token supplier also checks raw `exp` so a
-blocked Keychain, issuer, refresh, or cache operation cannot extend authority.
+blocked credential store, issuer, refresh, or cache operation cannot extend authority.
 
 ### License recovery contract
 

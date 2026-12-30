@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -696,7 +697,9 @@ func loadCredential(connection domain.RuntimeConnection) (credentialDocument, er
 		if statErr != nil {
 			return credentialDocument{}, fmt.Errorf("read Hermes credential file: %w", statErr)
 		}
-		if info.Mode().Perm()&0o077 != 0 {
+		// Windows reports fixed permission bits regardless of its ACLs, so
+		// this check would reject every file there.
+		if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
 			return credentialDocument{}, fmt.Errorf("hermes credential file permissions must not allow group or other access")
 		}
 		if info.Size() > 64*1024 {
@@ -1197,7 +1200,10 @@ func (g *gatewayClient) readLoop() {
 			if target != nil {
 				target <- frame
 			}
-		} else if frame.Method == "event" {
+		} else if frame.Method == "event" && terminalEvent(frame.Params) {
+			// Only queue events waitForCompletion acts on. Nothing reads the
+			// queue while a call is waiting for its reply, so streamed output
+			// could fill it and stop this loop before it delivered that reply.
 			select {
 			case g.events <- frame:
 			case <-g.ctx.Done():
@@ -1205,6 +1211,17 @@ func (g *gatewayClient) readLoop() {
 			}
 		}
 	}
+}
+
+// terminalEvent reports whether an event ends a turn.
+func terminalEvent(params json.RawMessage) bool {
+	var event struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(params, &event) != nil {
+		return false
+	}
+	return event.Type == "message.complete" || event.Type == "error"
 }
 
 func (g *gatewayClient) close() {
