@@ -1451,6 +1451,10 @@ function closeActionSheet() {
 }
 
 // ── Runs tab ──────────────────────────────────────────────────────────────────
+// The service stores a run that stopped at the account's usage limit as
+// "failed" and requeues its job to resume. Show it as waiting instead.
+const usageLimited = run => run.outcome === 'usage_limit_waiting';
+
 function renderRuns(runs, unread) {
   unreadRuns = unread || 0;
   const badge = $('#m-runs-badge');
@@ -1472,14 +1476,15 @@ function renderRuns(runs, unread) {
     const taskName = taskNames.get(run.task_id) || run.task_id;
     const route = [run.actual_provider || run.provider_account_id, run.actual_model].filter(Boolean).join(' · ');
     const desc = run.summary || run.error || title(run.state);
+    const limited = usageLimited(run);
     return `<button class="m-run-item${isUnread ? ' unread' : ''}" type="button"
                     data-run="${esc(run.id)}" data-testid="run-item-${esc(run.id)}"
                     aria-label="View run: ${esc(taskName)}">
-      <span class="m-run-dot ${esc(run.state)}${isUnread ? ' unread-glow' : ''}" aria-hidden="true"></span>
+      <span class="m-run-dot ${esc(limited ? 'wait' : run.state)}${isUnread ? ' unread-glow' : ''}" aria-hidden="true"></span>
       <span class="m-run-body">
         <span class="m-run-name">${esc(taskName)}</span>
         <span class="m-run-desc">${esc(desc)}</span>
-        <span class="m-run-meta">${esc(route)} · ${esc(title(run.outcome || run.state))}</span>
+        <span class="m-run-meta">${esc(route)} · ${esc(limited ? 'Usage limit' : title(run.outcome || run.state))}</span>
       </span>
       <time class="m-run-time">${esc(relative(run.completed_at || run.started_at))}</time>
     </button>`;
@@ -1554,7 +1559,7 @@ function renderRunDetail(run, events, stderr) {
 
   $('#m-run-detail-body').innerHTML = `
     ${run.summary ? `<p class="m-run-summary">${esc(run.summary)}</p>` : ''}
-    <div class="m-run-info">${esc(run.id)} · ${esc(title(run.state))} · ${esc(route)}</div>
+    <div class="m-run-info">${esc(run.id)} · ${esc(usageLimited(run) ? 'Usage limit' : title(run.state))} · ${esc(route)}</div>
     <div class="m-run-info">${run.completed_at ? `Completed ${esc(shortTime(run.completed_at))}` : `Started ${esc(shortTime(run.started_at))}`}</div>
     ${artifacts ? `<div class="m-run-artifacts">${artifacts}</div>` : ''}
     ${eventsHTML}

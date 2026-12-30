@@ -1,0 +1,1 @@
+- Explore Android offline or pair with a temporary hosted demo. Try sample jobs, notification settings, reset actions and unpairing without spending quota.

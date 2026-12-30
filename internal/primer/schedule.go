@@ -410,8 +410,10 @@ func ForecastScheduled(settings domain.PrimerSettings, now time.Time, openUntil 
 	if openUntil != nil {
 		busyUntil = *openUntil
 	}
-	for _, slot := range ScheduledSlots(settings, now, now.Add(24*time.Hour)) {
-		if slot.FireAt.Before(busyUntil) {
+	// Start FireDelay back, as NextScheduled does: a target just passed has
+	// not been pinged yet.
+	for _, slot := range ScheduledSlots(settings, now.Add(-FireDelay), now.Add(24*time.Hour)) {
+		if !slot.FireAt.After(now) || slot.Target.Before(settings.UpdatedAt) || slot.FireAt.Before(busyUntil) {
 			continue
 		}
 		window := Window{Start: slot.Target, End: slot.Target.Add(WindowLength)}

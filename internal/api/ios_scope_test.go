@@ -21,7 +21,7 @@ func TestIOSBoundary(t *testing.T) {
 	}
 	defer db.Close()
 	s := NewServer(config.Config{AccountsFile: filepath.Join(root, "accounts.yaml"), Providers: map[string]config.Provider{
-		"personal": {Provider: "codex"}, "hidden-a": {Provider: "claude"}, "hidden-b": {Provider: "duet"}, "hidden-c": {Provider: "anthropic-api-credits"},
+		"personal": {Provider: "codex", CodexAppServer: true}, "hidden-a": {Provider: "claude"}, "hidden-b": {Provider: "duet"}, "hidden-c": {Provider: "anthropic-api-credits"},
 	}}, db, time.Now)
 	defer s.push.Close()
 	call := func(method, path, body string) string {
@@ -79,7 +79,7 @@ func TestIOSBoundary(t *testing.T) {
 	call("GET", "ios/x/%2e%2e/dashboard", "")
 	call("GET", "ios/providers/hidden-a%2Fcandidates", "")
 	for _, id := range []string{"hidden-a", "hidden-c", "personal"} {
-		e := domain.NotificationEvent{Type: domain.EventResetExpiring, ProviderAccountID: id, Message: id}
+		e := domain.NotificationEvent{Type: domain.EventResetExpiring, ProviderAccountID: id, Message: id, Data: map[string]string{"collector": "codex-app-server"}}
 		b, _ := json.Marshal(e)
 		if _, err := db.CreateNotificationDelivery(t.Context(), e.Type, b, time.Now()); err != nil {
 			t.Fatal(err)
@@ -139,5 +139,48 @@ func TestIOSAccountMutationsPreserveMixedDesktop(t *testing.T) {
 	}
 	if s.cfg().Providers["main"].Provider != "claude" || len(s.cfg().Providers) != 2 {
 		t.Fatal("hidden account changed")
+	}
+}
+
+func TestAndroidScopeNotificationProvenance(t *testing.T) {
+	s, db, _ := liveServer(t)
+	p := s.config.Providers["other"]
+	p.CodexAppServer = true
+	s.config.Providers["other"] = p
+	for _, e := range []domain.NotificationEvent{
+		{Type: domain.EventResetExpiring, ProviderAccountID: "other", Message: "old collector"},
+		{Type: domain.EventResetExpiring, ProviderAccountID: "main", Message: "private credit"},
+		{Type: domain.EventResetExpiring, ProviderAccountID: "other", Message: "supported credit", Data: map[string]string{"collector": "codex-app-server"}},
+		{Type: domain.EventResetAnnounced, Message: "public announcement"},
+	} {
+		b, _ := json.Marshal(e)
+		if _, err := db.CreateNotificationDelivery(t.Context(), e.Type, b, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := send(t, s, "GET", "/v1/android/notifications?after_id=0&limit=2", "")
+	b := w.Body.String()
+	if w.Code != 200 || strings.Contains(b, "private credit") || strings.Contains(b, "old collector") || !strings.Contains(b, "supported credit") || !strings.Contains(b, "public announcement") {
+		t.Fatalf("wrong mobile deliveries: %s", b)
+	}
+}
+
+func TestAndroidAccountFilteringAndRefresh(t *testing.T) {
+	s, _, _ := liveServer(t)
+	s.config.Providers["private-card"] = config.Provider{Provider: "openai-api-credits"}
+	s.config.Providers["claude-test"] = config.Provider{Provider: "claude"}
+	s.config.Providers["legacy"] = config.Provider{Provider: "codex", UsageSource: "native"}
+	for id, status := range map[string]int{"private-card": 404, "missing": 404, "legacy": 204, "claude-test": 204} {
+		w := send(t, s, "POST", "/v1/android/providers/"+id+"/refresh", "")
+		if w.Code != status {
+			t.Errorf("%s: got %d, want %d", id, w.Code, status)
+		}
+	}
+	w := send(t, s, "GET", "/v1/android/accounts", "")
+	if w.Code != 200 || strings.Contains(w.Body.String(), "private-card") || !strings.Contains(w.Body.String(), "claude-test") {
+		t.Fatalf("unexpected accounts: %d %s", w.Code, w.Body.String())
+	}
+	if s.mobileEventAllowed(domain.NotificationEvent{Type: domain.EventRunFailed, ProviderAccountID: "private-card"}) || s.mobileEventAllowed(domain.NotificationEvent{Type: "unknown"}) {
+		t.Fatal("unexpected mobile delivery")
 	}
 }

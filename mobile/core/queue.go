@@ -116,12 +116,16 @@ func (c *Client) FetchQueue(providerAccountID string) (string, error) {
 
 // queueReason renders why a candidate is blocked.
 //
-// A cooldown arrives as a timestamp, which is turned into a wait: "cooldown
+// eligible_at marks a wait with a known end: a cooldown, or a usage limit that
+// has not reset yet. A cooldown arrives as a timestamp, which is turned into a wait: "cooldown
 // until 2026-09-03T02:32:31Z" asks the reader to do UTC arithmetic on a phone.
 // Older services send only the prose, so that is parsed as a fallback rather
 // than losing the feature against a desktop that has not been updated.
 func queueReason(reason string, eligibleAt *time.Time, now time.Time) string {
 	if eligibleAt != nil && !eligibleAt.IsZero() {
+		if strings.HasPrefix(reason, usageLimitPrefix) {
+			return usageLimitLabel(eligibleAt.Sub(now))
+		}
 		return cooldownLabel(eligibleAt.Sub(now))
 	}
 	return humaniseQueueReason(reason, now)
@@ -137,6 +141,17 @@ func cooldownLabel(remaining time.Duration) string {
 	// Under a second left is still a cooldown; durationLabel would say "0s".
 	remaining = max(remaining, time.Second)
 	return "cooldown for " + durationLabel(remaining)
+}
+
+// usageLimitPrefix is how the service words a job held for a usage limit.
+const usageLimitPrefix = "waiting for the usage limit to reset"
+
+// usageLimitLabel words a remaining usage-limit wait.
+func usageLimitLabel(remaining time.Duration) string {
+	if remaining <= 0 {
+		return "usage limit wait just ended"
+	}
+	return "waiting " + durationLabel(max(remaining, time.Second)) + " for the usage limit to reset"
 }
 
 // cooldownPrefix is how the scheduler words a cooldown block.

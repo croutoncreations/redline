@@ -107,7 +107,7 @@ func Parse(body []byte, now time.Time) (Report, error) {
 			State:       StateInactive,
 			Amount:      raw.GrantAmount,
 			Used:        raw.UsedAmount,
-			Remaining:   max(raw.GrantAmount-raw.UsedAmount, 0),
+			Remaining:   roundDollars(max(raw.GrantAmount-raw.UsedAmount, 0)),
 			EffectiveAt: epoch(raw.EffectiveAt),
 			ExpiresAt:   epoch(raw.ExpiresAt),
 		}
@@ -130,6 +130,10 @@ func Parse(body []byte, now time.Time) (Report, error) {
 			report.Promo.NextExpiring += grant.Remaining
 		}
 	}
+	// The scheduler compares these sums with the dollar floor.
+	report.Promo.Granted = roundDollars(report.Promo.Granted)
+	report.Promo.Remaining = roundDollars(report.Promo.Remaining)
+	report.Promo.NextExpiring = roundDollars(report.Promo.NextExpiring)
 	return report, nil
 }
 
