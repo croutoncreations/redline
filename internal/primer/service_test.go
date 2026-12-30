@@ -905,3 +905,30 @@ func TestPrimerPartnerPingDropsOversizedLinesWhole(t *testing.T) {
 		t.Fatalf("a result after a dropped oversized line was rejected: %v", err)
 	}
 }
+
+// A failed ping puts reset mode into backoff. A window opened meanwhile by
+// other use is still open, and the forecast must chain from it rather than
+// claim a new window starts now.
+func TestResetModeForecastChainsFromAnOpenWindowDuringBackoff(t *testing.T) {
+	h := newHarness(t)
+	settings := primer.Defaults("claude-main")
+	settings.Enabled, settings.Mode = true, domain.PrimerReset
+	h.save(t, settings)
+	h.observe(nil)
+	h.pinger.err = errors.New("claude exited with code 1: signed out")
+	h.service.Tick(context.Background())
+
+	h.now = h.now.Add(5 * time.Minute)
+	reset := h.now.Add(4 * time.Hour)
+	h.observe(&reset)
+	status, err := h.service.Status(context.Background(), "claude-main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.WindowOpenUntil == nil || !status.WindowOpenUntil.Equal(reset) {
+		t.Fatalf("window open until %v, want %v", status.WindowOpenUntil, reset)
+	}
+	if len(status.Forecast) == 0 || !status.Forecast[0].Start.Equal(reset) {
+		t.Fatalf("forecast=%v, want it to start when the open window ends at %v", status.Forecast, reset)
+	}
+}

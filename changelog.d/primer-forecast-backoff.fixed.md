@@ -1,0 +1,1 @@
+- The window primer's forecast in reset mode no longer starts a new window inside one that is still open while backing off after a failed ping.
