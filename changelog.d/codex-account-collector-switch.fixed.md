@@ -1,0 +1,1 @@
+- A Codex account added with native usage can be switched to OpenUsage, automatic, or another OpenUsage card again, instead of the change being refused with `codex_app_server requires codex with native usage`.
