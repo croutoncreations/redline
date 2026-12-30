@@ -49,6 +49,11 @@ func WithMessage(event domain.NotificationEvent, provider string) domain.Notific
 	case "claude":
 		name = "Claude"
 	}
+	// The account window is a billing month on Cursor and a week elsewhere.
+	period := "weekly"
+	if strings.EqualFold(provider, "cursor") {
+		period = "monthly"
+	}
 	d := event.Data
 	if d["trigger"] == "manual" && provider != "" {
 		name = provider
@@ -172,16 +177,16 @@ func WithMessage(event domain.NotificationEvent, provider string) domain.Notific
 		}
 		overflow, err := strconv.ParseFloat(d["overflow"], 64)
 		if err == nil && d["overflow_available"] != "false" {
-			event.Message = fmt.Sprintf("%.0f%% of weekly capacity would go unused before %s.", overflow*100, deadline)
+			event.Message = fmt.Sprintf("%.0f%% of %s capacity would go unused before %s.", overflow*100, period, deadline)
 		} else {
 			gap, _ := strconv.ParseFloat(d["pace_gap"], 64)
-			event.Message = fmt.Sprintf("%.0f%% behind weekly pace before %s.", gap*100, deadline)
+			event.Message = fmt.Sprintf("%.0f%% behind %s pace before %s.", gap*100, period, deadline)
 		}
 		event.Message += " All job tiers unlocked."
 	case domain.EventFiresaleEnded:
 		event.Title = name + " firesale ended"
 		if d["trigger"] == "manual" {
-			reason := map[string]string{"deadline_passed": "the deadline passed", "completed": "the weekly window reset", "stopped": "stopped by you"}[d["reason"]]
+			reason := map[string]string{"deadline_passed": "the deadline passed", "completed": "the " + period + " window reset", "stopped": "stopped by you"}[d["reason"]]
 			event.Message = "Firesale ended: " + reason + ". Back to normal pacing."
 			break
 		}
