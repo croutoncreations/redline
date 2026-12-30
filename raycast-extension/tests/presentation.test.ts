@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { findWork, type RedlineReader } from "../src/lib/ai";
+import { checkStatus, findWork, type RedlineReader } from "../src/lib/ai";
 import {
   dateTime,
   jobMarkdown,
@@ -256,4 +256,26 @@ test("AI search does not report a run paused at the usage limit as failed", asyn
   const found = await findWork(reader, "run-limited");
   assert.equal(found.runs?.[0].state, "usage limit");
   assert.equal((await findWork(reader, "failed")).runs?.length, 0);
+});
+
+test("AI tools do not cut an emoji in half when shortening text", async () => {
+  // Each emoji is two UTF-16 units and straddles its field's length limit.
+  const name = "n".repeat(119) + "🚀 and more";
+  const reason = "r".repeat(239) + "🚀 and more";
+  const reader = {
+    dashboard: async () => ({
+      ...dashboard,
+      providers: [
+        { ...provider, latest_decision: { decision: "RUN", reason } },
+      ],
+      tasks: [{ id: "task", name, state: "queued" }],
+    }),
+    runs: async () => [limitedRun],
+  } as unknown as RedlineReader;
+
+  const found = await findWork(reader, "task");
+  assert.equal(found.jobs?.[0].title, "n".repeat(119) + "🚀");
+  assert.equal(found.runs?.[0].title, "n".repeat(119) + "🚀");
+  const status = await checkStatus(reader);
+  assert.equal(status.accounts[0].reason, "r".repeat(239) + "🚀");
 });

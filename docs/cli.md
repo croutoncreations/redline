@@ -45,6 +45,8 @@ redline account discover <claude|codex> [--json]       # OpenUsage cards on this
 redline account profiles [--prefix .claude-cc-] [--json]   # Claude Code profile dirs in your home folder
 redline account add-antigravity [--prefix antigravity] [--pools gemini,partner] [--label L] [--agy-path PATH] [--dry-run] [--json]
 redline account add work --provider claude --label Work
+redline account add personal --provider muse --muse-beta   # Muse personal assistant (opt-in beta)
+redline account add duet-mac --provider duet --duet-beta   # Claude Duet (opt-in beta, macOS only)
 redline account edit work --label "Work seat"
 redline account disable <id>                           # keep on file, stop watching
 redline account enable <id>
@@ -56,6 +58,11 @@ These work on every account, including ones first added to `redline.yaml`: the s
 not move one, the account stays read-only and the service log says why. `add-antigravity` creates `<prefix>-gemini` and
 `<prefix>-partner` accounts (see [Google Antigravity](profiles-and-tasks.md#google-antigravity)). Run
 `redline account` with no subcommand for the full usage text.
+
+`account add --provider` takes `claude`, `codex`, `muse` or `duet`. The last two are opt-in betas
+and are refused without their `--muse-beta` or `--duet-beta` flag; `account edit` takes neither.
+Set up the app or login first: see [Muse personal assistant](profiles-and-tasks.md#muse-personal-assistant)
+and [Claude Duet on macOS](profiles-and-tasks.md#claude-duet-on-macos).
 
 `redline account add <id> --provider claude`, `redline account add-profile <id> --dir <path>`,
 and `redline account edit <id>` accept
@@ -142,6 +149,7 @@ redline metrics rollovers --exclude-early                 # hide early (redeemed
 ```bash
 redline reset preview
 redline reset preview --timeout 8s
+redline reset preview --provider antigravity # default codex
 ```
 
 This performs one bounded GET of each documented public tracker and prints a JSON likelihood
@@ -155,6 +163,7 @@ them into its own probability. See [Public reset-signal preview](reset-signal-pr
 redline reset signals
 redline reset firesale start
 redline reset firesale stop
+redline reset firesale start --provider antigravity # default codex; stop defaults to both
 redline reset firesale start --announcement announcement:123
 redline reset firesale stop --announcement announcement:123
 ```

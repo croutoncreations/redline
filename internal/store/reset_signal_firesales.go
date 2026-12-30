@@ -37,7 +37,7 @@ func (d *DB) StartResetSignalFiresale(ctx context.Context, provider, usageProvid
 		return false, err
 	}
 	var remaining, resetsAt, observedAt any
-	if err == nil {
+	if err == nil && !snapshot.WeeklyUnavailable {
 		remaining, resetsAt, observedAt = snapshot.Weekly.Remaining, formatTime(snapshot.Weekly.ResetsAt), formatTime(snapshot.ObservedAt)
 	}
 	result, err := d.db.ExecContext(ctx, `INSERT OR IGNORE INTO reset_signal_firesales(announcement_key,provider_account_id,mode,deadline,started_at,announcement_json,baseline_weekly_remaining,baseline_weekly_resets_at,baseline_observed_at)

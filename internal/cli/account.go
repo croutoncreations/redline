@@ -108,6 +108,9 @@ func runAccount(client apiclient.Client, args []string, stdout, stderr io.Writer
 		if err := flags.Parse(args[1:]); err != nil {
 			return 1
 		}
+		if rejectStrayArguments(flags, stderr) {
+			return 1
+		}
 		var response cliAccounts
 		if err := client.Do(ctx, http.MethodGet, "/v1/accounts", nil, &response); err != nil {
 			fmt.Fprintln(stderr, err)
@@ -128,6 +131,9 @@ func runAccount(client apiclient.Client, args []string, stdout, stderr io.Writer
 		flags.SetOutput(stderr)
 		jsonOutput := flags.Bool("json", false, "emit JSON")
 		if err := flags.Parse(args[2:]); err != nil {
+			return 1
+		}
+		if rejectStrayArguments(flags, stderr) {
 			return 1
 		}
 		var response struct {

@@ -276,7 +276,7 @@ class RunsViewModel(
                     // A started run should appear in the list without the user
                     // having to pull to refresh, but the banner explaining the
                     // outcome has to survive that reload.
-                    if (view.started) refresh(keepDispatchResult = true)
+                    if (view.started || !_state.value.hasData) refresh(keepDispatchResult = true)
                 },
                 onFailure = { error -> applyFailure(error) },
             )

@@ -872,6 +872,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS manual_firesales_active ON manual_firesales(pr
 	if err := recordMigration(ctx, tx, 53, "per-device push categories"); err != nil {
 		return err
 	}
+	// Existing native rows could come from either collector. Never infer their provenance.
+	if err := addColumnIfMissing(ctx, tx, "usage_snapshots", "codex_app_server", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	if err := recordMigration(ctx, tx, 54, "Codex snapshot collector"); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit migration: %w", err)
 	}

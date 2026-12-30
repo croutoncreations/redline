@@ -2,12 +2,14 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { brokerOptions, origin } from "./deployment.js";
+import { brokerOptions, origin, androidOrigin } from "./deployment.js";
 
 export function validate(config, secretNames) {
   const vars = config.vars;
-  if (config.name !== "redline-hq-ios-beta" || vars.PUBLIC_ORIGIN !== origin || config.routes?.length !== 1 ||
-      config.routes[0].pattern !== new URL(origin).hostname || config.routes[0].custom_domain !== true ||
+  const android = config.name === "redline-hq-android-demo";
+  const expected = android ? androidOrigin : origin;
+  if ((android ? vars.DEMO_MODE !== "beta" : config.name !== "redline-hq-ios-beta") || vars.PUBLIC_ORIGIN !== expected || config.routes?.length !== 1 ||
+      config.routes[0].pattern !== new URL(expected).hostname || config.routes[0].custom_domain !== true ||
       config.workers_dev !== false || config.preview_urls !== false || vars.ALLOW_UNENTITLED !== "false") {
     throw new Error("Only the dedicated, closed demo deployment is permitted.");
   }
@@ -30,10 +32,11 @@ export function validate(config, secretNames) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const config = JSON.parse(fs.readFileSync(new URL("./wrangler.jsonc", import.meta.url), "utf8"));
+  const file = process.argv.includes("--android") ? "wrangler.android.jsonc" : "wrangler.jsonc";
+  const config = JSON.parse(fs.readFileSync(new URL(file, import.meta.url), "utf8"));
   validate(config);
   if (process.argv.includes("--remote")) {
-    const entries = JSON.parse(execFileSync("wrangler", ["secret", "list", "--format", "json"], { encoding: "utf8" }));
+    const entries = JSON.parse(execFileSync("wrangler", ["secret", "list", "--config", file, "--format", "json"], { encoding: "utf8" }));
     validate(config, entries.map(entry => entry.name));
   }
   console.log("Demo broker configuration checked for " + config.vars.DEMO_MODE + " mode.");

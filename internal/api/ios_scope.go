@@ -18,7 +18,7 @@ func iosScopedContext(ctx context.Context) bool { return ctx.Value(iosScopeKey{}
 func iosScoped(r *http.Request) bool            { return iosScopedContext(r.Context()) }
 func iosRestricted(provider string) bool {
 	switch strings.ToLower(strings.TrimSpace(provider)) {
-	case "", "claude", "duet", "anthropic", "anthropic-api-credits":
+	case "", "claude", "duet", "anthropic", "anthropic-api-credits", "openai-api-credits", "muse":
 		return true
 	}
 	return false

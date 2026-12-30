@@ -546,6 +546,15 @@ async function loadDashboard(page, options = {}) {
     if (taskMatch) {
       const id = decodeURIComponent(taskMatch[1]), control = taskMatch[2], task = state.tasks[id];
       if (method === 'GET') return task ? json(200, task) : json(404, { error: 'task not found' });
+      const resume = control === 'retry' && request.postDataJSON()?.resume_account;
+      if (resume) {
+        state.requests.push({ method, path: url.pathname, body: { resume_account: resume } });
+        const current = state.dashboard.tasks.find(item => item.id === id).provider_account_id;
+        if (current !== resume) return json(409, { error: `task now uses account ${current}, not ${resume}` });
+        state.dashboard.providers.find(item => item.id === resume).paused = false;
+        Object.assign(task, { enabled: true, state: 'queued' });
+        return json(200, task);
+      }
       if (method === 'POST' && control) { state.requests.push({ method, path: url.pathname }); task.enabled = control !== 'disable'; task.state = task.enabled ? 'queued' : 'disabled'; return json(200, task); }
       if (method === 'DELETE') return json(409, { error: 'task has run history' });
       if (method === 'PATCH') { const body = request.postDataJSON(); state.requests.push({ method, path: url.pathname, body }); Object.assign(task, body); return json(200, task); }
