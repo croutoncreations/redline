@@ -428,7 +428,10 @@ JOIN execution_profiles p ON p.id = t.execution_profile_id WHERE t.id = ?`, id).
 		if _, err = tx.ExecContext(ctx, preserveKeptWorkspace+` AND (SELECT state FROM tasks WHERE id = ?) != 'running'`, id, id); err != nil {
 			break
 		}
-		result, err = tx.ExecContext(ctx, `UPDATE tasks SET enabled = 0, state = 'disabled', `+clearResume+`, updated_at = ?
+		// A succeeded one-off keeps its completed state: enable queues any
+		// 'disabled' task, which would run the job a second time.
+		result, err = tx.ExecContext(ctx, `UPDATE tasks SET enabled = 0,
+state = CASE WHEN state = 'completed' AND task_type = 'one_off' THEN state ELSE 'disabled' END, `+clearResume+`, updated_at = ?
 WHERE id = ? AND state != 'running'`, formatTime(now), id)
 	case "enable":
 		result, err = tx.ExecContext(ctx, `UPDATE tasks SET enabled = 1,

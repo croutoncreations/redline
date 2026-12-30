@@ -1919,6 +1919,10 @@ func (s *Server) createProfile(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, problem{Code: "account_conflict", Error: reason})
 		return
 	}
+	if err := workspace.ValidateCleanupPolicy(profile.CleanupPolicy); err != nil {
+		writeError(w, err)
+		return
+	}
 	if err := s.validateProfileRuntime(r.Context(), profile); err != nil {
 		writeError(w, err)
 		return
@@ -2009,6 +2013,12 @@ func (s *Server) updateProfile(w http.ResponseWriter, r *http.Request) {
 		profile.RequireClean = *request.RequireClean
 	}
 	if request.CleanupPolicy != nil {
+		// Checked only when sent, so a profile saved before this check can
+		// still have its other fields edited.
+		if err := workspace.ValidateCleanupPolicy(*request.CleanupPolicy); err != nil {
+			writeError(w, err)
+			return
+		}
 		profile.CleanupPolicy = *request.CleanupPolicy
 	}
 	if request.PrepareCommand != nil {
