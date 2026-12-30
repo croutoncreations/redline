@@ -40,3 +40,26 @@ func TestIOSScopeRejectsRedirects(t *testing.T) {
 		t.Fatal("stream redirect accepted")
 	}
 }
+
+func TestAndroidScopeNoLegacyFallback(t *testing.T) {
+	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/android/dashboard" {
+			t.Errorf("unscoped: %s", r.URL.Path)
+		}
+		http.NotFound(w, r)
+	}))
+	defer h.Close()
+	c := NewClient(h.URL, "test")
+	c.EnableAndroidScope()
+	if _, err := c.FetchUsage(); !IsAndroidUpgradeRequired(err) {
+		t.Fatal("missing upgrade error")
+	}
+	for _, path := range []string{"accounts", "accounts/personal", "firesales/personal", "providers/personal/candidates", "accounts/discover/codex", "dashboard/events?fields=providers", "notifications?after_id=3", "metrics/efficiency?range=all"} {
+		if c.scopedPath("/v1/"+path) != "/v1/android/"+path {
+			t.Errorf("unscoped %s", path)
+		}
+	}
+	if c.scopedPath("/v1/scheduler/enable") != "/v1/android/scheduler/enable" {
+		t.Fatal("lost scheduler control")
+	}
+}

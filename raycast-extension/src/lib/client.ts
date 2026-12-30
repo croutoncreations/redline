@@ -79,7 +79,9 @@ export function jobBody(input: NewJob) {
   return {
     name:
       input.name?.trim() ||
-      Array.from(prompt.split("\n")[0]).slice(0, 80).join(""),
+      Array.from(prompt.split(/[\r\n]/)[0])
+        .slice(0, 80)
+        .join(""),
     prompt,
     execution_profile_id: input.profile,
     type: "one_off",

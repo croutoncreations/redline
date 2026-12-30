@@ -75,3 +75,22 @@ func TestSignedOutProfileRunNamesThatProfilesSignIn(t *testing.T) {
 		t.Fatalf("failure = %q", result.Failure)
 	}
 }
+
+func TestCodexAppServerRunUsesProfile(t *testing.T) {
+	t.Setenv("CODEX_HOME", t.TempDir())
+	t.Setenv("OPENAI_API_KEY", "inherited")
+	home := t.TempDir()
+	runner := &captureRunner{}
+	_, err := harness.Adapter{Runner: runner}.Run(t.Context(), harness.Request{RunID: "run", OutputDirectory: t.TempDir(), Task: domain.Task{ID: "task", Prompt: "p"}, Profile: domain.ExecutionProfile{HarnessType: "codex-cli", CodexHome: home}, Workspace: domain.Workspace{Directory: t.TempDir()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(runner.command.Env, "CODEX_HOME="+home) {
+		t.Fatal("missing profile")
+	}
+	for _, v := range runner.command.Env {
+		if strings.HasPrefix(v, "OPENAI_API_KEY=") || strings.HasPrefix(v, "CODEX_HOME=") && v != "CODEX_HOME="+home {
+			t.Fatal("inherited login")
+		}
+	}
+}

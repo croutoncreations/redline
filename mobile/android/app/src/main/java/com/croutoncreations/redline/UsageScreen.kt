@@ -79,10 +79,11 @@ fun UsageScreen(
     rings: Boolean = false,
     /** Bumped when the Usage tab is tapped again; the ring layout closes any open detail. */
     closeDetails: Int = 0,
+    demo: Boolean = false,
     onSetScheduling: (Boolean) -> Unit = {},
 ) {
     CompositionLocalProvider(LocalFiresale provides firesale) {
-        UsageScreenContent(state, onRetry, onUnpair, onControlProvider, onViewQueue, onOpenAccounts, accountSelection, onOpenSettings, rings, closeDetails, onSetScheduling)
+        UsageScreenContent(state, onRetry, onUnpair, onControlProvider, onViewQueue, onOpenAccounts, accountSelection, onOpenSettings, rings, closeDetails, demo, onSetScheduling)
     }
 }
 
@@ -98,11 +99,12 @@ private fun UsageScreenContent(
     onOpenSettings: (() -> Unit)?,
     rings: Boolean,
     closeDetails: Int,
+    demo: Boolean,
     onSetScheduling: (Boolean) -> Unit,
 ) {
     Surface(color = Background, modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            Header(state, onUnpair, onOpenAccounts, onOpenSettings)
+            Header(state, onUnpair, onOpenAccounts, onOpenSettings, demo)
             if (state.schedulingUnconfirmed) {
                 Text("Scheduling change unconfirmed. Check the current setting and the desktop configuration.",
                     color = Warn, modifier = Modifier.padding(horizontal = 16.dp), fontSize = 14.sp)
@@ -181,7 +183,7 @@ private fun RefreshableProviderList(
 }
 
 @Composable
-private fun Header(state: UsageUiState, onUnpair: (() -> Unit)? = null, onOpenAccounts: (() -> Unit)? = null, onOpenSettings: (() -> Unit)? = null) {
+private fun Header(state: UsageUiState, onUnpair: (() -> Unit)?, onOpenAccounts: (() -> Unit)?, onOpenSettings: (() -> Unit)?, demo: Boolean) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -211,7 +213,7 @@ private fun Header(state: UsageUiState, onUnpair: (() -> Unit)? = null, onOpenAc
                 Text(health.status, color = Warn, fontSize = 11.sp)
                 Spacer(Modifier.width(10.dp))
             }
-            ConnectionPill(state.connection, state.view?.sampledAgeSeconds ?: 0)
+            if (!demo) ConnectionPill(state.connection, state.view?.sampledAgeSeconds ?: 0)
             // Unpairing lives behind the overflow rather than on the surface:
             // it is rare, destructive, and next to controls people press often.
             if (onUnpair != null || onOpenAccounts != null || onOpenSettings != null) {
@@ -307,7 +309,7 @@ private fun UnpairMenu(onUnpair: (() -> Unit)?, onOpenAccounts: (() -> Unit)? = 
                 Text(
                     "This phone will forget its Redline credential and return to " +
                         "the pairing screen. To use it again, run redline pair --qr " +
-                        "on your Mac and scan the new code.",
+                        "on your computer and scan the new code.",
                     color = TextMuted,
                     fontSize = 13.sp,
                 )
@@ -398,6 +400,7 @@ private fun CenteredProgress() {
 @Composable
 private fun FailureMessage(failure: UsageUiState.Failure, onRetry: () -> Unit) {
     val message = when (failure) {
+        UsageUiState.Failure.UPDATE_REQUIRED -> "Update Redline on your computer to use this Android app."
         UsageUiState.Failure.UNAUTHORIZED ->
             "Redline rejected this device's credentials. Pair it again from the desktop app."
         UsageUiState.Failure.UNREACHABLE ->
@@ -410,12 +413,12 @@ private fun FailureMessage(failure: UsageUiState.Failure, onRetry: () -> Unit) {
         // The Mac, not the phone, is the thing to check: the relay itself and
         // this phone's own connection may both be fine.
         UsageUiState.Failure.HOST_OFFLINE ->
-            "Your Mac is not connected to the relay right now. Check that Redline is " +
+            "Your computer is not connected to the relay right now. Check that Redline is " +
                 "running there, or connect over your tailnet instead."
         // The desktop and subscription are both fine here; another phone is
         // the thing occupying the one slot the relay currently allows.
         UsageUiState.Failure.TOO_MANY_PHONES ->
-            "Too many phones are already connected to this Mac through the relay. " +
+            "Too many phones are already connected to this computer through the relay. " +
                 "Disconnect one, or connect over your tailnet instead."
     }
     Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -684,6 +687,7 @@ internal fun ProviderDetails(
                 // screen neither freezes the countdown nor outlives the deadline.
                 MinuteTick().value
                 val secondsLeft = pendingResetSecondsLeft(reset) ?: return@let
+                val linkContext = androidx.compose.ui.platform.LocalContext.current
                 val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
                 val link = reset.url.takeIf { it.startsWith("https://", ignoreCase = true) }
                 Spacer(Modifier.height(8.dp))
@@ -692,12 +696,13 @@ internal fun ProviderDetails(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(6.dp))
                         .background(Line)
-                        .then(if (link != null) Modifier.clickable(onClickLabel = "View the announcement") { uriHandler.openUri(link) } else Modifier)
+                        .then(if (link != null) Modifier.clickable(onClickLabel = "View the announcement") { openFeedLink(uriHandler, linkContext, link) } else Modifier)
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                         .semantics(mergeDescendants = true) {},
                 ) {
                     Text(pendingResetLine(reset, secondsLeft), color = TextPrimary, fontSize = 12.sp)
                     Text(pendingResetSourceLine(reset), color = TextMuted, fontSize = 11.sp)
+                    ResetFeedLinks(reset)
                 }
             }
             // On a carousel page, out-of-date numbers read as last known: "was"
@@ -1396,3 +1401,28 @@ internal fun CreditsBreakdown(credits: CreditsView) {
 }
 
 const val CREDITS_HEADLINE_TAG = "credits-headline"
+
+
+// Only fixed tracker URLs can be opened from a paired desktop's feed names.
+@Composable
+internal fun ResetFeedLinks(reset: PendingReset) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val handler = androidx.compose.ui.platform.LocalUriHandler.current
+    resetFeedHosts(reset.feeds).forEach { host ->
+        Text(
+            "Data: $host",
+            modifier = Modifier.clickable { openFeedLink(handler, context, "https://$host/") },
+            color = TextPrimary,
+            fontSize = 12.sp,
+        )
+    }
+}
+
+private fun openFeedLink(handler: androidx.compose.ui.platform.UriHandler, context: android.content.Context, link: String) {
+    try {
+        handler.openUri(link)
+    } catch (e: RuntimeException) {
+        if (e !is IllegalArgumentException && e !is android.content.ActivityNotFoundException) throw e
+        android.widget.Toast.makeText(context, "No browser available. Visit $link", android.widget.Toast.LENGTH_LONG).show()
+    }
+}
