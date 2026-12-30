@@ -57,6 +57,14 @@ func (s *Server) lockManualFiresaleAccount(r *http.Request, id string) (func(), 
 type manualFiresaleNotice struct {
 	sale   store.ManualFiresale
 	reason string
+	// provider is the account's kind when the notice was claimed: the
+	// account can be disabled or replaced before delivery.
+	provider string
+}
+
+// newManualFiresaleNotice captures the provider kind while the claim is held.
+func (s *Server) newManualFiresaleNotice(sale store.ManualFiresale, reason string) manualFiresaleNotice {
+	return manualFiresaleNotice{sale: sale, reason: reason, provider: s.cfg().Providers[sale.ProviderAccountID].Provider}
 }
 
 // Claims persist under manualFiresaleMu; hooks run only after it is released.
@@ -73,7 +81,7 @@ func (s *Server) deliverManualFiresaleNotices(ctx context.Context, notices []man
 		}
 		event := domain.NotificationEvent{Version: 1, Type: typ, OccurredAt: s.now().UTC(), ProviderAccountID: sale.ProviderAccountID,
 			Data: map[string]string{"trigger": "manual", "account": sale.ProviderAccountID, "deadline": sale.Deadline.UTC().Format(time.RFC3339Nano), "started_by": sale.StartedBy, "reason": notice.reason,
-				"provider": s.cfg().Providers[sale.ProviderAccountID].Provider}}
+				"provider": notice.provider}}
 		errs = append(errs, s.notifier.Notify(ctx, notification.WithMessage(event, s.firesaleAccountLabel(sale.ProviderAccountID))))
 	}
 	return errors.Join(errs...)
@@ -132,7 +140,7 @@ func (s *Server) reconcileManualFiresalesLocked(ctx context.Context) ([]manualFi
 		if err != nil {
 			errs = append(errs, err)
 		} else if claimed {
-			notices = append(notices, manualFiresaleNotice{sale: sale, reason: reason})
+			notices = append(notices, s.newManualFiresaleNotice(sale, reason))
 		}
 	}
 	return notices, errors.Join(errs...)
@@ -301,6 +309,7 @@ func (s *Server) startManualFiresale(w http.ResponseWriter, r *http.Request) {
 		deadline = *baseline
 	}
 	sale, claimed, err := s.store.StartManualFiresale(r.Context(), body.Account, now, deadline, by, baseline)
+	notice := s.newManualFiresaleNotice(sale, "")
 	unlock()
 	if err != nil {
 		writeError(w, err)
@@ -309,7 +318,7 @@ func (s *Server) startManualFiresale(w http.ResponseWriter, r *http.Request) {
 	status := http.StatusOK
 	if claimed {
 		status = http.StatusCreated
-		s.notifyManualFiresales(r.Context(), []manualFiresaleNotice{{sale: sale}})
+		s.notifyManualFiresales(r.Context(), []manualFiresaleNotice{notice})
 	}
 	writeJSON(w, status, sale)
 }
@@ -334,6 +343,7 @@ func (s *Server) stopManualFiresale(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		claimed, err = s.store.EndManualFiresale(r.Context(), sale.ID, "stopped", s.now())
 	}
+	notice := s.newManualFiresaleNotice(sale, "stopped")
 	unlock()
 	if err != nil {
 		writeError(w, err)
@@ -343,7 +353,7 @@ func (s *Server) stopManualFiresale(w http.ResponseWriter, r *http.Request) {
 		writeError(w, store.ErrNotFound)
 		return
 	}
-	s.notifyManualFiresales(r.Context(), []manualFiresaleNotice{{sale: sale, reason: "stopped"}})
+	s.notifyManualFiresales(r.Context(), []manualFiresaleNotice{notice})
 	w.WriteHeader(http.StatusNoContent)
 }
 

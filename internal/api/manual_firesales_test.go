@@ -463,11 +463,29 @@ func TestManualFiresaleNoticeNamesCursorsMonthlyWindowByKind(t *testing.T) {
 		s.config.Providers["main"] = p
 		n := &redemptionNotifier{}
 		s.notifier = n
-		if err := s.deliverManualFiresaleNotices(t.Context(), []manualFiresaleNotice{{sale: store.ManualFiresale{ProviderAccountID: "main", Deadline: s.now()}, reason: "completed"}}); err != nil {
+		notice := s.newManualFiresaleNotice(store.ManualFiresale{ProviderAccountID: "main", Deadline: s.now()}, "completed")
+		if err := s.deliverManualFiresaleNotices(t.Context(), []manualFiresaleNotice{notice}); err != nil {
 			t.Fatal(err)
 		}
 		if len(n.events) != 1 || !strings.Contains(n.events[0].Message, want) || !strings.HasPrefix(n.events[0].Title, p.Label+" ") {
 			t.Errorf("%s: events=%+v, want %q", kind, n.events, want)
 		}
+	}
+}
+
+// The kind is captured with the claim: an account disabled before delivery
+// keeps its period even when its ID names another provider.
+func TestManualFiresaleNoticeKeepsKindClaimedBeforeAccountRemoval(t *testing.T) {
+	s, _, _ := redemptionServer(t, "claude")
+	s.config.Providers["cursor"] = s.config.Providers["main"]
+	n := &redemptionNotifier{}
+	s.notifier = n
+	notice := s.newManualFiresaleNotice(store.ManualFiresale{ProviderAccountID: "cursor", Deadline: s.now()}, "completed")
+	delete(s.config.Providers, "cursor")
+	if err := s.deliverManualFiresaleNotices(t.Context(), []manualFiresaleNotice{notice}); err != nil {
+		t.Fatal(err)
+	}
+	if len(n.events) != 1 || !strings.Contains(n.events[0].Message, "the weekly window reset") {
+		t.Errorf("events=%+v, want the weekly window reset", n.events)
 	}
 }
