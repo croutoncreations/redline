@@ -166,7 +166,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                    PairedContent(settings, hosted?.holder ?: holder, push, demo, hosted != null, pairingState.isPaired, unpair, settingsOpen) { settingsOpen = it }
+                    PairedContent(settings, hosted?.holder ?: holder, push, demo, hosted?.controls, pairingState.isPaired, unpair, settingsOpen) { settingsOpen = it }
                 }
             }
     }
@@ -177,13 +177,14 @@ class MainActivity : ComponentActivity() {
         holder: CoreClientHolder,
         push: PushClient,
         demo: DemoSession?,
-        hosted: Boolean,
+        hostedControls: DemoControls?,
         isPaired: Boolean,
         unpair: () -> Unit,
         settingsOpen: Boolean,
         setSettingsOpen: (Boolean) -> Unit,
     ) {
 
+            val hosted = hostedControls != null
             val inDemo = hosted || demo != null
             val firesaleModel: FiresaleViewModel = viewModel(
                 factory = object : ViewModelProvider.Factory {
@@ -262,7 +263,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            PushSettings(push, isPaired, settingsOpen, demo = inDemo,
+            PushSettings(push, isPaired, settingsOpen, controls = demo?.controls ?: hostedControls,
                 schedulingEnabled = usageState.view?.schedulingEnabled.takeUnless { hosted },
                 onDisableScheduling = { usageModel.setScheduling(false) },
                 ringsLayout = ringsLayout,

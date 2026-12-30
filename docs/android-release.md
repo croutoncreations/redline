@@ -10,11 +10,11 @@ Play Console → Sign in details, mark real pairing as restricted. Verify both
 paths on the submitted bundle before using these instructions.
 
 > Tap Explore demo. No login, Mac, camera or payment needed. Try Usage, Efficiency,
-> Queue → studio → Simulate run, then Runs. Tap Simulate reset and allow
-> notifications to try Start firesale and Stop firesale on sample data. Leave demo
-> clears changes. Tap Connect to hosted demo for a temporary paired computer with
-> sample jobs. Leave demo releases it. If busy, offline samples open instead.
-> Live pairing and push require your own configured Redline Mac.
+> Queue → Simulate run and Runs. Under Usage → ⋮, open Accounts or Settings to
+> test sample alerts and unpair. Tap Simulate reset, allow notifications and use
+> Start firesale then Stop firesale. Leave demo clears changes. Connect to hosted
+> demo pairs a sample desktop for 10 minutes. Leave and reconnect to repeat.
+> If busy, use Explore demo. Real pairing and push require your own Mac.
 
 Check both links on the welcome screen and in Settings. Deny camera permission and verify
 that paste and the demo still work. Rotate during a demo, exit and enter again, then verify
@@ -29,9 +29,10 @@ pairing credential to a reviewer. Set `REDLINE_ANDROID_HOSTED_DEMO=false` only
 to omit this option, and adjust the instructions for that build.
 
 Use an unpaired test install for `ReviewDemoTest`. Grant notification permission
-for `offlineReset`. Run `hosted` with instrumentation argument `reviewDemo=hosted`
-when the seat is free. Run `busyHost` with `reviewDemo=busy` while another
-synthetic client holds the seat. Verify the first client still works and release it.
+for `offlineReset` after checking `reviewWithoutNotifications` on a fresh install.
+Run `reviewControls` to verify account changes, alert settings and simulated unpair.
+Run `hosted` and `hostedControls` with instrumentation argument `reviewDemo=hosted`.
+Run `busyHost` with `reviewDemo=busy` using a test broker at its session limit. Verify the first client still works and release it.
 Demo alerts are local and never register for push. Check live delivery separately.
 
 ## One-time Play Console setup

@@ -80,6 +80,8 @@ internal class HostedDemo private constructor(
     val expires: Instant,
     private val release: () -> Unit,
 ) {
+    val controls = DemoControls(hosted = true)
+
     fun close() {
         // Also runs after the activity has finished. The broker expires abandoned leases.
         CoroutineScope(Dispatchers.IO).launch {

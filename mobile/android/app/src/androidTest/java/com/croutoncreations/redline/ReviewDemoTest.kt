@@ -53,6 +53,89 @@ class ReviewDemoTest {
         waitFor("Explore demo")
     }
 
+    private fun openMenu(label: String) {
+        ui.onNodeWithContentDescription("More options").performClick()
+        tap(label)
+    }
+
+    private fun controls(hosted: Boolean) {
+        val manager = ui.activity.getSystemService(NotificationManager::class.java)
+        openMenu("Settings")
+        val toggle = ui.onNodeWithText("Push notifications")
+        toggle.performScrollTo().assertIsOn().performClick()
+        ui.onNodeWithText("Send test notification").assertDoesNotExist()
+        toggle.assertIsOff().performClick()
+        val jobs = ui.onNodeWithText("Jobs")
+        jobs.performScrollTo().assertIsOn().performClick().assertIsOff()
+        ui.onNodeWithText("Send test notification").performScrollTo().performClick()
+        if (manager.areNotificationsEnabled()) {
+            ui.waitUntil(5000) { manager.activeNotifications.any { it.tag?.startsWith("demo.") == true && it.id == 1 } }
+        } else {
+            waitFor("Preview only")
+        }
+        ui.onNodeWithText(if (hosted) "Connection · Hosted relay" else "Connection · Offline simulation").performScrollTo()
+        ui.onNodeWithText("Unpair this device").performScrollTo().performClick()
+        tap("Cancel")
+        tap("Unpair this device")
+        tap("Unpair")
+        waitFor("Explore demo")
+        ui.waitUntil(5000) { manager.activeNotifications.none { it.tag?.startsWith("demo.") == true } }
+    }
+
+    @Test fun reviewWithoutNotifications() {
+        assumeTrue(!ui.activity.getSystemService(NotificationManager::class.java).areNotificationsEnabled())
+        ui.onNodeWithText("Privacy policy").assertExists()
+        ui.onNodeWithText("Support").assertExists()
+        tap("Paste a pairing code")
+        tap("Cancel paste")
+        tap("Explore demo")
+        waitFor("Studio")
+        openMenu("Settings")
+        ui.onNodeWithText("Push notifications").performScrollTo().performClick()
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        ui.waitUntil(5000) { ui.onAllNodesWithText("Settings").fetchSemanticsNodes().isEmpty() }
+        ui.activityRule.scenario.recreate()
+        waitFor("Offline demo")
+        tap("Simulate reset")
+        tap("Start firesale")
+        tap("Stop firesale")
+        waitFor("back to normal")
+        tap("Close")
+        tap("Leave demo")
+        waitFor("Explore demo")
+    }
+
+    @Test fun reviewControls() {
+        tap("Explore demo")
+        waitFor("Studio")
+        openMenu("Accounts")
+        waitFor("Rename")
+        ui.onAllNodesWithText("Rename")[0].performClick()
+        ui.onNode(hasSetTextAction()).performTextReplacement("Demo desk")
+        tap("Save")
+        waitFor("Demo desk")
+        tap("‹ Usage")
+        controls(false)
+        tap("Explore demo")
+        waitFor("Studio")
+        ui.onNodeWithText("Demo desk").assertDoesNotExist()
+        openMenu("Settings")
+        ui.onNodeWithText("Jobs").performScrollTo().assertIsOn()
+        ui.onNodeWithText("Unpair this device").performScrollTo().performClick()
+        tap("Unpair")
+        waitFor("Explore demo")
+    }
+
+    @Test fun hostedControls() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("reviewDemo") == "hosted")
+        tap("Connect to hosted demo")
+        waitFor("Hosted demo")
+        ui.onNodeWithText("Hosted demo").assertExists()
+        tap("Runs")
+        tap("Usage")
+        controls(true)
+    }
+
     @Test fun offlineReset() {
         val manager = ui.activity.getSystemService(NotificationManager::class.java)
         assumeTrue(manager.areNotificationsEnabled())

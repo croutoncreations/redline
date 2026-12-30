@@ -19,23 +19,23 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 
-private const val CHANNEL = "offline_demo"
+private const val STARTED = "Studio can run extra sample jobs for 15 minutes."
 private const val MESSAGE = "Studio resets soon. Try a 15-minute run."
 
 @Composable
 internal fun DemoResetButton(demo: DemoSession) {
     val context = LocalContext.current
     val manager = context.getSystemService(NotificationManager::class.java)
-    val tag = "demo." + demo.alertId
+    val tag = demo.controls.tag
     var preview by remember(demo) { mutableStateOf<String?>(null) }
 
     fun post(title: String, message: String, next: String?) {
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Offline demo", NotificationManager.IMPORTANCE_HIGH))
-        if (!manager.areNotificationsEnabled() || manager.getNotificationChannel(CHANNEL).importance == 0) {
+        manager.createNotificationChannel(NotificationChannel(DEMO_CHANNEL, "Redline demo", NotificationManager.IMPORTANCE_HIGH))
+        if (!demo.controls.allows(if (next == "Start") PushChannel.ANNOUNCEMENTS else PushChannel.FIRESALE) || !manager.areNotificationsEnabled() || manager.getNotificationChannel(DEMO_CHANNEL).importance == 0) {
             preview = message
             return
         }
-        val builder = NotificationCompat.Builder(context, CHANNEL)
+        val builder = NotificationCompat.Builder(context, DEMO_CHANNEL)
             .setSmallIcon(R.drawable.redline_mark).setContentTitle("Demo · $title")
             .setContentText(message).setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setTimeoutAfter(900000L).setOnlyAlertOnce(true).setAutoCancel(true)
@@ -52,7 +52,7 @@ internal fun DemoResetButton(demo: DemoSession) {
         if (!demo.applyDemoAlert(start)) {
             post("Check Studio", "Check the sample account, scheduling and active firesales in Usage.", null)
         } else if (start) {
-            post("Firesale started", "Studio can run extra sample jobs for 15 minutes.", "Stop")
+            post("Firesale started", STARTED, "Stop")
         } else {
             post("Firesale stopped", "Studio is back to normal scheduling.", null)
         }
@@ -79,7 +79,7 @@ internal fun DemoResetButton(demo: DemoSession) {
     fun simulate() = post("Reset announced", MESSAGE, "Start")
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { simulate() }
     TextButton(onClick = {
-        if (Build.VERSION.SDK_INT >= 33 && !manager.areNotificationsEnabled()) {
+        if (demo.controls.allows(PushChannel.ANNOUNCEMENTS) && Build.VERSION.SDK_INT >= 33 && !manager.areNotificationsEnabled()) {
             permission.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else simulate()
     }) { Text("Simulate reset", color = TextPrimary) }
@@ -88,7 +88,8 @@ internal fun DemoResetButton(demo: DemoSession) {
             text = { Text(message) }, confirmButton = {
                 TextButton(onClick = { preview = null }) { Text("Close") }
             }, dismissButton = {
-                if (message == MESSAGE) TextButton(onClick = { apply(true) }) { Text("Start firesale") }
+                if (message == MESSAGE) TextButton(onClick = { preview = null; apply(true) }) { Text("Start firesale") }
+                if (message == STARTED) TextButton(onClick = { preview = null; apply(false) }) { Text("Stop firesale") }
             })
     }
 }

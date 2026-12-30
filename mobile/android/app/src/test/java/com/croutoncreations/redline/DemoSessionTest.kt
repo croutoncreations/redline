@@ -12,7 +12,7 @@ class DemoSessionTest {
 
     @Test fun sampleAlertIsIsolatedAndRespectsAccountState() {
         val other = DemoSession { now }
-        assertNotEquals(demo.alertId, other.alertId)
+        assertNotEquals(demo.controls.tag, other.controls.tag)
         assertTrue(demo.applyDemoAlert(true))
         assertTrue(demo.list().contains("2026-12-28T12:15:00Z"))
         assertFalse(other.list().contains("2026-12-28T12:15:00Z"))

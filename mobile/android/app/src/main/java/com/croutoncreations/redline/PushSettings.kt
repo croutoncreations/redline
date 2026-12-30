@@ -28,13 +28,18 @@ import kotlinx.coroutines.launch
 /** Permission is offered after pairing, never on an unpaired cold launch. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PushSettings(push: PushClient, newlyPaired: Boolean, open: Boolean, host: String, connection: String,
+internal fun PushSettings(push: PushClient, newlyPaired: Boolean, open: Boolean, host: String, connection: String,
                  schedulingEnabled: Boolean?, onDisableScheduling: () -> Unit,
                  onUnpair: () -> Unit, onClose: () -> Unit,
-                 demo: Boolean = false, ringsLayout: Boolean = false, onRingsLayout: ((Boolean) -> Unit)? = null) {
+                 controls: DemoControls? = null, ringsLayout: Boolean = false, onRingsLayout: ((Boolean) -> Unit)? = null) {
+    val demo = controls != null
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
+    if (controls != null) DisposableEffect(controls) {
+        val manager = context.getSystemService(android.app.NotificationManager::class.java)
+        onDispose { manager.cancel(controls.tag, 1) }
+    }
     var enabled by remember { mutableStateOf(push.enabled) }
     var permissionGranted by remember { mutableStateOf(push.canNotify()) }
     var registration by remember { mutableStateOf(push.lastRegistrationResult) }
@@ -124,9 +129,8 @@ fun PushSettings(push: PushClient, newlyPaired: Boolean, open: Boolean, host: St
                     HorizontalDivider(color = Line)
                 }
                 HelpLinks()
-                if (demo) {
-                    Text("Changes stay in this demo. Leaving resets the sample data.", color = TextMuted)
-                    TextButton(onClick = onUnpair) { Text("Leave demo", color = TextPrimary) }
+                if (controls != null) {
+                    DemoSettings(controls, onUnpair)
                     return@Column
                 }
                 Text("Notifications", color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
