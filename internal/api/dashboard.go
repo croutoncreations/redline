@@ -670,6 +670,9 @@ func (s *Server) buildDashboard(ctx context.Context, fields map[string]bool) (da
 			return dashboardResponse{}, err
 		}
 		snapshot, _, snapshotErr := s.store.LatestSnapshotFromSource(ctx, id, configured.Provider, item.UsageSource.Active)
+		if scoped && snapshotErr != nil && !errors.Is(snapshotErr, store.ErrNotFound) {
+			return dashboardResponse{}, snapshotErr
+		}
 		if scoped && strings.EqualFold(configured.Provider, "codex") && s.cfg().DemoScenario == "" {
 			// Never send private collector errors or a previously cached native reading.
 			item.UsageSource = usage.Status{Active: item.UsageSource.Active}
@@ -677,6 +680,8 @@ func (s *Server) buildDashboard(ctx context.Context, fields map[string]bool) (da
 				item.Error = "Enable Codex App Server on your computer to see usage."
 				if configured.CodexAppServer {
 					item.Error = "Waiting for a Codex App Server reading."
+				} else if configured.EffectiveUsageSource() == "openusage" || item.UsageSource.Active == "openusage" {
+					item.Error = "Waiting for an OpenUsage reading."
 				}
 				item.AccountStatus = "no_data"
 				item.PendingReset = pendingResetFor(result.ResetSignal, id, configured, s.now())

@@ -2,6 +2,9 @@ package com.croutoncreations.redline
 
 import java.net.URL
 import java.time.Instant
+import java.time.Duration
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.serialization.Transient
 import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,6 +20,7 @@ internal class DemoLease(
     @SerialName("pairing_url") val pairingUrl: String,
     @SerialName("release_token") val releaseToken: String,
     @SerialName("expires_at") val expiresAt: String,
+    @Transient var serverTime: Instant? = null,
 )
 
 internal interface DemoBroker {
@@ -57,7 +61,9 @@ internal object ReviewBroker : DemoBroker {
                 }
             }
             check(size < buffer.size)
-            return redlineJson.decodeFromString(String(buffer, 0, size, Charsets.UTF_8))
+            return redlineJson.decodeFromString<DemoLease>(String(buffer, 0, size, Charsets.UTF_8)).also {
+                if (request.date > 0) it.serverTime = Instant.ofEpochMilli(request.date)
+            }
         } finally {
             request.disconnect()
         }
@@ -82,7 +88,11 @@ internal class HostedDemo private constructor(
 ) {
     val controls = DemoControls(hosted = true)
 
+    private val closed = AtomicBoolean()
+
     fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        controls.cancelTestAlert?.invoke()
         // Also runs after the activity has finished. The broker expires abandoned leases.
         CoroutineScope(Dispatchers.IO).launch {
             holder.dropRelay()
@@ -96,9 +106,10 @@ internal class HostedDemo private constructor(
             require(lease.releaseToken.matches(Regex("[A-Za-z0-9_-]{43}")))
             val release = { broker.release(lease.releaseToken) }
             try {
-                val expiry = Instant.parse(lease.expiresAt)
                 val now = Instant.now()
-                require(expiry > now && expiry <= now.plusSeconds(605))
+                val remaining = Duration.between(lease.serverTime ?: now, Instant.parse(lease.expiresAt))
+                require(remaining > Duration.ZERO && remaining <= Duration.ofSeconds(605))
+                val expiry = now.plus(remaining.coerceAtMost(Duration.ofMinutes(10)))
                 val request = redlineJson.decodeFromString<PairingRequest>(source.parsePairingUrl(lease.pairingUrl))
                 require(request.baseUrl.isEmpty() && request.hasRelay)
                 require(request.relayUrl.trimEnd('/') == "https://redline-android-demo.croutonhq.com")

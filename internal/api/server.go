@@ -1373,6 +1373,19 @@ func (s *Server) listNotifications(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
+	if mobileScoped(r.Context()) {
+		p, ok := s.cfg().Providers[r.PathValue("provider")]
+		if !ok || hiddenMobileAccount(r, p.Provider) {
+			http.NotFound(w, r)
+			return
+		}
+		// Claude status lines are read when composing the dashboard. A Codex
+		// auto source may fall back to the private native collector.
+		if desktopOnlyUsage(p) || (strings.EqualFold(p.Provider, "codex") && !p.CodexAppServer && p.EffectiveUsageSource() != "openusage") {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+	}
 	snapshot, _, err := s.fetchAndStore(r.Context(), r.PathValue("provider"))
 	if mobileScoped(r.Context()) {
 		if err != nil {
@@ -2481,7 +2494,7 @@ type profileRevision struct {
 func (s *Server) providerCandidates(w http.ResponseWriter, r *http.Request) {
 	providerID := r.PathValue("provider")
 	configured, ok := s.cfg().Providers[providerID]
-	if !ok {
+	if !ok || (androidScoped(r.Context()) && !androidAccountVisible(configured.Provider)) {
 		writeJSON(w, http.StatusNotFound, problem{Error: fmt.Sprintf("provider %q is not configured", providerID)})
 		return
 	}
@@ -2564,6 +2577,22 @@ func (s *Server) providerCandidates(w http.ResponseWriter, r *http.Request) {
 		response.Candidates = append(response.Candidates, view)
 		if response.DispatchAvailable && response.SelectedTaskID == "" && view.Eligible {
 			response.SelectedTaskID = task.ID
+		}
+	}
+	// Keep job eligibility and manual controls, not timing or reasons derived
+	// from a desktop-only meter.
+	if androidScoped(r.Context()) && !mobileReadingAllowed(configured, snapshot) && s.cfg().DemoScenario == "" {
+		response.SnapshotObservedAt = nil
+		response.SnapshotStale = false
+		if response.ProviderReason != "" {
+			response.ProviderReason = "Check this account on your computer."
+		}
+		for i := range response.Candidates {
+			c := &response.Candidates[i]
+			c.EligibleAt = nil
+			if c.Reason != "" {
+				c.Reason = "Check this job on your computer."
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, response)

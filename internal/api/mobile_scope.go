@@ -29,7 +29,8 @@ func (s *Server) serveAndroid(w http.ResponseWriter, r *http.Request) {
 	r.URL.RawPath = ""
 	_, pattern := s.mux.Handler(r)
 	switch pattern {
-	case "GET /v1/dashboard", "GET /v1/dashboard/events", "GET /v1/notifications", "GET /v1/metrics/efficiency",
+	case "GET /v1/providers/{provider}/candidates", "GET /v1/accounts", "POST /v1/accounts", "GET /v1/accounts/discover/{provider}", "PATCH /v1/accounts/{account}", "DELETE /v1/accounts/{account}",
+		"GET /v1/dashboard", "GET /v1/dashboard/events", "GET /v1/notifications", "GET /v1/metrics/efficiency",
 		"POST /v1/tasks/{task}/dispatch", "POST /v1/providers/{provider}/refresh", "POST /v1/scheduler/enable", "POST /v1/scheduler/disable", "GET /v1/firesales", "POST /v1/firesales":
 		s.mux.ServeHTTP(w, r)
 	default:
@@ -58,12 +59,20 @@ func (s *Server) mobileEventAllowed(e domain.NotificationEvent) bool {
 	if e.Data["test"] == "true" {
 		return true
 	}
+	for _, id := range []string{e.ProviderAccountID, e.Data["manual_account"]} {
+		if id != "" {
+			p, ok := s.cfg().Providers[id]
+			if !ok || !androidAccountVisible(p.Provider) {
+				return false
+			}
+		}
+	}
 	switch e.Type {
 	case domain.EventResetExpiring, domain.EventResetRedeemed, domain.EventResetRedeemFailed:
 		p, ok := s.cfg().Providers[e.ProviderAccountID]
 		return ok && p.CodexAppServer && e.Data["collector"] == "codex-app-server"
-	case domain.EventAccountSessionKeyNeeded, domain.EventAccountNeedsLogin, domain.EventSchedulerError:
-		return false
+	case domain.EventRunStarted, domain.EventRunCompleted, domain.EventRunFailed, domain.EventFiresaleStarted, domain.EventFiresaleEnded, domain.EventResetAnnounced:
+		return true
 	}
-	return true
+	return false
 }

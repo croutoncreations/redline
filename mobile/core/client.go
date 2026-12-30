@@ -43,12 +43,17 @@ var errIOSUpgrade = errors.New("Update Redline on your Mac to use this version o
 
 func IsIOSUpgradeRequired(err error) bool { return errors.Is(err, errIOSUpgrade) }
 
+var errAndroidUpgrade = errors.New("Update Redline on your computer to use this version of the Android app.")
+
+// IsAndroidUpgradeRequired distinguishes a missing desktop API from a network outage.
+func IsAndroidUpgradeRequired(err error) bool { return errors.Is(err, errAndroidUpgrade) }
+
 // EnableAndroidScope must be called before making requests.
 func (c *Client) EnableAndroidScope() { c.androidScope = true }
 func (c *Client) scopedPath(path string) string {
 	if c.androidScope {
 		endpoint, _, _ := strings.Cut(path, "?")
-		if (strings.HasPrefix(endpoint, "/v1/tasks/") && strings.HasSuffix(endpoint, "/dispatch")) || (strings.HasPrefix(endpoint, "/v1/providers/") && strings.HasSuffix(endpoint, "/refresh")) {
+		if endpoint == "/v1/accounts" || strings.HasPrefix(endpoint, "/v1/accounts/") || (strings.HasPrefix(endpoint, "/v1/tasks/") && strings.HasSuffix(endpoint, "/dispatch")) || (strings.HasPrefix(endpoint, "/v1/providers/") && (strings.HasSuffix(endpoint, "/refresh") || strings.HasSuffix(endpoint, "/candidates"))) {
 			return "/v1/android/" + strings.TrimPrefix(path, "/v1/")
 		}
 		switch endpoint {
@@ -570,7 +575,7 @@ func (c *Client) doWithStatus(ctx context.Context, method, path string, body, ou
 
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		if c.androidScope && response.StatusCode == http.StatusNotFound && strings.HasPrefix(path, "/v1/dashboard?") {
-			return response.StatusCode, errors.New("Update Redline on your computer to use this version of the Android app.")
+			return response.StatusCode, errAndroidUpgrade
 		}
 		if c.iosScope && response.StatusCode == http.StatusNotFound && strings.HasPrefix(path, "/v1/dashboard?") {
 			return response.StatusCode, errIOSUpgrade

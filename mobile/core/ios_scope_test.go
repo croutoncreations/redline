@@ -51,10 +51,10 @@ func TestAndroidScopeNoLegacyFallback(t *testing.T) {
 	defer h.Close()
 	c := NewClient(h.URL, "test")
 	c.EnableAndroidScope()
-	if _, err := c.FetchUsage(); err == nil {
+	if _, err := c.FetchUsage(); !IsAndroidUpgradeRequired(err) {
 		t.Fatal("missing upgrade error")
 	}
-	for _, path := range []string{"dashboard/events?fields=providers", "notifications?after_id=3", "metrics/efficiency?range=all"} {
+	for _, path := range []string{"accounts", "accounts/personal", "providers/personal/candidates", "accounts/discover/codex", "dashboard/events?fields=providers", "notifications?after_id=3", "metrics/efficiency?range=all"} {
 		if c.scopedPath("/v1/"+path) != "/v1/android/"+path {
 			t.Errorf("unscoped %s", path)
 		}

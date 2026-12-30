@@ -99,6 +99,8 @@ class PairingViewModel(
     }
 
     internal fun leaveDemo(expired: Boolean = false) {
+        offline.value?.controls?.cancelTestAlert?.invoke()
+        offline.value?.alerts?.close()
         offline.value = null
         hostedSession.value?.close()
         hostedSession.value = null

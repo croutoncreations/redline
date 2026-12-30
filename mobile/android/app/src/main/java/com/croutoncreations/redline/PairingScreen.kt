@@ -183,6 +183,7 @@ fun PairingScreen(state: PairingUiState, onExplore: () -> Unit, onHosted: (() ->
 private fun QrScanner(onFailure: () -> Unit, onScanned: (String) -> Unit) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val executor = remember { Executors.newSingleThreadExecutor() }
+    val failures = remember { java.util.concurrent.atomic.AtomicInteger() }
     val scanner = remember {
         BarcodeScanning.getClient(
             com.google.mlkit.vision.barcode.BarcodeScannerOptions.Builder()
@@ -195,8 +196,8 @@ private fun QrScanner(onFailure: () -> Unit, onScanned: (String) -> Unit) {
     DisposableEffect(Unit) {
         onDispose {
             boundProvider?.unbindAll()
+            executor.execute { scanner.close() }
             executor.shutdown()
-            scanner.close()
         }
     }
 
@@ -218,7 +219,8 @@ private fun QrScanner(onFailure: () -> Unit, onScanned: (String) -> Unit) {
                         .build()
                     analysis.setAnalyzer(executor) { image ->
                         scanFrame(image, scanner, { if (!executor.isShutdown) onScanned(it) },
-                            { if (!executor.isShutdown) onFailure() })
+                            { if (!executor.isShutdown && failures.incrementAndGet() == 5) onFailure() },
+                            { failures.set(0) })
                     }
                     provider.unbindAll()
                     provider.bindToLifecycle(
@@ -242,15 +244,22 @@ private fun scanFrame(
     scanner: com.google.mlkit.vision.barcode.BarcodeScanner,
     onScanned: (String) -> Unit,
     onFailure: () -> Unit,
+    onFrame: () -> Unit,
 ) {
     val media = proxy.image
     if (media == null) {
         proxy.close()
         return
     }
-    val image = InputImage.fromMediaImage(media, proxy.imageInfo.rotationDegrees)
-    scanner.process(image)
-        .addOnSuccessListener { barcodes ->
+    val task = try {
+        scanner.process(InputImage.fromMediaImage(media, proxy.imageInfo.rotationDegrees))
+    } catch (_: RuntimeException) {
+        proxy.close()
+        android.os.Handler(android.os.Looper.getMainLooper()).post { onFailure() }
+        return
+    }
+    task.addOnSuccessListener { barcodes ->
+            onFrame()
             barcodes.firstNotNullOfOrNull { it.rawValue }?.let(onScanned)
         }
         .addOnFailureListener { onFailure() }

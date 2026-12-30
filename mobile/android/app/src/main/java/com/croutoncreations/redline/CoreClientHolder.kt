@@ -209,6 +209,11 @@ class CoreClientHolder private constructor(private val settings: ClientCredentia
         return runCatching { Core.isTooManyPhones(exception) }.getOrDefault(false)
     }
 
+    fun isAndroidUpgradeRequired(error: Throwable): Boolean {
+        val exception = error as? Exception ?: return false
+        return runCatching { Core.isAndroidUpgradeRequired(exception) }.getOrDefault(false)
+    }
+
     /** Reports whether an error means the credential was rejected. */
     fun isUnauthorized(error: Throwable): Boolean {
         // gomobile surfaces Go errors as Exception; anything else came from the

@@ -400,6 +400,7 @@ private fun CenteredProgress() {
 @Composable
 private fun FailureMessage(failure: UsageUiState.Failure, onRetry: () -> Unit) {
     val message = when (failure) {
+        UsageUiState.Failure.UPDATE_REQUIRED -> "Update Redline on your computer to use this Android app."
         UsageUiState.Failure.UNAUTHORIZED ->
             "Redline rejected this device's credentials. Pair it again from the desktop app."
         UsageUiState.Failure.UNREACHABLE ->
@@ -686,6 +687,7 @@ internal fun ProviderDetails(
                 // screen neither freezes the countdown nor outlives the deadline.
                 MinuteTick().value
                 val secondsLeft = pendingResetSecondsLeft(reset) ?: return@let
+                val linkContext = androidx.compose.ui.platform.LocalContext.current
                 val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
                 val link = reset.url.takeIf { it.startsWith("https://", ignoreCase = true) }
                 Spacer(Modifier.height(8.dp))
@@ -694,7 +696,7 @@ internal fun ProviderDetails(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(6.dp))
                         .background(Line)
-                        .then(if (link != null) Modifier.clickable(onClickLabel = "View the announcement") { uriHandler.openUri(link) } else Modifier)
+                        .then(if (link != null) Modifier.clickable(onClickLabel = "View the announcement") { openFeedLink(uriHandler, linkContext, link) } else Modifier)
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                         .semantics(mergeDescendants = true) {},
                 ) {
@@ -1404,13 +1406,23 @@ const val CREDITS_HEADLINE_TAG = "credits-headline"
 // Only fixed tracker URLs can be opened from a paired desktop's feed names.
 @Composable
 internal fun ResetFeedLinks(reset: PendingReset) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val handler = androidx.compose.ui.platform.LocalUriHandler.current
     resetFeedHosts(reset.feeds).forEach { host ->
         Text(
             "Data: $host",
-            modifier = Modifier.clickable { handler.openUri("https://$host/") },
+            modifier = Modifier.clickable { openFeedLink(handler, context, "https://$host/") },
             color = TextPrimary,
             fontSize = 12.sp,
         )
+    }
+}
+
+private fun openFeedLink(handler: androidx.compose.ui.platform.UriHandler, context: android.content.Context, link: String) {
+    try {
+        handler.openUri(link)
+    } catch (e: RuntimeException) {
+        if (e !is IllegalArgumentException && e !is android.content.ActivityNotFoundException) throw e
+        android.widget.Toast.makeText(context, "No browser available. Visit $link", android.widget.Toast.LENGTH_LONG).show()
     }
 }

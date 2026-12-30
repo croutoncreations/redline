@@ -164,3 +164,23 @@ func TestAndroidScopeNotificationProvenance(t *testing.T) {
 		t.Fatalf("wrong mobile deliveries: %s", b)
 	}
 }
+
+func TestAndroidAccountFilteringAndRefresh(t *testing.T) {
+	s, _, _ := liveServer(t)
+	s.config.Providers["private-card"] = config.Provider{Provider: "openai-api-credits"}
+	s.config.Providers["claude-test"] = config.Provider{Provider: "claude"}
+	s.config.Providers["legacy"] = config.Provider{Provider: "codex", UsageSource: "native"}
+	for id, status := range map[string]int{"private-card": 404, "missing": 404, "legacy": 204, "claude-test": 204} {
+		w := send(t, s, "POST", "/v1/android/providers/"+id+"/refresh", "")
+		if w.Code != status {
+			t.Errorf("%s: got %d, want %d", id, w.Code, status)
+		}
+	}
+	w := send(t, s, "GET", "/v1/android/accounts", "")
+	if w.Code != 200 || strings.Contains(w.Body.String(), "private-card") || !strings.Contains(w.Body.String(), "claude-test") {
+		t.Fatalf("unexpected accounts: %d %s", w.Code, w.Body.String())
+	}
+	if s.mobileEventAllowed(domain.NotificationEvent{Type: domain.EventRunFailed, ProviderAccountID: "private-card"}) || s.mobileEventAllowed(domain.NotificationEvent{Type: "unknown"}) {
+		t.Fatal("unexpected mobile delivery")
+	}
+}

@@ -16,6 +16,7 @@ import androidx.core.app.NotificationCompat
 /** Owned by the synthetic session. Never writes pairing, FCM or live channel preferences. */
 internal class DemoControls(val hosted: Boolean) {
     val tag = "demo." + java.util.UUID.randomUUID()
+    var cancelTestAlert: (() -> Unit)? = null
     var enabled by mutableStateOf(true)
     val muted = mutableStateMapOf<PushChannel, Boolean>()
     fun allows(channel: PushChannel) = enabled && muted[channel] != true
@@ -64,6 +65,7 @@ internal fun ColumnScope.DemoSettings(controls: DemoControls, unpair: () -> Unit
                 val text = "Demo · " + channel.label + " test notification"
                 manager.createNotificationChannel(NotificationChannel(DEMO_CHANNEL, "Redline demo", NotificationManager.IMPORTANCE_HIGH))
                 if (manager.areNotificationsEnabled() && manager.getNotificationChannel(DEMO_CHANNEL).importance > 0) {
+                    controls.cancelTestAlert = { manager.cancel(controls.tag, 1) }
                     manager.notify(controls.tag, 1, NotificationCompat.Builder(context, DEMO_CHANNEL)
                         .setSmallIcon(R.drawable.redline_mark).setContentTitle(text)
                         .setContentText("Sample alert from your demo desktop.").setTimeoutAfter(60000).build())

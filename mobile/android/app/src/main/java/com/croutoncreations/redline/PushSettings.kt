@@ -36,10 +36,6 @@ internal fun PushSettings(push: PushClient, newlyPaired: Boolean, open: Boolean,
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
-    if (controls != null) DisposableEffect(controls) {
-        val manager = context.getSystemService(android.app.NotificationManager::class.java)
-        onDispose { manager.cancel(controls.tag, 1) }
-    }
     var enabled by remember { mutableStateOf(push.enabled) }
     var permissionGranted by remember { mutableStateOf(push.canNotify()) }
     var registration by remember { mutableStateOf(push.lastRegistrationResult) }

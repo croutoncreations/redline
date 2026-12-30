@@ -399,7 +399,10 @@ class MainActivity : ComponentActivity() {
                             onCloseAccount = efficiencyModel::closeAccount,
                         )
 
-                        Tab.QUEUE -> QueueScreen(
+                        Tab.QUEUE -> if (usageState.view == null) {
+                            val failure = usageState.failure
+                            if (failure == null) CenteredWork() else QueueFailure(failure, usageModel::refresh)
+                        } else QueueScreen(
                             state = queueState,
                             onSelectProvider = queueModel::selectProvider,
                             onRefresh = queueModel::refreshUsage,

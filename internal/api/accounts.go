@@ -152,6 +152,8 @@ func (s *Server) listAccounts(w http.ResponseWriter, r *http.Request) {
 	}
 	if iosScoped(r) {
 		response = response.forIOS()
+	} else if androidScoped(r.Context()) {
+		response = response.forAndroid()
 	}
 	writeJSON(w, http.StatusOK, response)
 }
@@ -253,7 +255,7 @@ func (s *Server) createAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	account := config.ManagedAccount{ID: strings.TrimSpace(request.ID), Provider: strings.ToLower(strings.TrimSpace(request.Provider))}
-	if iosScoped(r) && account.Provider != "codex" {
+	if (iosScoped(r) && account.Provider != "codex") || (androidScoped(r.Context()) && !androidAccountVisible(account.Provider)) {
 		http.NotFound(w, r)
 		return
 	}
@@ -399,7 +401,7 @@ func (s *Server) updateAccount(w http.ResponseWriter, r *http.Request) {
 		}
 		for index := range saved {
 			if saved[index].ID == id {
-				if iosScoped(r) && iosRestricted(saved[index].Provider) {
+				if hiddenMobileAccount(r, saved[index].Provider) {
 					return nil, errAccountNotFound
 				}
 				applyAccountRequest(&saved[index], request)
@@ -446,7 +448,7 @@ func (s *Server) deleteAccount(w http.ResponseWriter, r *http.Request) {
 		}
 		for index := range saved {
 			if saved[index].ID == id {
-				if iosScoped(r) && iosRestricted(saved[index].Provider) {
+				if hiddenMobileAccount(r, saved[index].Provider) {
 					return nil, errAccountNotFound
 				}
 				return append(saved[:index], saved[index+1:]...), nil
@@ -487,9 +489,9 @@ func (s *Server) mutateAccounts(w http.ResponseWriter, r *http.Request, status i
 		writeError(w, err)
 		return
 	}
-	if iosScoped(r) {
+	if mobileScoped(r.Context()) {
 		id := r.PathValue("account")
-		if p, exists := s.cfg().Providers[id]; exists && iosRestricted(p.Provider) {
+		if p, exists := s.cfg().Providers[id]; exists && hiddenMobileAccount(r, p.Provider) {
 			http.NotFound(w, r)
 			return
 		}
@@ -510,7 +512,7 @@ func (s *Server) mutateAccounts(w http.ResponseWriter, r *http.Request, status i
 			return nil
 		})
 	}
-	if iosScoped(r) && err != nil {
+	if mobileScoped(r.Context()) && err != nil {
 		// Validation covers the whole file, including accounts absent from iOS.
 		// Avoid returning other accounts' names or the config file path.
 		if errors.Is(err, errAccountNotFound) {
@@ -541,6 +543,8 @@ func (s *Server) mutateAccounts(w http.ResponseWriter, r *http.Request, status i
 	}
 	if iosScoped(r) {
 		response = response.forIOS()
+	} else if androidScoped(r.Context()) {
+		response = response.forAndroid()
 	}
 	writeJSON(w, status, response)
 }
@@ -586,7 +590,10 @@ func (s *Server) discoverAccounts(w http.ResponseWriter, r *http.Request) {
 	}
 	cards, err := (openusage.Client{BaseURL: url}).ListCards(r.Context(), provider)
 	if err != nil {
-		response.Error = "OpenUsage is not reachable: " + openusage.RedactEmails(err.Error())
+		response.Error = "OpenUsage is not reachable."
+		if !mobileScoped(r.Context()) {
+			response.Error = "OpenUsage is not reachable: " + openusage.RedactEmails(err.Error())
+		}
 		writeJSON(w, http.StatusOK, response)
 		return
 	}
@@ -707,6 +714,30 @@ func (response accountsResponse) forIOS() accountsResponse {
 			visible.Accounts = append(visible.Accounts, a)
 			visible.RestartRequired = visible.RestartRequired || a.Pending != ""
 		}
+	}
+	return visible
+}
+
+func androidAccountVisible(provider string) bool {
+	return !iosRestricted(provider) || strings.EqualFold(provider, "claude")
+}
+func hiddenMobileAccount(r *http.Request, provider string) bool {
+	return (iosScoped(r) && iosRestricted(provider)) || (androidScoped(r.Context()) && !androidAccountVisible(provider))
+}
+
+// Keep manageable Claude profiles, but never expose their desktop collector status.
+func (response accountsResponse) forAndroid() accountsResponse {
+	visible := accountsResponse{Accounts: []accountView{}}
+	for _, a := range response.Accounts {
+		if !androidAccountVisible(a.Provider) {
+			continue
+		}
+		a.LastError, a.ClaudeConfigDir, a.OpenUsageURL = "", "", ""
+		if strings.EqualFold(a.Provider, "claude") {
+			a.Status = ""
+		}
+		visible.Accounts = append(visible.Accounts, a)
+		visible.RestartRequired = visible.RestartRequired || a.Pending != ""
 	}
 	return visible
 }

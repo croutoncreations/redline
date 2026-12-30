@@ -29,6 +29,7 @@ internal class DemoSession(val hostUnavailable: Boolean = false, private val now
     private val changes = kotlinx.coroutines.flow.MutableStateFlow(0)
     val alertChanges = changes.asStateFlow()
     val controls = DemoControls(hosted = false)
+    var alerts: DemoAlerts? = null
 
     // A notification never resolves a paired account, even if it has the same ID.
     @Synchronized fun applyDemoAlert(startSale: Boolean): Boolean {

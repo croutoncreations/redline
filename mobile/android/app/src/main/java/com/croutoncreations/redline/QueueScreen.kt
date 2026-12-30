@@ -256,14 +256,14 @@ private fun CandidateRow(candidate: QueueCandidate, demo: Boolean, onRun: (Queue
 }
 
 @Composable
-private fun CenteredWork() {
+internal fun CenteredWork() {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         CircularProgressIndicator(color = Accent)
     }
 }
 
 @Composable
-private fun QueueFailure(failure: UsageUiState.Failure, onRetry: () -> Unit) {
+internal fun QueueFailure(failure: UsageUiState.Failure, onRetry: () -> Unit) {
     Box(
         Modifier
             .fillMaxSize()
@@ -278,6 +278,7 @@ private fun QueueFailure(failure: UsageUiState.Failure, onRetry: () -> Unit) {
                     UsageUiState.Failure.ENTITLEMENT_REFUSED ->
                         "Remote access needs a current subscription"
                     UsageUiState.Failure.HOST_OFFLINE -> "Your computer is not connected to the relay"
+                    UsageUiState.Failure.UPDATE_REQUIRED -> "Update Redline on your computer"
                     UsageUiState.Failure.TOO_MANY_PHONES -> "Too many phones are connected"
                 },
                 color = TextPrimary,
@@ -291,6 +292,7 @@ private fun QueueFailure(failure: UsageUiState.Failure, onRetry: () -> Unit) {
                     UsageUiState.Failure.ENTITLEMENT_REFUSED ->
                         "Renew to use the relay. Your own network still works."
                     UsageUiState.Failure.HOST_OFFLINE -> "Check that Redline is running there."
+                    UsageUiState.Failure.UPDATE_REQUIRED -> "Install the latest desktop version, then tap to retry."
                     UsageUiState.Failure.TOO_MANY_PHONES -> "Disconnect one, then tap to retry."
                 },
                 color = TextMuted,
