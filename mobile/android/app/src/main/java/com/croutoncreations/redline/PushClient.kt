@@ -27,7 +27,7 @@ class PushClient(
 ) {
     private val context = context.applicationContext
     private val prefs = context.getSharedPreferences("redline.push", Context.MODE_PRIVATE)
-    val enabled: Boolean get() = prefs.getBoolean("enabled", true)
+    val enabled: Boolean get() = prefs.getBoolean("enabled", prefs.contains("registered_hash"))
 
     fun canNotify(): Boolean =
         (Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) &&

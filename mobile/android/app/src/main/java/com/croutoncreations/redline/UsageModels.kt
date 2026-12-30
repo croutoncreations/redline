@@ -200,6 +200,7 @@ data class PendingReset(
     @SerialName("expected_in_seconds") val expectedInSeconds: Long = 0,
     /** The announcing account's handle, when known. */
     val source: String = "",
+    val feeds: List<String> = emptyList(),
     val url: String = "",
     /** This account is running a firesale ahead of the reset. */
     val firesale: Boolean = false,
@@ -888,4 +889,9 @@ fun resetLabel(seconds: Long, inferred: Boolean): String {
     }
     val countdown = formatCountdown(seconds)
     return if (inferred) "Resets ~$countdown" else "Resets in $countdown"
+}
+
+internal fun resetFeedHosts(feeds: List<String>): List<String> {
+    val hosts = mapOf("codex-reset" to "codex-reset.com", "resetbeacon" to "resetbeacon.com", "willreset" to "willreset.com")
+    return hosts.filterKeys { it in feeds }.values.toList().ifEmpty { hosts.values.toList() }
 }

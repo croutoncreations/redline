@@ -1200,7 +1200,10 @@ func (g *gatewayClient) readLoop() {
 			if target != nil {
 				target <- frame
 			}
-		} else if frame.Method == "event" {
+		} else if frame.Method == "event" && terminalEvent(frame.Params) {
+			// Only queue events waitForCompletion acts on. Nothing reads the
+			// queue while a call is waiting for its reply, so streamed output
+			// could fill it and stop this loop before it delivered that reply.
 			select {
 			case g.events <- frame:
 			case <-g.ctx.Done():
@@ -1208,6 +1211,17 @@ func (g *gatewayClient) readLoop() {
 			}
 		}
 	}
+}
+
+// terminalEvent reports whether an event ends a turn.
+func terminalEvent(params json.RawMessage) bool {
+	var event struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(params, &event) != nil {
+		return false
+	}
+	return event.Type == "message.complete" || event.Type == "error"
 }
 
 func (g *gatewayClient) close() {

@@ -280,7 +280,8 @@ that restarts without saving its cursor should request a new baseline; it won't 
 scheduling for all jobs on that paused account. Both changes happen together or not at all. It returns
 **409** if the job now uses another account or its state can't be retried, and **404** if the job or
 account doesn't exist. Without the field (`{}` or no body), a retry never resumes an account. Malformed
-JSON and unknown fields return **400**.
+JSON and unknown fields return **400**. Services that support the field report `"resume_retry":"v1"` in
+`GET /v1/health`; older ones ignore it and leave the account paused.
 
 `PATCH /v1/providers/{account}/primer` is a partial update of the window primer: send only the
 fields to change (`enabled`, `mode` = `schedule`|`reset`, `times` as `HH:MM`, `days`,
@@ -383,6 +384,17 @@ Attempts include `id`, `provider_account_id`, `reset_id`, `request_id`, `trigger
 `outcome` (`""`). A transport failure sets `outcome` to `failed` and leaves `state` as `pending`
 so retries reuse the original key. Provider endpoints are fixed, not user-configurable, to prevent
 sending bearer tokens to another host. See [redemption safety and caveats](scheduling.md#redeeming-banked-resets).
+
+## Adding a managed account
+
+`POST /v1/accounts` requires `id` and `provider`, where `provider` is `claude`, `codex`, `muse` or
+`duet`; any other value returns **400**. iPhone and iPad device sessions can add only `codex`
+accounts and get **404** for anything else. The two opt-in betas also need their flag:
+`"muse_beta": true` for `muse` or `"duet_beta": true` for `duet`. A missing flag, or a flag sent
+with another provider, returns **400**. The service checks the local `muse-cli` session or the
+Claude Duet app before saving, and returns **409** for either provider in demo mode. See
+[Muse personal assistant](profiles-and-tasks.md#muse-personal-assistant) and
+[Claude Duet on macOS](profiles-and-tasks.md#claude-duet-on-macos) for setup.
 
 ## Managed account weekly policy
 

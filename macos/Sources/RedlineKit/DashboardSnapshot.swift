@@ -55,6 +55,15 @@ public struct DashboardSnapshot: Codable, Sendable {
         guard let failure = unresolvedFailure else { return nil }
         return tasks.first { $0.id == failure.taskID }
     }
+    /// The paused account that retrying the unresolved failure must resume. A
+    /// failed job can move to another account, so this follows the job, not
+    /// the account its failed run used.
+    public var pausedRetryAccount: ProviderSummary? {
+        guard let accountID = unresolvedFailureTask?.providerAccountID ?? unresolvedFailure?.providerAccountID else {
+            return nil
+        }
+        return providers.first { $0.id == accountID && $0.paused }
+    }
 
     enum CodingKeys: String, CodingKey {
 		case demo, health, scheduler, providers, tasks, runs, attempts
