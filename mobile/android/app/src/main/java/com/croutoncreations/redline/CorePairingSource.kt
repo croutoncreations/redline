@@ -44,11 +44,6 @@ class CorePairingSource : PairingSource {
      * it will not use.
      */
     override fun redeem(request: PairingRequest): String {
-        Log.i(
-            TAG,
-            "redeem: base=${request.baseUrl.ifEmpty { "(none)" }} relay=${request.hasRelay} " +
-                "token=${request.pairingToken.take(6)}…",
-        )
         if (!request.hasRelay) {
             return Core.redeemPairing(request.baseUrl, request.pairingToken)
         }
@@ -84,7 +79,7 @@ class CorePairingSource : PairingSource {
                 Log.i(TAG, "redeem: credential received (${it.length} chars)")
             }
         } catch (error: Exception) {
-            Log.w(TAG, "redeem failed: ${error.message}")
+            Log.w(TAG, "Pairing failed")
             throw error
         } finally {
             runCatching { relay?.close() }

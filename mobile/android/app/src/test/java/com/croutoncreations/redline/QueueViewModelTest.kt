@@ -34,13 +34,13 @@ class QueueViewModelTest {
 
     private fun source(
         queue: (String) -> String = { queueJson },
-        control: (String, String) -> Unit = { _, _ -> },
+        onControl: (String, String) -> Unit = { _, _ -> },
         hostOffline: (Throwable) -> Boolean = { false },
         tooManyPhones: (Throwable) -> Boolean = { false },
     ) = object : QueueSource {
         override fun fetchQueueJson(providerAccountId: String): String = queue(providerAccountId)
-        override fun controlProvider(providerAccountId: String, control2: String) =
-            control(providerAccountId, control2)
+        override fun controlProvider(providerAccountId: String, control: String) =
+            onControl(providerAccountId, control)
         override fun isUnauthorized(error: Throwable): Boolean = false
         override fun isHostOffline(error: Throwable): Boolean = hostOffline(error)
         override fun isTooManyPhones(error: Throwable): Boolean = tooManyPhones(error)
@@ -109,7 +109,7 @@ class QueueViewModelTest {
         val model = QueueViewModel(
             source(
                 queue = { loads++; queueJson },
-                control = { id, action -> controlled = id to action },
+                onControl = { id, action -> controlled = id to action },
             ),
             dispatcher,
         )

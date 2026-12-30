@@ -17,7 +17,7 @@ import kotlinx.coroutines.launch
 /** Where queue data and provider controls come from. */
 interface QueueSource {
     fun fetchQueueJson(providerAccountId: String): String
-    fun controlProvider(providerAccountId: String, control2: String)
+    fun controlProvider(providerAccountId: String, control: String)
     fun isUnauthorized(error: Throwable): Boolean
 
     /**
@@ -72,6 +72,11 @@ class QueueViewModel(
      * something the app already knows.
      */
     fun setProviders(providers: List<String>) {
+        if (providers.isEmpty()) {
+            loadJob?.cancel()
+            _state.value = QueueUiState()
+            return
+        }
         val current = _state.value.selectedProvider
         val selected = if (current.isNotBlank() && providers.contains(current)) {
             current

@@ -1,6 +1,8 @@
 package com.croutoncreations.redline
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +25,12 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,7 +54,17 @@ fun QueueScreen(
     onRefresh: () -> Unit,
     onRun: (QueueCandidate) -> Unit,
     onRetry: () -> Unit,
+    demo: Boolean = false,
 ) {
+    var pending by remember(state.selectedProvider) { mutableStateOf<QueueCandidate?>(null) }
+    pending?.let { candidate ->
+        val action = if (demo) "Simulate run" else "Run now"
+        AlertDialog(onDismissRequest = { pending = null }, containerColor = Panel,
+            title = { Text(candidate.name.ifBlank { candidate.taskId }, color = TextPrimary) },
+            text = { Text(dispatchExplanation(demo), color = TextMuted) },
+            confirmButton = { TextButton(onClick = { pending = null; onRun(candidate) }) { Text(action, color = Accent) } },
+            dismissButton = { TextButton(onClick = { pending = null }) { Text("Cancel", color = TextPrimary) } })
+    }
     Surface(color = Background, modifier = Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             QueueHeader(state, onSelectProvider, onRefresh)
@@ -54,7 +72,8 @@ fun QueueScreen(
             when {
                 state.loading && state.queue == null -> CenteredWork()
                 state.queue == null && state.failure != null -> QueueFailure(state.failure, onRetry)
-                state.queue != null -> CandidateList(state.queue, onRun)
+                state.queue != null -> CandidateList(state.queue, demo) { pending = it }
+                state.providers.isEmpty() -> Text("No accounts available", color = TextMuted, modifier = Modifier.padding(16.dp))
                 else -> CenteredWork()
             }
         }
@@ -93,7 +112,7 @@ private fun QueueHeader(
         // One provider's queue at a time, matching the web dashboard's picker.
         if (state.providers.size > 1) {
             Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 state.providers.forEach { provider ->
                     val selected = provider == state.selectedProvider
                     Text(
@@ -143,7 +162,7 @@ private fun queueSubtitle(queue: QueueView): String {
 }
 
 @Composable
-private fun CandidateList(queue: QueueView, onRun: (QueueCandidate) -> Unit) {
+private fun CandidateList(queue: QueueView, demo: Boolean, onRun: (QueueCandidate) -> Unit) {
     if (queue.candidates.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("No tasks are queued for this provider.", color = TextMuted, fontSize = 14.sp)
@@ -155,13 +174,13 @@ private fun CandidateList(queue: QueueView, onRun: (QueueCandidate) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(queue.candidates, key = { it.taskId }) { candidate ->
-            CandidateRow(candidate, onRun)
+            CandidateRow(candidate, demo, onRun)
         }
     }
 }
 
 @Composable
-private fun CandidateRow(candidate: QueueCandidate, onRun: (QueueCandidate) -> Unit) {
+private fun CandidateRow(candidate: QueueCandidate, demo: Boolean, onRun: (QueueCandidate) -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = Panel),
         shape = RoundedCornerShape(12.dp),
@@ -205,14 +224,14 @@ private fun CandidateRow(candidate: QueueCandidate, onRun: (QueueCandidate) -> U
                 }
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    "Run",
+                    if (demo) "Simulate run" else "Run",
                     color = if (candidate.eligible) Accent else TextMuted,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .background(Line)
-                        .clickable { onRun(candidate) }
+                        .clickable(enabled = !demo || candidate.eligible) { onRun(candidate) }
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                 )
             }
@@ -237,14 +256,14 @@ private fun CandidateRow(candidate: QueueCandidate, onRun: (QueueCandidate) -> U
 }
 
 @Composable
-private fun CenteredWork() {
+internal fun CenteredWork() {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         CircularProgressIndicator(color = Accent)
     }
 }
 
 @Composable
-private fun QueueFailure(failure: UsageUiState.Failure, onRetry: () -> Unit) {
+internal fun QueueFailure(failure: UsageUiState.Failure, onRetry: () -> Unit) {
     Box(
         Modifier
             .fillMaxSize()
@@ -258,7 +277,8 @@ private fun QueueFailure(failure: UsageUiState.Failure, onRetry: () -> Unit) {
                     UsageUiState.Failure.UNREACHABLE -> "Cannot reach Redline"
                     UsageUiState.Failure.ENTITLEMENT_REFUSED ->
                         "Remote access needs a current subscription"
-                    UsageUiState.Failure.HOST_OFFLINE -> "Your Mac is not connected to the relay"
+                    UsageUiState.Failure.HOST_OFFLINE -> "Your computer is not connected to the relay"
+                    UsageUiState.Failure.UPDATE_REQUIRED -> "Update Redline on your computer"
                     UsageUiState.Failure.TOO_MANY_PHONES -> "Too many phones are connected"
                 },
                 color = TextPrimary,
@@ -272,6 +292,7 @@ private fun QueueFailure(failure: UsageUiState.Failure, onRetry: () -> Unit) {
                     UsageUiState.Failure.ENTITLEMENT_REFUSED ->
                         "Renew to use the relay. Your own network still works."
                     UsageUiState.Failure.HOST_OFFLINE -> "Check that Redline is running there."
+                    UsageUiState.Failure.UPDATE_REQUIRED -> "Install the latest desktop version, then tap to retry."
                     UsageUiState.Failure.TOO_MANY_PHONES -> "Disconnect one, then tap to retry."
                 },
                 color = TextMuted,

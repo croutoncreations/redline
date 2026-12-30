@@ -809,7 +809,7 @@ class HostOfflineRecoversTest {
         var fetches = 0
         override fun fetchUsageJson(): String {
             fetches += 1
-            if (fetches == 1) throw RuntimeException("your Mac is not connected to the relay")
+            if (fetches == 1) throw RuntimeException("your computer is not connected to the relay")
             return """{"providers":[],"health":{"scheduler_enabled":false},"relayed":true}"""
         }
         override fun controlProvider(providerAccountId: String, control: String) = Unit
@@ -828,7 +828,7 @@ class HostOfflineRecoversTest {
         dispatcher.scheduler.advanceTimeBy(35_000)
         dispatcher.scheduler.runCurrent()
 
-        assertNull("the Mac came back; the screen must notice without a tap", model.state.value.failure)
+        assertNull("the computer came back; the screen must notice without a tap", model.state.value.failure)
         model.stopLive()
         dispatcher.scheduler.runCurrent()
     }
