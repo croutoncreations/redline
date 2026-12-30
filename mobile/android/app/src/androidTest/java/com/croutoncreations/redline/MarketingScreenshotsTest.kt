@@ -150,7 +150,7 @@ class MarketingScreenshotsTest {
     )
     private val signedOut = ProviderUsage(
         id = "laptop", provider = "claude", label = "Travel laptop", plan = "Pro", accountStatus = "signed_out", stale = true,
-        staleReason = "Claude CLI signed out · run claude login on your Mac", weekly = w(35, 50, 2 * 86400),
+        staleReason = "Claude CLI signed out · run claude login on your computer", weekly = w(35, 50, 2 * 86400),
     )
 
     private val grok = CursorUsage(

@@ -1,0 +1,1 @@
+- Looking up installed agent CLIs (for job profile options) no longer hangs when a CLI leaves a background process running.

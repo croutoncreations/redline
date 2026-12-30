@@ -84,10 +84,10 @@ func (s *Server) efficiencyMetrics(w http.ResponseWriter, r *http.Request) {
 		excludeEarly = parsed
 	}
 	providers := s.cfg().Providers
-	scoped := iosScoped(r)
+	scoped := mobileScoped(r.Context())
 	providerFilter := strings.TrimSpace(query.Get("provider"))
 	if providerFilter != "" {
-		if provider, ok := providers[providerFilter]; !ok || (scoped && iosRestricted(provider.Provider)) {
+		if provider, ok := providers[providerFilter]; !ok || (scoped && desktopOnlyUsage(provider)) {
 			writeJSON(w, http.StatusNotFound, problem{Error: "provider is not configured"})
 			return
 		}
@@ -106,7 +106,7 @@ func (s *Server) efficiencyMetrics(w http.ResponseWriter, r *http.Request) {
 	accountIDs := make([]string, 0, len(providers))
 	for accountID, configured := range providers {
 		// Credits accounts have grant expiries, not allowance windows.
-		if configured.IsAPICredits() || (scoped && iosRestricted(configured.Provider)) {
+		if configured.IsAPICredits() || (scoped && desktopOnlyUsage(configured)) {
 			continue
 		}
 		if providerFilter == "" || accountID == providerFilter {
@@ -126,8 +126,12 @@ func (s *Server) efficiencyMetrics(w http.ResponseWriter, r *http.Request) {
 		if label == "" {
 			label = accountID
 		}
+		var estimate *capacity.AccountingEstimate
+		if !scoped || !strings.EqualFold(configured.Provider, "codex") {
+			estimate = s.efficiencyCapacityFor(r.Context(), accountID, now)
+		}
 		accounts = append(accounts, efficiency.Account{ID: accountID, Label: label, Provider: configured.Provider,
-			Rollovers: rollovers, Observations: observations, Runs: runs[accountID], Capacity: s.efficiencyCapacityFor(r.Context(), accountID, now)})
+			Rollovers: rollovers, Observations: observations, Runs: runs[accountID], Capacity: estimate})
 	}
 	report := efficiency.Build(efficiency.Input{Now: now, Range: reportRange, ExcludeEarly: excludeEarly, Accounts: accounts})
 	writeJSON(w, http.StatusOK, report)
@@ -173,6 +177,17 @@ func runFromRecord(record store.RunUsageRecord) efficiency.Run {
 // last scheduled one when early resets are left out): the report no longer
 // reads an account's whole history on each request.
 func (s *Server) efficiencyHistory(ctx context.Context, accountID, provider string, now time.Time, excludeEarly bool) ([]store.Rollover, []store.WeeklyObservation, error) {
+	if mobileScoped(ctx) && strings.EqualFold(provider, "codex") && s.cfg().DemoScenario == "" {
+		from, err := s.store.OldestSnapshotTime(ctx)
+		if err != nil || from.IsZero() || !from.Before(now) {
+			return nil, nil, err
+		}
+		observations, err := s.store.ListMobileCodexObservations(ctx, accountID, from, now)
+		if err != nil {
+			return nil, nil, err
+		}
+		return store.DetectRollovers(observations, from, now), observations, nil
+	}
 	if _, err := s.store.RefreshRollovers(ctx, accountID, provider); err != nil {
 		return nil, nil, err
 	}

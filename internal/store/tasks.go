@@ -360,17 +360,25 @@ func (d *DB) GetTask(ctx context.Context, id string) (domain.Task, error) {
 }
 
 func (d *DB) SetTaskControl(ctx context.Context, id, action string, now time.Time) error {
-	return d.setTaskControl(ctx, id, action, now, nil, "")
+	return d.setTaskControl(ctx, id, action, now, nil, "", "")
+}
+
+// ResumeAndRetryTask unpauses account and retries the task, or changes nothing.
+// It refuses when the task no longer uses account, because the caller agreed to
+// resume that account only. A non-nil profile is checked as in
+// SetTaskControlForProfile.
+func (d *DB) ResumeAndRetryTask(ctx context.Context, id, account string, now time.Time, profile *domain.ExecutionProfile, resumeID string) error {
+	return d.setTaskControl(ctx, id, "retry", now, profile, resumeID, account)
 }
 
 // SetTaskControlForProfile checks the reviewed routing fields in the same
 // transaction as the mutation. A profile or continuation can be reassigned
 // between the client's authorization check and the control request.
 func (d *DB) SetTaskControlForProfile(ctx context.Context, id, action string, now time.Time, profile domain.ExecutionProfile, resumeID string) error {
-	return d.setTaskControl(ctx, id, action, now, &profile, resumeID)
+	return d.setTaskControl(ctx, id, action, now, &profile, resumeID, "")
 }
 
-func (d *DB) setTaskControl(ctx context.Context, id, action string, now time.Time, profile *domain.ExecutionProfile, resumeID string) error {
+func (d *DB) setTaskControl(ctx context.Context, id, action string, now time.Time, profile *domain.ExecutionProfile, resumeID, resumeAccount string) error {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin task control: %w", err)
@@ -394,6 +402,24 @@ AND COALESCE(NULLIF(p.harness_args_json,'null'),'[]')=COALESCE(NULLIF(?,'null'),
 			return fmt.Errorf("check task control binding: %w", err)
 		}
 	}
+	if resumeAccount != "" {
+		var current string
+		err := tx.QueryRowContext(ctx, `SELECT p.provider_account_id FROM tasks t
+JOIN execution_profiles p ON p.id = t.execution_profile_id WHERE t.id = ?`, id).Scan(&current)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: task %q", ErrNotFound, id)
+		}
+		if err != nil {
+			return fmt.Errorf("read task account: %w", err)
+		}
+		if current != resumeAccount {
+			return fmt.Errorf("%w: task %q now uses account %s, not %s", ErrConflict, id, current, resumeAccount)
+		}
+		// Rolled back below if the task's state refuses the retry.
+		if _, err := tx.ExecContext(ctx, setProviderPausedSQL, resumeAccount, false); err != nil {
+			return fmt.Errorf("resume task account: %w", err)
+		}
+	}
 	var result sql.Result
 	switch action {
 	case "disable":
@@ -402,11 +428,16 @@ AND COALESCE(NULLIF(p.harness_args_json,'null'),'[]')=COALESCE(NULLIF(?,'null'),
 		if _, err = tx.ExecContext(ctx, preserveKeptWorkspace+` AND (SELECT state FROM tasks WHERE id = ?) != 'running'`, id, id); err != nil {
 			break
 		}
-		result, err = tx.ExecContext(ctx, `UPDATE tasks SET enabled = 0, state = 'disabled', `+clearResume+`, updated_at = ?
+		// A succeeded one-off keeps its completed state: enable queues any
+		// 'disabled' task, which would run the job a second time.
+		result, err = tx.ExecContext(ctx, `UPDATE tasks SET enabled = 0,
+state = CASE WHEN state = 'completed' AND task_type = 'one_off' THEN state ELSE 'disabled' END, `+clearResume+`, updated_at = ?
 WHERE id = ? AND state != 'running'`, formatTime(now), id)
 	case "enable":
+		// A recurring task is never left completed: one made recurring after
+		// its one-off run succeeded is queued here.
 		result, err = tx.ExecContext(ctx, `UPDATE tasks SET enabled = 1,
-state = CASE WHEN state = 'disabled' THEN 'queued' ELSE state END, updated_at = ?
+state = CASE WHEN state = 'disabled' OR (state = 'completed' AND task_type = 'recurring') THEN 'queued' ELSE state END, updated_at = ?
 WHERE id = ?`, formatTime(now), id)
 	case "retry":
 		if _, err = tx.ExecContext(ctx, preserveKeptWorkspace, id); err != nil {

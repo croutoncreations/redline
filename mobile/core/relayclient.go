@@ -191,7 +191,7 @@ func IsEntitlementRefused(err error) bool {
 // subscription may all be fine. The desktop simply is not dialled in right
 // now -- asleep, offline, or between reconnect attempts -- and the remedy is
 // to check the Mac, not the phone's own network or its subscription.
-var ErrHostOffline = errors.New("your Mac is not connected to the relay")
+var ErrHostOffline = errors.New("your computer is not connected to the relay")
 
 // errNoHandshakeReply marks a host-offline that came from an admitted socket
 // nobody answered, as opposed to the relay's own 423. DialRelay retries the
@@ -218,7 +218,7 @@ func IsHostOffline(err error) bool {
 // Distinct from every other relay refusal: the desktop is online and the
 // subscription is current. The remedy is to close another phone's connection
 // to this same Mac, not to renew or reconnect.
-var ErrTooManyPhones = errors.New("too many phones are already connected to this Mac")
+var ErrTooManyPhones = errors.New("too many phones are already connected to this computer")
 
 // IsTooManyPhones reports whether the relay refused the connection because
 // the session was already at its client cap.

@@ -159,6 +159,62 @@ func TestIOSJobScope(t *testing.T) {
 	}
 }
 
+func TestIOSRetryResumesOnlyAccountsItControls(t *testing.T) {
+	ctx, now := t.Context(), time.Now().UTC()
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "retry.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s := NewServer(config.Config{Providers: map[string]config.Provider{"work": {Provider: "codex"}, "personal": {Provider: "claude"}}}, db, func() time.Time { return now })
+	defer s.push.Close()
+	// "hidden" uses an account iOS controls, but its harness keeps it out of scope.
+	for _, job := range []struct{ id, account, harness string }{
+		{"work", "work", "codex-cli"}, {"personal", "personal", "codex-cli"}, {"hidden", "work", "claude-code"},
+	} {
+		if err := db.CreateProfile(ctx, domain.ExecutionProfile{ID: job.id, ProviderAccountID: job.account, HarnessType: job.harness, WorkspaceProvider: "devx"}, now); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.CreateTask(ctx, domain.Task{ID: job.id, Name: job.id, ExecutionProfileID: job.id, Type: domain.OneOff}, now); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.AdmitTask(ctx, "r-"+job.id, job.id, job.account, "", now); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.CompleteRun(ctx, "r-"+job.id, domain.RunCompletion{State: domain.RunFailed}, now); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.SetProviderPaused(ctx, job.account, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tt := range []struct {
+		job, account string
+		want         int
+	}{
+		{"personal", "personal", http.StatusNotFound},
+		{"work", "personal", http.StatusNotFound},
+		{"hidden", "work", http.StatusNotFound},
+		{"work", "work", http.StatusOK},
+	} {
+		w := httptest.NewRecorder()
+		s.mux.ServeHTTP(w, withIOSScope(httptest.NewRequest("POST", "/v1/tasks/"+tt.job+"/retry", strings.NewReader(`{"resume_account":"`+tt.account+`"}`))))
+		if w.Code != tt.want {
+			t.Errorf("retry %s resuming %s: status %d, want %d, %s", tt.job, tt.account, w.Code, tt.want, w.Body.String())
+		}
+		for account, want := range map[string]bool{"personal": true, "work": tt.want != http.StatusOK} {
+			if paused, err := db.ProviderPaused(ctx, account); err != nil || paused != want {
+				t.Errorf("after retry %s resuming %s: %s paused = %v, want %v (err %v)", tt.job, tt.account, account, paused, want, err)
+			}
+		}
+	}
+	for _, id := range []string{"personal", "hidden"} {
+		if task, err := db.GetTask(ctx, id); err != nil || task.State != domain.Failed {
+			t.Errorf("out-of-scope job changed: %#v, %v", task, err)
+		}
+	}
+}
+
 func TestIOSUnpinnedExecutions(t *testing.T) {
 	ctx := t.Context()
 	db, err := storetest.Open(filepath.Join(t.TempDir(), "routes.db"))
