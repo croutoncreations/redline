@@ -220,7 +220,7 @@ func TestLaterResolvesProfileFromRepository(t *testing.T) {
 func TestLaterMatchesRepositoryTypedInAnotherCase(t *testing.T) {
 	repo := gitRepo(t)
 	typed := filepath.Join(filepath.Dir(repo), strings.ToUpper(filepath.Base(repo))+"-Case")
-	onDisk := strings.ToLower(typed)
+	onDisk := filepath.Join(filepath.Dir(typed), strings.ToLower(filepath.Base(typed)))
 	if err := os.Rename(repo, onDisk); err != nil {
 		t.Fatal(err)
 	}
