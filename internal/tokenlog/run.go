@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -69,17 +70,29 @@ func LoadRunArtifact(path, harnessType, runID, configuredModel string, observedA
 		return nil, fmt.Errorf("open run artifact: %w", err)
 	}
 	defer file.Close()
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 64*1024), 64*1024*1024)
+	reader := bufio.NewReaderSize(file, 64*1024)
 	var result []capacity.TokenObservation
-	for scanner.Scan() {
+	for {
+		line, tooLong, err := readPiLine(context.Background(), reader)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read run artifact: %w", err)
+		}
+		// A line over the limit (a tool result embedding a huge file) is not
+		// a usage record; skip it rather than lose the run's totals, which
+		// would also stop usage recovery for every other run.
+		if tooLong {
+			continue
+		}
 		var record runRecord
-		if json.Unmarshal(scanner.Bytes(), &record) != nil {
+		if json.Unmarshal(line, &record) != nil {
 			continue
 		}
 		switch harnessType {
 		case "antigravity":
-			if observation, ok := agyRunObservation(scanner.Bytes(), runID, configuredModel, observedAt); ok {
+			if observation, ok := agyRunObservation(line, runID, configuredModel, observedAt); ok {
 				result = []capacity.TokenObservation{observation}
 			}
 		case "cursor-agent":
@@ -89,7 +102,7 @@ func LoadRunArtifact(path, harnessType, runID, configuredModel string, observedA
 			var terminal struct {
 				Usage cursorUsage `json:"usage"`
 			}
-			if json.Unmarshal(scanner.Bytes(), &terminal) != nil {
+			if json.Unmarshal(line, &terminal) != nil {
 				continue
 			}
 			// The terminal record carries run totals. Cursor reports cache
@@ -166,9 +179,6 @@ func LoadRunArtifact(path, harnessType, runID, configuredModel string, observedA
 				CacheCreationTokens: cacheWrite, Confidence: "high",
 			}}
 		}
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("read run artifact: %w", err)
 	}
 	return nonzeroObservations(result), nil
 }

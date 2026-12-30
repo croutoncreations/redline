@@ -80,6 +80,7 @@ jobs:
       - name: Build the signed release App Bundle
         working-directory: mobile/android
         env:
+          REDLINE_GOOGLE_SERVICES_B64: ${{ secrets.REDLINE_GOOGLE_SERVICES_B64 }}
           REDLINE_ANDROID_KEYSTORE_B64: ${{ secrets.REDLINE_ANDROID_KEYSTORE_B64 }}
           REDLINE_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.REDLINE_ANDROID_KEYSTORE_PASSWORD }}
           REDLINE_ANDROID_KEY_ALIAS: ${{ secrets.REDLINE_ANDROID_KEY_ALIAS }}
@@ -87,6 +88,12 @@ jobs:
           REDLINE_ANDROID_VERSION_CODE: ${{ steps.version.outputs.code }}
           REDLINE_VERSION: ${{ steps.version.outputs.name }}
         run: |
+          : "${REDLINE_GOOGLE_SERVICES_B64:?Missing Firebase client configuration}"
+          REDLINE_GOOGLE_SERVICES_JSON="$(mktemp "$RUNNER_TEMP/redline-firebase.XXXXXX")"
+          export REDLINE_GOOGLE_SERVICES_JSON
+          trap 'rm -f "$REDLINE_GOOGLE_SERVICES_JSON"' EXIT
+          printf '%s' "$REDLINE_GOOGLE_SERVICES_B64" | base64 --decode > "$REDLINE_GOOGLE_SERVICES_JSON"
+          unset REDLINE_GOOGLE_SERVICES_B64
           ./gradlew --no-daemon --console=plain checkNoTestOnlyDeclarations checkCoreFreshness testDebugUnitTest bundleRelease
 
       # A missing or misnamed secret makes build.gradle.kts silently skip

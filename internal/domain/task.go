@@ -83,9 +83,11 @@ type ExecutionProfile struct {
 	// MaxUsageLimitRetries.
 	RetryAfterUsageLimit bool      `json:"retry_after_usage_limit,omitempty"`
 	CreatedAt            time.Time `json:"created_at"`
+	CodexHome            string    `json:"-"`
 	// ClaudeConfigDir is not part of the stored profile. The service fills
 	// it in for one run from the run's account, so a claude-code run on an
 	// account bound to a Claude Code profile directory uses that login.
+
 	ClaudeConfigDir string `json:"-"`
 	// APICreditsVendor, APICreditsKey and APICreditsOrganization are not
 	// part of the stored profile either. The service fills them in for one

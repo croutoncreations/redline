@@ -38,7 +38,10 @@ applicable provider, pool, connection, or context limit.
 ## Standalone credentials
 
 Hermes connections can also reference standalone credentials without storing their contents in
-Redline. Choose an environment-variable name or a protected JSON file (`0600`) containing one of:
+Redline. Choose an environment-variable name or a protected JSON file containing one of the
+documents below. On macOS and Linux the file must not be accessible to group or other users
+(`chmod 600`). On Windows, Redline does not inspect the file's access control list, so keep the
+file private yourself.
 
 ```json
 {"session_token":"the Hermes dashboard session token"}

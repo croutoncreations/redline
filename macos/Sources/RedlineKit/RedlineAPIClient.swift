@@ -4,11 +4,23 @@ public struct RedlineAPIClient: Sendable {
     public enum Error: Swift.Error, LocalizedError {
         case invalidResponse
         case status(Int)
+        /// The service refused to resume and retry, and changed nothing.
+        case retryRefused
+        /// The combined request may or may not have taken effect.
+        case retryUnconfirmed(account: String)
+        /// An older service resumed the account, then the retry failed.
+        case resumedWithoutRetry(account: String)
 
         public var errorDescription: String? {
             switch self {
             case .invalidResponse: "Redline returned an invalid response."
             case .status(let code): "Redline returned HTTP \(code)."
+            case .retryRefused:
+                "Nothing was changed. The job moved to another account or can no longer be retried."
+            case .retryUnconfirmed(let account):
+                "Could not confirm the retry. Scheduling may have resumed for all jobs on \(account)."
+            case .resumedWithoutRetry(let account):
+                "Scheduling resumed for all jobs on \(account), but the retry could not be confirmed."
             }
         }
     }
@@ -63,15 +75,33 @@ public struct RedlineAPIClient: Sendable {
         try await request(endpoint(["v1", "tasks", taskID, "retry"]), method: "POST", as: TaskSummary.self)
     }
 
-    public func recoverFailedTask(
-        _ taskID: String,
-        providerID: String,
-        providerPaused: Bool
-    ) async throws -> TaskSummary {
-        if providerPaused {
-            _ = try await resumeProvider(providerID)
+    /// Retries a failed job, first resuming `account` when it is paused. The
+    /// service does both or neither, and refuses if the job left `account`.
+    public func recoverFailedTask(_ taskID: String, resuming account: String?) async throws -> TaskSummary {
+        guard let account else { return try await retryTask(taskID) }
+        let health = try await request(baseURL.appending(path: "v1/health"), method: "GET", as: ServiceHealth.self)
+        guard health.resumeRetry == "v1" else {
+            // The app can adopt an older service, which would ignore the
+            // account and leave it paused.
+            _ = try await resumeProvider(account)
+            do {
+                return try await retryTask(taskID)
+            } catch {
+                throw Error.resumedWithoutRetry(account: account)
+            }
         }
-        return try await retryTask(taskID)
+        do {
+            return try await request(
+                endpoint(["v1", "tasks", taskID, "retry"]), method: "POST", as: TaskSummary.self,
+                body: ResumeRetryRequest(resumeAccount: account)
+            )
+        } catch Error.status(409) {
+            throw Error.retryRefused
+        } catch Error.status(let code) where code < 500 {
+            throw Error.status(code)
+        } catch {
+            throw Error.retryUnconfirmed(account: account)
+        }
     }
 
     public func runLogs(runID: String, stream: RunLogStream = .stdout, tailBytes: Int = 32 * 1024) async throws -> RunLogTail {
@@ -258,6 +288,17 @@ public struct RedlineAPIClient: Sendable {
 private struct EmptyBody: Encodable {}
 
 private struct ReadResult: Codable { let read: Bool }
+
+private struct ServiceHealth: Decodable {
+    /// Nil from a service whose retry ignores `resume_account`.
+    let resumeRetry: String?
+    enum CodingKeys: String, CodingKey { case resumeRetry = "resume_retry" }
+}
+
+private struct ResumeRetryRequest: Encodable {
+    let resumeAccount: String
+    enum CodingKeys: String, CodingKey { case resumeAccount = "resume_account" }
+}
 
 private struct PairingStatusAnswer: Codable { let status: String }
 

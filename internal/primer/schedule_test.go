@@ -255,6 +255,36 @@ func TestForecastScheduledSkipsTargetsInsideAnEarlierWindow(t *testing.T) {
 	}
 }
 
+// The ping goes out FireDelay after its target. Until then it is still pending,
+// so the forecast must open with its window, as next_ping_at does.
+func TestForecastScheduledKeepsThePingThatHasNotFiredYet(t *testing.T) {
+	location := chicago(t)
+	settings := scheduled([]string{"06:00", "08:00"}, nil)
+	now := time.Date(2026, 9, 29, 6, 0, 30, 0, location)
+	target := time.Date(2026, 9, 29, 6, 0, 0, 0, location)
+
+	next := primer.NextScheduled(settings, now, nil)
+	if next == nil || !next.Target.Equal(target) {
+		t.Fatalf("next=%+v", next)
+	}
+	windows := primer.ForecastScheduled(settings, now, nil)
+	if len(windows) == 0 || !windows[0].Start.Equal(target) {
+		t.Fatalf("forecast must start with the pending 06:00 window: %v", windows)
+	}
+	for _, window := range windows {
+		if window.Start.In(location).Hour() == 8 {
+			t.Fatalf("08:00 falls inside the 06:00 window and should be skipped: %v", windows)
+		}
+	}
+
+	// A time saved after it passed waits for its next occurrence.
+	settings.UpdatedAt = target.Add(10 * time.Second)
+	windows = primer.ForecastScheduled(settings, now, nil)
+	if len(windows) == 0 || windows[0].Start.In(location).Hour() != 8 {
+		t.Fatalf("a slot older than the settings must not be forecast: %v", windows)
+	}
+}
+
 // America/Havana springs forward at 00:00, so local midnight does not exist on
 // 2026-03-08; walking days by stepping local midnights repeated a date.
 func TestScheduledSlotsHasNoDuplicatesWhenMidnightIsSkipped(t *testing.T) {
