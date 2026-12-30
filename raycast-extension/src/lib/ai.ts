@@ -42,6 +42,11 @@ export async function runReadTool<T>(
   }
 }
 
+// Count code points: slicing UTF-16 units can cut an emoji in half.
+function shorten(value: string, limit: number) {
+  return Array.from(value).slice(0, limit).join("");
+}
+
 export async function checkStatus(client: RedlineReader) {
   const { providers, scheduler, demo, generated_at } = await client.dashboard();
   return {
@@ -57,7 +62,7 @@ export async function checkStatus(client: RedlineReader) {
         decided_at: isDecision ? p.latest_decision_at : undefined,
         reason: p.run_login_unknown
           ? "Check the account login in Redline."
-          : providerReason(p, scheduler.enabled).slice(0, 240),
+          : shorten(providerReason(p, scheduler.enabled), 240),
         allowance: providerAllowance(p),
         active_runs: p.active_runs,
       };
@@ -104,13 +109,15 @@ export async function findWork(client: RedlineReader, query: string) {
     demo: !!dashboard.demo?.synthetic,
     jobs: jobs.slice(0, 5).map((job) => ({
       job_id: job.id,
-      title: job.name.slice(0, 120),
+      title: shorten(job.name, 120),
       state: job.state,
     })),
     runs: runs.slice(0, 5).map((run) => ({
       run_id: run.id,
       job_id: run.task_id,
-      title: byId.get(run.task_id)?.name.slice(0, 120),
+      title: byId.has(run.task_id)
+        ? shorten(byId.get(run.task_id)!.name, 120)
+        : undefined,
       state: runState(run),
       started_at: run.started_at,
     })),

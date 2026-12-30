@@ -50,6 +50,10 @@ func (w UsageWindow) Period() time.Duration {
 	return time.Duration(w.PeriodSeconds) * time.Second
 }
 
+// Monthly reports an allowance period longer than a week, such as Cursor's
+// billing month, so that output can name the window correctly.
+func (w UsageWindow) Monthly() bool { return w.Period() > 8*24*time.Hour }
+
 type AllowanceWindow struct {
 	Key                   string    `json:"key"`
 	SourceLabel           string    `json:"source_label"`
@@ -62,7 +66,9 @@ type AllowanceWindow struct {
 }
 
 type UsageSnapshot struct {
-	Provider string `json:"provider"`
+	// CodexAppServer is trusted collector provenance, never set by decoding a wire payload.
+	CodexAppServer bool   `json:"-"`
+	Provider       string `json:"provider"`
 	// Account is the Redline provider account (config key) the numbers were
 	// collected for. Empty only on rows written before accounts were
 	// recorded; such rows are shown for an account only when it is the sole

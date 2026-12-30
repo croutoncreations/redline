@@ -630,6 +630,9 @@ func (s *Server) notifyRedemption(ctx context.Context, providerID string, provid
 		event = domain.EventResetRedeemed
 	}
 	data := map[string]string{"reset_id": result.ResetID, "request_id": result.RequestID, "outcome": result.Outcome, "code": result.Code, "reason": result.Reason, "verified": strconv.FormatBool(result.Verified)}
+	if provider.CodexAppServer && strings.HasPrefix(result.RequestID, "appserver-") {
+		data["collector"] = "codex-app-server"
+	}
 	data["cleared"] = strings.Join(result.Cleared, ",")
 	for window, value := range remaining {
 		data[window] = value

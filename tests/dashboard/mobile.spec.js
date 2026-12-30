@@ -1258,3 +1258,20 @@ test('the queue clears when the last account disappears', async ({ page }) => {
   await expect(page.locator('#m-next-up')).toBeHidden();
   await expect(page.locator('#m-snapshot-meta')).toHaveText('No accounts available');
 });
+
+test('a run paused at the usage limit is not shown as failed', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  // The service stores such a run as failed and requeues its job to resume.
+  dashboard.runs[0] = { ...dashboard.runs[0], state: 'failed', outcome: 'usage_limit_waiting',
+    summary: "Stopped at the account's usage limit." };
+  await loadMobileDashboard(page, { dashboard });
+  await page.locator('#m-tab-runs').click();
+  const item = page.getByTestId('run-item-run-1');
+  await expect(item.locator('.m-run-meta')).toHaveText(/· Usage limit$/);
+  await expect(item.locator('.m-run-dot')).toHaveClass(/\bwait\b/);
+  await expect(item.locator('.m-run-dot')).not.toHaveClass(/\bfailed\b/);
+  await item.click();
+  await expect(page.locator('#m-run-detail-body .m-run-info').first()).toContainText('· Usage limit ·');
+  await expect(page.locator('#m-run-detail-body')).not.toContainText('Failed');
+});
+

@@ -60,7 +60,7 @@ data class UsageUiState(
      * - TOO_MANY_PHONES: the desktop is online and current; another phone's
      *   session needs to be closed first (409 `too_many_clients`).
      */
-    enum class Failure { UNAUTHORIZED, UNREACHABLE, ENTITLEMENT_REFUSED, HOST_OFFLINE, TOO_MANY_PHONES }
+    enum class Failure { UPDATE_REQUIRED, UNAUTHORIZED, UNREACHABLE, ENTITLEMENT_REFUSED, HOST_OFFLINE, TOO_MANY_PHONES }
 
     val hasData: Boolean get() = view != null
 
@@ -190,6 +190,7 @@ interface UsageSource {
     fun fetchUsageJson(): String
 
     /** Reports whether a throwable from [fetchUsageJson] was a rejected credential. */
+    fun isAndroidUpgradeRequired(error: Throwable): Boolean = false
     fun isUnauthorized(error: Throwable): Boolean
 }
 
@@ -418,6 +419,7 @@ class UsageViewModel(
      * drift out of sync on precedence or on which cases exist.
      */
     private fun classifyFailure(error: Throwable): UsageUiState.Failure = when {
+        source.isAndroidUpgradeRequired(error) -> UsageUiState.Failure.UPDATE_REQUIRED
         source.isUnauthorized(error) -> UsageUiState.Failure.UNAUTHORIZED
         source.isEntitlementRefused(error) -> UsageUiState.Failure.ENTITLEMENT_REFUSED
         source.isHostOffline(error) -> UsageUiState.Failure.HOST_OFFLINE

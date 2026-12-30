@@ -168,6 +168,9 @@ func (s *Server) expiredBankedReset(ctx context.Context, a store.AutomaticBanked
 		return err
 	}
 	data := map[string]string{"reset_id": a.ResetID, "reason": reason, "outcome": a.Outcome}
+	if pending.ResetID == a.ResetID && strings.HasPrefix(pending.RequestID, "appserver-") {
+		data["collector"] = "codex-app-server"
+	}
 	if !a.ExpiresAt.IsZero() {
 		data["expires_at"] = a.ExpiresAt.UTC().Format(time.RFC3339)
 	}
