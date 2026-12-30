@@ -66,7 +66,9 @@ type AllowanceWindow struct {
 }
 
 type UsageSnapshot struct {
-	Provider string `json:"provider"`
+	// CodexAppServer is trusted collector provenance, never set by decoding a wire payload.
+	CodexAppServer bool   `json:"-"`
+	Provider       string `json:"provider"`
 	// Account is the Redline provider account (config key) the numbers were
 	// collected for. Empty only on rows written before accounts were
 	// recorded; such rows are shown for an account only when it is the sole

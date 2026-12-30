@@ -1,0 +1,1 @@
+- Update Redline on your computer before pairing Android. Scan a QR code or paste a pairing URL, open privacy and support links, opt into alerts and confirm manual job runs.

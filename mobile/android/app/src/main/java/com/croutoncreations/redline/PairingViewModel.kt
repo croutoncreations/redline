@@ -13,6 +13,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Turns a scanned QR code into a stored credential.
@@ -53,6 +56,62 @@ class PairingViewModel(
     private val _state = MutableStateFlow(PairingUiState())
     val state: StateFlow<PairingUiState> = _state.asStateFlow()
 
+    // Retain only across rotations. A new process or a new visit starts clean.
+    private val offline = MutableStateFlow<DemoSession?>(null)
+    internal val demo = offline.asStateFlow()
+    private val hostedSession = MutableStateFlow<HostedDemo?>(null)
+    internal val hosted = hostedSession.asStateFlow()
+
+    private fun busy() = pairingJob?.isActive == true || _state.value.isPaired ||
+        offline.value != null || hostedSession.value != null
+
+    internal fun explore() {
+        if (busy()) return
+        clearError()
+        offline.value = DemoSession()
+    }
+
+    internal fun connectHosted(broker: DemoBroker = ReviewBroker) {
+        if (busy()) return
+        pairingJob = viewModelScope.launch {
+            _state.value = PairingUiState(working = true)
+            var acquired: HostedDemo? = null
+            try {
+                withTimeoutOrNull(60000L) {
+                    withContext(ioDispatcher) { acquired = HostedDemo.connect(source, broker) }
+                    true
+                } ?: error("Demo timed out")
+                hostedSession.value = checkNotNull(acquired)
+                acquired = null
+                _state.value = PairingUiState()
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                if (error is DemoUnavailable) {
+                    offline.value = DemoSession(hostUnavailable = true)
+                    _state.value = PairingUiState()
+                    return@launch
+                }
+                _state.value = PairingUiState(error = "Hosted demo busy or unavailable. Choose Explore demo to continue offline.")
+            } finally {
+                acquired?.close()
+            }
+        }
+    }
+
+    internal fun leaveDemo(expired: Boolean = false) {
+        offline.value?.controls?.cancelTestAlert?.invoke()
+        offline.value?.alerts?.close()
+        offline.value = null
+        hostedSession.value?.close()
+        hostedSession.value = null
+        if (expired) _state.value = PairingUiState(error = "Hosted demo ended. Connect again or explore offline.")
+    }
+
+    override fun onCleared() {
+        leaveDemo()
+        super.onCleared()
+    }
+
     private var pairingJob: Job? = null
 
     /**
@@ -79,7 +138,7 @@ class PairingViewModel(
      * first would fail: the token is deliberately single-use.
      */
     fun pair(scanned: String) {
-        if (pairingJob?.isActive == true) return
+        if (busy()) return
 
         pairingJob = viewModelScope.launch {
             _state.update { it.copy(working = true, error = null) }

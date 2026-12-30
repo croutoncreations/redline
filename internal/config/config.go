@@ -309,6 +309,7 @@ type Provider struct {
 	// behaviour of reading the bare provider card from /v1/usage.
 	OpenUsageCard string `yaml:"openusage_card"`
 	// Prefer the selected provider's local CLI telemetry for this account.
+	CodexHome            string `yaml:"codex_home,omitempty" json:"-"`
 	CodexAppServer       bool   `yaml:"codex_app_server,omitempty" json:"-"`
 	ClaudeStatusLineFile string `yaml:"claude_status_line_file,omitempty" json:"-"`
 	// ClaudeConfigDir names a Claude Code profile directory (what Claude
@@ -832,6 +833,12 @@ func validateAccountFields(name string, provider Provider) error {
 		return fmt.Errorf("provider %q: %w", name, err)
 	}
 	source := provider.EffectiveUsageSource()
+	if dir := provider.CodexHome; dir != "" && (!provider.CodexAppServer || !filepath.IsAbs(dir) || filepath.Clean(dir) != dir) {
+		return fmt.Errorf("provider %q: codex_home requires an absolute, clean path and codex_app_server", name)
+	}
+	if provider.CodexAppServer && RunLoginUnknown(provider) != "" {
+		return fmt.Errorf("provider %q: select a Codex login with codex_home instead of a separate OpenUsage card", name)
+	}
 	if provider.CodexAppServer && (!strings.EqualFold(provider.Provider, "codex") || source != "native") {
 		return fmt.Errorf("provider %q: codex_app_server requires codex with native usage", name)
 	}
