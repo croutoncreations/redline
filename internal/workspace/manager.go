@@ -223,13 +223,23 @@ func (m Manager) Finalize(ctx context.Context, request FinalizeRequest) error {
 	return nil
 }
 
+// ValidateCleanupPolicy refuses a cleanup_policy that Cleanup does not know.
+// Empty means never.
+func ValidateCleanupPolicy(policy string) error {
+	switch policy {
+	case "", "never", "on_success", "always":
+		return nil
+	}
+	return fmt.Errorf("unsupported cleanup_policy %q (want one of never, on_success, always)", policy)
+}
+
 func (m Manager) Cleanup(ctx context.Context, request CleanupRequest) error {
 	policy := request.Profile.CleanupPolicy
 	if policy == "" || policy == "never" || (policy == "on_success" && !request.Success) {
 		return nil
 	}
-	if policy != "always" && policy != "on_success" {
-		return fmt.Errorf("unsupported cleanup_policy %q (want one of never, on_success, always)", policy)
+	if err := ValidateCleanupPolicy(policy); err != nil {
+		return err
 	}
 	var command redprocess.Command
 	var stderr bytes.Buffer

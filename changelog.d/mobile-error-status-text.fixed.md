@@ -1,0 +1,1 @@
+- Phone apps: a refusal without a stated reason now reads "404 Not Found" once, instead of repeating the code, or showing only the code over the relay.
