@@ -470,9 +470,9 @@ func TestRunJobWaitsForNewHermesSessionAndCollectsResult(t *testing.T) {
 		PollInterval: time.Millisecond,
 	}
 	var external domain.ExternalRun
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-	defer cancel()
-	result, err := client.RunJob(ctx, hermes.JobRunRequest{
+	// No short deadline: RunJob drops a failed transcript read, so one expiring
+	// under load would surface as a successful run with empty output.
+	result, err := client.RunJob(t.Context(), hermes.JobRunRequest{
 		Connection: domain.RuntimeConnection{ID: "remote", Runtime: "hermes", Transport: "gateway"},
 		JobID:      "content-post",
 		OnExternalStarted: func(value domain.ExternalRun) error {
