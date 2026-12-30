@@ -103,7 +103,7 @@ func (r Checker) Check(ctx context.Context, providerID string, provider config.P
 		}
 		if action != "off" && !now.Before(reset.ExpiresAt.Add(-provider.BankedResetRedeemLead())) {
 			if action == "notify" {
-				if err := r.send(ctx, providerID, provider, reset, now, provider.BankedResetRedeemLead(), kindExpiryAction, actionRedeemNow); err != nil {
+				if err := r.send(ctx, providerID, provider, snapshot.CodexAppServer, reset, now, provider.BankedResetRedeemLead(), kindExpiryAction, actionRedeemNow); err != nil {
 					errs = append(errs, err)
 				}
 			}
@@ -116,7 +116,7 @@ func (r Checker) Check(ctx context.Context, providerID string, provider config.P
 			}
 		}
 		if lead != 0 {
-			if err := r.send(ctx, providerID, provider, reset, now, lead, kindReminderPrefix+FormatDuration(lead), actionRemind); err != nil {
+			if err := r.send(ctx, providerID, provider, snapshot.CodexAppServer, reset, now, lead, kindReminderPrefix+FormatDuration(lead), actionRemind); err != nil {
 				errs = append(errs, err)
 			}
 		}
@@ -124,14 +124,18 @@ func (r Checker) Check(ctx context.Context, providerID string, provider config.P
 	return errors.Join(errs...)
 }
 
-func (r Checker) send(ctx context.Context, providerID string, provider config.Provider, reset decision.BankedReset, now time.Time, lead time.Duration, kind, action string) error {
+func (r Checker) send(ctx context.Context, providerID string, provider config.Provider, fromCLI bool, reset decision.BankedReset, now time.Time, lead time.Duration, kind, action string) error {
 	inserted, err := r.Store.RecordBankedResetNotice(ctx, providerID, reset.ID, *reset.ExpiresAt, kind, now)
 	if err != nil || !inserted {
 		return err
 	}
+	data := map[string]string{"reset_id": reset.ID, "expires_at": reset.ExpiresAt.UTC().Format(time.RFC3339), "lead": FormatDuration(lead), "action": action, "count": strconv.Itoa(reset.ResetsLeft)}
+	if fromCLI {
+		data["collector"] = "codex-app-server"
+	}
 	return r.Notifier.Notify(ctx, notification.WithMessage(domain.NotificationEvent{
 		Version: 1, Type: domain.EventResetExpiring, OccurredAt: now.UTC(), ProviderAccountID: providerID,
-		Data: map[string]string{"reset_id": reset.ID, "expires_at": reset.ExpiresAt.UTC().Format(time.RFC3339), "lead": FormatDuration(lead), "action": action, "count": strconv.Itoa(reset.ResetsLeft)},
+		Data: data,
 	}, provider.Provider))
 }
 

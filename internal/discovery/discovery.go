@@ -54,7 +54,14 @@ type Service struct {
 	// CLI the account's usage and runs use. Empty means PATH.
 	AgyPath string
 	Now     func() time.Time
+	// waitDelay overrides probeWaitDelay in tests.
+	waitDelay time.Duration
 }
+
+// probeWaitDelay bounds how long a probe keeps waiting for output after its
+// process has exited or its deadline has passed. A child that inherited the
+// pipe would otherwise hold discovery open until that child exits.
+const probeWaitDelay = 5 * time.Second
 
 func (s Service) Discover(ctx context.Context) Catalog {
 	specs := []struct{ id, label, binary string }{
@@ -469,6 +476,15 @@ func (s Service) run() func(context.Context, string, ...string) ([]byte, error) 
 		// Without Cursor credential variables, so the Cursor CLI reports its
 		// own login rather than a key Redline's runs would not use either.
 		command.Env = append(redprocess.WithoutGoogleCredentials(redprocess.WithoutCursorCredentials(os.Environ())), "GATEPOST_HOST_DISABLE=1")
-		return command.CombinedOutput()
+		command.WaitDelay = probeWaitDelay
+		if s.waitDelay > 0 {
+			command.WaitDelay = s.waitDelay
+		}
+		output, err := command.CombinedOutput()
+		// The CLI itself succeeded; only a leftover child still had the pipe.
+		if errors.Is(err, exec.ErrWaitDelay) && command.ProcessState.Success() {
+			err = nil
+		}
+		return output, err
 	}
 }

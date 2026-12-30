@@ -173,6 +173,19 @@ func TestCodexAppServerProtocol(t *testing.T) {
 	if err != nil || report == nil || report.Available != 5 || len(report.Details) != 2 {
 		t.Fatalf("resets %+v, %v", report, err)
 	}
+	for _, dir := range []string{t.TempDir(), t.TempDir()} {
+		prof := p
+		prof.CodexHome = dir
+		prof.CodexAppServer = true
+		if _, _, err := c.Fetch(t.Context(), prof); err == nil {
+			t.Fatal("accepted unconfirmed profile")
+		}
+		script := `[ "$CODEX_HOME" = "` + dir + `" ]
+` + strings.Replace(handshake, `"userAgent":"Codex"`, `"codexHome":"`+dir+`"`, 1) + `echo '{"id":3,"result":` + strings.ReplaceAll(appReport, "\n", "") + `}'`
+		if got, _, err := fakeCodex(t, script).Fetch(t.Context(), prof); err != nil || !got.CodexAppServer {
+			t.Fatalf("profile: %v", err)
+		}
+	}
 	p.OpenUsageCard = "codex@other"
 	if _, _, err := c.Fetch(t.Context(), p); err == nil {
 		t.Error("used default login for another card")

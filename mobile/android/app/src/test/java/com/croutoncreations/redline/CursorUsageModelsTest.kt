@@ -80,7 +80,7 @@ class CursorUsageModelsTest {
     fun `mismatched Cursor accounts read as such, not as signed out`() {
         val provider = ProviderUsage(
             provider = "cursor", stale = true,
-            staleReason = "Cursor CLI and app are on different accounts · sign both in to the same one on your Mac",
+            staleReason = "Cursor CLI and app are on different accounts · sign both in to the same one on your computer",
         )
         assertEquals("Accounts differ", providerStatus(provider))
     }

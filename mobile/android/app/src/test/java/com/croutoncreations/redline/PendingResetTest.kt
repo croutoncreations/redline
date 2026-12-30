@@ -6,6 +6,13 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PendingResetTest {
+    @Test
+    fun attributionOnlyOpensKnownTrackers() {
+        val reset = Json.decodeFromString<PendingReset>("""{"feeds":["unknown","codex-reset","codex-reset"]}""")
+        assertEquals(listOf("codex-reset.com"), resetFeedHosts(reset.feeds))
+        assertEquals(3, resetFeedHosts(emptyList()).size)
+    }
+
     private val json = Json { ignoreUnknownKeys = true }
 
     @Test

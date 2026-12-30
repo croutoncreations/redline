@@ -47,16 +47,17 @@ func (j job) answer(result outcome) {
 
 type Dispatcher struct {
 	// AllowIOS is installed by the desktop before dispatch begins.
-	AllowIOS  func(context.Context, domain.NotificationEvent) bool
-	store     Store
-	issuer    string
-	transport Transport
-	logger    *log.Logger
-	ctx       context.Context
-	cancel    context.CancelFunc
-	mu        sync.Mutex
-	queue     chan job
-	pending   map[string]bool
+	AllowMobile func(domain.NotificationEvent) bool
+	AllowIOS    func(context.Context, domain.NotificationEvent) bool
+	store       Store
+	issuer      string
+	transport   Transport
+	logger      *log.Logger
+	ctx         context.Context
+	cancel      context.CancelFunc
+	mu          sync.Mutex
+	queue       chan job
+	pending     map[string]bool
 	// inFlight marks devices whose wake is being sent. A delivery that
 	// arrives then may postdate the device's fetch, so it records one
 	// follow-up wake instead of being dropped. A waited dispatch always
@@ -165,6 +166,9 @@ func (d *Dispatcher) dispatch(ctx context.Context, id int64, event, topic string
 	if disabled, ok := d.transport.(Disabled); ok {
 		d.noteUnavailable("", disabled.Wake(ctx, Wake{}))
 		result.Configured = false
+		return result
+	}
+	if d.AllowMobile != nil && !d.AllowMobile(detail) {
 		return result
 	}
 	registrations, err := d.store.ActivePushRegistrations(ctx, d.issuer)

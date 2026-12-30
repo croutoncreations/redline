@@ -145,6 +145,7 @@ struct StatusPopoverView: View {
 
     @ViewBuilder private var failureSection: some View {
         if let failure = snapshot?.unresolvedFailure {
+            let pausedAccount = snapshot?.pausedRetryAccount
             VStack(alignment: .leading, spacing: 8) {
                 Label("Job failed", systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 12, weight: .semibold))
@@ -155,6 +156,12 @@ struct StatusPopoverView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if let pausedAccount {
+                    Text("Scheduling is paused on \(pausedAccount.id). Resume & retry resumes it for all jobs on that account.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 HStack(spacing: 12) {
                     Button("View logs") { actions.showRunLogs(failure) }
                         .buttonStyle(.bordered)
@@ -167,17 +174,13 @@ struct StatusPopoverView: View {
                     }
                     Button {
                         Task {
-                            await model.recoverFailedTask(
-                                failure.taskID,
-                                providerID: failure.providerAccountID,
-                                providerPaused: failedProviderIsPaused(failure)
-                            )
+                            await model.recoverFailedTask(failure.taskID, resuming: pausedAccount?.id)
                         }
                     } label: {
                         if model.tasksBeingControlled.contains(failure.taskID) {
                             ProgressView().controlSize(.small)
                         } else {
-                            Text(failedProviderIsPaused(failure) ? "Retry after login" : "Retry job")
+                            Text(pausedAccount == nil ? "Retry job" : "Resume & retry")
                         }
                     }
                     .buttonStyle(.bordered)
@@ -670,10 +673,6 @@ struct StatusPopoverView: View {
         default:
             return "The agent stopped unexpectedly. Open the run logs for details."
         }
-    }
-
-    private func failedProviderIsPaused(_ run: RunSummary) -> Bool {
-        snapshot?.providers.first { $0.id == run.providerAccountID }?.paused == true
     }
 
     private func failedAuthenticationProvider(_ run: RunSummary) -> ProviderSummary? {
