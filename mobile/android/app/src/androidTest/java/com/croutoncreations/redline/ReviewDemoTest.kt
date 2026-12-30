@@ -26,7 +26,11 @@ class ReviewDemoTest {
     @Test fun hosted() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("reviewDemo") == "hosted")
         tap("Connect to hosted demo")
-        waitFor("Hosted demo")
+        ui.waitUntil(60000) {
+            ui.onAllNodesWithText("Hosted demo").fetchSemanticsNodes().isNotEmpty() ||
+                ui.onAllNodesWithText("unavailable", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        ui.onNodeWithText("Hosted demo").assertExists()
         try {
             tap("Queue")
             ui.waitUntil(30000) {

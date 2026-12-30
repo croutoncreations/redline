@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Android
 
-- Try a temporary hosted desktop without a Mac. If the review seat is busy, Android opens an independent offline demo. Use Simulate reset to try Start and Stop firesale from a local notification without spending quota.
+- Try a temporary hosted desktop without a Mac. Android now has eight independent demo slots separate from iOS. If the service is busy, Android opens an independent offline demo. Use Simulate reset to try Start and Stop firesale from a local notification without spending quota.
 
 - Update Redline on your Mac before pairing. Android now uses scoped usage and alert feeds, credits reset trackers and keeps job controls available when an account has no shareable quota reading.
 - Track each Codex login through its own App Server with `codex_home`. Mobile Codex history excludes older native samples of unknown origin. Only App Server credits generate mobile banked reset alerts. Desktop and CLI collectors remain available.

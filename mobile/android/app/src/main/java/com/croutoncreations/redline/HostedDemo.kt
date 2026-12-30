@@ -10,7 +10,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 // Fixed origin and no redirects: a release credential must only go to the broker.
-private const val BROKER = "https://redline-demo.croutonhq.com/v1/mobile/demo/session"
+private const val BROKER = "https://redline-android-demo.croutonhq.com/v1/mobile/demo/session"
 
 @Serializable
 internal class DemoLease(
@@ -96,10 +96,10 @@ internal class HostedDemo private constructor(
             try {
                 val expiry = Instant.parse(lease.expiresAt)
                 val now = Instant.now()
-                require(expiry > now && expiry <= now.plusSeconds(3605))
+                require(expiry > now && expiry <= now.plusSeconds(605))
                 val request = redlineJson.decodeFromString<PairingRequest>(source.parsePairingUrl(lease.pairingUrl))
                 require(request.baseUrl.isEmpty() && request.hasRelay)
-                require(request.relayUrl.trimEnd('/') == "https://redline-relay.croutonhq.com")
+                require(request.relayUrl.trimEnd('/') == "https://redline-android-demo.croutonhq.com")
                 val token = source.redeem(request)
                 require(token.isNotBlank() && expiry > Instant.now())
                 val credentials = PairingConfiguration("", token, request.relayUrl, request.desktopKey, request.relaySession)

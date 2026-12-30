@@ -60,7 +60,7 @@ class PairingViewModelTest {
         val settings = FakeSettings()
         val broker = TestBroker()
         val model = PairingViewModel(source(parse = {
-            """{"base_url":"","pairing_token":"sample","relay_url":"https://redline-relay.croutonhq.com","relay_session":"sample","desktop_key":"sample"}"""
+            """{"base_url":"","pairing_token":"sample","relay_url":"https://redline-android-demo.croutonhq.com","relay_session":"sample","desktop_key":"sample"}"""
         }), settings, dispatcher)
         model.connectHosted(broker)
         dispatcher.scheduler.advanceUntilIdle()

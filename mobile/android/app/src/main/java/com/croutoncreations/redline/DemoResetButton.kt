@@ -20,7 +20,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 
 private const val CHANNEL = "offline_demo"
-private const val MESSAGE = "Studio has a reset coming up. Try running extra work for 15 minutes with sample data."
+private const val MESSAGE = "Studio resets soon. Try a 15-minute run."
 
 @Composable
 internal fun DemoResetButton(demo: DemoSession) {

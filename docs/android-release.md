@@ -21,8 +21,9 @@ that paste and the demo still work. Rotate during a demo, exit and enter again, 
 real pairing, reconnection and unpairing. Use only synthetic data for screenshots.
 
 **Hosted review.** The app uses the restricted synthetic API on the
-[review broker](../deploy/ios-beta/README.md). The shared hosted seat lasts up to
-ten minutes. HTTP 429 or 503 opens an independent in-memory demo with a notice.
+[review broker](../deploy/ios-beta/README.md). Android uses its own broker at `https://redline-android-demo.croutonhq.com`.
+It supports eight isolated sessions, two per client, lasting up to ten minutes each.
+Leave demo and reconnect for a fresh session. HTTP 429 or 503 opens an independent in-memory demo with a notice.
 Other failures leave the manual Explore demo path available. Never pass a real
 pairing credential to a reviewer. Set `REDLINE_ANDROID_HOSTED_DEMO=false` only
 to omit this option, and adjust the instructions for that build.
