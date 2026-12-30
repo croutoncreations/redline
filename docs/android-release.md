@@ -3,18 +3,39 @@
 Redline's Android app is distributed through Google Play only. The source remains public
 under Apache-2.0; there is no GitHub APK and no other binary channel to keep in sync.
 
+## Desktop compatibility
+
+Ship desktop support for `/v1/android/` before distributing this build. Version 0.1.14
+lacks these routes. The client prompts for an update instead of falling back to
+unfiltered telemetry. For direct pairing use private HTTPS (see [mobile setup](mobile.md))
+and run `redline pair --qr` on the computer. The menu bar is macOS only.
+Direct pairing works with a compatible Windows, Linux or macOS service. Hosted
+relay activation needs macOS Keychain. The self-hosted relay also works on Linux.
+Windows supports direct connections only.
+
+For the opt-in `DesktopCompatibilityTest`, use an unpaired, isolated debug install
+and disposable test desktops. Forward phone loopback port 17446 with `adb reverse`.
+Check the desktop dashboard's `host_os` against the expected `fixtureOS` argument
+(`windows` or `linux`). Place a fresh one-use loopback pairing URL in the app's
+private `files/fixture-url` without logging it. Run once with `fixtureMode=service`
+using CI's empty codex-main service with scheduling off, then with `fixtureMode=demo`
+using a fresh authenticated overview fixture. The standard demo command needs an
+isolated test harness to supply an owner token to NewDemoServer for pairing.
+The service test changes scheduling and uses a synthetic push token. Never point
+either test at a personal instance. Remove the forward and test install afterward.
+
 ## Review on a clean install
 
 The standard build includes **Explore demo** and **Connect to hosted demo**. For
 Play Console → Sign in details, mark real pairing as restricted. Verify both
 paths on the submitted bundle before using these instructions.
 
-> Tap Explore demo. No login, Mac, camera or payment needed. Try Usage, Efficiency,
+> Tap Explore demo. No login, computer, camera or payment needed. Try Usage, Efficiency,
 > Queue → Simulate run and Runs. Under Usage → ⋮, open Accounts or Settings to
 > test sample alerts and unpair. Tap Simulate reset, allow notifications and use
 > Start firesale then Stop firesale. Leave demo clears changes. Connect to hosted
 > demo pairs a sample desktop for 10 minutes. Leave and reconnect to repeat.
-> If busy, use Explore demo. Real pairing and push require your own Mac.
+> If busy, use Explore demo. Real pairing and push require a connected computer.
 
 Check both links on the welcome screen and in Settings. Deny camera permission and verify
 that paste and the demo still work. Rotate during a demo, exit and enter again, then verify

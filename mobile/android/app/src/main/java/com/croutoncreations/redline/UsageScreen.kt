@@ -309,7 +309,7 @@ private fun UnpairMenu(onUnpair: (() -> Unit)?, onOpenAccounts: (() -> Unit)? = 
                 Text(
                     "This phone will forget its Redline credential and return to " +
                         "the pairing screen. To use it again, run redline pair --qr " +
-                        "on your Mac and scan the new code.",
+                        "on your computer and scan the new code.",
                     color = TextMuted,
                     fontSize = 13.sp,
                 )
@@ -412,12 +412,12 @@ private fun FailureMessage(failure: UsageUiState.Failure, onRetry: () -> Unit) {
         // The Mac, not the phone, is the thing to check: the relay itself and
         // this phone's own connection may both be fine.
         UsageUiState.Failure.HOST_OFFLINE ->
-            "Your Mac is not connected to the relay right now. Check that Redline is " +
+            "Your computer is not connected to the relay right now. Check that Redline is " +
                 "running there, or connect over your tailnet instead."
         // The desktop and subscription are both fine here; another phone is
         // the thing occupying the one slot the relay currently allows.
         UsageUiState.Failure.TOO_MANY_PHONES ->
-            "Too many phones are already connected to this Mac through the relay. " +
+            "Too many phones are already connected to this computer through the relay. " +
                 "Disconnect one, or connect over your tailnet instead."
     }
     Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {

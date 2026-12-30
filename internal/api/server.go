@@ -1376,7 +1376,7 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 	snapshot, _, err := s.fetchAndStore(r.Context(), r.PathValue("provider"))
 	if mobileScoped(r.Context()) {
 		if err != nil {
-			writeJSON(w, http.StatusBadGateway, problem{Error: "Usage refresh failed. Check this account on your Mac."})
+			writeJSON(w, http.StatusBadGateway, problem{Error: "Usage refresh failed. Check this account on your computer."})
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)

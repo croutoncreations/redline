@@ -148,7 +148,7 @@ class CreditsModelsTest {
 
     @Test
     fun `existing providers keep their problem line`() {
-        val claude = ProviderUsage(id = "claude-main", provider = "claude", stale = true, staleReason = "Claude Code is signed out · run claude auth login on your Mac")
+        val claude = ProviderUsage(id = "claude-main", provider = "claude", stale = true, staleReason = "Claude Code is signed out · run claude auth login on your computer")
         assertEquals(claude.staleReason, providerProblem(claude))
     }
 

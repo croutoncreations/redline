@@ -268,7 +268,7 @@ class MainActivity : ComponentActivity() {
                 onDisableScheduling = { usageModel.setScheduling(false) },
                 ringsLayout = ringsLayout,
                 onRingsLayout = { ringsLayout = it; if (!inDemo) display.ringsLayout = it },
-                host = android.net.Uri.parse(settings.baseUrl).host ?: "Paired Mac (relay-only)",
+                host = android.net.Uri.parse(settings.baseUrl).host ?: "Paired computer (relay-only)",
                 connection = when {
                     usageState.failure != null -> "Unavailable · last route ${if (usageState.transport == Transport.Relay) "relay" else "direct"}"
                     !usageState.hasData -> "Connecting"

@@ -164,7 +164,7 @@ class AccountsViewModel(
 
 /** Shown when the paired desktop predates account management. */
 const val OLDER_DESKTOP_MESSAGE =
-    "The Redline on this Mac does not support account management yet. Update Redline on the Mac, then retry."
+    "Update Redline on your computer to manage accounts, then retry."
 
 /** The HTTP status of a "redline api: NNN …" error, or null for a transport failure. */
 fun refusalStatus(raw: String): Int? =

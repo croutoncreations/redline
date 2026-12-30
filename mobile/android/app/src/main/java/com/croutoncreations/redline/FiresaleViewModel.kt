@@ -107,7 +107,7 @@ class FiresaleViewModel(private val source: FiresaleSource, private val ioDispat
                 mutableState.value = state.value.loaded(view)
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                mutableState.value = state.value.copy(working = false, error = error.message ?: "Couldn't reach your Mac")
+                mutableState.value = state.value.copy(working = false, error = error.message ?: "Couldn't reach your computer")
             }
         }
     }

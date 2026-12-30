@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Android
 
+- Pair from the command line on Windows, Linux or macOS. Android setup, account help and connection messages now refer to the paired computer.
+
 - Try notification categories, send a local test alert and unpair a sample desktop in either demo. Settings reset when you leave. Offline reset actions also work in the app when alerts are off.
 
 - Try a temporary hosted desktop without a Mac. Android now has eight independent demo slots separate from iOS. If the service is busy, Android opens an independent offline demo. Use Simulate reset to try Start and Stop firesale from a local notification without spending quota.

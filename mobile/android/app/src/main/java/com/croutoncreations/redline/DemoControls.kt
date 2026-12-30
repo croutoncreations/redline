@@ -77,7 +77,7 @@ internal fun ColumnScope.DemoSettings(controls: DemoControls, unpair: () -> Unit
     }
     HorizontalDivider(color = Line)
     Text("Device · Demo", color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-    Text("Paired desktop · Demo Mac", color = TextPrimary)
+    Text("Paired desktop · Demo computer", color = TextPrimary)
     Text(if (controls.hosted) "Connection · Hosted relay" else "Connection · Offline simulation", color = TextMuted)
     TextButton(onClick = { confirm = true }) { Text("Unpair this device", color = Danger) }
     if (confirm) AlertDialog(

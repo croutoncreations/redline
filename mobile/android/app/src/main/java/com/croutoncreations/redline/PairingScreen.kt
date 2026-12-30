@@ -103,14 +103,14 @@ fun PairingScreen(state: PairingUiState, onExplore: () -> Unit, onHosted: (() ->
                     Image(painterResource(R.drawable.redline_mark), null, Modifier.height(28.dp))
                     Text("  REDLINE", color = Accent, fontWeight = FontWeight.Black, letterSpacing = 3.sp)
                 }
-                Text("Your Mac.\nWithin reach.", color = TextPrimary, fontSize = 36.sp,
+                Text("Your AI quota.\nWithin reach.", color = TextPrimary, fontSize = 36.sp,
                     lineHeight = 40.sp, fontWeight = FontWeight.Bold)
                 Text("Check your remaining capacity, manage the queue and follow your agents from anywhere.",
                     color = TextMuted, fontSize = 17.sp, lineHeight = 24.sp)
                 Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(16.dp)).padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Pair with your Mac", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                    Text("Open Redline on your Mac and choose Pair a Device. The camera only scans the QR code on this device.",
+                    Text("Pair with your computer", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text("On your computer, choose Pair a Device in Redline or run redline pair --qr. Scan the code here.",
                         color = TextMuted)
                     when {
                         state.working -> Text("Connecting securely…", color = TextPrimary)
@@ -160,7 +160,7 @@ fun PairingScreen(state: PairingUiState, onExplore: () -> Unit, onHosted: (() ->
                     OutlinedButton(onClick = onExplore, modifier = Modifier.fillMaxWidth()) {
                         Text("Explore demo", color = TextPrimary, fontWeight = FontWeight.Bold)
                     }
-                    Text("Try sample accounts and jobs offline. No Mac or account needed.", color = TextMuted)
+                    Text("Try sample accounts and jobs offline. No computer or account needed.", color = TextMuted)
                     if (onHosted != null) {
                         TextButton(onClick = onHosted) { Text("Connect to hosted demo", color = TextPrimary) }
                         Text("Try a temporary computer over the relay for up to 10 minutes. If busy, the offline demo opens instead. Use sample data only.", color = TextMuted)

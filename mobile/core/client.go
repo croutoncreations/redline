@@ -570,7 +570,7 @@ func (c *Client) doWithStatus(ctx context.Context, method, path string, body, ou
 
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		if c.androidScope && response.StatusCode == http.StatusNotFound && strings.HasPrefix(path, "/v1/dashboard?") {
-			return response.StatusCode, errors.New("Update Redline on your Mac to use this version of the Android app.")
+			return response.StatusCode, errors.New("Update Redline on your computer to use this version of the Android app.")
 		}
 		if c.iosScope && response.StatusCode == http.StatusNotFound && strings.HasPrefix(path, "/v1/dashboard?") {
 			return response.StatusCode, errIOSUpgrade

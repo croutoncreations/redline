@@ -576,7 +576,7 @@ func (s *Server) buildDashboard(ctx context.Context, fields map[string]bool) (da
 			// Build a new card from the profile's local report only. Never reuse a
 			// stored snapshot, collector error, banked reset, or scheduling state.
 			if androidScoped(ctx) && strings.EqualFold(configured.Provider, "claude") {
-				card := dashboardProvider{ID: id, Provider: configured.Provider, Label: configured.Label, AccountStatus: "no_data", Error: "Enable the Claude Code status line on your Mac to see usage."}
+				card := dashboardProvider{ID: id, Provider: configured.Provider, Label: configured.Label, AccountStatus: "no_data", Error: "Enable the Claude Code status line on your computer to see usage."}
 				card.Paused, err = s.store.ProviderPaused(ctx, id)
 				if err != nil {
 					return dashboardResponse{}, err
@@ -590,7 +590,7 @@ func (s *Server) buildDashboard(ctx context.Context, fields map[string]bool) (da
 						card.Error = ""
 						card.AccountStatus = accountStatus(card)
 					} else {
-						card.Error = "Waiting for a fresh Claude Code status line on your Mac."
+						card.Error = "Waiting for a fresh Claude Code status line on your computer."
 					}
 				}
 				result.Providers = append(result.Providers, card)
@@ -674,7 +674,7 @@ func (s *Server) buildDashboard(ctx context.Context, fields map[string]bool) (da
 			// Never send private collector errors or a previously cached native reading.
 			item.UsageSource = usage.Status{Active: item.UsageSource.Active}
 			if !mobileReadingAllowed(configured, snapshot) {
-				item.Error = "Enable Codex App Server on your Mac to see usage."
+				item.Error = "Enable Codex App Server on your computer to see usage."
 				if configured.CodexAppServer {
 					item.Error = "Waiting for a Codex App Server reading."
 				}

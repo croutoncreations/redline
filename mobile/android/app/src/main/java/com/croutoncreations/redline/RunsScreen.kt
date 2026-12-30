@@ -638,7 +638,7 @@ private fun RunsFailure(failure: UsageUiState.Failure, onRetry: () -> Unit) {
                     UsageUiState.Failure.UNREACHABLE -> "Cannot reach Redline"
                     UsageUiState.Failure.ENTITLEMENT_REFUSED ->
                         "Remote access needs a current subscription"
-                    UsageUiState.Failure.HOST_OFFLINE -> "Your Mac is not connected to the relay"
+                    UsageUiState.Failure.HOST_OFFLINE -> "Your computer is not connected to the relay"
                     UsageUiState.Failure.TOO_MANY_PHONES -> "Too many phones are connected"
                 },
                 color = TextPrimary,

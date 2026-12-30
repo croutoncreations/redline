@@ -159,7 +159,7 @@ internal fun PushSettings(push: PushClient, newlyPaired: Boolean, open: Boolean,
                                     .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName).putExtra(Settings.EXTRA_CHANNEL_ID, channel.id))
                             })
                     }
-                    if (testForbidden) Text("Send a test from your Mac: redline notification test --push", color = TextMuted, fontSize = 12.sp)
+                    if (testForbidden) Text("Send a test from your computer: redline notification test --push", color = TextMuted, fontSize = 12.sp)
                     else OutlinedButton(enabled = !working, onClick = {
                         scope.launch {
                             working = true; message = null
@@ -184,7 +184,7 @@ internal fun PushSettings(push: PushClient, newlyPaired: Boolean, open: Boolean,
     }
     if (confirming) AlertDialog(onDismissRequest = { confirming = false }, containerColor = PanelRaised,
         title = { Text("Unpair this device?", color = TextPrimary) },
-        text = { Text("This phone will forget its Redline credential. To pair again, run redline pair --qr on your Mac and scan the new code.", color = TextMuted) },
+        text = { Text("This phone will forget its Redline credential. To pair again, run redline pair --qr on your computer and scan the new code.", color = TextMuted) },
         confirmButton = { TextButton(onClick = { confirming = false; onClose(); onUnpair() }) { Text("Unpair", color = Danger) } },
         dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel", color = TextPrimary) } })
     if (rationale) AlertDialog(onDismissRequest = { rationale = false }, containerColor = PanelRaised,

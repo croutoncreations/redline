@@ -113,7 +113,7 @@ func AccountRefusalReason(err error) string {
 	}
 	message := strings.TrimSpace(strings.TrimPrefix(api.Message, "account conflict: "))
 	if len(message) > 2048 {
-		return "The Mac refused this account change. Check the account on the Mac."
+		return "Redline refused this change. Check the account on your computer."
 	}
 	return message
 }
