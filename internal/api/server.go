@@ -130,11 +130,13 @@ type Server struct {
 	legacyDeviceID          string
 	resetSignalMu           sync.Mutex
 	resetPollMu             sync.Mutex
-	resetSignalState        resetsignal.State
-	resetNextRead           map[string]time.Time
-	resetDeferred           map[string]resetsignal.SourceError
-	resetLastResults        map[string]resetsignal.SourceResult
-	discovery               HarnessDiscoverer
+	// resetSignalState is Codex's; antigravitySignalState is Antigravity's.
+	resetSignalState       resetsignal.State
+	antigravitySignalState resetsignal.State
+	resetNextRead          map[string]time.Time
+	resetDeferred          map[string]resetsignal.SourceError
+	resetLastResults       map[string]resetsignal.SourceResult
+	discovery              HarnessDiscoverer
 	// cursorAccounts confirms the Cursor CLI and app share one account
 	// before a Cursor account's usage is read.
 	cursorAccounts cursorusage.AccountCheck
@@ -408,6 +410,7 @@ func newServer(
 	if service, ok := notifier.(notification.Service); ok {
 		server.push = service.Push
 		if server.push != nil {
+			server.push.AllowMobile = server.mobileEventAllowed
 			server.push.AllowIOS = server.iosNotificationAllowed
 		}
 	}
@@ -483,7 +486,7 @@ func newServer(
 	resetInterval, _ := cfg.ResetSignalsInterval()
 	server.resetSignalFetcher = resetsignal.Fetcher{Now: now}
 	server.resetSignalSleep = waitResetSignalStartup
-	server.resetSignalLoop = autoscheduler.NewLoop(cfg.ResetSignals.Enabled, resetInterval, []string{"global"}, server.pollResetSignals)
+	server.resetSignalLoop = autoscheduler.NewLoop(cfg.ResetSignalsEnabled(), resetInterval, resetsignal.Providers(), server.pollResetSignals)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/reset-signals", server.resetSignals)
 	mux.HandleFunc("POST /v1/reset-signals/firesale", server.resetSignalFiresale)
@@ -686,6 +689,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodDelete && strings.HasPrefix(r.URL.EscapedPath(), "/v1/relay/devices/") && !validRelayActivationRequestPath(r) {
 		writeJSON(w, http.StatusBadRequest, problem{Code: "invalid_request", Error: "activation id is malformed"})
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/v1/android/") {
+		s.serveAndroid(w, r)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/v1/ios/") {
@@ -1290,7 +1297,7 @@ func (s *Server) StartScheduler(ctx context.Context) {
 			s.cursorUsage.Run(ctx)
 		}()
 	}
-	if s.cfg().ResetSignals.Enabled {
+	if s.cfg().ResetSignalsEnabled() {
 		s.loopWorkers.Add(1)
 		go func() { defer s.loopWorkers.Done(); s.runResetSignals(ctx) }()
 	}
@@ -1313,7 +1320,9 @@ func (s *Server) usageMonitorStatus(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "dashboard_launch": "v1"})
+	// resume_retry tells clients that retry honors resume_account; older
+	// services ignore the field and would leave the account paused.
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "dashboard_launch": "v1", "resume_retry": "v1"})
 }
 
 func (s *Server) healthDetails(w http.ResponseWriter, r *http.Request) {
@@ -1344,14 +1353,14 @@ func (s *Server) listNotifications(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, problem{Error: "after_id must be a nonnegative int64"})
 			return
 		}
-		if iosScoped(r) {
-			deliveries, err = s.iosDeliveries(r.Context(), afterID, limit)
+		if mobileScoped(r.Context()) {
+			deliveries, err = s.mobileDeliveries(r.Context(), afterID, limit)
 		} else {
 			deliveries, err = s.store.ListNotificationDeliveriesAfter(r.Context(), afterID, limit)
 		}
 	} else {
-		if iosScoped(r) {
-			s.iosLatestDelivery(w, r)
+		if mobileScoped(r.Context()) {
+			s.mobileLatestDelivery(w, r)
 			return
 		}
 		deliveries, err = s.store.ListNotificationDeliveries(r.Context(), limit)
@@ -1364,7 +1373,28 @@ func (s *Server) listNotifications(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
+	if mobileScoped(r.Context()) {
+		p, ok := s.cfg().Providers[r.PathValue("provider")]
+		if !ok || hiddenMobileAccount(r, p.Provider) {
+			http.NotFound(w, r)
+			return
+		}
+		// Claude status lines are read when composing the dashboard. A Codex
+		// auto source may fall back to the private native collector.
+		if desktopOnlyUsage(p) || (strings.EqualFold(p.Provider, "codex") && !p.CodexAppServer && p.EffectiveUsageSource() != "openusage") {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+	}
 	snapshot, _, err := s.fetchAndStore(r.Context(), r.PathValue("provider"))
+	if mobileScoped(r.Context()) {
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, problem{Error: "Usage refresh failed. Check this account on your computer."})
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if err != nil {
 		writeError(w, err)
 		return
@@ -1915,6 +1945,10 @@ func (s *Server) createProfile(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, problem{Code: "account_conflict", Error: reason})
 		return
 	}
+	if err := workspace.ValidateCleanupPolicy(profile.CleanupPolicy); err != nil {
+		writeError(w, err)
+		return
+	}
 	if err := s.validateProfileRuntime(r.Context(), profile); err != nil {
 		writeError(w, err)
 		return
@@ -2005,6 +2039,12 @@ func (s *Server) updateProfile(w http.ResponseWriter, r *http.Request) {
 		profile.RequireClean = *request.RequireClean
 	}
 	if request.CleanupPolicy != nil {
+		// Checked only when sent, so a profile saved before this check can
+		// still have its other fields edited.
+		if err := workspace.ValidateCleanupPolicy(*request.CleanupPolicy); err != nil {
+			writeError(w, err)
+			return
+		}
 		profile.CleanupPolicy = *request.CleanupPolicy
 	}
 	if request.PrepareCommand != nil {
@@ -2331,9 +2371,27 @@ func (s *Server) taskControl(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, problem{Error: "unknown task control"})
 		return
 	}
+	var request struct {
+		ResumeAccount string `json:"resume_account"`
+	}
+	if control == "retry" {
+		// Clients may send no body at all, which decodes as io.EOF.
+		if err := decodeJSON(r, &request); err != nil && !errors.Is(err, io.EOF) {
+			writeJSON(w, http.StatusBadRequest, problem{Error: err.Error()})
+			return
+		}
+	}
+	if account := request.ResumeAccount; account != "" {
+		if _, ok := s.cfg().Providers[account]; !ok || (iosScoped(r) && !s.iosAllowedAccount(account)) {
+			writeJSON(w, http.StatusNotFound, problem{Error: "provider is not configured"})
+			return
+		}
+	}
 	if iosScoped(r) {
 		profile, resumeID, err := s.iosTaskBinding(r.Context(), r.PathValue("task"))
-		if err == nil {
+		if err == nil && request.ResumeAccount != "" {
+			err = s.store.ResumeAndRetryTask(r.Context(), r.PathValue("task"), request.ResumeAccount, s.now(), &profile, resumeID)
+		} else if err == nil {
 			err = s.store.SetTaskControlForProfile(r.Context(), r.PathValue("task"), control, s.now(), profile, resumeID)
 		}
 		if err != nil {
@@ -2343,7 +2401,13 @@ func (s *Server) taskControl(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]bool{"updated": true})
 		return
 	}
-	if err := s.store.SetTaskControl(r.Context(), r.PathValue("task"), control, s.now()); err != nil {
+	var err error
+	if request.ResumeAccount != "" {
+		err = s.store.ResumeAndRetryTask(r.Context(), r.PathValue("task"), request.ResumeAccount, s.now(), nil, "")
+	} else {
+		err = s.store.SetTaskControl(r.Context(), r.PathValue("task"), control, s.now())
+	}
+	if err != nil {
 		writeError(w, err)
 		return
 	}
@@ -2430,7 +2494,7 @@ type profileRevision struct {
 func (s *Server) providerCandidates(w http.ResponseWriter, r *http.Request) {
 	providerID := r.PathValue("provider")
 	configured, ok := s.cfg().Providers[providerID]
-	if !ok {
+	if !ok || (androidScoped(r.Context()) && !androidAccountVisible(configured.Provider)) {
 		writeJSON(w, http.StatusNotFound, problem{Error: fmt.Sprintf("provider %q is not configured", providerID)})
 		return
 	}
@@ -2515,6 +2579,22 @@ func (s *Server) providerCandidates(w http.ResponseWriter, r *http.Request) {
 			response.SelectedTaskID = task.ID
 		}
 	}
+	// Keep job eligibility and manual controls, not timing or reasons derived
+	// from a desktop-only meter.
+	if androidScoped(r.Context()) && !mobileReadingAllowed(configured, snapshot) && s.cfg().DemoScenario == "" {
+		response.SnapshotObservedAt = nil
+		response.SnapshotStale = false
+		if response.ProviderReason != "" {
+			response.ProviderReason = "Check this account on your computer."
+		}
+		for i := range response.Candidates {
+			c := &response.Candidates[i]
+			c.EligibleAt = nil
+			if c.Reason != "" {
+				c.Reason = "Check this job on your computer."
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, response)
 }
 
@@ -2576,8 +2656,16 @@ func (s *Server) dispatchTask(w http.ResponseWriter, r *http.Request) {
 	if admitted {
 		status = http.StatusAccepted
 	}
-	if iosScoped(r) {
-		result := map[string]any{"result": map[string]any{"decision": response.Result.Decision, "mode": response.Result.Mode, "reason": response.Result.Reason}}
+	if mobileScoped(r.Context()) {
+		reason := response.Result.Reason
+		p, ok := s.cfg().Providers[profile.ProviderAccountID]
+		if s.cfg().DemoScenario == "" && (!ok || !mobileReadingAllowed(p, response.Snapshot)) {
+			reason = "Check the job on your computer for details."
+			if admitted {
+				reason = "Job started."
+			}
+		}
+		result := map[string]any{"result": map[string]any{"decision": response.Result.Decision, "mode": response.Result.Mode, "reason": reason}}
 		if response.Run != nil {
 			result["run"] = map[string]string{"id": response.Run.ID}
 		}
@@ -2895,6 +2983,9 @@ func (s *Server) dispatchCore(
 // default login (or whichever one the service inherited) while being
 // scheduled against this account.
 func profileHarnessFitsAccount(profile domain.ExecutionProfile, account config.Provider) error {
+	if account.CodexHome != "" && profile.HarnessType != "codex-cli" {
+		return errors.New("a Codex profile requires the codex-cli harness")
+	}
 	// An Antigravity account's quota is spent only by the agy CLI, and each
 	// account is one model group: the profile's model must draw on it.
 	// Every other harness bills a different provider, and the agy harness
@@ -2903,13 +2994,13 @@ func profileHarnessFitsAccount(profile domain.ExecutionProfile, account config.P
 		return fmt.Errorf("Muse accounts and the muse harness must be used together")
 	}
 	if account.IsMuse() && ((profile.Model != "" && profile.Model != "default") || profile.HarnessCommand != "" || len(profile.HarnessArgs) > 0 || profile.AgentContextID != "" || profile.BudgetModelGroup != "") {
-		return fmt.Errorf("Muse uses the linked assistant and default model with no harness command, arguments, agent context or model group")
+		return store.Invalid("Muse uses the linked assistant and default model with no harness command, arguments, agent context or model group")
 	}
 	if account.IsDuet() != (profile.HarnessType == "duet") {
 		return fmt.Errorf("Duet accounts and the duet harness must be used together")
 	}
 	if account.IsDuet() && ((profile.Model != "" && profile.Model != "default") || len(profile.HarnessArgs) > 0 || profile.HarnessCommand != "") {
-		return fmt.Errorf("Duet uses the app's model and accepts no harness arguments or command")
+		return store.Invalid("Duet uses the app's model and accepts no harness arguments or command")
 	}
 	if account.IsAntigravity() != (profile.HarnessType == harness.HarnessAntigravity) {
 		if account.IsAntigravity() {
@@ -2968,7 +3059,7 @@ func profileHarnessFitsAccount(profile domain.ExecutionProfile, account config.P
 	if strings.TrimSpace(account.ClaudeConfigDir) == "" || profile.HarnessType == "claude-code" {
 		return nil
 	}
-	return fmt.Errorf("account %q reads Claude Code profile %s, so its execution profiles must use the claude-code harness, not %q",
+	return store.Invalid("account %q reads Claude Code profile %s, so its execution profiles must use the claude-code harness, not %q",
 		profile.ProviderAccountID, config.DisplayClaudeConfigDir(account.ClaudeConfigDir), profile.HarnessType)
 }
 
@@ -3008,6 +3099,12 @@ func piModelUnder(model, prefix string) bool {
 // plus the run's account login. Only claude-code runs read the profile
 // directory; the field is ignored by every other harness.
 func profileForAccount(profile domain.ExecutionProfile, account config.Provider) domain.ExecutionProfile {
+	profile.CodexHome = account.CodexHome
+	if account.CodexAppServer && profile.CodexHome == "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			profile.CodexHome = filepath.Join(home, ".codex")
+		}
+	}
 	profile.ClaudeConfigDir = ""
 	profile.APICreditsVendor, profile.APICreditsKey, profile.APICreditsOrganization = "", "", ""
 	profile.MuseIdentity = account.MuseIdentity
@@ -4122,6 +4219,8 @@ func writeError(w http.ResponseWriter, err error) {
 		status = http.StatusNotFound
 	} else if errors.Is(err, store.ErrConflict) {
 		status = http.StatusConflict
+	} else if errors.Is(err, store.ErrInvalid) {
+		status = http.StatusBadRequest
 	} else if strings.Contains(err.Error(), "not configured") {
 		status = http.StatusNotFound
 	} else if strings.Contains(err.Error(), "required") || strings.Contains(err.Error(), "must be") ||

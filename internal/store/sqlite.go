@@ -16,6 +16,8 @@ import (
 var (
 	ErrNotFound = errors.New("record not found")
 	ErrConflict = errors.New("record conflicts with current state")
+	// ErrInvalid matches errors made by Invalid.
+	ErrInvalid = errors.New("invalid input")
 )
 
 type DB struct {
@@ -211,8 +213,8 @@ func (d *DB) SaveSnapshot(ctx context.Context, s decision.UsageSnapshot, raw []b
 provider_account_id, provider, observed_at, short_remaining, short_resets_at,
 weekly_remaining, weekly_resets_at, source, confidence, raw_payload,
 banked_resets, banked_resets_expire_at, short_window_unavailable, short_window_not_started,
-banked_resets_expiries, plan, source_stale, weekly_unavailable, banked_reset_details, credits
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+banked_resets_expiries, plan, source_stale, weekly_unavailable, banked_reset_details, credits, codex_app_server
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 	result, err := tx.ExecContext(
 		ctx,
 		query,
@@ -236,6 +238,7 @@ banked_resets_expiries, plan, source_stale, weekly_unavailable, banked_reset_det
 		s.WeeklyUnavailable,
 		bankedResetDetails,
 		credits,
+		s.CodexAppServer,
 	)
 	if err != nil {
 		return fmt.Errorf("save usage snapshot: %w", err)
@@ -318,7 +321,7 @@ func (d *DB) latestSnapshot(ctx context.Context, account, provider, source strin
 	query := `SELECT id, provider_account_id, provider, observed_at, short_remaining, short_resets_at,
 weekly_remaining, weekly_resets_at, source, confidence, raw_payload,
 banked_resets, banked_resets_expire_at, short_window_unavailable, short_window_not_started,
-banked_resets_expiries, plan, source_stale, weekly_unavailable, banked_reset_details, credits
+banked_resets_expiries, plan, source_stale, weekly_unavailable, banked_reset_details, credits, codex_app_server
 FROM usage_snapshots WHERE provider_account_id = ? AND provider = ?`
 	args := []any{account, provider}
 	if source != "" {
@@ -356,6 +359,7 @@ FROM usage_snapshots WHERE provider_account_id = ? AND provider = ?`
 		&s.WeeklyUnavailable,
 		&bankedResetDetails,
 		&credits,
+		&s.CodexAppServer,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return decision.UsageSnapshot{}, nil, fmt.Errorf("%w for provider account %q", ErrNotFound, account)

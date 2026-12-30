@@ -246,6 +246,7 @@ class RunsViewModelTest {
         val result = model.state.value.lastDispatch
         assertTrue("a refusal must be marked", result?.refused == true)
         assertEquals("task is disabled", result?.reason)
+        assertTrue("A refusal from Queue must still load Runs", model.state.value.hasData)
     }
 
     /** Refreshing after a dispatch must not leave the old banner on screen. */

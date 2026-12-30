@@ -45,7 +45,9 @@ and *jobs* in the dashboard and README.
 - Secrets: never commit `api-token`, `redline.yaml`, `google-services.json`, or service-account
   keys (CI runs `scripts/check-no-firebase-secrets.sh`). Never put credentials in error messages,
   run events, or notifications.
-- User-visible changes get an entry under `## [Unreleased]` in `CHANGELOG.md`.
+- User-visible changes get a fragment file in `changelog.d/<slug>.<added|changed|fixed|removed>.md`
+  (see `changelog.d/README.md`) instead of editing `CHANGELOG.md` directly, to avoid cross-PR merge
+  conflicts.
 - Use demo mode (`docs/demo-staging.md`) for screenshots so no personal data is captured.
 
 ## Release and deploy: only when explicitly asked

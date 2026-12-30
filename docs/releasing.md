@@ -26,8 +26,9 @@ scripts/update-homebrew-cask.sh   ->  homebrew-tap/Casks/redline.rb  (pushed)
 
 ## 1. Prepare
 
-1. Move the `[Unreleased]` entries in `CHANGELOG.md` under a new `## [X.Y.Z] - YYYY-MM-DD`
-   heading and commit to `main`.
+1. Run `scripts/assemble-changelog.sh --version X.Y.Z --apply` to fold `changelog.d/*.md`
+   fragments and any `[Unreleased]` entries in `CHANGELOG.md` under a new
+   `## [X.Y.Z] - YYYY-MM-DD` heading, review the diff, and commit to `main`.
 2. Confirm CI is green on `main`. The release workflow enforces this, but checking first saves a
    failed run.
 3. Confirm the tap is not already behind: `scripts/check-homebrew-versions.sh` (needs `gh` and

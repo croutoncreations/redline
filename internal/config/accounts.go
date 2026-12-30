@@ -42,6 +42,7 @@ type ManagedAccount struct {
 	OpenUsageURL   string   `yaml:"openusage_url,omitempty" json:"openusage_url,omitempty"`
 	OpenUsageCard  string   `yaml:"openusage_card,omitempty" json:"openusage_card,omitempty"`
 	// Prefer the selected provider's local CLI telemetry for this account.
+	CodexHome            string `yaml:"codex_home,omitempty" json:"-"`
 	CodexAppServer       bool   `yaml:"codex_app_server,omitempty" json:"-"`
 	ClaudeStatusLineFile string `yaml:"claude_status_line_file,omitempty" json:"-"`
 	// ClaudeConfigDir is a Claude Code profile directory (CLAUDE_CONFIG_DIR).
@@ -145,6 +146,22 @@ func validateLabel(label string) error {
 // must not do.
 func MeteringIdentity(provider Provider) string {
 	family := strings.ToLower(strings.TrimSpace(provider.Provider))
+	if family == "codex" && provider.CodexHome != "" {
+		dir := filepath.Clean(provider.CodexHome)
+		if real, err := filepath.EvalSymlinks(dir); err == nil {
+			dir = real
+		}
+		if home, err := os.UserHomeDir(); err == nil {
+			def := filepath.Join(home, ".codex")
+			if real, err := filepath.EvalSymlinks(def); err == nil {
+				def = real
+			}
+			if dir == def {
+				return "default:codex"
+			}
+		}
+		return "codex-profile:" + dir
+	}
 	if provider.IsAPICredits() {
 		return apiCreditsIdentity(provider)
 	}
@@ -255,6 +272,8 @@ func accountIdentityConflicts(providers map[string]Provider, managed map[string]
 					ErrAccountConflict, other, id, provider.Provider)
 			} else if pool, isAntigravity := strings.CutPrefix(identity, "antigravity:"); isAntigravity {
 				err = fmt.Errorf("%w: accounts %q and %q both read the Antigravity %s pool of the agy login on this Mac", ErrAccountConflict, other, id, pool)
+			} else if strings.HasPrefix(identity, "codex-profile:") {
+				err = fmt.Errorf("%w: accounts %q and %q use the same Codex home", ErrAccountConflict, other, id)
 			} else if dir, isProfile := strings.CutPrefix(identity, "claude-profile:"); isProfile {
 				err = fmt.Errorf("%w: accounts %q and %q both read Claude Code profile %s", ErrAccountConflict, other, id, DisplayClaudeConfigDir(dir))
 			} else {
@@ -632,7 +651,7 @@ func (a ManagedAccount) ProviderConfig() Provider {
 	}
 	return Provider{
 		MuseIdentity: a.MuseIdentity, DuetIdentity: a.DuetIdentity, Provider: strings.ToLower(strings.TrimSpace(a.Provider)), UsageSource: a.UsageSource,
-		CodexAppServer: a.CodexAppServer, ClaudeStatusLineFile: a.ClaudeStatusLineFile,
+		CodexHome: a.CodexHome, CodexAppServer: a.CodexAppServer, ClaudeStatusLineFile: a.ClaudeStatusLineFile,
 		OpenUsageURL: openUsageURL, OpenUsageCard: a.OpenUsageCard, ClaudeConfigDir: a.ClaudeConfigDir, Label: a.Label,
 		WindowWeeklyCost: cost, Policy: a.Policy,
 		WeeklyPolicy: a.WeeklyPolicy, SessionReserve: a.SessionReserve,
@@ -648,7 +667,7 @@ func (a ManagedAccount) ProviderConfig() Provider {
 func ManagedAccountFrom(id string, p Provider) ManagedAccount {
 	return ManagedAccount{
 		ID: id, MuseIdentity: p.MuseIdentity, DuetIdentity: p.DuetIdentity, Provider: p.Provider, UsageSource: p.UsageSource,
-		CodexAppServer: p.CodexAppServer, ClaudeStatusLineFile: p.ClaudeStatusLineFile,
+		CodexHome: p.CodexHome, CodexAppServer: p.CodexAppServer, ClaudeStatusLineFile: p.ClaudeStatusLineFile,
 		OpenUsageURL: p.OpenUsageURL, OpenUsageCard: p.OpenUsageCard, ClaudeConfigDir: p.ClaudeConfigDir, Label: p.Label,
 		WindowWeeklyCost: p.WindowWeeklyCost, Policy: p.Policy,
 		WeeklyPolicy: p.WeeklyPolicy, SessionReserve: p.SessionReserve,

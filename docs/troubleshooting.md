@@ -8,8 +8,8 @@ that queue does not fail the same way.
 - Claude Code: run `claude auth login`
 - Codex CLI: run `codex login`
 
-After the CLI succeeds interactively, use **Retry after login** on the failed job. Redline resumes
-the provider as part of that recovery action.
+After the CLI succeeds interactively, use **Resume & retry** on the failed job. Redline resumes
+scheduling for all jobs on that account as part of that recovery action.
 
 ## Usage is missing or stale
 
