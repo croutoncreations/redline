@@ -245,6 +245,14 @@ The session cookie lasts 30 days and is renewed on every authenticated request. 
 left unused past that window, or one whose cookie was cleared, shows a "Session expired"
 prompt on `/m` and needs a fresh scan.
 
+## Android data and job controls
+
+Android filters quota readings, history, alerts, account details and firesale
+choices at the service. Job lists and run logs remain available from the
+paired desktop, including jobs without a supported mobile quota source. A
+timed firesale requests extra work and leaves capacity checks to the desktop.
+It does not grant a new quota or guarantee that a job will start.
+
 ## The ring layout (Android)
 
 The Android app's Usage tab shows each account as a tile with rings. Turn it off in **⋮ ›

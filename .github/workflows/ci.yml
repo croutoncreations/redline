@@ -259,6 +259,18 @@ jobs:
           cache: true
       - name: Build redline
         run: CGO_ENABLED=0 go build -o redline ./cmd/redline
+      - name: Test hosted credentials with an isolated Secret Service
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends dbus-x11 gnome-keyring
+          go test -c -o "$RUNNER_TEMP/config.test" ./internal/config
+          dbus-run-session -- bash -eu -c '
+            export HOME="$(mktemp -d)" XDG_RUNTIME_DIR="$(mktemp -d)"
+            unset GNOME_KEYRING_CONTROL XDG_DATA_HOME XDG_CONFIG_HOME
+            head -c 32 /dev/urandom | base64 | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+            gnome-keyring-daemon --start --components=secrets >/dev/null
+            REDLINE_TEST_KEYRING=1 "$RUNNER_TEMP/config.test" -test.run "^TestRelayKeyringLifecycle$" -test.timeout 45s
+          '
       - name: Write minimal smoke config
         run: |
           cat > smoke-config.yaml <<'EOF'
@@ -319,6 +331,10 @@ jobs:
         run: |
           $env:CGO_ENABLED = "0"
           go build -o redline.exe ./cmd/redline
+      - name: Exercise private relay state and cache on Windows
+        shell: pwsh
+        run: |
+          go test -count=1 -run '^Test(PrivateState|RelayKeyringGuards|VaultWaitHonorsCancellation|RelayStateInterruptedBeforeRenamePreservesOldState|RelayStateFailureAfterRenameReportsUncertainCommit|ResolverGeneratesOneSessionAcrossProcesses|RelayStateUpdateDoesNotLoseCrossProcessMutations|EntitlementRevocationLedgerPreservesDifferentCredentials|ExactRevocationRejectsOldSaveAndAllowsDistinctAuthority)$' ./internal/winstate ./internal/config ./internal/relay
       - name: Read Cursor SQLite state on a Windows drive
         shell: pwsh
         run: go test -count=1 -run '^TestCursorStateDB' ./internal/nativeusage

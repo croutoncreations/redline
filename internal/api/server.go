@@ -2657,7 +2657,15 @@ func (s *Server) dispatchTask(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusAccepted
 	}
 	if mobileScoped(r.Context()) {
-		result := map[string]any{"result": map[string]any{"decision": response.Result.Decision, "mode": response.Result.Mode, "reason": response.Result.Reason}}
+		reason := response.Result.Reason
+		p, ok := s.cfg().Providers[profile.ProviderAccountID]
+		if s.cfg().DemoScenario == "" && (!ok || !mobileReadingAllowed(p, response.Snapshot)) {
+			reason = "Check the job on your computer for details."
+			if admitted {
+				reason = "Job started."
+			}
+		}
+		result := map[string]any{"result": map[string]any{"decision": response.Result.Decision, "mode": response.Result.Mode, "reason": reason}}
 		if response.Run != nil {
 			result["run"] = map[string]string{"id": response.Run.ID}
 		}
