@@ -9,9 +9,10 @@ Ship desktop support for `/v1/android/` before distributing this build. Version 
 lacks these routes. The client prompts for an update instead of falling back to
 unfiltered telemetry. For direct pairing use private HTTPS (see [mobile setup](mobile.md))
 and run `redline pair --qr` on the computer. The menu bar is macOS only.
-Direct pairing works with a compatible Windows, Linux or macOS service. Hosted
-relay activation needs macOS Keychain. The self-hosted relay also works on Linux.
-Windows supports direct connections only.
+Compatible Windows, Linux and macOS services support direct pairing and both relay
+modes. Hosted activation uses Windows Credential Manager, an unlocked Linux
+Secret Service login collection, or macOS Keychain. See [relay setup](mobile.md#2-the-relay-optional)
+for session requirements.
 
 For the opt-in `DesktopCompatibilityTest`, use an unpaired, isolated debug install
 and disposable test desktops. Forward phone loopback port 17446 with `adb reverse`.
@@ -23,6 +24,12 @@ using a fresh authenticated overview fixture. The standard demo command needs an
 isolated test harness to supply an owner token to NewDemoServer for pairing.
 The service test changes scheduling and uses a synthetic push token. Never point
 either test at a personal instance. Remove the forward and test install afterward.
+
+To test the relay, use the same disposable service with `fixtureRoute=relay`
+and `fixtureMode=service`. Supply a fresh relay-only pairing URL instead of
+the loopback URL. The test requires an empty direct address and checks that
+requests resume after dropping the relay connection. Repeat with both
+hosted and self-hosted relays. Only the relay should be reachable from the phone.
 
 ## Review on a clean install
 

@@ -6,20 +6,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
-### Android
-
-- Pair from the command line on Windows, Linux or macOS. Android setup, account help and connection messages now refer to the paired computer.
-
-- Try notification categories, send a local test alert and unpair a sample desktop in either demo. Settings reset when you leave. Offline reset actions also work in the app when alerts are off.
-
-- Try a temporary hosted desktop without a Mac. Android now has eight independent demo slots separate from iOS. If the service is busy, Android opens an independent offline demo. Use Simulate reset to try Start and Stop firesale from a local notification without spending quota.
-
-- Update Redline on your Mac before pairing. Android now uses scoped usage and alert feeds, credits reset trackers and keeps job controls available when an account has no shareable quota reading.
-- Track each Codex login through its own App Server with `codex_home`. Mobile Codex history excludes older native samples of unknown origin. Only App Server credits generate mobile banked reset alerts. Desktop and CLI collectors remain available.
-
-- Confirm a job before running it from Queue. Notifications are opt-in for new installations with push support. Review builds can also enable a temporary hosted demo.
-- Explore sample accounts, efficiency, jobs and logs offline before pairing. Scan a QR code or paste a pairing URL, and open privacy and support from the welcome screen or Settings.
-
 ### Changed
 
 - iPhone and iPad now require an updated Redline desktop. They show Claude usage only from an optional local Claude Code status line, in view-only mode. Claude jobs, banked resets, Duet and Anthropic Console balances stay off the phone. Codex banked and announced resets remain available. Jobs with an external runtime or an ambiguous agent route stay on the Mac. Manage global scheduling on the Mac when any accounts or jobs are hidden.
