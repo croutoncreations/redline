@@ -1,9 +1,8 @@
-//go:build !(darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris)
+//go:build !(windows || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris)
 
 package config
 
-// Managed relay state relies on directory-relative, owner-checked, flock'd
-// file operations that exist only on Unix. Elsewhere (Windows) every
+// On systems without a private relay state implementation every
 // operation fails with errRelayStateUnsupported: with no relay configured
 // the resolver treats that as "relay off" so the service still starts;
 // enabling the relay there is an error.

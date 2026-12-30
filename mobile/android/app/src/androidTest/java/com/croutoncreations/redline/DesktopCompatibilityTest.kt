@@ -8,7 +8,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.json.JSONObject
 
-/** Opt-in only. Run against a disposable empty service or overview fixture over adb reverse. */
+/** Opt-in only. Run against a disposable empty service or overview fixture. Pass fixtureRoute=relay to require relay-only pairing. */
 class DesktopCompatibilityTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
 
@@ -21,18 +21,37 @@ class DesktopCompatibilityTest {
         check(!RedlineSettings(app).isPaired)
         val code = app.openFileInput("fixture-url").bufferedReader().use { it.readText().trim() }
         app.deleteFile("fixture-url")
-        require(code.startsWith("http://127.0.0.1:17446/pair#token="))
+        val route = InstrumentationRegistry.getArguments().getString("fixtureRoute", "direct")
+        require(route == "direct" || route == "relay")
+        val relayOnly = route == "relay"
+        val prefix = if (relayOnly) "https://relay/pair#" else "http://127.0.0.1:17446/pair#token="
+        require(code.startsWith(prefix))
         fun tap(label: String) = ui.onNodeWithText(label).performClick()
         tap("Paste a pairing code")
         ui.onNode(hasSetTextAction()).performTextReplacement(code)
         tap("Pair this device")
         val settings = RedlineSettings(app)
         ui.waitUntil(15000) { settings.isPaired }
-        check(settings.baseUrl == "http://127.0.0.1:17446")
+        if (relayOnly) {
+            check(settings.baseUrl.isEmpty() && settings.relayConfigured)
+        } else {
+            check(settings.baseUrl == "http://127.0.0.1:17446")
+        }
         val client = CoreClientHolder.shared(settings).client()
         val usage = client.fetchUsage()
         check("codex-main" in usage)
         if (mode == "service") {
+            if (relayOnly) {
+                check(client.fetchAccounts().contains("codex-main"))
+                check(client.fetchQueue("codex-main").isNotBlank())
+                check(client.fetchEfficiency("last", false).isNotBlank())
+                check(client.fetchRuns().isNotBlank())
+                check(client.fetchNotificationsAfter(0, 10).isNotBlank())
+                CoreClientHolder.shared(settings).dropRelay()
+                check(client.fetchUsage().contains("codex-main"))
+                ui.activityRule.scenario.recreate()
+                ui.waitUntil(8000) { ui.onAllNodesWithText("Usage").fetchSemanticsNodes().isNotEmpty() }
+            }
             check("Mac" !in usage)
             client.startFiresale("codex-main", "15m")
             try {
