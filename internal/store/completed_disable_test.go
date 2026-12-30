@@ -1,0 +1,64 @@
+package store_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/croutoncreations/redline/internal/domain"
+)
+
+// A one-off task never runs again after it succeeds. Disabling and enabling it
+// must not put it back in the queue.
+func TestDisableThenEnableDoesNotRequeueASucceededOneOff(t *testing.T) {
+	t.Parallel()
+	db := openTaskDB(t)
+	now := time.Date(2026, 7, 16, 18, 0, 0, 0, time.UTC)
+	if err := db.CreateProfile(t.Context(), domain.ExecutionProfile{
+		ID: "p", ProviderAccountID: "codex-main", HarnessType: "codex-cli", WorkspaceProvider: "devx",
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateTask(t.Context(), domain.Task{ID: "t", Name: "T", Prompt: "p", ExecutionProfileID: "p", Type: domain.OneOff}, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.AdmitTask(t.Context(), "r1", "t", "codex-main", "", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CompleteRun(t.Context(), "r1", domain.RunCompletion{State: domain.RunCompleted}, now); err != nil {
+		t.Fatal(err)
+	}
+	control := func(action string, enabled bool, state domain.TaskState) {
+		t.Helper()
+		if err := db.SetTaskControl(t.Context(), "t", action, now); err != nil {
+			t.Fatal(err)
+		}
+		task, err := db.GetTask(t.Context(), "t")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if task.Enabled != enabled || task.State != state {
+			t.Fatalf("after %s: enabled=%v state=%s, want enabled=%v state=%s", action, task.Enabled, task.State, enabled, state)
+		}
+	}
+	control("disable", false, domain.Completed)
+	control("enable", true, domain.Completed)
+	candidates, err := db.DispatchCandidates(t.Context(), "codex-main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(candidates) != 0 {
+		t.Fatalf("succeeded one-off is a dispatch candidate again: %#v", candidates)
+	}
+
+	// Made recurring, the job can still be brought back to the queue.
+	task, err := db.GetTask(t.Context(), "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	task.Type = domain.Recurring
+	if err := db.UpdateTask(t.Context(), task, now); err != nil {
+		t.Fatal(err)
+	}
+	control("disable", false, domain.Disabled)
+	control("enable", true, domain.Queued)
+}
