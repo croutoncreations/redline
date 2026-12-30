@@ -357,6 +357,34 @@ func TestLaterRejectsAmbiguousProfilesUnlessDefaultMatches(t *testing.T) {
 	}
 }
 
+// A default that only breaks a tie between profiles for this repository is
+// still a repository match: no warning that it may target another one.
+func TestLaterDefaultBreakingATieIsNotReportedAsUnmatched(t *testing.T) {
+	repo := gitRepo(t)
+	api := &taskAPI{t: t, profiles: profilesJSON(t,
+		map[string]any{"id": "claude-a", "harness_type": "claude-code", "repository": repo},
+		map[string]any{"id": "claude-b", "harness_type": "claude-code", "repository": repo})}
+	server := httptest.NewServer(api.handler())
+	defer server.Close()
+	args := []string{"--api", server.URL, "later", "--cwd", repo,
+		"--default-profile", "claude-b", "--allow-default-profile"}
+
+	var stdout, stderr bytes.Buffer
+	exit := cli.RunWithInput(append(args, "x"), nil, &stdout, &stderr, time.Now)
+	if exit != 0 || api.created["execution_profile_id"] != "claude-b" {
+		t.Fatalf("exit=%d stderr=%s body=%#v", exit, stderr.String(), api.created)
+	}
+	if strings.Contains(stdout.String(), "WARNING") {
+		t.Fatalf("claude-b uses this repository, but stdout = %s", stdout.String())
+	}
+
+	stdout.Reset()
+	exit = cli.RunWithInput(append(args, "--json", "x"), nil, &stdout, &stderr, time.Now)
+	if exit != 0 || !strings.Contains(stdout.String(), `"profile_resolution": "repository"`) {
+		t.Fatalf("exit=%d stdout=%s", exit, stdout.String())
+	}
+}
+
 func TestLaterRequiresText(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	exit := cli.RunWithInput([]string{"--api", "http://127.0.0.1:1", "later"}, strings.NewReader(""), &stdout, &stderr, time.Now)

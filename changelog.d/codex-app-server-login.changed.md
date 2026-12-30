@@ -1,0 +1,1 @@
+- New native Codex accounts added through the API use App Server. Jobs tied to a Codex login use its CLI home without inherited API key or access token overrides. Existing accounts keep their collector.

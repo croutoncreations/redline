@@ -287,7 +287,8 @@ func resolveTaskProfile(ctx context.Context, client apiclient.Client, values tas
 		case 0:
 		default:
 			if values.allowDefault && values.defaultPro != "" && contains(matches, values.defaultPro) {
-				return values.defaultPro, "default", repository, nil
+				// The default only breaks the tie: it uses this repository.
+				return values.defaultPro, "repository", repository, nil
 			}
 			return "", "", repository, fmt.Errorf(
 				"several %s profiles use %s (%s); pass --profile or set a default profile",

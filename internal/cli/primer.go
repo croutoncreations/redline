@@ -128,7 +128,8 @@ func runPrimer(client apiclient.Client, args []string, stdout, stderr io.Writer)
 			fmt.Fprintln(stderr, "choose only one of --enable and --disable")
 			return 1
 		}
-		if *enable || *disable {
+		// set["enable"] keeps an explicit --enable=false from being dropped.
+		if set["enable"] || *disable {
 			body["enabled"] = *enable
 		}
 		if len(body) == 0 {
