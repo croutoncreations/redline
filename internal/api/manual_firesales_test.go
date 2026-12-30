@@ -452,3 +452,22 @@ func TestManualFiresaleSurvivesResetThatPredatesIt(t *testing.T) {
 		t.Fatalf("firesale ended by a reset from before it started: events=%+v", n.events)
 	}
 }
+
+// Manual notices are titled with the account label, so the window period
+// must come from the provider kind: a labeled Cursor account is monthly.
+func TestManualFiresaleNoticeNamesCursorsMonthlyWindowByKind(t *testing.T) {
+	for kind, want := range map[string]string{"cursor": "the monthly window reset", "claude": "the weekly window reset"} {
+		s, _, _ := redemptionServer(t, kind)
+		p := s.config.Providers["main"]
+		p.Label = map[string]string{"cursor": "Work", "claude": "Cursor"}[kind]
+		s.config.Providers["main"] = p
+		n := &redemptionNotifier{}
+		s.notifier = n
+		if err := s.deliverManualFiresaleNotices(t.Context(), []manualFiresaleNotice{{sale: store.ManualFiresale{ProviderAccountID: "main", Deadline: s.now()}, reason: "completed"}}); err != nil {
+			t.Fatal(err)
+		}
+		if len(n.events) != 1 || !strings.Contains(n.events[0].Message, want) || !strings.HasPrefix(n.events[0].Title, p.Label+" ") {
+			t.Errorf("%s: events=%+v, want %q", kind, n.events, want)
+		}
+	}
+}

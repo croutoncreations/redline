@@ -72,7 +72,8 @@ func (s *Server) deliverManualFiresaleNotices(ctx context.Context, notices []man
 			typ = domain.EventFiresaleEnded
 		}
 		event := domain.NotificationEvent{Version: 1, Type: typ, OccurredAt: s.now().UTC(), ProviderAccountID: sale.ProviderAccountID,
-			Data: map[string]string{"trigger": "manual", "account": sale.ProviderAccountID, "deadline": sale.Deadline.UTC().Format(time.RFC3339Nano), "started_by": sale.StartedBy, "reason": notice.reason}}
+			Data: map[string]string{"trigger": "manual", "account": sale.ProviderAccountID, "deadline": sale.Deadline.UTC().Format(time.RFC3339Nano), "started_by": sale.StartedBy, "reason": notice.reason,
+				"provider": s.cfg().Providers[sale.ProviderAccountID].Provider}}
 		errs = append(errs, s.notifier.Notify(ctx, notification.WithMessage(event, s.firesaleAccountLabel(sale.ProviderAccountID))))
 	}
 	return errors.Join(errs...)

@@ -49,12 +49,17 @@ func WithMessage(event domain.NotificationEvent, provider string) domain.Notific
 	case "claude":
 		name = "Claude"
 	}
+	d := event.Data
 	// The account window is a billing month on Cursor and a week elsewhere.
+	// Manual firesales pass the account label, so their data names the kind.
+	kind := provider
+	if d["provider"] != "" {
+		kind = d["provider"]
+	}
 	period := "weekly"
-	if strings.EqualFold(provider, "cursor") {
+	if strings.EqualFold(kind, "cursor") {
 		period = "monthly"
 	}
-	d := event.Data
 	if d["trigger"] == "manual" && provider != "" {
 		name = provider
 	}
