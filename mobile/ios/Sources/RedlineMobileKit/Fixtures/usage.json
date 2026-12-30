@@ -46,7 +46,7 @@
         "resets_at": "{SESSION_RESET}",
         "resets_in_seconds": 7200
       },
-      "source_label": "Codex CLI on the Mac · sampled 40s ago"
+      "source_label": "Codex CLI on the computer · sampled 40s ago"
     },
     {
       "id": "nightly",

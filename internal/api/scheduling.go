@@ -20,7 +20,7 @@ func (s *Server) setScheduling(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusConflict, problem{Error: "Scheduling already changed. Review the current queue."})
 			return
 		}
-		if iosScoped(r) {
+		if mobileScoped(r.Context()) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
@@ -54,7 +54,7 @@ func (s *Server) setScheduling(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.scheduler.SetEnabled(enabled)
-	if iosScoped(r) {
+	if mobileScoped(r.Context()) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
