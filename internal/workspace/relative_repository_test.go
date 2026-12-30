@@ -3,6 +3,7 @@ package workspace_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -37,15 +38,20 @@ func TestGitWorktreeWithRelativeRepository(t *testing.T) {
 	if prepared.Directory != want {
 		t.Fatalf("directory = %q, want %q", prepared.Directory, want)
 	}
-	result := filepath.Join(root, "repo.txt")
-	if err := manager.RunUsageLimitHook(t.Context(), workspace.UsageLimitRequest{
-		RunID: "run-1", ResultFile: result, Profile: profile, Workspace: prepared,
-	}); err != nil {
-		t.Fatalf("usage limit hook: %v", err)
-	}
-	if got, _ := os.ReadFile(result); string(got) != repository {
-		t.Fatalf("REDLINE_REPO = %q, want %q", got, repository)
-	}
+	t.Run("usage limit hook", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("uses a POSIX shell")
+		}
+		result := filepath.Join(root, "repo.txt")
+		if err := manager.RunUsageLimitHook(t.Context(), workspace.UsageLimitRequest{
+			RunID: "run-1", ResultFile: result, Profile: profile, Workspace: prepared,
+		}); err != nil {
+			t.Fatalf("usage limit hook: %v", err)
+		}
+		if got, _ := os.ReadFile(result); string(got) != repository {
+			t.Fatalf("REDLINE_REPO = %q, want %q", got, repository)
+		}
+	})
 	if err := manager.Cleanup(t.Context(), workspace.CleanupRequest{Success: true, Profile: profile, Workspace: prepared}); err != nil {
 		t.Fatalf("cleanup: %v", err)
 	}
@@ -88,6 +94,84 @@ func TestGitWorktreeResolvesSymlinksPhysically(t *testing.T) {
 	}
 	if _, err := os.Stat(prepared.Directory); err != nil {
 		t.Fatalf("worktree outside the root was removed: %v", err)
+	}
+}
+
+// Prepare works when .redline/worktrees is a symlink, so Cleanup has to as well,
+// without letting a single workspace link lead out of the resolved root.
+func TestGitWorktreeCleanupWithSymlinkedRoot(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repository := newRepository(t, filepath.Join(root, "project"))
+	target, outside := filepath.Join(root, "target"), filepath.Join(root, "outside")
+	for _, directory := range []string{filepath.Join(repository, ".redline"), target, outside} {
+		if err := os.Mkdir(directory, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(target, filepath.Join(repository, ".redline", "worktrees")); err != nil {
+		t.Skip(err)
+	}
+	profile := domain.ExecutionProfile{WorkspaceProvider: "git-worktree", Repository: repository, CleanupPolicy: "always"}
+	manager := workspace.Manager{}
+	prepared, err := manager.Prepare(t.Context(), "run-1", "task", profile)
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	if err := manager.Cleanup(t.Context(), workspace.CleanupRequest{Success: true, Profile: profile, Workspace: prepared}); err != nil {
+		t.Fatalf("cleanup: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(target, "run-1")); !os.IsNotExist(err) {
+		t.Fatalf("worktree was not removed: %v", err)
+	}
+
+	escaped := domain.Workspace{Directory: filepath.Join(repository, ".redline", "worktrees", "run-2")}
+	if err := os.Symlink(outside, escaped.Directory); err != nil {
+		t.Fatal(err)
+	}
+	err = manager.Cleanup(t.Context(), workspace.CleanupRequest{Success: true, Profile: profile, Workspace: escaped})
+	if err == nil || !strings.Contains(err.Error(), "outside managed worktree root") {
+		t.Fatalf("cleanup through a symlink = %v, want refusal", err)
+	}
+}
+
+// The recorded workspace may use a symlinked prefix the repository does not.
+func TestGitWorktreeCleanupOfMissingWorkspace(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repository := newRepository(t, filepath.Join(root, "project"))
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(repository, link); err != nil {
+		t.Skip(err)
+	}
+	profile := domain.ExecutionProfile{WorkspaceProvider: "git-worktree", Repository: repository, CleanupPolicy: "always"}
+	manager := workspace.Manager{}
+	prepared, err := manager.Prepare(t.Context(), "run-1", "task", profile)
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	if err := os.RemoveAll(prepared.Directory); err != nil {
+		t.Fatal(err)
+	}
+	missing := domain.Workspace{Directory: filepath.Join(link, ".redline", "worktrees", "run-1")}
+	request := workspace.CleanupRequest{Success: true, Profile: profile, Workspace: missing}
+	if err := manager.Cleanup(t.Context(), request); err != nil {
+		t.Fatalf("cleanup of a deleted but registered worktree: %v", err)
+	}
+	if entries, err := os.ReadDir(filepath.Join(repository, ".git", "worktrees")); err == nil && len(entries) != 0 {
+		t.Fatalf("worktree is still registered: %v", entries)
+	}
+
+	for _, directory := range []string{missing.Directory, filepath.Join(root, "gone")} {
+		request.Workspace.Directory = directory
+		err := manager.Cleanup(t.Context(), request)
+		if err == nil || !strings.Contains(err.Error(), "does not exist") || strings.Contains(err.Error(), "outside") {
+			t.Errorf("cleanup of %s = %v, want it reported as missing", directory, err)
+		}
 	}
 }
 

@@ -243,6 +243,7 @@ func (m Manager) Cleanup(ctx context.Context, request CleanupRequest) error {
 	}
 	var command redprocess.Command
 	var stderr bytes.Buffer
+	missing := false
 	switch request.Profile.WorkspaceProvider {
 	case "devx":
 		if request.Workspace.SessionID == "" {
@@ -261,13 +262,27 @@ func (m Manager) Cleanup(ctx context.Context, request CleanupRequest) error {
 		if err != nil {
 			return fmt.Errorf("resolve repository %s: %w", request.Profile.Repository, err)
 		}
-		directory, err := physicalPath(request.Workspace.Directory)
+		// A missing directory still goes to git, which drops its stale
+		// worktree registration.
+		if _, err := os.Stat(request.Workspace.Directory); errors.Is(err, fs.ErrNotExist) {
+			missing = true
+		} else if err != nil {
+			return fmt.Errorf("inspect workspace %s: %w", request.Workspace.Directory, err)
+		}
+		directory, err := physicalPathAllowingMissing(request.Workspace.Directory)
 		if err != nil {
 			return fmt.Errorf("resolve workspace %s: %w", request.Workspace.Directory, err)
 		}
-		root := filepath.Join(repository, ".redline", "worktrees")
+		// .redline or .redline/worktrees may itself be a symlink.
+		root, err := physicalPathAllowingMissing(filepath.Join(repository, ".redline", "worktrees"))
+		if err != nil {
+			return fmt.Errorf("resolve managed worktree root in %s: %w", repository, err)
+		}
 		relative, err := filepath.Rel(root, directory)
 		if err != nil || relative == "." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) || relative == ".." {
+			if missing {
+				return fmt.Errorf("refusing to clean workspace %s: directory does not exist", request.Workspace.Directory)
+			}
 			return fmt.Errorf("refusing to clean workspace %s: outside managed worktree root %s", request.Workspace.Directory, root)
 		}
 		command = redprocess.Command{
@@ -285,6 +300,10 @@ func (m Manager) Cleanup(ctx context.Context, request CleanupRequest) error {
 		return fmt.Errorf("clean %s workspace %s: %w", request.Profile.WorkspaceProvider, request.Workspace.Directory, err)
 	}
 	if exitCode != 0 {
+		if missing {
+			return fmt.Errorf("clean %s workspace %s: directory does not exist; git exited with code %d: %s",
+				request.Profile.WorkspaceProvider, request.Workspace.Directory, exitCode, strings.TrimSpace(stderr.String()))
+		}
 		return fmt.Errorf("clean %s workspace %s exited with code %d: %s",
 			request.Profile.WorkspaceProvider, request.Workspace.Directory, exitCode, strings.TrimSpace(stderr.String()))
 	}
@@ -626,4 +645,19 @@ func physicalPath(path string) (string, error) {
 		path = resolved
 	}
 	return filepath.Abs(path)
+}
+
+// physicalPathAllowingMissing is physicalPath, except that a missing path is
+// resolved through its nearest existing parent, so it stays comparable with
+// paths that do exist.
+func physicalPathAllowingMissing(path string) (string, error) {
+	parent := filepath.Dir(path)
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) || parent == path {
+		return physicalPath(path)
+	}
+	resolved, err := physicalPathAllowingMissing(parent)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(resolved, filepath.Base(path)), nil
 }
