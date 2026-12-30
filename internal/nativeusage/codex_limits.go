@@ -96,6 +96,7 @@ func decodeCodexLimits(raw []byte, now time.Time) (decision.UsageSnapshot, []byt
 	// Even an exhausted window can roll forward in dispatch projections.
 	// Keep reset details but never infer a return to service from a clock.
 	s.SourceStale = report.OrdinaryUsageAllowed == nil || !*report.OrdinaryUsageAllowed || b.SpendControlReached || b.RateLimitReachedType != ""
+	s.CodexAppServer = true
 	s.ApplyBankedResets(report.RateLimitResetCredits.available(now))
 	return s, body, nil
 }

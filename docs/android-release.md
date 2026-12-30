@@ -3,6 +3,66 @@
 Redline's Android app is distributed through Google Play only. The source remains public
 under Apache-2.0; there is no GitHub APK and no other binary channel to keep in sync.
 
+## Desktop compatibility
+
+Ship desktop support for `/v1/android/` before distributing this build. Version 0.1.14
+lacks these routes. The client prompts for an update instead of falling back to
+unfiltered telemetry. For direct pairing use private HTTPS (see [mobile setup](mobile.md))
+and run `redline pair --qr` on the computer. The menu bar is macOS only.
+Compatible Windows, Linux and macOS services support direct pairing and both relay
+modes. Hosted activation uses Windows Credential Manager, an unlocked Linux
+Secret Service login collection, or macOS Keychain. See [relay setup](mobile.md#2-the-relay-optional)
+for session requirements.
+
+For the opt-in `DesktopCompatibilityTest`, use an unpaired, isolated debug install
+and disposable test desktops. Forward phone loopback port 17446 with `adb reverse`.
+Check the desktop dashboard's `host_os` against the expected `fixtureOS` argument
+(`windows` or `linux`). Place a fresh one-use loopback pairing URL in the app's
+private `files/fixture-url` without logging it. Run once with `fixtureMode=service`
+using CI's empty codex-main service with scheduling off, then with `fixtureMode=demo`
+using a fresh authenticated overview fixture. The standard demo command needs an
+isolated test harness to supply an owner token to NewDemoServer for pairing.
+The service test changes scheduling and uses a synthetic push token. Never point
+either test at a personal instance. Remove the forward and test install afterward.
+
+To test the relay, use the same disposable service with `fixtureRoute=relay`
+and `fixtureMode=service`. Supply a fresh relay-only pairing URL instead of
+the loopback URL. The test requires an empty direct address and checks that
+requests resume after dropping the relay connection. Repeat with both
+hosted and self-hosted relays. Only the relay should be reachable from the phone.
+
+## Review on a clean install
+
+The standard build includes **Explore demo** and **Connect to hosted demo**. For
+Play Console → Sign in details, mark real pairing as restricted. Verify both
+paths on the submitted bundle before using these instructions.
+
+> Tap Explore demo. No login, computer, camera or payment needed. Try Usage, Efficiency,
+> Queue → Simulate run and Runs. Under Usage → ⋮, open Accounts or Settings to
+> test sample alerts and unpair. Tap Simulate reset, allow notifications and use
+> Start firesale then Stop firesale. Leave demo clears changes. Connect to hosted
+> demo pairs a sample desktop for 10 minutes. Leave and reconnect to repeat.
+> If busy, use Explore demo. Real pairing and push require a connected computer.
+
+Check both links on the welcome screen and in Settings. Deny camera permission and verify
+that paste and the demo still work. Rotate during a demo, exit and enter again, then verify
+real pairing, reconnection and unpairing. Use only synthetic data for screenshots.
+
+**Hosted review.** The app uses the restricted synthetic API on the
+[review broker](../deploy/ios-beta/README.md). Android uses its own broker at `https://redline-android-demo.croutonhq.com`.
+It supports eight isolated sessions, two per client, lasting up to ten minutes each.
+Leave demo and reconnect for a fresh session. HTTP 429 or 503 opens an independent in-memory demo with a notice.
+Other failures leave the manual Explore demo path available. Never pass a real
+pairing credential to a reviewer. Set `REDLINE_ANDROID_HOSTED_DEMO=false` only
+to omit this option, and adjust the instructions for that build.
+
+Use an unpaired test install for `ReviewDemoTest`. Grant notification permission
+for `offlineReset` after checking `reviewWithoutNotifications` on a fresh install.
+Run `reviewControls` to verify account changes, alert settings and simulated unpair.
+Run `hosted` and `hostedControls` with instrumentation argument `reviewDemo=hosted`.
+Run `busyHost` with `reviewDemo=busy` using a test broker at its session limit. Verify the first client still works and release it.
+Demo alerts are local and never register for push. Check live delivery separately.
+
 ## One-time Play Console setup
 
 Do these once, before the first upload.
@@ -35,28 +95,21 @@ Do these once, before the first upload.
 5. **Add repository secrets** (Settings → Secrets and variables → Actions → New repository
    secret, or an `android-release` environment's secrets if you want a manual-approval gate
    in front of every upload):
+   - `REDLINE_GOOGLE_SERVICES_B64` — the base64 Android Firebase client configuration for `com.croutoncreations.redline`. The workflow decodes this into a temporary runner file and requires it for Play builds. Keep service account keys separate.
    - `REDLINE_ANDROID_KEYSTORE_B64` — the base64 file from step 3.
    - `REDLINE_ANDROID_KEYSTORE_PASSWORD`, `REDLINE_ANDROID_KEY_ALIAS`,
      `REDLINE_ANDROID_KEY_PASSWORD` — from the same keystore.
    - `PLAY_SERVICE_ACCOUNT_JSON` — the full JSON key from step 4, pasted as plain text.
-6. **Publish a privacy policy** at a stable URL (e.g. `redline.croutoncreations.com/privacy`)
-   and enter it in Play Console → App content → Privacy policy. Camera permission alone
-   makes this mandatory.
-7. **Complete the Data Safety form.** Do not assume "no data collected" — verify each answer
-   against Google's current definitions:
-   - The bundled `play-services-mlkit-barcode-scanning` dependency decodes the pairing QR
-     entirely on-device; no frame or decoded value leaves the phone through it. Confirm this
-     against the dependency's current privacy documentation before answering, since Google's
-     collection/sharing definitions and the library's behavior can both change between
-     releases.
-   - When the hosted relay route is used, the phone's IP address and connection timing are
-     visible to Cloudflare as the relay operator, the same way they would be to any network
-     intermediary. This is "app functionality" data under Play's definitions, not personal
-     data the app itself collects — but confirm the current form's category boundaries
-     rather than assuming last year's answer still applies.
-   - The app collects no account, contact, financial, or health data of any kind. It sends
-     no credential to the relay: the desktop is the only side of the connection with a
-     credential to present at all (`docs/relay-entitlement.md`).
+6. **Verify the [privacy policy](https://croutonhq.com/redline/privacy)** and enter its URL
+   in Play Console → App content → Privacy policy. Confirm the
+   [support page](https://croutonhq.com/redline/support) and contact email work.
+7. **Complete Data safety for the actual release build.** Include third-party SDK behavior.
+   Review on-device Play Services barcode scanning, encrypted relay routing and network
+   metadata, and the hosted broker if enabled. The offline demo uses in-memory sample data.
+   The release workflow enables Firebase messaging. Review installation IDs, delivery tokens, routing metadata, notification previews and
+   unregister behavior. Verify alerts are opt-in on a fresh installation. Do not infer
+   that no data is collected from the encryption of the desktop connection.
+   On a paired test device, verify the public announcement, saved reset expiry, and Firesale action before advertising push. Check that an unverified credit never sends a wake or appears in the notification history.
 8. **Prepare listing assets**: 4–8 phone screenshots, a 1024×500 feature graphic, a 512×512
    icon, and short/long descriptions. `tests/dashboard/mobile-screenshots.spec.js` and the
    on-device Compose screenshot tests under `mobile/android/app/src/androidTest` can produce

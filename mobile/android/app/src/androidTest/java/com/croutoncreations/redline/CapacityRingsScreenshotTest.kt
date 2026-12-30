@@ -58,7 +58,7 @@ class CapacityRingsScreenshotTest {
             ),
             ProviderUsage(
                 id = "side", provider = "claude", label = "Side project", accountStatus = "signed_out", stale = true,
-                staleReason = "Claude CLI signed out · run claude login on your Mac",
+                staleReason = "Claude CLI signed out · run claude login on your computer",
                 weekly = window(30, 50, 200_000),
             ),
             ProviderUsage(

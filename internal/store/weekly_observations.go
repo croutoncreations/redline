@@ -57,10 +57,20 @@ ORDER BY s.observed_at ASC, s.id ASC`
 func (d *DB) ListWeeklyObservations(
 	ctx context.Context, account, provider string, since, until time.Time,
 ) ([]WeeklyObservation, error) {
+	return d.weeklyObservations(ctx, account, provider, since, until, weeklyObservationsQuery)
+}
+
+// ListMobileCodexObservations excludes older native samples of unknown origin before computing any totals.
+func (d *DB) ListMobileCodexObservations(ctx context.Context, account string, since, until time.Time) ([]WeeklyObservation, error) {
+	query := strings.Replace(weeklyObservationsQuery, "ORDER BY", "AND (s.codex_app_server = 1 OR s.source = 'openusage') ORDER BY", 1)
+	return d.weeklyObservations(ctx, account, "codex", since, until, query)
+}
+
+func (d *DB) weeklyObservations(ctx context.Context, account, provider string, since, until time.Time, query string) ([]WeeklyObservation, error) {
 	if strings.TrimSpace(provider) == "" || since.IsZero() || until.IsZero() || !until.After(since) {
 		return nil, fmt.Errorf("weekly observation provider and valid time range are required")
 	}
-	rows, err := d.db.QueryContext(ctx, weeklyObservationsQuery,
+	rows, err := d.db.QueryContext(ctx, query,
 		decision.WeekSeconds, account, provider, formatTime(since), formatTime(until))
 	if err != nil {
 		return nil, fmt.Errorf("list weekly observations: %w", err)

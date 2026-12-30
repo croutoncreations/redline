@@ -129,3 +129,18 @@ test("broker image uses the Go version required by the repository", async () => 
   const version = read("../../go.mod").match(/^go (\S+)$/m)[1];
   assert.equal(read("Dockerfile").split("\n")[0], `FROM golang:${version}-bookworm AS build`);
 });
+
+test("Android uses a separate closed relay with overlapping synthetic leases", async () => {
+  const { validate } = await import("./preflight.js");
+  const { readFileSync } = await import("node:fs");
+  const config = JSON.parse(readFileSync(new URL("./wrangler.android.jsonc", import.meta.url), "utf8"));
+  validate(config, ["REDLINE_DEMO_SIGNING_SEED"]);
+  const env = { ...config.vars, REDLINE_DEMO_SIGNING_SEED: "sample" };
+  const { entrypoint } = brokerOptions(env);
+  assert.ok(entrypoint.includes("--relay-url=https://redline-android-demo.croutonhq.com"));
+  assert.ok(entrypoint.includes("--sessions-per-client=2"));
+  assert.ok(entrypoint.includes("--lifetime=10m"));
+  assert.throws(() => validate({ ...config, name: "redline-hq-ios-beta" }));
+  assert.throws(() => validate({ ...config, vars: { ...config.vars, DEMO_MODE: "account" } }));
+  assert.throws(() => validate({ ...config, vars: { ...config.vars, ALLOW_UNENTITLED: "true" } }));
+});

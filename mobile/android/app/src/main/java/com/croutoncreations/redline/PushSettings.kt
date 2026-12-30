@@ -28,10 +28,11 @@ import kotlinx.coroutines.launch
 /** Permission is offered after pairing, never on an unpaired cold launch. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PushSettings(push: PushClient, newlyPaired: Boolean, open: Boolean, host: String, connection: String,
+internal fun PushSettings(push: PushClient, newlyPaired: Boolean, open: Boolean, host: String, connection: String,
                  schedulingEnabled: Boolean?, onDisableScheduling: () -> Unit,
                  onUnpair: () -> Unit, onClose: () -> Unit,
-                 ringsLayout: Boolean = false, onRingsLayout: ((Boolean) -> Unit)? = null) {
+                 controls: DemoControls? = null, ringsLayout: Boolean = false, onRingsLayout: ((Boolean) -> Unit)? = null) {
+    val demo = controls != null
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -44,7 +45,7 @@ fun PushSettings(push: PushClient, newlyPaired: Boolean, open: Boolean, host: St
     var confirming by remember { mutableStateOf(false) }
     var testForbidden by remember { mutableStateOf(false) }
 
-    DisposableEffect(push, owner) {
+    if (!demo) DisposableEffect(push, owner) {
         fun update() { enabled = push.enabled; permissionGranted = push.canNotify(); registration = push.lastRegistrationResult }
         val listener = push.observeRegistration { update() }
         val observer = LifecycleEventObserver { _, event ->
@@ -79,7 +80,7 @@ fun PushSettings(push: PushClient, newlyPaired: Boolean, open: Boolean, host: St
         else change(true)
     }
 
-    LaunchedEffect(newlyPaired) {
+    if (!demo) LaunchedEffect(newlyPaired) {
         if (!BuildConfig.PUSH_ENABLED) return@LaunchedEffect
         if (newlyPaired && push.enabled && Build.VERSION.SDK_INT >= 33 && !push.canNotify()) rationale = true
         else try { push.refreshRegistration() } catch (error: Exception) { if (error is CancellationException) throw error }
@@ -123,6 +124,11 @@ fun PushSettings(push: PushClient, newlyPaired: Boolean, open: Boolean, host: St
                     )
                     HorizontalDivider(color = Line)
                 }
+                HelpLinks()
+                if (controls != null) {
+                    DemoSettings(controls, onUnpair)
+                    return@Column
+                }
                 Text("Notifications", color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 val status = pushSettingsStatus(BuildConfig.PUSH_ENABLED, enabled, permissionGranted, registration)
                 val available = BuildConfig.PUSH_ENABLED && !working
@@ -149,7 +155,7 @@ fun PushSettings(push: PushClient, newlyPaired: Boolean, open: Boolean, host: St
                                     .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName).putExtra(Settings.EXTRA_CHANNEL_ID, channel.id))
                             })
                     }
-                    if (testForbidden) Text("Send a test from your Mac: redline notification test --push", color = TextMuted, fontSize = 12.sp)
+                    if (testForbidden) Text("Send a test from your computer: redline notification test --push", color = TextMuted, fontSize = 12.sp)
                     else OutlinedButton(enabled = !working, onClick = {
                         scope.launch {
                             working = true; message = null
@@ -174,7 +180,7 @@ fun PushSettings(push: PushClient, newlyPaired: Boolean, open: Boolean, host: St
     }
     if (confirming) AlertDialog(onDismissRequest = { confirming = false }, containerColor = PanelRaised,
         title = { Text("Unpair this device?", color = TextPrimary) },
-        text = { Text("This phone will forget its Redline credential. To pair again, run redline pair --qr on your Mac and scan the new code.", color = TextMuted) },
+        text = { Text("This phone will forget its Redline credential. To pair again, run redline pair --qr on your computer and scan the new code.", color = TextMuted) },
         confirmButton = { TextButton(onClick = { confirming = false; onClose(); onUnpair() }) { Text("Unpair", color = Danger) } },
         dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel", color = TextPrimary) } })
     if (rationale) AlertDialog(onDismissRequest = { rationale = false }, containerColor = PanelRaised,

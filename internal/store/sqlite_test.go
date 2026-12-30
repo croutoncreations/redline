@@ -925,11 +925,12 @@ func TestEverySnapshotFieldSurvivesTheStore(t *testing.T) {
 	resetsExpire := base.Add(10 * 24 * time.Hour)
 	// Every field set to something distinguishable from its zero value.
 	full := decision.UsageSnapshot{
-		Provider:   "codex",
-		Account:    "codex-main",
-		ObservedAt: base,
-		Short:      &decision.UsageWindow{Remaining: 0.25, ResetsAt: base.Add(3 * time.Hour)},
-		Weekly:     decision.UsageWindow{Remaining: 0.5, ResetsAt: base.Add(48 * time.Hour)},
+		CodexAppServer: true,
+		Provider:       "codex",
+		Account:        "codex-main",
+		ObservedAt:     base,
+		Short:          &decision.UsageWindow{Remaining: 0.25, ResetsAt: base.Add(3 * time.Hour)},
+		Weekly:         decision.UsageWindow{Remaining: 0.5, ResetsAt: base.Add(48 * time.Hour)},
 		Allowances: []decision.AllowanceWindow{{
 			Key: "weekly", SourceLabel: "Weekly", Scope: "account", Role: "weekly",
 			Remaining: 0.5, ResetsAt: base.Add(48 * time.Hour), PeriodDurationSeconds: 604800,
