@@ -64,6 +64,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   missing the others. The new channels start on, even if you had turned **Jobs** or **Resets** off.
   Job, scheduler and primer alerts now have a `title`, on phones and in hook payloads.
 
+- Google Antigravity quota resets can be monitored like Codex ones. `reset_signals.antigravity`
+  (`enabled`, `notify`, `firesale: off|notify|auto`) reads geminireset.com, antigravityreset.app
+  and costgoat.com,
+  sends `reset.announced`, and can run a firesale on the Antigravity pools the reset covers. These
+  resets are posted as they roll out, so the firesale runs only on accounts whose own usage shows the
+  reset has not reached them yet. It stops when the reset lands, or two hours after the post. It is
+  off by default, and the existing `reset_signals` keys still mean Codex. `redline reset preview` and
+  `redline reset firesale start|stop` accept `--provider antigravity`.
+
 - Start five-hour windows on a schedule or after each reset from the dashboard or CLI. The optional window primer supports Claude Code and Antigravity’s shared Claude and GPT pool.
 
 ### Changed
@@ -100,13 +109,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
-- **Grok Bot** is a first-class harness (`harness_type: grok-bot`) that dispatches async jobs to
-  Growth Bot’s automation webhook, waits for an authenticated
-  `POST /v1/external/grok-bot/callback` (or optional `callback_store` HTTP poll), and times out
-  if nothing returns. Runtime connections use `runtime: grok-bot` / `transport: webhook` with
-  env or `0600` file Bearer credentials (never YAML). Webhook, callback, and status URLs must be
-  HTTPS except on loopback. See [docs/grok-bot.md](docs/grok-bot.md) and
-  `examples/grok-bot-profile.yaml`.
 - A local Claude Code plugin packages Redline MCP with setup, capacity checks and job queueing skills. See [the plugin guide](docs/claude-code-plugin.md).
 
 - Claude Code jobs that stop because the account hit its usage limit now resume after the
@@ -132,6 +134,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Redline for Raycast no longer cuts an emoji in half when its AI tools shorten a long job title or scheduling reason.
+- iPhone and iPad alerts keep Redline's own wording. A sample announcement says it is a sample instead of reading like a real Codex reset, and an announcement you can start a firesale from says so again.
+- Antigravity usage no longer stops updating while a quota reset lands. A remaining fraction slightly above 1 now reads as full instead of failing the whole reading, and a rejected value is named in the error.
+- `redline status`, `redline decision` and the MCP provider status tool now call Cursor's account window monthly, as the dashboard and apps do, instead of weekly.
+- `redline run list`, `run show`, `task list`, `profile list`, `scheduler status`, `account list` and `account discover` now reject extra arguments. Before, they were silently ignored, so `redline run list --limit 200` printed the default 50 runs and reported success. `--json` is still accepted.
 - The API now answers 400, not 500, when it refuses a gateway runtime connection with no URL, a negative `max_concurrent_runs` on a runtime connection or agent context, unsupported settings on a Muse or Duet execution profile, or a non-Claude Code harness on an account that reads a Claude Code profile.
 - The MCP `redline_provider_status` summary now gives an API credits account's promotional and paid dollar balance. It described the grant as a weekly window with no short-window limit.
 - A push relay that has no keys for one platform (APNs for iPhone and iPad, or Firebase for Android) no longer stops wakes to the other platform for an hour, and the log names the secrets that are missing.
@@ -168,6 +175,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `redline account disable`, `enable` and `remove` now stop when given anything besides one account
   ID. Before, they acted on the first ID and ignored the rest while reporting success, so a second
   account stayed enabled and `remove <id> --dry-run` removed the account.
+- **Retry job** on the dashboard's failed-job banner now follows the job's current account. After a failed job moved to another account, it could resume scheduling on the old, paused account, or leave the new one paused.
 - Claude Duet accounts now stay at one job at a time. A concurrency override (from the API, CLI or MCP) or `firesale_max_concurrent_runs` above 1 could start a second job, which Duet refuses. Such overrides are now rejected, stored ones are ignored, and a config that sets the firesale limit above 1 for Duet no longer loads.
 - `redline later - --tier expiring` (or anything else after `-`) now reports the extra argument.
   Before, it never read stdin and queued `- --tier expiring` as the task, losing the piped text.
@@ -268,6 +276,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   accessible to group or other users, because Windows does not report Unix permissions.
 - Saving an execution profile without changing it no longer makes jobs waiting on a usage limit
   start over. They keep their workspace and Claude Code session.
+
 - Banked reset reminders are no longer thrown off by a paused or not-yet-started reset. Holding one
   made reminders report every reset as expiring at the soonest deadline, and in automatic redemption
   mode asked you to redeem a reset that Redline was already going to use.
@@ -278,6 +287,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   unredeemed 30 minutes before it expires (or half of `redeem_lead`, if shorter), you now also get
   a "redeem it now" alert. When several are due,
   the one that expires first is used first.
+
 - OpenUsage allowances no longer read as full when a usage line arrives without its used amount; Redline now treats that response as incomplete and waits.
 - Cursor on-demand spend no longer shows as fully used when Cursor reports a limit and zero spend but no remaining amount.
 - `GET /v1/dashboard?fields=` can now select `reset_signal`, `host_os`, `listen_address` and `config_path`, so a trimmed client can read every dashboard member; the `fields` parameter is now documented in the API reference.
@@ -289,6 +299,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   read the five-hour window. Such pings are recorded as *unknown*, so they no longer raise a
   `primer.failed` alert or delay the next ping as a failure.
 - Window primer schedules no longer list one day twice in time zones that change clocks at midnight, such as America/Havana.
+
 - A Hermes job whose turn ends in an error or is interrupted is now marked failed, with the reason, instead of completed.
 - Run summaries no longer skip the first line of an output log that is exactly one byte larger than the 512 KiB summary window.
 - `redline demo serve` now refuses Redline's production port when it is written with leading zeros, such as `127.0.0.1:07436`.
@@ -296,33 +307,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Codex usage no longer reads as a full allowance when a usage window arrives without its used percentage; Redline now treats that response as incomplete and waits.
 - Codex jobs no longer pause an account when a failed run's command output or agent message says
   “not logged in” or “login required”. Redline checks Codex’s stderr and its own error events.
-- Detailed health and the dashboard no longer count a run that is queued to resume after a usage limit as a failed job.
 
-- Automatic scheduling no longer dispatches Grok Bot jobs. Those runs start only when an operator
-  dispatches the task, matching the Grok Bot guide. A callback that arrives while the webhook
-  acknowledgement is still stalled finishes the run immediately, and a callback accepted before a
-  failed webhook acknowledgement is kept. Only the owner can change a Grok Bot callback origin or
-  polling store, and a paired-device update cannot overwrite a concurrent owner change to those
-  routes. A Grok Bot connection must set `callback_base_url` or an HTTP `callback_store` status URL.
-  Status polling no longer blocks an arriving callback, the first poll runs immediately, and a
-  polling-only run can recover a result after an unreadable webhook acknowledgement. Webhook
-  redirects are refused, Hermes connections cannot store a Grok Bot completion destination, and a
-  paired-device update cannot restore an older concurrency limit. Status polling starts before
-  the webhook acknowledgement returns, a callback-only run keeps waiting after a webhook HTTP 5xx
-  or transport error, and an overlapping runtime-connection update returns HTTP 409 instead of
-  restoring an older callback destination.
+- Detailed health and the dashboard no longer count a run that is queued to resume after a usage limit as a failed job.
 
 ### Security
 
 - Updated the relay's Wrangler and Cloudflare test tooling to clear high-severity `ws` and `zod`
   advisories. Self-hosting the relay now needs Node.js 22.19 or later on the 22.x line, or 24 or
   later.
-
-### Documentation
-
-- [Grok Bot webhook harness](docs/grok-bot.md): local MacBook smoke-test steps with cloudflared,
-  dispatch/callback JSON schemas, credential setup (`GROK_BOT_WEBHOOK_TOKEN`), and how to read a
-  dispatch `wait` response.
 
 ## [0.1.14] - 2026-12-21
 

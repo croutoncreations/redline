@@ -744,6 +744,9 @@ func buildHarnessCommand(
 	switch request.Profile.HarnessType {
 	case "codex-cli":
 		base.Name = "codex"
+		if dir := request.Profile.CodexHome; dir != "" {
+			base.Env = append(redprocess.WithoutVariables(runtime.GOOS, base.Env, "OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_HOME", "CODEX_ACCESS_TOKEN"), "CODEX_HOME="+dir)
+		}
 		base.Args = []string{"exec", "--json", "--color", "never", "-C", request.Workspace.Directory}
 		if request.Profile.Model != "" && request.Profile.Model != "default" {
 			base.Args = append(base.Args, "-m", request.Profile.Model)

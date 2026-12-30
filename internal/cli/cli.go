@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -232,13 +233,18 @@ func writeHelp(output io.Writer) {
 
 func runResetPreview(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 	if len(args) == 0 || args[0] != "preview" {
-		fmt.Fprintln(stderr, "usage: redline reset preview [--timeout 5s]\n       redline reset signals\n       redline reset firesale <start|stop> [--announcement KEY]\n       redline reset redeem --provider ID [--kind KIND] [--dry-run] [--json] [--yes]")
+		fmt.Fprintln(stderr, "usage: redline reset preview [--provider codex|antigravity] [--timeout 5s]\n       redline reset signals\n       redline reset firesale <start|stop> [--provider codex|antigravity] [--announcement KEY]\n       redline reset redeem --provider ID [--kind KIND] [--dry-run] [--json] [--yes]")
 		return 1
 	}
 	flags := flag.NewFlagSet("reset preview", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	timeout := flags.Duration("timeout", 5*time.Second, "total timeout for each bounded source request")
+	provider := flags.String("provider", resetsignal.ProviderCodex, "whose resets to report: codex or antigravity")
 	if err := flags.Parse(args[1:]); err != nil {
+		return 1
+	}
+	if !slices.Contains(resetsignal.Providers(), *provider) {
+		fmt.Fprintf(stderr, "invalid --provider %q: must be codex or antigravity\n", *provider)
 		return 1
 	}
 	if flags.NArg() != 0 || *timeout <= 0 || *timeout > 30*time.Second {
@@ -253,7 +259,7 @@ func runResetPreview(args []string, stdout, stderr io.Writer, now func() time.Ti
 		UserAgent: "redline-reset-preview/" + version.Version + " (+https://github.com/croutoncreations/redline)",
 		Now:       now,
 	}
-	sources := resetsignal.FetchAll(ctx, fetcher, nil)
+	sources := resetsignal.FetchAll(ctx, fetcher, resetsignal.SourcesFor(*provider))
 	report := resetsignal.BuildReport(now(), sources)
 	writeJSON(stdout, report)
 	return 0
@@ -927,7 +933,11 @@ func runStatus(client apiclient.Client, args []string, stdout, stderr io.Writer)
 		} else if snapshot.ShortWindowUnavailable {
 			short = "unavailable (dispatch held until readable)"
 		}
-		weekly := percent(snapshot.Weekly.Remaining) + " weekly remaining"
+		window := "weekly"
+		if snapshot.Weekly.Monthly() {
+			window = "monthly"
+		}
+		weekly := percent(snapshot.Weekly.Remaining) + " " + window + " remaining"
 		if snapshot.WeeklyUnavailable {
 			weekly = "weekly limit not reported"
 		}
@@ -1027,6 +1037,9 @@ func runResource(
 	}
 	switch args[0] {
 	case "list":
+		if !onlyJSONFlag(strings.TrimSuffix(resource, "s")+" list", args[1:], stderr) {
+			return 1
+		}
 		var output any
 		if resource == "tasks" {
 			output = &[]domain.Task{}
@@ -1196,7 +1209,7 @@ func runRelay(client apiclient.Client, args []string, stdout, stderr io.Writer) 
 	case "signin":
 		flags := flag.NewFlagSet("relay signin", flag.ContinueOnError)
 		flags.SetOutput(stderr)
-		label := flags.String("label", "", "name shown for this Mac on your Crouton HQ account")
+		label := flags.String("label", "", "name shown for this computer on your Crouton HQ account")
 		noBrowser := flags.Bool("no-browser", false, "print the sign-in link instead of opening it")
 		if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
 			return 1
@@ -1479,6 +1492,9 @@ func runScheduler(client apiclient.Client, args []string, stdout, stderr io.Writ
 		return 0
 	}
 	if args[0] == "status" {
+		if !onlyJSONFlag("scheduler status", args[1:], stderr) {
+			return 1
+		}
 		var status autoscheduler.Status
 		if err := client.Do(context.Background(), http.MethodGet, "/v1/scheduler/status", nil, &status); err != nil {
 			fmt.Fprintln(stderr, err)
@@ -1560,6 +1576,9 @@ func runRuns(client apiclient.Client, args []string, stdout, stderr io.Writer) i
 	}
 	switch args[0] {
 	case "list":
+		if !onlyJSONFlag("run list", args[1:], stderr) {
+			return 1
+		}
 		var runs []domain.Run
 		if err := client.Do(context.Background(), http.MethodGet, "/v1/runs", nil, &runs); err != nil {
 			fmt.Fprintln(stderr, err)
@@ -1570,6 +1589,9 @@ func runRuns(client apiclient.Client, args []string, stdout, stderr io.Writer) i
 	case "show":
 		if len(args) < 2 {
 			fmt.Fprintln(stderr, "usage: redline run show <id>")
+			return 1
+		}
+		if !onlyJSONFlag("run show", args[2:], stderr) {
 			return 1
 		}
 		var run domain.Run
@@ -1655,6 +1677,15 @@ func validRunLogStream(stream string) bool {
 	}
 }
 
+// onlyJSONFlag checks the arguments of a command that takes no options and
+// always prints JSON. --json is accepted because it has never been an error.
+func onlyJSONFlag(name string, args []string, stderr io.Writer) bool {
+	flags := flag.NewFlagSet(name, flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	flags.Bool("json", true, "emit JSON (always on)")
+	return flags.Parse(args) == nil && !rejectStrayArguments(flags, stderr)
+}
+
 func providerFlags(name string, args []string, stderr io.Writer) (string, bool, bool) {
 	return providerFlagsMissing(name, args, stderr, nil)
 }
@@ -1709,11 +1740,33 @@ func readYAML(path string) (any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read file: %w; check the --file path and permissions", err)
 	}
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	// Skip empty documents, such as a leading "---", before the definition.
 	var value any
-	if err := yaml.Unmarshal(data, &value); err != nil {
-		return nil, fmt.Errorf("decode YAML: %w; fix the YAML syntax in the file", err)
+	for value == nil {
+		err := decoder.Decode(&value)
+		if errors.Is(err, io.EOF) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("decode YAML: %w; fix the YAML syntax in the file", err)
+		}
 	}
-	return value, nil
+	// Only one definition is created, so content after it must not be dropped
+	// silently. Empty documents, as a trailing "---" leaves, are harmless.
+	for {
+		var extra any
+		err := decoder.Decode(&extra)
+		if errors.Is(err, io.EOF) {
+			return value, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("decode YAML: %w; fix the YAML syntax in the file", err)
+		}
+		if extra != nil {
+			return nil, errors.New("decode YAML: the file holds more than one document; put each definition in its own file")
+		}
+	}
 }
 
 func writeJSON(writer io.Writer, value any) {
@@ -1729,10 +1782,14 @@ func writeJSONLine(writer io.Writer, value any) {
 
 func writeDecisionText(w io.Writer, response decisionResponse) {
 	s, r := response.Snapshot, response.Result
+	window := "Weekly"
+	if s.Weekly.Monthly() {
+		window = "Monthly"
+	}
 	rows := [][2]string{
 		{"Provider", s.Provider}, {"Observed at", s.ObservedAt.Format(time.RFC3339)},
-		{"Weekly remaining", percent(s.Weekly.Remaining)},
-		{"Weekly reset", s.Weekly.ResetsAt.Format(time.RFC3339)},
+		{window + " remaining", percent(s.Weekly.Remaining)},
+		{window + " reset", s.Weekly.ResetsAt.Format(time.RFC3339)},
 		{"Decision mode", string(r.Mode)},
 	}
 	if s.WeeklyUnavailable {

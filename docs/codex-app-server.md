@@ -8,7 +8,13 @@ usage_source: native
 codex_app_server: true
 ```
 
-Use this setting for one default Codex login. It follows the active login in `~/.codex`. A custom `CODEX_HOME`, API key login or a different OpenUsage card cannot select another account. Before changing the collector, check for any unconfirmed redemption and resolve it with the original configuration. Live reload blocks a switch for 24 hours after an unresolved request. Even after a restart, Redline refuses to retry through a different collector. Restore the original collector and login to resolve a pending request. Before switching logins, pause work for the old login and review which jobs and reset settings should follow the switch.
+Without `codex_home`, this follows the active login in `~/.codex`. New native Codex accounts added through the API use App Server. Existing accounts keep their collector.
+
+For another account, sign in with a separate CLI home and set `codex_home` to its absolute directory path on that account alongside the fields above. For example, use `CODEX_HOME=/Users/me/.codex-work codex login` and `codex_home: /Users/me/.codex-work`. Each directory must represent a distinct login. Redline checks the home returned by the CLI before reading the profile or redeeming a credit. Only the codex-cli harness can run jobs for a custom home. API keys and additional OpenUsage cards cannot select an App Server login.
+
+Android and iOS use App Server readings for native Codex quota, reset credits and expiry alerts. An OpenUsage card can supply window readings, but any supplementary private reset details stay on the desktop. Old native readings have no trustworthy collector marker and remain in desktop history only. Automatic redemption follows the account settings on the Mac.
+
+Before changing the collector, check for any unconfirmed redemption and resolve it with the original configuration. Live reload blocks a switch for 24 hours after an unresolved request. Even after a restart, Redline refuses to retry through a different collector. Restore the original collector and login to resolve a pending request. Before switching logins, pause work for the old login and review which jobs and reset settings should follow the switch.
 
 Redline starts a short-lived `codex app-server --listen stdio://` process. It requests `account/read` without proactive refresh, then `account/rateLimits/read`. The CLI manages its own sign-in. Redline keeps the usage windows and reported reset information. It discards account metadata and command diagnostics from these responses.
 

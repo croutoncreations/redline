@@ -31,6 +31,8 @@ type Fetcher struct {
 	Sleep     func(context.Context, time.Duration) error
 	// AllowHTTP is only for deterministic httptest servers.
 	AllowHTTP bool
+	// mediaType is the source's expected response type; empty means JSON.
+	mediaType string
 }
 
 type fetchedDocument struct {
@@ -66,6 +68,9 @@ func (f Fetcher) get(ctx context.Context, feed, endpoint string) (fetchedDocumen
 	if f.Sleep == nil {
 		f.Sleep = sleepContext
 	}
+	if f.mediaType == "" {
+		f.mediaType = "application/json"
+	}
 
 	ctx, cancel := context.WithTimeout(ctx, f.Timeout)
 	defer cancel()
@@ -76,7 +81,7 @@ func (f Fetcher) get(ctx context.Context, feed, endpoint string) (fetchedDocumen
 		if requestErr != nil {
 			return fetchedDocument{}, sourceError(feed, "request", requestErr.Error(), metadata)
 		}
-		req.Header.Set("Accept", "application/json")
+		req.Header.Set("Accept", f.mediaType)
 		req.Header.Set("User-Agent", f.UserAgent)
 		resp, requestErr := f.HTTP.Do(req)
 		if requestErr != nil {
@@ -134,9 +139,13 @@ func (f Fetcher) get(ctx context.Context, feed, endpoint string) (fetchedDocumen
 			return fetchedDocument{}, sourceError(feed, code, fmt.Sprintf("source returned HTTP %d", resp.StatusCode), metadata)
 		}
 		mediaType, _, mediaErr := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-		if mediaErr != nil || mediaType != "application/json" {
+		if mediaErr != nil || mediaType != f.mediaType {
 			_ = resp.Body.Close()
-			return fetchedDocument{}, sourceError(feed, "not_json", "source response is not application/json", metadata)
+			code := "not_json"
+			if f.mediaType != "application/json" {
+				code = "unexpected_type"
+			}
+			return fetchedDocument{}, sourceError(feed, code, "source response is not "+f.mediaType, metadata)
 		}
 		body, readErr := io.ReadAll(io.LimitReader(resp.Body, f.MaxBody+1))
 		_ = resp.Body.Close()

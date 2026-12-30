@@ -130,6 +130,8 @@ not an authorization boundary; use the approval controls of the MCP host.
 `redline_task_create` and `redline_task_update` accept `dispatch_tier: firesale` and optional
 `firesale_min_interval` (a positive duration string, e.g. `10m`). An empty update string clears
 the override; omission preserves it. The interval applies only during provider-level firesale.
+The task tools report `min_interval` and `firesale_min_interval` as duration strings, or `""` when
+unset, so both can be passed back to `redline_task_create` or `redline_task_update`.
 
 `redline_task_create` accepts `enabled: false` to save a task as a disabled draft that the
 scheduler ignores until it is enabled. `redline_task_delete` is annotated destructive; the service

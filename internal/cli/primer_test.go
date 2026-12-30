@@ -108,3 +108,26 @@ func TestPrimerRejectsStrayArgumentsBeforeCallingTheService(t *testing.T) {
 		}
 	}
 }
+
+// An explicit --enable=false is a request to turn the primer off, not an
+// absent flag: dropping it left pings running while the command succeeded.
+func TestPrimerSetSendsAnExplicitEnableFalse(t *testing.T) {
+	for _, args := range [][]string{
+		{"--enable=false"},
+		{"--mode", "reset", "--enable=false"},
+		{"--enable=false", "--disable"},
+	} {
+		var body map[string]any
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			_, _ = fmt.Fprint(w, primerStatusJSON)
+		}))
+		var stdout, stderr bytes.Buffer
+		exit := cli.Run(append([]string{"--api", server.URL, "primer", "set", "--provider", "claude-main"}, args...),
+			&stdout, &stderr, time.Now)
+		server.Close()
+		if exit != 0 || body["enabled"] != false {
+			t.Errorf("%v: exit=%d body=%#v stderr=%s", args, exit, body, stderr.String())
+		}
+	}
+}

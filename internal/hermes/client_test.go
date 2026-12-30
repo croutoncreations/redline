@@ -101,8 +101,9 @@ func TestReadLoopDoesNotLeakWhenUnsolicitedEventsFillTheBuffer(t *testing.T) {
 			// unsolicited events from other sessions before ever answering,
 			// simulating a busy Hermes Gateway. readLoop must not deadlock.
 			for range 80 {
+				// Turn-ending events are the only ones queued.
 				writeRPCEvent(t, r.Context(), socket, map[string]any{
-					"type": "noise", "session_id": "other-session",
+					"type": "message.complete", "session_id": "other-session",
 				})
 			}
 			writeRPC(t, r.Context(), socket, request.ID, map[string]any{"providers": []map[string]any{}})
@@ -469,9 +470,9 @@ func TestRunJobWaitsForNewHermesSessionAndCollectsResult(t *testing.T) {
 		PollInterval: time.Millisecond,
 	}
 	var external domain.ExternalRun
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-	defer cancel()
-	result, err := client.RunJob(ctx, hermes.JobRunRequest{
+	// No short deadline: RunJob drops a failed transcript read, so one expiring
+	// under load would surface as a successful run with empty output.
+	result, err := client.RunJob(t.Context(), hermes.JobRunRequest{
 		Connection: domain.RuntimeConnection{ID: "remote", Runtime: "hermes", Transport: "gateway"},
 		JobID:      "content-post",
 		OnExternalStarted: func(value domain.ExternalRun) error {

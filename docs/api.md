@@ -278,6 +278,13 @@ transactionally allocated completion sequence, not a wall clock; it covers tied 
 delayed commits, and service-recovered failed runs. A client
 that restarts without saving its cursor should request a new baseline; it won't replay old runs.
 
+`POST /v1/tasks/{id}/retry` accepts an optional `{"resume_account":"codex-main"}`, which also resumes
+scheduling for all jobs on that paused account. Both changes happen together or not at all. It returns
+**409** if the job now uses another account or its state can't be retried, and **404** if the job or
+account doesn't exist. Without the field (`{}` or no body), a retry never resumes an account. Malformed
+JSON and unknown fields return **400**. Services that support the field report `"resume_retry":"v1"` in
+`GET /v1/health`; older ones ignore it and leave the account paused.
+
 `PATCH /v1/providers/{account}/primer` is a partial update of the window primer: send only the
 fields to change (`enabled`, `mode` = `schedule`|`reset`, `times` as `HH:MM`, `days`,
 `timezone` as an IANA name or `""` for the service's zone, `prompt`, `model`,
@@ -385,6 +392,17 @@ Attempts include `id`, `provider_account_id`, `reset_id`, `request_id`, `trigger
 so retries reuse the original key. Provider endpoints are fixed, not user-configurable, to prevent
 sending bearer tokens to another host. See [redemption safety and caveats](scheduling.md#redeeming-banked-resets).
 
+## Adding a managed account
+
+`POST /v1/accounts` requires `id` and `provider`, where `provider` is `claude`, `codex`, `muse` or
+`duet`; any other value returns **400**. iPhone and iPad device sessions can add only `codex`
+accounts and get **404** for anything else. The two opt-in betas also need their flag:
+`"muse_beta": true` for `muse` or `"duet_beta": true` for `duet`. A missing flag, or a flag sent
+with another provider, returns **400**. The service checks the local `muse-cli` session or the
+Claude Duet app before saving, and returns **409** for either provider in demo mode. See
+[Muse personal assistant](profiles-and-tasks.md#muse-personal-assistant) and
+[Claude Duet on macOS](profiles-and-tasks.md#claude-duet-on-macos) for setup.
+
 ## Managed account weekly policy
 
 `POST /v1/accounts` and `PATCH /v1/accounts/{account}` accept `weekly_policy`
@@ -454,8 +472,9 @@ real manual sale.
 - `GET /v1/reset-signals` reads the cached report, viable announcement, errors, and last poll
   time without fetching trackers. It adds `firesale: {active, mode, announcement_key, deadline,
   started_at, providers}`; times are RFC3339 UTC or null when inactive. Dashboard JSON includes
-  this same state under `reset_signal` when monitoring is enabled.
-- Each Codex account in dashboard `providers[]` carries `pending_reset: {kind, expected_by,
+  this same state under `reset_signal` when monitoring is enabled. These fields are Codex's; when
+  Antigravity monitoring is on, `antigravity` holds the same fields for Antigravity.
+- Each Codex account, and each Antigravity account whose pool the reset covers, in dashboard `providers[]` carries `pending_reset: {kind, expected_by,
   window_certainty, source, url, announcement_key, firesale}` while the viable announcement is
   PROMISED or SCHEDULED with a future deadline; it is absent otherwise. `expected_by` is the
   deadline (the reset is due by then), and `firesale` is true when this account is in that
@@ -465,11 +484,15 @@ real manual sale.
   or `"action":"stop"`, returning the firesale object. Both owner and device principals may
   start/stop firesales (bearer or cookie); demo mode refuses with **409**. Both actions are idempotent.
   Start returns **409** for a missing/mismatched current viable announcement, a missing/past
-  deadline, or firesale off. Only source-backed PROMISED/SCHEDULED announcements qualify, for
-  Codex providers. A different active key also returns **409** naming its key/deadline and telling
+  deadline, or firesale off. Only source-backed PROMISED/SCHEDULED announcements qualify
+  (with one Antigravity exception below), for the announced provider's accounts. A different active key also returns **409** naming its key/deadline and telling
   the user to stop it first. Stop needs no current tracker announcement: omit the key to stop
   the active sale. An explicit key conflicting with an active sale returns **409** naming it.
   No active sale (including firesale off) is a **200** no-op with `active: false`.
+
+  The key selects the provider. A `COMPLETED` Antigravity announcement can also be started while an
+  account is [still waiting for it](reset-signal-preview.md#antigravity-resets), otherwise **409**.
+  Omitting the key on stop ends both providers' sales.
 
 See [announcement firesales](reset-signal-preview.md#announcement-firesales) for modes,
 persistence, lifecycle, and notification data.

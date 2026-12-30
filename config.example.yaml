@@ -42,16 +42,25 @@ usage_monitor:
   # login expires, so Claude Code renews it. Redline never writes the login.
   keep_profile_logins_fresh: true
 
-# Optional public Codex reset monitoring; independent of scheduler/usage_monitor.
+# Optional public reset monitoring; independent of scheduler/usage_monitor.
+# The top-level keys are for Codex; antigravity has its own block.
 # Alerts and firesales are announcement-only, never odds-based.
 # Also enable notifications and list reset.announced/firesale.started/firesale.ended.
 # reset_signals:
 #   enabled: false
 #   poll_interval: 10m # minimum 5m
 #   notify: true      # default when enabled; controls announcement alerts only
-#   firesale: notify  # off | notify | auto; default notify when enabled
-#                     # requires enabled unless off; PROMISED/SCHEDULED need WindowEnd
-#                     # notify needs: redline reset firesale start
+#   # firesale: notify # off | notify | auto; default notify when enabled
+#                      # notify and auto need enabled: true, or the config won't load
+#                      # PROMISED/SCHEDULED need WindowEnd
+#                      # notify needs: redline reset firesale start
+#   antigravity:      # Google Antigravity resets; off unless enabled here
+#     enabled: false  # shares poll_interval; works with Codex monitoring off
+#     notify: true
+#     # firesale: notify # off | notify | auto; default notify when enabled
+#                        # notify and auto need this block's enabled: true
+#                        # runs only while an account's own usage shows the
+#                        # posted reset has not reached it yet
 
 # Set enabled: true to record notifications. Use command: "" (or omit it) for
 # native Mac alerts without an external hook; authorize notifications in the app.

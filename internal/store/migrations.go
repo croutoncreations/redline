@@ -872,11 +872,19 @@ CREATE UNIQUE INDEX IF NOT EXISTS manual_firesales_active ON manual_firesales(pr
 	if err := recordMigration(ctx, tx, 53, "per-device push categories"); err != nil {
 		return err
 	}
-	// Migration 54: grok-bot webhook runtime connections carry a public
+	// Existing native rows could come from either collector. Never infer their provenance.
+	if err := addColumnIfMissing(ctx, tx, "usage_snapshots", "codex_app_server", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	if err := recordMigration(ctx, tx, 54, "Codex snapshot collector"); err != nil {
+		return err
+	}
+	// Migration 55: grok-bot webhook runtime connections carry a public
 	// callback origin, wait timeout, and opaque callback_store JSON.
 	// Columns are ensured on every start so a database that previously
-	// recorded these fields as 52 or 53 still has them after those versions
-	// were assigned to banked reset settings and per-device push categories.
+	// recorded these fields as 52, 53, or 54 still has them after those
+	// versions were assigned to banked reset settings, per-device push
+	// categories, and the Codex snapshot collector.
 	if err := addColumnIfMissing(ctx, tx, "runtime_connections", "callback_base_url", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
@@ -886,7 +894,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS manual_firesales_active ON manual_firesales(pr
 	if err := addColumnIfMissing(ctx, tx, "runtime_connections", "callback_store", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
-	if err := recordMigration(ctx, tx, 54, "grok-bot runtime callback fields"); err != nil {
+	if err := recordMigration(ctx, tx, 55, "grok-bot runtime callback fields"); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
