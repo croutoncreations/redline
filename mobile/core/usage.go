@@ -414,7 +414,7 @@ func renderUsage(payload dashboardPayload, now time.Time) UsageView {
 		if item.SnapshotStale {
 			provider.StaleReason = staleReason(item.Provider, item.UsageSource.Reason)
 			if readsCard && item.UsageSource.Reason == "signed_out" {
-				provider.StaleReason = "Signed out in OpenUsage · sign this account in to OpenUsage on your Mac"
+				provider.StaleReason = "Signed out in OpenUsage · sign this account in to OpenUsage on your computer"
 			}
 			if provider.StaleReason == "" && item.Snapshot != nil && item.Snapshot.SourceStale {
 				provider.StaleReason = "OpenUsage says these numbers are out of date"
@@ -933,26 +933,26 @@ func providesShortWindow(snapshot *decision.UsageSnapshot) bool {
 func staleReason(provider, reason string) string {
 	if reason == "account_mismatch" {
 		if strings.EqualFold(provider, "antigravity") {
-			return "agy is signed in to a different Google account than before · sign it back in on your Mac"
+			return "agy is signed in to a different Google account than before · sign it back in on your computer"
 		}
-		return "Cursor CLI and app are on different accounts · sign both in to the same one on your Mac"
+		return "Cursor CLI and app are on different accounts · sign both in to the same one on your computer"
 	}
 	if reason != "signed_out" {
 		return ""
 	}
 	switch strings.ToLower(provider) {
 	case "muse":
-		return "Muse is signed out · run muse-cli auth export on your Mac"
+		return "Muse is signed out · run muse-cli auth export on your computer"
 	case "claude":
-		return "Claude Code is signed out · run claude auth login on your Mac"
+		return "Claude Code is signed out · run claude auth login on your computer"
 	case "codex":
-		return "Codex is signed out · run codex login on your Mac"
+		return "Codex is signed out · run codex login on your computer"
 	case "cursor":
-		return "Cursor is signed out · run agent login on your Mac"
+		return "Cursor is signed out · run agent login on your computer"
 	case "antigravity":
-		return "Antigravity is signed out · run agy login on your Mac"
+		return "Antigravity is signed out · run agy login on your computer"
 	default:
-		return "Signed out on your Mac · sign in again to resume"
+		return "Signed out on your computer · sign in again to resume"
 	}
 }
 

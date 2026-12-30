@@ -38,5 +38,6 @@ class CoreUsageSource(private val client: CoreClientHolder) : UsageSource {
 
     override fun isHostOffline(error: Throwable): Boolean = client.isHostOffline(error)
 
+    override fun isAndroidUpgradeRequired(error: Throwable) = client.isAndroidUpgradeRequired(error)
     override fun isTooManyPhones(error: Throwable): Boolean = client.isTooManyPhones(error)
 }
