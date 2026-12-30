@@ -61,3 +61,13 @@ func TestRelayKeyringLifecycle(t *testing.T) {
 		t.Fatalf("after clear: %v", err)
 	}
 }
+
+func TestVaultWaitHonorsCancellation(t *testing.T) {
+	vaultGate <- struct{}{}
+	defer func() { <-vaultGate }()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := (relayKeyring{account: "test-" + rand.Text()}).Load(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("blocked store returned %v", err)
+	}
+}
