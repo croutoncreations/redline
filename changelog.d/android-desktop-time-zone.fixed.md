@@ -1,1 +1,1 @@
-- On Android 13 and earlier, show when jobs are projected to start when the computer running Redline is not on UTC, and stop an older usage refresh from replacing a newer one.
+- Older Android devices can read job start forecasts and reset times when the paired computer uses a different time zone.

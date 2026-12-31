@@ -164,7 +164,7 @@ func pendingReset(p *pendingResetPayload, now time.Time) *PendingReset {
 		return nil
 	}
 	return &PendingReset{
-		Kind: p.Kind, ExpectedBy: p.ExpectedBy, ExpectedInSeconds: int64(p.ExpectedBy.Sub(now).Seconds()),
+		Kind: p.Kind, ExpectedBy: p.ExpectedBy.UTC(), ExpectedInSeconds: int64(p.ExpectedBy.Sub(now).Seconds()),
 		Source: p.Source, Feeds: p.Feeds, URL: p.URL, Firesale: p.Firesale,
 	}
 }
@@ -370,9 +370,9 @@ type dashboardPayload struct {
 
 // renderUsage turns a dashboard payload into the capacity screen.
 //
-// The desktop sends times in its own zone. The view carries them in UTC:
-// Android before 14 reads them with java.time.Instant.parse, which rejects
-// any other offset.
+// Normalize desktop timestamps to UTC. Older Android versions need the Z
+// suffix for Instant.parse, including the generated_at comparison that
+// keeps an older refresh from replacing a newer live frame.
 //
 // Shared by the polling and streaming paths so a live update and a manual
 // refresh cannot render differently.

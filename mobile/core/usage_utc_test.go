@@ -7,9 +7,7 @@ import (
 	"time"
 )
 
-// A desktop sends times in its own zone. Android before 14 parses them with
-// java.time.Instant.parse, which rejects anything but "Z", so the view the
-// apps read must be in UTC.
+// Older Android versions need a UTC "Z" suffix when parsing these instants.
 func TestRenderedUsageTimesAreUTC(t *testing.T) {
 	const raw = `{
 		"generated_at": "2026-12-30T10:00:00.5-07:00",
@@ -24,6 +22,9 @@ func TestRenderedUsageTimesAreUTC(t *testing.T) {
 			},
 			"scheduling": {"rolling_reserve": 0.2},
 			"latest_decision": {"decision": "WAIT", "projected_trigger_at": "2026-12-31T08:00:00-07:00"}
+		}, {
+			"id": "codex", "provider": "codex",
+			"pending_reset": {"kind": "PROMISED", "expected_by": "2026-12-31T05:30:00+05:30"}
 		}]
 	}`
 	var payload dashboardPayload
@@ -43,6 +44,9 @@ func TestRenderedUsageTimesAreUTC(t *testing.T) {
 	var got struct {
 		GeneratedAt string `json:"generated_at"`
 		Providers   []struct {
+			PendingReset *struct {
+				ExpectedBy string `json:"expected_by"`
+			} `json:"pending_reset"`
 			Session    *window  `json:"session"`
 			Weekly     *window  `json:"weekly"`
 			Pools      []window `json:"pools"`
@@ -54,14 +58,19 @@ func TestRenderedUsageTimesAreUTC(t *testing.T) {
 	if err := json.Unmarshal(encoded, &got); err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Providers) != 1 {
-		t.Fatalf("providers = %d, want 1: %s", len(got.Providers), encoded)
+	if len(got.Providers) != 2 {
+		t.Fatalf("providers = %d, want 2: %s", len(got.Providers), encoded)
+	}
+	reset := got.Providers[1].PendingReset
+	if reset == nil {
+		t.Fatalf("view is missing the pending reset: %s", encoded)
 	}
 	provider := got.Providers[0]
 	if provider.Session == nil || provider.Weekly == nil || len(provider.Pools) != 1 || provider.Scheduling == nil {
 		t.Fatalf("view is missing a window or the scheduling block: %s", encoded)
 	}
 	for _, check := range []struct{ name, got, want string }{
+		{"pending_reset.expected_by", reset.ExpectedBy, "2026-12-31T00:00:00Z"},
 		{"generated_at", got.GeneratedAt, "2026-12-30T17:00:00.5Z"},
 		{"projected_trigger_at", provider.Scheduling.ProjectedTriggerAt, "2026-12-31T15:00:00Z"},
 		{"session resets_at", provider.Session.ResetsAt, "2026-12-30T19:00:00Z"},
