@@ -58,6 +58,26 @@ func (r *Registry) Register(jobID string) (token string, results <-chan Callback
 	return token, w.result, nil
 }
 
+// AcceptsToken reports whether bearerToken matches a pending callback.
+// The public callback handler uses this before reading the request body so
+// an unauthenticated client cannot hold the connection open.
+func (r *Registry) AcceptsToken(bearerToken string) bool {
+	if bearerToken == "" {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	matched := 0
+	token := []byte(bearerToken)
+	for _, w := range r.waiters {
+		if w.done {
+			continue
+		}
+		matched |= subtle.ConstantTimeCompare([]byte(w.token), token)
+	}
+	return matched == 1
+}
+
 // Complete delivers a callback for jobID when the Bearer token matches.
 func (r *Registry) Complete(jobID, bearerToken string, payload CallbackPayload) error {
 	if jobID == "" || bearerToken == "" {

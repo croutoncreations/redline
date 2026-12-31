@@ -148,7 +148,11 @@ type Server struct {
 	// grokCallbacks completes in-flight grok-bot harness waits when Growth Bot
 	// POSTs /v1/external/grok-bot/callback with the per-job Bearer token.
 	grokCallbacks *grokbot.Registry
-	usageSources  *usage.Manager
+	// grokCallbackSlots bounds concurrent public callback body reads.
+	// grokCallbackBodyTimeout overrides the body-read deadline in tests.
+	grokCallbackSlots       chan struct{}
+	grokCallbackBodyTimeout time.Duration
+	usageSources            *usage.Manager
 	// cursorUsage is display-only Cursor and Grok Bot tracking. It is kept
 	// apart from usageSources so it can never reach scheduling decisions.
 	cursorUsage *cursorusage.Tracker
@@ -412,11 +416,12 @@ func newServer(
 			RelayManagedState: config.RelayManagedState{Mode: config.RelayModeOff},
 			Readiness:         config.RelayReadinessOff,
 		}),
-		mintPairingToken: randomPairingToken,
-		artifacts:        artifacts.Reader{Root: cfg.ArtifactsDirectory()},
-		discovery:        discovery.Service{Now: now, AgyPath: configuredAgyPath(cfg)},
-		hermes:           hermes.Client{},
-		grokCallbacks:    grokbot.NewRegistry(),
+		mintPairingToken:  randomPairingToken,
+		artifacts:         artifacts.Reader{Root: cfg.ArtifactsDirectory()},
+		discovery:         discovery.Service{Now: now, AgyPath: configuredAgyPath(cfg)},
+		hermes:            hermes.Client{},
+		grokCallbacks:     grokbot.NewRegistry(),
+		grokCallbackSlots: make(chan struct{}, grokBotCallbackMaxInFlight),
 	}
 	if service, ok := notifier.(notification.Service); ok {
 		server.push = service.Push

@@ -29,7 +29,9 @@ cloudflared tunnel --url http://127.0.0.1:7436
 ```
 
 The callback path deliberately skips Redline’s Tailscale trusted-host gate so ephemeral
-tunnel hostnames work. Only a pending high-entropy callback token is accepted.
+tunnel hostnames work. Only a pending high-entropy callback token is accepted. A callback
+body must arrive within a short deadline, and an unknown token is rejected without being
+treated as a completion, so a public client cannot hold the connection open.
 
 ## Connect
 

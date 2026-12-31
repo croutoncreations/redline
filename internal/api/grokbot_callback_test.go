@@ -1,10 +1,15 @@
 package api
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -66,6 +71,57 @@ func TestGrokBotCallbackRejectsBadAuthAndUnknownJob(t *testing.T) {
 	}
 }
 
+func TestGrokBotCallbackRejectsUnknownTokenBeforeReadingBody(t *testing.T) {
+	server, registry, _ := newGrokBotCallbackAPI(t, 200*time.Millisecond)
+	if _, _, err := registry.Register("pending"); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	status := postStalledGrokCallback(t, server.URL, "unknown-token", 2*time.Second)
+	if status != http.StatusUnauthorized {
+		t.Fatalf("status=%d, want 401 after the stalled body hits the deadline", status)
+	}
+	if time.Since(started) > 1500*time.Millisecond {
+		t.Fatalf("unknown token waited %s for a stalled body", time.Since(started))
+	}
+}
+
+func TestGrokBotCallbackBoundsStalledBodyRead(t *testing.T) {
+	server, registry, _ := newGrokBotCallbackAPI(t, 200*time.Millisecond)
+	token, _, err := registry.Register("pending")
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	status := postStalledGrokCallback(t, server.URL, token, 2*time.Second)
+	if status != http.StatusBadRequest {
+		t.Fatalf("status=%d, want 400 after the body-read deadline", status)
+	}
+	if elapsed := time.Since(started); elapsed > 1500*time.Millisecond {
+		t.Fatalf("stalled callback body took %s", elapsed)
+	}
+}
+
+func TestGrokBotCallbackLimitsConcurrentBodies(t *testing.T) {
+	server, registry, srv := newGrokBotCallbackAPI(t, 0)
+	token, _, err := registry.Register("pending")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for len(srv.grokCallbackSlots) < cap(srv.grokCallbackSlots) {
+		srv.grokCallbackSlots <- struct{}{}
+	}
+	resp := postGrokCallback(t, server.URL, token, map[string]any{
+		"job_id": "pending", "status": "completed", "summary": "x",
+	})
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("status=%d, want 503 when callback slots are full", resp.StatusCode)
+	}
+	if !registry.Pending("pending") {
+		t.Fatal("a refused callback completed the pending job")
+	}
+}
+
 func TestGrokBotCallbackSkipsTrustedHostAndAPIToken(t *testing.T) {
 	cfg := grokBotTestConfig(t)
 	cfg.APIToken = "owner-secret"
@@ -76,6 +132,10 @@ func TestGrokBotCallbackSkipsTrustedHostAndAPIToken(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	srv := NewServer(cfg, db, func() time.Time { return time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC) })
+	token, _, err := srv.grokCallbacks.Register("pending")
+	if err != nil {
+		t.Fatal(err)
+	}
 	server := httptest.NewServer(srv)
 	t.Cleanup(server.Close)
 
@@ -86,7 +146,7 @@ func TestGrokBotCallbackSkipsTrustedHostAndAPIToken(t *testing.T) {
 	}
 	req.Host = "random-tunnel.trycloudflare.com"
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer unused-token")
+	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -276,6 +336,12 @@ func TestGrokBotProfileRejectsNonRuntimeWorkspace(t *testing.T) {
 
 func newGrokBotCallbackServer(t *testing.T) (*httptest.Server, *grokbot.Registry) {
 	t.Helper()
+	server, registry, _ := newGrokBotCallbackAPI(t, 0)
+	return server, registry
+}
+
+func newGrokBotCallbackAPI(t *testing.T, bodyTimeout time.Duration) (*httptest.Server, *grokbot.Registry, *Server) {
+	t.Helper()
 	cfg := grokBotTestConfig(t)
 	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
@@ -283,9 +349,36 @@ func newGrokBotCallbackServer(t *testing.T) (*httptest.Server, *grokbot.Registry
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	srv := NewServer(cfg, db, func() time.Time { return time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC) })
+	srv.grokCallbackBodyTimeout = bodyTimeout
 	server := httptest.NewServer(srv)
 	t.Cleanup(server.Close)
-	return server, srv.grokCallbacks
+	return server, srv.grokCallbacks, srv
+}
+
+func postStalledGrokCallback(t *testing.T, base, token string, wait time.Duration) int {
+	t.Helper()
+	parsed, err := url.Parse(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := net.DialTimeout("tcp", parsed.Host, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(wait)); err != nil {
+		t.Fatal(err)
+	}
+	request := fmt.Sprintf("POST /v1/external/grok-bot/callback HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\nContent-Type: application/json\r\nContent-Length: 32\r\n\r\n", parsed.Host, token)
+	if _, err := io.WriteString(conn, request); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	return resp.StatusCode
 }
 
 func postGrokCallback(t *testing.T, base, token string, body map[string]any) *http.Response {

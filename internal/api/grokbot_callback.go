@@ -4,10 +4,17 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/croutoncreations/redline/internal/grokbot"
+)
+
+const (
+	grokBotCallbackBodyTimeout = 10 * time.Second
+	grokBotCallbackMaxInFlight = 16
 )
 
 // grokBotCallback receives Growth Bot completion POSTs. Auth is the per-job
@@ -18,12 +25,34 @@ func (s *Server) grokBotCallback(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, problem{Error: "grok-bot callbacks are unavailable"})
 		return
 	}
+	// The production server bounds only header reads. This path is reachable
+	// from a public tunnel, so bound the body read before anything else.
+	if err := s.setGrokCallbackReadDeadline(w); err != nil {
+		writeJSON(w, http.StatusInternalServerError, problem{Error: "callback read deadline unavailable"})
+		return
+	}
 	auth := strings.TrimSpace(r.Header.Get("Authorization"))
 	scheme, token, ok := strings.Cut(auth, " ")
-	if !ok || !strings.EqualFold(scheme, "Bearer") || strings.TrimSpace(token) == "" {
+	token = strings.TrimSpace(token)
+	if !ok || !strings.EqualFold(scheme, "Bearer") || token == "" {
+		discardCallbackBody(r)
 		writeJSON(w, http.StatusUnauthorized, problem{Error: "Bearer callback token is required"})
 		return
 	}
+	// An unknown token is rejected without handing the body to the JSON
+	// decoder. The body is still drained under the deadline so the server
+	// does not block afterward waiting for the rest of the request.
+	if !s.grokCallbacks.AcceptsToken(token) {
+		discardCallbackBody(r)
+		writeJSON(w, http.StatusUnauthorized, problem{Error: "callback token rejected"})
+		return
+	}
+	if !s.acquireGrokCallbackSlot() {
+		discardCallbackBody(r)
+		writeJSON(w, http.StatusServiceUnavailable, problem{Error: "too many grok-bot callbacks in flight"})
+		return
+	}
+	defer s.releaseGrokCallbackSlot()
 	var payload grokbot.CallbackPayload
 	if err := decodeJSON(r, &payload); err != nil {
 		writeJSON(w, http.StatusBadRequest, problem{Error: err.Error()})
@@ -52,6 +81,47 @@ func (s *Server) grokBotCallback(w http.ResponseWriter, r *http.Request) {
 
 func publicGrokBotCallback(r *http.Request) bool {
 	return r.Method == http.MethodPost && r.URL.Path == "/v1/external/grok-bot/callback"
+}
+
+func (s *Server) acquireGrokCallbackSlot() bool {
+	if s.grokCallbackSlots == nil {
+		return true
+	}
+	select {
+	case s.grokCallbackSlots <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Server) releaseGrokCallbackSlot() {
+	if s.grokCallbackSlots == nil {
+		return
+	}
+	select {
+	case <-s.grokCallbackSlots:
+	default:
+	}
+}
+
+func discardCallbackBody(r *http.Request) {
+	if r.Body == nil {
+		return
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, (1<<20)+1))
+}
+
+func (s *Server) setGrokCallbackReadDeadline(w http.ResponseWriter) error {
+	timeout := s.grokCallbackBodyTimeout
+	if timeout <= 0 {
+		timeout = grokBotCallbackBodyTimeout
+	}
+	err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(timeout))
+	if errors.Is(err, http.ErrNotSupported) {
+		return nil
+	}
+	return err
 }
 
 // encodeCallbackStore turns an API object into the stored JSON string.
