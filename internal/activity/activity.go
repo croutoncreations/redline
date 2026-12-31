@@ -156,7 +156,12 @@ func outputDetails(path string) (string, []domain.RunArtifact) {
 				continue
 			}
 			if text := summaryFromJSON(value); text != "" {
-				last = text
+				// A "user" record is what the agent was given (tool output or
+				// the echoed prompt), so it is searched for links but is
+				// never the summary.
+				if !isUserRecord(value) {
+					last = text
+				}
 				for _, artifact := range publicationLinks(text) {
 					artifacts = appendUniqueArtifact(artifacts, artifact)
 				}
@@ -194,6 +199,11 @@ func isCodeChangePublished(value any) bool {
 		return false
 	}
 	return object["subtype"] == "code_change_published"
+}
+
+func isUserRecord(value any) bool {
+	object, ok := value.(map[string]any)
+	return ok && object["type"] == "user"
 }
 
 func summaryFromJSON(value any) string {
