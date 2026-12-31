@@ -1,0 +1,1 @@
+- Jobs using a relative repository path in a `git-worktree` profile now start and clean up their worktrees correctly.

@@ -641,10 +641,14 @@ func safeName(value string) string {
 // a symlink names the same directory git -C would. A path that does not exist
 // yet is only made absolute.
 func physicalPath(path string) (string, error) {
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
-		path = resolved
+	resolved, err := filepath.EvalSymlinks(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return filepath.Abs(path)
 	}
-	return filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Abs(resolved)
 }
 
 // physicalPathAllowingMissing is physicalPath, except that a missing path is

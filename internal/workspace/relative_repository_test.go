@@ -175,6 +175,19 @@ func TestGitWorktreeCleanupOfMissingWorkspace(t *testing.T) {
 	}
 }
 
+func TestGitWorktreeRefusesUnresolvableRepository(t *testing.T) {
+	link := filepath.Join(t.TempDir(), "loop")
+	if err := os.Symlink(link, link); err != nil {
+		t.Skip(err)
+	}
+	profile := domain.ExecutionProfile{WorkspaceProvider: "git-worktree", Repository: link}
+	manager := workspace.Manager{}
+	_, err := manager.Prepare(t.Context(), "run-1", "task", profile)
+	if err == nil || !strings.Contains(err.Error(), "resolve repository") {
+		t.Fatalf("prepare with symlink loop = %v, want resolution error", err)
+	}
+}
+
 func newRepository(t *testing.T, path string) string {
 	t.Helper()
 	if err := os.Mkdir(path, 0o700); err != nil {
