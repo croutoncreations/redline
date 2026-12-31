@@ -285,6 +285,37 @@ func detectPiLimit(transcript io.Reader) *UsageLimit {
 	return limit
 }
 
+// piFailure reports a pi run whose last assistant message ended in an error
+// or was aborted. An earlier failure that pi retried past does not count. The
+// provider's own message can quote a key, so it is left in the run log.
+func piFailure(outputFile string) string {
+	file, err := os.Open(outputFile)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	failed := false
+	eachEvent(file, func(eventType string, line []byte) {
+		if eventType != "message_end" {
+			return
+		}
+		var event struct {
+			Message struct {
+				Role       string `json:"role"`
+				StopReason string `json:"stopReason"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(line, &event) != nil || event.Message.Role != "assistant" {
+			return
+		}
+		failed = event.Message.StopReason == "error" || event.Message.StopReason == "aborted"
+	})
+	if !failed {
+		return ""
+	}
+	return "pi's model request failed or was aborted; see the run logs for details."
+}
+
 // firstSessionID reads the session identifier from the transcript's first
 // lines.
 func firstSessionID(harnessType, path string) string {
