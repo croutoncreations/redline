@@ -4453,30 +4453,36 @@ func TestSessionCookieStreamsAreNeverStorable(t *testing.T) {
 	cfg := testConfig("http://unused")
 	cfg.APIToken = "test-token-that-is-at-least-thirty-two-characters"
 
-	recorder := httptest.NewRecorder()
-	handler := api.NewServer(cfg, db, func() time.Time { return apiNow })
-	request := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/v1/dashboard/events", nil)
-	request.AddCookie(&http.Cookie{Name: "redline_api_session", Value: cfg.APIToken})
-	ctx, cancel := context.WithTimeout(request.Context(), 250*time.Millisecond)
+	// Read the first event from a real server. A short recorder deadline can
+	// expire before the snapshot is written, which leaves Cache-Control empty
+	// even though the stream itself is uncacheable.
+	server := httptest.NewServer(api.NewServer(cfg, db, func() time.Time { return apiNow }))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-
-	done := make(chan struct{})
-	go func() {
-		handler.ServeHTTP(recorder, request.WithContext(ctx))
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("event stream did not finish")
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/v1/dashboard/events", nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := recorder.Header().Get("Cache-Control"); got != "no-store" {
+	request.AddCookie(&http.Cookie{Name: "redline_api_session", Value: cfg.APIToken})
+	response, err := server.Client().Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	buffer := make([]byte, 8192)
+	n, err := response.Body.Read(buffer)
+	if err != nil && n == 0 {
+		t.Fatal(err)
+	}
+	cancel()
+	if got := response.Header.Get("Cache-Control"); got != "no-store" {
 		t.Fatalf("event stream Cache-Control = %q, want no-store", got)
 	}
-	if len(recorder.Result().Cookies()) == 0 {
+	if len(response.Cookies()) == 0 {
 		t.Fatal("event stream did not renew the session cookie")
 	}
-	if !strings.Contains(recorder.Body.String(), "event: dashboard") {
+	if !strings.Contains(string(buffer[:n]), "event: dashboard") {
 		t.Fatal("event stream produced no events through the wrapper")
 	}
 }
