@@ -1,0 +1,1 @@
+- On Android 13 and earlier, show when jobs are projected to start when the computer running Redline is not on UTC, and stop an older usage refresh from replacing a newer one.

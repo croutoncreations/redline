@@ -370,12 +370,16 @@ type dashboardPayload struct {
 
 // renderUsage turns a dashboard payload into the capacity screen.
 //
+// The desktop sends times in its own zone. The view carries them in UTC:
+// Android before 14 reads them with java.time.Instant.parse, which rejects
+// any other offset.
+//
 // Shared by the polling and streaming paths so a live update and a manual
 // refresh cannot render differently.
 func renderUsage(payload dashboardPayload, now time.Time) UsageView {
 	view := UsageView{
 		SchedulingEnabled: payload.Scheduler.Enabled,
-		GeneratedAt:       payload.GeneratedAt,
+		GeneratedAt:       payload.GeneratedAt.UTC(),
 		Providers:         make([]ProviderUsage, 0, len(payload.Providers)),
 	}
 	if payload.Health != nil {
@@ -509,7 +513,7 @@ func renderUsage(payload dashboardPayload, now time.Time) UsageView {
 				// A credits balance is not spent down by flat usage, so the
 				// projection says nothing; the reason says why it waits.
 				if provider.Credits == nil {
-					scheduling.ProjectedTriggerAt = item.LatestDecision.ProjectedTriggerAt
+					scheduling.ProjectedTriggerAt = item.LatestDecision.ProjectedTriggerAt.UTC()
 				}
 			}
 			provider.Scheduling = scheduling
@@ -822,7 +826,7 @@ func newWindow(remaining float64, resetsAt time.Time, period time.Duration, infe
 	return &Window{
 		RemainingPercent: percent(remaining),
 		ResetsInSeconds:  secondsUntil(resetsAt, now),
-		ResetsAt:         resetsAt,
+		ResetsAt:         resetsAt.UTC(),
 		ResetInferred:    inferred,
 		ElapsedPercent:   elapsedPercent(resetsAt, period, now),
 	}
