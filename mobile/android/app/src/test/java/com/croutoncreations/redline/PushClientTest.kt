@@ -3,6 +3,7 @@ package com.croutoncreations.redline
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -50,6 +51,32 @@ class PushClientTest {
         } catch (error: IllegalStateException) {
             assertEquals("desktop refused", error.message)
         }
+    }
+
+    @Test fun cancelledUploadCannotOverwriteRecovery() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        val stored = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val first = async {
+            registrationCall {
+                started.complete(Unit)
+                check(release.await(5, TimeUnit.SECONDS))
+                stored.set("old")
+            }
+        }
+        val replacement = try {
+            assertNotNull(withTimeoutOrNull(2_000) { started.await() })
+            first.cancel()
+            assertNotNull(withTimeoutOrNull(1_000) { first.join() })
+            stored.set(null)
+            async(start = CoroutineStart.UNDISPATCHED) {
+                registrationCall { assertEquals("old", stored.getAndSet("replacement")) }
+            }.also { assertFalse(it.isCompleted) }
+        } finally {
+            release.countDown()
+        }
+        assertNotNull(withTimeoutOrNull(2_000) { replacement.await() })
+        assertEquals("replacement", stored.get())
     }
 
     @Test fun optionalProbeFailureKeepsCurrentRegistration() = runBlocking {

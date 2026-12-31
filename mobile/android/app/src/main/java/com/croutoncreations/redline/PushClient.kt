@@ -97,7 +97,7 @@ class PushClient(
             prefs.getString("registration_error", null) != null
         reconcilePushRegistration(
             due = due,
-            missing = { verify && previous == tokenHash && corePushCall { holder.client().pushRegistrationMissing() } },
+            missing = { verify && previous == tokenHash && registrationCall { holder.client().pushRegistrationMissing() } },
             pending = { prefs.getBoolean("catchup_pending", false) },
             setPending = { prefs.edit().putBoolean("catchup_pending", it).apply() },
             register = { rotate ->
@@ -118,7 +118,7 @@ class PushClient(
             cursor.initialise(corePushCall { client.latestNotificationID() })
             save(cursor)
         }
-        corePushCall { client.registerPush("android", "fcm", currentToken) }
+        registrationCall { client.registerPush("android", "fcm", currentToken) }
         val now = System.currentTimeMillis()
         prefs.edit().putString("registered_hash", hash(currentToken)).putLong("registered_at", now)
             .putLong("registration_attempted_at", now).remove("registration_error").apply()
@@ -169,7 +169,7 @@ class PushClient(
 
     private suspend fun unregisterLocked() {
         val client = corePushCall { holder.client() }
-        corePushCall { client.unregisterPush() }
+        registrationCall { client.unregisterPush() }
         prefs.edit().remove("registered_hash").remove("registered_at").remove("unregister_pending")
             .remove("registration_attempted_at").remove("registration_error").apply()
     }
@@ -261,6 +261,22 @@ class PushClient(
 internal suspend fun <T> corePushCall(block: () -> T): T = suspendCancellableCoroutine { continuation ->
     Dispatchers.IO.dispatch(EmptyCoroutineContext) {
         continuation.resumeWith(runCatching(block))
+    }
+}
+
+// Cancellation releases the caller's lock while gomobile is still running.
+// Acquire in request order, but let the native worker release the gate. A
+// later probe, replacement or opt-out cannot overtake a cancelled upload.
+private val registrationGate = Mutex()
+
+internal suspend fun <T> registrationCall(block: () -> T): T {
+    registrationGate.lock()
+    return corePushCall {
+        try {
+            block()
+        } finally {
+            registrationGate.unlock()
+        }
     }
 }
 
