@@ -13,7 +13,7 @@ import (
 	"github.com/croutoncreations/redline/internal/config"
 	"github.com/croutoncreations/redline/internal/domain"
 	"github.com/croutoncreations/redline/internal/grokbot"
-	"github.com/croutoncreations/redline/internal/store"
+	"github.com/croutoncreations/redline/internal/store/storetest"
 )
 
 func TestGrokBotCallbackAcceptsCompletedFailedBlocked(t *testing.T) {
@@ -70,7 +70,7 @@ func TestGrokBotCallbackSkipsTrustedHostAndAPIToken(t *testing.T) {
 	cfg := grokBotTestConfig(t)
 	cfg.APIToken = "owner-secret"
 	cfg.API.TrustedHosts = []string{"macbook.example.ts.net"}
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +277,7 @@ func TestGrokBotProfileRejectsNonRuntimeWorkspace(t *testing.T) {
 func newGrokBotCallbackServer(t *testing.T) (*httptest.Server, *grokbot.Registry) {
 	t.Helper()
 	cfg := grokBotTestConfig(t)
-	db, err := store.Open(filepath.Join(t.TempDir(), "redline.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
