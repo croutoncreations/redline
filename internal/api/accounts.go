@@ -39,6 +39,9 @@ type accountView struct {
 	// ClaudeConfigDir is the account's Claude Code profile directory, with
 	// the home folder shown as "~".
 	ClaudeConfigDir string `json:"claude_config_dir,omitempty"`
+	// ClaudeProfile says the account reads such a profile rather than the
+	// default login. It stays when the directory is withheld from a phone.
+	ClaudeProfile bool `json:"claude_profile,omitempty"`
 	// AntigravityPool is the Antigravity model group the account tracks.
 	AntigravityPool string `json:"antigravity_pool,omitempty"`
 	// Origin is "managed" for accounts Redline can edit, and "config" for
@@ -177,7 +180,7 @@ func (s *Server) accountsSnapshot() (accountsResponse, error) {
 		seen[id] = true
 		view := accountView{ID: id, Provider: provider.Provider, Label: provider.Label, UsageSource: provider.EffectiveUsageSource(),
 			OpenUsageURL: provider.OpenUsageURL, OpenUsageCard: provider.OpenUsageCard, Origin: "config", Running: true,
-			ClaudeConfigDir: displayProfileDir(provider.ClaudeConfigDir), AntigravityPool: provider.EffectiveAntigravityPool(),
+			ClaudeConfigDir: displayProfileDir(provider.ClaudeConfigDir), ClaudeProfile: displayProfileDir(provider.ClaudeConfigDir) != "", AntigravityPool: provider.EffectiveAntigravityPool(),
 			WeeklyPolicy: provider.WeeklyPolicy, SessionReserve: provider.SessionReserve,
 			SignIn: signInGuidance(provider.Provider, provider.OpenUsageCard, provider.ClaudeConfigDir)}
 		if s.cfg().ManagedAccounts[id] {
@@ -208,7 +211,7 @@ func (s *Server) accountsSnapshot() (accountsResponse, error) {
 		provider := account.ProviderConfig()
 		view := accountView{ID: account.ID, Provider: provider.Provider, Label: account.Label, UsageSource: provider.EffectiveUsageSource(),
 			OpenUsageURL: account.OpenUsageURL, OpenUsageCard: account.OpenUsageCard, Origin: "managed", Disabled: account.Disabled,
-			ClaudeConfigDir: displayProfileDir(account.ClaudeConfigDir), AntigravityPool: provider.EffectiveAntigravityPool(),
+			ClaudeConfigDir: displayProfileDir(account.ClaudeConfigDir), ClaudeProfile: displayProfileDir(account.ClaudeConfigDir) != "", AntigravityPool: provider.EffectiveAntigravityPool(),
 			WeeklyPolicy: account.WeeklyPolicy, SessionReserve: account.SessionReserve,
 			SignIn: signInGuidance(provider.Provider, account.OpenUsageCard, account.ClaudeConfigDir)}
 		_, wasDisabledAtStart := s.cfg().DisabledAccounts[account.ID]
