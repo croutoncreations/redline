@@ -37,7 +37,9 @@ treated as a completion, so a public client cannot hold the connection open.
 
 Create a runtime connection (`runtime: grok-bot`, `transport: webhook`), an agent
 context bound to it, and an execution profile with `harness_type: grok-bot` and
-`workspace_provider: runtime-owned`.
+`workspace_provider: runtime-owned`. The dashboard profile editor can do the same:
+choose Grok Bot, pick an existing Grok Bot connection, and save. The editor keeps
+the workspace managed by Grok Bot.
 
 Webhook Bearer credentials follow the Hermes pattern: `credential_source` is
 `environment` or `file` (mode `0600`). Never put the token in YAML, run events, or logs.

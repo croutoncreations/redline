@@ -1496,6 +1496,49 @@ test('imports Hermes Desktop and creates a remote profile from discovered contex
   });
 });
 
+test('creates and edits a Grok Bot profile from its runtime connection', async ({ page }) => {
+  const profileOptions = profileOptionsFixture();
+  profileOptions.harnesses.push({ id: 'grok-bot', label: 'Grok Bot', installed: true, models: {} });
+  const state = await loadDashboard(page, {
+    profileOptions,
+    runtimeConnections: [{ id: 'grok-main', runtime: 'grok-bot', transport: 'webhook', url: 'https://grok.example/webhook' }],
+  });
+  await page.getByRole('button', { name: 'Profiles' }).click();
+  await page.locator('#profile-id').fill('grok-worktree');
+  await page.locator('#profile-provider').selectOption('codex-main');
+  await page.locator('#profile-harness').selectOption('grok-bot');
+  await expect(page.locator('#profile-grok-fields')).toBeVisible();
+  await expect(page.locator('#profile-hermes-fields')).toBeHidden();
+  await expect(page.locator('#profile-workspace')).toBeDisabled();
+  await expect(page.locator('#profile-workspace')).toHaveValue('runtime-owned');
+  await expect(page.locator('#profile-grok-connection')).toHaveValue('grok-main');
+  await expect(page.locator('#profile-on-usage-limit')).toBeDisabled();
+  await page.locator('#profile-repository').fill('/home/tester/projects/sample-app');
+  await page.getByRole('button', { name: 'Save profile' }).click();
+
+  await expect.poll(() => state.requests.some(item => item.path === '/v1/agent-contexts')).toBe(true);
+  await expect.poll(() => state.requests.some(item => item.path === '/v1/profiles')).toBe(true);
+  expect(state.requests.find(item => item.path === '/v1/agent-contexts').body).toMatchObject({
+    id: 'grok-worktree-context', runtime_connection_id: 'grok-main',
+    working_directory: '/home/tester/projects/sample-app', session_mode: 'isolated',
+  });
+  expect(state.requests.find(item => item.path === '/v1/profiles').body).toMatchObject({
+    id: 'grok-worktree', provider_account_id: 'codex-main',
+    agent_context_id: 'grok-worktree-context', harness_type: 'grok-bot',
+    workspace_provider: 'runtime-owned', repository: '/home/tester/projects/sample-app',
+  });
+
+  await expect(page.locator('#profile-id')).toHaveValue('grok-worktree');
+  await expect(page.locator('#profile-grok-connection')).toHaveValue('grok-main');
+  await page.locator('#profile-repository').fill('/home/tester/projects/other-app');
+  await page.getByRole('button', { name: 'Save profile' }).click();
+  await expect.poll(() => state.requests.some(item => item.path === '/v1/agent-contexts/grok-worktree-context')).toBe(true);
+  expect(state.requests.find(item => item.path === '/v1/agent-contexts/grok-worktree-context').body).toMatchObject({
+    runtime_connection_id: 'grok-main', working_directory: '/home/tester/projects/other-app',
+  });
+  await expect(page.locator('#profile-workspace')).toHaveValue('runtime-owned');
+});
+
 for (const late of ['success', 'failure']) {
   test(`Hermes ignores a late connection discovery ${late} on the same form`, async ({page}) => {
     const runtimeConnections = ['slow','fast'].map(id => ({id, runtime:'hermes', transport:'gateway', url:`http://${id}.test`}));

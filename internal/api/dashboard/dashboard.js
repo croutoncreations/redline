@@ -1671,10 +1671,25 @@ async function loadRuntimeConfiguration() {
     apiRequest('/v1/runtime-connections'), apiRequest('/v1/agent-contexts')
   ]);
   runtimeConnections ||= []; agentContexts ||= [];
-  $('#profile-runtime-connection').innerHTML = runtimeConnections.length
-    ? runtimeConnections.filter(item => item.runtime === 'hermes').map(item => `<option value="${escapeHTML(item.id)}">${escapeHTML(item.id)} · ${escapeHTML(item.url || item.transport)}</option>`).join('')
+  const hermesConnections = runtimeConnections.filter(item => item.runtime === 'hermes');
+  $('#profile-runtime-connection').innerHTML = hermesConnections.length
+    ? hermesConnections.map(item => `<option value="${escapeHTML(item.id)}">${escapeHTML(item.id)} · ${escapeHTML(item.url || item.transport)}</option>`).join('')
     : '<option value="">No Hermes connections configured</option>';
   $('#edit-runtime-connection').disabled = !$('#profile-runtime-connection').value;
+  renderGrokConnections();
+}
+function renderGrokConnections(selected='') {
+  const select = $('#profile-grok-connection');
+  if (!select) return;
+  const connections = runtimeConnections.filter(item => item.runtime === 'grok-bot');
+  select.innerHTML = connections.length
+    ? connections.map(item => `<option value="${escapeHTML(item.id)}">${escapeHTML(item.id)} · ${escapeHTML(item.url || item.transport)}</option>`).join('')
+    : '<option value="">No Grok Bot connections configured</option>';
+  if (selected && connections.some(item => item.id === selected)) select.value = selected;
+  const status = $('#profile-grok-status');
+  if (status) status.textContent = connections.length
+    ? 'The workspace stays managed by Grok Bot.'
+    : 'Create a Grok Bot runtime connection before saving this profile.';
 }
 function selectedHermesProfileOptions() {
   const profile = $('#profile-runtime-profile').value;
@@ -2583,23 +2598,28 @@ function updateProfileExample() {
 }
 function updateHarnessFields(selectedModelValue) {
   const harness = $('#profile-harness').value, custom = harness === 'command';
-  $('#profile-hermes-fields').hidden = harness !== 'hermes';
-  // Usage-limit handling reads CLI transcripts, which Hermes runs do not produce.
-  const hermes = harness === 'hermes';
-  // Hermes owns its workspace. An existing runtime-owned value otherwise
+  const hermes = harness === 'hermes', grok = harness === 'grok-bot';
+  const runtimeOwned = hermes || grok;
+  $('#profile-hermes-fields').hidden = !hermes;
+  $('#profile-grok-fields').hidden = !grok;
+  if (grok) renderGrokConnections($('#profile-grok-connection').value);
+  // Usage-limit handling reads CLI transcripts, which remote runtime runs do not produce.
+  // Hermes and Grok Bot own the workspace. An existing runtime-owned value otherwise
   // leaves the required local workspace selector empty and blocks saving.
   const workspace = $('#profile-workspace');
-  workspace.disabled = hermes;
+  workspace.disabled = runtimeOwned;
   const runtime = workspace.querySelector('option[value="runtime-owned"]');
-  if (hermes) {
-    if (!runtime) workspace.add(new Option('Managed by Hermes', 'runtime-owned'));
+  if (runtimeOwned) {
+    const label = grok ? 'Managed by Grok Bot' : 'Managed by Hermes';
+    if (!runtime) workspace.add(new Option(label, 'runtime-owned'));
+    else runtime.textContent = label;
     workspace.value = 'runtime-owned';
   } else if (runtime) {
     runtime.remove();
     workspace.value = 'git-worktree';
   }
-  $('#profile-on-usage-limit').disabled = hermes; $('#profile-retry-usage-limit').disabled = hermes;
-  $('#profile-usage-limit-note').textContent = hermes ? 'Hermes runs do not support usage-limit handling.' : 'Leave empty to stop the job at the limit and keep its workspace so it can be resumed.';
+  $('#profile-on-usage-limit').disabled = runtimeOwned; $('#profile-retry-usage-limit').disabled = runtimeOwned;
+  $('#profile-usage-limit-note').textContent = runtimeOwned ? `${grok ? 'Grok Bot' : 'Hermes'} runs do not support usage-limit handling.` : 'Leave empty to stop the job at the limit and keep its workspace so it can be resumed.';
   // A new Muse profile uses the existing directory. Undo that default on leaving
   // Muse so another harness is not silently left without an isolated workspace.
   if (!editingProfile) {
@@ -2649,6 +2669,10 @@ async function editProfile(id) {
         await discoverSelectedHermes(context.profile,context.project,profile.model || 'default');
       }
     }
+    if (profile.harness_type === 'grok-bot') {
+      const context = agentContexts.find(item => item.id === profile.agent_context_id);
+      renderGrokConnections(context?.runtime_connection_id || '');
+    }
   } catch (error) { if (token === profileFormSeq) showProfileError(error.message,!!error.hermesDiscovery); }
 }
 async function saveProfile(event) {
@@ -2675,7 +2699,20 @@ async function saveProfile(event) {
       if (contextIndex >= 0) agentContexts[contextIndex]=savedContext; else agentContexts.push(savedContext);
       workspaceProvider='runtime-owned';
     }
-    const payload = {id,provider_account_id:$('#profile-provider').value,agent_context_id:agentContextID,harness_type:harness,model:selectedModel(),budget_model_group:$('#profile-budget-group').value,workspace_provider:workspaceProvider,repository,base_branch:$('#profile-base-branch').value.trim(),cleanup_policy:$('#profile-cleanup').value,require_clean:$('#profile-require-clean').checked,harness_command:$('#profile-harness-command').value.trim(),harness_args:lines($('#profile-harness-args').value),workspace_args:lines($('#profile-workspace-args').value),prepare_command:harness === 'hermes' ? '' : $('#profile-prepare').value,finalize_command:harness === 'hermes' ? '' : $('#profile-finalize').value,on_usage_limit_command:harness === 'hermes' ? '' : $('#profile-on-usage-limit').value,retry_after_usage_limit:harness !== 'hermes' && $('#profile-retry-usage-limit').checked};
+    if (harness === 'grok-bot') {
+      const connectionID = $('#profile-grok-connection').value;
+      if (!connectionID) throw new Error('Choose a Grok Bot connection before saving this profile.');
+      if (!repository) throw new Error('Choose a repository path for the Grok Bot workspace label.');
+      const existing=profiles.find(item => item.id === editingProfile), context=agentContexts.find(item => item.id === existing?.agent_context_id);
+      agentContextID=context?.id || `${id}-context`;
+      const contextPayload={id:agentContextID,runtime_connection_id:connectionID,working_directory:repository,session_mode:context?.session_mode || 'isolated',max_concurrent_runs:context?.max_concurrent_runs || 1};
+      const savedContext=await apiRequest(context ? `/v1/agent-contexts/${encodeURIComponent(agentContextID)}` : '/v1/agent-contexts',{method:context ? 'PATCH' : 'POST',body:JSON.stringify(contextPayload)});
+      const contextIndex=agentContexts.findIndex(item => item.id === savedContext.id);
+      if (contextIndex >= 0) agentContexts[contextIndex]=savedContext; else agentContexts.push(savedContext);
+      workspaceProvider='runtime-owned';
+    }
+    const remoteRuntime = harness === 'hermes' || harness === 'grok-bot';
+    const payload = {id,provider_account_id:$('#profile-provider').value,agent_context_id:agentContextID,harness_type:harness,model:selectedModel(),budget_model_group:$('#profile-budget-group').value,workspace_provider:workspaceProvider,repository,base_branch:$('#profile-base-branch').value.trim(),cleanup_policy:$('#profile-cleanup').value,require_clean:$('#profile-require-clean').checked,harness_command:$('#profile-harness-command').value.trim(),harness_args:lines($('#profile-harness-args').value),workspace_args:lines($('#profile-workspace-args').value),prepare_command:remoteRuntime ? '' : $('#profile-prepare').value,finalize_command:remoteRuntime ? '' : $('#profile-finalize').value,on_usage_limit_command:remoteRuntime ? '' : $('#profile-on-usage-limit').value,retry_after_usage_limit:!remoteRuntime && $('#profile-retry-usage-limit').checked};
     if (editingProfile) delete payload.id;
     const saved = await apiRequest(editingProfile ? `/v1/profiles/${encodeURIComponent(editingProfile)}` : '/v1/profiles',{method:editingProfile ? 'PATCH' : 'POST',body:JSON.stringify(payload)});
     await loadProfiles(true); await editProfile(saved.id); await refresh();
