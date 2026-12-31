@@ -277,7 +277,8 @@ behind pace (or near expiry for `--tier expiring`) and above its reserve. A task
 `--tier firesale` waits for the policy's firesale trigger, not the standard surplus threshold.
 If no profile matches, it fails closed unless `--default-profile ID --allow-default-profile` is
 passed explicitly; the text output warns that the fallback may target another repository. Hooks should pass untrusted
-text via `--prompt -` and stdin, never as positional flags. For positional text starting with a
+text via `--prompt -` and stdin, never as positional flags. Put flags before the text: a `later`
+flag after quoted text is refused rather than queued as part of it. For positional text starting with a
 hyphen, use `redline later -- "-something"`. With `--json` it prints the created task, how the
 profile was chosen, and the matched repository. `task add --json`, in both YAML and flag mode,
 prints the created task object directly.

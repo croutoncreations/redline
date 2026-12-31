@@ -18,6 +18,23 @@ func devicePrincipal(w http.ResponseWriter, r *http.Request) string {
 	}
 	return id
 }
+
+// Expose only the presence of this session's registration. The owner-only
+// list includes other devices and must not be used for mobile recovery.
+func (s *Server) getPushRegistration(w http.ResponseWriter, r *http.Request) {
+	id := devicePrincipal(w, r)
+	if id == "" {
+		return
+	}
+	_, active, err := s.store.ActivePushRegistration(r.Context(), s.sessionIssuer(), id)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]bool{"registered": active})
+}
+
 func (s *Server) putPushRegistration(w http.ResponseWriter, r *http.Request) {
 	id := devicePrincipal(w, r)
 	if id == "" {
