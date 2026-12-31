@@ -128,6 +128,12 @@ func accountDigest(email string) string {
 	return string(sum[:])
 }
 
+// cliWaitDelay bounds how long the check keeps waiting for output after
+// cursor-agent has exited or its deadline has passed. A child that inherited
+// the pipe would otherwise hold the check, and so every Cursor account's usage
+// fetch, until that child exits. A variable so tests can shorten it.
+var cliWaitDelay = 5 * time.Second
+
 // cursorCLIAccount runs `cursor-agent status --format json` with the same
 // environment Redline's Cursor runs get, so a CURSOR_API_KEY elsewhere cannot
 // make the check describe an account the runs would not use.
@@ -136,7 +142,12 @@ func cursorCLIAccount(ctx context.Context) (string, error) {
 	defer cancel()
 	command := exec.CommandContext(commandCtx, "cursor-agent", "status", "--format", "json")
 	command.Env = redprocess.WithoutCursorCredentials(os.Environ())
+	command.WaitDelay = cliWaitDelay
 	output, err := command.Output()
+	// The CLI itself succeeded; only a leftover child still had the pipe.
+	if errors.Is(err, exec.ErrWaitDelay) && command.ProcessState.Success() {
+		err = nil
+	}
 	if err != nil {
 		return "", errors.New("cursor-agent status failed")
 	}
