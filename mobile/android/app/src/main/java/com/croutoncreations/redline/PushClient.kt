@@ -10,6 +10,7 @@ import com.google.firebase.messaging.FirebaseMessaging
 import core.Core
 import java.security.MessageDigest
 import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -57,7 +58,14 @@ class PushClient(
     }
 
     suspend fun sendTestNotification() {
-        refreshRegistration()
+        check(enabled && canNotify()) { "Notifications are disabled on this device" }
+        try {
+            refreshRegistration()
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            // Only a refusal from the test endpoint means the test is owner-only.
+            throw IllegalStateException("Could not refresh push registration", error)
+        }
         corePushCall { holder.client().sendTestNotification() }
     }
     fun isForbidden(error: Exception): Boolean = core.Core.isForbidden(error)
@@ -84,27 +92,36 @@ class PushClient(
         // current value under the same lock used for opt-out and unpair.
         val token = firebaseToken()
         val previous = prefs.getString("registered_hash", null)
-        val now = System.currentTimeMillis()
-        val client = corePushCall { holder.client() }
-        val missing = verify && previous == hash(token) && corePushCall { client.pushRegistrationMissing() }
-        if (!missing && !PushRegistration.isDue(hash(token), previous, prefs.getLong("registered_at", 0), now) &&
-            prefs.getString("registration_error", null) == null) return
+        val tokenHash = hash(token)
+        val due = PushRegistration.isDue(tokenHash, previous, prefs.getLong("registered_at", 0), System.currentTimeMillis()) ||
+            prefs.getString("registration_error", null) != null
+        reconcilePushRegistration(
+            due = due,
+            missing = { verify && previous == tokenHash && corePushCall { holder.client().pushRegistrationMissing() } },
+            pending = { prefs.getBoolean("catchup_pending", false) },
+            setPending = { prefs.edit().putBoolean("catchup_pending", it).apply() },
+            register = { rotate ->
+                val currentToken = if (rotate) {
+                    deleteFirebaseToken()
+                    firebaseToken()
+                } else token
+                uploadTokenLocked(currentToken)
+            },
+            catchUp = { fetchWakeLocked() },
+        )
+    }
 
-        // Only an explicit negative response can invalidate the local cache.
-        // A timeout or an older desktop must never cause a token rotation.
-        val currentToken = if (missing) {
-            deleteFirebaseToken()
-            firebaseToken()
-        } else token
+    private suspend fun uploadTokenLocked(currentToken: String) {
+        val client = corePushCall { holder.client() }
         val cursor = cursor()
         if (cursor.lastSeenId == null) {
             cursor.initialise(corePushCall { client.latestNotificationID() })
             save(cursor)
         }
         corePushCall { client.registerPush("android", "fcm", currentToken) }
+        val now = System.currentTimeMillis()
         prefs.edit().putString("registered_hash", hash(currentToken)).putLong("registered_at", now)
             .putLong("registration_attempted_at", now).remove("registration_error").apply()
-        if (missing) fetchWakeLocked()
     }
 
     suspend fun setEnabled(value: Boolean) {
@@ -112,7 +129,7 @@ class PushClient(
             prefs.edit().putBoolean("enabled", value).apply()
             if (!value) {
                 if (BuildConfig.PUSH_ENABLED) FirebaseMessaging.getInstance().isAutoInitEnabled = false
-                prefs.edit().putBoolean("unregister_pending", true).apply()
+                prefs.edit().remove("catchup_pending").putBoolean("unregister_pending", true).apply()
                 NotificationManagerCompat.from(context).cancelAll()
                 if (settings.isPaired) unregisterLocked()
             }
@@ -172,16 +189,18 @@ class PushClient(
         }
     }
 
-    suspend fun fetchWake() = lock.withLock { fetchWakeLocked() }
+    suspend fun fetchWake() = lock.withLock {
+        if (fetchWakeLocked()) prefs.edit().remove("catchup_pending").apply()
+    }
 
-    private suspend fun fetchWakeLocked() {
-        if (!BuildConfig.PUSH_ENABLED || !settings.isPaired || !enabled || !canNotify()) return
+    private suspend fun fetchWakeLocked(): Boolean {
+        if (!BuildConfig.PUSH_ENABLED || !settings.isPaired || !enabled || !canNotify()) return false
         val client = corePushCall { holder.client() }
         val cursor = cursor()
         if (cursor.lastSeenId == null) {
             cursor.initialise(corePushCall { client.latestNotificationID() })
             save(cursor)
-            return
+            return true
         }
         // Drain full pages while the service's outer deadline permits it.
         do {
@@ -198,6 +217,7 @@ class PushClient(
                 advanced = true
             }
         } while (deliveries.size == 50 && advanced)
+        return true
     }
 
     suspend fun firesaleAction(identity: String, target: String, action: String, kind: String = "announcement", until: String = "15m") = lock.withLock {
@@ -241,5 +261,35 @@ class PushClient(
 internal suspend fun <T> corePushCall(block: () -> T): T = suspendCancellableCoroutine { continuation ->
     Dispatchers.IO.dispatch(EmptyCoroutineContext) {
         continuation.resumeWith(runCatching(block))
+    }
+}
+
+// Only registration failures should change the registration status. A missing
+// desktop registration needs a fresh Firebase token and a separate inbox read.
+internal suspend fun reconcilePushRegistration(
+    due: Boolean,
+    missing: suspend () -> Boolean,
+    pending: () -> Boolean,
+    setPending: (Boolean) -> Unit,
+    register: suspend (rotate: Boolean) -> Unit,
+    catchUp: suspend () -> Boolean,
+) {
+    val rotate = try {
+        missing()
+    } catch (error: Exception) {
+        if (error is CancellationException || due) throw error
+        // An offline desktop cannot invalidate an otherwise current registration.
+        return
+    }
+    // Remember this before deletion, even if a later callback finishes rotation.
+    if (rotate) setPending(true)
+    if (rotate || due) register(rotate)
+    if (pending()) {
+        try {
+            if (catchUp()) setPending(false)
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            // Keep the cursor and pending flag for the next resume or wake.
+        }
     }
 }

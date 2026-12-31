@@ -9,7 +9,7 @@ import (
 )
 
 func TestFCMRegistrationWindow(t *testing.T) {
-	for _, scenario := range []string{"fresh", "established", "ios", "revoked", "rotated", "muted", "shutdown"} {
+	for _, scenario := range []string{"fresh", "established", "ios", "other-provider", "future", "revoked", "rotated", "muted", "shutdown"} {
 		t.Run(scenario, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				started := time.Now()
@@ -18,6 +18,12 @@ func TestFCMRegistrationWindow(t *testing.T) {
 				switch scenario {
 				case "ios":
 					r.Platform = "ios"
+					want = 0
+				case "other-provider":
+					r.Provider = "example"
+					want = 0
+				case "future":
+					r.UpdatedAt = started.Add(time.Hour)
 					want = 0
 				case "established":
 					r.UpdatedAt = started.Add(-time.Hour)

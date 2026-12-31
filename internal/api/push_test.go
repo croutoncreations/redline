@@ -34,18 +34,22 @@ func TestPushRegistrationAPI(t *testing.T) {
 		s.ServeHTTP(w, r)
 		return w
 	}
-	pair := call("POST", "/v1/pairing", "", cfg.APIToken)
-	var p struct {
-		Token string `json:"pairing_token"`
+	pairDevice := func() string {
+		t.Helper()
+		pair := call("POST", "/v1/pairing", "", cfg.APIToken)
+		var p struct {
+			Token string `json:"pairing_token"`
+		}
+		if err := json.Unmarshal(pair.Body.Bytes(), &p); err != nil {
+			t.Fatal(err)
+		}
+		redeemed := call("POST", "/v1/pairing/redeem", `{"pairing_token":"`+p.Token+`","name":"Phone","kind":"mobile"}`, "")
+		if redeemed.Code != 204 {
+			t.Fatalf("pair=%d %s", redeemed.Code, redeemed.Body)
+		}
+		return redeemed.Result().Cookies()[0].Value
 	}
-	if err := json.Unmarshal(pair.Body.Bytes(), &p); err != nil {
-		t.Fatal(err)
-	}
-	redeemed := call("POST", "/v1/pairing/redeem", `{"pairing_token":"`+p.Token+`","name":"Phone","kind":"mobile"}`, "")
-	if redeemed.Code != 204 {
-		t.Fatalf("pair=%d %s", redeemed.Code, redeemed.Body)
-	}
-	token := redeemed.Result().Cookies()[0].Value
+	token := pairDevice()
 	valid := `{"platform":"android","provider":"example","token":"private-device-token"}`
 	for _, tt := range []struct {
 		method, path, body, token string
@@ -70,6 +74,9 @@ func TestPushRegistrationAPI(t *testing.T) {
 	}
 	if w := call("GET", "/v1/push/registration", "", token); w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"registered":true}` || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("registration status=%d %s", w.Code, w.Body)
+	}
+	if w := call("GET", "/v1/push/registration", "", pairDevice()); w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"registered":false}` {
+		t.Fatal("second device inherited first registration")
 	}
 	registered := call("PUT", "/v1/push/registration?status=1", valid, token)
 	if registered.Code != 200 || strings.TrimSpace(registered.Body.String()) != `{"delivery":"push_unavailable"}` {

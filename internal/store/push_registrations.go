@@ -64,7 +64,10 @@ func (d *DB) ActivePushRegistration(ctx context.Context, issuer, id string) (Pus
 		return PushRegistration{}, false, err
 	}
 	r.UpdatedAt, err = time.Parse(time.RFC3339Nano, updated)
-	return r, err == nil, err
+	if err != nil {
+		return PushRegistration{}, false, err
+	}
+	return r, true, nil
 }
 
 func (d *DB) ActivePushRegistrations(ctx context.Context, issuer string) ([]PushRegistration, error) {

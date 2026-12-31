@@ -290,6 +290,8 @@ func (d *Dispatcher) worker() {
 			// its token (send to the current one; wakes are coalesced per device).
 			r, active, err := d.readyRegistration(ctx, item.registration.DeviceSessionID)
 			switch {
+			case errors.Is(err, context.Canceled) && d.ctx.Err() != nil:
+				// Normal shutdown while a registration was settling.
 			case err != nil:
 				d.logger.Printf("push wake failed for %s to device %s: look up push registration: %v",
 					item.hint.describe(), item.registration.DeviceSessionID, err)
