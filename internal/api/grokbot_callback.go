@@ -31,6 +31,14 @@ func (s *Server) grokBotCallback(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, problem{Error: "callback read deadline unavailable"})
 		return
 	}
+	// Take a slot before any body read, including a rejected request. Draining
+	// first would let unlimited clients hold connections for the whole deadline.
+	if !s.acquireGrokCallbackSlot() {
+		closeUnadmittedCallback(w)
+		writeJSON(w, http.StatusServiceUnavailable, problem{Error: "too many grok-bot callbacks in flight"})
+		return
+	}
+	defer s.releaseGrokCallbackSlot()
 	auth := strings.TrimSpace(r.Header.Get("Authorization"))
 	scheme, token, ok := strings.Cut(auth, " ")
 	token = strings.TrimSpace(token)
@@ -47,12 +55,6 @@ func (s *Server) grokBotCallback(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, problem{Error: "callback token rejected"})
 		return
 	}
-	if !s.acquireGrokCallbackSlot() {
-		discardCallbackBody(r)
-		writeJSON(w, http.StatusServiceUnavailable, problem{Error: "too many grok-bot callbacks in flight"})
-		return
-	}
-	defer s.releaseGrokCallbackSlot()
 	var payload grokbot.CallbackPayload
 	if err := decodeJSON(r, &payload); err != nil {
 		writeJSON(w, http.StatusBadRequest, problem{Error: err.Error()})
@@ -103,6 +105,13 @@ func (s *Server) releaseGrokCallbackSlot() {
 	case <-s.grokCallbackSlots:
 	default:
 	}
+}
+
+// closeUnadmittedCallback refuses a callback without reading its body. The
+// connection is closed so the server does not drain an unfinished request
+// after the handler returns.
+func closeUnadmittedCallback(w http.ResponseWriter) {
+	w.Header().Set("Connection", "close")
 }
 
 func discardCallbackBody(r *http.Request) {

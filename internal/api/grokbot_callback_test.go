@@ -122,6 +122,113 @@ func TestGrokBotCallbackLimitsConcurrentBodies(t *testing.T) {
 	}
 }
 
+func TestGrokBotCallbackRejectsOverflowBeforeReadingBody(t *testing.T) {
+	server, registry, srv := newGrokBotCallbackAPI(t, 2*time.Second)
+	if _, _, err := registry.Register("pending"); err != nil {
+		t.Fatal(err)
+	}
+	for len(srv.grokCallbackSlots) < cap(srv.grokCallbackSlots) {
+		srv.grokCallbackSlots <- struct{}{}
+	}
+	started := time.Now()
+	status := postStalledGrokCallback(t, server.URL, "unknown-token", 1500*time.Millisecond)
+	if status != http.StatusServiceUnavailable {
+		t.Fatalf("status=%d, want 503 before an overflow body is read", status)
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("overflow callback waited %s for a stalled body", elapsed)
+	}
+}
+
+func TestPairedDeviceDoesNotSeeCallbackStore(t *testing.T) {
+	cfg := grokBotTestConfig(t)
+	cfg.APIToken = "owner-secret"
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	srv := NewServer(cfg, db, func() time.Time { return time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC) })
+	server := httptest.NewServer(srv)
+	t.Cleanup(server.Close)
+
+	secret := "https://status.example/jobs/abc?token=callback-store-secret"
+	body, _ := json.Marshal(map[string]any{
+		"id": "grok-main", "runtime": "grok-bot", "transport": "webhook",
+		"url": grokbot.DefaultWebhookURL, "credential_source": "environment",
+		"credential_ref": "GROK_BOT_WEBHOOK_TOKEN", "callback_base_url": "https://tunnel.example",
+		"callback_store": map[string]any{"kind": "http", "status_url": secret},
+	})
+	ownerCreate := grokOwnerRequest(t, server.URL, http.MethodPost, "/v1/runtime-connections", body, cfg.APIToken)
+	if ownerCreate.StatusCode != http.StatusCreated {
+		t.Fatalf("owner create=%d", ownerCreate.StatusCode)
+	}
+	if !strings.Contains(readBody(t, ownerCreate), "callback-store-secret") {
+		t.Fatal("owner create response hid callback_store")
+	}
+
+	exchange := grokOwnerRequest(t, server.URL, http.MethodPost, "/v1/devices/session", []byte(`{"name":"phone","kind":"mobile"}`), cfg.APIToken)
+	var session struct {
+		Token string `json:"token"`
+	}
+	if err := json.NewDecoder(exchange.Body).Decode(&session); err != nil || session.Token == "" {
+		t.Fatalf("device session: %v", err)
+	}
+	for _, path := range []string{"/v1/runtime-connections", "/v1/runtime-connections/grok-main"} {
+		resp := grokOwnerRequest(t, server.URL, http.MethodGet, path, nil, session.Token)
+		got := readBody(t, resp)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("device GET %s = %d %s", path, resp.StatusCode, got)
+		}
+		if strings.Contains(got, "callback-store-secret") || strings.Contains(got, "callback_store") {
+			t.Fatalf("device GET %s exposed callback_store: %s", path, got)
+		}
+	}
+	patched := grokOwnerRequest(t, server.URL, http.MethodPatch, "/v1/runtime-connections/grok-main", []byte(`{"max_concurrent_runs":2}`), session.Token)
+	got := readBody(t, patched)
+	if patched.StatusCode != http.StatusOK {
+		t.Fatalf("device PATCH=%d %s", patched.StatusCode, got)
+	}
+	if strings.Contains(got, "callback-store-secret") || strings.Contains(got, "callback_store") {
+		t.Fatalf("device PATCH exposed callback_store: %s", got)
+	}
+	ownerGet := grokOwnerRequest(t, server.URL, http.MethodGet, "/v1/runtime-connections/grok-main", nil, cfg.APIToken)
+	if !strings.Contains(readBody(t, ownerGet), "callback-store-secret") {
+		t.Fatal("owner GET hid callback_store")
+	}
+}
+
+func grokOwnerRequest(t *testing.T, base, method, path string, body []byte, token string) *http.Response {
+	t.Helper()
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequest(method, base+path, reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	return resp
+}
+
+func readBody(t *testing.T, resp *http.Response) string {
+	t.Helper()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
 func TestGrokBotCallbackSkipsTrustedHostAndAPIToken(t *testing.T) {
 	cfg := grokBotTestConfig(t)
 	cfg.APIToken = "owner-secret"

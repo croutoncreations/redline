@@ -26,7 +26,20 @@ func (s *Server) listRuntimeConnections(w http.ResponseWriter, r *http.Request) 
 	if items == nil {
 		items = []domain.RuntimeConnection{}
 	}
+	for i := range items {
+		items[i] = runtimeConnectionFor(r, items[i])
+	}
 	writeJSON(w, http.StatusOK, items)
+}
+
+// runtimeConnectionFor hides callback_store from a paired device. The store is
+// opaque JSON forwarded to Growth Bot and may hold a credential or a status
+// URL that finishes the run. The owner still reads and writes the stored value.
+func runtimeConnectionFor(r *http.Request, item domain.RuntimeConnection) domain.RuntimeConnection {
+	if isPairedDevice(r) {
+		item.CallbackStore = ""
+	}
+	return item
 }
 
 type runtimeConnectionCreate struct {
@@ -75,7 +88,7 @@ func (s *Server) createRuntimeConnection(w http.ResponseWriter, r *http.Request)
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, item)
+	writeJSON(w, http.StatusCreated, runtimeConnectionFor(r, item))
 }
 
 func (s *Server) getRuntimeConnection(w http.ResponseWriter, r *http.Request) {
@@ -84,7 +97,7 @@ func (s *Server) getRuntimeConnection(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, item)
+	writeJSON(w, http.StatusOK, runtimeConnectionFor(r, item))
 }
 
 type runtimeConnectionUpdate struct {
@@ -206,7 +219,7 @@ func (s *Server) updateRuntimeConnection(w http.ResponseWriter, r *http.Request)
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, item)
+	writeJSON(w, http.StatusOK, runtimeConnectionFor(r, item))
 }
 
 func (s *Server) deleteRuntimeConnection(w http.ResponseWriter, r *http.Request) {

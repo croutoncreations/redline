@@ -29,9 +29,10 @@ cloudflared tunnel --url http://127.0.0.1:7436
 ```
 
 The callback path deliberately skips Redline’s Tailscale trusted-host gate so ephemeral
-tunnel hostnames work. Only a pending high-entropy callback token is accepted. A callback
-body must arrive within a short deadline, and an unknown token is rejected without being
-treated as a completion, so a public client cannot hold the connection open.
+tunnel hostnames work. Only a pending high-entropy callback token is accepted. At most 16
+callback bodies are read at once, each within a short deadline. An unknown token is
+rejected without being treated as a completion, and a request that arrives when those
+slots are full is refused without reading the body.
 
 ## Connect
 
@@ -50,7 +51,7 @@ Webhook Bearer credentials follow the Hermes pattern: `credential_source` is
 | `credential_ref` | Env var name or path to a `0600` file with the Bearer token / JSON `{"bearer_token":"…"}` |
 | `callback_base_url` | Public origin for callbacks (e.g. `https://….trycloudflare.com`). No path, query, or fragment. Required unless `callback_store` sets `kind` `http` and an HTTPS `status_url` |
 | `timeout_seconds` | Wait bound that starts before the webhook is sent, so a slow dispatch leaves less time for the callback (default 3600) |
-| `callback_store` | Opaque JSON object forwarded to Growth Bot; if `kind` is `http` and `status_url` is set, Redline also polls that URL. Remote status URLs must be HTTPS. The status JSON must include the same `job_id`. The first poll runs while the webhook acknowledgement is still outstanding, and a callback is handled while a poll is in flight. A webhook HTTP 5xx or transport error keeps waiting for the callback, a poll, or the timeout. Webhook and status redirects are not followed |
+| `callback_store` | Opaque JSON object forwarded to Growth Bot; if `kind` is `http` and `status_url` is set, Redline also polls that URL. Remote status URLs must be HTTPS. The status JSON must include the same `job_id`. The first poll runs while the webhook acknowledgement is still outstanding, and a callback is handled while a poll is in flight. A webhook HTTP 5xx or transport error keeps waiting for the callback, a poll, or the timeout. Webhook and status redirects are not followed. Paired devices can list the connection, but the API omits `callback_store` for them because it may contain a status URL or other completion secret |
 
 ## Dispatch and callback schemas
 
