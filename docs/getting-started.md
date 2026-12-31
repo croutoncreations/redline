@@ -155,6 +155,23 @@ under:
 The HTTP API listens only on `127.0.0.1` and requires a local credential. Redline does not proxy it
 to the network.
 
+### Upgrading from 0.1.14
+
+- **Check expiring resets before restarting.** A timing bug prevented automatic redemption.
+  Accounts set to `banked_resets.on_expiry: redeem` can now spend a reset even with job
+  scheduling off. Choose **Remind me** under **Settings → Banked resets** to decide each
+  time. A saved dashboard choice takes priority over the account file.
+- **Check disk space for interrupted jobs.** Redline keeps the workspace when Claude Code,
+  Codex CLI or pi hits a usage limit. Automatic retries and handoff commands are opt-in
+  [profile settings](profiles-and-tasks.md#runs-cut-off-by-a-usage-limit).
+- **Review Android notifications.** New channels start enabled even if you muted the old
+  **Jobs** or **Resets** channel.
+- **Update the desktop before connecting an iPhone or iPad.** The new mobile clients require
+  a compatible desktop.
+- **Keep the account backups described below.** If you return to 0.1.14, restore the earlier
+  files and remove `primer.failed` from `notifications.events` if present. That version
+  rejects the event.
+
 ### Where accounts live
 
 General settings are in `redline.yaml`. Accounts are in `accounts.yaml` beside it, which Redline

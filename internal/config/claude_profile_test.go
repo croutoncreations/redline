@@ -150,3 +150,19 @@ func TestOpenUsageCardsAndProfilesAreNeverMixed(t *testing.T) {
 		}
 	}
 }
+
+func TestDisplayClaudeConfigDirOnlyShortensChildrenOfHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	for dir, want := range map[string]string{
+		filepath.Join(home, ".claude-work"): "~/.claude-work",
+		home:                                home,
+		home + "-other":                     home + "-other",
+		"":                                  "",
+	} {
+		if got := config.DisplayClaudeConfigDir(dir); got != want {
+			t.Errorf("DisplayClaudeConfigDir(%q) = %q, want %q", dir, got, want)
+		}
+	}
+}
