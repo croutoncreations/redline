@@ -35,14 +35,41 @@ func TestRenderedUsageTimesAreUTC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{
-		`"generated_at":"2026-12-30T17:00:00.5Z"`,
-		`"projected_trigger_at":"2026-12-31T15:00:00Z"`,
-		`"resets_at":"2026-12-30T19:00:00Z"`,
-		`"resets_at":"2027-01-02T19:00:00Z"`,
+	// Decode what the apps receive and check each time on its own, so one
+	// window's timestamp cannot stand in for another's.
+	type window struct {
+		ResetsAt string `json:"resets_at"`
+	}
+	var got struct {
+		GeneratedAt string `json:"generated_at"`
+		Providers   []struct {
+			Session    *window  `json:"session"`
+			Weekly     *window  `json:"weekly"`
+			Pools      []window `json:"pools"`
+			Scheduling *struct {
+				ProjectedTriggerAt string `json:"projected_trigger_at"`
+			} `json:"scheduling"`
+		} `json:"providers"`
+	}
+	if err := json.Unmarshal(encoded, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Providers) != 1 {
+		t.Fatalf("providers = %d, want 1: %s", len(got.Providers), encoded)
+	}
+	provider := got.Providers[0]
+	if provider.Session == nil || provider.Weekly == nil || len(provider.Pools) != 1 || provider.Scheduling == nil {
+		t.Fatalf("view is missing a window or the scheduling block: %s", encoded)
+	}
+	for _, check := range []struct{ name, got, want string }{
+		{"generated_at", got.GeneratedAt, "2026-12-30T17:00:00.5Z"},
+		{"projected_trigger_at", provider.Scheduling.ProjectedTriggerAt, "2026-12-31T15:00:00Z"},
+		{"session resets_at", provider.Session.ResetsAt, "2026-12-30T19:00:00Z"},
+		{"weekly resets_at", provider.Weekly.ResetsAt, "2027-01-02T19:00:00Z"},
+		{"pool resets_at", provider.Pools[0].ResetsAt, "2027-01-02T19:00:00Z"},
 	} {
-		if !strings.Contains(string(encoded), want) {
-			t.Errorf("view is missing %s", want)
+		if check.got != check.want {
+			t.Errorf("%s = %q, want %q", check.name, check.got, check.want)
 		}
 	}
 	if strings.Contains(string(encoded), "-07:00") {
