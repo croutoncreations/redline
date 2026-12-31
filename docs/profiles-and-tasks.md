@@ -504,9 +504,11 @@ A task is queued again at most three times in a row; a fourth usage-limited run 
 Dispatching the task by id skips the wait. **Retry** on a failed task starts afresh.
 
 A `codex-cli` or `pi` run that stops at the limit is handled as described above, including the
-hook and the retry, but its retry is always a fresh run. The other harnesses (`cursor-agent`,
-`antigravity`, `hermes`, `muse`, `duet`, and `command`) are not checked for a usage-limit stop:
-such a run fails like any other, with no hook or automatic retry.
+hook and the retry, but its retry is always a fresh run. An `antigravity` run that stops on a used-up
+quota fails with an error that names the quota (or the 5-hour limit), but it gets no
+`usage_limit.reached` event, hook or automatic retry. The other harnesses (`cursor-agent`,
+`hermes`, `muse`, `duet`, and `command`) are not checked for a usage-limit stop: such a run fails
+like any other.
 
 For report-only tasks such as release readiness, choose a profile whose prepare/finalize hooks
 and custom harness commands do not change repository files, commit, push, open pull requests,
