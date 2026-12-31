@@ -31,30 +31,30 @@ func (s *Server) grokBotCallback(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, problem{Error: "callback read deadline unavailable"})
 		return
 	}
-	// Take a slot before any body read, including a rejected request. Draining
-	// first would let unlimited clients hold connections for the whole deadline.
+	auth := strings.TrimSpace(r.Header.Get("Authorization"))
+	scheme, token, ok := strings.Cut(auth, " ")
+	token = strings.TrimSpace(token)
+	// Authenticate from the headers before reserving a callback slot. An
+	// unknown token must not occupy the pool, and its unfinished body is not
+	// drained: the connection is closed so the server does not wait for it.
+	if !ok || !strings.EqualFold(scheme, "Bearer") || token == "" {
+		closeUnadmittedCallback(w)
+		writeJSON(w, http.StatusUnauthorized, problem{Error: "Bearer callback token is required"})
+		return
+	}
+	if !s.grokCallbacks.AcceptsToken(token) {
+		closeUnadmittedCallback(w)
+		writeJSON(w, http.StatusUnauthorized, problem{Error: "callback token rejected"})
+		return
+	}
+	// Only an accepted token reserves one of the callback slots. A full pool
+	// closes the connection without reading the body.
 	if !s.acquireGrokCallbackSlot() {
 		closeUnadmittedCallback(w)
 		writeJSON(w, http.StatusServiceUnavailable, problem{Error: "too many grok-bot callbacks in flight"})
 		return
 	}
 	defer s.releaseGrokCallbackSlot()
-	auth := strings.TrimSpace(r.Header.Get("Authorization"))
-	scheme, token, ok := strings.Cut(auth, " ")
-	token = strings.TrimSpace(token)
-	if !ok || !strings.EqualFold(scheme, "Bearer") || token == "" {
-		discardCallbackBody(r)
-		writeJSON(w, http.StatusUnauthorized, problem{Error: "Bearer callback token is required"})
-		return
-	}
-	// An unknown token is rejected without handing the body to the JSON
-	// decoder. The body is still drained under the deadline so the server
-	// does not block afterward waiting for the rest of the request.
-	if !s.grokCallbacks.AcceptsToken(token) {
-		discardCallbackBody(r)
-		writeJSON(w, http.StatusUnauthorized, problem{Error: "callback token rejected"})
-		return
-	}
 	var payload grokbot.CallbackPayload
 	if err := decodeJSON(r, &payload); err != nil {
 		writeJSON(w, http.StatusBadRequest, problem{Error: err.Error()})

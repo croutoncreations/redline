@@ -29,13 +29,14 @@ cloudflared tunnel --url http://127.0.0.1:7436
 ```
 
 The callback path deliberately skips Redline’s Tailscale trusted-host gate so ephemeral
-tunnel hostnames work. Only a pending high-entropy callback token is accepted. At most 16
-callback bodies are read at once, each within a short deadline. An unknown token is
-rejected without being treated as a completion, and a request that arrives when those
-slots are full is refused without reading the body. Any other request that reaches the
-same tunnel is refused by the host check. Those refusals also read the body only under
-that deadline and a separate in-flight limit, and they close the connection when the
-limit is full.
+tunnel hostnames work. Only a pending high-entropy callback token is accepted. The token
+is checked before a callback slot is reserved. An unknown token is rejected and the
+connection is closed without reading the body, so those requests cannot occupy the pool.
+At most 16 accepted callback bodies are read at once, each within a short deadline. A
+request that arrives when those slots are full is refused without reading the body. Any
+other request that reaches the same tunnel is refused by the host check. Those refusals
+also read the body only under that deadline and a separate in-flight limit, and they
+close the connection when the limit is full.
 
 ## Connect
 

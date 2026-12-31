@@ -79,9 +79,9 @@ func TestGrokBotCallbackRejectsUnknownTokenBeforeReadingBody(t *testing.T) {
 	started := time.Now()
 	status := postStalledGrokCallback(t, server.URL, "unknown-token", 2*time.Second)
 	if status != http.StatusUnauthorized {
-		t.Fatalf("status=%d, want 401 after the stalled body hits the deadline", status)
+		t.Fatalf("status=%d, want 401 without reading the stalled body", status)
 	}
-	if time.Since(started) > 1500*time.Millisecond {
+	if time.Since(started) > time.Second {
 		t.Fatalf("unknown token waited %s for a stalled body", time.Since(started))
 	}
 }
@@ -124,6 +124,25 @@ func TestGrokBotCallbackLimitsConcurrentBodies(t *testing.T) {
 
 func TestGrokBotCallbackRejectsOverflowBeforeReadingBody(t *testing.T) {
 	server, registry, srv := newGrokBotCallbackAPI(t, 2*time.Second)
+	token, _, err := registry.Register("pending")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for len(srv.grokCallbackSlots) < cap(srv.grokCallbackSlots) {
+		srv.grokCallbackSlots <- struct{}{}
+	}
+	started := time.Now()
+	status := postStalledGrokCallback(t, server.URL, token, 1500*time.Millisecond)
+	if status != http.StatusServiceUnavailable {
+		t.Fatalf("status=%d, want 503 before an overflow body is read", status)
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("overflow callback waited %s for a stalled body", elapsed)
+	}
+}
+
+func TestUnknownCallbackDoesNotReserveSlotWhenPoolIsFull(t *testing.T) {
+	server, registry, srv := newGrokBotCallbackAPI(t, 2*time.Second)
 	if _, _, err := registry.Register("pending"); err != nil {
 		t.Fatal(err)
 	}
@@ -132,11 +151,54 @@ func TestGrokBotCallbackRejectsOverflowBeforeReadingBody(t *testing.T) {
 	}
 	started := time.Now()
 	status := postStalledGrokCallback(t, server.URL, "unknown-token", 1500*time.Millisecond)
-	if status != http.StatusServiceUnavailable {
-		t.Fatalf("status=%d, want 503 before an overflow body is read", status)
+	if status != http.StatusUnauthorized {
+		t.Fatalf("status=%d, want 401 for an unknown token even when callback slots are full", status)
 	}
 	if elapsed := time.Since(started); elapsed > time.Second {
-		t.Fatalf("overflow callback waited %s for a stalled body", elapsed)
+		t.Fatalf("unknown token waited %s while callback slots were full", elapsed)
+	}
+}
+
+func TestUnknownCallbacksDoNotBlockAuthenticatedCallback(t *testing.T) {
+	server, registry, _ := newGrokBotCallbackAPI(t, 2*time.Second)
+	token, results, err := registry.Register("pending")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stalled []net.Conn
+	t.Cleanup(func() {
+		for _, conn := range stalled {
+			_ = conn.Close()
+		}
+	})
+	for i := 0; i < grokBotCallbackMaxInFlight; i++ {
+		conn, dialErr := net.DialTimeout("tcp", parsed.Host, time.Second)
+		if dialErr != nil {
+			t.Fatal(dialErr)
+		}
+		stalled = append(stalled, conn)
+		request := fmt.Sprintf("POST /v1/external/grok-bot/callback HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer unknown-token\r\nContent-Type: application/json\r\nContent-Length: 32\r\n\r\n", parsed.Host)
+		if _, writeErr := io.WriteString(conn, request); writeErr != nil {
+			t.Fatal(writeErr)
+		}
+	}
+	resp := postGrokCallback(t, server.URL, token, map[string]any{
+		"job_id": "pending", "status": "completed", "summary": "accepted",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("authenticated callback status=%d, want 200 while unknown callbacks are stalled", resp.StatusCode)
+	}
+	select {
+	case payload := <-results:
+		if payload.Summary != "accepted" {
+			t.Fatalf("payload=%#v", payload)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("authenticated callback was not delivered")
 	}
 }
 
