@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -150,6 +151,12 @@ func (c Client) Run(ctx context.Context, request RunRequest) (RunResult, error) 
 		dispatch.CallbackToken = callbackToken
 	}
 
+	// callback_store is forwarded to the webhook and may hold a status URL or
+	// another completion secret. Remote text is redacted with these values
+	// before it is stored in run history.
+	storeSecrets := callbackStoreSecrets(request.Connection.CallbackStore)
+	remoteSecrets := append([]string{token, callbackToken}, storeSecrets...)
+
 	timeout := timeoutFor(request.Connection)
 	deadline := c.now().Add(timeout)
 	waitCtx, cancelWait := context.WithDeadline(ctx, deadline)
@@ -160,7 +167,7 @@ func (c Client) Run(ctx context.Context, request RunRequest) (RunResult, error) 
 	}
 	dispatchDone := make(chan dispatchOutcome, 1)
 	go func() {
-		uuid, dispatchErr := c.dispatch(waitCtx, webhookURL, token, dispatch)
+		uuid, dispatchErr := c.dispatch(waitCtx, webhookURL, token, dispatch, storeSecrets...)
 		dispatchDone <- dispatchOutcome{uuid, dispatchErr}
 	}()
 	dispatchPending := true
@@ -211,7 +218,7 @@ func (c Client) Run(ctx context.Context, request RunRequest) (RunResult, error) 
 		if err := recordStart(runUUID); err != nil {
 			return RunResult{}, err
 		}
-		return resultFromPayload(runUUID, payload, token, callbackToken)
+		return resultFromPayload(runUUID, payload, remoteSecrets...)
 	}
 
 	pollEvery := time.Duration(storeConfig.PollIntervalSeconds) * time.Second
@@ -416,7 +423,8 @@ func timeoutFor(connection domain.RuntimeConnection) time.Duration {
 	return DefaultTimeout
 }
 
-func (c Client) dispatch(ctx context.Context, webhookURL, bearer string, body DispatchRequest) (string, error) {
+func (c Client) dispatch(ctx context.Context, webhookURL, bearer string, body DispatchRequest, storeSecrets ...string) (string, error) {
+	secrets := append([]string{bearer, body.CallbackToken}, storeSecrets...)
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return "", fmt.Errorf("encode grok-bot dispatch: %w", err)
@@ -429,7 +437,7 @@ func (c Client) dispatch(ctx context.Context, webhookURL, bearer string, body Di
 	req.Header.Set("Authorization", "Bearer "+bearer)
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
-		return "", fmt.Errorf("dispatch grok-bot webhook: %w", redactErr(err, bearer, body.CallbackToken))
+		return "", fmt.Errorf("dispatch grok-bot webhook: %w", redactErr(err, secrets...))
 	}
 	defer resp.Body.Close()
 	limited := io.LimitReader(resp.Body, 64*1024)
@@ -438,7 +446,7 @@ func (c Client) dispatch(ctx context.Context, webhookURL, bearer string, body Di
 		return "", fmt.Errorf("read grok-bot dispatch response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		safeBody := truncate(redactSecrets(string(data), bearer, body.CallbackToken), 512)
+		safeBody := truncate(redactSecrets(string(data), secrets...), 512)
 		return "", dispatchRejected{status: resp.StatusCode, msg: fmt.Sprintf("grok-bot webhook returned HTTP %d: %s", resp.StatusCode, safeBody)}
 	}
 	var ack DispatchResponse
@@ -451,7 +459,7 @@ func (c Client) dispatch(ctx context.Context, webhookURL, bearer string, body Di
 	}
 	// The acknowledgement is remote input. Redact credentials before the UUID is
 	// stored or written to run history.
-	return redactSecrets(runUUID, bearer, body.CallbackToken), nil
+	return redactSecrets(runUUID, secrets...), nil
 }
 
 func (c Client) pollStatus(ctx context.Context, statusURL, jobID string) (CallbackPayload, bool, error) {
@@ -502,6 +510,91 @@ func redactErr(err error, secrets ...string) error {
 		return err
 	}
 	return fmt.Errorf("%s", redactSecrets(err.Error(), secrets...))
+}
+
+// callbackStoreSecrets returns strings from an opaque callback_store that must
+// not be copied into run history if a webhook or callback echoes them.
+func callbackStoreSecrets(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "null" || raw == "{}" {
+		return nil
+	}
+	var decoded any
+	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+		if len(raw) >= 8 {
+			return []string{raw}
+		}
+		return nil
+	}
+	var secrets []string
+	seen := map[string]struct{}{}
+	add := func(value string) {
+		value = strings.TrimSpace(value)
+		if len(value) < 4 {
+			return
+		}
+		if _, ok := seen[value]; ok {
+			return
+		}
+		seen[value] = struct{}{}
+		secrets = append(secrets, value)
+	}
+	var walk func(key string, value any)
+	walk = func(key string, value any) {
+		switch typed := value.(type) {
+		case string:
+			if secretStoreKey(key) || len(typed) >= 8 || looksLikeURL(typed) {
+				add(typed)
+			}
+			addURLSecrets(typed, add)
+		case map[string]any:
+			for childKey, child := range typed {
+				walk(childKey, child)
+			}
+		case []any:
+			for _, child := range typed {
+				walk(key, child)
+			}
+		}
+	}
+	walk("", decoded)
+	if len(raw) >= 8 {
+		add(raw)
+	}
+	return secrets
+}
+
+func secretStoreKey(key string) bool {
+	key = strings.ToLower(key)
+	for _, part := range []string{"token", "secret", "password", "credential", "authorization", "bearer"} {
+		if strings.Contains(key, part) {
+			return true
+		}
+	}
+	return key == "key" || strings.HasSuffix(key, "_key") || strings.HasSuffix(key, "-key")
+}
+
+func looksLikeURL(value string) bool {
+	return strings.Contains(value, "://")
+}
+
+func addURLSecrets(value string, add func(string)) {
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return
+	}
+	add(value)
+	if parsed.User != nil {
+		add(parsed.User.Username())
+		if password, ok := parsed.User.Password(); ok {
+			add(password)
+		}
+	}
+	for _, values := range parsed.Query() {
+		for _, item := range values {
+			add(item)
+		}
+	}
 }
 
 func redactSecrets(value string, secrets ...string) string {

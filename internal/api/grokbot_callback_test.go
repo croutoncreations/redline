@@ -140,6 +140,57 @@ func TestGrokBotCallbackRejectsOverflowBeforeReadingBody(t *testing.T) {
 	}
 }
 
+func TestUntrustedHostBoundsStalledBody(t *testing.T) {
+	server, _, _ := newGrokBotCallbackAPI(t, 200*time.Millisecond)
+	started := time.Now()
+	status := postStalledTunnelRequest(t, server.URL, "POST /v1/health HTTP/1.1\r\nHost: random-tunnel.trycloudflare.com\r\nContent-Type: application/json\r\nContent-Length: 32\r\n\r\n", 2*time.Second)
+	if status != http.StatusForbidden {
+		t.Fatalf("status=%d, want 403 after the stalled tunnel body hits the deadline", status)
+	}
+	if elapsed := time.Since(started); elapsed > 1500*time.Millisecond {
+		t.Fatalf("untrusted host waited %s for a stalled body", elapsed)
+	}
+}
+
+func TestUntrustedHostBoundsStalledChunkedBody(t *testing.T) {
+	server, _, _ := newGrokBotCallbackAPI(t, 200*time.Millisecond)
+	started := time.Now()
+	status := postStalledTunnelRequest(t, server.URL, "POST /v1/health HTTP/1.1\r\nHost: random-tunnel.trycloudflare.com\r\nTransfer-Encoding: chunked\r\n\r\n", 2*time.Second)
+	if status != http.StatusForbidden {
+		t.Fatalf("status=%d, want 403 after the stalled chunked body hits the deadline", status)
+	}
+	if elapsed := time.Since(started); elapsed > 1500*time.Millisecond {
+		t.Fatalf("untrusted host waited %s for a stalled chunked body", elapsed)
+	}
+}
+
+func TestUntrustedHostRejectsOverflowBeforeReadingBody(t *testing.T) {
+	server, _, srv := newGrokBotCallbackAPI(t, 2*time.Second)
+	for len(srv.tunnelRejectSlots) < cap(srv.tunnelRejectSlots) {
+		srv.tunnelRejectSlots <- struct{}{}
+	}
+	started := time.Now()
+	status := postStalledTunnelRequest(t, server.URL, "POST /v1/health HTTP/1.1\r\nHost: random-tunnel.trycloudflare.com\r\nContent-Length: 32\r\n\r\n", 1500*time.Millisecond)
+	if status != http.StatusServiceUnavailable {
+		t.Fatalf("status=%d, want 503 before an overflow tunnel body is read", status)
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("overflow tunnel request waited %s for a stalled body", elapsed)
+	}
+}
+
+func TestLoopbackForwardedProtoBoundsStalledBody(t *testing.T) {
+	server, _, _ := newGrokBotCallbackAPI(t, 200*time.Millisecond)
+	started := time.Now()
+	status := postStalledTunnelRequest(t, server.URL, "POST /v1/health HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Forwarded-Proto: https\r\nContent-Length: 32\r\n\r\n", 2*time.Second)
+	if status != http.StatusForbidden {
+		t.Fatalf("status=%d, want 403 after the stalled forwarded body hits the deadline", status)
+	}
+	if elapsed := time.Since(started); elapsed > 1500*time.Millisecond {
+		t.Fatalf("forwarded loopback request waited %s for a stalled body", elapsed)
+	}
+}
+
 func TestPairedDeviceDoesNotSeeCallbackStore(t *testing.T) {
 	cfg := grokBotTestConfig(t)
 	cfg.APIToken = "owner-secret"
@@ -460,6 +511,31 @@ func newGrokBotCallbackAPI(t *testing.T, bodyTimeout time.Duration) (*httptest.S
 	server := httptest.NewServer(srv)
 	t.Cleanup(server.Close)
 	return server, srv.grokCallbacks, srv
+}
+
+func postStalledTunnelRequest(t *testing.T, base, request string, wait time.Duration) int {
+	t.Helper()
+	parsed, err := url.Parse(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := net.DialTimeout("tcp", parsed.Host, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(wait)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(conn, request); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	return resp.StatusCode
 }
 
 func postStalledGrokCallback(t *testing.T, base, token string, wait time.Duration) int {

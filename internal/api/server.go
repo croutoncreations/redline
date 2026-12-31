@@ -149,8 +149,11 @@ type Server struct {
 	// POSTs /v1/external/grok-bot/callback with the per-job Bearer token.
 	grokCallbacks *grokbot.Registry
 	// grokCallbackSlots bounds concurrent public callback body reads.
-	// grokCallbackBodyTimeout overrides the body-read deadline in tests.
+	// tunnelRejectSlots bounds concurrent body reads for other requests that
+	// arrive on the public callback tunnel and are refused before the API.
+	// grokCallbackBodyTimeout overrides the public body-read deadline in tests.
 	grokCallbackSlots       chan struct{}
+	tunnelRejectSlots       chan struct{}
 	grokCallbackBodyTimeout time.Duration
 	usageSources            *usage.Manager
 	// cursorUsage is display-only Cursor and Grok Bot tracking. It is kept
@@ -422,6 +425,7 @@ func newServer(
 		hermes:            hermes.Client{},
 		grokCallbacks:     grokbot.NewRegistry(),
 		grokCallbackSlots: make(chan struct{}, grokBotCallbackMaxInFlight),
+		tunnelRejectSlots: make(chan struct{}, grokBotCallbackMaxInFlight),
 	}
 	if service, ok := notifier.(notification.Service); ok {
 		server.push = service.Push
@@ -651,6 +655,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 	}
 	if loopbackHost(r.Host) && strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")) != "" {
+		// A tunnel can present a loopback Host together with X-Forwarded-Proto.
+		// Bound that refusal the same way as any other public-tunnel reject.
+		if !s.boundPublicTunnelReject(w, r) {
+			writeJSON(w, http.StatusServiceUnavailable, problem{Error: "too many public tunnel requests in flight"})
+			return
+		}
+		defer s.releaseTunnelRejectSlot()
 		writeJSON(w, http.StatusForbidden, problem{Error: "reverse proxies must preserve a configured trusted host"})
 		return
 	}
@@ -662,6 +673,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !allowedHost(r.Host, s.cfg().API.TrustedHosts) {
+		// Production sets only ReadHeaderTimeout. An unread body on this
+		// refusal is drained by the server with no deadline, so a public
+		// tunnel client could pin the connection. Bound that read first.
+		if !s.boundPublicTunnelReject(w, r) {
+			writeJSON(w, http.StatusServiceUnavailable, problem{Error: "too many public tunnel requests in flight"})
+			return
+		}
+		defer s.releaseTunnelRejectSlot()
 		writeJSON(w, http.StatusForbidden, problem{Error: "Redline does not trust this host"})
 		return
 	}

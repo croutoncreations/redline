@@ -187,6 +187,108 @@ func TestFailedAndBlockedStatuses(t *testing.T) {
 	}
 }
 
+func TestDispatchErrorBodyRedactsCallbackStoreSecrets(t *testing.T) {
+	const storeSecret = "callback-store-secret"
+	statusURL := "https://status.example/jobs/abc?token=" + storeSecret
+	registry := grokbot.NewRegistry()
+	webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req grokbot.DispatchRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = fmt.Fprintf(w, "rejected store=%v", req.CallbackStore)
+	}))
+	defer webhook.Close()
+
+	storeJSON, err := json.Marshal(map[string]any{"kind": "http", "status_url": statusURL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := grokbot.Client{
+		HTTP: webhook.Client(), Waiters: registry,
+		LoadToken: func(domain.RuntimeConnection) (string, error) { return "webhook-secret", nil },
+	}
+	_, err = client.Run(context.Background(), grokbot.RunRequest{
+		RunID: "run-store-redact", Prompt: "x",
+		Connection: domain.RuntimeConnection{
+			URL: webhook.URL, CallbackBaseURL: "https://cb.example",
+			TimeoutSeconds: 5, CredentialSource: "environment", CredentialRef: "T",
+			CallbackStore: string(storeJSON),
+		},
+	})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if strings.Contains(err.Error(), storeSecret) || strings.Contains(err.Error(), statusURL) {
+		t.Fatalf("callback_store secret leaked in error: %v", err)
+	}
+	if !strings.Contains(err.Error(), "[REDACTED]") {
+		t.Fatalf("expected redaction marker in %v", err)
+	}
+}
+
+func TestCallbackSummaryRedactsCallbackStoreSecrets(t *testing.T) {
+	const storeSecret = "callback-store-secret"
+	statusURL := "https://status.example/jobs/abc?token=" + storeSecret
+	registry := grokbot.NewRegistry()
+	tokenCh := make(chan string, 1)
+	webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req grokbot.DispatchRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		tokenCh <- req.CallbackToken
+		_ = json.NewEncoder(w).Encode(grokbot.DispatchResponse{Success: true, RunUUID: "remote-" + storeSecret})
+	}))
+	defer webhook.Close()
+
+	storeJSON, err := json.Marshal(map[string]any{"kind": "http", "status_url": statusURL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := grokbot.Client{
+		HTTP: webhook.Client(), Waiters: registry,
+		LoadToken: func(domain.RuntimeConnection) (string, error) { return "webhook-secret", nil },
+	}
+	done := make(chan grokbot.RunResult, 1)
+	errs := make(chan error, 1)
+	go func() {
+		result, runErr := client.Run(context.Background(), grokbot.RunRequest{
+			RunID: "run-store-summary", Prompt: "x",
+			Connection: domain.RuntimeConnection{
+				URL: webhook.URL, CallbackBaseURL: "https://cb.example",
+				TimeoutSeconds: 5, CredentialSource: "environment", CredentialRef: "T",
+				CallbackStore: string(storeJSON),
+			},
+		})
+		done <- result
+		errs <- runErr
+	}()
+
+	var token string
+	select {
+	case token = <-tokenCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for dispatch")
+	}
+	if err := registry.Complete("run-store-summary", token, grokbot.CallbackPayload{
+		JobID: "run-store-summary", Status: grokbot.StatusCompleted,
+		Summary: "finished via " + statusURL,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	result := <-done
+	if runErr := <-errs; runErr != nil {
+		t.Fatal(runErr)
+	}
+	if strings.Contains(result.Summary, storeSecret) || strings.Contains(result.Summary, statusURL) {
+		t.Fatalf("callback summary leaked callback_store: %q", result.Summary)
+	}
+	if strings.Contains(result.RunUUID, storeSecret) {
+		t.Fatalf("runUuid leaked callback_store: %q", result.RunUUID)
+	}
+	if !strings.Contains(result.Summary, "[REDACTED]") || !strings.Contains(result.RunUUID, "[REDACTED]") {
+		t.Fatalf("summary=%q runUuid=%q", result.Summary, result.RunUUID)
+	}
+}
+
 func TestDispatchErrorBodyRedactsSecrets(t *testing.T) {
 	registry := grokbot.NewRegistry()
 	webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

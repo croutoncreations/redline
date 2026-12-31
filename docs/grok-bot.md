@@ -32,7 +32,10 @@ The callback path deliberately skips Redline’s Tailscale trusted-host gate so 
 tunnel hostnames work. Only a pending high-entropy callback token is accepted. At most 16
 callback bodies are read at once, each within a short deadline. An unknown token is
 rejected without being treated as a completion, and a request that arrives when those
-slots are full is refused without reading the body.
+slots are full is refused without reading the body. Any other request that reaches the
+same tunnel is refused by the host check. Those refusals also read the body only under
+that deadline and a separate in-flight limit, and they close the connection when the
+limit is full.
 
 ## Connect
 
@@ -173,8 +176,10 @@ go run ./cmd/redline --config redline.yaml --api "$API" task dispatch grok-bot-s
    Bot POSTs `completed`, `failed`, or `blocked` to
    `https://TUNNEL.trycloudflare.com/v1/external/grok-bot/callback`, a configured status URL
    reports that result, or `timeout_seconds` elapses. Credential loading fails the run before
-   the webhook is sent. A webhook HTTP 4xx fails the run immediately. A webhook HTTP 5xx or
-   transport error keeps the run waiting, because Growth Bot may already have started the work.
+   the webhook is sent. A webhook HTTP 4xx fails the run immediately. Webhook errors, remote
+   run identifiers, and callback summaries have `callback_store` secrets removed before they
+   are stored in run history. A webhook HTTP 5xx or transport error keeps the run waiting,
+   because Growth Bot may already have started the work.
    A local failure or timeout does not cancel that remote work. Check the remote job before
    dispatching the task again.
    Inspect the run with

@@ -86,25 +86,59 @@ func publicGrokBotCallback(r *http.Request) bool {
 }
 
 func (s *Server) acquireGrokCallbackSlot() bool {
-	if s.grokCallbackSlots == nil {
+	return acquireSlot(s.grokCallbackSlots)
+}
+
+func (s *Server) releaseGrokCallbackSlot() {
+	releaseSlot(s.grokCallbackSlots)
+}
+
+func (s *Server) acquireTunnelRejectSlot() bool {
+	return acquireSlot(s.tunnelRejectSlots)
+}
+
+func (s *Server) releaseTunnelRejectSlot() {
+	releaseSlot(s.tunnelRejectSlots)
+}
+
+func acquireSlot(slots chan struct{}) bool {
+	if slots == nil {
 		return true
 	}
 	select {
-	case s.grokCallbackSlots <- struct{}{}:
+	case slots <- struct{}{}:
 		return true
 	default:
 		return false
 	}
 }
 
-func (s *Server) releaseGrokCallbackSlot() {
-	if s.grokCallbackSlots == nil {
+func releaseSlot(slots chan struct{}) {
+	if slots == nil {
 		return
 	}
 	select {
-	case <-s.grokCallbackSlots:
+	case <-slots:
 	default:
 	}
+}
+
+// boundPublicTunnelReject bounds a request the public callback tunnel can
+// deliver to a path other than the callback itself. The production server
+// sets only ReadHeaderTimeout, and an unread body is drained after the
+// handler returns. A full slot set refuses the request without reading.
+// The caller must release the slot when this returns true.
+func (s *Server) boundPublicTunnelReject(w http.ResponseWriter, r *http.Request) bool {
+	if err := s.setGrokCallbackReadDeadline(w); err != nil {
+		closeUnadmittedCallback(w)
+		return false
+	}
+	if !s.acquireTunnelRejectSlot() {
+		closeUnadmittedCallback(w)
+		return false
+	}
+	discardCallbackBody(r)
+	return true
 }
 
 // closeUnadmittedCallback refuses a callback without reading its body. The

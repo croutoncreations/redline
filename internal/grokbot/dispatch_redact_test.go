@@ -9,6 +9,20 @@ import (
 	"testing"
 )
 
+func TestCallbackStoreSecretsCollectsStatusURLToken(t *testing.T) {
+	const secret = "callback-store-secret"
+	raw := `{"kind":"http","status_url":"https://status.example/jobs/abc?token=` + secret + `"}`
+	got := strings.Join(callbackStoreSecrets(raw), "\n")
+	if !strings.Contains(got, secret) {
+		t.Fatalf("secrets = %q", got)
+	}
+	for _, secret := range callbackStoreSecrets(`{"kind":"http"}`) {
+		if secret == "http" {
+			t.Fatal("ordinary callback_store value was treated as a secret")
+		}
+	}
+}
+
 func TestRedactSecretsReplacesLongerSecretFirst(t *testing.T) {
 	const bearer = "a"
 	const callbackToken = "callback-token-with-a"
