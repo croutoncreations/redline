@@ -56,12 +56,15 @@ class PushClient(
         return AutoCloseable { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
 
-    suspend fun sendTestNotification() = corePushCall { holder.client().sendTestNotification() }
+    suspend fun sendTestNotification() {
+        refreshRegistration()
+        corePushCall { holder.client().sendTestNotification() }
+    }
     fun isForbidden(error: Exception): Boolean = core.Core.isForbidden(error)
 
-    suspend fun refreshRegistration(token: String? = null) = lock.withLock {
+    suspend fun refreshRegistration(verify: Boolean = true) = lock.withLock {
         try {
-            registerLocked(token)
+            registerLocked(verify)
         } catch (error: Exception) {
             if (error is kotlinx.coroutines.CancellationException) throw error
             prefs.edit().putLong("registration_attempted_at", System.currentTimeMillis())
@@ -70,27 +73,38 @@ class PushClient(
         }
     }
 
-    private suspend fun registerLocked(token: String?) {
+    private suspend fun registerLocked(verify: Boolean) {
         if (!BuildConfig.PUSH_ENABLED || !settings.isPaired) return
         if (prefs.getBoolean("unregister_pending", false)) unregisterLocked()
         if (!enabled) return
         if (!canNotify()) return
         upgradeLegacyCredentialLocked()
         FirebaseMessaging.getInstance().isAutoInitEnabled = true
-        val currentToken = token ?: firebaseToken()
-        val tokenHash = hash(currentToken)
+        // A delayed onNewToken callback can outlive a rotation. Read the SDK's
+        // current value under the same lock used for opt-out and unpair.
+        val token = firebaseToken()
+        val previous = prefs.getString("registered_hash", null)
         val now = System.currentTimeMillis()
-        if (!PushRegistration.isDue(tokenHash, prefs.getString("registered_hash", null), prefs.getLong("registered_at", 0), now) &&
-            prefs.getString("registration_error", null) == null) return
         val client = corePushCall { holder.client() }
+        val missing = verify && previous == hash(token) && corePushCall { client.pushRegistrationMissing() }
+        if (!missing && !PushRegistration.isDue(hash(token), previous, prefs.getLong("registered_at", 0), now) &&
+            prefs.getString("registration_error", null) == null) return
+
+        // Only an explicit negative response can invalidate the local cache.
+        // A timeout or an older desktop must never cause a token rotation.
+        val currentToken = if (missing) {
+            deleteFirebaseToken()
+            firebaseToken()
+        } else token
         val cursor = cursor()
         if (cursor.lastSeenId == null) {
             cursor.initialise(corePushCall { client.latestNotificationID() })
             save(cursor)
         }
         corePushCall { client.registerPush("android", "fcm", currentToken) }
-        prefs.edit().putString("registered_hash", tokenHash).putLong("registered_at", now)
+        prefs.edit().putString("registered_hash", hash(currentToken)).putLong("registered_at", now)
             .putLong("registration_attempted_at", now).remove("registration_error").apply()
+        if (missing) fetchWakeLocked()
     }
 
     suspend fun setEnabled(value: Boolean) {
@@ -158,14 +172,16 @@ class PushClient(
         }
     }
 
-    suspend fun fetchWake() = lock.withLock {
-        if (!BuildConfig.PUSH_ENABLED || !settings.isPaired || !enabled || !canNotify()) return@withLock
+    suspend fun fetchWake() = lock.withLock { fetchWakeLocked() }
+
+    private suspend fun fetchWakeLocked() {
+        if (!BuildConfig.PUSH_ENABLED || !settings.isPaired || !enabled || !canNotify()) return
         val client = corePushCall { holder.client() }
         val cursor = cursor()
         if (cursor.lastSeenId == null) {
             cursor.initialise(corePushCall { client.latestNotificationID() })
             save(cursor)
-            return@withLock
+            return
         }
         // Drain full pages while the service's outer deadline permits it.
         do {
@@ -194,6 +210,13 @@ class PushClient(
                 action == "start" -> client.startFiresale(target, until)
                 else -> client.stopFiresale(target)
             }
+        }
+    }
+
+    private suspend fun deleteFirebaseToken(): Unit = suspendCancellableCoroutine { continuation ->
+        FirebaseMessaging.getInstance().deleteToken().addOnCompleteListener { task ->
+            if (task.isSuccessful) continuation.resumeWith(Result.success(Unit))
+            else continuation.resumeWith(Result.failure(IllegalStateException("Could not renew push registration")))
         }
     }
 

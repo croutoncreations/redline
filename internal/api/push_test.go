@@ -51,6 +51,7 @@ func TestPushRegistrationAPI(t *testing.T) {
 		method, path, body, token string
 		status                    int
 	}{
+		{"GET", "/v1/push/registration", "", cfg.APIToken, 403},
 		{"PUT", "/v1/push/registration", valid, cfg.APIToken, 403},
 		{"DELETE", "/v1/push/registration", "", cfg.APIToken, 403},
 		{"GET", "/v1/push/registrations", "", token, 403},
@@ -66,6 +67,9 @@ func TestPushRegistrationAPI(t *testing.T) {
 		if w.Code != tt.status {
 			t.Fatalf("%s %s status=%d body=%s", tt.method, tt.path, w.Code, w.Body)
 		}
+	}
+	if w := call("GET", "/v1/push/registration", "", token); w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"registered":true}` || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("registration status=%d %s", w.Code, w.Body)
 	}
 	registered := call("PUT", "/v1/push/registration?status=1", valid, token)
 	if registered.Code != 200 || strings.TrimSpace(registered.Body.String()) != `{"delivery":"push_unavailable"}` {
@@ -88,6 +92,9 @@ func TestPushRegistrationAPI(t *testing.T) {
 	}
 	if w := call("DELETE", "/v1/push/registration", "", token); w.Code != 204 {
 		t.Fatalf("delete=%d", w.Code)
+	}
+	if w := call("GET", "/v1/push/registration", "", token); w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"registered":false}` || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("registration status=%d %s", w.Code, w.Body)
 	}
 	listed = call("GET", "/v1/push/registrations", "", cfg.APIToken)
 	if !strings.Contains(listed.Body.String(), `"registrations":[]`) {

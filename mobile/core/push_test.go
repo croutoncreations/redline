@@ -195,3 +195,39 @@ func TestFilteredPushRequiresDesktopAcknowledgement(t *testing.T) {
 		}
 	}
 }
+
+func TestPushRegistrationMissing(t *testing.T) {
+	for _, tc := range []struct {
+		code          int
+		body          string
+		missing, fail bool
+	}{
+		{200, `{"registered":true}`, false, false}, {200, `{"registered":false}`, true, false},
+		{200, `{}`, false, true}, {401, "", false, true}, {503, "", false, true},
+		{404, "", false, false}, {405, "", false, false},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != "GET" || r.URL.Path != "/v1/push/registration" || r.Header.Get("Authorization") != "Bearer phone" {
+				t.Error("wrong registration check")
+			}
+			w.WriteHeader(tc.code)
+			w.Write([]byte(tc.body))
+		}))
+		c := NewClient(server.URL, "phone")
+		c.EnableAndroidScope()
+		missing, err := c.PushRegistrationMissing()
+		server.Close()
+		if missing != tc.missing || (err != nil) != tc.fail {
+			t.Errorf("%d %s: missing=%v err=%v", tc.code, tc.body, missing, err)
+		}
+	}
+}
+func TestPushTestWithNoWake(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte(`{"push":{"configured":true,"woken":0}}`))
+	}))
+	defer s.Close()
+	if NewClient(s.URL, "phone").SendTestNotification() == nil {
+		t.Fatal("zero wakes reported as success")
+	}
+}

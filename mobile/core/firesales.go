@@ -49,5 +49,16 @@ func (c *Client) StopFiresale(account string) error {
 func (c *Client) SendTestNotification() error {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultTimeout)
 	defer cancel()
-	return c.do(ctx, http.MethodPost, "/v1/notifications/test", map[string]any{"event": "reset.announced", "push": true}, nil)
+	var result struct {
+		Push *struct {
+			Woken int `json:"woken"`
+		} `json:"push"`
+	}
+	if err := c.do(ctx, http.MethodPost, "/v1/notifications/test", map[string]any{"event": "reset.announced", "push": true}, &result); err != nil {
+		return err
+	}
+	if result.Push != nil && result.Push.Woken == 0 {
+		return errors.New("no device accepted the test notification")
+	}
+	return nil
 }

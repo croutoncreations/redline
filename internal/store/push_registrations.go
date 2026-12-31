@@ -55,14 +55,16 @@ func (d *DB) DeletePushRegistrationToken(ctx context.Context, id, token string) 
 // use it at send time so a queued wake follows a token refresh.
 func (d *DB) ActivePushRegistration(ctx context.Context, issuer, id string) (PushRegistration, bool, error) {
 	r := PushRegistration{DeviceSessionID: id}
-	err := d.db.QueryRowContext(ctx, `SELECT p.platform,p.provider,p.token,p.muted FROM push_registrations p JOIN device_sessions d ON d.id=p.device_session_id WHERE p.device_session_id=? AND d.revoked_at IS NULL AND d.issuer=?`, id, issuer).Scan(&r.Platform, &r.Provider, &r.Token, &r.Muted)
+	var updated string
+	err := d.db.QueryRowContext(ctx, `SELECT p.platform,p.provider,p.token,p.muted,p.updated_at FROM push_registrations p JOIN device_sessions d ON d.id=p.device_session_id WHERE p.device_session_id=? AND d.revoked_at IS NULL AND d.issuer=?`, id, issuer).Scan(&r.Platform, &r.Provider, &r.Token, &r.Muted, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return PushRegistration{}, false, nil
 	}
 	if err != nil {
 		return PushRegistration{}, false, err
 	}
-	return r, true, nil
+	r.UpdatedAt, err = time.Parse(time.RFC3339Nano, updated)
+	return r, err == nil, err
 }
 
 func (d *DB) ActivePushRegistrations(ctx context.Context, issuer string) ([]PushRegistration, error) {
