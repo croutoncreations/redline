@@ -415,7 +415,8 @@ On a usage-limit stop, Redline:
 
 - records a `usage_limit.reached` run event with the harness session ID, the window that ran
   out, and its reset time when the CLI reported them;
-- marks the run failed with outcome `usage_limited`. It does not pause the provider the way a
+- marks the run failed with outcome `usage_limited`, or `usage_limit_waiting` when a
+  [retry](#retrying-after-the-reset) is queued. It does not pause the provider the way a
   sign-out does, because the scheduler already reads the limit from usage polling;
 - keeps the workspace, whatever the cleanup policy, so the job can be resumed.
 
@@ -470,7 +471,7 @@ of waiting for the reset.
 
 ### Runs cut off by a usage limit
 
-When automatic retries are enabled and Claude Code stops at the limit, a queued continuation has outcome `usage_limit_waiting`. A terminal stop has outcome `usage_limited`.
+Only Claude Code sessions are continued.
 
 - With a Git worktree or DevX workspace, the next run reuses the earlier run's workspace and branch
   and continues the same session with `claude --resume <session>`. It sends a short continuation
@@ -502,8 +503,12 @@ commits that landed while it waited.
 A task is queued again at most three times in a row; a fourth usage-limited run fails it as before.
 Dispatching the task by id skips the wait. **Retry** on a failed task starts afresh.
 
-The `codex-cli`, `pi`, `cursor-agent`, `hermes`, and `command` harnesses are unchanged: a run that
-stops at a limit fails like any other run.
+A `codex-cli` or `pi` run that stops at the limit is handled as described above, including the
+hook and the retry, but its retry is always a fresh run. An `antigravity` run that stops on a used-up
+quota fails with an error that names the quota (or the 5-hour limit), but it gets no
+`usage_limit.reached` event, hook or automatic retry. The other harnesses (`cursor-agent`,
+`hermes`, `muse`, `duet`, and `command`) are not checked for a usage-limit stop: such a run fails
+like any other.
 
 For report-only tasks such as release readiness, choose a profile whose prepare/finalize hooks
 and custom harness commands do not change repository files, commit, push, open pull requests,

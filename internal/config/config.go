@@ -1044,7 +1044,7 @@ func (cfg *Config) validate(validateBootstrapRelay bool) error {
 	}
 	for _, event := range cfg.Notifications.Events {
 		if !knownNotificationEvents[event] {
-			return fmt.Errorf("notifications event %q is not recognized (want one of run.started, run.completed, run.failed, scheduler.error, primer.failed, reset.announced, reset.expiring, reset.redeemed, reset.redeem_failed, firesale.started, firesale.ended)", event)
+			return fmt.Errorf("notifications event %q is not recognized (want one of %s)", event, sortedKeys(knownNotificationEvents))
 		}
 	}
 	return cfg.Push.Validate()

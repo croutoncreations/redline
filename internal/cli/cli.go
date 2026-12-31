@@ -1455,7 +1455,7 @@ func runProviderControl(
 	args []string,
 	stdout, stderr io.Writer,
 ) int {
-	provider, _, ok := providerFlags(control, args, stderr)
+	provider, jsonOutput, ok := providerFlags(control, args, stderr)
 	if !ok {
 		return 1
 	}
@@ -1464,6 +1464,10 @@ func runProviderControl(
 	if err := client.Do(context.Background(), http.MethodPost, path, map[string]any{}, &response); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
+	}
+	if jsonOutput {
+		writeJSON(stdout, response)
+		return 0
 	}
 	verb := "paused"
 	if control == "resume" {

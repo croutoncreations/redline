@@ -336,6 +336,26 @@ notifications:
 	}
 }
 
+func TestUnknownNotificationEventErrorListsEveryAcceptedEvent(t *testing.T) {
+	unknownEvent := strings.Replace(validConfig, "active_policy: standard", `active_policy: standard
+notifications:
+  events: [account.needs_signin]`, 1)
+	_, err := config.Load(writeConfig(t, unknownEvent))
+	if err == nil {
+		t.Fatal("expected unknown event error")
+	}
+	for _, event := range []string{
+		domain.EventRunStarted, domain.EventRunCompleted, domain.EventRunFailed, domain.EventSchedulerError,
+		domain.EventPrimerFailed, domain.EventResetAnnounced, domain.EventResetExpiring, domain.EventResetRedeemed,
+		domain.EventResetRedeemFailed, domain.EventFiresaleStarted, domain.EventFiresaleEnded,
+		domain.EventAccountNeedsLogin, domain.EventAccountSessionKeyNeeded,
+	} {
+		if !strings.Contains(err.Error(), event) {
+			t.Errorf("error does not list accepted event %q: %v", event, err)
+		}
+	}
+}
+
 func TestLoadWarnsAboutMisspelledFields(t *testing.T) {
 	// A typo in a known key is indistinguishable from a key from another
 	// version, so it loads with a warning rather than failing. The typo'd
