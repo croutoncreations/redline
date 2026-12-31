@@ -1533,9 +1533,11 @@ test('creates and edits a Grok Bot profile from its runtime connection', async (
   await page.locator('#profile-repository').fill('/home/tester/projects/other-app');
   await page.getByRole('button', { name: 'Save profile' }).click();
   await expect.poll(() => state.requests.some(item => item.path === '/v1/agent-contexts/grok-worktree-context')).toBe(true);
-  expect(state.requests.find(item => item.path === '/v1/agent-contexts/grok-worktree-context').body).toMatchObject({
+  const contextUpdate = state.requests.find(item => item.path === '/v1/agent-contexts/grok-worktree-context').body;
+  expect(contextUpdate).toMatchObject({
     runtime_connection_id: 'grok-main', working_directory: '/home/tester/projects/other-app',
   });
+  expect(contextUpdate).not.toHaveProperty('id');
   await expect(page.locator('#profile-workspace')).toHaveValue('runtime-owned');
 });
 

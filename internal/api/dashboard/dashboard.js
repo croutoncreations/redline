@@ -2693,7 +2693,9 @@ async function saveProfile(event) {
       const projectOption=$('#profile-runtime-project').selectedOptions[0];
       repository=projectOption?.dataset.path || '';
       if (!repository) throw new Error('The selected Hermes context does not provide a working directory.');
-      const contextPayload={id:agentContextID,runtime_connection_id:$('#profile-runtime-connection').value,profile:$('#profile-runtime-profile').value,project:$('#profile-runtime-project').value,working_directory:repository,session_mode:$('#profile-session-mode').value,max_concurrent_runs:Number($('#profile-context-concurrency').value || 1)};
+      const contextPayload={runtime_connection_id:$('#profile-runtime-connection').value,profile:$('#profile-runtime-profile').value,project:$('#profile-runtime-project').value,working_directory:repository,session_mode:$('#profile-session-mode').value,max_concurrent_runs:Number($('#profile-context-concurrency').value || 1)};
+      // The update API rejects an id field. Send it only when creating the context.
+      if (!context) contextPayload.id=agentContextID;
       const savedContext=await apiRequest(context ? `/v1/agent-contexts/${encodeURIComponent(agentContextID)}` : '/v1/agent-contexts',{method:context ? 'PATCH' : 'POST',body:JSON.stringify(contextPayload)});
       const contextIndex=agentContexts.findIndex(item => item.id === savedContext.id);
       if (contextIndex >= 0) agentContexts[contextIndex]=savedContext; else agentContexts.push(savedContext);
@@ -2705,7 +2707,9 @@ async function saveProfile(event) {
       if (!repository) throw new Error('Choose a repository path for the Grok Bot workspace label.');
       const existing=profiles.find(item => item.id === editingProfile), context=agentContexts.find(item => item.id === existing?.agent_context_id);
       agentContextID=context?.id || `${id}-context`;
-      const contextPayload={id:agentContextID,runtime_connection_id:connectionID,working_directory:repository,session_mode:context?.session_mode || 'isolated',max_concurrent_runs:context?.max_concurrent_runs || 1};
+      const contextPayload={runtime_connection_id:connectionID,working_directory:repository,session_mode:context?.session_mode || 'isolated',max_concurrent_runs:context?.max_concurrent_runs || 1};
+      // The update API rejects an id field. Send it only when creating the context.
+      if (!context) contextPayload.id=agentContextID;
       const savedContext=await apiRequest(context ? `/v1/agent-contexts/${encodeURIComponent(agentContextID)}` : '/v1/agent-contexts',{method:context ? 'PATCH' : 'POST',body:JSON.stringify(contextPayload)});
       const contextIndex=agentContexts.findIndex(item => item.id === savedContext.id);
       if (contextIndex >= 0) agentContexts[contextIndex]=savedContext; else agentContexts.push(savedContext);
