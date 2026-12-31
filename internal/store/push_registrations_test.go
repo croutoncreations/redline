@@ -59,7 +59,7 @@ func TestPushRegistrationsMigrationAndActiveSessions(t *testing.T) {
 		{"missing", "", false},
 	} {
 		got, found, err := db.ActivePushRegistration(ctx, "current", c.id)
-		if err != nil || found != c.want || got.Token != c.token || (found && (got.Muted != "jobs" || got.Platform != "ios" || got.Provider != "example")) {
+		if err != nil || found != c.want || got.Token != c.token || (found && (!got.UpdatedAt.Equal(at.Add(time.Second)) || got.Muted != "jobs" || got.Platform != "ios" || got.Provider != "example")) {
 			t.Fatalf("%s: got=%+v found=%v err=%v", c.id, got, found, err)
 		}
 	}

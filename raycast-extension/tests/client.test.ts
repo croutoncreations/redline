@@ -226,6 +226,15 @@ test("validates job input, derives a name, and preserves Unicode boundaries", ()
   );
 });
 
+test("a derived job name is the first line, whatever its line endings", () => {
+  for (const newline of ["\n", "\r\n", "\r"]) {
+    const prompt = `Fix the flaky test${newline}Then open a PR.`;
+    const body = jobBody({ prompt, profile: "x" });
+    assert.equal(body.name, "Fix the flaky test", JSON.stringify(newline));
+    assert.equal(body.prompt, prompt);
+  }
+});
+
 test("auth and API errors do not expose response bodies containing secrets", async () => {
   for (const status of [401, 403, 500]) {
     const f = await fixture((_req, res) => {

@@ -214,6 +214,31 @@ func TestLaterResolvesProfileFromRepository(t *testing.T) {
 	}
 }
 
+// A profile's repository is stored as it was typed, while Git reports the case on
+// disk. On a case-insensitive filesystem, the macOS default, both name the same
+// directory.
+func TestLaterMatchesRepositoryTypedInAnotherCase(t *testing.T) {
+	repo := gitRepo(t)
+	typed := filepath.Join(filepath.Dir(repo), strings.ToUpper(filepath.Base(repo))+"-Case")
+	onDisk := filepath.Join(filepath.Dir(typed), strings.ToLower(filepath.Base(typed)))
+	if err := os.Rename(repo, onDisk); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(typed); err != nil {
+		t.Skip("filesystem is case-sensitive")
+	}
+	api := &taskAPI{t: t, profiles: profilesJSON(t,
+		map[string]any{"id": "claude-this-repo", "harness_type": "claude-code", "repository": typed})}
+	server := httptest.NewServer(api.handler())
+	defer server.Close()
+	var stdout, stderr bytes.Buffer
+	exit := cli.RunWithInput([]string{"--api", server.URL, "later", "--cwd", onDisk, "x"},
+		nil, &stdout, &stderr, time.Now)
+	if exit != 0 || api.created["execution_profile_id"] != "claude-this-repo" {
+		t.Fatalf("exit=%d stderr=%s body=%#v", exit, stderr.String(), api.created)
+	}
+}
+
 // Git hooks and `git --git-dir/--work-tree` export repository overrides that
 // outrank `git -C`. They must not redirect --profile auto to another
 // repository than the one holding --cwd.

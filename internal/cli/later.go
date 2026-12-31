@@ -348,11 +348,13 @@ func canonicalPath(path string) string {
 
 // samePath compares canonical paths, case-insensitively on Windows where the
 // filesystem is case-insensitive and git may report a different drive case.
+// Otherwise two spellings match when they name the same directory, as paths
+// differing in case do on the default macOS filesystem.
 func samePath(left, right string) bool {
 	if runtime.GOOS == "windows" {
 		return strings.EqualFold(left, right)
 	}
-	return left == right
+	return left == right || sameFile(left, right)
 }
 
 func expandHome(path string) string {

@@ -304,6 +304,10 @@ func (s *Server) createAgentContext(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	item.CreatedAt = s.now().UTC()
+	// The store applies these to its own copy, so the response needs them too.
+	if item.SessionMode == "" {
+		item.SessionMode = "isolated"
+	}
 	if item.MaxConcurrentRuns == 0 {
 		item.MaxConcurrentRuns = 1
 	}
