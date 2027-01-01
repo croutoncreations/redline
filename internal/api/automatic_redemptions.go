@@ -72,7 +72,7 @@ func (s *Server) redeemExpiringBankedReset(ctx context.Context, providerID strin
 		// leaving it pending would block every later reset.
 		isPending := state.pending.ID != 0 && state.pending.ResetID == a.ResetID
 		if expired && (isPending || (a.Outcome != "gone" && !consumed[a.ResetID])) {
-			if err := s.expiredBankedReset(ctx, a, now); err != nil {
+			if err := s.expiredBankedReset(ctx, a, now, provider.CodexAppServer && snapshot.CodexAppServer); err != nil {
 				return err
 			}
 			if a.ResetID == state.pending.ResetID {
@@ -132,7 +132,7 @@ func (s *Server) redeemExpiringBankedReset(ctx context.Context, providerID strin
 	return s.store.SaveAutomaticBankedResetRedemption(context.WithoutCancel(ctx), a)
 }
 
-func (s *Server) expiredBankedReset(ctx context.Context, a store.AutomaticBankedResetRedemption, now time.Time) error {
+func (s *Server) expiredBankedReset(ctx context.Context, a store.AutomaticBankedResetRedemption, now time.Time, fromAppServer bool) error {
 	pending, err := s.store.PendingBankedResetRedemption(ctx, a.ProviderAccountID)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return err
@@ -168,6 +168,11 @@ func (s *Server) expiredBankedReset(ctx context.Context, a store.AutomaticBanked
 		return err
 	}
 	data := map[string]string{"reset_id": a.ResetID, "reason": reason, "outcome": a.Outcome}
+	// Phones only accept reset alerts that name a supported collector. A reset
+	// that expired unused has no pending request, so go by the current reading.
+	if fromAppServer || (pending.ResetID == a.ResetID && strings.HasPrefix(pending.RequestID, "appserver-")) {
+		data["collector"] = "codex-app-server"
+	}
 	if !a.ExpiresAt.IsZero() {
 		data["expires_at"] = a.ExpiresAt.UTC().Format(time.RFC3339)
 	}

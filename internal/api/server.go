@@ -410,6 +410,7 @@ func newServer(
 	if service, ok := notifier.(notification.Service); ok {
 		server.push = service.Push
 		if server.push != nil {
+			server.push.AllowMobile = server.mobileEventAllowed
 			server.push.AllowIOS = server.iosNotificationAllowed
 		}
 	}
@@ -585,6 +586,7 @@ func newServer(
 	mux.HandleFunc("POST /v1/runs/{run}/read", server.markRunActivityRead)
 	mux.HandleFunc("POST /v1/runs/read-all", server.markAllRunActivityRead)
 	mux.HandleFunc("GET /v1/runs/{run}", server.getRun)
+	mux.HandleFunc("GET /v1/push/registration", server.getPushRegistration)
 	mux.HandleFunc("PUT /v1/push/registration", server.putPushRegistration)
 	mux.HandleFunc("DELETE /v1/push/registration", server.deletePushRegistration)
 	mux.HandleFunc("GET /v1/push/registrations", server.listPushRegistrations)
@@ -688,6 +690,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodDelete && strings.HasPrefix(r.URL.EscapedPath(), "/v1/relay/devices/") && !validRelayActivationRequestPath(r) {
 		writeJSON(w, http.StatusBadRequest, problem{Code: "invalid_request", Error: "activation id is malformed"})
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/v1/android/") {
+		s.serveAndroid(w, r)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/v1/ios/") {
@@ -1348,14 +1354,14 @@ func (s *Server) listNotifications(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, problem{Error: "after_id must be a nonnegative int64"})
 			return
 		}
-		if iosScoped(r) {
-			deliveries, err = s.iosDeliveries(r.Context(), afterID, limit)
+		if mobileScoped(r.Context()) {
+			deliveries, err = s.mobileDeliveries(r.Context(), afterID, limit)
 		} else {
 			deliveries, err = s.store.ListNotificationDeliveriesAfter(r.Context(), afterID, limit)
 		}
 	} else {
-		if iosScoped(r) {
-			s.iosLatestDelivery(w, r)
+		if mobileScoped(r.Context()) {
+			s.mobileLatestDelivery(w, r)
 			return
 		}
 		deliveries, err = s.store.ListNotificationDeliveries(r.Context(), limit)
@@ -1368,7 +1374,28 @@ func (s *Server) listNotifications(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
+	if mobileScoped(r.Context()) {
+		p, ok := s.cfg().Providers[r.PathValue("provider")]
+		if !ok || hiddenMobileAccount(r, p.Provider) {
+			http.NotFound(w, r)
+			return
+		}
+		// Claude status lines are read when composing the dashboard. A Codex
+		// auto source may fall back to the private native collector.
+		if desktopOnlyUsage(p) || (strings.EqualFold(p.Provider, "codex") && !p.CodexAppServer && p.EffectiveUsageSource() != "openusage") {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+	}
 	snapshot, _, err := s.fetchAndStore(r.Context(), r.PathValue("provider"))
+	if mobileScoped(r.Context()) {
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, problem{Error: "Usage refresh failed. Check this account on your computer."})
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if err != nil {
 		writeError(w, err)
 		return
@@ -1919,6 +1946,10 @@ func (s *Server) createProfile(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, problem{Code: "account_conflict", Error: reason})
 		return
 	}
+	if err := workspace.ValidateCleanupPolicy(profile.CleanupPolicy); err != nil {
+		writeError(w, err)
+		return
+	}
 	if err := s.validateProfileRuntime(r.Context(), profile); err != nil {
 		writeError(w, err)
 		return
@@ -2009,6 +2040,12 @@ func (s *Server) updateProfile(w http.ResponseWriter, r *http.Request) {
 		profile.RequireClean = *request.RequireClean
 	}
 	if request.CleanupPolicy != nil {
+		// Checked only when sent, so a profile saved before this check can
+		// still have its other fields edited.
+		if err := workspace.ValidateCleanupPolicy(*request.CleanupPolicy); err != nil {
+			writeError(w, err)
+			return
+		}
 		profile.CleanupPolicy = *request.CleanupPolicy
 	}
 	if request.PrepareCommand != nil {
@@ -2458,7 +2495,7 @@ type profileRevision struct {
 func (s *Server) providerCandidates(w http.ResponseWriter, r *http.Request) {
 	providerID := r.PathValue("provider")
 	configured, ok := s.cfg().Providers[providerID]
-	if !ok {
+	if !ok || (androidScoped(r.Context()) && !androidAccountVisible(configured.Provider)) {
 		writeJSON(w, http.StatusNotFound, problem{Error: fmt.Sprintf("provider %q is not configured", providerID)})
 		return
 	}
@@ -2543,6 +2580,22 @@ func (s *Server) providerCandidates(w http.ResponseWriter, r *http.Request) {
 			response.SelectedTaskID = task.ID
 		}
 	}
+	// Keep job eligibility and manual controls, not timing or reasons derived
+	// from a desktop-only meter.
+	if androidScoped(r.Context()) && !mobileReadingAllowed(configured, snapshot) && s.cfg().DemoScenario == "" {
+		response.SnapshotObservedAt = nil
+		response.SnapshotStale = false
+		if response.ProviderReason != "" {
+			response.ProviderReason = "Check this account on your computer."
+		}
+		for i := range response.Candidates {
+			c := &response.Candidates[i]
+			c.EligibleAt = nil
+			if c.Reason != "" {
+				c.Reason = "Check this job on your computer."
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, response)
 }
 
@@ -2604,8 +2657,16 @@ func (s *Server) dispatchTask(w http.ResponseWriter, r *http.Request) {
 	if admitted {
 		status = http.StatusAccepted
 	}
-	if iosScoped(r) {
-		result := map[string]any{"result": map[string]any{"decision": response.Result.Decision, "mode": response.Result.Mode, "reason": response.Result.Reason}}
+	if mobileScoped(r.Context()) {
+		reason := response.Result.Reason
+		p, ok := s.cfg().Providers[profile.ProviderAccountID]
+		if s.cfg().DemoScenario == "" && (!ok || !mobileReadingAllowed(p, response.Snapshot)) {
+			reason = "Check the job on your computer for details."
+			if admitted {
+				reason = "Job started."
+			}
+		}
+		result := map[string]any{"result": map[string]any{"decision": response.Result.Decision, "mode": response.Result.Mode, "reason": reason}}
 		if response.Run != nil {
 			result["run"] = map[string]string{"id": response.Run.ID}
 		}
@@ -2923,6 +2984,9 @@ func (s *Server) dispatchCore(
 // default login (or whichever one the service inherited) while being
 // scheduled against this account.
 func profileHarnessFitsAccount(profile domain.ExecutionProfile, account config.Provider) error {
+	if account.CodexHome != "" && profile.HarnessType != "codex-cli" {
+		return errors.New("a Codex profile requires the codex-cli harness")
+	}
 	// An Antigravity account's quota is spent only by the agy CLI, and each
 	// account is one model group: the profile's model must draw on it.
 	// Every other harness bills a different provider, and the agy harness
@@ -3036,6 +3100,12 @@ func piModelUnder(model, prefix string) bool {
 // plus the run's account login. Only claude-code runs read the profile
 // directory; the field is ignored by every other harness.
 func profileForAccount(profile domain.ExecutionProfile, account config.Provider) domain.ExecutionProfile {
+	profile.CodexHome = account.CodexHome
+	if account.CodexAppServer && profile.CodexHome == "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			profile.CodexHome = filepath.Join(home, ".codex")
+		}
+	}
 	profile.ClaudeConfigDir = ""
 	profile.APICreditsVendor, profile.APICreditsKey, profile.APICreditsOrganization = "", "", ""
 	profile.MuseIdentity = account.MuseIdentity
@@ -3411,7 +3481,7 @@ func (s *Server) evaluateCandidateBudget(
 			if thresholdErr != nil || weeklyOnlyErr != nil || ageErr != nil {
 				return base, false, "model-specific pace policy is invalid"
 			}
-			if snapshot.Short != nil {
+			if snapshot.Short != nil || snapshot.ShortWindowNotStarted {
 				// The model pool is evaluated as a weekly-only snapshot, but the
 				// account still has a five-hour window; weekly-only thresholds
 				// must not loosen its admission.

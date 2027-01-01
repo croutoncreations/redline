@@ -22,7 +22,7 @@ func TestPushRegistrationsMigrationAndActiveSessions(t *testing.T) {
 		}
 	}
 	var version, stamps int
-	if err := db.db.QueryRow(`SELECT MAX(version), COUNT(CASE WHEN version=42 THEN 1 END) FROM schema_migrations`).Scan(&version, &stamps); err != nil || version != 53 || stamps != 1 {
+	if err := db.db.QueryRow(`SELECT MAX(version), COUNT(CASE WHEN version=42 THEN 1 END) FROM schema_migrations`).Scan(&version, &stamps); err != nil || version != 54 || stamps != 1 {
 		t.Fatalf("version=%d stamps=%d err=%v", version, stamps, err)
 	}
 	at := time.Now().UTC()
@@ -59,7 +59,7 @@ func TestPushRegistrationsMigrationAndActiveSessions(t *testing.T) {
 		{"missing", "", false},
 	} {
 		got, found, err := db.ActivePushRegistration(ctx, "current", c.id)
-		if err != nil || found != c.want || got.Token != c.token || (found && (got.Muted != "jobs" || got.Platform != "ios" || got.Provider != "example")) {
+		if err != nil || found != c.want || got.Token != c.token || (found && (!got.UpdatedAt.Equal(at.Add(time.Second)) || got.Muted != "jobs" || got.Platform != "ios" || got.Provider != "example")) {
 			t.Fatalf("%s: got=%+v found=%v err=%v", c.id, got, found, err)
 		}
 	}

@@ -619,7 +619,7 @@ func TestProfilesCannotTargetAnAccountLeavingAtTheNextRestart(t *testing.T) {
 			create := func(id, account string) *httptest.ResponseRecorder {
 				body, err := json.Marshal(domain.ExecutionProfile{
 					ID: id, ProviderAccountID: account, HarnessType: "codex-cli", Model: "model",
-					WorkspaceProvider: "devx", Repository: "/tmp/repo", BaseBranch: "main", CleanupPolicy: "retain",
+					WorkspaceProvider: "devx", Repository: "/tmp/repo", BaseBranch: "main", CleanupPolicy: "never",
 				})
 				if err != nil {
 					t.Fatal(err)

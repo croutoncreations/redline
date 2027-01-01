@@ -210,6 +210,11 @@ func (a Adapter) Run(ctx context.Context, request Request) (Result, error) {
 		}
 		return result, nil
 	}
+	// pi's JSON mode exits 0 when its model request fails; only its text mode
+	// turns that into a failing status.
+	if request.Profile.HarnessType == "pi" && exitCode == 0 {
+		result.Failure = piFailure(result.OutputFile)
+	}
 	if exitCode != 0 {
 		result.ResumeRejected = request.ResumeSessionID != "" && claudeResumeRejected(result.OutputFile, result.ErrorFile)
 		result.Failure = diagnoseFailure(request.Profile.HarnessType, result.OutputFile, result.ErrorFile)
@@ -673,6 +678,9 @@ func buildHarnessCommand(
 	switch request.Profile.HarnessType {
 	case "codex-cli":
 		base.Name = "codex"
+		if dir := request.Profile.CodexHome; dir != "" {
+			base.Env = append(redprocess.WithoutVariables(runtime.GOOS, base.Env, "OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_HOME", "CODEX_ACCESS_TOKEN"), "CODEX_HOME="+dir)
+		}
 		base.Args = []string{"exec", "--json", "--color", "never", "-C", request.Workspace.Directory}
 		if request.Profile.Model != "" && request.Profile.Model != "default" {
 			base.Args = append(base.Args, "-m", request.Profile.Model)

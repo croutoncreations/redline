@@ -516,10 +516,11 @@ func (m *Manager) RecordNativeError(provider string, err error) {
 		if m.nativeBlockedUntil == nil {
 			m.nativeBlockedUntil = make(map[string]time.Time)
 		}
-		// A login key ("claude@profile:/dir") keeps its case: the directory
-		// is part of it. A bare provider name is normalized as before.
+		// A login key ("claude@profile:/dir", "codex-profile:/dir") keeps its
+		// case: the directory is part of it. A bare provider name, which has
+		// no colon, is normalized as before.
 		key := provider
-		if !strings.Contains(provider, "@profile:") {
+		if !strings.Contains(provider, ":") {
 			key = providerKey(provider)
 		}
 		if until := m.Now().UTC().Add(wait); until.After(m.nativeBlockedUntil[key]) {
@@ -567,6 +568,9 @@ func nativeLoginKey(provider config.Provider) string {
 	// Each API credits account reads its own organization with its own key;
 	// one organization's rate limit must not hold another's reads.
 	if provider.IsAPICredits() {
+		return config.MeteringIdentity(provider)
+	}
+	if provider.CodexHome != "" {
 		return config.MeteringIdentity(provider)
 	}
 	if dir := config.NormalizeClaudeConfigDir(provider.ClaudeConfigDir); dir != "" && key == "claude" {

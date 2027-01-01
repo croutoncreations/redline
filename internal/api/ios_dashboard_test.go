@@ -22,6 +22,9 @@ func TestIOSDashboardStatusLineNeverFallsBackToNative(t *testing.T) {
 	s, db, _ := liveServer(t)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	file := filepath.Join(t.TempDir(), "status.json")
+	other := s.config.Providers["other"]
+	other.CodexAppServer = true
+	s.config.Providers["other"] = other
 	p := s.config.Providers["main"]
 	p.ClaudeStatusLineFile = file
 	s.config.Providers["main"] = p
@@ -33,7 +36,7 @@ func TestIOSDashboardStatusLineNeverFallsBackToNative(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := db.SaveSnapshot(t.Context(), decision.UsageSnapshot{
-		Account: "other", Provider: "codex", Source: "native", ObservedAt: s.now(),
+		Account: "other", Provider: "codex", Source: "native", CodexAppServer: true, ObservedAt: s.now(),
 		Weekly:             decision.UsageWindow{Remaining: .3, ResetsAt: s.now().Add(time.Hour)},
 		BankedResetDetails: []decision.BankedReset{{ID: "codex-bank", ResetsLeft: 1, Clears: []string{"weekly"}}},
 	}, nil); err != nil {
@@ -115,7 +118,7 @@ func TestIOSEfficiencyExcludesRestrictedHistoryFromTotals(t *testing.T) {
 			offset, period time.Duration
 			amount         float64
 		}{{-5 * 24 * time.Hour, 0, .9}, {-10 * time.Minute, 0, .4}, {5 * time.Minute, 7 * 24 * time.Hour, 1}} {
-			if err := db.SaveSnapshot(t.Context(), decision.UsageSnapshot{Account: account, Provider: provider, Source: "native", ObservedAt: reset.Add(reading.offset), Weekly: decision.UsageWindow{Remaining: reading.amount, ResetsAt: reset.Add(reading.period)}}, nil); err != nil {
+			if err := db.SaveSnapshot(t.Context(), decision.UsageSnapshot{Account: account, Provider: provider, Source: "native", CodexAppServer: provider == "codex", ObservedAt: reset.Add(reading.offset), Weekly: decision.UsageWindow{Remaining: reading.amount, ResetsAt: reset.Add(reading.period)}}, nil); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -165,5 +168,85 @@ func TestIOSManualFiresalesRejectRestrictedStartStopAndHideActive(t *testing.T) 
 	}
 	if w := request("DELETE", "other", ""); w.Code != 204 {
 		t.Fatalf("stop allowed: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestAndroidScopeFiltersCollectorsAcrossAccounts(t *testing.T) {
+	s, db, _ := liveServer(t)
+	for _, id := range []string{"work", "private"} {
+		s.config.Providers[id] = config.Provider{Provider: "codex", CodexAppServer: true}
+		snap := decision.UsageSnapshot{Account: id, Provider: "codex", Source: "native", CodexAppServer: id == "work", ObservedAt: s.now(), Weekly: decision.UsageWindow{Remaining: .4, ResetsAt: s.now().Add(time.Hour)}, BankedResetDetails: []decision.BankedReset{{ID: id + "-bank", ResetsLeft: 1, Clears: []string{"weekly"}}}}
+		if err := db.SaveSnapshot(t.Context(), snap, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.config.Providers["console"] = config.Provider{Provider: config.ProviderAPICredits, Label: "hidden-console"}
+	// A desktop-only sale must neither appear on Android nor accept changes there.
+	if _, _, err := db.StartManualFiresale(t.Context(), "console", s.now(), s.now().Add(time.Hour), "owner", nil); err != nil {
+		t.Fatal(err)
+	}
+	if w := send(t, s, "GET", "/v1/android/firesales", ""); w.Code != 200 || strings.Contains(w.Body.String(), "console") || !strings.Contains(w.Body.String(), `"account":"work"`) {
+		t.Fatalf("firesales: %d %s", w.Code, w.Body.String())
+	}
+	if w := send(t, s, "POST", "/v1/android/firesales", `{"account":"console","until":"15m"}`); w.Code != 404 {
+		t.Fatalf("start hidden: %d", w.Code)
+	}
+	if w := send(t, s, "DELETE", "/v1/android/firesales/console", ""); w.Code != 404 {
+		t.Fatalf("stop hidden: %d", w.Code)
+	}
+	if w := send(t, s, "GET", "/v1/firesales", ""); !strings.Contains(w.Body.String(), "hidden-console") {
+		t.Fatal("desktop sale lost")
+	}
+	for _, scope := range []string{"android", "ios"} {
+		w := send(t, s, "GET", "/v1/"+scope+"/dashboard?fields=providers,scheduler", "")
+		b := w.Body.String()
+		if w.Code != 200 || strings.Contains(b, "private-bank") || strings.Contains(b, "hidden-console") || strings.Contains(b, `"id":"reset"`) || !strings.Contains(b, "work-bank") || !strings.Contains(b, `"id":"private"`) {
+			t.Fatalf("bad %s scope: %s", scope, b)
+		}
+		if scope == "android" && (!strings.Contains(b, `"id":"main"`) || !strings.Contains(b, `"scheduler"`)) {
+			t.Fatal("lost Android account or scheduler")
+		}
+	}
+	if w := send(t, s, "GET", "/v1/dashboard?fields=providers", ""); !strings.Contains(w.Body.String(), "private-bank") {
+		t.Fatal("desktop data lost")
+	}
+}
+
+func TestAndroidScopeClaudeProfileGuidance(t *testing.T) {
+	s, _, _ := liveServer(t)
+	s.config.Providers["secondary"] = config.Provider{Provider: "claude", ClaudeConfigDir: "/private/example-profile"}
+	for _, path := range []string{"/v1/accounts", "/v1/android/accounts"} {
+		w := send(t, s, "GET", path, "")
+		if w.Code != 200 || !strings.Contains(w.Body.String(), "secondary") || strings.Contains(w.Body.String(), "example-profile") != (path == "/v1/accounts") {
+			t.Fatalf("incorrect profile visibility for %s (status %d)", path, w.Code)
+		}
+	}
+}
+
+// Android gets no profile path, but still has to learn that the account is not
+// the computer's default Claude login.
+func TestAndroidScopeSaysWhichAccountsAreClaudeProfiles(t *testing.T) {
+	s, _, _ := liveServer(t)
+	s.config.Providers["default-login"] = config.Provider{Provider: "claude"}
+	s.config.Providers["secondary"] = config.Provider{Provider: "claude", ClaudeConfigDir: "/private/example-profile"}
+	w := send(t, s, "GET", "/v1/android/accounts", "")
+	if w.Code != 200 || strings.Contains(w.Body.String(), "example-profile") {
+		t.Fatalf("accounts: %d %s", w.Code, w.Body.String())
+	}
+	var response struct {
+		Accounts []struct {
+			ID            string `json:"id"`
+			ClaudeProfile bool   `json:"claude_profile"`
+		} `json:"accounts"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, a := range response.Accounts {
+		got[a.ID] = a.ClaudeProfile
+	}
+	if !got["secondary"] || got["default-login"] {
+		t.Fatalf("claude_profile = %v", got)
 	}
 }

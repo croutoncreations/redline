@@ -666,6 +666,29 @@ test('back button returns to runs list', async ({ page }) => {
   await expect(page.locator('[data-testid="run-item-run-1"]')).toBeVisible();
 });
 
+test('keyboard focus follows a run into its detail and back to the list', async ({ page }) => {
+  await loadMobileDashboard(page);
+  await page.locator('#m-tab-runs').click();
+  const item = page.locator('[data-testid="run-item-run-1"]');
+  await item.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#m-run-back')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(item).toBeFocused();
+});
+
+test('a live update keeps keyboard focus on the focused run', async ({ page }) => {
+  const state = await loadMobileDashboard(page);
+  await page.locator('#m-tab-runs').click();
+  const item = page.locator('[data-testid="run-item-run-1"]');
+  await item.focus();
+  await page.evaluate(d => window.__redlineEventSources[0].emit('dashboard', d), state.dashboard);
+  await expect(item).toBeFocused();
+  // A run that has left the list hands focus to the Runs tab, not the page body.
+  await page.evaluate(d => window.__redlineEventSources[0].emit('dashboard', d), { ...state.dashboard, runs: [] });
+  await expect(page.locator('#m-tab-runs')).toBeFocused();
+});
+
 // ── Service worker / API isolation ────────────────────────────────────────────
 const fs = require('node:fs');
 const path = require('node:path');

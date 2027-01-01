@@ -20,12 +20,12 @@ func (d *DB) ListSnapshots(ctx context.Context, account, provider string, limit 
 	rows, err := d.db.QueryContext(ctx, `SELECT id, provider_account_id, provider, observed_at, short_remaining,
 short_resets_at, weekly_remaining, weekly_resets_at, source, confidence,
 banked_resets, banked_resets_expire_at, short_window_unavailable, short_window_not_started,
-banked_resets_expiries, plan, source_stale, weekly_unavailable, banked_reset_details, credits
+banked_resets_expiries, plan, source_stale, weekly_unavailable, banked_reset_details, credits, codex_app_server
 FROM (
     SELECT id, provider_account_id, provider, observed_at, short_remaining, short_resets_at,
            weekly_remaining, weekly_resets_at, source, confidence,
            banked_resets, banked_resets_expire_at, short_window_unavailable, short_window_not_started,
-           banked_resets_expiries, plan, source_stale, weekly_unavailable, banked_reset_details, credits
+           banked_resets_expiries, plan, source_stale, weekly_unavailable, banked_reset_details, credits, codex_app_server
     FROM usage_snapshots WHERE provider_account_id = ? AND provider = ?
     ORDER BY observed_at DESC, id DESC LIMIT ?
 ) ORDER BY observed_at ASC, id ASC`, account, provider, limit)
@@ -49,7 +49,7 @@ FROM (
 			&snapshot.Weekly.Remaining, &weeklyReset, &snapshot.Source, &snapshot.Confidence,
 			&bankedResets, &bankedResetsExpireAt, &snapshot.ShortWindowUnavailable,
 			&snapshot.ShortWindowNotStarted, &bankedResetsExpiries, &snapshot.Plan, &snapshot.SourceStale,
-			&snapshot.WeeklyUnavailable, &bankedResetDetails, &credits,
+			&snapshot.WeeklyUnavailable, &bankedResetDetails, &credits, &snapshot.CodexAppServer,
 		); err != nil {
 			return nil, fmt.Errorf("scan usage snapshot: %w", err)
 		}

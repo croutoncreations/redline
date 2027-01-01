@@ -47,16 +47,17 @@ func (j job) answer(result outcome) {
 
 type Dispatcher struct {
 	// AllowIOS is installed by the desktop before dispatch begins.
-	AllowIOS  func(context.Context, domain.NotificationEvent) bool
-	store     Store
-	issuer    string
-	transport Transport
-	logger    *log.Logger
-	ctx       context.Context
-	cancel    context.CancelFunc
-	mu        sync.Mutex
-	queue     chan job
-	pending   map[string]bool
+	AllowMobile func(domain.NotificationEvent) bool
+	AllowIOS    func(context.Context, domain.NotificationEvent) bool
+	store       Store
+	issuer      string
+	transport   Transport
+	logger      *log.Logger
+	ctx         context.Context
+	cancel      context.CancelFunc
+	mu          sync.Mutex
+	queue       chan job
+	pending     map[string]bool
 	// inFlight marks devices whose wake is being sent. A delivery that
 	// arrives then may postdate the device's fetch, so it records one
 	// follow-up wake instead of being dropped. A waited dispatch always
@@ -167,6 +168,9 @@ func (d *Dispatcher) dispatch(ctx context.Context, id int64, event, topic string
 		result.Configured = false
 		return result
 	}
+	if d.AllowMobile != nil && !d.AllowMobile(detail) {
+		return result
+	}
 	registrations, err := d.store.ActivePushRegistrations(ctx, d.issuer)
 	if err != nil {
 		d.logger.Printf("push wake skipped for %s: list push registrations: %v", hint.describe(), err)
@@ -245,6 +249,32 @@ func (d *Dispatcher) dispatch(ctx context.Context, id int64, event, topic string
 	}
 	return result
 }
+
+// FCM can reject a wake sent immediately after the SDK issues a new token.
+// Hold only the remainder of this short registration window, never retry a
+// rejected token, and recheck rotation, revocation and mutes before sending.
+const fcmRegistrationWindow = 2 * time.Second
+
+func (d *Dispatcher) readyRegistration(ctx context.Context, id string) (store.PushRegistration, bool, error) {
+	for {
+		r, active, err := d.store.ActivePushRegistration(ctx, d.issuer, id)
+		if err != nil || !active || r.Platform != "android" || r.Provider != "fcm" {
+			return r, active, err
+		}
+		age := time.Since(r.UpdatedAt)
+		if age < 0 || age >= fcmRegistrationWindow {
+			return r, true, nil
+		}
+		timer := time.NewTimer(fcmRegistrationWindow - age)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return store.PushRegistration{}, false, ctx.Err()
+		}
+	}
+}
+
 func (d *Dispatcher) worker() {
 	defer d.workers.Done()
 	for item := range d.queue {
@@ -258,8 +288,10 @@ func (d *Dispatcher) worker() {
 			// Re-resolve at send time: while queued, the session may have been
 			// revoked or rotated out (skip), or the device may have refreshed
 			// its token (send to the current one; wakes are coalesced per device).
-			r, active, err := d.store.ActivePushRegistration(ctx, d.issuer, item.registration.DeviceSessionID)
+			r, active, err := d.readyRegistration(ctx, item.registration.DeviceSessionID)
 			switch {
+			case errors.Is(err, context.Canceled) && d.ctx.Err() != nil:
+				// Normal shutdown while a registration was settling.
 			case err != nil:
 				d.logger.Printf("push wake failed for %s to device %s: look up push registration: %v",
 					item.hint.describe(), item.registration.DeviceSessionID, err)

@@ -66,7 +66,9 @@ type AllowanceWindow struct {
 }
 
 type UsageSnapshot struct {
-	Provider string `json:"provider"`
+	// CodexAppServer is trusted collector provenance, never set by decoding a wire payload.
+	CodexAppServer bool   `json:"-"`
+	Provider       string `json:"provider"`
 	// Account is the Redline provider account (config key) the numbers were
 	// collected for. Empty only on rows written before accounts were
 	// recorded; such rows are shown for an account only when it is the sole
@@ -944,7 +946,9 @@ func evaluatePace(in Input) Result {
 		result.UnlockedTier = tierForPaceGap(paceGap)
 		return result
 	}
-	if threshold := firstMatchingThreshold(in, in.WeeklyOnlyPaceThresholds); threshold != nil {
+	// An untouched five-hour window has no reset to make slots from, so it is
+	// paced here too, but the account does have one.
+	if threshold := firstMatchingThreshold(in, in.WeeklyOnlyPaceThresholds); threshold != nil && !in.Snapshot.ShortWindowNotStarted {
 		result.Decision = Admit
 		result.Reason = "weekly remaining meets weekly-only pace threshold"
 		result.MatchedPaceThreshold = threshold

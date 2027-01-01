@@ -100,7 +100,7 @@ fun EfficiencyScreen(
             RangeControl(state.range, onSelectRange)
             when {
                 state.notSupported -> EfficiencyMessage(
-                    "Efficiency needs a newer Redline on your Mac. Update Redline on your Mac to see " +
+                    "Update Redline on your computer to see " +
                         "how much of each allowance was used.",
                     onRetry = onRefresh,
                 )
