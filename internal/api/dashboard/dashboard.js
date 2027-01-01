@@ -1392,10 +1392,13 @@ function renderHealth(health, attempts) {
 // The live stream redraws lists every few seconds. A focused control is found again
 // by what it acts on, so its replacement can take the keyboard focus back.
 const focusAttributes = ['data-run','data-task','data-task-row','data-job','data-account','data-cursor','data-more','data-show-more','data-failure-logs','data-failure-retry'];
+// The account panel is rebuilt on every update, and its controls carry no record ids.
+const panelFocusAttributes = ['id','data-primer-configure','data-provider-concurrency-reset','data-help','aria-label','href'];
 function focusSelector(element) {
   const container = element?.parentElement?.closest('[id]');
   if (!container) return '';
-  const name = focusAttributes.find(attribute => element.hasAttribute(attribute));
+  const attributes = element.closest('#sheetBody') ? [...focusAttributes, ...panelFocusAttributes] : focusAttributes;
+  const name = attributes.find(attribute => element.hasAttribute(attribute));
   const tile = element.matches('.provider-trigger') && element.closest('[data-provider-id]');
   let target = '';
   if (name) target = `[${name}="${CSS.escape(element.getAttribute(name))}"]`;
@@ -1410,15 +1413,22 @@ function keepingFocus(draw) {
   if (selector && !element.isConnected) document.querySelector(selector)?.focus({preventScroll:true});
 }
 // A dialog hands focus back to its opener, which a redraw may have replaced meanwhile.
-let pageFocus = null;
+// The account panel is itself a dialog that opens further dialogs.
+let pageFocus = null, panelFocus = null;
 document.addEventListener('focusin', event => {
-  if (!event.target.closest('dialog')) pageFocus = {element: event.target, selector: focusSelector(event.target)};
+  const dialog = event.target.closest('dialog');
+  const focused = {element: event.target, selector: focusSelector(event.target)};
+  if (!dialog) pageFocus = focused;
+  else if (dialog.id === 'accountSheet') panelFocus = focused;
 });
 document.addEventListener('close', () => {
-  // Focus may still be reported inside the closed dialog, or already on the body.
+  const open = document.querySelector('dialog[open]');
+  if (open && open.id !== 'accountSheet') return;
+  // Focus may still be reported inside the closed dialog, or already on the body or panel.
   const active = document.activeElement;
-  if (document.querySelector('dialog[open]') || (active !== document.body && !active.closest('dialog'))) return;
-  if (pageFocus?.selector && !pageFocus.element.isConnected) document.querySelector(pageFocus.selector)?.focus({preventScroll:true});
+  if (active !== document.body && active !== open && !active.closest('dialog:not([open])')) return;
+  const last = open ? panelFocus : pageFocus;
+  if (last?.selector && !last.element.isConnected) document.querySelector(last.selector)?.focus({preventScroll:true});
 }, true);
 function render(data) { keepingFocus(() => draw(data)); applyDashboardRoute(); }
 function draw(data) {
@@ -1595,7 +1605,9 @@ function formattedLogLine(line) {
   }
   if (type === 'result') {
     const usage = logUsage(event.usage);
-    const result = typeof event.result === 'string' ? event.result : event.subtype || 'complete';
+    // Claude's error results carry `errors` instead of `result`.
+    const errors = Array.isArray(event.errors) ? event.errors.join('\n') : '';
+    const result = typeof event.result === 'string' ? event.result : errors || event.subtype || 'complete';
     const cost = event.total_cost_usd != null ? ` · $${Number(event.total_cost_usd).toFixed(4)}` : '';
     return `RESULT · ${title(event.subtype || event.terminal_reason || 'complete')}\n${result}${usage ? `\n${usage}${cost}` : cost}`;
   }
@@ -2581,6 +2593,13 @@ function setHarnessControl(selected='') {
   $('#profile-harness').value = selected || preferredHarness();
   if (!$('#profile-harness').value) $('#profile-harness').value = 'command';
 }
+// The form only sets up isolated sessions, but the API and MCP can also store
+// "persistent". Listing the stored mode keeps a save from sending it back blank.
+function setSessionModeControl(selected='isolated') {
+  $('#profile-session-mode').innerHTML = '<option value="isolated">New isolated session per run</option>'
+    + (selected === 'isolated' ? '' : `<option value="${escapeHTML(selected)}">${escapeHTML(selected)} session</option>`);
+  $('#profile-session-mode').value = selected;
+}
 function setModelControl(harness, selected='default') {
   const options = suggestedModels(harness), known = options.some(option => option.value === selected);
   $('#profile-model-choice').innerHTML = options.map(option => `<option value="${escapeHTML(option.value)}">${escapeHTML(option.label)}</option>`).join('') + '<option value="__other__">Other model…</option>';
@@ -2649,7 +2668,7 @@ function updateHarnessFields(selectedModelValue) {
 function resetProfileForm() {
   ++profileFormSeq; clearHermesDiscovery(); editingProfile = ''; workspaceBeforeMuse = ''; $('#profile-form').reset(); $('#profile-id').disabled = false; $('#profile-id').value = '';
   $('#profile-provider').innerHTML = providerAccounts.map(id => `<option value="${escapeHTML(id)}">${escapeHTML(id)}</option>`).join('');
-  setHarnessControl(preferredHarness()); $('#profile-workspace').value = 'git-worktree'; $('#profile-budget-group').value = ''; $('#profile-context-concurrency').value = 1;
+  setHarnessControl(preferredHarness()); $('#profile-workspace').value = 'git-worktree'; $('#profile-budget-group').value = ''; $('#profile-context-concurrency').value = 1; setSessionModeControl();
   updateHarnessFields(preferredModel($('#profile-harness').value)); updateProfileExample(); populateRepositoryChoices(); $('#delete-profile').hidden = true; showProfileError(''); renderProfiles();
 }
 async function openProfiles() {
@@ -2671,11 +2690,12 @@ async function editProfile(id) {
     $('#profile-cleanup').value = profile.cleanup_policy || ''; $('#profile-require-clean').checked = !!profile.require_clean;
     $('#profile-harness-command').value = profile.harness_command || ''; $('#profile-harness-args').value = (profile.harness_args || []).join('\n'); $('#profile-workspace-args').value = (profile.workspace_args || []).join('\n');
     $('#profile-prepare').value = profile.prepare_command || ''; $('#profile-finalize').value = profile.finalize_command || ''; $('#profile-on-usage-limit').value = profile.on_usage_limit_command || ''; $('#profile-retry-usage-limit').checked = !!profile.retry_after_usage_limit; $('#delete-profile').hidden = false; renderProfiles();
+    setSessionModeControl();
     if (profile.harness_type === 'hermes') {
       const context = agentContexts.find(item => item.id === profile.agent_context_id);
       if (context) {
         $('#profile-runtime-connection').value = context.runtime_connection_id;
-        $('#profile-session-mode').value = context.session_mode || 'isolated';
+        setSessionModeControl(context.session_mode || 'isolated');
         $('#profile-context-concurrency').value = context.max_concurrent_runs || 1;
         await discoverSelectedHermes(context.profile,context.project,profile.model || 'default');
       }
