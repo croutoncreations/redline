@@ -107,6 +107,14 @@ func usesCodexHome(provider config.Provider) bool {
 		config.MeteringIdentity(provider) != "default:codex"
 }
 
+// signInCodexHome is the codex_home guidance names; the default login's needs none.
+func signInCodexHome(provider config.Provider) string {
+	if usesCodexHome(provider) {
+		return provider.CodexHome
+	}
+	return ""
+}
+
 // displayCodexHome shows a codex_home with the home folder as "~". It is not
 // trimmed like a Claude profile: the collector passes it to Codex unchanged.
 func displayCodexHome(dir string) string {
@@ -213,7 +221,7 @@ func (s *Server) accountsSnapshot() (accountsResponse, error) {
 			ClaudeConfigDir: displayProfileDir(provider.ClaudeConfigDir), ClaudeProfile: displayProfileDir(provider.ClaudeConfigDir) != "", AntigravityPool: provider.EffectiveAntigravityPool(),
 			WeeklyPolicy: provider.WeeklyPolicy, SessionReserve: provider.SessionReserve,
 			CodexProfile: usesCodexHome(provider),
-			SignIn:       signInGuidance(provider.Provider, provider.OpenUsageCard, cmp.Or(provider.ClaudeConfigDir, provider.CodexHome))}
+			SignIn:       signInGuidance(provider.Provider, provider.OpenUsageCard, cmp.Or(provider.ClaudeConfigDir, signInCodexHome(provider)))}
 		if s.cfg().ManagedAccounts[id] {
 			view.Origin = "managed"
 			account, stillSaved := savedByID[id]
@@ -245,7 +253,7 @@ func (s *Server) accountsSnapshot() (accountsResponse, error) {
 			ClaudeConfigDir: displayProfileDir(account.ClaudeConfigDir), ClaudeProfile: displayProfileDir(account.ClaudeConfigDir) != "", AntigravityPool: provider.EffectiveAntigravityPool(),
 			WeeklyPolicy: account.WeeklyPolicy, SessionReserve: account.SessionReserve,
 			CodexProfile: usesCodexHome(provider),
-			SignIn:       signInGuidance(provider.Provider, account.OpenUsageCard, cmp.Or(account.ClaudeConfigDir, account.CodexHome))}
+			SignIn:       signInGuidance(provider.Provider, account.OpenUsageCard, cmp.Or(account.ClaudeConfigDir, signInCodexHome(provider)))}
 		_, wasDisabledAtStart := s.cfg().DisabledAccounts[account.ID]
 		switch {
 		case !account.Disabled && wasDisabledAtStart:

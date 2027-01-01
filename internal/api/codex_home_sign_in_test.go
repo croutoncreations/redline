@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -11,7 +12,11 @@ import (
 // A codex_home names a login of its own. Plain `codex login` signs in the
 // default one instead, which leaves this account signed out.
 func TestCodexHomeAccountSignInNamesItsOwnLogin(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
 	s, _, _ := liveServer(t)
+	// An explicit spelling of ~/.codex is the default login, not a codex_home.
+	s.config.Providers["codex-default"] = config.Provider{Provider: "codex", CodexAppServer: true, CodexHome: filepath.Join(home, ".codex")}
 	s.config.Providers["codex-work"] = config.Provider{Provider: "codex", CodexAppServer: true, CodexHome: "/private/example homes/work"}
 	s.config.Providers["codex-space"] = config.Provider{Provider: "codex", CodexAppServer: true, CodexHome: "/private/example/work "}
 	s.config.Providers["codex-plain"] = config.Provider{Provider: "codex", CodexAppServer: true}
@@ -35,14 +40,14 @@ func TestCodexHomeAccountSignInNamesItsOwnLogin(t *testing.T) {
 		for _, a := range response.Accounts {
 			signIn[a.ID], profile[a.ID] = a.SignIn, a.CodexProfile
 		}
-		if !profile["codex-work"] || profile["codex-plain"] {
+		if !profile["codex-work"] || profile["codex-plain"] || profile["codex-default"] {
 			t.Errorf("%s: codex_profile = %v", scope, profile)
 		}
 		if strings.Contains(signIn["codex-work"], "`codex login`") {
 			t.Errorf("%s: guidance signs in the default login: %q", scope, signIn["codex-work"])
 		}
-		if !strings.Contains(signIn["codex-plain"], "`codex login`") {
-			t.Errorf("%s: default login guidance = %q", scope, signIn["codex-plain"])
+		if plain := signIn["codex-plain"] + signIn["codex-default"]; strings.Count(plain, "with `codex login`") != 2 {
+			t.Errorf("%s: default login guidance = %q", scope, plain)
 		}
 		// The computer names the directory; a phone is never sent it.
 		if scope == "/v1" {
