@@ -5,7 +5,7 @@ go 1.26.12
 require (
 	github.com/coder/websocket v1.8.17
 	github.com/flynn/noise v1.1.0
-	github.com/godbus/dbus/v5 v5.2.2
+	github.com/godbus/dbus/v5 v5.2.4
 	github.com/google/uuid v1.6.0
 	github.com/mattn/go-isatty v0.0.24
 	github.com/modelcontextprotocol/go-sdk v1.9.1
