@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -43,6 +44,9 @@ type accountView struct {
 	// ClaudeProfile says the account reads such a profile rather than the
 	// default login. It stays when the directory is withheld from a phone.
 	ClaudeProfile bool `json:"claude_profile,omitempty"`
+	// CodexProfile says the account reads a codex_home rather than the
+	// default Codex login. The directory itself is not listed.
+	CodexProfile bool `json:"codex_profile,omitempty"`
 	// AntigravityPool is the Antigravity model group the account tracks.
 	AntigravityPool string `json:"antigravity_pool,omitempty"`
 	// Origin is "managed" for accounts Redline can edit, and "config" for
@@ -95,7 +99,14 @@ type accountRequest struct {
 // errProfileOverHTTP is the refusal for a claude_config_dir sent to the API.
 var errProfileOverHTTP = "claude_config_dir can only be set on the computer running Redline, with `redline account add-profile`"
 
+// usesCodexHome reports a codex_home that is not just the default login's.
+func usesCodexHome(provider config.Provider) bool {
+	return strings.EqualFold(provider.Provider, "codex") && provider.CodexHome != "" &&
+		config.MeteringIdentity(provider) != "default:codex"
+}
+
 // signInGuidance is the owner-facing setup text for a provider account.
+// profileDir is its Claude Code profile or Codex home, when it has one.
 func signInGuidance(provider, card string, profileDir ...string) string {
 	switch strings.ToLower(provider) {
 	case "muse":
@@ -117,6 +128,11 @@ func signInGuidance(provider, card string, profileDir ...string) string {
 			"(OpenUsage › Settings › Accounts), then run `redline account discover claude` to confirm the card reports usage. " +
 			"Redline never asks for a password or token."
 	case "codex":
+		if len(profileDir) > 0 && strings.TrimSpace(profileDir[0]) != "" {
+			dir := config.DisplayClaudeConfigDir(profileDir[0])
+			return "Uses the Codex login in " + dir + " on the computer running Redline. " +
+				"Sign in there yourself with `CODEX_HOME=" + notification.ShellPath(dir) + " codex login`."
+		}
 		return "Uses the Codex login on the computer running Redline. Sign in there yourself with `codex login`."
 	case config.ProviderAntigravity:
 		return "Reads Google Antigravity quota through the agy CLI signed in on the computer running Redline (`agy usage --json`). " +
@@ -183,7 +199,8 @@ func (s *Server) accountsSnapshot() (accountsResponse, error) {
 			OpenUsageURL: provider.OpenUsageURL, OpenUsageCard: provider.OpenUsageCard, Origin: "config", Running: true,
 			ClaudeConfigDir: displayProfileDir(provider.ClaudeConfigDir), ClaudeProfile: displayProfileDir(provider.ClaudeConfigDir) != "", AntigravityPool: provider.EffectiveAntigravityPool(),
 			WeeklyPolicy: provider.WeeklyPolicy, SessionReserve: provider.SessionReserve,
-			SignIn: signInGuidance(provider.Provider, provider.OpenUsageCard, provider.ClaudeConfigDir)}
+			CodexProfile: usesCodexHome(provider),
+			SignIn:       signInGuidance(provider.Provider, provider.OpenUsageCard, cmp.Or(provider.ClaudeConfigDir, provider.CodexHome))}
 		if s.cfg().ManagedAccounts[id] {
 			view.Origin = "managed"
 			account, stillSaved := savedByID[id]
@@ -214,7 +231,8 @@ func (s *Server) accountsSnapshot() (accountsResponse, error) {
 			OpenUsageURL: account.OpenUsageURL, OpenUsageCard: account.OpenUsageCard, Origin: "managed", Disabled: account.Disabled,
 			ClaudeConfigDir: displayProfileDir(account.ClaudeConfigDir), ClaudeProfile: displayProfileDir(account.ClaudeConfigDir) != "", AntigravityPool: provider.EffectiveAntigravityPool(),
 			WeeklyPolicy: account.WeeklyPolicy, SessionReserve: account.SessionReserve,
-			SignIn: signInGuidance(provider.Provider, account.OpenUsageCard, account.ClaudeConfigDir)}
+			CodexProfile: usesCodexHome(provider),
+			SignIn:       signInGuidance(provider.Provider, account.OpenUsageCard, cmp.Or(account.ClaudeConfigDir, account.CodexHome))}
 		_, wasDisabledAtStart := s.cfg().DisabledAccounts[account.ID]
 		switch {
 		case !account.Disabled && wasDisabledAtStart:
@@ -728,11 +746,19 @@ func (response accountsResponse) forIOS() accountsResponse {
 	for _, a := range response.Accounts {
 		if !desktopOnlyUsage(config.Provider{Provider: a.Provider}) {
 			a.LastError = ""
+			a.withholdCodexHome()
 			visible.Accounts = append(visible.Accounts, a)
 			visible.RestartRequired = visible.RestartRequired || a.Pending != ""
 		}
 	}
 	return visible
+}
+
+// A phone is never sent a profile directory, including inside the guidance.
+func (a *accountView) withholdCodexHome() {
+	if a.CodexProfile {
+		a.SignIn = "Sign in to this Codex account on the computer running Redline."
+	}
 }
 
 func androidAccountVisible(provider string) bool {
@@ -754,6 +780,7 @@ func (response accountsResponse) forAndroid() accountsResponse {
 			a.Status = ""
 			a.SignIn = "Sign in to this Claude account on the computer running Redline."
 		}
+		a.withholdCodexHome()
 		visible.Accounts = append(visible.Accounts, a)
 		visible.RestartRequired = visible.RestartRequired || a.Pending != ""
 	}

@@ -163,3 +163,29 @@ func TestAccountsDoNotCallAClaudeProfileTheDefaultLogin(t *testing.T) {
 		}
 	}
 }
+
+// A codex_home is a separate login, so the row must not say it reads the
+// default one.
+func TestAccountsDoNotCallACodexHomeTheDefaultLogin(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"accounts": [
+			{"id": "codex", "provider": "codex", "origin": "managed"},
+			{"id": "codex-work", "provider": "codex", "origin": "managed", "codex_profile": true}
+		]}`)
+	}))
+	defer server.Close()
+	raw, err := core.NewClient(server.URL, "token").FetchAccounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var view core.AccountsView
+	if err := json.Unmarshal([]byte(raw), &view); err != nil {
+		t.Fatal(err)
+	}
+	if got := view.Accounts[0].Reads; got != "Default Codex login on the computer" {
+		t.Errorf("default account reads %q", got)
+	}
+	if got := view.Accounts[1].Reads; got != "Separate Codex home on the computer" {
+		t.Errorf("codex_home account reads %q", got)
+	}
+}
