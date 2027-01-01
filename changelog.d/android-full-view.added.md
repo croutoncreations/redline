@@ -1,0 +1,1 @@
+- Android: internal (prerelease) and personal builds can show every account your computer tracks, with a **Show all accounts** switch in Settings. Public builds are unchanged.
