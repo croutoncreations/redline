@@ -159,7 +159,7 @@ internal fun PushSettings(push: PushClient, newlyPaired: Boolean, open: Boolean,
                     else OutlinedButton(enabled = !working, onClick = {
                         scope.launch {
                             working = true; message = null
-                            try { push.sendTestNotification(); message = "Test notification sent" }
+                            try { push.sendTestNotification(); message = "Test requested. Check your notifications." }
                             catch (error: Exception) {
                                 if (error is CancellationException) throw error
                                 if (push.isForbidden(error)) testForbidden = true else message = "Couldn't send test: ${error.message ?: "desktop unreachable"}"
