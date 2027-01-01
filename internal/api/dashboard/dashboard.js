@@ -1595,7 +1595,9 @@ function formattedLogLine(line) {
   }
   if (type === 'result') {
     const usage = logUsage(event.usage);
-    const result = typeof event.result === 'string' ? event.result : event.subtype || 'complete';
+    // Claude's error results carry `errors` instead of `result`.
+    const errors = Array.isArray(event.errors) ? event.errors.join('\n') : '';
+    const result = typeof event.result === 'string' ? event.result : errors || event.subtype || 'complete';
     const cost = event.total_cost_usd != null ? ` · $${Number(event.total_cost_usd).toFixed(4)}` : '';
     return `RESULT · ${title(event.subtype || event.terminal_reason || 'complete')}\n${result}${usage ? `\n${usage}${cost}` : cost}`;
   }
