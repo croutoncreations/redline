@@ -184,7 +184,9 @@ running Redline, and the API refuses to create API credits accounts.
 
 A provider with `run_login_unknown` set never dispatches work, whatever its latest decision
 says: it reads a non-default OpenUsage card, and a run would start as the default login. The
-field is the sentence to show. Its scheduler decisions have mode `login_unknown`. See
+field is the sentence to show. Its scheduler decisions have mode `login_unknown`, and the
+dashboard's `latest_decision` for it is always `WAIT` in that mode, with the same sentence as
+`reason` and no `latest_decision_at`. See
 [scheduling](scheduling.md#openusage-cards-and-run-logins).
 
 ## Endpoints
