@@ -300,42 +300,32 @@ func TestStreamUsageSkipsMalformedFrames(t *testing.T) {
 // rate forever. Retrying every two seconds indefinitely is a battery and data
 // drain, and it puts load on the very machine that is already unwell.
 func TestStreamUsageBacksOffBetweenAttempts(t *testing.T) {
-	now := time.Date(2026, 9, 2, 12, 0, 0, 0, time.UTC)
-	var attempts []time.Time
-	var mu sync.Mutex
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		attempts = append(attempts, time.Now())
-		mu.Unlock()
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-	defer server.Close()
+	// A fake clock and an in-memory transport, so the gaps are the retry delays
+	// alone. On a real clock the first gap also held connection setup, which on
+	// a busy machine outlasted the later delays.
+	synctest.Test(t, func(t *testing.T) {
+		client := NewClient("https://desktop.test", "token")
+		var attempts []time.Time
+		client.httpClient.Transport = streamTransport(func(*http.Request) (*http.Response, error) {
+			attempts = append(attempts, time.Now())
+			return &http.Response{StatusCode: http.StatusInternalServerError, Body: http.NoBody}, nil
+		})
+		stream := client.StreamUsageWithBackoff(&recorder{}, 20)
+		defer stream.Stop()
 
-	client := NewClientWithClock(server.URL, "token", fixedClock(now))
-	stream := client.StreamUsageWithBackoff(&recorder{}, 20)
-	defer stream.Stop()
+		// Long enough for the first three delays and no more.
+		time.Sleep(140 * time.Millisecond)
+		synctest.Wait()
 
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		mu.Lock()
-		count := len(attempts)
-		mu.Unlock()
-		if count >= 4 {
-			break
+		if len(attempts) != 4 {
+			t.Fatalf("attempts = %d, want 4", len(attempts))
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-
-	mu.Lock()
-	defer mu.Unlock()
-	if len(attempts) < 4 {
-		t.Fatalf("expected several attempts, got %d", len(attempts))
-	}
-	first := attempts[1].Sub(attempts[0])
-	later := attempts[3].Sub(attempts[2])
-	if later <= first {
-		t.Errorf("delay must grow: first gap %s, later gap %s", first, later)
-	}
+		for i, want := range []time.Duration{20 * time.Millisecond, 40 * time.Millisecond, 80 * time.Millisecond} {
+			if got := attempts[i+1].Sub(attempts[i]); got != want {
+				t.Errorf("delay before attempt %d = %s, want %s", i+2, got, want)
+			}
+		}
+	})
 }
 
 // A frame the reader cannot buffer will be just as unreadable next time, so
