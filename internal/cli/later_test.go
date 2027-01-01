@@ -214,6 +214,31 @@ func TestLaterResolvesProfileFromRepository(t *testing.T) {
 	}
 }
 
+// A profile's repository is stored as it was typed, while Git reports the case on
+// disk. On a case-insensitive filesystem, the macOS default, both name the same
+// directory.
+func TestLaterMatchesRepositoryTypedInAnotherCase(t *testing.T) {
+	repo := gitRepo(t)
+	typed := filepath.Join(filepath.Dir(repo), strings.ToUpper(filepath.Base(repo))+"-Case")
+	onDisk := filepath.Join(filepath.Dir(typed), strings.ToLower(filepath.Base(typed)))
+	if err := os.Rename(repo, onDisk); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(typed); err != nil {
+		t.Skip("filesystem is case-sensitive")
+	}
+	api := &taskAPI{t: t, profiles: profilesJSON(t,
+		map[string]any{"id": "claude-this-repo", "harness_type": "claude-code", "repository": typed})}
+	server := httptest.NewServer(api.handler())
+	defer server.Close()
+	var stdout, stderr bytes.Buffer
+	exit := cli.RunWithInput([]string{"--api", server.URL, "later", "--cwd", onDisk, "x"},
+		nil, &stdout, &stderr, time.Now)
+	if exit != 0 || api.created["execution_profile_id"] != "claude-this-repo" {
+		t.Fatalf("exit=%d stderr=%s body=%#v", exit, stderr.String(), api.created)
+	}
+}
+
 // Git hooks and `git --git-dir/--work-tree` export repository overrides that
 // outrank `git -C`. They must not redirect --profile auto to another
 // repository than the one holding --cwd.
@@ -288,6 +313,46 @@ func TestLaterRejectsArgumentsAfterStdinDash(t *testing.T) {
 		server.Close()
 		if exit == 0 || api.creates != 0 || !strings.Contains(stderr.String(), extra[0]) {
 			t.Errorf("%q after -: exit=%d creates=%d stderr=%q body=%#v", extra, exit, api.creates, stderr.String(), api.created)
+		}
+	}
+}
+
+// Flag parsing stops at the task text, so flags typed after quoted text used to
+// join it: the job was queued with the default profile and tier, and exit 0.
+func TestLaterRejectsFlagsAfterQuotedText(t *testing.T) {
+	for _, extra := range [][]string{{"--profile", "other"}, {"--tier=firesale"}, {"-json"}} {
+		api := &taskAPI{t: t, profiles: "[]"}
+		server := httptest.NewServer(api.handler())
+		var stdout, stderr bytes.Buffer
+		args := append([]string{"--api", server.URL, "later", "--profile", "p", "fix the flaky test"}, extra...)
+		exit := cli.RunWithInput(args, nil, &stdout, &stderr, time.Now)
+		server.Close()
+		if exit == 0 || api.creates != 0 || !strings.Contains(stderr.String(), extra[0]) {
+			t.Errorf("%q after text: exit=%d creates=%d stderr=%q body=%#v", extra, exit, api.creates, stderr.String(), api.created)
+		}
+	}
+}
+
+// Unquoted words, text after "--", and words that are not flags of this command
+// remain part of the task text.
+func TestLaterKeepsFlagLikeWordsInText(t *testing.T) {
+	for _, test := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"add", "a", "--json", "flag"}, "add a --json flag"},
+		{[]string{"--", "document the flag", "--tier"}, "document the flag --tier"},
+		{[]string{"run the tests with", "--race"}, "run the tests with --race"},
+		{[]string{"explain the flag", "tier"}, "explain the flag tier"},
+	} {
+		api := &taskAPI{t: t, profiles: "[]"}
+		server := httptest.NewServer(api.handler())
+		var stdout, stderr bytes.Buffer
+		args := append([]string{"--api", server.URL, "later", "--profile", "p"}, test.args...)
+		exit := cli.RunWithInput(args, nil, &stdout, &stderr, time.Now)
+		server.Close()
+		if exit != 0 || api.created["prompt"] != test.want {
+			t.Errorf("%q: exit=%d stderr=%q body=%#v", test.args, exit, stderr.String(), api.created)
 		}
 	}
 }

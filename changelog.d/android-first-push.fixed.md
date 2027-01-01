@@ -1,0 +1,1 @@
+- Android alerts now recover when the desktop loses a push registration. Redline also gives new Firebase registrations a moment to become active before sending the first alert.

@@ -744,6 +744,30 @@ func TestPauseCommandConsumesServiceAPI(t *testing.T) {
 	}
 }
 
+// --json was accepted and then dropped, so a script got the text line.
+func TestProviderControlHonorsJSON(t *testing.T) {
+	for _, control := range []string{"pause", "resume"} {
+		t.Run(control, func(t *testing.T) {
+			paused := control == "pause"
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = fmt.Fprintf(w, `{"provider_account_id":"codex-main","paused":%t}`, paused)
+			}))
+			defer server.Close()
+			var stdout, stderr bytes.Buffer
+			exit := cli.Run([]string{"--api", server.URL, control, "--provider", "codex-main", "--json"},
+				&stdout, &stderr, time.Now)
+			var got struct {
+				Account string `json:"provider_account_id"`
+				Paused  *bool  `json:"paused"`
+			}
+			if err := json.Unmarshal(stdout.Bytes(), &got); exit != 0 || err != nil ||
+				got.Account != "codex-main" || got.Paused == nil || *got.Paused != paused {
+				t.Fatalf("exit=%d err=%v stdout=%q stderr=%q", exit, err, stdout.String(), stderr.String())
+			}
+		})
+	}
+}
+
 func TestTaskDisableConsumesServiceAPI(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/tasks/review/disable" {

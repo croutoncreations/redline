@@ -316,7 +316,9 @@ func DueScheduled(settings domain.PrimerSettings, now, lastCheck time.Time) (*Sl
 // after openUntil, since a slot inside an open window is skipped. Slots
 // older than the settings are passed over, as DueScheduled passes them.
 func NextScheduled(settings domain.PrimerSettings, now time.Time, openUntil *time.Time) *Slot {
-	for _, slot := range ScheduledSlots(settings, now.Add(-FireDelay), now.Add(8*24*time.Hour)) {
+	// Two weeks and a day: a once-a-week time can fall in the hour spring
+	// forward skips, which leaves a fortnight between slots.
+	for _, slot := range ScheduledSlots(settings, now.Add(-FireDelay), now.Add(15*24*time.Hour)) {
 		if slot.Target.Before(settings.UpdatedAt) {
 			continue
 		}
