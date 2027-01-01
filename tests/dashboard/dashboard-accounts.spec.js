@@ -196,13 +196,14 @@ test('details stay a full-width panel on narrow windows, for every column', asyn
   await loadDashboard(page, { dashboard: accountsDashboard(4) });
   for (const id of ['claude-main', 'claude-seat-1']) {
     const card = page.locator(`[data-provider-id="${id}"]`);
-    await card.locator('.provider-trigger').click();
-    await page.waitForTimeout(250);
+    // Open from the keyboard: at this width the panel is fixed near the top of
+    // the window and covers the tile on hover, so a pointer click races it.
+    await card.locator('.provider-trigger').press('Enter');
+    await expect(card.locator('.provider-detail')).toBeVisible();
     const box = await card.locator('.provider-detail').boundingBox();
     expect(Math.round(box.x)).toBe(16);
     expect(Math.round(box.x + box.width)).toBe(600 - 16 - (await page.evaluate(() => window.innerWidth - document.documentElement.clientWidth)));
     await page.keyboard.press('Escape');
-    await page.mouse.move(0, 0);
     await expect(card.locator('.provider-detail')).toBeHidden();
   }
 });
