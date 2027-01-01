@@ -226,6 +226,92 @@ func TestUntrustedHostBoundsStalledChunkedBody(t *testing.T) {
 	}
 }
 
+func TestOversizedChunkedTunnelRejectsHoldSlotsUntilBodyClose(t *testing.T) {
+	server, _, srv := newGrokBotCallbackAPI(t, 2*time.Second)
+	parsed, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stalled []net.Conn
+	t.Cleanup(func() {
+		for _, conn := range stalled {
+			_ = conn.Close()
+		}
+	})
+	for i := 0; i < grokBotCallbackMaxInFlight; i++ {
+		conn, dialErr := net.DialTimeout("tcp", parsed.Host, time.Second)
+		if dialErr != nil {
+			t.Fatal(dialErr)
+		}
+		stalled = append(stalled, conn)
+		writeOversizedChunkedTunnelBody(t, conn, "random-tunnel.trycloudflare.com")
+	}
+	deadline := time.Now().Add(time.Second)
+	for len(srv.tunnelRejectSlots) < grokBotCallbackMaxInFlight {
+		if time.Now().After(deadline) {
+			t.Fatalf("tunnel reject slots=%d, want %d oversized bodies in flight", len(srv.tunnelRejectSlots), grokBotCallbackMaxInFlight)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	// The limited read finishes well before the deadline. The slot must stay
+	// held while the unfinished body is closed, or the next request is admitted.
+	time.Sleep(300 * time.Millisecond)
+	if held := len(srv.tunnelRejectSlots); held != grokBotCallbackMaxInFlight {
+		t.Fatalf("tunnel reject slots=%d after oversized bodies hit the read limit, want %d", held, grokBotCallbackMaxInFlight)
+	}
+	status := postStalledTunnelRequest(t, server.URL, "POST /v1/health HTTP/1.1\r\nHost: random-tunnel.trycloudflare.com\r\nContent-Length: 32\r\n\r\n", 800*time.Millisecond)
+	if status != http.StatusServiceUnavailable {
+		t.Fatalf("status=%d, want 503 while oversized chunked tunnel bodies are still closing", status)
+	}
+}
+
+func TestUntrustedHostBoundsOversizedChunkedBody(t *testing.T) {
+	server, _, _ := newGrokBotCallbackAPI(t, 200*time.Millisecond)
+	parsed, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := net.DialTimeout("tcp", parsed.Host, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	writeOversizedChunkedTunnelBody(t, conn, "random-tunnel.trycloudflare.com")
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("status=%d, want 403 after the oversized chunked body hits the deadline", resp.StatusCode)
+	}
+	if elapsed := time.Since(started); elapsed > 1500*time.Millisecond {
+		t.Fatalf("untrusted host waited %s for an oversized chunked body", elapsed)
+	}
+}
+
+func writeOversizedChunkedTunnelBody(t *testing.T, conn net.Conn, host string) {
+	t.Helper()
+	header := fmt.Sprintf("POST /v1/health HTTP/1.1\r\nHost: %s\r\nTransfer-Encoding: chunked\r\n\r\n", host)
+	if _, err := io.WriteString(conn, header); err != nil {
+		t.Fatal(err)
+	}
+	payload := bytes.Repeat([]byte("a"), (1<<20)+2)
+	if _, err := fmt.Fprintf(conn, "%x\r\n", len(payload)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(conn, "\r\n"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestUntrustedHostRejectsOverflowBeforeReadingBody(t *testing.T) {
 	server, _, srv := newGrokBotCallbackAPI(t, 2*time.Second)
 	for len(srv.tunnelRejectSlots) < cap(srv.tunnelRejectSlots) {

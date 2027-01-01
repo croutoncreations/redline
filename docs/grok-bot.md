@@ -36,7 +36,8 @@ At most 16 accepted callback bodies are read at once, each within a short deadli
 request that arrives when those slots are full is refused without reading the body. Any
 other request that reaches the same tunnel is refused by the host check. Those refusals
 also read the body only under that deadline and a separate in-flight limit, and they
-close the connection when the limit is full.
+close the connection when the limit is full. A refusal keeps its in-flight slot until
+the request body is closed. A body that passes the read limit closes the connection.
 
 ## Connect
 

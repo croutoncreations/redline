@@ -55,6 +55,9 @@ func (s *Server) grokBotCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.releaseGrokCallbackSlot()
+	// decodeJSON stops at its size limit. Close the body before the slot is
+	// released so the server does not drain an unfinished remainder afterward.
+	defer closePublicRequestBody(r)
 	var payload grokbot.CallbackPayload
 	if err := decodeJSON(r, &payload); err != nil {
 		writeJSON(w, http.StatusBadRequest, problem{Error: err.Error()})
@@ -137,7 +140,9 @@ func (s *Server) boundPublicTunnelReject(w http.ResponseWriter, r *http.Request)
 		closeUnadmittedCallback(w)
 		return false
 	}
-	discardCallbackBody(r)
+	// Close the body before returning so the slot stays held until the
+	// server can no longer drain an unfinished remainder after the handler.
+	closePublicRequestBody(r)
 	return true
 }
 
@@ -148,11 +153,15 @@ func closeUnadmittedCallback(w http.ResponseWriter) {
 	w.Header().Set("Connection", "close")
 }
 
-func discardCallbackBody(r *http.Request) {
-	if r.Body == nil {
+func closePublicRequestBody(r *http.Request) {
+	if r == nil || r.Body == nil {
 		return
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, (1<<20)+1))
+	// Close drains the server's short post-handler window under the deadline
+	// already set, then marks the body closed. A body that hit the read limit
+	// is unfinished, so the connection is closed instead of reused.
+	_ = r.Body.Close()
 }
 
 func (s *Server) setGrokCallbackReadDeadline(w http.ResponseWriter) error {
