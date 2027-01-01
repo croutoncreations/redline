@@ -159,6 +159,63 @@ func TestUnknownCallbackDoesNotReserveSlotWhenPoolIsFull(t *testing.T) {
 	}
 }
 
+func TestOneCallbackTokenCannotFillTheCallbackPool(t *testing.T) {
+	server, registry, srv := newGrokBotCallbackAPI(t, 2*time.Second)
+	heldToken, _, err := registry.Register("held")
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherToken, results, err := registry.Register("other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stalled []net.Conn
+	t.Cleanup(func() {
+		for _, conn := range stalled {
+			_ = conn.Close()
+		}
+	})
+	for i := 0; i < grokBotCallbackMaxInFlight; i++ {
+		conn, dialErr := net.DialTimeout("tcp", parsed.Host, time.Second)
+		if dialErr != nil {
+			t.Fatal(dialErr)
+		}
+		stalled = append(stalled, conn)
+		request := fmt.Sprintf("POST /v1/external/grok-bot/callback HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\nContent-Type: application/json\r\nContent-Length: 32\r\n\r\n", parsed.Host, heldToken)
+		if _, writeErr := io.WriteString(conn, request); writeErr != nil {
+			t.Fatal(writeErr)
+		}
+	}
+	deadline := time.Now().Add(time.Second)
+	for len(srv.grokCallbackSlots) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("replayed callback token never reserved a callback slot")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if held := len(srv.grokCallbackSlots); held != 1 {
+		t.Fatalf("callback slots=%d, want 1 for a replayed token", held)
+	}
+	resp := postGrokCallback(t, server.URL, otherToken, map[string]any{
+		"job_id": "other", "status": "completed", "summary": "accepted",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("other callback status=%d, want 200 while one token is replayed", resp.StatusCode)
+	}
+	select {
+	case payload := <-results:
+		if payload.Summary != "accepted" {
+			t.Fatalf("payload=%#v", payload)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("other callback was not delivered")
+	}
+}
+
 func TestUnknownCallbacksDoNotBlockAuthenticatedCallback(t *testing.T) {
 	server, registry, _ := newGrokBotCallbackAPI(t, 2*time.Second)
 	token, results, err := registry.Register("pending")

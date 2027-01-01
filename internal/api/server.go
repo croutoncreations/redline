@@ -149,10 +149,14 @@ type Server struct {
 	// POSTs /v1/external/grok-bot/callback with the per-job Bearer token.
 	grokCallbacks *grokbot.Registry
 	// grokCallbackSlots bounds concurrent public callback body reads.
+	// grokCallbackTokens admits one in-flight body per pending callback token,
+	// so a replayed token cannot occupy the whole pool.
 	// tunnelRejectSlots bounds concurrent body reads for other requests that
 	// arrive on the public callback tunnel and are refused before the API.
 	// grokCallbackBodyTimeout overrides the public body-read deadline in tests.
 	grokCallbackSlots       chan struct{}
+	grokCallbackTokenMu     sync.Mutex
+	grokCallbackTokens      map[string]struct{}
 	tunnelRejectSlots       chan struct{}
 	grokCallbackBodyTimeout time.Duration
 	usageSources            *usage.Manager
@@ -419,13 +423,14 @@ func newServer(
 			RelayManagedState: config.RelayManagedState{Mode: config.RelayModeOff},
 			Readiness:         config.RelayReadinessOff,
 		}),
-		mintPairingToken:  randomPairingToken,
-		artifacts:         artifacts.Reader{Root: cfg.ArtifactsDirectory()},
-		discovery:         discovery.Service{Now: now, AgyPath: configuredAgyPath(cfg)},
-		hermes:            hermes.Client{},
-		grokCallbacks:     grokbot.NewRegistry(),
-		grokCallbackSlots: make(chan struct{}, grokBotCallbackMaxInFlight),
-		tunnelRejectSlots: make(chan struct{}, grokBotCallbackMaxInFlight),
+		mintPairingToken:   randomPairingToken,
+		artifacts:          artifacts.Reader{Root: cfg.ArtifactsDirectory()},
+		discovery:          discovery.Service{Now: now, AgyPath: configuredAgyPath(cfg)},
+		hermes:             hermes.Client{},
+		grokCallbacks:      grokbot.NewRegistry(),
+		grokCallbackSlots:  make(chan struct{}, grokBotCallbackMaxInFlight),
+		grokCallbackTokens: make(map[string]struct{}),
+		tunnelRejectSlots:  make(chan struct{}, grokBotCallbackMaxInFlight),
 	}
 	if service, ok := notifier.(notification.Service); ok {
 		server.push = service.Push

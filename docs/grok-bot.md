@@ -33,7 +33,9 @@ tunnel hostnames work. Only a pending high-entropy callback token is accepted. T
 is checked before a callback slot is reserved. An unknown token is rejected and the
 connection is closed without reading the body, so those requests cannot occupy the pool.
 At most 16 accepted callback bodies are read at once, each within a short deadline. A
-request that arrives when those slots are full is refused without reading the body. Any
+pending token may hold only one of those reads, so a replayed token cannot fill the pool.
+A request that arrives when those slots are full, or while that token is already being
+read, is refused without reading the body. Any
 other request that reaches the same tunnel is refused by the host check. Those refusals
 also read the body only under that deadline and a separate in-flight limit, and they
 close the connection when the limit is full. A refusal keeps its in-flight slot until

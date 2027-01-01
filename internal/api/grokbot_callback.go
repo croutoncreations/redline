@@ -47,6 +47,15 @@ func (s *Server) grokBotCallback(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, problem{Error: "callback token rejected"})
 		return
 	}
+	// One pending token may hold only one body read. A webhook that received
+	// the token can stall that read, and a second replay is refused before it
+	// takes another slot in the shared pool.
+	if !s.acquireGrokCallbackToken(token) {
+		closeUnadmittedCallback(w)
+		writeJSON(w, http.StatusServiceUnavailable, problem{Error: "callback token already in flight"})
+		return
+	}
+	defer s.releaseGrokCallbackToken(token)
 	// Only an accepted token reserves one of the callback slots. A full pool
 	// closes the connection without reading the body.
 	if !s.acquireGrokCallbackSlot() {
@@ -55,8 +64,9 @@ func (s *Server) grokBotCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.releaseGrokCallbackSlot()
-	// decodeJSON stops at its size limit. Close the body before the slot is
-	// released so the server does not drain an unfinished remainder afterward.
+	// decodeJSON stops at its size limit. Close the body before the slot and
+	// the token are released so the server does not drain an unfinished
+	// remainder afterward.
 	defer closePublicRequestBody(r)
 	var payload grokbot.CallbackPayload
 	if err := decodeJSON(r, &payload); err != nil {
@@ -90,6 +100,28 @@ func publicGrokBotCallback(r *http.Request) bool {
 
 func (s *Server) acquireGrokCallbackSlot() bool {
 	return acquireSlot(s.grokCallbackSlots)
+}
+
+func (s *Server) acquireGrokCallbackToken(token string) bool {
+	if token == "" {
+		return false
+	}
+	s.grokCallbackTokenMu.Lock()
+	defer s.grokCallbackTokenMu.Unlock()
+	if s.grokCallbackTokens == nil {
+		s.grokCallbackTokens = make(map[string]struct{})
+	}
+	if _, busy := s.grokCallbackTokens[token]; busy {
+		return false
+	}
+	s.grokCallbackTokens[token] = struct{}{}
+	return true
+}
+
+func (s *Server) releaseGrokCallbackToken(token string) {
+	s.grokCallbackTokenMu.Lock()
+	defer s.grokCallbackTokenMu.Unlock()
+	delete(s.grokCallbackTokens, token)
 }
 
 func (s *Server) releaseGrokCallbackSlot() {
