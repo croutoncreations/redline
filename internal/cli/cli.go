@@ -1819,8 +1819,13 @@ func writeDecisionText(w io.Writer, response decisionResponse) {
 		[2]string{"Slots", fmt.Sprintf("%d", len(r.Slots))},
 		[2]string{"Maximum consumable", percent(r.MaximumConsumable)},
 		[2]string{"Calculated overflow", percent(r.Overflow)},
-		[2]string{"Decision", string(r.Decision)}, [2]string{"Reason", r.Reason},
 	)
+	// A held account is answered before usage is read. The empty snapshot's
+	// zeros, and the totals derived from it, are not readings.
+	if s.ObservedAt.IsZero() {
+		rows = [][2]string{{"Usage", "not read"}, {"Decision mode", string(r.Mode)}}
+	}
+	rows = append(rows, [2]string{"Decision", string(r.Decision)}, [2]string{"Reason", r.Reason})
 	if r.TaskSelectionReason != "" {
 		rows = append(rows, [2]string{"Task selection", r.TaskSelectionReason})
 	}

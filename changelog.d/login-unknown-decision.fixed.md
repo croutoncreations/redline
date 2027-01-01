@@ -1,0 +1,1 @@
+- The phone apps and menu-bar app no longer show an account bound to a non-default OpenUsage card as ready to run. The dashboard API now reports its latest decision as held (`WAIT`, `login_unknown`) instead of the last one recorded.

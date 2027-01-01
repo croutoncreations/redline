@@ -461,7 +461,7 @@ func TestFetchRunLogsDropsATruncatedLeadingFragment(t *testing.T) {
 		`{"type":"assistant","message":{"content":[{"type":"text","text":"Real content."}]}}`
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		payload, _ := json.Marshal(map[string]string{"content": jsonl})
+		payload, _ := json.Marshal(map[string]any{"content": jsonl, "truncated": true})
 		_, _ = w.Write(payload)
 	}))
 	defer server.Close()
@@ -477,6 +477,28 @@ func TestFetchRunLogsDropsATruncatedLeadingFragment(t *testing.T) {
 	}
 	if strings.Contains(logs, `"is_error"`) {
 		t.Errorf("a truncated JSON fragment must not be shown, got:\n%s", logs)
+	}
+}
+
+// An uncut log starts with a whole line. An API error quoted on it looks like
+// the tail of a JSON object, but it is the line the reader opened the log for.
+func TestFetchRunLogsKeepsTheFirstLineOfAnUncutLog(t *testing.T) {
+	stderr := `request failed: 429 {"type":"error","error":{"type":"rate_limit_error"}}` + "\nretrying in 30s\n"
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		payload, _ := json.Marshal(map[string]any{"content": stderr, "size_bytes": len(stderr), "truncated": false})
+		_, _ = w.Write(payload)
+	}))
+	defer server.Close()
+
+	client := NewClient(server.URL, "token")
+	logs, err := client.FetchRunLogs("run-1", "stderr")
+	if err != nil {
+		t.Fatalf("FetchRunLogs: %v", err)
+	}
+
+	if !strings.Contains(logs, "request failed: 429") {
+		t.Errorf("the first line of an uncut log must survive, got:\n%s", logs)
 	}
 }
 
@@ -889,7 +911,7 @@ func TestRunEventLabelsCoverFailures(t *testing.T) {
 func TestRenderLogsHidesUserEntryWithStringContent(t *testing.T) {
 	log := `{"type":"user","message":{"role":"user","content":"fix the bug"}}` + "\n" +
 		`{"type":"assistant","message":{"content":[{"type":"text","text":"On it."}]}}`
-	if got := renderLogs(log); got != "On it." {
+	if got := renderLogs(log, false); got != "On it." {
 		t.Fatalf("renderLogs = %q, want only the assistant text", got)
 	}
 }
@@ -922,7 +944,7 @@ func TestRenderLogsShowsWhyAClaudeRunEndedWithAnError(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if got := renderLogs(assistant + test.result); got != test.want {
+			if got := renderLogs(assistant+test.result, false); got != test.want {
 				t.Fatalf("renderLogs = %q, want %q", got, test.want)
 			}
 		})
