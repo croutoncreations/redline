@@ -247,7 +247,7 @@ type UsageView struct {
 	// Cursor is Cursor's usage card, when the desktop tracks it. Nil from a
 	// desktop with Cursor usage off or from before it existed.
 	Cursor *CursorUsageView `json:"cursor,omitempty"`
-	// SampledAgeSeconds is how old the oldest provider's numbers are.
+	// SampledAgeSeconds is how old the oldest current provider's numbers are.
 	//
 	// The stream pushes every five seconds while the collector polls the
 	// provider every five minutes, so a connected stream sat above numbers
@@ -256,6 +256,9 @@ type UsageView struct {
 	//
 	// The oldest rather than the freshest, because the header speaks for the
 	// whole screen and claiming the freshest would overstate the rest.
+	// Accounts already marked stale are left out, because their own cards say
+	// so and one of them would make every number look old. They count only when
+	// no account is current.
 	// Seconds rather than a phrase, so the wording stays with the UI.
 	SampledAgeSeconds int `json:"sampled_age_seconds,omitempty"`
 	// Relayed says this particular response crossed the relay rather than the
@@ -368,6 +371,29 @@ type dashboardPayload struct {
 	} `json:"providers"`
 }
 
+// sampledAgeSeconds is the age of the oldest sample among current accounts, or
+// among all accounts when none is current. See UsageView.SampledAgeSeconds.
+func sampledAgeSeconds(payload dashboardPayload, now time.Time) int {
+	current, all := 0, 0
+	anyCurrent := false
+	for _, item := range payload.Providers {
+		if item.Snapshot == nil || item.Snapshot.ObservedAt.IsZero() {
+			continue
+		}
+		age := max(0, int(now.Sub(item.Snapshot.ObservedAt).Seconds()))
+		all = max(all, age)
+		if item.SnapshotStale {
+			continue
+		}
+		anyCurrent = true
+		current = max(current, age)
+	}
+	if anyCurrent {
+		return current
+	}
+	return all
+}
+
 // renderUsage turns a dashboard payload into the capacity screen.
 //
 // Normalize desktop timestamps to UTC. Older Android versions need the Z
@@ -380,6 +406,7 @@ func renderUsage(payload dashboardPayload, now time.Time) UsageView {
 	view := UsageView{
 		SchedulingEnabled: payload.Scheduler.Enabled,
 		GeneratedAt:       payload.GeneratedAt.UTC(),
+		SampledAgeSeconds: sampledAgeSeconds(payload, now),
 		Providers:         make([]ProviderUsage, 0, len(payload.Providers)),
 	}
 	if payload.Health != nil {
@@ -436,24 +463,12 @@ func renderUsage(payload dashboardPayload, now time.Time) UsageView {
 			}
 		}
 		if item.Snapshot != nil && provider.Credits != nil {
-			if observed := item.Snapshot.ObservedAt; !observed.IsZero() {
-				if age := int(now.Sub(observed).Seconds()); age > view.SampledAgeSeconds {
-					view.SampledAgeSeconds = age
-				}
-			}
 			provider.SourceLabel = sourceLabel(
 				item.UsageSource.Active, item.Snapshot.Source,
 				item.ActiveRuns, item.MaxConcurrentRuns,
 				item.Snapshot.ObservedAt, now,
 			)
 		} else if item.Snapshot != nil {
-			// The oldest sample across providers, so the header can say how
-			// stale the numbers are rather than only that the stream is up.
-			if observed := item.Snapshot.ObservedAt; !observed.IsZero() {
-				if age := int(now.Sub(observed).Seconds()); age > view.SampledAgeSeconds {
-					view.SampledAgeSeconds = age
-				}
-			}
 			provider.Session = shortWindow(item.Snapshot, now)
 			if provider.Session == nil && item.Snapshot.ShortWindowNotStarted {
 				// Full, and deliberately without a reset: the provider has
