@@ -6,6 +6,11 @@
 #
 #   name=<version>
 #   code=<versionCode>
+#   full_view=<true for a prerelease tag, otherwise false>
+#
+# Play promotes the same bundle from the internal track to production, so a
+# build that can show every desktop account must be told apart by its version:
+# only prereleases, which never leave the internal track, include it.
 #
 # Kept out of the workflow so tests/android/release-version.sh can exercise
 # it: both rules below had holes that only showed up when tested directly.
@@ -128,4 +133,9 @@ if (( code < 1 || code > 2100000000 )); then
   exit 1
 fi
 
-printf 'name=%s\ncode=%s\n' "${version}" "${code}"
+full_view=false
+if [[ "${version}" == *-* ]]; then
+  full_view=true
+fi
+
+printf 'name=%s\ncode=%s\nfull_view=%s\n' "${version}" "${code}" "${full_view}"
