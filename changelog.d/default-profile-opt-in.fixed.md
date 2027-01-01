@@ -1,0 +1,1 @@
+- `redline later` and `redline task add --profile auto` now say to add `--allow-default-profile` when a `--default-profile` was ignored for lack of it, instead of reporting that no default profile is set.

@@ -39,6 +39,19 @@ for bad in mobile-v mobile-v1.2 mobile-v01.2.3 mobile-v1.02.3 mobile-v1.2.03 \
   rejects "${bad}"
 done
 
+# Only prereleases may show every account: a plain version can be promoted to
+# production, and Play promotes the same bundle.
+full_view() {
+  local tag="$1" want="$2" got
+  got="$(REDLINE_RELEASE_NOW=1790563986 "${script}" "${tag}" </dev/null | sed -n 's/^full_view=//p')"
+  if [[ "${got}" != "${want}" ]]; then
+    printf 'FAIL: %s gave full_view=%s, want %s\n' "${tag}" "${got}" "${want}" >&2; failures=$((failures + 1))
+  fi
+}
+full_view mobile-v1.2.3 false
+full_view mobile-v1.2.3-internal.1 true
+full_view mobile-v1.2.3-0 true
+
 # versionCode must strictly increase between any two releases, including two
 # in the same minute, and must stay above every code the earlier
 # minutes-since-epoch scheme could have produced.

@@ -84,8 +84,9 @@ public final class ServiceSupervisor {
                 }
                 if !process.isRunning { break }
             }
-            let exitedEarly = !process.isRunning
-            let exitCode = process.terminationStatus
+            // Foundation raises an uncatchable exception if a running
+            // process is asked for its exit status.
+            let exitCode = process.isRunning ? nil : process.terminationStatus
             if process.isRunning {
                 process.terminate()
             }
@@ -93,9 +94,8 @@ public final class ServiceSupervisor {
             closeLogHandles()
             let detail = Self.lastStderrLine(at: stderrURL, after: stderrOffset)
             return ServiceStartupFailure(
-                summary: exitedEarly
-                    ? "The service exited during startup (status \(exitCode))"
-                    : "The service started but did not answer in time",
+                summary: exitCode.map { "The service exited during startup (status \($0))" }
+                    ?? "The service started but did not answer in time",
                 detail: detail,
                 logURL: stderrURL
             )
