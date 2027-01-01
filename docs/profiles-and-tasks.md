@@ -1,8 +1,9 @@
 # Execution profiles and tasks
 
 An **execution profile** describes *how* an agent runs: the provider account whose allowance it
-spends, the harness (Codex CLI, Claude Code, Antigravity CLI, Pi, Hermes, Grok Bot, or a custom command), the model,
-the repository, and how the workspace is prepared and cleaned up. A **task** (shown as a *job* in the
+spends, the harness (Codex CLI, Claude Code, Cursor CLI, Antigravity CLI, Pi, Hermes, Grok Bot, a custom
+command, or the Muse or Claude Duet beta), the model, the
+repository, and how the workspace is prepared and cleaned up. A **task** (shown as a *job* in the
 dashboard) is a prompt plus a profile, a dispatch tier, a priority, and optional recurrence.
 
 Both can be managed from the dashboard, the CLI, the HTTP API, or MCP. This guide covers the
@@ -133,12 +134,13 @@ HTTP API, or MCP. The `firesale` tier waits for a policy's firesale trigger; see
 
 ## Harness and model discovery
 
-The dashboard discovers installed Codex CLI, Claude Code, Cursor CLI, Pi, and Hermes harnesses,
-shows each CLI version, and builds model choices from local, refreshable catalogs rather than
-hardcoded presets. The Cursor CLI's choices come from `agent models`, the signed-in account's own
-list, so they follow what Cursor offers without a Redline update; the catalog is refreshed every
-five minutes and on demand with the refresh button. A signed-out Cursor CLI is shown as such and is
-not asked for models.
+The dashboard discovers installed Codex CLI, Claude Code, Cursor CLI, Antigravity CLI, Pi, and
+Hermes harnesses, shows each CLI version, and builds model choices from local, refreshable catalogs
+rather than hardcoded presets. The Cursor CLI's choices come from `agent models`, the signed-in
+account's own list, so they follow what Cursor offers without a Redline update; the catalog is
+refreshed every five minutes and on demand with the refresh button. A signed-out Cursor CLI is shown
+as such and is not asked for models. Antigravity CLI choices likewise come from `agy models` when it
+is signed in, limited to the account's model group.
 Codex uses its own model cache. Pi uses its offline model listing; those subscription-backed Pi
 models also supply Claude Code's versioned choices because Claude Code accepts full model names but
 does not provide a model-list command. Pi profiles retain provider-qualified model IDs such as
