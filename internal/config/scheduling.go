@@ -41,7 +41,11 @@ func SaveScheduling(path string, previous, enabled bool) error {
 		return errors.New("Cannot save scheduling. Check write access to the configuration directory.")
 	}
 	defer os.Remove(file.Name())
-	_, err = file.Write(updated)
+	// CreateTemp makes a 0600 file; the rename must not change who can read the config.
+	err = file.Chmod(info.Mode().Perm())
+	if err == nil {
+		_, err = file.Write(updated)
+	}
 	if err == nil {
 		err = file.Sync()
 	}

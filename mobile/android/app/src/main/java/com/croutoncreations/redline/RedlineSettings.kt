@@ -14,6 +14,9 @@ interface ClientCredentials {
     val relaySession: String
     val relayConfigured: Boolean
         get() = relayConfigurationComplete(relayUrl, desktopKey, relaySession)
+
+    /** Whether to ask for every desktop account; see [DisplayPreferences.fullView]. */
+    val fullView: Boolean get() = false
 }
 
 data class PairingConfiguration(
@@ -75,6 +78,9 @@ class RedlineSettings(private val context: Context) : PairingStore, ClientCreden
         clearLegacyPlaintext(context)
         throw IllegalStateException("secure credential storage is unavailable", error)
     }
+
+    private val display = DisplayPreferences(context)
+    override val fullView: Boolean get() = display.fullView
 
     /** Credential storage is always Keystore-backed or construction fails. */
     val usingEncryptedStorage: Boolean get() = true

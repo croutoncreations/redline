@@ -50,6 +50,9 @@ android {
         buildConfigField("boolean", "PUSH_ENABLED", pushEnabled.toString())
         // Allow local builds to opt out of the synthetic hosted environment.
         buildConfigField("boolean", "HOSTED_DEMO", (System.getenv("REDLINE_ANDROID_HOSTED_DEMO") != "false").toString())
+        // Personal and internal-track builds can show every desktop account.
+        // Off unless asked for, so a production build cannot include it by accident.
+        buildConfigField("boolean", "FULL_VIEW", (System.getenv("REDLINE_ANDROID_FULL_VIEW") == "true").toString())
         manifestPlaceholders["pushEnabled"] = pushEnabled.toString()
     }
 

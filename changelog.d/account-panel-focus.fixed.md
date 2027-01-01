@@ -1,0 +1,1 @@
+- The new dashboard keeps keyboard focus in the account panel when a live update redraws it, including after closing a dialog opened from the panel.
