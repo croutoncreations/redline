@@ -730,7 +730,7 @@ func Evaluate(in Input) Result {
 	// Both need the real weekly reset, which the effective one replaces below.
 	reserve := in.AccountReserve(in.Snapshot, in.Now, in.RollingReserve)
 	week, _ := in.Snapshot.accountWeek()
-	useUpWeek := in.weekEnding(week, in.Now) && week.Remaining >= minWeeklyLeftover-remainingTolerance
+	useUpWeek := in.weekEnding(week, in.Now) && !keepsWeekRemainder(in.Snapshot.Provider) && week.Remaining >= minWeeklyLeftover-remainingTolerance
 	reset := effectiveReset(in)
 	in.Snapshot.Weekly.ResetsAt = reset.At
 	var result Result

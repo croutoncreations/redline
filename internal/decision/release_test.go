@@ -76,6 +76,10 @@ func TestReserveRelease(t *testing.T) {
 		{"weekly-only 1%", weeklyOnlyInput(.01, time.Hour), decision.Admit, weekReason, "", domain.DispatchExpiring},
 		{"weekly-only 0.4%", weeklyOnlyInput(.004, time.Hour), decision.Wait, "no pace threshold matched", "", ""},
 		{"weekly-only lead off", with(weeklyOnlyInput(.05, time.Minute), func(in *decision.Input) { in.ReleaseBeforeWeeklyReset = 0 }), decision.Wait, "no pace threshold matched", "", ""},
+		// Past their week these go on to paid credits or top-ups.
+		{"duet keeps its pace rules", with(weeklyOnlyInput(.05, time.Minute), func(in *decision.Input) { in.Snapshot.Provider = "duet" }), decision.Wait, "no pace threshold matched", "", ""},
+		{"muse keeps its pace rules", with(weeklyOnlyInput(.05, time.Minute), func(in *decision.Input) { in.Snapshot.Provider = "Muse" }), decision.Wait, "no pace threshold matched", "", ""},
+		{"duet with surplus still runs", with(weeklyOnlyInput(.5, time.Minute), func(in *decision.Input) { in.Snapshot.Provider = "duet" }), decision.Admit, "weekly remaining is well behind pace", "", domain.DispatchExpiring},
 		{"no pace rules, week ending", with(weeklyOnlyInput(.05, time.Minute), func(in *decision.Input) { in.PaceGapTrigger = nil }), decision.Admit, weekReason, "", domain.DispatchExpiring},
 		{"no pace rules otherwise", with(weeklyOnlyInput(.05, 2*time.Hour), func(in *decision.Input) { in.PaceGapTrigger = nil }), decision.Unknown, "", "", ""},
 		{"untouched 5h window, week ending", with(weeklyOnlyInput(.05, time.Minute), func(in *decision.Input) { in.Snapshot.ShortWindowNotStarted = true }), decision.Admit, weekReason, "", domain.DispatchExpiring},

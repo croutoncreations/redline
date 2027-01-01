@@ -486,14 +486,15 @@ Limits that still apply:
   about to reset (Fable) does not start jobs the account itself holds, because they spend both.
 - `session_reserve`, API credits accounts and monthly allowances (Cursor) are not affected. Going past
   a monthly allowance can cost money.
+- Duet and Muse accounts keep their pace rules to the end of the week. Their jobs can go on to paid
+  credits or top-ups once the week runs out, and Redline cannot cap that.
 - Stale or missing usage, pauses, concurrency limits, cooldowns and repository checks hold as before.
 
 A job started near a reset may still be running when it happens, and then uses the new window. If
 your provider account allows paid extra usage, a job that reaches a limit can go on at that price.
-This matters most just before the weekly reset, when jobs start with as little as 1% of the week left,
-and for Duet and Muse, whose jobs can go on to paid credits or top-ups. Redline does not check for
-this. Turn paid usage off at the provider, or set `reserve_release_before_weekly_reset: 0` in the
-policy those accounts use.
+This matters most just before the weekly reset, when jobs start with as little as 1% of the week left.
+Redline does not check for this. Turn paid usage off at the provider, or set
+`reserve_release_before_weekly_reset: 0` in the policy those accounts use.
 
 ### Accounts without a five-hour window
 

@@ -92,6 +92,13 @@ func (l ReleaseLeads) weekEnding(week AllowanceWindow, now time.Time) bool {
 	return !week.ResetInferred && !week.monthly() && within(week.ResetsAt, now, l.ReleaseBeforeWeeklyReset)
 }
 
+// keepsWeekRemainder names providers whose jobs go on to paid credits or
+// top-ups once the plan's week runs out, with no cap Redline can set. Using up
+// the last of their week could cost money, so their pace rules always apply.
+func keepsWeekRemainder(provider string) bool {
+	return strings.EqualFold(provider, "duet") || strings.EqualFold(provider, "muse")
+}
+
 // accountWeek is the account-wide weekly window, from Weekly itself: the copy
 // in Allowances only says whether its reset time was guessed.
 func (s UsageSnapshot) accountWeek() (AllowanceWindow, bool) {
