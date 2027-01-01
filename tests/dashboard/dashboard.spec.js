@@ -1924,6 +1924,29 @@ test('does not let a primer dialog save until its settings have loaded', async (
   await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
 });
 
+test('announces window primer errors from a keyboard save and ping', async ({ page }) => {
+  await loadDashboard(page, { dashboard: withPrimer(dashboardFixture()) });
+  await page.getByRole('button', { name: 'Show Claude usage details' }).click();
+  await page.locator('[data-primer-configure="claude-main"]').click();
+  const dialog = page.locator('#primer-dialog');
+  const save = dialog.getByRole('button', { name: 'Save' });
+  await expect(save).toBeEnabled();
+  await expect(dialog.getByRole('alert')).toHaveCount(0);
+
+  for (const day of ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']) {
+    await dialog.getByRole('checkbox', { name: day }).press('Space');
+  }
+  await save.press('Enter');
+  await expect(dialog.getByRole('alert')).toHaveText('Choose at least one day.');
+  await expect(save).toBeFocused();
+
+  await page.route('**/v1/providers/claude-main/primer/run', route => route.fulfill({
+    status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'ping unavailable' }),
+  }));
+  await dialog.getByRole('button', { name: 'Ping now' }).press('Enter');
+  await expect(dialog.getByRole('alert')).toContainText('ping unavailable');
+});
+
 test('explains when the window primer is unsupported or unavailable', async ({ page }) => {
   const dashboard = withPrimer(dashboardFixture(), {
     supported: false, unsupported_reason: 'several Claude accounts share this machine\'s one Claude Code login',

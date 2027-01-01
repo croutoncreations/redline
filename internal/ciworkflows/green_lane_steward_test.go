@@ -71,7 +71,7 @@ func TestGreenLaneStewardTrustBoundary(t *testing.T) {
 				t.Fatal("must checkout trusted immutable event SHA without stored credentials")
 			}
 		}
-		if step.Uses == "actions/github-script@v7" {
+		if step.Uses == "actions/github-script@v8" {
 			runner = true
 			if !strings.Contains(step.With["script"], "require('./.github/green-lane/steward.cjs')({github, updateClient, context, core})") {
 				t.Fatal("unexpected steward entry point")
