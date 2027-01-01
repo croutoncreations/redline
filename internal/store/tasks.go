@@ -291,6 +291,13 @@ WHERE id = ? AND resume_run_id <> '' AND resume_fresh <> 'profile'`, fresh, task
 			return fmt.Errorf("mark task resume fresh: %w", err)
 		}
 	}
+	// A recurring task is never left completed. One that is disabled stays so
+	// until enable queues it, so changing the type back cannot run a succeeded
+	// one-off again.
+	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET state = 'queued'
+WHERE id = ? AND enabled = 1 AND state = 'completed' AND task_type = 'recurring'`, task.ID); err != nil {
+		return fmt.Errorf("queue task made recurring: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit task update: %w", err)
 	}

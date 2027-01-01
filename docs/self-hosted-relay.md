@@ -54,8 +54,12 @@ relay:
   url: https://your-relay.example
 ```
 
-The relay URL must name a host, not an IP address. The desktop side of the relay
-does not work on a Windows host.
+The relay URL must name a host, not an IP address.
+
+The desktop side of the relay runs on macOS, Linux and Windows. The menu-bar app
+is macOS only, so use the terminal command on Linux and Windows. On Windows, keep
+the database and relay files in a private folder in your user profile: Redline
+refuses relay state that other users can access.
 
 `MAX_CLIENTS_DEFAULT = "5"` in `wrangler.toml` controls how many phones can be
 attached to one host. Valid values are integers from 1 through 25 inclusive.
@@ -105,7 +109,7 @@ service: connecting IP addresses, the session id in the URL path, connection
 and request timing, frame sizes, and normal HTTP/WebSocket metadata. Depending
 on account logging settings, Cloudflare may retain that metadata.
 
-The phone and Mac establish Noise encryption end to end before application
+The phone and desktop establish Noise encryption end to end before application
 requests cross the relay. The relay only adds or removes an opaque random
 8-byte channel prefix. It does not hold the Noise keys, inspect plaintext, log
 frame contents, or persist frames, so neither this Worker nor Cloudflare can
