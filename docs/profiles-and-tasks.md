@@ -1,7 +1,8 @@
 # Execution profiles and tasks
 
 An **execution profile** describes *how* an agent runs: the provider account whose allowance it
-spends, the harness (Codex CLI, Claude Code, Pi, Hermes, or a custom command), the model, the
+spends, the harness (Codex CLI, Claude Code, Cursor CLI, Antigravity CLI, Pi, Hermes, a custom
+command, or the Muse or Claude Duet beta), the model, the
 repository, and how the workspace is prepared and cleaned up. A **task** (shown as a *job* in the
 dashboard) is a prompt plus a profile, a dispatch tier, a priority, and optional recurrence.
 
@@ -133,12 +134,13 @@ HTTP API, or MCP. The `firesale` tier waits for a policy's firesale trigger; see
 
 ## Harness and model discovery
 
-The dashboard discovers installed Codex CLI, Claude Code, Cursor CLI, Pi, and Hermes harnesses,
-shows each CLI version, and builds model choices from local, refreshable catalogs rather than
-hardcoded presets. The Cursor CLI's choices come from `agent models`, the signed-in account's own
-list, so they follow what Cursor offers without a Redline update; the catalog is refreshed every
-five minutes and on demand with the refresh button. A signed-out Cursor CLI is shown as such and is
-not asked for models.
+The dashboard discovers installed Codex CLI, Claude Code, Cursor CLI, Antigravity CLI, Pi, and
+Hermes harnesses, shows each CLI version, and builds model choices from local, refreshable catalogs
+rather than hardcoded presets. The Cursor CLI's choices come from `agent models`, the signed-in
+account's own list, so they follow what Cursor offers without a Redline update; the catalog is
+refreshed every five minutes and on demand with the refresh button. A signed-out Cursor CLI is shown
+as such and is not asked for models. Antigravity CLI choices likewise come from `agy models` when it
+is signed in, limited to the account's model group.
 Codex uses its own model cache. Pi uses its offline model listing; those subscription-backed Pi
 models also supply Claude Code's versioned choices because Claude Code accepts full model names but
 does not provide a model-list command. Pi profiles retain provider-qualified model IDs such as
@@ -415,7 +417,8 @@ On a usage-limit stop, Redline:
 
 - records a `usage_limit.reached` run event with the harness session ID, the window that ran
   out, and its reset time when the CLI reported them;
-- marks the run failed with outcome `usage_limited`. It does not pause the provider the way a
+- marks the run failed with outcome `usage_limited`, or `usage_limit_waiting` when a
+  [retry](#retrying-after-the-reset) is queued. It does not pause the provider the way a
   sign-out does, because the scheduler already reads the limit from usage polling;
 - keeps the workspace, whatever the cleanup policy, so the job can be resumed.
 
@@ -470,7 +473,7 @@ of waiting for the reset.
 
 ### Runs cut off by a usage limit
 
-When automatic retries are enabled and Claude Code stops at the limit, a queued continuation has outcome `usage_limit_waiting`. A terminal stop has outcome `usage_limited`.
+Only Claude Code sessions are continued.
 
 - With a Git worktree or DevX workspace, the next run reuses the earlier run's workspace and branch
   and continues the same session with `claude --resume <session>`. It sends a short continuation
@@ -502,8 +505,12 @@ commits that landed while it waited.
 A task is queued again at most three times in a row; a fourth usage-limited run fails it as before.
 Dispatching the task by id skips the wait. **Retry** on a failed task starts afresh.
 
-The `codex-cli`, `pi`, `cursor-agent`, `hermes`, and `command` harnesses are unchanged: a run that
-stops at a limit fails like any other run.
+A `codex-cli` or `pi` run that stops at the limit is handled as described above, including the
+hook and the retry, but its retry is always a fresh run. An `antigravity` run that stops on a used-up
+quota fails with an error that names the quota (or the 5-hour limit), but it gets no
+`usage_limit.reached` event, hook or automatic retry. The other harnesses (`cursor-agent`,
+`hermes`, `muse`, `duet`, and `command`) are not checked for a usage-limit stop: such a run fails
+like any other.
 
 For report-only tasks such as release readiness, choose a profile whose prepare/finalize hooks
 and custom harness commands do not change repository files, commit, push, open pull requests,

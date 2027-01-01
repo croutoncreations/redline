@@ -64,6 +64,56 @@ func TestSaveSchedulingFillsAnEmptySection(t *testing.T) {
 	}
 }
 
+// Windows editors and PowerShell can start a file with a byte order mark. The
+// config loads with one, so the toggle must work and keep it.
+func TestSaveSchedulingKeepsAByteOrderMark(t *testing.T) {
+	const bom = "\ufeff"
+	for _, test := range []struct{ original, want string }{
+		{"database: example.db\n", "scheduler:\n  enabled: true\ndatabase: example.db\n"},
+		{"scheduler: {}\n", "scheduler: {enabled: true, }\n"},
+		{"scheduler: {enabled: false}\n", "scheduler: {enabled: true}\n"},
+		{"scheduler: ~\n", "scheduler: \n  enabled: true\n"},
+		{"scheduler:\n  enabled: false\n", "scheduler:\n  enabled: true\n"},
+	} {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte(bom+test.original), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := SaveScheduling(path, false, true); err != nil {
+			t.Errorf("%q: %v", test.original, err)
+			continue
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(data) != bom+test.want {
+			t.Errorf("%q: got %q, want %q", test.original, data, bom+test.want)
+		}
+	}
+}
+
+// Only one byte order mark is stripped when the file loads, so a second one
+// is content: the toggle must leave such a file unchanged.
+func TestSaveSchedulingRefusesRepeatedByteOrderMarks(t *testing.T) {
+	const bom = "\ufeff"
+	for _, original := range []string{
+		bom + bom + "database: example.db\n",
+		bom + bom + bom + "scheduler: {enabled: false}\n",
+	} {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := SaveScheduling(path, false, true); err == nil {
+			t.Errorf("%q: saved, want refusal", original)
+		}
+		if data, err := os.ReadFile(path); err != nil || string(data) != original {
+			t.Errorf("%q: file changed to %q (%v)", original, data, err)
+		}
+	}
+}
+
 // yaml.v3 counts additional Unicode line breaks. They cannot be addressed
 // with LF-based indexing, even when the line number happens to be in range.
 func TestSaveSchedulingRefusesAmbiguousLineNumbers(t *testing.T) {
