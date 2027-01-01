@@ -41,6 +41,21 @@ func TestIOSScopeRejectsRedirects(t *testing.T) {
 	}
 }
 
+func TestAndroidFullViewKeepsAlertsScoped(t *testing.T) {
+	c := NewClient("http://127.0.0.1", "test")
+	c.EnableAndroidFullView()
+	for _, path := range []string{"/v1/dashboard?fields=providers", "/v1/dashboard/events?fields=providers", "/v1/accounts", "/v1/firesales", "/v1/metrics/efficiency?range=all", "/v1/scheduler/enable"} {
+		if got := c.scopedPath(path); got != path {
+			t.Errorf("full view sent %s to %s", path, got)
+		}
+	}
+	for _, query := range []string{"", "?after_id=3", "?latest=1"} {
+		if got := c.scopedPath("/v1/notifications" + query); got != "/v1/android/notifications"+query {
+			t.Errorf("alerts went to %s", got)
+		}
+	}
+}
+
 func TestAndroidScopeNoLegacyFallback(t *testing.T) {
 	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/android/dashboard" {
