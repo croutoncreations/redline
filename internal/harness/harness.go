@@ -19,6 +19,7 @@ import (
 	"github.com/croutoncreations/redline/internal/duet"
 	"github.com/croutoncreations/redline/internal/hermes"
 	"github.com/croutoncreations/redline/internal/muse"
+	"github.com/croutoncreations/redline/internal/notification"
 	redprocess "github.com/croutoncreations/redline/internal/process"
 )
 
@@ -227,7 +228,7 @@ func (a Adapter) Run(ctx context.Context, request Request) (Result, error) {
 			result.Failure = "Claude Code is signed out. The Claude API key saved for this account was rejected; run " +
 				"`pbpaste | redline account set-api-key " + shellWord(request.Profile.ProviderAccountID) + "` with a key from the linked Console org, then retry this job."
 		} else if dir := request.Profile.ClaudeConfigDir; dir != "" && strings.HasPrefix(result.Failure, "Claude Code is signed out.") {
-			result.Failure = "Claude Code is signed out. Run `CLAUDE_CONFIG_DIR=" + displayHome(dir) + " claude auth login`, then retry this job."
+			result.Failure = "Claude Code is signed out. Run `CLAUDE_CONFIG_DIR=" + notification.ShellPath(displayHome(dir)) + " claude auth login`, then retry this job."
 		}
 	}
 	return result, nil

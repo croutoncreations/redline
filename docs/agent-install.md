@@ -16,7 +16,7 @@ verify the checksum, copy Redline.app into /Applications, and launch it. Do not 
 disable quarantine, install an unsigned build, or replace an existing configuration without asking.
 
 In Redline, leave automatic dispatch disabled while we configure it. Check which of Codex CLI,
-Claude Code, Pi, DevX, and Hermes are already installed; do not install or authenticate another
+Claude Code, Cursor CLI, Antigravity CLI, Pi, DevX, and Hermes are already installed; do not install or authenticate another
 tool without asking. Reuse OpenUsage if its loopback API is healthy, otherwise let Redline use its
 native collectors.
 
