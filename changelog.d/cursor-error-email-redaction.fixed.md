@@ -1,0 +1,1 @@
+- Cursor usage errors from OpenUsage no longer include the account's email address on the dashboard, on the phone, or in newly stored usage snapshots.
