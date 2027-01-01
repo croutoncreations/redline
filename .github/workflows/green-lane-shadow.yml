@@ -30,7 +30,7 @@ jobs:
     steps:
       - name: Get current PR
         id: pr
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         with:
           script: |
             let number;
@@ -98,7 +98,7 @@ jobs:
         run: '"$RUNNER_TEMP/green-lane-check" > result.json'
       - name: Publish current evaluation
         if: always() && steps.pr.outputs.number != ''
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         env:
           PR_NUMBER: ${{ steps.pr.outputs.number }}
           EXPECTED_HEAD_SHA: ${{ steps.pr.outputs.head }}
@@ -112,7 +112,7 @@ jobs:
               await github.rest.checks.create({...context.repo,name:'green-lane-shadow',head_sha:process.env.EXPECTED_HEAD_SHA,status:'completed',conclusion:'neutral',output:{title:'Green Lane Shadow: unavailable',summary:'Evaluation or publication failed. No candidate or merge authorization; rerun required.'}});
               throw error;
             }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always() && steps.pr.outputs.number != ''
         with:
           name: green-lane-evaluation-${{ steps.pr.outputs.number }}-${{ github.run_id }}
