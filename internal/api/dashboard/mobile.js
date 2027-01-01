@@ -49,10 +49,11 @@ function pendingResetDetail(item) {
   const who = p.source ? `@${p.source}` : 'a public post';
   // Tracker data is untrusted: only an https link is ever made clickable.
   const link = /^https:\/\//i.test(p.url || '') ? ` · <a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" aria-label="View the announcement by ${esc(who)} (opens in a new tab)">view post</a>` : '';
+  const details = p.announcement_key ? ` · <a href="#Resets/${encodeURIComponent(p.announcement_key)}">details</a>` : '';
   return `<div class="m-pending-reset-detail" data-testid="pending-reset-detail">
     <div class="m-meter-head"><span>Announced reset</span><b>unconfirmed</b></div>
     <div class="m-reset">${esc(p.kind === 'SCHEDULED' ? 'Scheduled' : 'Promised')} to land by ${esc(shortTime(p.expected_by))}${p.firesale ? ' · firesale running' : ''}</div>
-    <div class="m-reset">Announced by ${esc(who)}${link} · not confirmed for this account</div>
+    <div class="m-reset">Announced by ${esc(who)}${link}${details} · not confirmed for this account</div>
   </div>`;
 }
 
@@ -1589,8 +1590,10 @@ function closeRunDetail() {
 // ── Tab switching ─────────────────────────────────────────────────────────────
 function switchTab(name) {
   activeTab = name;
+  // Resets is a page under Usage, addressed by its hash.
+  if (name !== 'resets' && location.hash.startsWith('#Resets')) history.replaceState(null, '', location.pathname);
   document.querySelectorAll('.m-tab').forEach(btn => {
-    const active = btn.dataset.tab === name;
+    const active = btn.dataset.tab === (name === 'resets' ? 'usage' : name);
     btn.classList.toggle('active', active);
     btn.setAttribute('aria-selected', String(active));
     btn.tabIndex = active ? 0 : -1;
@@ -1604,7 +1607,11 @@ function switchTab(name) {
   if (name === 'queue') {
     loadCandidates(selectedQueueProvider);
   }
-  if (name === 'usage') fixCarouselHeights(document);
+  if (name === 'usage') {
+    // Opened on Resets, the cards have not been drawn yet.
+    if (dashboard) renderUsage(dashboard.providers || []);
+    fixCarouselHeights(document);
+  }
   if (name === 'runs') {
     apiFetch('/v1/runs/read-all', {method: 'POST', body: '{}'}).then(refreshDashboard).catch(err => {
       showError(`Could not mark runs read: ${err.message}`);
@@ -1613,6 +1620,39 @@ function switchTab(name) {
     closeRunDetail();
   }
 }
+
+// ── Resets page and banner ────────────────────────────────────────────────────
+// Dismissing hides the notices on show. A new announcement, or one whose
+// deadline moved, has a new ID and appears again.
+const DISMISSED_RESETS = 'redline.resets.dismissed';
+let dismissedResets = [];
+try { dismissedResets = JSON.parse(localStorage.getItem(DISMISSED_RESETS)) || []; } catch {}
+let resetNotices = [];
+function renderResetBanner(data) {
+  if (data) resetNotices = data.notices || [];
+  const shown = resetNotices.filter(n => !dismissedResets.includes(n.id) && (!n.at || new Date(n.at) > Date.now()));
+  const banner = $('#m-resets-banner');
+  banner.hidden = !shown.length;
+  $('#m-resets-link').hidden = !banner.hidden;
+  if (!shown.length) return;
+  banner.querySelector('small').textContent = shown[0].text + (shown[0].at ? ` ${shortTime(shown[0].at)}` : '') + (shown.length > 1 ? ` · ${shown.length - 1} more` : '');
+  banner.querySelector('a').href = shown[0].section === 'banked' ? '#Resets/banked' : '#Resets/announced';
+}
+$('#m-resets-banner button').addEventListener('click', () => {
+  dismissedResets = [...new Set([...dismissedResets, ...resetNotices.map(n => n.id)])].slice(-50);
+  try { localStorage.setItem(DISMISSED_RESETS, JSON.stringify(dismissedResets)); } catch {}
+  renderResetBanner();
+  $('#m-resets-link').focus();
+});
+const resets = window.createResets({ root: $('#m-resets'), relative, shortTime, onChange: renderResetBanner });
+function showResetsRoute() {
+  if (location.hash.split('/')[0] === '#Resets') {
+    switchTab('resets');
+    resets.show(location.hash);
+  } else if (activeTab === 'resets') switchTab('usage');
+}
+window.addEventListener('hashchange', showResetsRoute);
+showResetsRoute();
 
 // ── Dashboard data render ─────────────────────────────────────────────────────
 $('#m-settings').addEventListener('click', () => $('#m-settings-dialog').showModal());
@@ -1637,6 +1677,7 @@ function render(data) {
   $('#m-scheduler-warning').hidden = enabled !== false;
   $('#m-scheduler-stop').hidden = enabled !== true;
   dashboard = data;
+  resets.dashboard(data);
   taskNames = new Map((data.tasks || []).map(t => [t.id, t.name]));
   providerMap = new Map((data.providers || []).map(p => [p.id, p]));
 

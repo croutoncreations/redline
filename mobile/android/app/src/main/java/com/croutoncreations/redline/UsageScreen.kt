@@ -81,14 +81,22 @@ fun UsageScreen(
     closeDetails: Int = 0,
     demo: Boolean = false,
     onSetScheduling: (Boolean) -> Unit = {},
+    /** The upcoming-resets row; null hides it. */
+    resetBanner: String? = null,
+    onOpenResetBanner: () -> Unit = {},
+    onDismissResets: () -> Unit = {},
+    onOpenResets: (() -> Unit)? = null,
 ) {
-    CompositionLocalProvider(LocalFiresale provides firesale) {
-        UsageScreenContent(state, onRetry, onUnpair, onControlProvider, onViewQueue, onOpenAccounts, accountSelection, onOpenSettings, rings, closeDetails, demo, onSetScheduling)
+    CompositionLocalProvider(LocalFiresale provides firesale, LocalOpenResets provides onOpenResets) {
+        UsageScreenContent(resetBanner, onOpenResetBanner, onDismissResets, state, onRetry, onUnpair, onControlProvider, onViewQueue, onOpenAccounts, accountSelection, onOpenSettings, rings, closeDetails, demo, onSetScheduling)
     }
 }
 
 @Composable
 private fun UsageScreenContent(
+    resetBanner: String?,
+    onOpenResetBanner: () -> Unit,
+    onDismissResets: () -> Unit,
     state: UsageUiState,
     onRetry: () -> Unit,
     onUnpair: (() -> Unit)?,
@@ -104,7 +112,8 @@ private fun UsageScreenContent(
 ) {
     Surface(color = Background, modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            Header(state, onUnpair, onOpenAccounts, onOpenSettings, demo)
+            Header(state, onUnpair, onOpenAccounts, onOpenSettings, demo, resetsLink = resetBanner == null)
+            if (resetBanner != null) ResetBanner(resetBanner, onOpenResetBanner, onDismissResets)
             if (state.schedulingUnconfirmed) {
                 Text("Scheduling change unconfirmed. Check the current setting and the desktop configuration.",
                     color = Warn, modifier = Modifier.padding(horizontal = 16.dp), fontSize = 14.sp)
@@ -183,7 +192,7 @@ private fun RefreshableProviderList(
 }
 
 @Composable
-private fun Header(state: UsageUiState, onUnpair: (() -> Unit)?, onOpenAccounts: (() -> Unit)?, onOpenSettings: (() -> Unit)?, demo: Boolean) {
+private fun Header(state: UsageUiState, onUnpair: (() -> Unit)?, onOpenAccounts: (() -> Unit)?, onOpenSettings: (() -> Unit)?, demo: Boolean, resetsLink: Boolean) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -233,7 +242,13 @@ private fun Header(state: UsageUiState, onUnpair: (() -> Unit)?, onOpenAccounts:
                 Text(" · relayed", color = Warn, fontSize = 12.sp)
             }
             state.view?.health?.takeIf { it.degraded && it.detail.isNotBlank() }?.let {
-                Text(" · ${it.detail}", color = Warn, fontSize = 12.sp)
+                Text(" · ${it.detail}", color = Warn, fontSize = 12.sp, modifier = Modifier.weight(1f, fill = false))
+            }
+            // The banner already leads there while it shows.
+            LocalOpenResets.current?.takeIf { resetsLink }?.let { open ->
+                Spacer(Modifier.weight(1f))
+                Text("Resets ›", color = TextMuted, fontSize = 13.sp,
+                    modifier = Modifier.clickable(onClickLabel = "Open resets", onClick = open).padding(start = 16.dp, top = 8.dp, bottom = 8.dp))
             }
         }
     }
@@ -703,6 +718,7 @@ internal fun ProviderDetails(
                     Text(pendingResetLine(reset, secondsLeft), color = TextPrimary, fontSize = 12.sp)
                     Text(pendingResetSourceLine(reset), color = TextMuted, fontSize = 11.sp)
                     ResetFeedLinks(reset)
+                    ResetDetailsLink()
                 }
             }
             // On a carousel page, out-of-date numbers read as last known: "was"
@@ -1418,7 +1434,7 @@ internal fun ResetFeedLinks(reset: PendingReset) {
     }
 }
 
-private fun openFeedLink(handler: androidx.compose.ui.platform.UriHandler, context: android.content.Context, link: String) {
+internal fun openFeedLink(handler: androidx.compose.ui.platform.UriHandler, context: android.content.Context, link: String) {
     try {
         handler.openUri(link)
     } catch (e: RuntimeException) {

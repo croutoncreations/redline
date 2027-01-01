@@ -1,0 +1,243 @@
+package api
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/croutoncreations/redline/internal/config"
+	"github.com/croutoncreations/redline/internal/decision"
+	"github.com/croutoncreations/redline/internal/resetsignal"
+	"github.com/croutoncreations/redline/internal/store"
+)
+
+func readResets(t *testing.T, s *Server, path string) resetsResponse {
+	t.Helper()
+	w := send(t, s, "GET", path, "")
+	if w.Code != 200 {
+		t.Fatalf("%s: %d %s", path, w.Code, w.Body)
+	}
+	var response resetsResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	return response
+}
+
+func TestResetsPageSortsAnnouncementsByOutcome(t *testing.T) {
+	s, db, _ := liveServer(t)
+	now := s.now()
+	observe := func(id string, kind resetsignal.Kind, published, seen time.Time, due *time.Time, url string) {
+		t.Helper()
+		a := resetsignal.Announcement{Key: "announcement:" + id, Kind: kind, Quote: "quote " + id, QuoteSource: "original_post", URL: url, Account: "author", PublishedAt: &published, WindowEnd: due}
+		if _, err := db.ObserveResetAnnouncement(t.Context(), a, seen); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ago := func(d time.Duration) time.Time { return now.Add(-d) }
+	day := 24 * time.Hour
+	ahead, missed, landed := now.Add(3*time.Hour), ago(20*day), ago(39*day)
+	observe("pending", resetsignal.KindPromised, ago(time.Hour), ago(time.Hour), &ahead, "https://x.com/a/status/1")
+	observe("undated", resetsignal.KindPromised, ago(2*time.Hour), ago(2*time.Hour), nil, "javascript:alert(1)")
+	observe("missed", resetsignal.KindPromised, ago(21*day), ago(21*day), &missed, "")
+	observe("done", resetsignal.KindPromised, ago(40*day), ago(40*day), &landed, "")
+	observe("done", resetsignal.KindCompleted, ago(40*day), ago(39*day), nil, "")
+	observe("answered", resetsignal.KindPromised, ago(41*day), ago(41*day), nil, "")
+	observe("pulled", resetsignal.KindPromised, ago(3*time.Hour), ago(3*time.Hour), &ahead, "")
+	if err := db.MarkResetWithdrawn(t.Context(), "announcement:pulled", ago(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	got := readResets(t, s, "/v1/resets")
+	statuses := map[string]string{}
+	for _, item := range append(got.Announced.Pending, got.Announced.Recent...) {
+		if _, twice := statuses[item.Key]; twice {
+			t.Errorf("%s listed twice", item.Key)
+		}
+		statuses[item.Key] = item.Status
+		if item.URL != "" && !strings.HasPrefix(item.URL, "https://") {
+			t.Errorf("unsafe link %q", item.URL)
+		}
+		if item.Key == "announcement:done" && (item.ExpectedBy == nil || !item.ExpectedBy.Equal(landed)) {
+			t.Errorf("completion lost the promised deadline: %v", item.ExpectedBy)
+		}
+	}
+	for id, want := range map[string]string{"pending": "promised", "undated": "promised", "missed": "unconfirmed", "done": "completed", "answered": "superseded", "pulled": "withdrawn"} {
+		if statuses["announcement:"+id] != want {
+			t.Errorf("%s = %q, want %q", id, statuses["announcement:"+id], want)
+		}
+	}
+	if len(got.Announced.Pending) != 2 {
+		t.Fatalf("pending = %+v", got.Announced.Pending)
+	}
+
+	// A moved deadline is a new notice, so a dismissed banner comes back.
+	id := got.Notices[0].ID
+	later := ahead.Add(time.Hour)
+	observe("pending", resetsignal.KindPromised, ago(time.Hour), now, &later, "")
+	if moved := readResets(t, s, "/v1/resets").Notices[0].ID; moved == id || !strings.HasPrefix(moved, "announced:announcement:pending:") {
+		t.Fatalf("notice %q then %q", id, moved)
+	}
+}
+
+func TestResetsPageExplainsBankedResets(t *testing.T) {
+	s, db, _ := liveServer(t)
+	// The fixture already read one reset, "reset", a minute ago.
+	now, usable := s.now().Add(time.Minute), true
+	s.now = func() time.Time { return now }
+	save := func(at time.Time, resets ...decision.BankedReset) {
+		t.Helper()
+		snapshot := decision.UsageSnapshot{Account: "main", Provider: "claude", Source: "native", ObservedAt: at, Weekly: decision.UsageWindow{Remaining: .5, ResetsAt: now.Add(72 * time.Hour)}}
+		snapshot.ApplyBankedResets(&decision.BankedResets{Available: len(resets), Details: resets})
+		if err := db.SaveSnapshot(t.Context(), snapshot, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bank := func(id string, expires time.Time) decision.BankedReset {
+		return decision.BankedReset{ID: id, Kind: "full", ExpiresAt: &expires, Clears: []string{"weekly"}, UsableNow: &usable, Claimable: true, ResetsLeft: 1}
+	}
+	lapsed := now.Add(-48 * time.Hour)
+	save(now.Add(-72*time.Hour), bank("lapsed", lapsed), bank("vanished", now.Add(96*time.Hour)), bank("used", now.Add(96*time.Hour)))
+	attempt, err := db.BeginBankedResetRedemption(t.Context(), store.BankedResetRedemption{ProviderAccountID: "main", ResetID: "used", RequestID: "r", Trigger: "automatic", CreatedAt: now.Add(-60 * time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CompleteBankedResetRedemption(t.Context(), attempt.ID, "redeemed", "", "", now.Add(-60*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	save(now.Add(-50*time.Hour), bank("lapsed", lapsed))
+	save(now.Add(-47 * time.Hour))
+	save(now, bank("reset", now.Add(30*time.Hour)))
+
+	got := readResets(t, s, "/v1/resets")
+	past := map[string]string{}
+	for _, item := range got.Banked.Recent {
+		past[item.Status] += item.ID + " "
+	}
+	if past["expired"] != "main:reset:lapsed " || past["gone"] != "main:reset:vanished " || !strings.HasPrefix(past["redeemed"], "main:redemption:") || len(got.Banked.Recent) != 3 {
+		t.Fatalf("recent = %+v", got.Banked.Recent)
+	}
+	if len(got.Banked.Available) != 1 || got.Banked.Available[0].Title != "1 full reset" {
+		t.Fatalf("available = %+v", got.Banked.Available)
+	}
+	// liveServer redeems "main" two hours before expiry, ahead of the week.
+	effect := got.Banked.Available[0].Effect
+	if !effect.AffectsSchedule || effect.At == nil || !effect.At.Equal(now.Add(28*time.Hour)) {
+		t.Fatalf("effect = %+v", effect)
+	}
+	if len(got.Notices) != 1 || got.Notices[0].Section != "banked" {
+		t.Fatalf("notices = %+v", got.Notices)
+	}
+}
+
+func TestResetsPageKeepsPrivateReadingsOffPhones(t *testing.T) {
+	s, db, _ := liveServer(t)
+	for _, id := range []string{"work", "private"} {
+		s.config.Providers[id] = config.Provider{Provider: "codex", CodexAppServer: true}
+		for _, offset := range []time.Duration{-time.Hour, 0} {
+			expires := s.now().Add(time.Hour)
+			snapshot := decision.UsageSnapshot{Account: id, Provider: "codex", Source: "native", CodexAppServer: id == "work", ObservedAt: s.now().Add(offset), Weekly: decision.UsageWindow{Remaining: .4, ResetsAt: s.now().Add(time.Hour)}}
+			details := []decision.BankedReset{{ID: id + "-now", ResetsLeft: 1, ExpiresAt: &expires}}
+			if offset != 0 {
+				details = []decision.BankedReset{{ID: id + "-past", ResetsLeft: 1, ExpiresAt: &expires}}
+			}
+			snapshot.ApplyBankedResets(&decision.BankedResets{Available: 1, Details: details})
+			if err := db.SaveSnapshot(t.Context(), snapshot, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	body := send(t, s, "GET", "/v1/android/resets", "").Body.String()
+	if !strings.Contains(body, `"account":"work"`) || !strings.Contains(body, "reset:work-past") {
+		t.Fatalf("App Server resets missing: %s", body)
+	}
+	for _, hidden := range []string{"private", `"main"`} {
+		if strings.Contains(body, hidden) {
+			t.Errorf("phone sees %s: %s", hidden, body)
+		}
+	}
+	if body := send(t, s, "GET", "/v1/resets", "").Body.String(); !strings.Contains(body, "private-past") {
+		t.Fatalf("desktop lost a reset: %s", body)
+	}
+}
+
+func TestResetsPageUsesTheLatestReadingOfAPromise(t *testing.T) {
+	s, db, _ := liveServer(t)
+	now := s.now()
+	published, first, second := now.Add(-26*time.Hour), now.Add(-time.Hour), now.Add(4*time.Hour)
+	a := resetsignal.Announcement{Key: "announcement:1", Kind: resetsignal.KindScheduled, PublishedAt: &published, WindowEnd: &first}
+	if _, err := db.ObserveResetAnnouncement(t.Context(), a, now.Add(-25*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	a.Kind, a.WindowEnd = resetsignal.KindPromised, &second
+	if _, err := db.ObserveResetAnnouncement(t.Context(), a, now.Add(-2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got := readResets(t, s, "/v1/resets").Announced.Pending; len(got) != 1 || !got[0].ExpectedBy.Equal(second) {
+		t.Fatalf("pending = %+v", got)
+	}
+	// The same post marked complete is dated when that was seen, not when promised.
+	a.Kind, a.WindowEnd = resetsignal.KindCompleted, nil
+	if _, err := db.ObserveResetAnnouncement(t.Context(), a, now); err != nil {
+		t.Fatal(err)
+	}
+	if got := readResets(t, s, "/v1/resets").Announced.Recent; len(got) != 1 || got[0].Status != "completed" || !got[0].ResolvedAt.Equal(now) {
+		t.Fatalf("recent = %+v", got)
+	}
+}
+
+func TestResetSignalPollKeepsUnlinkedCompletion(t *testing.T) {
+	s, _, _ := redemptionServer(t, "codex")
+	s.config.APIToken = ""
+	s.config.ResetSignals.Enabled = true
+	published, end := s.now().Add(-2*time.Hour), s.now().Add(time.Hour)
+	signal := resetsignal.Signal{Kind: resetsignal.KindPromised, Freshness: resetsignal.Fresh, AnnouncementID: "123", ClaimedOriginalURL: "https://x.com/a/status/123", PublishedAt: &published, Window: resetsignal.Window{End: &end, Certainty: resetsignal.WindowExplicitPrimary}}
+	installResetSignalFixture(t, s, &signal)
+	if err := s.pollResetSignals(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	done := s.now().Add(-time.Hour)
+	signal = resetsignal.Signal{Kind: resetsignal.KindCompleted, Freshness: resetsignal.Fresh, PublishedAt: &done}
+	if err := s.pollResetSignals(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	s.setResetSignalState(resetsignal.ProviderCodex, resetsignal.State{})
+	got := readResets(t, s, "/v1/resets")
+	if len(got.Announced.Pending) != 0 || len(got.Notices) != 0 && got.Notices[0].Section == "announced" || got.Announced.Recent[0].Status != "superseded" {
+		t.Fatalf("announced = %+v", got.Announced)
+	}
+}
+
+func TestResetSignalPollRecordsSilentWithdrawal(t *testing.T) {
+	s, _, _ := redemptionServer(t, "codex")
+	s.config.APIToken = ""
+	s.config.ResetSignals.Enabled = true
+	published, end := s.now().Add(-time.Hour), s.now().Add(time.Hour)
+	signal := resetsignal.Signal{Kind: resetsignal.KindPromised, Freshness: resetsignal.Fresh, AnnouncementID: "123", ClaimedOriginalURL: "https://x.com/a/status/123", PublishedAt: &published, Window: resetsignal.Window{End: &end, Certainty: resetsignal.WindowExplicitPrimary}}
+	installResetSignalFixture(t, s, &signal)
+	// Withdrawn, restored and withdrawn again.
+	for _, corrected := range []bool{false, true, false, true} {
+		signal.Corrected = corrected
+		if err := s.pollResetSignals(t.Context(), ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The stored record must say so even when no live report does.
+	s.setResetSignalState(resetsignal.ProviderCodex, resetsignal.State{})
+	got := readResets(t, s, "/v1/resets")
+	if len(got.Announced.Pending) != 0 || len(got.Announced.Recent) != 1 || got.Announced.Recent[0].Status != "withdrawn" {
+		t.Fatalf("announced = %+v", got.Announced)
+	}
+	// It must not hold back the alert if the post returns once alerts are on.
+	enableResetSignalNotifications(s)
+	n := &redemptionNotifier{}
+	s.notifier = n
+	signal.Corrected = false
+	if err := s.pollResetSignals(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(n.events) != 1 {
+		t.Fatalf("alerts = %+v", n.events)
+	}
+}

@@ -249,6 +249,28 @@ func (s *Server) pollResetSignals(ctx context.Context, provider string) error {
 			}
 		}
 	}
+	// Keep what became of each reset for the Resets page, whether or not it
+	// alerted: the live report forgets.
+	completion := resetsignal.SelectedCompletion(report)
+	history, err := s.store.ResetAnnouncementHistory(ctx, resetHistoryLimit)
+	if err != nil {
+		pollErrors = append(pollErrors, err)
+	}
+	for _, record := range history {
+		a := record.Announcement
+		if a.ProviderName() != provider || record.WithdrawnAt != nil {
+			continue
+		}
+		if resetsignal.AnnouncementRetracted(report, a) {
+			if err := s.store.MarkResetWithdrawn(ctx, a.Key, now); err != nil {
+				pollErrors = append(pollErrors, err)
+			}
+		} else if completion != nil && record.AnsweredAt == nil && a.Kind != resetsignal.KindCompleted && answersReset(record, *completion.PublishedAt, completion.Pools) {
+			if err := s.store.MarkResetAnswered(ctx, a.Key, *completion.PublishedAt); err != nil {
+				pollErrors = append(pollErrors, err)
+			}
+		}
+	}
 	for _, err := range pollErrors {
 		state.Errors = append(state.Errors, fmt.Sprint(err))
 	}

@@ -1,5 +1,6 @@
 package com.croutoncreations.redline
 
+import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -70,9 +71,21 @@ private enum class Tab(val label: String) {
 }
 
 class MainActivity : ComponentActivity() {
+    /** Where a tapped reset alert wants the Resets page opened, until it is. */
+    private var requestedResets by mutableStateOf<String?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.getStringExtra(EXTRA_RESETS)?.let { requestedResets = it }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Rotation and reopening from Recents replay the old intent.
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
+            requestedResets = intent.getStringExtra(EXTRA_RESETS)
+        }
 
         val settings = RedlineSettings(this)
         val holder = CoreClientHolder.shared(settings)
@@ -116,6 +129,8 @@ class MainActivity : ComponentActivity() {
             val hosted by pairingModel.hosted.collectAsState()
             val inDemo = demo != null || hosted != null
             if (!paired && !inDemo) {
+                // An alert from a demo or an old pairing has nothing to open here.
+                LaunchedEffect(Unit) { requestedResets = null }
                 PairingScreen(state = pairingState, onExplore = pairingModel::explore,
                     onHosted = if (BuildConfig.HOSTED_DEMO) ({ pairingModel.connectHosted() }) else null,
                     onScanned = pairingModel::pair)
@@ -255,6 +270,16 @@ class MainActivity : ComponentActivity() {
                 },
             )
             val accountsState by accountsModel.state.collectAsState()
+            val resetsModel: ResetsViewModel = viewModel(
+                factory = object : ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                        ResetsViewModel(demo ?: CoreResetsSource(holder)) as T
+                },
+            )
+            val resetsState by resetsModel.state.collectAsState()
+            // What the Resets page is open on, or null while it is closed.
+            var resetsTarget by rememberSaveable { mutableStateOf<String?>(null) }
             // The accounts screen sits over the tabs; Back closes it.
             var accountsOpen by rememberSaveable { mutableStateOf(false) }
             // Which account each carousel shows, kept above the tabs so it
@@ -269,6 +294,7 @@ class MainActivity : ComponentActivity() {
             var closeUsageDetails by rememberSaveable { mutableIntStateOf(0) }
             val usageState by usageModel.state.collectAsState()
             val display = remember { DisplayPreferences(this) }
+            var dismissedResets by remember { mutableStateOf(if (inDemo) emptySet() else display.dismissedResets) }
             var ringsLayout by rememberSaveable { mutableStateOf(if (inDemo) true else display.ringsLayout) }
             val owner = LocalLifecycleOwner.current
             if (hosted) LaunchedEffect(owner, usageModel) {
@@ -331,7 +357,24 @@ class MainActivity : ComponentActivity() {
                 if (accountsOpen && accountsState.view == null && !accountsState.loading) accountsModel.refresh()
             }
 
+            LaunchedEffect(requestedResets) {
+                requestedResets?.let {
+                    accountsOpen = false
+                    setSettingsOpen(false)
+                    firesaleSheetOpen = false
+                    tab = Tab.CAPACITY
+                    resetsTarget = it
+                    requestedResets = null
+                    resetsModel.refresh()
+                }
+            }
+            // Live usage names a new or changed announcement before a resume does.
+            LaunchedEffect(providers.map { listOf(it.id, it.pendingReset?.expectedBy, it.pendingReset?.firesale) }) {
+                if (usageState.view != null) resetsModel.refresh()
+            }
+
             OnResume {
+                resetsModel.refresh()
                 if (accountsOpen) {
                     accountsModel.refresh()
                     return@OnResume
@@ -353,6 +396,17 @@ class MainActivity : ComponentActivity() {
                 onStart = usageModel::startLive,
                 onStop = usageModel::stopLive,
             )
+
+            resetsTarget?.let { target ->
+                ResetsScreen(
+                    state = resetsState,
+                    target = target,
+                    onClose = { resetsTarget = null },
+                    onRefresh = resetsModel::refresh,
+                    onFiresale = resetsModel::firesale,
+                )
+                return
+            }
 
             if (accountsOpen) {
                 AccountsScreen(
@@ -399,6 +453,19 @@ class MainActivity : ComponentActivity() {
                                 accountsOpen = true
                             }),
                             accountSelection = accountSelection,
+                            resetBanner = visibleNotices(resetsState.view?.notices.orEmpty(), dismissedResets)
+                                .takeIf { it.isNotEmpty() }?.let { resetBannerText(it) },
+                            onDismissResets = {
+                                // Only notices the desktop still lists need remembering.
+                                dismissedResets = resetsState.view?.notices.orEmpty().map { it.id }.toSet()
+                                if (!inDemo) display.dismissedResets = dismissedResets
+                            },
+                            onOpenResets = { resetsTarget = ""; resetsModel.refresh() },
+                            onOpenResetBanner = {
+                                val first = visibleNotices(resetsState.view?.notices.orEmpty(), dismissedResets).firstOrNull()
+                                resetsTarget = if (first?.section == "banked") "banked" else ""
+                                resetsModel.refresh()
+                            },
                             onOpenSettings = { setSettingsOpen(true) },
                             onUnpair = if (!inDemo) unpair else null,
                             rings = ringsLayout,
@@ -458,7 +525,7 @@ class MainActivity : ComponentActivity() {
                         // Switching tabs should show current data, not whatever
                         // was loaded the last time this tab was open.
                         when (chosen) {
-                            Tab.CAPACITY -> { usageModel.refresh(); if (!hosted) firesaleModel.refresh() }
+                            Tab.CAPACITY -> { usageModel.refresh(); resetsModel.refresh(); if (!hosted) firesaleModel.refresh() }
                             Tab.EFFICIENCY -> if (hosted) Unit else efficiencyModel.refresh()
                             Tab.QUEUE -> queueModel.refresh()
                             Tab.RUNS -> {

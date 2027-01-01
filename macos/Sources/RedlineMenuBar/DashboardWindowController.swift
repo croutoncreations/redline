@@ -53,9 +53,18 @@ final class DashboardWindowController: NSWindowController, WKNavigationDelegate,
 
     required init?(coder: NSCoder) { nil }
 
-    func showDashboard() {
-        if webView.url == nil {
-            webView.load(URLRequest(url: dashboardURL))
+    /// `route` is a dashboard fragment such as "#Resets/banked".
+    func showDashboard(route: String? = nil) {
+        let target = route.flatMap { URL(string: $0, relativeTo: dashboardURL)?.absoluteURL }
+        if webView.url == nil || (route != nil && webView.url?.path != "/") {
+            webView.load(URLRequest(url: target ?? dashboardURL))
+        } else if let route {
+            // Setting the fragment keeps the page, and any unsaved form, loaded.
+            // Clearing it first lets the same alert be opened twice.
+            webView.callAsyncJavaScript(
+                "if (location.hash === route) window.dispatchEvent(new HashChangeEvent('hashchange')); else location.hash = route",
+                arguments: ["route": route], in: nil, in: .page
+            )
         }
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
