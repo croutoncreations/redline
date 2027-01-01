@@ -43,6 +43,9 @@ type UsageLimit struct {
 var usageLimitPhrases = []string{
 	"hit your limit",
 	"hit your usage limit",
+	"hit your session limit",
+	"hit your opus limit",
+	"hit your sonnet limit",
 	"usage limit",
 	"out of codex",
 	"5-hour limit",
