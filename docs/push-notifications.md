@@ -75,13 +75,20 @@ nothing is logged and no device is woken, check that the registration list is no
 
 Use a paired **device-session bearer or cookie**, not the owner/master bearer:
 
+- `GET /v1/push/registration` returns only `{"registered":true}` or
+  `{"registered":false}` for the requesting device session.
 - `PUT /v1/push/registration` with
   `{"platform":"android","provider":"example","token":"opaque-device-token"}`.
   Returns **204**, creating or replacing that session's one registration. Platform must be
   `android` or `ios`, provider must match `[a-z0-9_-]{1,32}`, and token must contain 1–4096
   characters. Invalid input returns **400**; the token is preserved verbatim.
 - `DELETE /v1/push/registration` returns **204**, including when already absent.
-- The owner/master bearer receives **403** on both registration mutations.
+- The owner/master bearer receives **403** on all three device registration routes.
+
+For Android FCM registrations, a wake queued within two seconds of a
+registration update waits out the remainder of that interval. The desktop
+then checks the current device session, token and mute settings again.
+This reduces first-send rejections observed on new installations.
 
 Owner-only `GET /v1/push/registrations` returns:
 

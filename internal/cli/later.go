@@ -183,6 +183,12 @@ func runLater(client apiclient.Client, args []string, stdin io.Reader, stdout, s
 		fmt.Fprintf(stderr, "unexpected argument %q after \"-\"; put flags before it\n", flags.Arg(1))
 		return 1
 	}
+	if values.prompt == "" {
+		if flagName := flagAfterQuotedText(flags, args); flagName != "" {
+			fmt.Fprintf(stderr, "unexpected flag %q after the task text; put flags before it, or use -- before the text to keep it\n", flagName)
+			return 1
+		}
+	}
 	text := values.prompt
 	if text == "" {
 		text = strings.Join(flags.Args(), " ")
@@ -224,6 +230,26 @@ func runLater(client apiclient.Client, args []string, stdin io.Reader, stdout, s
 		result.Task.ID, result.Task.DispatchTier, result.Task.ExecutionProfileID)
 	fmt.Fprintln(stdout, "It runs only when usage is behind pace and above your reserve. It is never forced.")
 	return 0
+}
+
+// flagAfterQuotedText returns the first of this command's flags typed after
+// quoted task text, where flag parsing has already stopped and would queue it
+// as part of the task. Unquoted words and text after "--" are left alone.
+func flagAfterQuotedText(flags *flag.FlagSet, args []string) string {
+	if flags.NArg() < 2 || !strings.ContainsFunc(flags.Arg(0), unicode.IsSpace) {
+		return ""
+	}
+	if parsed := len(args) - flags.NArg(); parsed > 0 && args[parsed-1] == "--" {
+		return ""
+	}
+	for _, arg := range flags.Args()[1:] {
+		name, found := strings.CutPrefix(arg, "-")
+		name, _, _ = strings.Cut(strings.TrimPrefix(name, "-"), "=")
+		if found && flags.Lookup(name) != nil {
+			return arg
+		}
+	}
+	return ""
 }
 
 func createTaskFromFlags(ctx context.Context, client apiclient.Client, values taskFlagValues) (laterResult, error) {
@@ -348,11 +374,13 @@ func canonicalPath(path string) string {
 
 // samePath compares canonical paths, case-insensitively on Windows where the
 // filesystem is case-insensitive and git may report a different drive case.
+// Otherwise two spellings match when they name the same directory, as paths
+// differing in case do on the default macOS filesystem.
 func samePath(left, right string) bool {
 	if runtime.GOOS == "windows" {
 		return strings.EqualFold(left, right)
 	}
-	return left == right
+	return left == right || sameFile(left, right)
 }
 
 func expandHome(path string) string {

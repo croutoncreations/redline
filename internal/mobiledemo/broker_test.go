@@ -128,14 +128,29 @@ func TestDemoOperationalRoutesStayLimitedToSyntheticTaskAndReadControls(t *testi
 }
 
 func TestBrokerCapacityExpiryAndCleanup(t *testing.T) {
-	b, root := newTestBroker(t, func(c *Config) { c.MaxSessions = 1; c.Lifetime = 2 * time.Second })
+	b, root := newTestBroker(t, func(c *Config) { c.MaxSessions = 1 })
+	// The test ends the lease itself. A lifetime short enough to wait out would
+	// also limit startup, which can take seconds on a loaded machine.
+	var lease context.Context
+	var expire context.CancelFunc
+	leaseContext := b.leaseContext
+	b.leaseContext = func(parent context.Context, deadline time.Time) (context.Context, context.CancelFunc) {
+		ctx, cancel := leaseContext(parent, deadline)
+		lease, expire = ctx, cancel
+		return ctx, cancel
+	}
 	one, status := createLease(t, b)
 	if status != 201 {
 		t.Fatalf("create: %d", status)
 	}
+	if deadline, ok := lease.Deadline(); !ok || !deadline.Equal(one.ExpiresAt) {
+		t.Fatalf("lease deadline = %v, want the advertised expiry %v", deadline, one.ExpiresAt)
+	}
+	expireFirst := expire
 	if _, status := createLease(t, b); status != 503 {
 		t.Fatalf("capacity not enforced: %d", status)
 	}
+	expireFirst()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	for {
@@ -154,9 +169,6 @@ func TestBrokerCapacityExpiryAndCleanup(t *testing.T) {
 	entries, err := os.ReadDir(root)
 	if err != nil || len(entries) != 0 {
 		t.Fatal("expired synthetic state was retained")
-	}
-	if !time.Now().After(one.ExpiresAt) {
-		t.Fatal("session ended before its deadline")
 	}
 	if _, status := createLease(t, b); status != 201 {
 		t.Fatalf("capacity was not reclaimed: %d", status)

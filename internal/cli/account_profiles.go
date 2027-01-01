@@ -15,6 +15,7 @@ import (
 	"github.com/croutoncreations/redline/internal/apiclient"
 	"github.com/croutoncreations/redline/internal/config"
 	"github.com/croutoncreations/redline/internal/nativeusage"
+	"github.com/croutoncreations/redline/internal/notification"
 )
 
 // Claude Code profiles: separate logins kept in their own CLAUDE_CONFIG_DIR
@@ -214,7 +215,7 @@ func runAccountAddProfile(client apiclient.Client, args []string, configPath str
 	}
 	if profile.Fingerprint == "" {
 		fmt.Fprintf(stderr, "%s is not signed in to a Claude account yet; sign in first with `CLAUDE_CONFIG_DIR=%s claude auth login`\n",
-			config.DisplayClaudeConfigDir(profile.Dir), config.DisplayClaudeConfigDir(profile.Dir))
+			config.DisplayClaudeConfigDir(profile.Dir), notification.ShellPath(config.DisplayClaudeConfigDir(profile.Dir)))
 		return 1
 	}
 	if err := sameClaudeAccount(context.Background(), cfg, profile); err != nil {
@@ -241,7 +242,7 @@ func runAccountAddProfile(client apiclient.Client, args []string, configPath str
 	fmt.Fprintf(stdout, "%s account %s reading Claude Code profile %s (%s)\n", verb, id, config.DisplayClaudeConfigDir(account.ClaudeConfigDir), dash(profile.Plan))
 	if !profile.LoginStored {
 		fmt.Fprintf(stdout, "\nNo login is stored for this profile yet. Sign in with `CLAUDE_CONFIG_DIR=%s claude auth login`.\n",
-			config.DisplayClaudeConfigDir(account.ClaudeConfigDir))
+			notification.ShellPath(config.DisplayClaudeConfigDir(account.ClaudeConfigDir)))
 	}
 	if !*dryRun {
 		fmt.Fprintf(stdout, "\n%s\n", result["service"])

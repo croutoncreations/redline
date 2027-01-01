@@ -833,8 +833,9 @@ func newRelayDialer(cfg config.Config, snapshot config.ResolvedRelay, tokenSourc
 		ConnectionState:        connectionState,
 		Logf:                   logf,
 		// Requests are replayed against this service's own listener, so the
-		// phone reaches exactly the API a local browser would.
-		Forwarder: relay.NewForwarder("http://"+localAddr, &http.Client{Timeout: 30 * time.Second}),
+		// phone reaches exactly the API a local browser would. A wildcard
+		// listen address becomes loopback, or the API would not trust the Host.
+		Forwarder: relay.NewForwarder(dashboardOrigin(localAddr), &http.Client{Timeout: 30 * time.Second}),
 	}), nil
 }
 
@@ -1455,7 +1456,7 @@ func runProviderControl(
 	args []string,
 	stdout, stderr io.Writer,
 ) int {
-	provider, _, ok := providerFlags(control, args, stderr)
+	provider, jsonOutput, ok := providerFlags(control, args, stderr)
 	if !ok {
 		return 1
 	}
@@ -1464,6 +1465,10 @@ func runProviderControl(
 	if err := client.Do(context.Background(), http.MethodPost, path, map[string]any{}, &response); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
+	}
+	if jsonOutput {
+		writeJSON(stdout, response)
+		return 0
 	}
 	verb := "paused"
 	if control == "resume" {

@@ -15,8 +15,11 @@ Disabling unregisters the phone and stops local alerts; a failed removal retries
 on app start. Unpairing attempts removal before forgetting the credential. If
 the desktop is unreachable, revoke that device on the desktop as well.
 
-Registration refreshes after pairing, on token changes, and on app start if the
-token changed or the last registration is at least seven days old. The first
+With alerts enabled, Android registers after pairing and when the Firebase token
+changes. On resume, it checks whether the desktop still has this device's
+registration. If the desktop confirms it is missing, Android requests a fresh
+Firebase token, registers it and fetches alerts since the saved cursor. Older
+desktops without this check keep the seven-day refresh schedule. The first
 registration records the newest delivery ID without showing history. The cursor
 is held in plain private preferences; credentials stay in encrypted storage.
 
