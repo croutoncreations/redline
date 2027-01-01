@@ -1,0 +1,1 @@
+- Mobile dashboard: keyboard and screen reader focus now follows a run into its details and back, and stays on a run when live updates redraw the list.

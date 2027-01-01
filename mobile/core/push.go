@@ -90,6 +90,27 @@ func (c *Client) ExchangeDeviceSession(name string) (string, error) {
 	return response.Token, nil
 }
 
+// PushRegistrationMissing reports only an explicit negative response.
+// Older desktops lack this GET route; retain the usual refresh schedule.
+func (c *Client) PushRegistrationMissing() (bool, error) {
+	ctx, cancel := pushContext()
+	defer cancel()
+	var result struct {
+		Registered *bool `json:"registered"`
+	}
+	status, err := c.doWithStatus(ctx, http.MethodGet, "/v1/push/registration", nil, &result)
+	if status == http.StatusNotFound || status == http.StatusMethodNotAllowed {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if result.Registered == nil {
+		return false, fmt.Errorf("missing push registration status")
+	}
+	return !*result.Registered, nil
+}
+
 // UnregisterPush removes this paired device's push registration.
 func (c *Client) UnregisterPush() error {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultTimeout)

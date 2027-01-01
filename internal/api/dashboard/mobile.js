@@ -1455,6 +1455,12 @@ function closeActionSheet() {
 // "failed" and requeues its job to resume. Show it as waiting instead.
 const usageLimited = run => run.outcome === 'usage_limit_waiting';
 
+// A run can leave the list while it has focus or is open; the Runs tab stands in.
+function focusRun(runID, options) {
+  const item = document.querySelector(`#m-runs-list [data-run="${CSS.escape(runID)}"]`);
+  (item || $('#m-tab-runs')).focus(options);
+}
+
 function renderRuns(runs, unread) {
   unreadRuns = unread || 0;
   const badge = $('#m-runs-badge');
@@ -1464,10 +1470,13 @@ function renderRuns(runs, unread) {
 
   const list = $('#m-runs-list');
   const empty = $('#m-runs-empty');
+  // Live updates replace every row, which would drop keyboard and screen reader focus.
+  const focusedRun = list.contains(document.activeElement) ? document.activeElement.dataset.run : null;
 
   if (!runs || !runs.length) {
     list.innerHTML = '';
     empty.hidden = false;
+    if (focusedRun) focusRun(focusedRun);
     return;
   }
   empty.hidden = true;
@@ -1493,6 +1502,7 @@ function renderRuns(runs, unread) {
   list.querySelectorAll('[data-run]').forEach(btn =>
     btn.addEventListener('click', () => openRunDetail(btn.dataset.run))
   );
+  if (focusedRun) focusRun(focusedRun, {preventScroll: true});
 }
 
 async function openRunDetail(runID) {
@@ -1505,6 +1515,8 @@ async function openRunDetail(runID) {
   $('#m-runs-list').classList.add('m-runs-obscured');
   $('#m-runs-empty').classList.add('m-runs-obscured');
   $('#m-run-detail-title').textContent = taskName;
+  // The list that held focus is now hidden.
+  $('#m-run-back').focus({preventScroll: true});
 
   const body = $('#m-run-detail-body');
   body.innerHTML = '<p class="m-inline-muted">Loading…</p>';
@@ -1866,7 +1878,11 @@ $('#m-run-confirm-ok').addEventListener('click', async () => {
 });
 
 // ── Run back button ───────────────────────────────────────────────────────────
-$('#m-run-back').addEventListener('click', closeRunDetail);
+$('#m-run-back').addEventListener('click', () => {
+  const runID = currentRunID;
+  closeRunDetail();
+  focusRun(runID);
+});
 
 // ── Service worker registration ───────────────────────────────────────────────
 if ('serviceWorker' in navigator) {

@@ -58,6 +58,30 @@ func TestEvaluateHoldsWhenShortWindowIsUnavailable(t *testing.T) {
 	}
 }
 
+// An untouched five-hour window is still a five-hour window, so the rows for
+// accounts that report none must not admit it.
+func TestEvaluateKeepsWeeklyOnlyThresholdsOffUntouchedShortWindow(t *testing.T) {
+	snapshot := limitedSnapshot()
+	snapshot.Short = nil
+	snapshot.ShortWindowNotStarted = true
+	snapshot.Weekly = decision.UsageWindow{Remaining: .65, ResetsAt: now.Add(70 * time.Hour)}
+	in := input(snapshot)
+	in.PaceThresholds = []decision.PaceThreshold{{TimeRemaining: 24 * time.Hour, MinWeeklyRemaining: .5}}
+	in.WeeklyOnlyPaceThresholds = []decision.PaceThreshold{{TimeRemaining: 72 * time.Hour, MinWeeklyRemaining: .6}}
+
+	if got := decision.Evaluate(in); got.Decision != decision.Wait {
+		t.Fatalf("decision = %q, want WAIT (reason: %s)", got.Decision, got.Reason)
+	}
+	// The next regular row is what releases it, 46 hours from now.
+	if at := decision.ProjectTriggerAt(in, time.Hour); at == nil || !at.Equal(now.Add(46*time.Hour)) {
+		t.Fatalf("projected trigger = %v, want %v", at, now.Add(46*time.Hour))
+	}
+	in.Snapshot.ShortWindowNotStarted = false
+	if got := decision.Evaluate(in); got.Decision != decision.Admit {
+		t.Fatalf("weekly-only account: decision = %q, want RUN (reason: %s)", got.Decision, got.Reason)
+	}
+}
+
 func TestEvaluateProratesCurrentAndFinalSlots(t *testing.T) {
 	got := decision.Evaluate(input(limitedSnapshot()))
 
