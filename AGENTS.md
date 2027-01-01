@@ -30,8 +30,8 @@ app, Android and iOS apps, a Raycast extension, and an optional Cloudflare relay
   apps are clients of the local HTTP API; never open the database from them. The few commands that
   read config or edit accounts directly are listed at the top of `docs/cli.md`.
 - Scheduling fails closed: missing or stale telemetry must produce `WAIT`/`UNKNOWN`, never `RUN`.
-  Automatic dispatch stays off by default. Automatic dispatch starts no job once the 5-hour window
-  is down to its configured reserve, not even near a reset or in a firesale.
+  Automatic dispatch stays off by default. The reserve policy is in `internal/decision` and
+  `docs/scheduling.md`; change them together.
 - Schema changes are new numbered migrations in `internal/store/migrations.go` recorded with
   `recordMigration`. Installed databases have already run earlier ones, so add a new migration
   (as 46 did for 45) instead of changing a shipped one.
