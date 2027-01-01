@@ -1,0 +1,1 @@
+- Hermes Gateway errors no longer include a username or password written in the Gateway URL.
