@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/croutoncreations/redline/internal/notification"
 )
 
 // errInvalidCredentials marks a credential file that parses but cannot be
@@ -87,7 +89,7 @@ type ProfileCredentials interface {
 type profileSignedOutError struct{ dir string }
 
 func (e profileSignedOutError) Error() string {
-	return "Claude Code profile " + e.dir + " is signed out on this Mac; run `CLAUDE_CONFIG_DIR=" + e.dir + " claude auth login` to sign in again"
+	return "Claude Code profile " + e.dir + " is signed out on this Mac; run `CLAUDE_CONFIG_DIR=" + notification.ShellPath(e.dir) + " claude auth login` to sign in again"
 }
 func (profileSignedOutError) Reason() string { return "signed_out" }
 func (profileSignedOutError) Is(target error) bool {
@@ -101,7 +103,7 @@ type profileNeedsSessionError struct{ dir string }
 
 func (e profileNeedsSessionError) Error() string {
 	return "Claude Code profile " + e.dir + " needs its login refreshed; Redline will not modify that profile's credential. " +
-		"Start Claude Code once with this profile (CLAUDE_CONFIG_DIR=" + e.dir + " claude) and it refreshes itself"
+		"Start Claude Code once with this profile (CLAUDE_CONFIG_DIR=" + notification.ShellPath(e.dir) + " claude) and it refreshes itself"
 }
 func (profileNeedsSessionError) Reason() string { return "needs_session" }
 
