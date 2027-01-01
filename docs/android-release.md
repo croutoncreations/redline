@@ -6,7 +6,7 @@ under Apache-2.0; there is no GitHub APK and no other binary channel to keep in 
 ## Desktop compatibility
 
 Ship desktop support for `/v1/android/` before distributing this build. Version 0.1.14
-lacks these routes. The client prompts for an update instead of falling back to
+lacks these routes. The public client prompts for an update instead of falling back to
 unfiltered telemetry. For direct pairing use private HTTPS (see [mobile setup](mobile.md))
 and run `redline pair --qr` on the computer. The menu bar is macOS only.
 Compatible Windows, Linux and macOS services support direct pairing and both relay
@@ -166,6 +166,31 @@ This triggers `.github/workflows/android-release.yml`, which:
 Promoting from internal to a wider track (closed testing, open testing, or production) is a
 manual step in Play Console — this repository does not automate it, so a release always gets
 a human look before it reaches real users beyond the internal testing list.
+
+### Internal builds that show every account
+
+The public app shows a limited set of accounts and readings. A build made with
+`REDLINE_ANDROID_FULL_VIEW=true` shows every account the desktop tracks, with a **Show all
+accounts** switch in Settings (on by default). Without the variable, the switch is absent and
+the limited view always applies. Alerts are the same in both.
+
+The release workflow sets it from the tag:
+
+| Tag | View | Promote beyond the internal track? |
+|---|---|---|
+| `mobile-v1.0.1-internal.1` (any prerelease, including `-rc.1`) | Every account | **Never**, not even to closed testing |
+| `mobile-v1.0.1` | Limited | Yes |
+
+Both go to the internal track, and Play promotes the same bundle it was given, so release a
+plain version before promoting. Internal testers then update to that limited build. To give
+them the full view back, push the next version's prerelease, such as
+`mobile-v1.0.2-internal.1`; `mobile-v1.0.1-internal.2` is refused as older than `1.0.1`.
+
+For a local build:
+
+```sh
+REDLINE_ANDROID_FULL_VIEW=true ./gradlew assembleDebug
+```
 
 ## What is deliberately not automated
 

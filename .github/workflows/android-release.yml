@@ -87,6 +87,8 @@ jobs:
           REDLINE_ANDROID_KEY_PASSWORD: ${{ secrets.REDLINE_ANDROID_KEY_PASSWORD }}
           REDLINE_ANDROID_VERSION_CODE: ${{ steps.version.outputs.code }}
           REDLINE_VERSION: ${{ steps.version.outputs.name }}
+          # True only for prerelease tags, which never leave the internal track.
+          REDLINE_ANDROID_FULL_VIEW: ${{ steps.version.outputs.full_view }}
         run: |
           : "${REDLINE_GOOGLE_SERVICES_B64:?Missing Firebase client configuration}"
           REDLINE_GOOGLE_SERVICES_JSON="$(mktemp "$RUNNER_TEMP/redline-firebase.XXXXXX")"
@@ -95,6 +97,8 @@ jobs:
           printf '%s' "$REDLINE_GOOGLE_SERVICES_B64" | base64 --decode > "$REDLINE_GOOGLE_SERVICES_JSON"
           unset REDLINE_GOOGLE_SERVICES_B64
           ./gradlew --no-daemon --console=plain checkNoTestOnlyDeclarations checkCoreFreshness testDebugUnitTest bundleRelease
+          # Check what was built, not just what was asked for.
+          grep -qF "FULL_VIEW = ${REDLINE_ANDROID_FULL_VIEW};" app/build/generated/source/buildConfig/release/com/croutoncreations/redline/BuildConfig.java
 
       # A missing or misnamed secret makes build.gradle.kts silently skip
       # signingConfigs.release entirely (deliberate, so a local/PR build
