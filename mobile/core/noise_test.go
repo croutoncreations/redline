@@ -583,6 +583,13 @@ func TestValidateRelayURL(t *testing.T) {
 		"https://",                          // no host
 		"https://192.0.2.1",                 // literal address
 		"https://[::1]",                     // literal address, v6
+		"https://127.0.0.1.",                // literal address, trailing dot
+		"https://127.1",                     // address, shortened: 127.0.0.1
+		"https://169.254.43518",             // address, combined: 169.254.169.254
+		"https://0x7f.0.0.1",                // address, hexadecimal
+		"https://0x7F000.0X1",               // address, hexadecimal last part
+		"https://[fe80::1%25en0.1]",         // literal address with a zone
+		"https://localhost.",                // not fully qualified, trailing dot
 		"https://relay",                     // not fully qualified
 		"https://user:pw@relay.example.com", // credentials in the URL
 		"://nonsense",
@@ -595,6 +602,8 @@ func TestValidateRelayURL(t *testing.T) {
 	for _, good := range []string{
 		"https://redline-relay.croutoncreations.com",
 		"https://relay.example.com:8443",
+		"https://relay.example.com.", // a rooted name is still a name
+		"https://10.relay.example.com",
 		"  https://relay.example.com  ", // surrounding space is the caller's, not an error
 	} {
 		if err := ValidateRelayURL(good); err != nil {
