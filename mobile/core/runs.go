@@ -282,13 +282,14 @@ func (c *Client) FetchRunLogs(runID, stream string) (string, error) {
 	defer cancel()
 
 	var payload struct {
-		Content string `json:"content"`
+		Content   string `json:"content"`
+		Truncated bool   `json:"truncated"`
 	}
 	path := fmt.Sprintf("/v1/runs/%s/logs?stream=%s", url.PathEscape(runID), url.QueryEscape(stream))
 	if err := c.get(ctx, path, &payload); err != nil {
 		return "", err
 	}
-	return renderLogs(payload.Content), nil
+	return renderLogs(payload.Content, payload.Truncated), nil
 }
 
 // renderLogs turns harness output into something readable on a phone.
@@ -303,7 +304,7 @@ func (c *Client) FetchRunLogs(runID, stream string) (string, error) {
 // for. If the whole reduction comes out empty, the raw content is returned
 // instead: "No output" for a run that produced 32KB would read as "nothing
 // happened" rather than "we hid it all".
-func renderLogs(content string) string {
+func renderLogs(content string, truncated bool) string {
 	if strings.TrimSpace(content) == "" {
 		return content
 	}
@@ -317,10 +318,11 @@ func renderLogs(content string) string {
 			continue
 		}
 		if !strings.HasPrefix(trimmed, "{") {
-			// The endpoint returns the tail of a file, so the first line is
-			// often cut mid-JSON. Such a fragment is unreadable and would
-			// otherwise be the first thing on screen.
-			if index == 0 && looksLikeJSONFragment(trimmed) {
+			// The endpoint returns the tail of a file, so when it had to
+			// cut, the first line is often cut mid-JSON. Such a fragment is
+			// unreadable and would otherwise be the first thing on screen.
+			// An uncut log starts with a whole line, however it looks.
+			if truncated && index == 0 && looksLikeJSONFragment(trimmed) {
 				continue
 			}
 			rendered = append(rendered, line)
