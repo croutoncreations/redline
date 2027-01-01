@@ -1,0 +1,1 @@
+- The web dashboard no longer drops keyboard focus when a live update redraws the control you are on, including runs, jobs, and the run you return to after closing its logs.

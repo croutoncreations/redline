@@ -2575,3 +2575,95 @@ testBothLayouts('editing a job keeps its existing Hermes binding when discovery 
   await expect(page.locator('#task-dialog')).toBeHidden();
   expect(state.tasks['audit-auth']).toMatchObject({ priority: 81, runtime_job_id: 'weekly' });
 });
+
+// The live stream re-sends the dashboard every few seconds. Redrawing a list
+// must not drop a keyboard user back to the top of the page.
+for (const newLayout of [true, false]) {
+  const emit = (page, data) => page.evaluate(next => window.__redlineEventSources[0].emit('dashboard', next), data);
+
+  test(`live updates keep keyboard focus on the focused run (new layout: ${newLayout})`, async ({ page }) => {
+    const state = await loadDashboard(page, { newLayout, hash: newLayout ? '#Activity' : '' });
+    const run = page.locator('button[data-run="run-1"]');
+    await run.focus();
+    await emit(page, state.dashboard);
+    await expect(run).toBeFocused();
+
+    const changed = structuredClone(state.dashboard);
+    changed.runs[0].summary = 'A newer summary.';
+    await emit(page, changed);
+    await expect(run).toContainText('A newer summary.');
+    await expect(run).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#logs-dialog')).toBeVisible();
+  });
+
+  test(`closing a run returns focus to it after the list was redrawn (new layout: ${newLayout})`, async ({ page }) => {
+    const state = await loadDashboard(page, { newLayout, hash: newLayout ? '#Activity' : '' });
+    const run = page.locator('button[data-run="run-1"]');
+    await run.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#logs-dialog')).toBeVisible();
+    const changed = structuredClone(state.dashboard);
+    changed.runs[0].summary = 'A newer summary.';
+    await emit(page, changed);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#logs-dialog')).toBeHidden();
+    await expect(run).toBeFocused();
+  });
+
+  test(`live updates keep keyboard focus in the job list (new layout: ${newLayout})`, async ({ page }) => {
+    const state = await loadDashboard(page, { newLayout });
+    const job = page.locator(newLayout ? '[data-job="audit-auth"]' : 'button[data-task="audit-auth"]');
+    await job.focus();
+    const changed = structuredClone(state.dashboard);
+    changed.tasks[0].name = 'Audit sign-in';
+    await emit(page, changed);
+    await expect(page.getByText('Audit sign-in').first()).toBeVisible();
+    await expect(job).toBeFocused();
+  });
+}
+
+test('redraws keep keyboard focus on failure actions, result links, usage tiles and Show all', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  dashboard.tasks[0].state = 'failed';
+  dashboard.runs[0].state = 'failed';
+  for (let i = 2; i <= 12; i++) dashboard.runs.push({ ...dashboard.runs[0], id: `run-${i}`, state: 'completed', artifacts: [] });
+  await loadDashboard(page, { dashboard });
+  const redraw = () => page.evaluate(next => window.__redlineEventSources[0].emit('dashboard', next), dashboard);
+  for (const control of [
+    page.locator('[data-failure-logs="run-1"]'),
+    page.locator('[data-failure-retry="audit-auth"]'),
+    page.locator('#runs-list .activity-artifacts a'),
+    page.getByRole('button', { name: 'Show Claude usage details' }),
+  ]) {
+    await control.focus();
+    await redraw();
+    await expect(control).toBeFocused();
+  }
+  const more = page.locator('[data-show-more="runs"]');
+  await more.focus();
+  await page.keyboard.press('Enter');
+  await expect(more).toHaveText(/Show latest/);
+  await expect(more).toBeFocused();
+});
+
+test('a result link keeps focus in its own run when another run links the same URL', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  dashboard.runs.push({ ...dashboard.runs[0], id: 'run-2' });
+  await loadDashboard(page, { dashboard });
+  const link = page.locator('[data-artifacts-run="run-2"] a').first();
+  await link.focus();
+  await page.evaluate(next => window.__redlineEventSources[0].emit('dashboard', next), dashboard);
+  await expect(link).toBeFocused();
+});
+
+test('the new layout keeps focus on Show all accounts after it redraws the account list', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  for (const id of ['claude-b', 'claude-c', 'claude-d']) dashboard.providers.push({ ...dashboard.providers[0], id });
+  await loadDashboard(page, { dashboard, newLayout: true });
+  const more = page.locator('[data-more="claude"]');
+  await more.focus();
+  await page.keyboard.press('Enter');
+  await expect(more).toHaveText(/Show fewer/);
+  await expect(more).toBeFocused();
+});
