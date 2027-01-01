@@ -1,0 +1,1 @@
+- Recognize Claude Code's "session limit", "Opus limit" and "Sonnet limit" messages as usage-limit stops, not ordinary job failures, when the run log has no other record of the limit.
