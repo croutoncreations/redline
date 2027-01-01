@@ -14,6 +14,7 @@ const REQUIRED_CHECKS = [
 const HOLD_LABELS = ['green-lane-hold', 'maintenance:skip', 'do-not-touch'];
 const ALLOWED_AUTHORS = ['jfox85'];
 const SHA_RE = /^[a-f0-9]{40}$/;
+const WORKFLOW_FILE_RE = /^\.github\/workflows\//i;
 
 // Mirrors DefaultDeniedPaths() in internal/greenlane/config.go so Steward
 // refreshes any PR that Main Drift actually blocks.
@@ -46,6 +47,10 @@ const SENSITIVE_PATTERNS = [
 const isHeld = pr => pr.labels?.some(l => HOLD_LABELS.includes(l.name));
 const isAllowedAuthor = pr => ALLOWED_AUTHORS.some(a => a.toLowerCase() === (pr.user?.login || '').toLowerCase());
 const isSensitivePath = p => SENSITIVE_PATTERNS.some(re => re.test(p));
+const touchesWorkflowFiles = files =>
+  Array.isArray(files) &&
+  files.some(f => WORKFLOW_FILE_RE.test(f?.filename || '') || WORKFLOW_FILE_RE.test(f?.previous_filename || ''));
+const isWorkflowPermissionError = err => /without `workflows` permission/i.test(String(err?.message || err || ''));
 
 // Coordinates mechanical branch refreshes around `main` CI health.
 // Never approves, merges, or enqueues PRs; never checks out or runs PR code.
@@ -265,6 +270,18 @@ async function steward({
       continue;
     }
 
+    // The Green Lane Merge App intentionally lacks `workflows` permission, so
+    // skip PRs that modify .github/workflows/** instead of logging errors.
+    const prFiles = await github.paginate(github.rest.pulls.listFiles, {
+      ...repo,
+      pull_number: number,
+      per_page: 100,
+    });
+    if (touchesWorkflowFiles(prFiles)) {
+      report.skipped.push({ pr: number, reason: 'workflow_files_require_human' });
+      continue;
+    }
+
     if (dryRun) {
       report.updated.push({ pr: number, head: pr.head.sha, reasons, dry_run: true });
       core.info(`[dry-run] Would update PR #${number} (${reasons.join('; ')})`);
@@ -301,7 +318,9 @@ async function steward({
       report.updated.push({ pr: number, head: pr.head.sha, reasons, dry_run: false });
       core.info(`Updated PR #${number} onto ${mainTip.slice(0, 8)} (${reasons.join('; ')})`);
     } catch (err) {
-      if (err?.status === 422) {
+      if (isWorkflowPermissionError(err)) {
+        report.skipped.push({ pr: number, reason: 'workflow_files_require_human' });
+      } else if (err?.status === 422) {
         report.skipped.push({ pr: number, reason: 'update_branch_rejected_422', error: String(err.message || '').slice(0, 200) });
       } else {
         report.errors.push({ pr: number, step: 'update_branch', error: String(err?.message || err).slice(0, 300) });
