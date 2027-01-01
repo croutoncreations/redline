@@ -833,8 +833,9 @@ func newRelayDialer(cfg config.Config, snapshot config.ResolvedRelay, tokenSourc
 		ConnectionState:        connectionState,
 		Logf:                   logf,
 		// Requests are replayed against this service's own listener, so the
-		// phone reaches exactly the API a local browser would.
-		Forwarder: relay.NewForwarder("http://"+localAddr, &http.Client{Timeout: 30 * time.Second}),
+		// phone reaches exactly the API a local browser would. A wildcard
+		// listen address becomes loopback, or the API would not trust the Host.
+		Forwarder: relay.NewForwarder(dashboardOrigin(localAddr), &http.Client{Timeout: 30 * time.Second}),
 	}), nil
 }
 
