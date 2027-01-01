@@ -37,6 +37,7 @@ function makeHarness({
   mainRunHead = MAIN_SHA,
   prs = [],
   checksByRef = {},
+  filesByPR = {},
   behindBy = 5,
   driftFiles = [],
   inQueue = new Set(),
@@ -71,6 +72,7 @@ function makeHarness({
       },
       pulls: {
         list: 'pulls.list',
+        listFiles: 'pulls.listFiles',
         get: async ({ pull_number }) => ({ data: prs.find(p => p.number === pull_number) }),
       },
       repos: {
@@ -85,7 +87,10 @@ function makeHarness({
         listForRef: async ({ ref }) => ({ data: { check_runs: checksByRef[ref] || [] } }),
       },
     },
-    paginate: async () => prs,
+    paginate: async (fn, params) => {
+      if (fn === 'pulls.listFiles') return filesByPR[params.pull_number] || [{ filename: 'internal/api/server.go' }];
+      return prs;
+    },
     graphql: async (_q, { n }) => ({
       repository: { pullRequest: { isInMergeQueue: inQueue.has(n) } },
     }),
@@ -251,4 +256,57 @@ test('handles 422 conflict from updateBranch gracefully', async () => {
   assert.equal(report.state, 'completed');
   assert.equal(report.errors.length, 0);
   assert.equal(report.skipped.some(s => s.pr === 544 && s.reason === 'update_branch_rejected_422'), true);
+});
+
+test('skips PRs touching .github/workflows without calling updateBranch or logging errors', async () => {
+  process.env.STEWARD_ENABLED = 'true';
+  const { github, updateClient, core, updatedCalls } = makeHarness({
+    prs: [makePR(531), makePR(709)],
+    checksByRef: {
+      [HEAD_SHA]: [{ name: 'homebrew', status: 'completed', conclusion: 'failure' }],
+    },
+    filesByPR: {
+      531: [{ filename: '.github/workflows/ci.yml' }],
+      709: [{ filename: 'internal/api/server.go', previous_filename: '.github/workflows/ios-beta.yml' }],
+    },
+  });
+  const report = await steward({
+    github,
+    updateClient,
+    context: makeContext(),
+    core,
+    now: () => Date.parse('2026-12-27T12:00:00Z'),
+    write: async () => {},
+  });
+  assert.equal(report.state, 'completed');
+  assert.equal(report.errors.length, 0);
+  assert.equal(updatedCalls.length, 0);
+  assert.equal(report.skipped.some(s => s.pr === 531 && s.reason === 'workflow_files_require_human'), true);
+  assert.equal(report.skipped.some(s => s.pr === 709 && s.reason === 'workflow_files_require_human'), true);
+});
+
+test('classifies GitHub App workflows-permission error from updateBranch as skipped', async () => {
+  process.env.STEWARD_ENABLED = 'true';
+  const err = Object.assign(
+    new Error('refusing to allow a GitHub App to create or update workflow `.github/workflows/ci.yml` without `workflows` permission'),
+    { status: 422 }
+  );
+  const { github, updateClient, core } = makeHarness({
+    prs: [makePR(575)],
+    checksByRef: {
+      [HEAD_SHA]: [{ name: 'homebrew', status: 'completed', conclusion: 'failure' }],
+    },
+    updateError: err,
+  });
+  const report = await steward({
+    github,
+    updateClient,
+    context: makeContext(),
+    core,
+    now: () => Date.parse('2026-12-27T12:00:00Z'),
+    write: async () => {},
+  });
+  assert.equal(report.state, 'completed');
+  assert.equal(report.errors.length, 0);
+  assert.equal(report.skipped.some(s => s.pr === 575 && s.reason === 'workflow_files_require_human'), true);
 });
