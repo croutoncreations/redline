@@ -2079,20 +2079,29 @@ func TestShippedLatePolicyFillsWeeklyOnlyAccountsNearReset(t *testing.T) {
 	shortReset := apiNow.Add(2 * time.Hour).Format(time.RFC3339Nano)
 	for _, tt := range []struct {
 		name, session string
+		model         string
+		weeklyUsed    int
 		wantRun       bool
 		wantMode      decision.Mode
 	}{
 		// 45% left with 30h to go: the late base threshold (24h, 50%) does
 		// not match, but the weekly-only 48h/40% row does. A Max account with
 		// a session window in the same spot keeps its slot decision (WAIT).
-		{"ultra weekly only", ``, true, decision.ModePace},
-		{"max with session", `{"type":"progress","label":"Session","used":10,"limit":100,"resetsAt":"` + shortReset + `"},`, false, decision.ModeSlots},
+		{"ultra weekly only", ``, "opus", 55, true, decision.ModePace},
+		{"max with session", `{"type":"progress","label":"Session","used":10,"limit":100,"resetsAt":"` + shortReset + `"},`, "opus", 55, false, decision.ModeSlots},
+		// An idle account still has a five-hour window: it just has not
+		// started, so the weekly-only rows must not apply to it either.
+		{"max with untouched session", `{"type":"progress","label":"Session","used":0,"limit":100},`, "opus", 55, false, decision.ModePace},
+		// The account itself waits at 10% left. Only a weekly-only row could
+		// admit the Fable pool's 45%.
+		{"max with untouched session and fable headroom", `{"type":"progress","label":"Session","used":0,"limit":100},
+              {"type":"progress","label":"Fable","used":55,"limit":100,"resetsAt":"` + weeklyReset + `"},`, "claude-fable-5", 90, false, decision.ModePace},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			payload := fmt.Sprintf(`{"providerId":"claude","fetchedAt":%q,"lines":[%s
-              {"type":"progress","label":"Weekly","used":55,"limit":100,"resetsAt":%q}]}`,
-				apiNow.Format(time.RFC3339Nano), tt.session, weeklyReset)
+              {"type":"progress","label":"Weekly","used":%d,"limit":100,"resetsAt":%q}]}`,
+				apiNow.Format(time.RFC3339Nano), tt.session, tt.weeklyUsed, weeklyReset)
 			usage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, payload) }))
 			t.Cleanup(usage.Close)
 			db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
@@ -2105,7 +2114,7 @@ func TestShippedLatePolicyFillsWeeklyOnlyAccountsNearReset(t *testing.T) {
 			cfg.ActivePolicy = "late"
 			server := httptest.NewServer(api.NewServer(cfg, db, func() time.Time { return apiNow }))
 			t.Cleanup(server.Close)
-			createClaudeCandidate(t, db, "opus-profile", "opus", "", "backlog", 50)
+			createClaudeCandidate(t, db, "candidate-profile", tt.model, "", "backlog", 50)
 			result := postJSON[schedulerResponseForTest](t, server.URL+"/v1/scheduler/evaluate",
 				map[string]any{"provider_account_id": "claude-main"})
 			if result.Result.Mode != tt.wantMode || result.Result.Policy != "late" {
@@ -4393,8 +4402,8 @@ func TestSessionCookieResponsesAreNeverStorable(t *testing.T) {
 // wantFingerprint below.
 func TestServiceWorkerCacheNameTracksShellAssets(t *testing.T) {
 	t.Parallel()
-	const wantCacheName = "redline-mobile-v45"
-	const wantFingerprint = "554fb1a4b53f0bc4"
+	const wantCacheName = "redline-mobile-v46"
+	const wantFingerprint = "82e99603473439bb"
 
 	worker, err := os.ReadFile(filepath.Join("dashboard", "sw.js"))
 	if err != nil {

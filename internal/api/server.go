@@ -586,6 +586,7 @@ func newServer(
 	mux.HandleFunc("POST /v1/runs/{run}/read", server.markRunActivityRead)
 	mux.HandleFunc("POST /v1/runs/read-all", server.markAllRunActivityRead)
 	mux.HandleFunc("GET /v1/runs/{run}", server.getRun)
+	mux.HandleFunc("GET /v1/push/registration", server.getPushRegistration)
 	mux.HandleFunc("PUT /v1/push/registration", server.putPushRegistration)
 	mux.HandleFunc("DELETE /v1/push/registration", server.deletePushRegistration)
 	mux.HandleFunc("GET /v1/push/registrations", server.listPushRegistrations)
@@ -3480,7 +3481,7 @@ func (s *Server) evaluateCandidateBudget(
 			if thresholdErr != nil || weeklyOnlyErr != nil || ageErr != nil {
 				return base, false, "model-specific pace policy is invalid"
 			}
-			if snapshot.Short != nil {
+			if snapshot.Short != nil || snapshot.ShortWindowNotStarted {
 				// The model pool is evaluated as a weekly-only snapshot, but the
 				// account still has a five-hour window; weekly-only thresholds
 				// must not loosen its admission.
