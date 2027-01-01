@@ -1,0 +1,1 @@
+- The dashboard's window primer dialog now announces errors, such as a save with no days selected or a failed ping, to screen readers.
