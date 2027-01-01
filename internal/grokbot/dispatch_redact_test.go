@@ -89,6 +89,45 @@ func TestDispatchErrorBodyRedactsHTMLEscapedCallbackStoreSecret(t *testing.T) {
 	}
 }
 
+func TestDispatchErrorBodyRedactsBase64CallbackStoreSecret(t *testing.T) {
+	const secret = "callback-store-secret"
+	statusURL := "https://status.example/job?token=" + secret
+	storeJSON := `{"kind":"http","status_url":"` + statusURL + `"}`
+	secrets := callbackStoreSecrets(storeJSON)
+	encoded := "Y2FsbGJhY2stc3RvcmUtc2VjcmV0"
+	client := Client{HTTP: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		_, _ = io.Copy(io.Discard, req.Body)
+		return &http.Response{
+			StatusCode: http.StatusBadRequest,
+			Body:       io.NopCloser(strings.NewReader("rejected token=" + encoded)),
+			Header:     make(http.Header),
+		}, nil
+	})}}
+	_, err := client.dispatch(context.Background(), "https://webhook.example/hook", "webhook-secret", DispatchRequest{
+		JobID: "run-base64-store", CallbackStore: map[string]any{"kind": "http", "status_url": statusURL},
+	}, secrets...)
+	if err == nil {
+		t.Fatal("expected dispatch rejection")
+	}
+	if strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), encoded) {
+		t.Fatalf("base64 callback_store secret leaked in error: %v", err)
+	}
+}
+
+func TestCallbackSummaryRedactsBase64CallbackStoreSecret(t *testing.T) {
+	const secret = "callback-store-secret"
+	secrets := callbackStoreSecrets(`{"kind":"http","status_url":"https://status.example/job?token=` + secret + `"}`)
+	result, err := resultFromPayload("run-base64-summary", CallbackPayload{
+		JobID: "run-base64-summary", Status: StatusCompleted, Summary: "done Y2FsbGJhY2stc3RvcmUtc2VjcmV0",
+	}, secrets...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(result.Summary, secret) || strings.Contains(result.Summary, "Y2FsbGJhY2stc3RvcmUtc2VjcmV0") {
+		t.Fatalf("base64 callback_store secret leaked in summary: %q", result.Summary)
+	}
+}
+
 func TestDispatchRedactsTransportErrorSecrets(t *testing.T) {
 	const bearer = "webhook-secret"
 	const callbackToken = "callback-secret-value"

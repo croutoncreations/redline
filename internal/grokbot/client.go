@@ -3,6 +3,7 @@ package grokbot
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -447,8 +448,9 @@ func (c Client) dispatch(ctx context.Context, webhookURL, bearer string, body Di
 		return "", fmt.Errorf("read grok-bot dispatch response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		safeBody := truncate(redactSecrets(string(data), secrets...), 512)
-		return "", dispatchRejected{status: resp.StatusCode, msg: fmt.Sprintf("grok-bot webhook returned HTTP %d: %s", resp.StatusCode, safeBody)}
+		// The body is remote input and can echo a callback_store secret in an
+		// encoding this process does not enumerate. Persist the status only.
+		return "", dispatchRejected{status: resp.StatusCode, msg: fmt.Sprintf("grok-bot webhook returned HTTP %d", resp.StatusCode)}
 	}
 	var ack DispatchResponse
 	if err := json.Unmarshal(data, &ack); err != nil {
@@ -497,13 +499,6 @@ func (c Client) pollStatus(ctx context.Context, statusURL, jobID string) (Callba
 		return CallbackPayload{}, false, nil
 	}
 	return payload, true, nil
-}
-
-func truncate(value string, limit int) string {
-	if len(value) <= limit {
-		return value
-	}
-	return value[:limit] + "…"
 }
 
 func redactErr(err error, secrets ...string) error {
@@ -640,7 +635,7 @@ func redactSecrets(value string, secrets ...string) string {
 }
 
 // secretForms returns the stored secret plus the JSON-escaped, percent-encoded,
-// and HTML-escaped copies a webhook or gateway may echo.
+// HTML-escaped, and base64 copies a webhook or gateway may echo.
 func secretForms(secret string) []string {
 	if secret == "" {
 		return nil
@@ -674,6 +669,11 @@ func secretForms(secret string) []string {
 		add(unescaped)
 		add(jsonStringBody(unescaped))
 	}
+	raw := []byte(secret)
+	add(base64.StdEncoding.EncodeToString(raw))
+	add(base64.RawStdEncoding.EncodeToString(raw))
+	add(base64.URLEncoding.EncodeToString(raw))
+	add(base64.RawURLEncoding.EncodeToString(raw))
 	// A gateway can HTML-escape an echo, including a value that was already escaped.
 	base := append([]string(nil), forms...)
 	for _, form := range base {

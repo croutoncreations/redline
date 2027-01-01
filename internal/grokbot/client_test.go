@@ -221,8 +221,8 @@ func TestDispatchErrorBodyRedactsCallbackStoreSecrets(t *testing.T) {
 	if strings.Contains(err.Error(), storeSecret) || strings.Contains(err.Error(), statusURL) {
 		t.Fatalf("callback_store secret leaked in error: %v", err)
 	}
-	if !strings.Contains(err.Error(), "[REDACTED]") {
-		t.Fatalf("expected redaction marker in %v", err)
+	if !strings.Contains(err.Error(), "HTTP 400") {
+		t.Fatalf("dispatch error = %v", err)
 	}
 }
 
@@ -316,8 +316,8 @@ func TestDispatchErrorBodyRedactsSecrets(t *testing.T) {
 	if strings.Contains(err.Error(), "webhook-secret") {
 		t.Fatalf("webhook bearer leaked in error: %v", err)
 	}
-	if !strings.Contains(err.Error(), "[REDACTED]") {
-		t.Fatalf("expected redaction marker in %v", err)
+	if !strings.Contains(err.Error(), "HTTP 400") {
+		t.Fatalf("dispatch error = %v", err)
 	}
 }
 
@@ -364,8 +364,8 @@ func TestDispatchErrorRedactsSecretSplitByTruncation(t *testing.T) {
 	if strings.Contains(err.Error(), callbackToken) || strings.Contains(err.Error(), callbackToken[:16]) {
 		t.Fatalf("callback token leaked in truncated error: %v", err)
 	}
-	if !strings.Contains(err.Error(), "[REDACTED]") {
-		t.Fatalf("expected redaction marker in %v", err)
+	if !strings.Contains(err.Error(), "HTTP 400") {
+		t.Fatalf("dispatch error = %v", err)
 	}
 }
 
@@ -814,8 +814,8 @@ func TestShortBearerIsRedacted(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), "token=s") {
 		t.Fatalf("short bearer leaked: %v", err)
 	}
-	if !strings.Contains(err.Error(), "[REDACTED]") {
-		t.Fatalf("expected redaction marker in %v", err)
+	if !strings.Contains(err.Error(), "HTTP 400") {
+		t.Fatalf("dispatch error = %v", err)
 	}
 }
 
