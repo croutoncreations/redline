@@ -453,7 +453,8 @@ An account that reports no five-hour window (a verified Claude Ultra account, or
 short limit is absent) never produces slot overflow, so the weekly reset is its only clock. Policies
 may add `weekly_only_pace_thresholds`, using the same `{time_remaining, min_weekly_remaining}` rows
 as `pace_thresholds`. They are checked after the regular rules, and only when the latest usage
-snapshot has no five-hour window. They never change a decision for an account that reports one.
+snapshot has no five-hour window. They never change a decision for an account that reports one,
+including one whose window has not started yet because the account is idle.
 
 The bundled `late` policy uses them so leftover weekly quota is filled before it expires. Each row
 asks for about 1.4 times the share of the week still to go:
