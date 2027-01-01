@@ -1,1 +1,0 @@
-- Use separate Codex App Servers with `codex_home` per login. Mobile quota and reset alerts use supported sources, exclude older native Codex samples of unknown origin and keep job controls available without a shareable quota reading.

@@ -1,1 +1,0 @@
-- The error for an unknown `notifications.events` entry now lists every accepted event, including `account.needs_login` and `account.session_key_needed`.
