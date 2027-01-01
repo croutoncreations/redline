@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -131,6 +132,34 @@ func TestSaveSchedulingRefusesAmbiguousLineNumbers(t *testing.T) {
 			if err != nil || string(data) != original {
 				t.Fatalf("unsafe edit for %q: %q, %v", original, data, err)
 			}
+		}
+	}
+}
+
+// The toggle replaces the file, so it must put the file's permissions back: a
+// config shared with a group would otherwise become unreadable to it.
+func TestSaveSchedulingKeepsFilePermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no POSIX permission bits")
+	}
+	for _, mode := range []os.FileMode{0o600, 0o640, 0o644, 0o664} {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte("scheduler:\n  enabled: false\n"), mode); err != nil {
+			t.Fatal(err)
+		}
+		// WriteFile applies the umask; set the mode under test exactly.
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := SaveScheduling(path, false, true); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != mode {
+			t.Errorf("mode after toggling = %o, want %o", got, mode)
 		}
 	}
 }

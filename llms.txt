@@ -1,6 +1,6 @@
 # Redline
 
-> A local, budget-aware job dispatcher that runs queued coding-agent jobs in Claude Code, Codex CLI, Pi, Hermes, or a custom command when Codex or Claude subscription allowance is running behind pace or would otherwise expire.
+> A local, budget-aware job dispatcher that runs queued coding-agent jobs in Claude Code, Codex CLI, Cursor CLI, Antigravity CLI, Pi, Hermes, or a custom command when subscription allowance is running behind pace or would otherwise expire.
 
 Redline watches 5-hour and weekly subscription allowances locally, explains each scheduling evaluation as RUN, WAIT, or fail-closed UNKNOWN, and dispatches eligible jobs, preferably into isolated Git worktrees or DevX sessions (Hermes runtimes and explicitly approved existing directories are also supported). It runs as a loopback service with a SQLite database and your existing CLI logins: no cloud service, no account, and no outbound product telemetry. It ships a local stdio MCP server (`redline mcp`) so agents can check allowance, inspect the queue, and add jobs.
 

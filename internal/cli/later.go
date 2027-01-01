@@ -300,6 +300,9 @@ func resolveTaskProfile(ctx context.Context, client apiclient.Client, values tas
 			return "", "", "", fmt.Errorf("resolve profile: %w", err)
 		}
 	}
+	// A default is used only with its opt-in; when that is why one was ignored,
+	// the failure names the missing flag.
+	optIn := fmt.Sprintf("add --allow-default-profile to use --default-profile %s", values.defaultPro)
 	repository, repoErr := gitTopLevel(ctx, directory)
 	if repoErr == nil {
 		var profiles []domain.ExecutionProfile
@@ -316,20 +319,31 @@ func resolveTaskProfile(ctx context.Context, client apiclient.Client, values tas
 				// The default only breaks the tie: it uses this repository.
 				return values.defaultPro, "repository", repository, nil
 			}
+			advice := "pass --profile or set a default profile"
+			if !values.allowDefault && contains(matches, values.defaultPro) {
+				advice = "pass --profile, or " + optIn
+			}
 			return "", "", repository, fmt.Errorf(
-				"several %s profiles use %s (%s); pass --profile or set a default profile",
-				values.harness, repository, strings.Join(matches, ", "))
+				"several %s profiles use %s (%s); %s",
+				values.harness, repository, strings.Join(matches, ", "), advice)
 		}
 	}
 	if values.defaultPro != "" && values.allowDefault {
 		return values.defaultPro, "default", repository, nil
 	}
 	if repoErr != nil {
+		if values.defaultPro != "" {
+			return "", "", "", fmt.Errorf("%s is not inside a git repository; pass --profile, or %s", directory, optIn)
+		}
 		return "", "", "", fmt.Errorf("%s is not inside a git repository and no default profile is set; pass --profile or --default-profile", directory)
 	}
+	advice := "create one in Redline (or run /redline:setup), or pass --profile"
+	if values.defaultPro != "" {
+		advice += ", or " + optIn
+	}
 	return "", "", repository, fmt.Errorf(
-		"no %s execution profile uses repository %s; create one in Redline (or run /redline:setup), or pass --profile",
-		values.harness, repository)
+		"no %s execution profile uses repository %s; %s",
+		values.harness, repository, advice)
 }
 
 func matchRepositoryProfiles(profiles []domain.ExecutionProfile, repository, harness string) []string {
