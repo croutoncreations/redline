@@ -2,6 +2,10 @@ package pairing
 
 import (
 	"errors"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -214,5 +218,105 @@ func TestComposeWithoutADetectorNeverHasANotice(t *testing.T) {
 	}
 	if code.Notice != "" {
 		t.Errorf("a notice with no detector to fail: %q", code.Notice)
+	}
+}
+
+func advertisedRelayRuntime() config.ResolvedRelay {
+	return config.ResolvedRelay{
+		RelayManagedState: config.RelayManagedState{Mode: config.RelayModeHosted, URL: config.DefaultHostedRelayURL, SessionID: "managed-session-abcdefghij"},
+		Readiness:         config.RelayReadinessActive, Dial: true, Connected: true,
+		EntitlementToken: config.NewRelayEntitlementToken("runtime-only-secret"), ExpiresAt: time.Now().Add(time.Hour),
+	}
+}
+
+// A relay QR carries the desktop's Noise public key, which the phone pins. If
+// PrepareIdentity minted a new keypair on every call, previously paired phones
+// would see a different identity each time and could not tell a legitimate
+// desktop from an impostor.
+func TestPrepareIdentityCreatesThenReusesDesktopKeypairForRelayCodes(t *testing.T) {
+	keypairPath := filepath.Join(t.TempDir(), "relay-keypair")
+	plan, err := PlanRoutes(nil, advertisedRelayRuntime(), Options{RelayOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := PrepareIdentity(plan, keypairPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(keypairPath); err != nil {
+		t.Fatalf("keypair was not persisted: %v", err)
+	}
+	second, err := PrepareIdentity(plan, keypairPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstURL, secondURL := first.Render("token-one").URL, second.Render("token-one").URL
+	if firstURL != secondURL {
+		t.Fatalf("desktop identity changed between calls:\n%s\n%s", firstURL, secondURL)
+	}
+	fragment := firstURL[strings.Index(firstURL, "#")+1:]
+	values, err := url.ParseQuery(fragment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if values.Get("key") == "" || values.Get("relay") == "" || values.Get("session") != "managed-session-abcdefghij" {
+		t.Fatalf("relay fields missing from %q", firstURL)
+	}
+}
+
+// Direct-only pairing must not touch the filesystem: no keypair is generated
+// for a desktop that is not using the relay, and the code has no relay fields.
+func TestPrepareIdentityWithoutRelayDoesNotCreateKeypair(t *testing.T) {
+	keypairPath := filepath.Join(t.TempDir(), "relay-keypair")
+	plan, err := PlanRoutes([]string{"mac.example.ts.net"}, config.ResolvedRelay{
+		RelayManagedState: config.RelayManagedState{Mode: config.RelayModeOff},
+		Readiness:         config.RelayReadinessOff,
+	}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := PrepareIdentity(plan, keypairPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(keypairPath); !os.IsNotExist(err) {
+		t.Fatalf("keypair file exists or stat failed unexpectedly: %v", err)
+	}
+	if code := prepared.Render("tok"); strings.Contains(code.URL, "key=") || strings.Contains(code.URL, "relay=") {
+		t.Fatalf("direct-only code carries relay fields: %s", code.URL)
+	}
+}
+
+// If the identity cannot be loaded (here: readable by other users), no code may
+// be produced at all. Falling back to a keyless relay QR would silently hand
+// out a code the phone cannot authenticate.
+func TestPrepareIdentityFailsClosedOnUnusableKeypair(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX permission bits are not meaningful on Windows")
+	}
+	keypairPath := filepath.Join(t.TempDir(), "relay-keypair")
+	plan, err := PlanRoutes(nil, advertisedRelayRuntime(), Options{RelayOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PrepareIdentity(plan, keypairPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(keypairPath, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := PrepareIdentity(plan, keypairPath)
+	if err == nil {
+		t.Fatalf("expected error for group/world-readable keypair, got %q", prepared.Render("tok").URL)
+	}
+	if prepared.Render("tok").URL != "" && strings.Contains(prepared.Render("tok").URL, "key=") {
+		t.Fatal("failed preparation still produced a keyed code")
+	}
+}
+
+func TestRelayUnavailableErrorNamesTheMachineReadableReason(t *testing.T) {
+	err := error(&RelayUnavailableError{Reason: RelayRefusalLapsed})
+	if got := err.Error(); !strings.Contains(got, "lapsed") {
+		t.Fatalf("error = %q", got)
 	}
 }

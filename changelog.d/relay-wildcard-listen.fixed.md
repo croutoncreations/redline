@@ -1,0 +1,1 @@
+- Phones reaching Redline through the relay are no longer refused with "Redline does not trust this host" when the service listens on a wildcard address such as `--listen 0.0.0.0:7436`.

@@ -72,6 +72,9 @@ type Broker struct {
 	rates      map[string]rate
 	rateSecret [32]byte
 	wg         sync.WaitGroup
+	// leaseContext bounds one session, startup included. It is
+	// context.WithDeadline except in tests, which end a lease on demand.
+	leaseContext func(context.Context, time.Time) (context.Context, context.CancelFunc)
 }
 
 type rate struct {
@@ -159,7 +162,7 @@ func New(config Config) (*Broker, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	var secret [32]byte
 	rand.Read(secret[:])
-	return &Broker{rateSecret: secret, config: config, ctx: ctx, cancel: cancel, sessions: make(map[[32]byte]*session), rates: make(map[string]rate)}, nil
+	return &Broker{rateSecret: secret, config: config, ctx: ctx, cancel: cancel, sessions: make(map[[32]byte]*session), rates: make(map[string]rate), leaseContext: context.WithDeadline}, nil
 }
 
 func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -215,7 +218,7 @@ func (b *Broker) create(w http.ResponseWriter, r *http.Request) {
 	}
 	key := sha256.Sum256([]byte(releaseToken))
 	deadline := time.Now().Add(b.config.Lifetime)
-	ctx, cancel := context.WithDeadline(b.ctx, deadline)
+	ctx, cancel := b.leaseContext(b.ctx, deadline)
 	client := b.clientKey(r)
 	s := &session{cancel: cancel, deadline: deadline, done: make(chan struct{}), client: client}
 	b.mu.Lock()
