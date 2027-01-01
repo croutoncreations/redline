@@ -40,12 +40,12 @@ class CoreClientHolder private constructor(private val settings: ClientCredentia
     }
 
     private var cached: Client? = null
-    private var credentials: Pair<String, String>? = null
+    private var credentials: Triple<String, String, Boolean>? = null
     private var relay: core.RelayClient? = null
 
     /**
-     * Returns a client for the current credentials, rebuilding it if they have
-     * changed.
+     * Returns a client for the current credentials and view, rebuilding it if
+     * they have changed.
      *
      * Building it once at construction would pin the app to whatever token was
      * present at launch, so re-pairing would not take effect until the process
@@ -53,13 +53,17 @@ class CoreClientHolder private constructor(private val settings: ClientCredentia
      */
     @Synchronized
     fun client(): Client {
-        val current = settings.baseUrl to settings.token
+        val current = Triple(settings.baseUrl, settings.token, settings.fullView)
         val existing = cached
         if (existing != null && credentials == current) {
             return existing
         }
         val created = Core.newClient(current.first, current.second)
-        if (review) created.enableIOSScope() else created.enableAndroidScope()
+        when {
+            review -> created.enableIOSScope()
+            current.third -> created.enableAndroidFullView()
+            else -> created.enableAndroidScope()
+        }
         // Installed on every client, so fallback cannot be present on one
         // screen and missing on another. The core calls this only after a
         // direct transport failure; an HTTP error means the desktop answered
