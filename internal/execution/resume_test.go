@@ -2,6 +2,7 @@ package execution_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -267,6 +268,85 @@ func TestFreshStartAfterEditFinalizesAndCleansKeptWorkspace(t *testing.T) {
 	}
 	if first, _ := db.GetRun(t.Context(), run.ID); first.FinalizeState != domain.FinalizeContinued {
 		t.Fatalf("kept run = %#v", first)
+	}
+}
+
+// failingKeptWorkspaces fails the lifecycle steps of one workspace only.
+type failingKeptWorkspaces struct {
+	keyedWorkspaces
+	dir                     string
+	finalizeErr, cleanupErr error
+}
+
+func (f *failingKeptWorkspaces) Finalize(ctx context.Context, request workspace.FinalizeRequest) error {
+	if err := f.keyedWorkspaces.Finalize(ctx, request); err != nil || request.Workspace.Directory != f.dir {
+		return err
+	}
+	return f.finalizeErr
+}
+
+func (f *failingKeptWorkspaces) Cleanup(ctx context.Context, request workspace.CleanupRequest) error {
+	if err := f.keyedWorkspaces.Cleanup(ctx, request); err != nil || request.Workspace.Directory != f.dir {
+		return err
+	}
+	return f.cleanupErr
+}
+
+// A kept workspace that could not be finalized or removed may still be on disk
+// with unfinished work, so its run must say so rather than read as continued.
+// The run that starts afresh is unaffected.
+func TestFreshStartRecordsKeptWorkspaceLifecycleFailures(t *testing.T) {
+	finalizeErr, cleanupErr := errors.New("finalize hook exited 1"), errors.New("worktree is locked")
+	for name, tc := range map[string]struct {
+		finalizeErr, cleanupErr error
+		want                    string
+	}{
+		"finalize": {finalizeErr: finalizeErr, want: "finalize hook exited 1"},
+		"cleanup":  {cleanupErr: cleanupErr, want: "worktree is locked"},
+		"both":     {finalizeErr: finalizeErr, cleanupErr: cleanupErr, want: "finalize hook exited 1; worktree is locked"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db, run, task, profile := claudeRun(t)
+			keptDir, freshDir := workDir(t, profile), workDir(t, profile)
+			workspaces := &failingKeptWorkspaces{dir: keptDir, finalizeErr: tc.finalizeErr, cleanupErr: tc.cleanupErr}
+			workspaces.workspace = domain.Workspace{Directory: keptDir}
+			agent := &recordingHarness{results: []harness.Result{usageLimited("sess-1"), {ExitCode: 0}}}
+			executor := execution.Executor{
+				Store: db, Workspaces: workspaces, Harness: agent,
+				OutputDirectory: t.TempDir(), Now: steppedClock(run.StartedAt),
+			}
+			if err := executor.Execute(t.Context(), run, task, profile); err != nil {
+				t.Fatal(err)
+			}
+			task.Prompt = "different work"
+			if err := db.UpdateTask(t.Context(), task, resetsAt); err != nil {
+				t.Fatal(err)
+			}
+			workspaces.workspace = domain.Workspace{Directory: freshDir}
+			second, task := admitAgain(t, db, "run-2", task, resetsAt.Add(2*time.Minute))
+			if err := executor.Execute(t.Context(), second, task, profile); err != nil {
+				t.Fatal(err)
+			}
+
+			// Cleanup is still attempted when the finalize hook fails.
+			if got := strings.Join(workspaces.cleaned, ","); got != keptDir+","+freshDir {
+				t.Fatalf("cleaned = %v", workspaces.cleaned)
+			}
+			first, err := db.GetRun(t.Context(), run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if first.FinalizeState != "failed" || first.FinalizeError != tc.want {
+				t.Fatalf("kept run finalize = %q %q, want failed %q", first.FinalizeState, first.FinalizeError, tc.want)
+			}
+			stored, err := db.GetRun(t.Context(), second.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stored.State != domain.RunCompleted || stored.FinalizeState != "completed" || stored.FinalizeError != "" {
+				t.Fatalf("fresh run = %#v", stored)
+			}
+		})
 	}
 }
 
