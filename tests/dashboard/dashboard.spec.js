@@ -1609,6 +1609,31 @@ function testBothLayouts(name, run) {
   }
 }
 
+testBothLayouts('saving a Hermes profile keeps its context session mode', async (page, newLayout) => {
+  const profiles = ['persistent', 'isolated'].map(mode => ({
+    id: `hermes-${mode}`, provider_account_id: 'codex-main', agent_context_id: `${mode}-context`,
+    harness_type: 'hermes', workspace_provider: 'runtime-owned', repository: '/home/tester/.hermes',
+  }));
+  const state = await loadDashboard(page, {
+    newLayout, profiles,
+    runtimeConnections: [{ id: 'hermes-desktop', runtime: 'hermes', transport: 'gateway', url: 'http://hermes.test:9119' }],
+    agentContexts: ['persistent', 'isolated'].map(mode => (
+      { id: `${mode}-context`, runtime_connection_id: 'hermes-desktop', profile: 'default', session_mode: mode })),
+  });
+
+  await page.locator(newLayout ? '#profilesLink' : '#manage-profiles').click();
+  for (const mode of ['persistent', 'isolated']) {
+    await page.locator(`[data-profile="hermes-${mode}"]`).click();
+    await expect(page.locator('#profile-id')).toHaveValue(`hermes-${mode}`);
+    await expect(page.locator('#profile-session-mode')).toHaveValue(mode);
+    await page.getByRole('button', { name: 'Save profile' }).click();
+    await expect.poll(() => state.requests.find(item => item.method === 'PATCH' && item.path === `/v1/agent-contexts/${mode}-context`)?.body)
+      .toMatchObject({ session_mode: mode });
+  }
+  // A mode this form cannot set up is shown only on the context that already has it.
+  await expect(page.locator('#profile-session-mode option')).toHaveCount(1);
+});
+
 testBothLayouts('a slow Hermes discovery does not overwrite a profile opened after it', async (page, newLayout) => {
   const profiles = [
     { id: 'hermes-remote', provider_account_id: 'codex-main', agent_context_id: 'hermes-remote-context', harness_type: 'hermes', model: 'openai-codex/gpt-5.6-sol', workspace_provider: 'runtime-owned', repository: '/srv/hermes-repo', base_branch: 'hermes-branch' },

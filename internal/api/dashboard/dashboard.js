@@ -2596,6 +2596,13 @@ function setHarnessControl(selected='') {
   $('#profile-harness').value = selected || preferredHarness();
   if (!$('#profile-harness').value) $('#profile-harness').value = 'command';
 }
+// The form only sets up isolated sessions, but the API and MCP can also store
+// "persistent". Listing the stored mode keeps a save from sending it back blank.
+function setSessionModeControl(selected='isolated') {
+  $('#profile-session-mode').innerHTML = '<option value="isolated">New isolated session per run</option>'
+    + (selected === 'isolated' ? '' : `<option value="${escapeHTML(selected)}">${escapeHTML(selected)} session</option>`);
+  $('#profile-session-mode').value = selected;
+}
 function setModelControl(harness, selected='default') {
   const options = suggestedModels(harness), known = options.some(option => option.value === selected);
   $('#profile-model-choice').innerHTML = options.map(option => `<option value="${escapeHTML(option.value)}">${escapeHTML(option.label)}</option>`).join('') + '<option value="__other__">Other model…</option>';
@@ -2669,7 +2676,7 @@ function updateHarnessFields(selectedModelValue) {
 function resetProfileForm() {
   ++profileFormSeq; clearHermesDiscovery(); editingProfile = ''; workspaceBeforeMuse = ''; $('#profile-form').reset(); $('#profile-id').disabled = false; $('#profile-id').value = '';
   $('#profile-provider').innerHTML = providerAccounts.map(id => `<option value="${escapeHTML(id)}">${escapeHTML(id)}</option>`).join('');
-  setHarnessControl(preferredHarness()); $('#profile-workspace').value = 'git-worktree'; $('#profile-budget-group').value = ''; $('#profile-context-concurrency').value = 1;
+  setHarnessControl(preferredHarness()); $('#profile-workspace').value = 'git-worktree'; $('#profile-budget-group').value = ''; $('#profile-context-concurrency').value = 1; setSessionModeControl();
   updateHarnessFields(preferredModel($('#profile-harness').value)); updateProfileExample(); populateRepositoryChoices(); $('#delete-profile').hidden = true; showProfileError(''); renderProfiles();
 }
 async function openProfiles() {
@@ -2691,11 +2698,12 @@ async function editProfile(id) {
     $('#profile-cleanup').value = profile.cleanup_policy || ''; $('#profile-require-clean').checked = !!profile.require_clean;
     $('#profile-harness-command').value = profile.harness_command || ''; $('#profile-harness-args').value = (profile.harness_args || []).join('\n'); $('#profile-workspace-args').value = (profile.workspace_args || []).join('\n');
     $('#profile-prepare').value = profile.prepare_command || ''; $('#profile-finalize').value = profile.finalize_command || ''; $('#profile-on-usage-limit').value = profile.on_usage_limit_command || ''; $('#profile-retry-usage-limit').checked = !!profile.retry_after_usage_limit; $('#delete-profile').hidden = false; renderProfiles();
+    setSessionModeControl();
     if (profile.harness_type === 'hermes') {
       const context = agentContexts.find(item => item.id === profile.agent_context_id);
       if (context) {
         $('#profile-runtime-connection').value = context.runtime_connection_id;
-        $('#profile-session-mode').value = context.session_mode || 'isolated';
+        setSessionModeControl(context.session_mode || 'isolated');
         $('#profile-context-concurrency').value = context.max_concurrent_runs || 1;
         await discoverSelectedHermes(context.profile,context.project,profile.model || 'default');
       }
