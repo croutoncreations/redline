@@ -946,7 +946,9 @@ func evaluatePace(in Input) Result {
 		result.UnlockedTier = tierForPaceGap(paceGap)
 		return result
 	}
-	if threshold := firstMatchingThreshold(in, in.WeeklyOnlyPaceThresholds); threshold != nil {
+	// An untouched five-hour window has no reset to make slots from, so it is
+	// paced here too, but the account does have one.
+	if threshold := firstMatchingThreshold(in, in.WeeklyOnlyPaceThresholds); threshold != nil && !in.Snapshot.ShortWindowNotStarted {
 		result.Decision = Admit
 		result.Reason = "weekly remaining meets weekly-only pace threshold"
 		result.MatchedPaceThreshold = threshold

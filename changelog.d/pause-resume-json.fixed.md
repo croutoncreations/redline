@@ -1,0 +1,1 @@
+- `redline pause` and `redline resume` now print JSON when given `--json`, instead of the plain confirmation line.
