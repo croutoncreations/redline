@@ -283,6 +283,76 @@ func TestPreparedWorkspaceIsCleanedWhenRecordingItFails(t *testing.T) {
 	}
 }
 
+// unrecordableStore cannot save a prepared workspace; everything else is real.
+type unrecordableStore struct{ *store.DB }
+
+func (unrecordableStore) MarkRunRunning(context.Context, string, domain.Workspace) error {
+	return errors.New("database is locked")
+}
+
+// When setup fails and the workspace then cannot be removed, it may still be on
+// disk, so the run must say cleanup failed rather than that it completed.
+func TestCleanupFailureAfterSetupFailureIsRecorded(t *testing.T) {
+	for name, tc := range map[string]struct {
+		prepareErr   error
+		unrecordable bool
+		wantError    string
+	}{
+		"preparation fails": {
+			prepareErr: errors.New("prepare command exited 1"),
+			wantError:  "prepare workspace: prepare command exited 1",
+		},
+		"recording the prepared workspace fails": {
+			unrecordable: true,
+			wantError:    "record prepared workspace: database is locked",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db, run, task, profile := admittedRun(t, domain.OneOff)
+			var runStore execution.Store = db
+			if tc.unrecordable {
+				runStore = unrecordableStore{db}
+			}
+			workspaces := &fakeWorkspaces{
+				workspace:  domain.Workspace{Directory: t.TempDir()},
+				prepareErr: tc.prepareErr,
+				cleanupErr: errors.New("worktree is locked"),
+			}
+			executor := execution.Executor{
+				Store: runStore, Workspaces: workspaces, Harness: &fakeHarness{},
+				OutputDirectory: t.TempDir(), Now: steppedClock(run.StartedAt),
+			}
+			if err := executor.Execute(t.Context(), run, task, profile); err != nil {
+				t.Fatal(err)
+			}
+
+			stored, err := db.GetRun(t.Context(), run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stored.State != domain.RunFailed || stored.Error != tc.wantError {
+				t.Fatalf("state = %q, error = %q, want failed with %q", stored.State, stored.Error, tc.wantError)
+			}
+			if stored.FinalizeState != "failed" || stored.FinalizeError != "worktree is locked" {
+				t.Fatalf("finalize state = %q, error = %q", stored.FinalizeState, stored.FinalizeError)
+			}
+			events, err := db.ListRunEvents(t.Context(), run.ID, 50)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var cleanup []string
+			for _, event := range events {
+				if event.Type == domain.RunEventCleanupCompleted || event.Type == domain.RunEventCleanupFailed {
+					cleanup = append(cleanup, event.Type)
+				}
+			}
+			if len(cleanup) != 1 || cleanup[0] != domain.RunEventCleanupFailed {
+				t.Fatalf("cleanup events = %v, want only %s", cleanup, domain.RunEventCleanupFailed)
+			}
+		})
+	}
+}
+
 func TestCleanupFailureDoesNotChangeSuccessfulAgentOutcome(t *testing.T) {
 	db, run, task, profile := admittedRun(t, domain.OneOff)
 	executor := execution.Executor{

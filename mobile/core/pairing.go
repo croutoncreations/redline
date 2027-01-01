@@ -110,11 +110,15 @@ func ValidateRelayURL(raw string) error {
 		return fmt.Errorf("%q has no host", raw)
 	}
 	// A literal IP as a relay host is never something we publish, and it is how
-	// link-local and metadata addresses would arrive.
-	if net.ParseIP(host) != nil {
+	// link-local and metadata addresses would arrive. The system resolver also
+	// reads shorter, combined and hexadecimal forms such as "127.1" as
+	// addresses, which net.ParseIP does not. No top-level domain is a number, so
+	// a name ending in one is an address. A trailing dot changes neither check.
+	name := strings.TrimRight(host, ".")
+	if net.ParseIP(name) != nil || strings.Contains(name, ":") || isNumericLabel(name[strings.LastIndex(name, ".")+1:]) {
 		return fmt.Errorf("%q must name a host rather than an address", raw)
 	}
-	if !strings.Contains(host, ".") {
+	if !strings.Contains(name, ".") {
 		return fmt.Errorf("%q must be a fully qualified host", raw)
 	}
 	if parsed.User != nil {
@@ -124,6 +128,15 @@ func ValidateRelayURL(raw string) error {
 		return fmt.Errorf("relay URL must not contain a fragment")
 	}
 	return nil
+}
+
+// isNumericLabel reports whether a host label is a decimal or 0x-prefixed
+// hexadecimal number.
+func isNumericLabel(label string) bool {
+	if hex, ok := strings.CutPrefix(strings.ToLower(label), "0x"); ok {
+		return strings.Trim(hex, "0123456789abcdef") == ""
+	}
+	return label != "" && strings.Trim(label, "0123456789") == ""
 }
 
 // recoverBase64Plus undoes ParseQuery's '+'-to-space decoding for a value that

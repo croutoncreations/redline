@@ -16,6 +16,7 @@ import (
 
 	"github.com/croutoncreations/redline/internal/apiauth"
 	"github.com/croutoncreations/redline/internal/cli"
+	"github.com/croutoncreations/redline/internal/decision"
 	"github.com/croutoncreations/redline/internal/pairing"
 	"github.com/croutoncreations/redline/internal/version"
 	"gopkg.in/yaml.v3"
@@ -547,6 +548,40 @@ func TestSchedulerEvaluateExplainsRejectedTasks(t *testing.T) {
 		!strings.Contains(stdout.String(), "Rejected tests:") ||
 		!strings.Contains(stdout.String(), "cooldown until") {
 		t.Fatalf("exit=%d stdout=%s stderr=%s", exit, stdout.String(), stderr.String())
+	}
+}
+
+// A held account (paused, unknown login, no free run slot) is answered before
+// usage is read, so the response's snapshot is empty. Its zero values are not
+// readings and must not be printed as ones.
+func TestSchedulerTextOmitsUsageThatWasNotRead(t *testing.T) {
+	for _, command := range []string{"evaluate", "execute"} {
+		t.Run(command, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"snapshot": decision.UsageSnapshot{},
+					"result": decision.Result{Decision: decision.Wait, Mode: decision.ModePaused,
+						Reason: "provider is paused"},
+				})
+			}))
+			defer server.Close()
+			var stdout, stderr bytes.Buffer
+
+			exit := cli.Run(
+				[]string{"--api", server.URL, "scheduler", command, "--provider", "codex-main"},
+				&stdout, &stderr, time.Now,
+			)
+			output := stdout.String()
+			if exit != 0 || !strings.Contains(output, "WAIT") || !strings.Contains(output, "provider is paused") ||
+				!strings.Contains(output, "not read") {
+				t.Fatalf("exit=%d stdout=%s stderr=%s", exit, output, stderr.String())
+			}
+			for _, invented := range []string{"0001-01-01", "0.0%", "unrestricted", "Slots:"} {
+				if strings.Contains(output, invented) {
+					t.Errorf("output reports %q for usage that was never read:\n%s", invented, output)
+				}
+			}
+		})
 	}
 }
 
