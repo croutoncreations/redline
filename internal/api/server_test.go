@@ -163,6 +163,7 @@ func TestDashboardPageAndAssetsAreServed(t *testing.T) {
 		{path: "/", contentType: "text/html", contains: `id="task-form-error" class="form-error" hidden role="alert"`},
 		{path: "/", contentType: "text/html", contains: `id="profile-form-error" class="form-error" hidden role="alert"`},
 		{path: "/", contentType: "text/html", contains: `id="runtime-form-error" class="form-error" hidden role="alert"`},
+		{path: "/", contentType: "text/html", contains: `id="primer-form-error" class="form-error" hidden role="alert"`},
 		{path: "/", contentType: "text/html", contains: `href="https://www.croutoncreations.com/?utm_source=redline&amp;utm_medium=product&amp;utm_campaign=redline"`},
 		{path: "/", contentType: "text/html", contains: `href="https://buttondown.com/croutoncreations?utm_source=redline&amp;utm_medium=product&amp;utm_campaign=redline"`},
 		{path: "/assets/blend.js", contentType: "text/javascript", contains: "createDashboardLayout"},

@@ -52,8 +52,8 @@ Jobs are called *tasks* in the CLI and API; the dashboard and this page say *job
   Track weekly usage and send scheduled prompts to separate side chats.
   **Requires [`muse-cli`](https://github.com/nikships/muse-cli)** installed and signed in
   on the computer running Redline.
-- **Works with your agents.** Codex CLI, Claude Code, Pi, Hermes, or any command. Redline does
-  not replace your harness; it decides when to launch it.
+- **Works with your agents.** Codex CLI, Claude Code, Cursor CLI, Antigravity CLI, Pi, Hermes, or
+  any command. Redline does not replace your harness; it decides when to launch it.
 - **Isolated by design.** Jobs run in Git worktrees or DevX sessions, and completed runs keep
   their result, artifacts, and logs so unattended work does not disappear.
 - **Local only.** A loopback service, a SQLite file, and your existing CLI logins. No cloud, no
@@ -145,7 +145,7 @@ verify the checksum, copy Redline.app into /Applications, and launch it. Do not 
 disable quarantine, install an unsigned build, or replace an existing configuration without asking.
 
 In Redline, leave automatic dispatch disabled while we configure it. Check which of Codex CLI,
-Claude Code, Pi, DevX, and Hermes are already installed; do not install or authenticate another
+Claude Code, Cursor CLI, Antigravity CLI, Pi, DevX, and Hermes are already installed; do not install or authenticate another
 tool without asking. Reuse OpenUsage if its loopback API is healthy, otherwise let Redline use its
 native collectors.
 

@@ -771,6 +771,15 @@ func (s *Server) buildDashboard(ctx context.Context, fields map[string]bool) (da
 				item.LatestDecisionAt = &createdAt
 			}
 		}
+		// The hold replaces any recorded decision, and stands where none was
+		// recorded: the native apps show latest_decision without reading
+		// run_login_unknown. It is not a dated check, so it has no time.
+		if item.RunLoginUnknown != "" {
+			item.LatestDecision = &dashboardDecision{
+				Decision: decision.Wait, Mode: decision.ModeLoginUnknown, Reason: item.RunLoginUnknown,
+			}
+			item.LatestDecisionAt = nil
+		}
 		if policyMissing {
 			item.Error = fmt.Sprintf("Dispatch held: %v. Choose another dispatch policy.", selectionErr)
 		}
