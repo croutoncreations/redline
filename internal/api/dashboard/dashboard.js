@@ -1290,7 +1290,7 @@ function renderRuns(runs, unreadRuns = 0) {
       const badge = limited ? statusBadge('wait', 'Usage limit') : statusBadge(run.state, title(run.state));
       const outcome = !limited && run.outcome && run.outcome !== run.state ? title(run.outcome) : '';
       const summary = run.summary || run.error || `${title(run.state)} run`;
-      return `<div class="activity-shell ${unread ? 'unread' : ''}"><button type="button" class="activity activity-action" data-run="${escapeHTML(run.id)}"><span class="activity-body"><strong>${escapeHTML(taskNames.get(run.task_id) || run.task_id)}${unread ? '<em class="new-label">New</em>' : ''}</strong><span class="activity-desc result-summary">${escapeHTML(summary)}</span><span class="activity-meta">${escapeHTML([route, outcome].filter(Boolean).join(' · '))}</span></span><span class="activity-side">${badge}<time>${escapeHTML(relative(run.completed_at || run.started_at))}</time><span class="activity-open">View details →</span></span></button>${run.artifacts?.some(artifact => artifact.url) ? `<div class="activity-artifacts">${artifactLinks(run.artifacts)}</div>` : ''}</div>`;
+      return `<div class="activity-shell ${unread ? 'unread' : ''}"><button type="button" class="activity activity-action" data-run="${escapeHTML(run.id)}"><span class="activity-body"><strong>${escapeHTML(taskNames.get(run.task_id) || run.task_id)}${unread ? '<em class="new-label">New</em>' : ''}</strong><span class="activity-desc result-summary">${escapeHTML(summary)}</span><span class="activity-meta">${escapeHTML([route, outcome].filter(Boolean).join(' · '))}</span></span><span class="activity-side">${badge}<time>${escapeHTML(relative(run.completed_at || run.started_at))}</time><span class="activity-open">View details →</span></span></button>${run.artifacts?.some(artifact => artifact.url) ? `<div class="activity-artifacts" data-artifacts-run="${escapeHTML(run.id)}">${artifactLinks(run.artifacts)}</div>` : ''}</div>`;
     }).join('') + showMoreButton(runs.length, 'runs', showAllRuns, 'runs')
     : '<p class="empty">No runs yet. Completed and failed runs will appear here.</p>';
   document.querySelectorAll('[data-run]').forEach(button => button.addEventListener('click', () => openLogs(button.dataset.run)));
@@ -1298,7 +1298,7 @@ function renderRuns(runs, unreadRuns = 0) {
 }
 function wireShowMore(kind, toggle) {
   const button = document.querySelector(`[data-show-more="${kind}"]`);
-  if (button) button.addEventListener('click', toggle);
+  if (button) button.addEventListener('click', () => keepingFocus(toggle));
 }
 function failureMessage(run,task) {
   if (run.error && run.error !== 'harness exited with code 1') return run.error;
@@ -1389,7 +1389,39 @@ function renderHealth(health, attempts) {
     : `${failureParts.join(', ') || 'An operation failed'} during the rolling ${health.window}; this does not mean the service is currently offline. ${latestState}${cause}`;
   $('#health-explainer').innerHTML = `<strong>${healthy ? 'Operational health' : 'Recent failures'}</strong><p>${escapeHTML(detail)}</p>`;
 }
-function render(data) {
+// The live stream redraws lists every few seconds. A focused control is found again
+// by what it acts on, so its replacement can take the keyboard focus back.
+const focusAttributes = ['data-run','data-task','data-task-row','data-job','data-account','data-cursor','data-more','data-show-more','data-failure-logs','data-failure-retry'];
+function focusSelector(element) {
+  const container = element?.parentElement?.closest('[id]');
+  if (!container) return '';
+  const name = focusAttributes.find(attribute => element.hasAttribute(attribute));
+  const tile = element.matches('.provider-trigger') && element.closest('[data-provider-id]');
+  let target = '';
+  if (name) target = `[${name}="${CSS.escape(element.getAttribute(name))}"]`;
+  else if (tile) target = `[data-provider-id="${CSS.escape(tile.dataset.providerId)}"] .provider-trigger`;
+  // Two runs can link the same URL, so a result link is found within its own run.
+  else if (element.matches('.activity-artifacts a')) target = `[data-artifacts-run="${CSS.escape(element.closest('[data-artifacts-run]').dataset.artifactsRun)}"] a[href="${CSS.escape(element.getAttribute('href'))}"]`;
+  return target && `#${CSS.escape(container.id)} ${target}`;
+}
+function keepingFocus(draw) {
+  const element = document.activeElement, selector = focusSelector(element);
+  draw();
+  if (selector && !element.isConnected) document.querySelector(selector)?.focus({preventScroll:true});
+}
+// A dialog hands focus back to its opener, which a redraw may have replaced meanwhile.
+let pageFocus = null;
+document.addEventListener('focusin', event => {
+  if (!event.target.closest('dialog')) pageFocus = {element: event.target, selector: focusSelector(event.target)};
+});
+document.addEventListener('close', () => {
+  // Focus may still be reported inside the closed dialog, or already on the body.
+  const active = document.activeElement;
+  if (document.querySelector('dialog[open]') || (active !== document.body && !active.closest('dialog'))) return;
+  if (pageFocus?.selector && !pageFocus.element.isConnected) document.querySelector(pageFocus.selector)?.focus({preventScroll:true});
+}, true);
+function render(data) { keepingFocus(() => draw(data)); applyDashboardRoute(); }
+function draw(data) {
   const editing = layout?.beforeRender(data);
 	 document.body.dataset.updatedAt = data.generated_at;
   latestDashboard = data;
@@ -1441,7 +1473,6 @@ function render(data) {
   layout?.afterRender(data, editing);
   // The first-run guide belongs to the control room, not the Efficiency page.
   if (!document.body.classList.contains('efficiency-page')) considerFirstRun(data).catch(() => {});
-  applyDashboardRoute();
 }
 async function openLogs(runID, { isCurrent = () => true, acknowledge = true } = {}) {
   let run;
