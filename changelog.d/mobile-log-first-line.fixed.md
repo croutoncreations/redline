@@ -1,0 +1,1 @@
+- Keep the first line of a short run log on the phone when it quotes JSON, such as an API error.
