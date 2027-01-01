@@ -173,3 +173,20 @@ func TestDetectUsageLimitFollowsTheLatestRateLimitStateAndFinalCodexFailure(t *t
 		t.Errorf("a final sign-out was reported as a usage limit: %#v", limit)
 	}
 }
+
+// Claude Code names the limit that ran out. With no structured rejection in
+// the transcript, that sentence is the only evidence of why the run stopped.
+func TestDetectUsageLimitReadsClaudeNamedLimitMessages(t *testing.T) {
+	for _, message := range []string{
+		"You've hit your session limit · resets 3am",
+		"You've hit your Opus limit · resets 3am",
+		"You've hit your Sonnet limit · resets 3am",
+	} {
+		transcript := `{"type":"system","subtype":"init","session_id":"s"}
+{"type":"result","subtype":"success","is_error":true,"session_id":"s","result":"` + message + `"}`
+		limit := harness.DetectUsageLimit("claude-code", writeTranscript(t, transcript))
+		if limit == nil || limit.Message != message {
+			t.Errorf("%q: limit = %#v", message, limit)
+		}
+	}
+}
