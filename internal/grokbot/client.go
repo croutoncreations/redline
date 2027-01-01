@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -638,8 +639,8 @@ func redactSecrets(value string, secrets ...string) string {
 	return value
 }
 
-// secretForms returns the stored secret plus the JSON-escaped and
-// percent-encoded copies a webhook or gateway may echo.
+// secretForms returns the stored secret plus the JSON-escaped, percent-encoded,
+// and HTML-escaped copies a webhook or gateway may echo.
 func secretForms(secret string) []string {
 	if secret == "" {
 		return nil
@@ -648,6 +649,11 @@ func secretForms(secret string) []string {
 	add := func(value string) {
 		if value == "" || value == secret || len(value) < 4 {
 			return
+		}
+		for _, existing := range forms {
+			if existing == value {
+				return
+			}
 		}
 		forms = append(forms, value)
 	}
@@ -664,7 +670,61 @@ func secretForms(secret string) []string {
 		add(unescaped)
 		add(jsonStringBody(unescaped))
 	}
+	if unescaped := html.UnescapeString(secret); unescaped != secret {
+		add(unescaped)
+		add(jsonStringBody(unescaped))
+	}
+	// A gateway can HTML-escape an echo, including a value that was already escaped.
+	base := append([]string(nil), forms...)
+	for _, form := range base {
+		for _, htmlForm := range htmlSecretForms(form) {
+			add(htmlForm)
+		}
+	}
 	return forms
+}
+
+func htmlSecretForms(value string) []string {
+	if !strings.ContainsAny(value, `&<>"'`) {
+		return nil
+	}
+	named := htmlNamedEntities(value)
+	escaped := html.EscapeString(value)
+	return []string{
+		escaped,
+		named,
+		htmlNumericEntities(value, false),
+		htmlNumericEntities(value, true),
+		html.EscapeString(escaped),
+		htmlNamedEntities(named),
+	}
+}
+
+func htmlNamedEntities(value string) string {
+	return strings.NewReplacer(
+		"&", "&amp;",
+		"<", "&lt;",
+		">", "&gt;",
+		`"`, "&quot;",
+		"'", "&apos;",
+	).Replace(value)
+}
+
+func htmlNumericEntities(value string, hex bool) string {
+	var b strings.Builder
+	for _, r := range value {
+		switch r {
+		case '&', '<', '>', '"', '\'':
+			if hex {
+				fmt.Fprintf(&b, "&#x%x;", r)
+			} else {
+				fmt.Fprintf(&b, "&#%d;", r)
+			}
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 func jsonStringBody(value string) string {

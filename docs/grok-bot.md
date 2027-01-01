@@ -182,8 +182,8 @@ go run ./cmd/redline --config redline.yaml --api "$API" task dispatch grok-bot-s
    reports that result, or `timeout_seconds` elapses. Credential loading fails the run before
    the webhook is sent. A webhook HTTP 4xx fails the run immediately. Webhook errors, remote
    run identifiers, and callback summaries have `callback_store` secrets removed before they
-   are stored in run history, including JSON-escaped and percent-encoded copies of those
-   secrets. A webhook HTTP 5xx or transport error keeps the run waiting,
+   are stored in run history, including JSON-escaped, percent-encoded, and
+   HTML-escaped copies of those secrets. A webhook HTTP 5xx or transport error keeps the run waiting,
    because Growth Bot may already have started the work.
    A local failure or timeout does not cancel that remote work. Check the remote job before
    dispatching the task again.

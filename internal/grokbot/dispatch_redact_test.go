@@ -63,6 +63,32 @@ func TestDispatchErrorBodyRedactsEncodedCallbackStoreSecret(t *testing.T) {
 	}
 }
 
+func TestDispatchErrorBodyRedactsHTMLEscapedCallbackStoreSecret(t *testing.T) {
+	const secret = "abc&def-secret"
+	statusURL := "https://status.example/job?token=abc%26def-secret"
+	storeJSON := `{"kind":"http","status_url":"` + statusURL + `"}`
+	secrets := callbackStoreSecrets(storeJSON)
+	for _, escaped := range []string{"abc&amp;def-secret", "abc&amp;amp;def-secret", "abc&#38;def-secret", "abc&#x26;def-secret"} {
+		client := Client{HTTP: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			_, _ = io.Copy(io.Discard, req.Body)
+			return &http.Response{
+				StatusCode: http.StatusBadRequest,
+				Body:       io.NopCloser(strings.NewReader("rejected token=" + escaped)),
+				Header:     make(http.Header),
+			}, nil
+		})}}
+		_, err := client.dispatch(context.Background(), "https://webhook.example/hook", "webhook-secret", DispatchRequest{
+			JobID: "run-html-store", CallbackStore: map[string]any{"kind": "http", "status_url": statusURL},
+		}, secrets...)
+		if err == nil {
+			t.Fatal("expected dispatch rejection")
+		}
+		if strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "abc%26def-secret") || strings.Contains(err.Error(), `abc\u0026def-secret`) || strings.Contains(err.Error(), escaped) {
+			t.Fatalf("HTML-escaped callback_store secret leaked in error: %v", err)
+		}
+	}
+}
+
 func TestDispatchRedactsTransportErrorSecrets(t *testing.T) {
 	const bearer = "webhook-secret"
 	const callbackToken = "callback-secret-value"
