@@ -90,7 +90,7 @@ func TestGreenLaneLiveTrustBoundary(t *testing.T) {
 				t.Fatal("must checkout trusted immutable event SHA without stored credentials")
 			}
 		}
-		if step.Uses == "actions/github-script@v7" {
+		if step.Uses == "actions/github-script@v8" {
 			runner = true
 			if step.With["retries"] != "0" || step.With["script"] != "const auditToken = process.env.GREEN_LANE_ACCESS_AUDIT_TOKEN;\ndelete process.env.GREEN_LANE_ACCESS_AUDIT_TOKEN;\nconst accessAudit = auditToken ? new github.constructor({auth:auditToken,request:{retries:0}}) : undefined;\nconst queueToken = process.env.GREEN_LANE_QUEUE_TOKEN;\ndelete process.env.GREEN_LANE_QUEUE_TOKEN;\nconst queueClient = queueToken ? new github.constructor({auth:queueToken,request:{retries:0}}) : undefined;\nawait require('./.github/green-lane/live.cjs')({github,accessAudit,queueClient,context,core});\n" {
 				t.Fatal("unexpected merge entry point or retry configuration")
