@@ -706,6 +706,53 @@ func TestUsageViewAgeIsTheOldestProvider(t *testing.T) {
 	}
 }
 
+// One signed-out account last read two days ago made the header say "sampled
+// 2939m ago" over numbers that were a minute old. Its own card already says it
+// needs attention, so it counts only when no account is current.
+func TestUsageViewAgeSkipsAccountsAlreadyMarkedStale(t *testing.T) {
+	now := time.Date(2026, 9, 4, 12, 0, 0, 0, time.UTC)
+	account := func(provider, status, reason string, stale bool, age time.Duration) string {
+		return fmt.Sprintf(`{"provider":%q,"account_status":%q,"snapshot_stale":%t,
+"usage_source":{"reason":%q},"snapshot":{"provider":%q,"observed_at":%q,
+"weekly":{"remaining":0.5,"resets_at":%q},"source":"native","confidence":"high"}}`,
+			provider, status, stale, reason, provider,
+			now.Add(-age).Format(time.RFC3339), now.Add(48*time.Hour).Format(time.RFC3339))
+	}
+	fresh := account("claude", "ok", "", false, time.Minute)
+	older := account("codex", "ok", "", false, 11*time.Minute)
+	justSampled := account("claude", "ok", "", false, 0)
+	stale := account("duet", "stale", "", true, 19*time.Hour)
+	signedOut := account("muse", "signed_out", "signed_out", true, 2939*time.Minute)
+	// Signed out, but its last sample is not yet old enough to be marked stale.
+	signedOutNotStale := account("muse", "signed_out", "signed_out", false, 12*time.Minute)
+
+	for name, test := range map[string]struct {
+		accounts []string
+		want     int
+	}{
+		"stale and signed out are skipped": {[]string{signedOut, stale, fresh, older}, 11 * 60},
+		"signed out before going stale":    {[]string{signedOutNotStale, fresh}, 12 * 60},
+		"current account sampled just now": {[]string{signedOut, justSampled}, 0},
+		"nothing current uses the oldest":  {[]string{stale, signedOut}, 2939 * 60},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rendered, err := renderThroughClient(t, `{"providers":[`+strings.Join(test.accounts, ",")+`]}`, now)
+			if err != nil {
+				t.Fatalf("render: %v", err)
+			}
+			var view struct {
+				SampledAgeSeconds int `json:"sampled_age_seconds"`
+			}
+			if err := json.Unmarshal([]byte(rendered), &view); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			if view.SampledAgeSeconds != test.want {
+				t.Errorf("sampled_age_seconds = %d, want %d", view.SampledAgeSeconds, test.want)
+			}
+		})
+	}
+}
+
 // renderThroughClient drives the real FetchUsage against a stub desktop, so
 // these tests exercise the shipped path rather than a test-only entry point.
 func renderThroughClient(t *testing.T, payload string, now time.Time) (string, error) {
