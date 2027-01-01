@@ -133,3 +133,33 @@ func TestAccountsScreenWordsStateAndSignIn(t *testing.T) {
 		t.Fatal("unsupported provider accepted")
 	}
 }
+
+// A Claude Code profile is a separate login, so the row must not say it reads
+// the default one. The computer withholds the profile's path from the phone
+// and sends only that the account has one.
+func TestAccountsDoNotCallAClaudeProfileTheDefaultLogin(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"accounts": [
+			{"id": "claude", "provider": "claude", "origin": "managed"},
+			{"id": "claude-work", "provider": "claude", "origin": "managed", "claude_profile": true}
+		]}`)
+	}))
+	t.Cleanup(server.Close)
+	raw, err := core.NewClient(server.URL, "test-token").FetchAccounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var view core.AccountsView
+	if err := json.Unmarshal([]byte(raw), &view); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"Default Claude login on the computer", "Separate Claude Code profile on the computer"}
+	if len(view.Accounts) != len(want) {
+		t.Fatalf("accounts = %+v", view.Accounts)
+	}
+	for i, account := range view.Accounts {
+		if account.Reads != want[i] {
+			t.Errorf("%s reads %q, want %q", account.ID, account.Reads, want[i])
+		}
+	}
+}

@@ -8,7 +8,7 @@ import kotlinx.coroutines.withTimeout
 
 class RedlineMessagingService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
-        withinBudget { it.refreshRegistration(token) }
+        withinBudget { it.refreshRegistration(verify = false) }
     }
 
     override fun onMessageReceived(message: RemoteMessage) {

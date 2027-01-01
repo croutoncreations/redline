@@ -222,3 +222,31 @@ func TestAndroidScopeClaudeProfileGuidance(t *testing.T) {
 		}
 	}
 }
+
+// Android gets no profile path, but still has to learn that the account is not
+// the computer's default Claude login.
+func TestAndroidScopeSaysWhichAccountsAreClaudeProfiles(t *testing.T) {
+	s, _, _ := liveServer(t)
+	s.config.Providers["default-login"] = config.Provider{Provider: "claude"}
+	s.config.Providers["secondary"] = config.Provider{Provider: "claude", ClaudeConfigDir: "/private/example-profile"}
+	w := send(t, s, "GET", "/v1/android/accounts", "")
+	if w.Code != 200 || strings.Contains(w.Body.String(), "example-profile") {
+		t.Fatalf("accounts: %d %s", w.Code, w.Body.String())
+	}
+	var response struct {
+		Accounts []struct {
+			ID            string `json:"id"`
+			ClaudeProfile bool   `json:"claude_profile"`
+		} `json:"accounts"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, a := range response.Accounts {
+		got[a.ID] = a.ClaudeProfile
+	}
+	if !got["secondary"] || got["default-login"] {
+		t.Fatalf("claude_profile = %v", got)
+	}
+}

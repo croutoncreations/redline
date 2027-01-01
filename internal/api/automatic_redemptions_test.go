@@ -260,7 +260,7 @@ func TestExpiredBankedResetUnknownWarningWinsSharedExpiry(t *testing.T) {
 		{ProviderAccountID: "main", ResetID: "unused", ExpiresAt: expiry, LastAttemptAt: now.Add(-time.Hour), RetryAt: now.Add(-time.Hour), Outcome: "nothing_to_reset"},
 		{ProviderAccountID: "main", ResetID: "ambiguous", ExpiresAt: expiry, LastAttemptAt: now.Add(-time.Hour), RetryAt: now.Add(-time.Hour), Outcome: "failed"},
 	} {
-		if err := s.expiredBankedReset(t.Context(), a, now); err != nil {
+		if err := s.expiredBankedReset(t.Context(), a, now, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -282,7 +282,7 @@ func TestExpiredBankedResetUnknownHistoryAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.expiredBankedReset(t.Context(), store.AutomaticBankedResetRedemption{ProviderAccountID: "main", ResetID: "reset", ExpiresAt: now.Add(time.Hour)}, now.Add(time.Hour)); err != nil {
+	if err := s.expiredBankedReset(t.Context(), store.AutomaticBankedResetRedemption{ProviderAccountID: "main", ResetID: "reset", ExpiresAt: now.Add(time.Hour)}, now.Add(time.Hour), false); err != nil {
 		t.Fatal(err)
 	}
 	req := httptest.NewRequest("GET", "http://127.0.0.1:7436/v1/providers/main/banked-resets/redemptions", nil)
