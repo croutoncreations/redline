@@ -52,6 +52,7 @@ type accountsPayload struct {
 		Label         string `json:"label"`
 		UsageSource   string `json:"usage_source"`
 		OpenUsageCard string `json:"openusage_card"`
+		ClaudeProfile bool   `json:"claude_profile"`
 		Origin        string `json:"origin"`
 		Disabled      bool   `json:"disabled"`
 		Running       bool   `json:"running"`
@@ -75,7 +76,9 @@ func renderAccounts(payload accountsPayload) AccountsView {
 			account.Label = item.ID
 		}
 		account.Reads = "Default " + displayProvider(item.Provider) + " login on the computer"
-		if item.OpenUsageCard != "" && !strings.EqualFold(item.OpenUsageCard, item.Provider) {
+		if item.ClaudeProfile {
+			account.Reads = "Separate Claude Code profile on the computer"
+		} else if item.OpenUsageCard != "" && !strings.EqualFold(item.OpenUsageCard, item.Provider) {
 			account.Reads = "OpenUsage card " + item.OpenUsageCard
 		} else if strings.EqualFold(item.OpenUsageCard, item.Provider) {
 			account.Reads = "OpenUsage default " + displayProvider(item.Provider) + " card"

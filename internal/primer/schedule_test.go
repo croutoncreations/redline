@@ -302,3 +302,16 @@ func TestScheduledSlotsHasNoDuplicatesWhenMidnightIsSkipped(t *testing.T) {
 		seen[slot.Key] = true
 	}
 }
+
+// A weekly time inside the hour spring forward skips is two weeks away just
+// after the slot before it, and must still be reported.
+func TestNextScheduledLooksPastASkippedWeeklySlot(t *testing.T) {
+	location := chicago(t)
+	settings := scheduled([]string{"02:30"}, []string{"sun"})
+	now := time.Date(2027, time.March, 7, 3, 0, 0, 0, location) // clocks skip 02:30 on March 14
+	next := primer.NextScheduled(settings, now, nil)
+	want := time.Date(2027, time.March, 21, 2, 30, 0, 0, location)
+	if next == nil || !next.Target.Equal(want) {
+		t.Fatalf("next = %+v, want target %s", next, want)
+	}
+}

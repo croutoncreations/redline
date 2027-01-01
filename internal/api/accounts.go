@@ -13,6 +13,7 @@ import (
 	"github.com/croutoncreations/redline/internal/config"
 	"github.com/croutoncreations/redline/internal/duet"
 	"github.com/croutoncreations/redline/internal/muse"
+	"github.com/croutoncreations/redline/internal/notification"
 	"github.com/croutoncreations/redline/internal/openusage"
 	"github.com/croutoncreations/redline/internal/process"
 )
@@ -39,6 +40,9 @@ type accountView struct {
 	// ClaudeConfigDir is the account's Claude Code profile directory, with
 	// the home folder shown as "~".
 	ClaudeConfigDir string `json:"claude_config_dir,omitempty"`
+	// ClaudeProfile says the account reads such a profile rather than the
+	// default login. It stays when the directory is withheld from a phone.
+	ClaudeProfile bool `json:"claude_profile,omitempty"`
 	// AntigravityPool is the Antigravity model group the account tracks.
 	AntigravityPool string `json:"antigravity_pool,omitempty"`
 	// Origin is "managed" for accounts Redline can edit, and "config" for
@@ -102,7 +106,7 @@ func signInGuidance(provider, card string, profileDir ...string) string {
 		if len(profileDir) > 0 && strings.TrimSpace(profileDir[0]) != "" {
 			dir := config.DisplayClaudeConfigDir(profileDir[0])
 			return "Reads the Claude Code profile in " + dir + " on the computer running Redline, read-only. " +
-				"To connect it, sign in there yourself with `CLAUDE_CONFIG_DIR=" + dir + " claude auth login`; " +
+				"To connect it, sign in there yourself with `CLAUDE_CONFIG_DIR=" + notification.ShellPath(dir) + " claude auth login`; " +
 				"Redline never asks for a password or token, and never refreshes or copies that profile's login."
 		}
 		if card == "" || strings.EqualFold(card, "claude") {
@@ -177,7 +181,7 @@ func (s *Server) accountsSnapshot() (accountsResponse, error) {
 		seen[id] = true
 		view := accountView{ID: id, Provider: provider.Provider, Label: provider.Label, UsageSource: provider.EffectiveUsageSource(),
 			OpenUsageURL: provider.OpenUsageURL, OpenUsageCard: provider.OpenUsageCard, Origin: "config", Running: true,
-			ClaudeConfigDir: displayProfileDir(provider.ClaudeConfigDir), AntigravityPool: provider.EffectiveAntigravityPool(),
+			ClaudeConfigDir: displayProfileDir(provider.ClaudeConfigDir), ClaudeProfile: displayProfileDir(provider.ClaudeConfigDir) != "", AntigravityPool: provider.EffectiveAntigravityPool(),
 			WeeklyPolicy: provider.WeeklyPolicy, SessionReserve: provider.SessionReserve,
 			SignIn: signInGuidance(provider.Provider, provider.OpenUsageCard, provider.ClaudeConfigDir)}
 		if s.cfg().ManagedAccounts[id] {
@@ -208,7 +212,7 @@ func (s *Server) accountsSnapshot() (accountsResponse, error) {
 		provider := account.ProviderConfig()
 		view := accountView{ID: account.ID, Provider: provider.Provider, Label: account.Label, UsageSource: provider.EffectiveUsageSource(),
 			OpenUsageURL: account.OpenUsageURL, OpenUsageCard: account.OpenUsageCard, Origin: "managed", Disabled: account.Disabled,
-			ClaudeConfigDir: displayProfileDir(account.ClaudeConfigDir), AntigravityPool: provider.EffectiveAntigravityPool(),
+			ClaudeConfigDir: displayProfileDir(account.ClaudeConfigDir), ClaudeProfile: displayProfileDir(account.ClaudeConfigDir) != "", AntigravityPool: provider.EffectiveAntigravityPool(),
 			WeeklyPolicy: account.WeeklyPolicy, SessionReserve: account.SessionReserve,
 			SignIn: signInGuidance(provider.Provider, account.OpenUsageCard, account.ClaudeConfigDir)}
 		_, wasDisabledAtStart := s.cfg().DisabledAccounts[account.ID]
@@ -315,9 +319,7 @@ func (s *Server) createAccount(w http.ResponseWriter, r *http.Request) {
 	applyAccountRequest(&account, request)
 	// New native accounts use the CLI. Existing accounts and explicit
 	// OpenUsage cards keep their collector until the owner switches it.
-	if account.Provider == "codex" && account.UsageSource == "native" && (account.OpenUsageCard == "" || account.OpenUsageCard == "codex") {
-		account.CodexAppServer = true
-	}
+	account.CodexAppServer = usesCodexAppServer(account)
 	if request.DuetBeta != (account.Provider == "duet") {
 		writeJSON(w, http.StatusBadRequest, problem{Error: "Claude Duet requires explicit opt-in with duet_beta=true. " + duet.Guidance})
 		return
@@ -347,6 +349,14 @@ func (s *Server) createAccount(w http.ResponseWriter, r *http.Request) {
 		// one with the same ID would make the old one unreachable.
 		return append(saved, account), nil
 	})
+}
+
+// usesCodexAppServer reports whether an account's settings read usage through
+// the Codex CLI's app server: native usage on the default Codex login.
+func usesCodexAppServer(account config.ManagedAccount) bool {
+	card := account.OpenUsageCard
+	return account.Provider == "codex" && account.ProviderConfig().EffectiveUsageSource() == "native" &&
+		(card == "" || card == "codex")
 }
 
 func applyAccountRequest(account *config.ManagedAccount, request accountRequest) {
@@ -404,7 +414,14 @@ func (s *Server) updateAccount(w http.ResponseWriter, r *http.Request) {
 				if hiddenMobileAccount(r, saved[index].Provider) {
 					return nil, errAccountNotFound
 				}
+				before := usesCodexAppServer(saved[index])
 				applyAccountRequest(&saved[index], request)
+				// No client can see or send this setting, so it follows a
+				// change of collector. A codex_home names a login chosen by
+				// hand, and validation says why it can't come along.
+				if after := usesCodexAppServer(saved[index]); after != before && saved[index].CodexHome == "" {
+					saved[index].CodexAppServer = after
+				}
 				return saved, nil
 			}
 		}

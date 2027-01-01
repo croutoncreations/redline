@@ -1,0 +1,1 @@
+- `redline later "text" --tier …` (or any other `later` flag after quoted text) is now refused instead of queueing the flag as part of the task with the default settings.
