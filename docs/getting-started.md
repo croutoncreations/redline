@@ -74,7 +74,9 @@ has no commit yet.
 The fields mean:
 
 - **Provider account** selects the allowance to protect.
-- **Harness** selects Codex CLI, Claude Code, Pi, Hermes, or a custom command.
+- **Harness** selects Codex CLI, Claude Code, Cursor CLI, Antigravity CLI, Pi, Hermes, or a custom
+  command. An Antigravity account runs only on Antigravity CLI, and Antigravity CLI only on an
+  Antigravity account.
 - **Model** is discovered from the selected harness when possible.
 - **Workspace** should normally be an isolated DevX session or Git worktree for code-changing jobs.
 - **Repository** identifies the project the agent should work in.

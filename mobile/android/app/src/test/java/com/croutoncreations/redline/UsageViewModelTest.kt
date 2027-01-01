@@ -229,6 +229,7 @@ class StreamRelayedStateTest {
  * network", which sends a lapsed subscriber to look at their wifi. Verified
  * against the live relay: the dial returned a flat "connect failed".
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class EntitlementFailureTest {
 
     private val dispatcher = StandardTestDispatcher()
@@ -312,6 +313,7 @@ class EntitlementFailureTest {
  * three view models share one client, so a flag on it is last-write-wins and
  * another screen's refresh could change what this one reports.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class TransportReportingTest {
 
     private val dispatcher = StandardTestDispatcher()
@@ -352,6 +354,7 @@ class TransportReportingTest {
  * when it is -- so after a flap the live pill wedged on "relayed" and polled
  * forever, even with the tailnet healthy, until the screen was recreated.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class StreamRestartAfterRelayTest {
 
     private val dispatcher = StandardTestDispatcher()
@@ -418,6 +421,7 @@ class StreamRestartAfterRelayTest {
  * the tailnet, because the tunnel cannot carry a stream. Leaving transport
  * untouched on a frame let a relayed refresh's Relay linger over direct data.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class LiveFreshnessTest {
 
     private val dispatcher = StandardTestDispatcher()
@@ -494,6 +498,7 @@ class LiveFreshnessTest {
  * reconnects -- stayed on screen indefinitely. That is the "relayed" header
  * over a "Cannot reach Redline" body, reported from a real phone.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class RelayedPollingTest {
 
     private val dispatcher = StandardTestDispatcher()
@@ -588,6 +593,7 @@ class RelayedPollingTest {
  * a working relay one attempt away. Observed on a real phone: "relayed" in the
  * header, "Cannot reach Redline" in the body, unchanged for minutes.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class UnreachableScreenRetriesTest {
 
     private val dispatcher = StandardTestDispatcher()
@@ -645,6 +651,7 @@ class UnreachableScreenRetriesTest {
  * One transient failure inside that window -- the desktop reconnecting -- was
  * enough to set it, and once the poll had stopped nothing ever cleared it.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class RelayedScreenStaysCurrentTest {
 
     private val dispatcher = StandardTestDispatcher()
@@ -735,6 +742,7 @@ class RelayedScreenStaysCurrentTest {
  * not return cannot be cancelled from Kotlin, so withContext(io) alone waits on
  * it forever and the screen shows nothing but a progress indicator.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class FirstLoadIsBoundedTest {
 
     private val dispatcher = StandardTestDispatcher()
@@ -797,6 +805,7 @@ class FirstLoadIsBoundedTest {
  * unreachable -- otherwise the commonest case of the error sits there until
  * someone taps retry.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class HostOfflineRecoversTest {
 
     private val dispatcher = StandardTestDispatcher()
