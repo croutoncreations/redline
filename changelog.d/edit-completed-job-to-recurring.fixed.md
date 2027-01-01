@@ -1,0 +1,1 @@
+- Changing a finished one-off job to recurring now queues it, instead of leaving it completed and never running again.

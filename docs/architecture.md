@@ -82,7 +82,8 @@ Agent instructions and lifecycle hooks remain responsible for commit, push, and 
 - Existing-directory, Git worktree, DevX, and generic-command workspace providers.
 - Configurable DevX creation arguments such as `workspace_args: [--target, host]`.
 - Optional workspace setup/finalize hooks and opt-in cleanup policies.
-- Noninteractive Codex CLI, Claude Code, Pi, Hermes Gateway, and generic-command harness adapters.
+- Noninteractive Codex CLI, Claude Code, Cursor CLI, Antigravity CLI, Pi, Hermes Gateway, and
+  generic-command harness adapters, plus opt-in beta adapters for Muse and Claude Duet.
 - Local/remote runtime connections and agent contexts for selecting runtime-owned profiles,
   projects, working directories, and isolated sessions.
 

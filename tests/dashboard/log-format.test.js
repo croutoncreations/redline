@@ -31,6 +31,21 @@ test('block-array message content still formats', () => {
   assert.equal(format(JSON.stringify({type: 'user', message: {content: [{type: 'tool_result'}]}})), 'TOOL RESULTS · 1');
 });
 
+// Claude's error results carry `errors` instead of `result`.
+test('a failed Claude result shows why the run ended', () => {
+  const format = loadFormatter();
+  const result = (fields) => format(JSON.stringify({type: 'result', is_error: true, ...fields}));
+  assert.equal(
+    result({subtype: 'error_during_execution', errors: ['No conversation found with session ID: sess-gone']}),
+    'RESULT · error_during_execution\nNo conversation found with session ID: sess-gone',
+  );
+  assert.equal(
+    result({subtype: 'error_during_execution', errors: ['first', 'second']}),
+    'RESULT · error_during_execution\nfirst\nsecond',
+  );
+  assert.equal(result({subtype: 'error_max_turns', errors: []}), 'RESULT · error_max_turns\nerror_max_turns');
+});
+
 // agy names its stream records with "event", not "type". These are recorded runs.
 function formatFixture(name) {
   const format = loadFormatter();
