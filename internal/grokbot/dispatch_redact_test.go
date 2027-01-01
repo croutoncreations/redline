@@ -1,6 +1,7 @@
 package grokbot
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -29,6 +30,36 @@ func TestRedactSecretsReplacesLongerSecretFirst(t *testing.T) {
 	got := redactSecrets("echo "+callbackToken, bearer, callbackToken)
 	if got != "echo [REDACTED]" {
 		t.Fatalf("redacted = %q", got)
+	}
+}
+
+func TestDispatchErrorBodyRedactsEncodedCallbackStoreSecret(t *testing.T) {
+	statusURL := "https://status.example/job?token=abc%26def&x=1"
+	storeJSON := `{"kind":"http","status_url":"` + statusURL + `"}`
+	secrets := callbackStoreSecrets(storeJSON)
+	client := Client{HTTP: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		body, readErr := io.ReadAll(req.Body)
+		if readErr != nil {
+			return nil, readErr
+		}
+		return &http.Response{
+			StatusCode: http.StatusBadRequest,
+			Body:       io.NopCloser(bytes.NewReader(body)),
+			Header:     make(http.Header),
+		}, nil
+	})}}
+	_, err := client.dispatch(context.Background(), "https://webhook.example/hook", "webhook-secret", DispatchRequest{
+		JobID: "run-encoded-store", CallbackStore: map[string]any{"kind": "http", "status_url": statusURL},
+	}, secrets...)
+	if err == nil {
+		t.Fatal("expected dispatch rejection")
+	}
+	if strings.Contains(err.Error(), "abc%26def") || strings.Contains(err.Error(), `abc&def`) || strings.Contains(err.Error(), `abc\u0026def`) {
+		t.Fatalf("encoded callback_store secret leaked in error: %v", err)
+	}
+	fragment := redactSecrets(`token=abc%26def\u0026x=1`, secrets...)
+	if strings.Contains(fragment, "abc%26def") || strings.Contains(fragment, `abc&def`) {
+		t.Fatalf("encoded callback_store fragment leaked: %q", fragment)
 	}
 }
 

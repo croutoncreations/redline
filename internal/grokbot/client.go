@@ -561,6 +561,11 @@ func callbackStoreSecrets(raw string) []string {
 	if len(raw) >= 8 {
 		add(raw)
 	}
+	// Dispatch re-encodes the parsed store. A gateway that echoes that body
+	// sees encoding/json escapes such as \u0026, which the stored text may not contain.
+	if encoded, err := json.Marshal(decoded); err == nil {
+		add(string(encoded))
+	}
 	return secrets
 }
 
@@ -590,6 +595,18 @@ func addURLSecrets(value string, add func(string)) {
 			add(password)
 		}
 	}
+	// Query() decodes percent escapes, so token=abc%26def is stored as abc&def.
+	// Keep the raw query value too: an echoed body can repeat abc%26def.
+	for _, part := range strings.Split(parsed.RawQuery, "&") {
+		if part == "" {
+			continue
+		}
+		rawValue := part
+		if _, value, ok := strings.Cut(part, "="); ok {
+			rawValue = value
+		}
+		add(rawValue)
+	}
 	for _, values := range parsed.Query() {
 		for _, item := range values {
 			add(item)
@@ -598,15 +615,62 @@ func addURLSecrets(value string, add func(string)) {
 }
 
 func redactSecrets(value string, secrets ...string) string {
-	ordered := append([]string(nil), secrets...)
+	var ordered []string
+	seen := map[string]struct{}{}
+	for _, secret := range secrets {
+		for _, form := range secretForms(secret) {
+			if form == "" {
+				continue
+			}
+			if _, ok := seen[form]; ok {
+				continue
+			}
+			seen[form] = struct{}{}
+			ordered = append(ordered, form)
+		}
+	}
 	// Replace longer secrets first so a short bearer cannot split a callback
 	// token that contains it and leave the rest of that token behind.
 	sort.SliceStable(ordered, func(i, j int) bool { return len(ordered[i]) > len(ordered[j]) })
 	for _, secret := range ordered {
-		if secret == "" {
-			continue
-		}
 		value = strings.ReplaceAll(value, secret, "[REDACTED]")
 	}
 	return value
+}
+
+// secretForms returns the stored secret plus the JSON-escaped and
+// percent-encoded copies a webhook or gateway may echo.
+func secretForms(secret string) []string {
+	if secret == "" {
+		return nil
+	}
+	forms := []string{secret}
+	add := func(value string) {
+		if value == "" || value == secret || len(value) < 4 {
+			return
+		}
+		forms = append(forms, value)
+	}
+	escaped := jsonStringBody(secret)
+	add(escaped)
+	add(jsonStringBody(escaped))
+	queryEscaped := url.QueryEscape(secret)
+	add(queryEscaped)
+	add(url.PathEscape(secret))
+	if strings.Contains(queryEscaped, "%") {
+		add(strings.ToLower(queryEscaped))
+	}
+	if unescaped, err := url.QueryUnescape(secret); err == nil && unescaped != secret {
+		add(unescaped)
+		add(jsonStringBody(unescaped))
+	}
+	return forms
+}
+
+func jsonStringBody(value string) string {
+	encoded, err := json.Marshal(value)
+	if err != nil || len(encoded) < 2 {
+		return value
+	}
+	return string(encoded[1 : len(encoded)-1])
 }
