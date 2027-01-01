@@ -26,7 +26,7 @@ jobs:
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
     steps:
-      - uses: actions/github-script@v7
+      - uses: actions/github-script@v8
         id: plan
         with:
           # Reads only; retry GitHub's intermittent 5xx and dropped connections.
@@ -61,7 +61,7 @@ jobs:
       - name: Build trusted evaluator
         run: go build -o "$RUNNER_TEMP/green-lane-check" ./cmd/green-lane-check
       - name: Reconcile open PRs
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         env:
           RECONCILE_PR_NUMBERS: ${{ toJSON(matrix.prs) }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -78,7 +78,7 @@ jobs:
             await require('./.github/green-lane/reconcile.cjs')({github, context, core});
       - name: Upload evaluations
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: green-lane-reconciliation-${{ github.run_id }}-${{ strategy.job-index }}
           path: evaluation-*.json
@@ -95,7 +95,7 @@ jobs:
       pull-requests: read
       checks: write
     steps:
-      - uses: actions/github-script@v7
+      - uses: actions/github-script@v8
         with:
           script: |
             const cutoff = Date.now() - 24 * 60 * 60 * 1000;
