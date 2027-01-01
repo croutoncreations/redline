@@ -1392,10 +1392,13 @@ function renderHealth(health, attempts) {
 // The live stream redraws lists every few seconds. A focused control is found again
 // by what it acts on, so its replacement can take the keyboard focus back.
 const focusAttributes = ['data-run','data-task','data-task-row','data-job','data-account','data-cursor','data-more','data-show-more','data-failure-logs','data-failure-retry'];
+// The account panel is rebuilt on every update, and its controls carry no record ids.
+const panelFocusAttributes = ['id','data-primer-configure','data-provider-concurrency-reset','data-help','aria-label','href'];
 function focusSelector(element) {
   const container = element?.parentElement?.closest('[id]');
   if (!container) return '';
-  const name = focusAttributes.find(attribute => element.hasAttribute(attribute));
+  const attributes = element.closest('#sheetBody') ? [...focusAttributes, ...panelFocusAttributes] : focusAttributes;
+  const name = attributes.find(attribute => element.hasAttribute(attribute));
   const tile = element.matches('.provider-trigger') && element.closest('[data-provider-id]');
   let target = '';
   if (name) target = `[${name}="${CSS.escape(element.getAttribute(name))}"]`;
@@ -1410,15 +1413,22 @@ function keepingFocus(draw) {
   if (selector && !element.isConnected) document.querySelector(selector)?.focus({preventScroll:true});
 }
 // A dialog hands focus back to its opener, which a redraw may have replaced meanwhile.
-let pageFocus = null;
+// The account panel is itself a dialog that opens further dialogs.
+let pageFocus = null, panelFocus = null;
 document.addEventListener('focusin', event => {
-  if (!event.target.closest('dialog')) pageFocus = {element: event.target, selector: focusSelector(event.target)};
+  const dialog = event.target.closest('dialog');
+  const focused = {element: event.target, selector: focusSelector(event.target)};
+  if (!dialog) pageFocus = focused;
+  else if (dialog.id === 'accountSheet') panelFocus = focused;
 });
 document.addEventListener('close', () => {
-  // Focus may still be reported inside the closed dialog, or already on the body.
+  const open = document.querySelector('dialog[open]');
+  if (open && open.id !== 'accountSheet') return;
+  // Focus may still be reported inside the closed dialog, or already on the body or panel.
   const active = document.activeElement;
-  if (document.querySelector('dialog[open]') || (active !== document.body && !active.closest('dialog'))) return;
-  if (pageFocus?.selector && !pageFocus.element.isConnected) document.querySelector(pageFocus.selector)?.focus({preventScroll:true});
+  if (active !== document.body && active !== open && !active.closest('dialog:not([open])')) return;
+  const last = open ? panelFocus : pageFocus;
+  if (last?.selector && !last.element.isConnected) document.querySelector(last.selector)?.focus({preventScroll:true});
 }, true);
 function render(data) { keepingFocus(() => draw(data)); applyDashboardRoute(); }
 function draw(data) {

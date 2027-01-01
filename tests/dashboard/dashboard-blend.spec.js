@@ -823,3 +823,38 @@ test('a job name cut from a long prompt never ends in half a character', async (
   await expect(page.locator('#task-dialog')).toBeVisible();
   expect(await page.locator('#task-name').inputValue()).toBe(start);
 });
+
+// Live updates arrive every few seconds and rebuild the account panel.
+test('live updates keep keyboard focus on account panel controls', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  const codex = dashboard.providers.find((p) => p.id === 'codex-main');
+  codex.banked_reset_settings = {
+    provider_account_id: 'codex-main', on_expiry: 'notify', redeem_lead: '1h', remind_before: [],
+    source: 'default', automatic_available: true, reminders_enabled: true,
+  };
+  dashboard.providers.push({ ...codex, id: 'codex-second', label: 'Second' });
+  await open(page, { dashboard });
+  await page.click('[data-account="codex-main"]');
+  const update = () => emit(page, { ...dashboard, generated_at: new Date(Date.parse(dashboard.generated_at) + 5000).toISOString() });
+  const controls = [
+    '#seeJobs', '#manageAccount', '#accountReset',
+    '#sheetBody [aria-label="Next account"]',
+    '#sheetBody .policy-control .help', '#sheetBody .concurrency-status .help',
+  ];
+  for (const selector of controls) {
+    const control = page.locator(selector).first();
+    await control.focus();
+    await expect(control).toBeFocused();
+    await update();
+    await expect.soft(control, selector).toBeFocused();
+  }
+  // A dialog opened from the panel returns focus to its opener, even if an
+  // update replaced that opener in the meantime.
+  await page.locator('#accountReset').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#reset-dialog')).toBeVisible();
+  await update();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#reset-dialog')).toBeHidden();
+  await expect(page.locator('#accountReset')).toBeFocused();
+});
