@@ -525,3 +525,33 @@ func TestRunWatchRequiresJSONL(t *testing.T) {
 		t.Fatalf("exit=%d stderr=%s", exit, stderr.String())
 	}
 }
+
+// A default profile given without its opt-in is ignored, so every failure it
+// could have avoided must say which flag is missing.
+func TestLaterSaysAnUnacknowledgedDefaultProfileNeedsTheOptIn(t *testing.T) {
+	repo := gitRepo(t)
+	tied := profilesJSON(t,
+		map[string]any{"id": "claude-a", "harness_type": "claude-code", "repository": repo},
+		map[string]any{"id": "claude-b", "harness_type": "claude-code", "repository": repo})
+	const want = "add --allow-default-profile to use --default-profile claude-b"
+	for name, test := range map[string]struct{ profiles, cwd string }{
+		"outside a repository":   {"[]", t.TempDir()},
+		"no matching profile":    {"[]", repo},
+		"tie the default breaks": {tied, repo},
+	} {
+		t.Run(name, func(t *testing.T) {
+			api := &taskAPI{t: t, profiles: test.profiles}
+			server := httptest.NewServer(api.handler())
+			defer server.Close()
+			var stdout, stderr bytes.Buffer
+			exit := cli.RunWithInput([]string{"--api", server.URL, "later", "--cwd", test.cwd,
+				"--default-profile", "claude-b", "do work"}, nil, &stdout, &stderr, time.Now)
+			if exit != 1 || api.creates != 0 {
+				t.Fatalf("exit=%d creates=%d", exit, api.creates)
+			}
+			if !strings.Contains(stderr.String(), want) || strings.Contains(stderr.String(), "no default profile is set") {
+				t.Fatalf("stderr = %s", stderr.String())
+			}
+		})
+	}
+}
