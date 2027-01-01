@@ -113,3 +113,58 @@ func TestEnableQueuesACompletedJobMadeRecurringWhileDisabled(t *testing.T) {
 		t.Fatalf("enabled recurring job is not a dispatch candidate: %#v", candidates)
 	}
 }
+
+// Editing a succeeded one-off into a recurring job must queue it. It is already
+// enabled, so nothing else would: a recurring task left completed never runs. A
+// disabled one stays completed until enable queues it, so that changing the
+// type back still cannot run a succeeded one-off again.
+func TestMakingACompletedJobRecurringQueuesItOnlyWhenEnabled(t *testing.T) {
+	t.Parallel()
+	for _, enabled := range []bool{true, false} {
+		db := openTaskDB(t)
+		now := time.Date(2026, 7, 16, 18, 0, 0, 0, time.UTC)
+		if err := db.CreateProfile(t.Context(), domain.ExecutionProfile{
+			ID: "p", ProviderAccountID: "codex-main", HarnessType: "codex-cli", WorkspaceProvider: "devx",
+		}, now); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.CreateTask(t.Context(), domain.Task{ID: "t", Name: "T", Prompt: "p", ExecutionProfileID: "p", Type: domain.OneOff}, now); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.AdmitTask(t.Context(), "r1", "t", "codex-main", "", now); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.CompleteRun(t.Context(), "r1", domain.RunCompletion{State: domain.RunCompleted}, now); err != nil {
+			t.Fatal(err)
+		}
+		if !enabled {
+			if err := db.SetTaskControl(t.Context(), "t", "disable", now); err != nil {
+				t.Fatal(err)
+			}
+		}
+		task, err := db.GetTask(t.Context(), "t")
+		if err != nil {
+			t.Fatal(err)
+		}
+		task.Type = domain.Recurring
+		if err := db.UpdateTask(t.Context(), task, now); err != nil {
+			t.Fatal(err)
+		}
+		task, err = db.GetTask(t.Context(), "t")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, wantCandidates := domain.Completed, 0
+		if enabled {
+			want, wantCandidates = domain.Queued, 1
+		}
+		candidates, err := db.DispatchCandidates(t.Context(), "codex-main")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if task.State != want || task.Enabled != enabled || len(candidates) != wantCandidates {
+			t.Errorf("enabled=%t: state=%s enabled=%t candidates=%d, want state=%s candidates=%d",
+				enabled, task.State, task.Enabled, len(candidates), want, wantCandidates)
+		}
+	}
+}
