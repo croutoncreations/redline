@@ -261,7 +261,7 @@ account will reset.
 Explicit `notify`/`auto` configuration requires `reset_signals.enabled: true`. Demo mode never
 acts. An active firesale unlocks all job tiers regardless of pace gap or overflow; its announced
 deadline can shorten (never lengthen) the real weekly scheduling horizon. Pauses, auth circuit
-breakers, 5-hour reserves, concurrency and model budgets still apply. No backlog-burning cap is
+breakers, 5-hour reserves (an announced reset never releases them), concurrency and model budgets still apply. No backlog-burning cap is
 added. Existing task intervals/repository/enable gates still apply.
 
 ```bash

@@ -313,8 +313,11 @@ func TestManualFiresaleDecisionSafety(t *testing.T) {
 		{"empty", func(s *decision.UsageSnapshot) { s.Weekly.Remaining = 0 }, decision.Wait},
 		{"stale", func(s *decision.UsageSnapshot) { s.ObservedAt = s.ObservedAt.Add(-24 * time.Hour) }, decision.Unknown},
 		{"reserve", func(s *decision.UsageSnapshot) {
-			s.Short = &decision.UsageWindow{Remaining: .1, ResetsAt: s.ObservedAt.Add(time.Hour)}
+			s.Short = &decision.UsageWindow{Remaining: .1, ResetsAt: s.ObservedAt.Add(time.Hour + time.Second)}
 		}, decision.Wait},
+		{"released reserve", func(s *decision.UsageSnapshot) {
+			s.Short = &decision.UsageWindow{Remaining: .1, ResetsAt: s.ObservedAt.Add(time.Hour)}
+		}, decision.Admit},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, db, snapshot := redemptionServer(t, "claude")

@@ -596,6 +596,11 @@ type Policy struct {
 	// account), where the weekly reset is the only clock and no slot overflow
 	// can release leftover allowance.
 	WeeklyOnlyPaceThresholds []PaceThreshold `yaml:"weekly_only_pace_thresholds,omitempty" json:"weekly_only_pace_thresholds,omitempty"`
+	// How long before each reset the reserve is released, because what is left
+	// is lost anyway. Empty means the default hour; "0" keeps the reserve (and,
+	// for the week, the pace rules) to the end. See ReserveReleaseLeads.
+	ReserveReleaseBefore5hReset     string `yaml:"reserve_release_before_5h_reset,omitempty" json:"reserve_release_before_5h_reset,omitempty"`
+	ReserveReleaseBeforeWeeklyReset string `yaml:"reserve_release_before_weekly_reset,omitempty" json:"reserve_release_before_weekly_reset,omitempty"`
 }
 
 type PaceThreshold struct {
@@ -988,6 +993,9 @@ func (cfg *Config) validate(validateBootstrapRelay bool) error {
 		if err := fraction("rolling_reserve", policy.RollingReserve); err != nil {
 			return fmt.Errorf("policy %q: %w", name, err)
 		}
+		if _, _, err := policy.ReserveReleaseLeads(); err != nil {
+			return fmt.Errorf("policy %q: %w", name, err)
+		}
 		if policy.FiresaleTrigger != nil {
 			if err := fraction("firesale_trigger", *policy.FiresaleTrigger); err != nil {
 				return fmt.Errorf("policy %q: %w", name, err)
@@ -1050,6 +1058,46 @@ func (cfg *Config) validate(validateBootstrapRelay bool) error {
 	return cfg.Push.Validate()
 }
 
+const (
+	defaultReserveReleaseLead   = time.Hour
+	maxWeeklyReserveReleaseLead = 24 * time.Hour
+)
+
+// ReserveReleaseLeads is how long before the 5-hour and the weekly reset the
+// reserve is released. Policies written before these settings existed get the
+// default, so an absent value is an hour and only an explicit 0 is off.
+func (p Policy) ReserveReleaseLeads() (short, weekly time.Duration, err error) {
+	short, err = reserveReleaseLead("reserve_release_before_5h_reset", p.ReserveReleaseBefore5hReset, decision.ShortWindowDuration)
+	if err != nil {
+		return 0, 0, err
+	}
+	weekly, err = reserveReleaseLead("reserve_release_before_weekly_reset", p.ReserveReleaseBeforeWeeklyReset, maxWeeklyReserveReleaseLead)
+	if err != nil {
+		return 0, 0, err
+	}
+	return short, weekly, nil
+}
+
+func reserveReleaseLead(name, raw string, limit time.Duration) (time.Duration, error) {
+	if raw == "" {
+		return defaultReserveReleaseLead, nil
+	}
+	lead, err := time.ParseDuration(raw)
+	if err != nil {
+		return 0, fmt.Errorf("%s %q is not a valid duration: %w", name, raw, err)
+	}
+	if lead < 0 || lead > limit {
+		return 0, fmt.Errorf("%s %q must be between 0 and %v", name, raw, limit)
+	}
+	return lead, nil
+}
+
+// DecisionReleaseLeads is ReserveReleaseLeads as decision inputs take it.
+func (p Policy) DecisionReleaseLeads() (decision.ReleaseLeads, error) {
+	short, weekly, err := p.ReserveReleaseLeads()
+	return decision.ReleaseLeads{ReleaseBeforeShortReset: short, ReleaseBeforeWeeklyReset: weekly}, err
+}
+
 func (p Policy) DecisionThresholds() ([]decision.PaceThreshold, error) {
 	return decisionThresholds("pace_thresholds", p.PaceThresholds)
 }
@@ -1059,8 +1107,9 @@ func (p Policy) WeeklyOnlyDecisionThresholds() ([]decision.PaceThreshold, error)
 	return decisionThresholds("weekly_only_pace_thresholds", p.WeeklyOnlyPaceThresholds)
 }
 
-// policyWarnings reports policies that can never admit work for an account
-// without a five-hour window outside an announcement firesale: with no pace
+// policyWarnings reports policies that can barely admit work for an account
+// without a five-hour window: outside an announcement firesale and the last
+// stretch of the week (reserve_release_before_weekly_reset), with no pace
 // trigger of any kind, such an account's decision is UNKNOWN. Not an error, because the policy still
 // works for accounts that report a five-hour window (slot overflow).
 func (cfg Config) policyWarnings() []string {
@@ -1073,7 +1122,7 @@ func (cfg Config) policyWarnings() []string {
 	for _, name := range names {
 		policy := cfg.Policies[name]
 		if policy.PaceGapTrigger == nil && len(policy.PaceThresholds) == 0 && len(policy.WeeklyOnlyPaceThresholds) == 0 {
-			warnings = append(warnings, fmt.Sprintf("policy %q has no pace_gap_trigger, pace_thresholds, or weekly_only_pace_thresholds; accounts without a five-hour window (such as verified Claude Ultra or Codex without its short limit) will only run work during a reset-announcement firesale", name))
+			warnings = append(warnings, fmt.Sprintf("policy %q has no pace_gap_trigger, pace_thresholds, or weekly_only_pace_thresholds; accounts without a five-hour window (such as verified Claude Ultra or Codex without its short limit) will only run work just before the weekly reset or during a reset-announcement firesale", name))
 		}
 	}
 	return warnings

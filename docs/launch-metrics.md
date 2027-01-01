@@ -27,7 +27,8 @@ These show how often a provider's 5-hour window, rather than its weekly one, hel
 is reported separately. Each Antigravity pool (Gemini, partner models) is its own account, so these are per pool.
 
 - **`short_window_blocks`** counts automatic checks that waited because the 5-hour window was down to its protected
-  reserve (reason `current 5-hour reserve protected`, or its session-only form). **`short_window_block_rate`** is
+  reserve (reason `current 5-hour reserve protected`, or its session-only form), or was nearly empty once that
+  reserve was released before a reset (`less than 2% of the 5-hour window left`). **`short_window_block_rate`** is
   that count over `RUN + WAIT + UNKNOWN`. Attempts stored before this metric existed count too, because the reason
   text is the same.
 - **`short_windows`** (accounts with at least one fresh 5-hour reading in the range) summarizes the stored usage

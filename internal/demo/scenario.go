@@ -517,8 +517,12 @@ func seedDecisionScenario(ctx context.Context, env *Environment, scenario, provi
 		return err
 	}
 	policy := env.Config.Policies["standard"]
+	leads, err := policy.DecisionReleaseLeads()
+	if err != nil {
+		return err
+	}
 	result := decision.Evaluate(decision.Input{
-		Snapshot: env.Snapshots[provider], WindowWeeklyCost: env.Config.Providers[provider].WindowWeeklyCost,
+		Snapshot: env.Snapshots[provider], WindowWeeklyCost: env.Config.Providers[provider].WindowWeeklyCost, ReleaseLeads: leads,
 		WindowWeeklyCostSource: "demo", CalibrationConfidence: "synthetic",
 		TriggerMargin: policy.TriggerMargin, RollingReserve: policy.RollingReserve, PaceGapTrigger: policy.PaceGapTrigger, FiresaleTrigger: policy.FiresaleTrigger,
 		Now: now, MaxSnapshotAge: 15 * time.Minute,
@@ -536,7 +540,7 @@ func seedDecisionScenario(ctx context.Context, env *Environment, scenario, provi
 	}, now.Add(-30*time.Second)); err != nil {
 		return err
 	}
-	_, err := env.Database.RecordDispatchAttempt(ctx, domain.DispatchAttempt{
+	_, err = env.Database.RecordDispatchAttempt(ctx, domain.DispatchAttempt{
 		ProviderAccountID: provider, Trigger: "demo", Outcome: outcome, Decision: string(result.Decision),
 		Mode: string(result.Mode), Reason: demoDecisionReason(scenario, provider, env.Snapshots[provider], result, policy.RollingReserve), SelectedTaskID: selectedTask,
 		StartedAt: now.Add(-30 * time.Second), CompletedAt: now.Add(-29 * time.Second),
@@ -554,7 +558,7 @@ func demoDecisionReason(scenario, provider string, snapshot decision.UsageSnapsh
 	weekly := fmt.Sprintf("%.0f%% weekly remains", snapshot.Weekly.Remaining*100)
 	if scenario == "decision-run-near-expiry" {
 		if provider == "claude-main" {
-			return fmt.Sprintf("Resets in 6 hours; %s; %.0f%% of the current 5-hour window held in reserve; remaining throughput cannot consume the surplus", weekly, reserve*100)
+			return fmt.Sprintf("Resets in 6 hours; %s; %.0f%% of the current 5-hour window held in reserve until a reset is near; remaining throughput cannot consume the surplus", weekly, reserve*100)
 		}
 		return fmt.Sprintf("Resets in 6 hours; %s; no current 5-hour limit; %.0f%% capacity surplus", weekly, result.PaceGap*100)
 	}

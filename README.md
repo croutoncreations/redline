@@ -39,8 +39,9 @@ Jobs are called *tasks* in the CLI and API; the dashboard and this page say *job
 - **Every decision is explained.** Each cycle records `RUN`, `WAIT`, or fail-closed `UNKNOWN`
   with the reasoning, so you always know why a job did or did not start.
 - **Safe by default.** Automatic dispatch is off until you turn it on. A configured reserve (a
-  slice of your allowance Redline will never spend) is always held back for your interactive
-  work, and stale telemetry means *wait*, never *run*.
+  slice of each 5-hour window) is held back for your interactive work until the last hour before a
+  reset, when what is left would be lost anyway. You can change that hour or turn it off. Stale
+  telemetry means *wait*, never *run*.
 - **Use it before you lose it.** Firesale accelerates queued work near a reset, and opt-in
   redemption uses expiring banked resets before they lapse.
 - **Spends expiring API credits too.** The monthly API credit a ChatGPT Pro/Business or Claude
@@ -183,8 +184,10 @@ with ⌘H. Jobs may use regular plan limits or paid credits when promotional cre
    when it is not.
 2. **Decide.** A policy compares remaining allowance to remaining time. If you have more allowance
    left than an even burn pace would predict (the *pace gap*) by more than the policy's trigger,
-   and the reserve is still intact, the provider is eligible. When a window is about to reset with
-   allowance unspent (*near expiry*), Redline can release the reserve too rather than let it lapse.
+   and the reserve is still intact, the provider is eligible. In the last
+   hour before a 5-hour or weekly reset, Redline
+   [releases the reserve](docs/scheduling.md#releasing-the-reserve-before-a-reset) rather than let
+   it lapse.
 3. **Dispatch.** Jobs unlock by tier (*behind pace* → *well behind* → *capacity likely to expire*),
    then by priority. Redline claims the job, prepares an isolated worktree or DevX session, and
    launches the *harness* - the coding-agent CLI the job's execution profile names. One job at a

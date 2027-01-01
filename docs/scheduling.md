@@ -7,8 +7,8 @@ operational history Redline keeps for every attempt.
 ## Decisions: RUN, WAIT, UNKNOWN
 
 Redline records why each provider chose `WAIT`, `RUN`, or fail-closed `UNKNOWN`. Near-expiry is a
-specific `RUN` case: unused allowance is approaching reset while the configured reserve remains
-held. `UNKNOWN` is returned when telemetry is stale or unavailable; Redline never dispatches on an
+specific `RUN` case: unused allowance is approaching reset. The configured reserve stays held until
+[shortly before that reset](#releasing-the-reserve-before-a-reset). `UNKNOWN` is returned when telemetry is stale or unavailable; Redline never dispatches on an
 `UNKNOWN` decision.
 
 ```bash
@@ -28,8 +28,9 @@ session_reserve: 0.50
 ```
 
 `weekly_policy` accepts only `""` (default hold) or `session_only` (Claude only).
-`session_reserve` is the fraction of each 5-hour window Redline never spends: it
-must be in `[0, 1)`, is valid only with `session_only`, and defaults to **0.50**.
+`session_reserve` is the fraction of each 5-hour window Redline never spends, even
+just before a reset: with the weekly cap hidden, Redline cannot tell whether what is left is
+really spare. It must be in `[0, 1)`, is valid only with `session_only`, and defaults to **0.50**.
 An explicit zero is allowed but removes that protection. This policy applies only
 when the weekly limit is not reported; normal weekly scheduling is unchanged.
 
@@ -272,7 +273,7 @@ passed, only stop or the deadline ends it.
 
 Manual forcing overrides **pacing only** and unlocks the `firesale` tier. It does not change the
 effective reset horizon or overflow math, create allowance, spend a banked reset, bypass the
-five-hour reserve, stale/missing telemetry, provider pause, exhausted model budgets, concurrency,
+five-hour reserve (until it is [released](#releasing-the-reserve-before-a-reset)), stale/missing telemetry, provider pause, exhausted model budgets, concurrency,
 or job eligibility gates. Missing weekly telemetry stays `UNKNOWN` unless the account explicitly
 uses the session-only policy above; zero reported weekly allowance stays held.
 
@@ -447,6 +448,53 @@ can run when an account is at least 30 percentage points behind an even weekly b
 standard bundled policy uses `0.30`, early uses `0.15`, and late omits the setting so that it
 continues to require a configured time threshold or unavoidable overflow.
 
+### Releasing the reserve before a reset
+
+`rolling_reserve` keeps part of each five-hour window for you. Shortly before a reset that part
+would be lost anyway, so Redline releases it. Two optional policy settings say how early:
+
+```yaml
+policies:
+  standard:
+    rolling_reserve: 0.25
+    reserve_release_before_5h_reset: 1h      # 0 to 5h; default 1h
+    reserve_release_before_weekly_reset: 1h  # 0 to 24h; default 1h
+```
+
+Leaving a setting out means one hour. `0` turns that release off.
+
+- **Before the five-hour reset** only the reserve is released. The weekly rules still decide whether
+  there is work to do: if the week is on pace, Redline keeps waiting.
+- **Before the weekly reset** the five-hour reserve is released, and whatever is left of the week
+  counts as surplus. An account with at least 1% of its week left gets `RUN` at the `expiring` tier,
+  even if its pace thresholds or `trigger_margin` would have left that remainder unused. This also
+  covers accounts without a five-hour window. The five-hour window does not restart with the week,
+  so this can use allowance you would still have had in the new week. Set it to `0` to prevent that.
+
+For example, with the settings above an account has 20% of its five-hour window left, below the 25%
+reserve, and 60% of its week left with two days to go. Two hours before the five-hour reset the
+decision is `WAIT` ("current 5-hour reserve protected"). From one hour before, it is `RUN`
+("5-hour window resets within 1h; reserve released"). With only 20% of the week left at that point,
+the week is on pace and it stays `WAIT`.
+
+Limits that still apply:
+
+- No job starts in a released window with less than 2% left, because it would be cut off at once.
+- Only the provider's own reset times count. A banked or announced reset, or a reset time Redline
+  had to guess, never releases the reserve. A firesale can use the reserve only while it is released.
+- A model's own five-hour window, such as Spark's, follows its own reset time. A model's weekly pool
+  about to reset (Fable) does not start jobs the account itself holds, because they spend both.
+- `session_reserve`, API credits accounts and monthly allowances (Cursor) are not affected. Going past
+  a monthly allowance can cost money.
+- Stale or missing usage, pauses, concurrency limits, cooldowns and repository checks hold as before.
+
+A job started near a reset may still be running when it happens, and then uses the new window. If
+your provider account allows paid extra usage, a job that reaches a limit can go on at that price.
+This matters most just before the weekly reset, when jobs start with as little as 1% of the week left,
+and for Duet and Muse, whose jobs can go on to paid credits or top-ups. Redline does not check for
+this. Turn paid usage off at the provider, or set `reserve_release_before_weekly_reset: 0` in the
+policy those accounts use.
+
 ### Accounts without a five-hour window
 
 An account that reports no five-hour window (a verified Claude Ultra account, or Codex while its
@@ -472,8 +520,8 @@ automatically. Copy the block from `config.example.yaml` into your `late` policy
 
 A policy with none of `pace_gap_trigger`, `pace_thresholds` or `weekly_only_pace_thresholds` can
 only admit work through five-hour slot overflow. Redline still loads it but logs a warning at
-startup, because a weekly-only account's decision is `UNKNOWN` under it except during a
-reset-announcement firesale.
+startup, because a weekly-only account's decision is `UNKNOWN` under it except just before the
+weekly reset and during a reset-announcement firesale.
 
 Each provider's usage detail in the dashboard includes a dispatch-policy selector. Selecting a named
 policy stores an override in SQLite; selecting **Default** returns to the provider-level YAML policy
@@ -499,7 +547,8 @@ A policy's optional `firesale_trigger` (0–1) upgrades an admitted decision to 
 and unlocks the highest tier when `max(pace_gap, overflow) >= firesale_trigger`. Overflow is used
 only when a five-hour window exists. The bundled early policy uses `0.35`, standard uses `0.45`,
 and late omits it (disabled). This pressure-triggered firesale never changes WAIT or UNKNOWN into
-RUN. No firesale bypasses the rolling reserve, pause, enable, repository-change, or exhausted-pool
+RUN. No firesale bypasses a rolling reserve that is still
+[held](#releasing-the-reserve-before-a-reset), pause, enable, repository-change, or exhausted-pool
 gates.
 
 ```yaml
@@ -538,7 +587,7 @@ auto starts without a separate opt-in or notification delivery.
 While active, the provider's firesale/pacing gate is forced even with zero/negative pace gap or
 no overflow, unlocking the firesale tier and its task intervals. The deadline shortens the weekly
 horizon, never extends it. There is no additional cap on backlog burning. Provider pauses, auth
-circuit breaker, five-hour window/reserve, all concurrency limits, model budgets, and normal job
+circuit breaker, five-hour window and its reserve while held, all concurrency limits, model budgets, and normal job
 eligibility rules remain in force. Unknown or stale usage is not treated as capacity.
 
 The sale ends at its deadline, explicit retraction, completion, stop, or disable. Each provider's

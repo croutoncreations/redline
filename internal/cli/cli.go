@@ -221,7 +221,7 @@ func writeHelp(output io.Writer) {
 	fmt.Fprintln(output, "          firesale, pair, devices, relay, account, version")
 	fmt.Fprintln(output, "")
 	fmt.Fprintln(output, `later "<text>"       queue a one-off task for this repository; it runs only when usage`)
-	fmt.Fprintln(output, "                     is behind pace and above your reserve")
+	fmt.Fprintln(output, "                     is behind pace and above your reserve, or the week is about to reset")
 	fmt.Fprintln(output, "primer set ...       start Claude's 5-hour window at chosen times or after every reset")
 	fmt.Fprintln(output, "token rotate --yes   replace the API token and sign out every paired device")
 	fmt.Fprintln(output, "firesale start       --provider ACCOUNT (--for DURATION | --until-reset)")

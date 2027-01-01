@@ -589,8 +589,9 @@ function policyControl(item, provider) {
   const missing = selected && !policyCatalog[selected]
     ? `<option value="${escapeHTML(selected)}" selected disabled>${escapeHTML(title(selected))} · not configured</option>` : '';
   const configured = policyCatalog[item.policy] || {};
-  const reserve = configured.rolling_reserve == null ? '' : ` · preserves ${percent(configured.rolling_reserve)}% of the current window`;
-  return `<span class="policy-control"><label><span>Dispatch policy <i class="help" tabindex="0" data-help="Policies control how early Redline admits background work and how much short-window capacity it protects. Choose Default to follow YAML configuration.">?</i></span><select data-provider-policy="${escapeHTML(item.id)}" aria-label="${escapeHTML(title(provider))} dispatch policy"><option value=""${selected === '' ? ' selected' : ''}>Default · ${escapeHTML(title(defaultPolicy))}</option>${missing}${options}</select></label><small>Using ${escapeHTML(title(item.policy))} via ${escapeHTML(item.policy_source)}${escapeHTML(reserve)}</small></span>`;
+  const reserve = item.scheduling?.reserve_released ? ' · 5-hour reserve released until the reset'
+    : configured.rolling_reserve == null ? '' : ` · preserves ${percent(configured.rolling_reserve)}% of the current window`;
+  return `<span class="policy-control"><label><span>Dispatch policy <i class="help" tabindex="0" data-help="Policies control how early Redline admits background work and how much short-window capacity it protects until a reset is near. Choose Default to follow YAML configuration.">?</i></span><select data-provider-policy="${escapeHTML(item.id)}" aria-label="${escapeHTML(title(provider))} dispatch policy"><option value=""${selected === '' ? ' selected' : ''}>Default · ${escapeHTML(title(defaultPolicy))}</option>${missing}${options}</select></label><small>Using ${escapeHTML(title(item.policy))} via ${escapeHTML(item.policy_source)}${escapeHTML(reserve)}</small></span>`;
 }
 const primerTime = (value, zone, weekday) => {
   if (!value) return '—';
@@ -654,6 +655,7 @@ function providerPressure(item) {
   const monthly = text => String(text || '').replace(/\bWeekly\b/g,'Monthly').replace(/\bweekly\b/g,'monthly').replace(/\bWeek resets\b/g,'Month resets');
   return {...pressure, label:monthly(pressure.label), detail:monthly(pressure.detail)};
 }
+const sentence = text => text ? ` ${text.charAt(0).toUpperCase()}${text.slice(1)}.` : '';
 function basePressure(item) {
   if (item.paused) return {label:'Paused',detail:'Scheduling is paused for this provider.',tone:'paused'};
   if (item.run_login_unknown) return {label:'Dispatch held · login unknown',detail:item.run_login_unknown,tone:'near'};
@@ -683,7 +685,7 @@ function basePressure(item) {
     'no pace threshold matched':'No actionable capacity surplus yet',
     'no actionable weekly overflow':'No actionable weekly surplus yet',
     'weekly remaining exceeds prorated short-window throughput':'Weekly capacity exceeds the remaining prorated 5-hour throughput',
-  })[current.reason] || current.reason || '';
+  })[current.reason] || (/^week resets within [^;]*; using what is left$/.test(current.reason || '') ? 'Using what is left before the reset' : current.reason) || '';
   if (current.decision === 'RUN') {
     const pressure = {
       behind: {label:'Run now · surplus',detail:'Standard background jobs are eligible.'},
@@ -696,9 +698,12 @@ function basePressure(item) {
       const remaining = percent(weekly.remaining), reset = relative(weekly.resets_at);
       if (item.snapshot?.short) {
         const reserve = percent(policyCatalog[item.policy]?.rolling_reserve || 0);
-        return {label:pressure.label,detail:`Week resets ${reset}; ${remaining}% remains; ${reserve}% of the current 5-hour window is protected. ${normalizedReason}.`,tone:'triggered'};
+        // The 5-hour release reason already says the reserve is released.
+        const protection = !current.reserve_released ? `; ${reserve}% of the current 5-hour window is protected`
+          : /reserve released/.test(normalizedReason) ? '' : '; the 5-hour reserve is released';
+        return {label:pressure.label,detail:`Week resets ${reset}; ${remaining}% remains${protection}.${sentence(normalizedReason)}`,tone:'triggered'};
       }
-      return {label:pressure.label,detail:`Week resets ${reset}; ${remaining}% remains; no current 5-hour limit; ${Math.round((current.pace_gap || 0)*100)}% capacity surplus.`,tone:'triggered'};
+      return {label:pressure.label,detail:`Week resets ${reset}; ${remaining}% remains; no current 5-hour limit; ${Math.round((current.pace_gap || 0)*100)}% capacity surplus.${sentence(normalizedReason)}`,tone:'triggered'};
     }
     return {label:pressure.label,detail:`${pressure.detail}${normalizedReason ? ` ${normalizedReason}.` : ''}`,tone:'triggered'};
   }
@@ -708,6 +713,9 @@ function basePressure(item) {
   if (current.mode === 'window_slots') {
     if (current.reason === 'current 5-hour reserve protected') {
       return {label:'Protected · 5h reserve',detail:current.reason,tone:'protected'};
+    }
+    if (current.reason === 'less than 2% of the 5-hour window left') {
+      return {label:'5h window nearly empty',detail:current.reason,tone:'protected'};
     }
     const margin = policyCatalog[item.policy]?.trigger_margin || 0;
     const distance = Math.max(0,margin - (current.overflow || 0));

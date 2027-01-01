@@ -195,6 +195,12 @@ policies:
   standard:
     trigger_margin: 0.02
     rolling_reserve: 0.25
+    # Shortly before a reset the reserve would be lost anyway, so it is released
+    # this long before the 5-hour reset (0 to 5h) and the weekly reset (0 to
+    # 24h). Before the weekly reset, whatever is left of the week is used too.
+    # 1h is the default in every policy; 0 keeps the reserve to the end.
+    reserve_release_before_5h_reset: 1h
+    reserve_release_before_weekly_reset: 1h
     pace_gap_trigger: 0.30
     firesale_trigger: 0.45
     pace_thresholds:
