@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	neturl "net/url"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -105,6 +107,17 @@ func usesCodexHome(provider config.Provider) bool {
 		config.MeteringIdentity(provider) != "default:codex"
 }
 
+// displayCodexHome shows a codex_home with the home folder as "~". It is not
+// trimmed like a Claude profile: the collector passes it to Codex unchanged.
+func displayCodexHome(dir string) string {
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if rest, ok := strings.CutPrefix(dir, filepath.Clean(home)+string(filepath.Separator)); ok {
+			return "~/" + rest
+		}
+	}
+	return dir
+}
+
 // signInGuidance is the owner-facing setup text for a provider account.
 // profileDir is its Claude Code profile or Codex home, when it has one.
 func signInGuidance(provider, card string, profileDir ...string) string {
@@ -129,7 +142,7 @@ func signInGuidance(provider, card string, profileDir ...string) string {
 			"Redline never asks for a password or token."
 	case "codex":
 		if len(profileDir) > 0 && strings.TrimSpace(profileDir[0]) != "" {
-			dir := config.DisplayClaudeConfigDir(profileDir[0])
+			dir := displayCodexHome(profileDir[0])
 			return "Uses the Codex login in " + dir + " on the computer running Redline. " +
 				"Sign in there yourself with `CODEX_HOME=" + notification.ShellPath(dir) + " codex login`."
 		}

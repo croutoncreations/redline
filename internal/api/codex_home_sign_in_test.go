@@ -13,6 +13,7 @@ import (
 func TestCodexHomeAccountSignInNamesItsOwnLogin(t *testing.T) {
 	s, _, _ := liveServer(t)
 	s.config.Providers["codex-work"] = config.Provider{Provider: "codex", CodexAppServer: true, CodexHome: "/private/example homes/work"}
+	s.config.Providers["codex-space"] = config.Provider{Provider: "codex", CodexAppServer: true, CodexHome: "/private/example/work "}
 	s.config.Providers["codex-plain"] = config.Provider{Provider: "codex", CodexAppServer: true}
 
 	for _, scope := range []string{"/v1", "/v1/android", "/v1/ios"} {
@@ -47,6 +48,10 @@ func TestCodexHomeAccountSignInNamesItsOwnLogin(t *testing.T) {
 		if scope == "/v1" {
 			if want := "`CODEX_HOME='/private/example homes/work' codex login`"; !strings.Contains(signIn["codex-work"], want) {
 				t.Errorf("guidance = %q, want %q", signIn["codex-work"], want)
+			}
+			// Codex is given the directory as written, trailing space included.
+			if want := "`CODEX_HOME='/private/example/work ' codex login`"; !strings.Contains(signIn["codex-space"], want) {
+				t.Errorf("guidance = %q, want %q", signIn["codex-space"], want)
 			}
 		} else if strings.Contains(w.Body.String(), "example homes") {
 			t.Errorf("%s sent the directory: %s", scope, w.Body.String())
