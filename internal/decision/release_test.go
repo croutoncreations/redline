@@ -185,6 +185,8 @@ func TestReserveForAModelWindow(t *testing.T) {
 		{"own reset outside", week(0), pool(time.Hour+time.Second, false), nil, ""},
 		{"own reset at the lead", week(0), pool(time.Hour, false), nil, decision.ReleaseShortReset},
 		{"guessed reset", week(0), pool(time.Minute, true), nil, ""},
+		{"expired reading, own week ending", week(0), pool(-time.Minute, false), []decision.AllowanceWindow{pool(time.Hour, false)}, ""},
+		{"week used up", decision.UsageSnapshot{Weekly: decision.UsageWindow{ResetsAt: now.Add(48 * time.Hour)}}, pool(time.Minute, false), nil, ""},
 		{"own week ending", week(0), pool(4*time.Hour, false), []decision.AllowanceWindow{pool(time.Hour, false)}, decision.ReleaseWeeklyReset},
 		{"guessed own week", week(0), pool(4*time.Hour, false), []decision.AllowanceWindow{pool(time.Hour, true)}, ""},
 		{"monthly account", week(30 * 86400), pool(time.Minute, false), nil, ""},

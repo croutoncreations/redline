@@ -60,11 +60,12 @@ func (r Reserve) Dispatchable(remaining float64) float64 {
 // short is the account's 5-hour window or a model's; modelWeeks are that
 // model's own weekly pools. Guessed reset times never release anything, and
 // neither does an account whose week is hidden or is really a month, where
-// using more than the allowance can cost money.
+// using more than the allowance can cost money. An empty week has nothing to
+// use up, and a window whose reset has passed is an out-of-date reading.
 func (l ReleaseLeads) ReserveFor(s UsageSnapshot, now time.Time, configured float64, short AllowanceWindow, modelWeeks ...AllowanceWindow) Reserve {
 	held := Reserve{Effective: configured}
 	week, reported := s.accountWeek()
-	if configured <= 0 || !reported || week.monthly() {
+	if configured <= 0 || !reported || week.Remaining <= 0 || week.monthly() || !short.ResetsAt.After(now) {
 		return held
 	}
 	for _, week := range append([]AllowanceWindow{week}, modelWeeks...) {

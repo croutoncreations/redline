@@ -699,7 +699,7 @@ function basePressure(item) {
       if (item.snapshot?.short) {
         const reserve = percent(policyCatalog[item.policy]?.rolling_reserve || 0);
         // The 5-hour release reason already says the reserve is released.
-        const protection = !current.reserve_released ? `; ${reserve}% of the current 5-hour window is protected`
+        const protection = !(item.scheduling?.reserve_released || current.reserve_released) ? `; ${reserve}% of the current 5-hour window is protected`
           : /reserve released/.test(normalizedReason) ? '' : '; the 5-hour reserve is released';
         return {label:pressure.label,detail:`Week resets ${reset}; ${remaining}% remains${protection}.${sentence(normalizedReason)}`,tone:'triggered'};
       }

@@ -396,6 +396,19 @@ test('says the 5-hour reserve is released instead of protected', async ({ page }
   await expect(detail).not.toContainText('preserves 25%');
 });
 
+test('uses the current reserve, not the one at the last decision', async ({ page }) => {
+  const dashboard = dashboardFixture();
+  dashboard.providers[0].scheduling = { rolling_reserve: 0, reserve_released: '5h_reset', trigger_margin: .02, pace_thresholds: [] };
+  dashboard.providers[0].latest_decision = {
+    decision: 'RUN', mode: 'window_slots', unlocked_tier: 'expiring', reason: 'weekly remaining is well behind pace',
+  };
+  await loadDashboard(page, { dashboard });
+  await page.getByRole('button', { name: 'Show Claude usage details' }).click();
+  const detail = page.locator('[data-provider-id="claude-main"] .provider-detail');
+  await expect(detail).toContainText('the 5-hour reserve is released.');
+  await expect(detail).not.toContainText('is protected');
+});
+
 test('explains a week about to reset and a nearly empty 5-hour window', async ({ page }) => {
   const dashboard = dashboardFixture();
   dashboard.providers[0].latest_decision = {

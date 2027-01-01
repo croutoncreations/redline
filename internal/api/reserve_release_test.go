@@ -104,6 +104,7 @@ func TestReserveReleaseForAModelShortPool(t *testing.T) {
 		{"own reset at the lead", sparkPayload(.20, time.Hour, .8, 2*day, .8, 2*day), true},
 		{"nearly empty", sparkPayload(.01, time.Hour, .8, 2*day, .8, 2*day), false},
 		{"own week ending", sparkPayload(.20, 4*time.Hour, .8, time.Hour, .8, 2*day), true},
+		{"expired reading, account week ending", sparkPayload(.20, -time.Minute, .8, 2*day, .8, 30*time.Minute), false},
 		{"account week ending", sparkPayload(.20, 4*time.Hour, .8, 2*day, .8, time.Hour), true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
