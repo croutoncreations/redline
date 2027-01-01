@@ -13,6 +13,7 @@ import (
 	"github.com/croutoncreations/redline/internal/config"
 	"github.com/croutoncreations/redline/internal/duet"
 	"github.com/croutoncreations/redline/internal/muse"
+	"github.com/croutoncreations/redline/internal/notification"
 	"github.com/croutoncreations/redline/internal/openusage"
 	"github.com/croutoncreations/redline/internal/process"
 )
@@ -105,7 +106,7 @@ func signInGuidance(provider, card string, profileDir ...string) string {
 		if len(profileDir) > 0 && strings.TrimSpace(profileDir[0]) != "" {
 			dir := config.DisplayClaudeConfigDir(profileDir[0])
 			return "Reads the Claude Code profile in " + dir + " on the computer running Redline, read-only. " +
-				"To connect it, sign in there yourself with `CLAUDE_CONFIG_DIR=" + dir + " claude auth login`; " +
+				"To connect it, sign in there yourself with `CLAUDE_CONFIG_DIR=" + notification.ShellPath(dir) + " claude auth login`; " +
 				"Redline never asks for a password or token, and never refreshes or copies that profile's login."
 		}
 		if card == "" || strings.EqualFold(card, "claude") {
