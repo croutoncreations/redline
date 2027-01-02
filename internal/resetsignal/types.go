@@ -158,7 +158,9 @@ type State struct {
 	Report       *Report       `json:"report,omitempty"`
 	Announcement *Announcement `json:"announcement,omitempty"`
 	LastPollAt   *time.Time    `json:"last_poll_at,omitempty"`
-	Errors       []string      `json:"errors"`
+	// LastSuccessAt is the last poll in which at least one tracker answered.
+	LastSuccessAt *time.Time `json:"last_success_at,omitempty"`
+	Errors        []string   `json:"errors"`
 	// Antigravity is the same state for Antigravity resets, present when they
 	// are monitored. The fields above are always Codex.
 	Antigravity *State `json:"antigravity,omitempty"`

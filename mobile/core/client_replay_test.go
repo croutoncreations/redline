@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,17 +12,34 @@ import (
 	"time"
 )
 
+// lateListener picks up each connection late, as a loaded CI runner does. The
+// client's connect still succeeds at once.
+type lateListener struct{ net.Listener }
+
+func (l lateListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	time.Sleep(150 * time.Millisecond)
+	return conn, err
+}
+
 // The Mac can commit a change before the phone sees response headers. A
 // timeout at that point must not turn one tap into a second command.
 func TestDirectTimeoutOnlyReplaysReads(t *testing.T) {
 	for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodDelete} {
 		t.Run(method, func(t *testing.T) {
 			var received atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			arrived := make(chan struct{}, 1)
+			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				io.Copy(io.Discard, r.Body)
 				received.Add(1)
+				select {
+				case arrived <- struct{}{}:
+				default:
+				}
 				<-r.Context().Done()
 			}))
+			server.Listener = lateListener{server.Listener}
+			server.Start()
 			defer server.Close()
 			client := NewClient(server.URL, "token")
 			relayed := 0
@@ -29,16 +47,24 @@ func TestDirectTimeoutOnlyReplaysReads(t *testing.T) {
 				relayed++
 				return http.StatusOK, "{}", nil
 			}))
+			// Time out waiting for the reply, not the whole request: a short
+			// overall timeout can expire before a busy runner has connected,
+			// when replaying a write is allowed.
+			transport := client.writeTransport
 			if method == http.MethodGet {
-				client.httpClient.Transport.(*http.Transport).ResponseHeaderTimeout = 100 * time.Millisecond
-			} else {
-				client.httpClient.Timeout = 100 * time.Millisecond
+				transport = client.httpClient.Transport.(*http.Transport)
 			}
+			transport.ResponseHeaderTimeout = 100 * time.Millisecond
 			var body any
 			if method == http.MethodPut {
 				body = map[string]string{"name": "test"}
 			}
 			err := client.do(context.Background(), method, "/v1/tasks/example/dispatch", body, nil)
+			// The client can give up before the server has read the request.
+			select {
+			case <-arrived:
+			case <-time.After(5 * time.Second):
+			}
 			if received.Load() != 1 {
 				t.Fatalf("direct requests = %d, want 1", received.Load())
 			}
