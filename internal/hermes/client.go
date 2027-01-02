@@ -820,7 +820,7 @@ func DesktopHTTPClient(ctx context.Context, connection domain.RuntimeConnection)
 		request.Header.Set("Content-Type", "application/json")
 		response, loginErr := client.Do(request)
 		if loginErr != nil {
-			return nil, "", fmt.Errorf("authenticate to Hermes Gateway: %w", loginErr)
+			return nil, "", fmt.Errorf("authenticate to Hermes Gateway: %w", redactRequestError(loginErr))
 		}
 		defer response.Body.Close()
 		if response.StatusCode/100 != 2 {
@@ -893,17 +893,49 @@ func normalizeBaseURL(raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	parsed, err := url.Parse(trimmed)
 	if err != nil {
+		// Without a parse there is no telling which part is a password, and
+		// url.Parse quotes the whole URL in its own error.
+		if strings.Contains(trimmed, "@") {
+			return "", fmt.Errorf("invalid Hermes Gateway URL (not shown because it may contain a password)")
+		}
 		return "", fmt.Errorf("invalid Hermes Gateway URL %q: %w", trimmed, err)
 	}
 	if parsed.Host == "" {
-		return "", fmt.Errorf("invalid Hermes Gateway URL %q: missing host", trimmed)
+		// "user:password@host" without a scheme parses with no userinfo.
+		shown := withoutUserinfo(trimmed)
+		if strings.Contains(shown, "@") {
+			return "", fmt.Errorf("invalid Hermes Gateway URL (not shown because it may contain a password): missing host")
+		}
+		return "", fmt.Errorf("invalid Hermes Gateway URL %q: missing host", shown)
 	}
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
-		return "", fmt.Errorf("invalid Hermes Gateway URL %q: scheme must be http or https, got %q", trimmed, parsed.Scheme)
+		return "", fmt.Errorf("invalid Hermes Gateway URL %q: scheme must be http or https, got %q", withoutUserinfo(trimmed), parsed.Scheme)
 	}
 	parsed.RawQuery, parsed.Fragment = "", ""
 	parsed.Path = strings.TrimRight(parsed.Path, "/")
 	return strings.TrimRight(parsed.String(), "/"), nil
+}
+
+// withoutUserinfo drops a URL's user and password. A Gateway behind a proxy
+// can be configured with them, and errors are stored on runs and shown on
+// other devices. The user goes too, since a token is often given as one.
+func withoutUserinfo(target string) string {
+	parsed, err := url.Parse(target)
+	if err != nil || parsed.User == nil {
+		return target
+	}
+	parsed.User = nil
+	return parsed.String()
+}
+
+// redactRequestError drops the same from the URL net/http quotes in a request
+// error, which masks a password but not a user.
+func redactRequestError(err error) error {
+	var requestErr *url.Error
+	if errors.As(err, &requestErr) {
+		requestErr.URL = withoutUserinfo(requestErr.URL)
+	}
+	return err
 }
 
 // maxGatewayResponseBytes bounds one Gateway HTTP response. The Gateway URL is
@@ -934,14 +966,14 @@ func getJSON(ctx context.Context, client *http.Client, target string, result any
 	request, _ := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	response, err := client.Do(request)
 	if err != nil {
-		return fmt.Errorf("GET %s: %w", target, err)
+		return fmt.Errorf("GET %s: %w", withoutUserinfo(target), redactRequestError(err))
 	}
 	defer response.Body.Close()
 	if response.StatusCode/100 != 2 {
 		return newHTTPStatusError(http.MethodGet, target, response)
 	}
 	if err := decodeBoundedJSON(response.Body, result); err != nil {
-		return fmt.Errorf("decode response from GET %s: %w", target, err)
+		return fmt.Errorf("decode response from GET %s: %w", withoutUserinfo(target), err)
 	}
 	return nil
 }
@@ -950,14 +982,14 @@ func postJSON(ctx context.Context, client *http.Client, target string, result an
 	request, _ := http.NewRequestWithContext(ctx, http.MethodPost, target, nil)
 	response, err := client.Do(request)
 	if err != nil {
-		return fmt.Errorf("POST %s: %w", target, err)
+		return fmt.Errorf("POST %s: %w", withoutUserinfo(target), redactRequestError(err))
 	}
 	defer response.Body.Close()
 	if response.StatusCode/100 != 2 {
 		return newHTTPStatusError(http.MethodPost, target, response)
 	}
 	if err := decodeBoundedJSON(response.Body, result); err != nil {
-		return fmt.Errorf("decode response from POST %s: %w", target, err)
+		return fmt.Errorf("decode response from POST %s: %w", withoutUserinfo(target), err)
 	}
 	return nil
 }
@@ -977,7 +1009,7 @@ func newHTTPStatusError(method, target string, response *http.Response) httpStat
 	body, _ := io.ReadAll(io.LimitReader(response.Body, maxBody))
 	return httpStatusError{
 		method: method,
-		target: target,
+		target: withoutUserinfo(target),
 		code:   response.StatusCode,
 		body:   strings.TrimSpace(string(body)),
 	}
@@ -1035,7 +1067,7 @@ func dialGateway(
 		request, _ := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/api/auth/ws-ticket", nil)
 		response, requestErr := client.Do(request)
 		if requestErr != nil {
-			return nil, fmt.Errorf("mint Hermes WebSocket ticket: %w", requestErr)
+			return nil, fmt.Errorf("mint Hermes WebSocket ticket: %w", redactRequestError(requestErr))
 		}
 		defer response.Body.Close()
 		if response.StatusCode/100 != 2 {
