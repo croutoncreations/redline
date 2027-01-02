@@ -193,7 +193,9 @@ This step is manual and has been missed before, so the scheduled **Homebrew drif
 `scripts/check-homebrew-versions.sh`. It fails as soon as the formula lags the latest final
 release, and fails once the cask is still behind 48 hours after the release was published. A
 failed run opens a "Homebrew tap lags the latest release" issue, or comments on the open one;
-close it once the tap catches up.
+close it once the tap catches up. A run that could not compare versions (for example, a GitHub
+API rate limit) uses the title "Homebrew drift check could not compare versions" instead; close
+that one after a successful rerun.
 
 ## 5. Verify
 
