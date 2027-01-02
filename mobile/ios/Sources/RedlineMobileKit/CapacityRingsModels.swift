@@ -417,12 +417,17 @@ public func pendingResetSourceLine(_ reset: PendingReset) -> String {
 /// A paired desktop can name feeds but cannot choose link destinations.
 public enum ResetTracker: String, CaseIterable, Sendable {
     case codexReset = "codex-reset", resetBeacon = "resetbeacon", willReset = "willreset"
+    case geminiReset = "geminireset", antigravityReset = "antigravityreset"
+    /// Who a Codex announcement could have come from when the desktop does not say.
+    static let codex: [ResetTracker] = [.codexReset, .resetBeacon, .willReset]
 
     public var url: URL {
         switch self {
         case .codexReset: URL(string: "https://codex-reset.com/")!
         case .resetBeacon: URL(string: "https://resetbeacon.com/")!
         case .willReset: URL(string: "https://willreset.com/")!
+        case .geminiReset: URL(string: "https://geminireset.com/")!
+        case .antigravityReset: URL(string: "https://antigravityreset.app/")!
         }
     }
 
@@ -437,7 +442,7 @@ public extension PendingReset {
     // Older desktops only identify the original post. Credit all possible trackers
     // without implying that they independently confirmed the announcement.
     var usesFallbackTrackers: Bool { contributors.isEmpty }
-    var trackers: [ResetTracker] { usesFallbackTrackers ? ResetTracker.allCases : contributors }
+    var trackers: [ResetTracker] { usesFallbackTrackers ? ResetTracker.codex : contributors }
 }
 
 /// The line under a Cursor meter. A used-up pool says when it is available again.
