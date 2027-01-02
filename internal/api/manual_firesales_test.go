@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -487,5 +488,68 @@ func TestManualFiresaleNoticeKeepsKindClaimedBeforeAccountRemoval(t *testing.T) 
 	}
 	if len(n.events) != 1 || !strings.Contains(n.events[0].Message, "the weekly window reset") {
 		t.Errorf("events=%+v, want the weekly window reset", n.events)
+	}
+}
+
+// A phone may not see some accounts' readings. A sale that runs until the
+// weekly reset would hand it that reset time as the deadline, so the phone has
+// to name a duration instead; the computer still can use the reset.
+func TestManualFiresaleUntilWeeklyResetNeedsAReadingThePhoneMaySee(t *testing.T) {
+	for name, tc := range map[string]struct {
+		provider  string
+		appServer bool
+		withheld  bool
+	}{
+		"claude":                 {provider: "claude", withheld: true},
+		"codex legacy collector": {provider: "codex", withheld: true},
+		"codex app server":       {provider: "codex", appServer: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, db, snapshot := redemptionServer(t, tc.provider)
+			if tc.appServer {
+				provider := s.config.Providers["main"]
+				provider.CodexAppServer = true
+				s.config.Providers["main"] = provider
+				snapshot.CodexAppServer = true
+				snapshot.ObservedAt = snapshot.ObservedAt.Add(time.Second)
+				if err := db.SaveSnapshot(t.Context(), snapshot, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			start := func(path, until string, want int) string {
+				t.Helper()
+				w := manualAction(s, "POST", path, `{"account":"main","until":"`+until+`"}`, "secret")
+				if w.Code != want {
+					t.Fatalf("%s until %s: %d %s", path, until, w.Code, w.Body.String())
+				}
+				return w.Body.String()
+			}
+			deadline := func(want time.Time) {
+				t.Helper()
+				sale, err := db.ActiveManualFiresaleFor(t.Context(), "main")
+				if err != nil || !sale.Deadline.Equal(want) {
+					t.Fatalf("sale=%+v err=%v, want deadline %s", sale, err, want)
+				}
+			}
+			reset := snapshot.Weekly.ResetsAt
+
+			if !tc.withheld {
+				start("/v1/android/firesales", "weekly_reset", http.StatusCreated)
+				deadline(reset)
+				return
+			}
+			if body := start("/v1/android/firesales", "weekly_reset", http.StatusConflict); !strings.Contains(body, "choose a duration on mobile") {
+				t.Fatalf("refusal: %s", body)
+			}
+			if _, err := db.ActiveManualFiresaleFor(t.Context(), "main"); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("refused request started a sale: %v", err)
+			}
+			start("/v1/android/firesales", "15m", http.StatusCreated)
+			// Nor may the phone stretch a running sale out to the reset.
+			start("/v1/android/firesales", "weekly_reset", http.StatusConflict)
+			deadline(s.now().Add(15 * time.Minute))
+			start("/v1/firesales", "weekly_reset", http.StatusOK)
+			deadline(reset)
+		})
 	}
 }
