@@ -91,7 +91,8 @@ public struct TrayResetBadge: Sendable {
         let seconds = next.timeIntervalSince(now)
         soon = seconds <= 86400
         if seconds < 60 { expiry = "<1m" }
-        else if seconds < 3600 { expiry = "\(Int(ceil(seconds / 60)))m" }
+        // Past 59m the rounded-up minutes would read "60m".
+        else if seconds <= 59 * 60 { expiry = "\(Int(ceil(seconds / 60)))m" }
         else if soon { expiry = "\(Int(ceil(seconds / 3600)))h" }
         else { expiry = TrayTime(now: now, calendar: .current, locale: .current).countdown(to: next) }
     }

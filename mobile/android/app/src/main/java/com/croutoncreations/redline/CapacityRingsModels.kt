@@ -299,7 +299,8 @@ data class ResetChip(val count: Int, val soonSeconds: Long?) {
 
 /** "18h" or "40m": hours rounded up, so a chip never says less time than is left. */
 fun shortCountdown(seconds: Long): String = when {
-    seconds >= 3600 -> "${(seconds + 3599) / 3600}h"
+    // Past 59m the rounded-up minutes would read "60m".
+    seconds > 59 * 60 -> "${(seconds + 3599) / 3600}h"
     seconds >= 60 -> "${(seconds + 59) / 60}m"
     else -> "<1m"
 }

@@ -304,7 +304,8 @@ public struct ResetChip: Equatable, Sendable {
 
 /// "18h" or "40m": rounded up, so a chip never says less time than is left.
 public func shortCountdown(_ seconds: Int) -> String {
-    if seconds >= 3600 { return "\((seconds + 3599) / 3600)h" }
+    // Past 59m the rounded-up minutes would read "60m".
+    if seconds > 59 * 60 { return "\((seconds + 3599) / 3600)h" }
     if seconds >= 60 { return "\((seconds + 59) / 60)m" }
     return "<1m"
 }
