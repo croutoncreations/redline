@@ -34,8 +34,10 @@ is checked before a callback slot is reserved. An unknown token is rejected and 
 connection is closed without reading the body, so those requests cannot occupy the pool.
 At most 16 accepted callback bodies are read at once, each within a short deadline. A
 pending token may hold only one of those reads, so a replayed token cannot fill the pool.
-A request that arrives when those slots are full, or while that token is already being
-read, is refused without reading the body. Any
+One runtime connection may hold at most 15 of those reads, so another connection's
+callback can still be admitted. A request that arrives when those slots are full, when
+that connection is already at its limit, or while that token is already being read, is
+refused without reading the body. Any
 other request that reaches the same tunnel is refused by the host check. Those refusals
 also read the body only under that deadline and a separate in-flight limit, and they
 close the connection when the limit is full. A refusal keeps its in-flight slot until
@@ -184,7 +186,10 @@ go run ./cmd/redline --config redline.yaml --api "$API" task dispatch grok-bot-s
    error stores the HTTP status and omits the remote response body. Remote run
    identifiers and callback summaries have `callback_store` secrets removed before they
    are stored in run history, including a capability token in a status URL path and
-   JSON-escaped, percent-encoded, HTML-escaped, and base64 copies of those secrets. A webhook HTTP 5xx or transport error keeps the run waiting,
+   JSON-escaped, percent-encoded, HTML-escaped, and base64 copies of those secrets.
+   When `callback_store` holds such a secret, paired devices do not receive the remote
+   run identifier, callback summary, failure text, Grok Bot logs, or run-event payloads.
+   The owner API still returns the stored values. A webhook HTTP 5xx or transport error keeps the run waiting,
    because Growth Bot may already have started the work.
    A local failure or timeout does not cancel that remote work. Check the remote job before
    dispatching the task again.

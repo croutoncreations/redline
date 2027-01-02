@@ -15,6 +15,9 @@ import (
 const (
 	grokBotCallbackBodyTimeout = 10 * time.Second
 	grokBotCallbackMaxInFlight = 16
+	// One connection may hold every callback slot but one, so another
+	// connection's callback can still be admitted.
+	grokBotCallbackMaxPerConnection = grokBotCallbackMaxInFlight - 1
 )
 
 // grokBotCallback receives Growth Bot completion POSTs. Auth is the per-job
@@ -47,6 +50,12 @@ func (s *Server) grokBotCallback(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, problem{Error: "callback token rejected"})
 		return
 	}
+	connectionID, ok := s.grokCallbacks.ConnectionForToken(token)
+	if !ok {
+		closeUnadmittedCallback(w)
+		writeJSON(w, http.StatusUnauthorized, problem{Error: "callback token rejected"})
+		return
+	}
 	// One pending token may hold only one body read. A webhook that received
 	// the token can stall that read, and a second replay is refused before it
 	// takes another slot in the shared pool.
@@ -56,6 +65,14 @@ func (s *Server) grokBotCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.releaseGrokCallbackToken(token)
+	// One connection cannot occupy the last shared slot. Distinct pending
+	// tokens from that connection are refused before the body is read.
+	if !s.acquireGrokCallbackConnection(connectionID) {
+		closeUnadmittedCallback(w)
+		writeJSON(w, http.StatusServiceUnavailable, problem{Error: "too many grok-bot callbacks in flight for this connection"})
+		return
+	}
+	defer s.releaseGrokCallbackConnection(connectionID)
 	// Only an accepted token reserves one of the callback slots. A full pool
 	// closes the connection without reading the body.
 	if !s.acquireGrokCallbackSlot() {
@@ -122,6 +139,29 @@ func (s *Server) releaseGrokCallbackToken(token string) {
 	s.grokCallbackTokenMu.Lock()
 	defer s.grokCallbackTokenMu.Unlock()
 	delete(s.grokCallbackTokens, token)
+}
+
+func (s *Server) acquireGrokCallbackConnection(connectionID string) bool {
+	s.grokCallbackTokenMu.Lock()
+	defer s.grokCallbackTokenMu.Unlock()
+	if s.grokCallbackConnections == nil {
+		s.grokCallbackConnections = make(map[string]int)
+	}
+	if s.grokCallbackConnections[connectionID] >= grokBotCallbackMaxPerConnection {
+		return false
+	}
+	s.grokCallbackConnections[connectionID]++
+	return true
+}
+
+func (s *Server) releaseGrokCallbackConnection(connectionID string) {
+	s.grokCallbackTokenMu.Lock()
+	defer s.grokCallbackTokenMu.Unlock()
+	if s.grokCallbackConnections[connectionID] <= 1 {
+		delete(s.grokCallbackConnections, connectionID)
+		return
+	}
+	s.grokCallbackConnections[connectionID]--
 }
 
 func (s *Server) releaseGrokCallbackSlot() {

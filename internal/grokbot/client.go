@@ -106,7 +106,7 @@ func (c Client) Run(ctx context.Context, request RunRequest) (RunResult, error) 
 		return RunResult{}, err
 	}
 
-	callbackToken, results, err := c.Waiters.Register(request.RunID)
+	callbackToken, results, err := c.Waiters.RegisterFor(request.RunID, request.Connection.ID)
 	if err != nil {
 		return RunResult{}, err
 	}
@@ -506,6 +506,13 @@ func redactErr(err error, secrets ...string) error {
 		return err
 	}
 	return fmt.Errorf("%s", redactSecrets(err.Error(), secrets...))
+}
+
+// CallbackStoreHasSecrets reports whether callback_store holds a value that a
+// remote identifier or summary could echo, including a transformed copy that
+// redaction cannot recognize.
+func CallbackStoreHasSecrets(raw string) bool {
+	return len(callbackStoreSecrets(raw)) > 0
 }
 
 // callbackStoreSecrets returns strings from an opaque callback_store that must

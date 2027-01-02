@@ -151,12 +151,15 @@ type Server struct {
 	// grokCallbackSlots bounds concurrent public callback body reads.
 	// grokCallbackTokens admits one in-flight body per pending callback token,
 	// so a replayed token cannot occupy the whole pool.
+	// grokCallbackConnections counts in-flight bodies per runtime connection,
+	// so one webhook cannot fill the shared callback pool.
 	// tunnelRejectSlots bounds concurrent body reads for other requests that
 	// arrive on the public callback tunnel and are refused before the API.
 	// grokCallbackBodyTimeout overrides the public body-read deadline in tests.
 	grokCallbackSlots       chan struct{}
 	grokCallbackTokenMu     sync.Mutex
 	grokCallbackTokens      map[string]struct{}
+	grokCallbackConnections map[string]int
 	tunnelRejectSlots       chan struct{}
 	grokCallbackBodyTimeout time.Duration
 	usageSources            *usage.Manager
@@ -423,14 +426,15 @@ func newServer(
 			RelayManagedState: config.RelayManagedState{Mode: config.RelayModeOff},
 			Readiness:         config.RelayReadinessOff,
 		}),
-		mintPairingToken:   randomPairingToken,
-		artifacts:          artifacts.Reader{Root: cfg.ArtifactsDirectory()},
-		discovery:          discovery.Service{Now: now, AgyPath: configuredAgyPath(cfg)},
-		hermes:             hermes.Client{},
-		grokCallbacks:      grokbot.NewRegistry(),
-		grokCallbackSlots:  make(chan struct{}, grokBotCallbackMaxInFlight),
-		grokCallbackTokens: make(map[string]struct{}),
-		tunnelRejectSlots:  make(chan struct{}, grokBotCallbackMaxInFlight),
+		mintPairingToken:        randomPairingToken,
+		artifacts:               artifacts.Reader{Root: cfg.ArtifactsDirectory()},
+		discovery:               discovery.Service{Now: now, AgyPath: configuredAgyPath(cfg)},
+		hermes:                  hermes.Client{},
+		grokCallbacks:           grokbot.NewRegistry(),
+		grokCallbackSlots:       make(chan struct{}, grokBotCallbackMaxInFlight),
+		grokCallbackTokens:      make(map[string]struct{}),
+		grokCallbackConnections: make(map[string]int),
+		tunnelRejectSlots:       make(chan struct{}, grokBotCallbackMaxInFlight),
 	}
 	if service, ok := notifier.(notification.Service); ok {
 		server.push = service.Push
@@ -1418,7 +1422,7 @@ func (s *Server) listNotifications(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, deliveries)
+	writeJSON(w, http.StatusOK, s.notificationsForRequest(r, deliveries))
 }
 
 func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
@@ -3751,7 +3755,7 @@ func (s *Server) listRunCompletions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"runs": runs, "cursor": next})
+	writeJSON(w, http.StatusOK, map[string]any{"runs": s.runsForRequest(r, runs), "cursor": next})
 }
 
 func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
@@ -3770,7 +3774,7 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, runs)
+	writeJSON(w, http.StatusOK, s.runsForRequest(r, runs))
 }
 
 func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
@@ -3783,7 +3787,7 @@ func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
 		writeError(w, store.ErrNotFound)
 		return
 	}
-	writeJSON(w, http.StatusOK, run)
+	writeJSON(w, http.StatusOK, s.runForRequest(r, run))
 }
 
 func (s *Server) markRunActivityRead(w http.ResponseWriter, r *http.Request) {
@@ -3825,7 +3829,12 @@ func (s *Server) listRunEvents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, events)
+	run, err := s.store.GetRun(r.Context(), r.PathValue("run"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.eventsForRequest(r, run, events))
 }
 
 func (s *Server) getRunLogs(w http.ResponseWriter, r *http.Request) {
@@ -3866,6 +3875,10 @@ func (s *Server) getRunLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	if path == "" {
 		writeJSON(w, http.StatusNotFound, problem{Error: stream + " artifact is not available"})
+		return
+	}
+	if s.hideGrokBotLogs(r, run, stream) {
+		writeJSON(w, http.StatusOK, artifacts.Tail{Content: grokBotOwnerOnlyText})
 		return
 	}
 	tailBytes := int64(32 * 1024)

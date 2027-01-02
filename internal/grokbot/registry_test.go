@@ -21,3 +21,18 @@ func TestRegistryAcceptsTokenOnlyWhilePending(t *testing.T) {
 		t.Fatal("completed token was still accepted")
 	}
 }
+
+func TestRegistryConnectionForToken(t *testing.T) {
+	registry := NewRegistry()
+	token, _, err := registry.RegisterFor("job-1", "conn-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := registry.ConnectionForToken(token)
+	if !ok || got != "conn-a" {
+		t.Fatalf("connection = %q ok=%v", got, ok)
+	}
+	if _, ok := registry.ConnectionForToken("other-token"); ok {
+		t.Fatal("unknown token returned a connection")
+	}
+}

@@ -24,10 +24,11 @@ type Registry struct {
 }
 
 type waiter struct {
-	token   string
-	result  chan CallbackPayload
-	done    bool
-	created time.Time
+	token        string
+	connectionID string
+	result       chan CallbackPayload
+	done         bool
+	created      time.Time
 }
 
 func NewRegistry() *Registry {
@@ -37,6 +38,12 @@ func NewRegistry() *Registry {
 // Register creates a pending waiter for jobID and returns a high-entropy
 // callback token. The returned channel receives at most one payload.
 func (r *Registry) Register(jobID string) (token string, results <-chan CallbackPayload, err error) {
+	return r.RegisterFor(jobID, "")
+}
+
+// RegisterFor is Register, and records the runtime connection that owns the
+// waiter so callback admission can be limited per connection.
+func (r *Registry) RegisterFor(jobID, connectionID string) (token string, results <-chan CallbackPayload, err error) {
 	if jobID == "" {
 		return "", nil, fmt.Errorf("job id is required")
 	}
@@ -45,9 +52,10 @@ func (r *Registry) Register(jobID string) (token string, results <-chan Callback
 		return "", nil, err
 	}
 	w := &waiter{
-		token:   token,
-		result:  make(chan CallbackPayload, 1),
-		created: time.Now().UTC(),
+		token:        token,
+		connectionID: connectionID,
+		result:       make(chan CallbackPayload, 1),
+		created:      time.Now().UTC(),
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -76,6 +84,33 @@ func (r *Registry) AcceptsToken(bearerToken string) bool {
 		matched |= subtle.ConstantTimeCompare([]byte(w.token), token)
 	}
 	return matched == 1
+}
+
+// ConnectionForToken returns the runtime connection recorded for a pending
+// callback token. The callback handler uses it to cap in-flight reads per
+// connection.
+func (r *Registry) ConnectionForToken(bearerToken string) (string, bool) {
+	if bearerToken == "" {
+		return "", false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	matched := 0
+	connectionID := ""
+	token := []byte(bearerToken)
+	for _, w := range r.waiters {
+		if w.done {
+			continue
+		}
+		if subtle.ConstantTimeCompare([]byte(w.token), token) == 1 {
+			matched++
+			connectionID = w.connectionID
+		}
+	}
+	if matched != 1 {
+		return "", false
+	}
+	return connectionID, true
 }
 
 // Complete delivers a callback for jobID when the Bearer token matches.
