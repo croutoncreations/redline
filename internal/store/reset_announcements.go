@@ -20,6 +20,11 @@ func (d *DB) ObserveResetAnnouncement(ctx context.Context, a resetsignal.Announc
 ON CONFLICT(announcement_key,kind) DO UPDATE SET last_seen_at=excluded.last_seen_at,payload_json=excluded.payload_json`, a.Key, a.Kind, formatTime(now), formatTime(now), payload); err != nil {
 		return false, fmt.Errorf("observe reset announcement: %w", err)
 	}
+	// Only a current, uncorrected announcement is observed, so this kind is
+	// back. A withdrawn completion stays withdrawn when its promise returns.
+	if _, err := d.db.ExecContext(ctx, `UPDATE reset_announcements SET withdrawn_at=NULL WHERE announcement_key=? AND kind=? AND withdrawn_at IS NOT NULL`, a.Key, a.Kind); err != nil {
+		return false, fmt.Errorf("restore reset announcement: %w", err)
+	}
 	rows, err := d.db.QueryContext(ctx, `SELECT kind,retracted_at IS NOT NULL FROM reset_announcements WHERE announcement_key=? AND notified_at IS NOT NULL`, a.Key)
 	if err != nil {
 		return false, err

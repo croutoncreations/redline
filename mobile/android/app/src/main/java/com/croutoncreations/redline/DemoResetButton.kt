@@ -41,7 +41,8 @@ internal class DemoAlerts(private val demo: DemoSession, private val context: Co
             .setContentText(message).setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setTimeoutAfter(900000L).setOnlyAlertOnce(true).setAutoCancel(true)
             .setContentIntent(PendingIntent.getActivity(context, 7042, Intent(context, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE))
+                .putExtra(EXTRA_RESETS, "demo-reset")
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         if (next != null) {
             val intent = Intent("$tag.$next").setPackage(context.packageName)
             builder.addAction(0, "$next firesale", PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE))

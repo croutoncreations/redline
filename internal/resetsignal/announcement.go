@@ -53,8 +53,8 @@ func (a Announcement) CoversPool(pool string) bool {
 	return slices.Contains(a.Pools, pool)
 }
 
-// product is the name used in alerts, with the model groups a reset covers.
-func (a Announcement) product() string {
+// Product is the name people see, with the model groups a reset covers.
+func (a Announcement) Product() string {
 	if a.ProviderName() != ProviderAntigravity {
 		return "Codex"
 	}
@@ -345,7 +345,7 @@ func (a Announcement) Notification(now time.Time, retracted bool) domain.Notific
 	case "_mohansolo":
 		label = "Varun Mohan (@_mohansolo)"
 	}
-	product := a.product()
+	product := a.Product()
 	status := "promised"
 	if a.Kind == KindCompleted {
 		status = "reported complete"

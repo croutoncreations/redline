@@ -35,6 +35,8 @@ final class DesktopIntegrationTests: XCTestCase {
         let configuration = try CoreService.pair(raw)
         XCTAssertFalse(configuration.token.isEmpty)
         let core = CoreService(configuration: configuration)
+        let resets = try await core.resets()
+        XCTAssertNotNil(resets, "The phone must be allowed to read the desktop's resets")
         // This disposable desktop has no push transport. Registering a token
         // must not be reported to the phone as proof of alert delivery.
         let delivery = try await core.registerPush(token: "synthetic-device-token", sandbox: true)
