@@ -289,12 +289,10 @@ export class RedlineClient {
     try {
       launch = await this.request("/v1/dashboard/launch", "POST");
     } catch (error) {
-      if (
-        !(
-          error instanceof RedlineError &&
-          (error.status === 404 || error.status === 405)
-        )
-      )
+      if (!(
+        error instanceof RedlineError &&
+        (error.status === 404 || error.status === 405)
+      ))
         throw error;
       if (target)
         throw new RedlineError(
