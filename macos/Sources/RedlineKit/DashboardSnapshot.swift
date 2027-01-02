@@ -134,6 +134,12 @@ public struct RunSummary: Codable, Sendable, Identifiable {
         (state == "completed" || state == "failed") && activityReadAt == nil
     }
 
+    /// A usage-limited run is recorded as failed, but its job is queued to resume.
+    public var isUsageLimited: Bool { state == "failed" && outcome == "usage_limit_waiting" }
+
+    /// The state to show for this run.
+    public var stateLabel: String { isUsageLimited ? "usage limit" : state }
+
     enum CodingKeys: String, CodingKey {
         case id, state, error, summary, outcome, artifacts, warnings
         case taskID = "task_id"

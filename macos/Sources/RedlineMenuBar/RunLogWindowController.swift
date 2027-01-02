@@ -55,7 +55,7 @@ private struct RunLogView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(run.taskID).font(.headline)
-                    Text("\(run.providerAccountID) · \(run.state) · \(run.id)").font(.caption).foregroundStyle(.secondary)
+                    Text("\(run.providerAccountID) · \(run.stateLabel) · \(run.id)").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Picker("Stream", selection: $stream) {

@@ -1,0 +1,1 @@
+- The macOS menu-bar app no longer shows a run paused at a usage limit, and queued to resume, as failed in Recent Runs or the run log window.
