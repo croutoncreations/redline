@@ -111,7 +111,7 @@ fun ResetsScreen(state: ResetsUiState, target: String, request: Int, onClose: ()
 
     var revealed by rememberSaveable(target, request) { mutableStateOf(false) }
     val openedAt = rememberSaveable(target, request) { state.answers }
-    LaunchedEffect(target, request, view, tab) {
+    LaunchedEffect(target, request, view, state.answers, tab) {
         // The page on hand can predate the alert: keep looking until it is listed.
         if (view == null || revealed || tab != ResetsTab.ANNOUNCED) return@LaunchedEffect
         val past = view.announced.recent.indexOfFirst { it.key == target }

@@ -89,6 +89,36 @@ func TestBankedResetHistoryReadsHoursWithoutUsableSample(t *testing.T) {
 	}
 }
 
+// One collector dropping a reset must not undo another's newer sighting of it.
+func TestBankedResetHistoryAppliesReadingsInTimeOrder(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "redline.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	start := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	for _, reading := range []struct {
+		minute int
+		source string
+		held   bool
+	}{{0, "native", true}, {1, "openusage", true}, {70, "openusage", true}, {80, "openusage", false}, {120, "native", true}, {121, "openusage", false}} {
+		at := start.Add(time.Duration(reading.minute) * time.Minute)
+		s := decision.UsageSnapshot{Account: "main", Provider: "codex", Source: reading.source, ObservedAt: at, Weekly: decision.UsageWindow{Remaining: .5, ResetsAt: at.Add(time.Hour)}}
+		var details []decision.BankedReset
+		if reading.held {
+			details = []decision.BankedReset{{ID: "shared", ResetsLeft: 1}}
+		}
+		s.ApplyBankedResets(&decision.BankedResets{Available: len(details), Details: details})
+		if err := db.SaveSnapshot(t.Context(), s, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	history, err := db.BankedResetHistory(t.Context(), "main", "codex", start, false)
+	if got := history["shared"]; err != nil || got.MissingAt != nil || !got.LastSeenAt.Equal(start.Add(2*time.Hour)) {
+		t.Fatalf("history = %+v err=%v", history, err)
+	}
+}
+
 // A second collector that always reports later must neither hide the first
 // one's resets nor make them look gone.
 func TestBankedResetHistoryKeepsCollectorsApart(t *testing.T) {

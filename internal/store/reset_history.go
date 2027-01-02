@@ -142,6 +142,7 @@ WHERE provider_account_id=? AND provider=? AND observed_at>=? GROUP BY substr(ob
 	sources := map[string]string{}
 	// Two collectors can list different resets, so compare within a source.
 	last := map[string]bankedReading{}
+	var details []bankedReading
 	for _, sample := range samples {
 		previous, seen := last[sample.source]
 		last[sample.source] = sample
@@ -151,11 +152,15 @@ WHERE provider_account_id=? AND provider=? AND observed_at>=? GROUP BY substr(ob
 			if err != nil {
 				return nil, err
 			}
-			for _, reading := range between {
-				reading.addTo(history, sources)
-			}
+			details = append(details, between...)
 		}
-		sample.addTo(history, sources)
+	}
+	// Apply everything in time order, or one collector's older reading could
+	// replace another's newer one.
+	readings := append(samples, details...)
+	sort.SliceStable(readings, func(i, j int) bool { return readings[i].at.Before(readings[j].at) })
+	for _, reading := range readings {
+		reading.addTo(history, sources)
 	}
 	result := make(map[string]ObservedBankedReset, len(history))
 	for id, entry := range history {
