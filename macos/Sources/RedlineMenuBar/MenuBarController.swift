@@ -26,7 +26,7 @@ final class MenuBarController: NSObject {
     private lazy var notifications = NativeNotificationController(
         client: client,
         onOpenRun: { [weak self] runID in self?.openRun(runID) },
-        onOpenDashboard: { [weak self] in self?.showDashboard() }
+        onOpenDashboard: { [weak self] route in self?.showDashboard(route: route) }
     )
     private lazy var popoverController = StatusPopoverController(
         model: popoverModel,
@@ -92,8 +92,8 @@ final class MenuBarController: NSObject {
         supervisor.stopOwnedService()
     }
 
-    func showDashboard() {
-        dashboardWindow.showDashboard()
+    func showDashboard(route: String? = nil) {
+        dashboardWindow.showDashboard(route: route)
     }
 
     func showPopover() {

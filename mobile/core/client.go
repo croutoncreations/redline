@@ -73,7 +73,7 @@ func (c *Client) scopedPath(path string) string {
 			return "/v1/android/" + strings.TrimPrefix(path, "/v1/")
 		}
 		switch endpoint {
-		case "/v1/scheduler/enable", "/v1/scheduler/disable", "/v1/firesales", "/v1/dashboard", "/v1/dashboard/events", "/v1/notifications", "/v1/metrics/efficiency":
+		case "/v1/scheduler/enable", "/v1/scheduler/disable", "/v1/firesales", "/v1/dashboard", "/v1/dashboard/events", "/v1/notifications", "/v1/metrics/efficiency", "/v1/resets":
 			return "/v1/android/" + strings.TrimPrefix(path, "/v1/")
 		}
 	}
