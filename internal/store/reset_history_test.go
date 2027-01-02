@@ -1,10 +1,12 @@
 package store
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/croutoncreations/redline/internal/decision"
 	"github.com/croutoncreations/redline/internal/resetsignal"
 )
 
@@ -49,5 +51,39 @@ func TestResetOutcomesMigrationCarriesOverWithdrawals(t *testing.T) {
 		if got := r.WithdrawnAt != nil; got != (r.Announcement.Key == "withdrawn") {
 			t.Errorf("%s withdrawn = %v", r.Announcement.Key, got)
 		}
+	}
+}
+
+// History is sampled hourly, but must still time a change to the reading and
+// see a reset that came and went between two samples of a changed hour.
+func TestBankedResetHistoryFindsExactChangeBetweenSamples(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "redline.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	start := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	gone := start.Add(3*time.Hour + 10*time.Minute)
+	for at := start; at.Before(start.Add(6 * time.Hour)); at = at.Add(5 * time.Minute) {
+		var resets []decision.BankedReset
+		if at.Before(gone) {
+			resets = append(resets, decision.BankedReset{ID: "used", ResetsLeft: 1})
+		}
+		if at.Equal(gone) {
+			resets = append(resets, decision.BankedReset{ID: "brief", ResetsLeft: 1})
+		}
+		s := decision.UsageSnapshot{Account: "main", Provider: "codex", Source: "native", ObservedAt: at, Weekly: decision.UsageWindow{Remaining: .5, ResetsAt: at.Add(time.Hour)}}
+		s.ApplyBankedResets(&decision.BankedResets{Available: len(resets), Details: resets})
+		if err := db.SaveSnapshot(t.Context(), s, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	history, err := db.BankedResetHistory(t.Context(), "main", "codex", start, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	used, brief := history["used"], history["brief"]
+	if used.MissingAt == nil || !used.MissingAt.Equal(gone) || brief.MissingAt == nil || !brief.MissingAt.Equal(gone.Add(5*time.Minute)) {
+		t.Fatal(fmt.Sprintf("history = %+v", history))
 	}
 }

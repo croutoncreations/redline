@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -122,68 +123,111 @@ type ObservedBankedReset struct {
 
 // BankedResetHistory reads the resets an account's readings listed since then,
 // keyed by reset ID. appServerOnly keeps to readings phones may see.
+//
+// Accounts are read every few minutes and each row is wide, so a month is
+// sampled hourly and read in full only just before each sample whose list changed.
 func (d *DB) BankedResetHistory(ctx context.Context, account, provider string, since time.Time, appServerOnly bool) (map[string]ObservedBankedReset, error) {
-	query := `SELECT observed_at, source, banked_resets, banked_reset_details FROM usage_snapshots
-WHERE provider_account_id=? AND provider=? AND observed_at>=? AND banked_resets IS NOT NULL`
+	samples, err := d.bankedReadings(ctx, appServerOnly, `id IN (SELECT MAX(id) FROM usage_snapshots
+WHERE provider_account_id=? AND provider=? AND observed_at>=? GROUP BY substr(observed_at,1,13))`, account, provider, formatTime(since))
+	if err != nil {
+		return nil, err
+	}
+	history := map[string]*ObservedBankedReset{}
+	sources := map[string]string{}
+	for i, sample := range samples {
+		if i > 0 && !sample.sameResets(samples[i-1]) {
+			between, err := d.bankedReadings(ctx, appServerOnly, `provider_account_id=? AND provider=? AND observed_at>? AND observed_at<?`,
+				account, provider, formatTime(maxTime(samples[i-1].at, sample.at.Add(-2*time.Hour))), formatTime(sample.at))
+			if err != nil {
+				return nil, err
+			}
+			for _, reading := range between {
+				reading.addTo(history, sources)
+			}
+		}
+		sample.addTo(history, sources)
+	}
+	result := make(map[string]ObservedBankedReset, len(history))
+	for id, entry := range history {
+		result[id] = *entry
+	}
+	return result, nil
+}
+
+func maxTime(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
+
+// bankedReading is one usage reading that said which resets are held.
+type bankedReading struct {
+	at     time.Time
+	source string
+	resets []decision.BankedReset
+}
+
+func (d *DB) bankedReadings(ctx context.Context, appServerOnly bool, where string, args ...any) ([]bankedReading, error) {
+	query := `SELECT observed_at, source, banked_resets, banked_reset_details FROM usage_snapshots WHERE ` + where + ` AND banked_resets IS NOT NULL`
 	if appServerOnly {
 		query += ` AND codex_app_server=1`
 	}
-	rows, err := d.db.QueryContext(ctx, query+` ORDER BY observed_at, id`, account, provider, formatTime(since))
+	rows, err := d.db.QueryContext(ctx, query+` ORDER BY observed_at, id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list banked reset history: %w", err)
 	}
 	defer rows.Close()
-	type seen struct {
-		ObservedBankedReset
-		source string
-	}
-	history := map[string]*seen{}
-	previous := ""
-	var listed []decision.BankedReset
+	var readings []bankedReading
 	for rows.Next() {
-		var observed, source string
+		var observed string
 		var count int
 		var details sql.NullString
-		if err := rows.Scan(&observed, &source, &count, &details); err != nil {
+		var reading bankedReading
+		if err := rows.Scan(&observed, &reading.source, &count, &details); err != nil {
 			return nil, err
 		}
 		// Without details only a zero count says anything about one reset.
 		if !details.Valid && count != 0 {
 			continue
 		}
-		at, err := parseStoredTime(observed)
-		if err != nil {
+		if reading.at, err = parseStoredTime(observed); err != nil {
 			return nil, err
 		}
-		if !details.Valid {
-			listed, previous = nil, ""
-		} else if details.String != previous {
-			listed = nil
-			if err := json.Unmarshal([]byte(details.String), &listed); err != nil {
-				// One unreadable old reading must not hide the rest.
-				previous = ""
-				continue
+		if details.Valid {
+			var listed []decision.BankedReset
+			if json.Unmarshal([]byte(details.String), &listed) != nil {
+				continue // One unreadable old reading must not hide the rest.
 			}
-			previous = details.String
-		}
-		present := make(map[string]bool, len(listed))
-		for _, reset := range listed {
-			if reset.ID == "" || reset.ResetsLeft <= 0 {
-				continue
-			}
-			present[reset.ID] = true
-			history[reset.ID] = &seen{ObservedBankedReset{Reset: reset, LastSeenAt: at}, source}
-		}
-		for id, entry := range history {
-			if !present[id] && entry.MissingAt == nil && entry.source == source {
-				missing := at
-				entry.MissingAt = &missing
+			for _, reset := range listed {
+				if reset.ID != "" && reset.ResetsLeft > 0 {
+					reading.resets = append(reading.resets, reset)
+				}
 			}
 		}
+		readings = append(readings, reading)
 	}
-	result := make(map[string]ObservedBankedReset, len(history))
+	return readings, rows.Err()
+}
+
+func (r bankedReading) has(id string) bool {
+	return slices.ContainsFunc(r.resets, func(reset decision.BankedReset) bool { return reset.ID == id })
+}
+
+func (r bankedReading) sameResets(other bankedReading) bool {
+	return r.source == other.source && len(r.resets) == len(other.resets) &&
+		!slices.ContainsFunc(r.resets, func(reset decision.BankedReset) bool { return !other.has(reset.ID) })
+}
+
+func (r bankedReading) addTo(history map[string]*ObservedBankedReset, sources map[string]string) {
+	for _, reset := range r.resets {
+		history[reset.ID] = &ObservedBankedReset{Reset: reset, LastSeenAt: r.at}
+		sources[reset.ID] = r.source
+	}
 	for id, entry := range history {
-		result[id] = entry.ObservedBankedReset
+		if entry.MissingAt == nil && sources[id] == r.source && !r.has(id) {
+			missing := r.at
+			entry.MissingAt = &missing
+		}
 	}
-	return result, rows.Err()
 }

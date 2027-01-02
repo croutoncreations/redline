@@ -470,8 +470,8 @@ real manual sale.
   `withdrawn`; a passed deadline is never reported as completed. Past banked resets cover 30 days and
   are `redeemed`, `expired` or `gone` (disappeared early, for example used outside Redline).
   `effect.affects_schedule` says whether a reset changes scheduling now. Clients hide dismissed
-  `notices` by `id`, which changes when the deadline does. Android's scoped route shows banked
-  resets only from Codex App Server readings.
+  `notices` by `id`, which changes when the deadline does. The scoped Android and iOS routes
+  show banked resets only from Codex App Server readings, and link a post without quoting it.
 - `GET /v1/reset-signals` reads the cached report, viable announcement, errors, and last poll
   time without fetching trackers. It adds `firesale: {active, mode, announcement_key, deadline,
   started_at, providers}`; times are RFC3339 UTC or null when inactive. Dashboard JSON includes

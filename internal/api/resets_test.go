@@ -148,13 +148,15 @@ func TestResetsPageKeepsPrivateReadingsOffPhones(t *testing.T) {
 			}
 		}
 	}
-	body := send(t, s, "GET", "/v1/android/resets", "").Body.String()
-	if !strings.Contains(body, `"account":"work"`) || !strings.Contains(body, "reset:work-past") {
-		t.Fatalf("App Server resets missing: %s", body)
-	}
-	for _, hidden := range []string{"private", `"main"`} {
-		if strings.Contains(body, hidden) {
-			t.Errorf("phone sees %s: %s", hidden, body)
+	for _, scope := range []string{"android", "ios"} {
+		body := send(t, s, "GET", "/v1/"+scope+"/resets", "").Body.String()
+		if !strings.Contains(body, `"account":"work"`) || !strings.Contains(body, "reset:work-past") {
+			t.Fatalf("%s: App Server resets missing: %s", scope, body)
+		}
+		for _, hidden := range []string{"private", `"main"`} {
+			if strings.Contains(body, hidden) {
+				t.Errorf("%s sees %s: %s", scope, hidden, body)
+			}
 		}
 	}
 	if body := send(t, s, "GET", "/v1/resets", "").Body.String(); !strings.Contains(body, "private-past") {
@@ -184,6 +186,21 @@ func TestResetsPageUsesTheLatestReadingOfAPromise(t *testing.T) {
 	}
 	if got := readResets(t, s, "/v1/resets").Announced.Recent; len(got) != 1 || got[0].Status != "completed" || !got[0].ResolvedAt.Equal(now) {
 		t.Fatalf("recent = %+v", got)
+	}
+}
+
+func TestScopedResetsLinkPostsWithoutQuotingThem(t *testing.T) {
+	s, db, _ := liveServer(t)
+	published, due := s.now().Add(-time.Hour), s.now().Add(time.Hour)
+	a := resetsignal.Announcement{Key: "announcement:1", Kind: resetsignal.KindPromised, Quote: "copied text", QuoteSource: "original_post", URL: "https://x.com/author/status/1", Account: "author", PublishedAt: &published, WindowEnd: &due}
+	if _, err := db.ObserveResetAnnouncement(t.Context(), a, published); err != nil {
+		t.Fatal(err)
+	}
+	for path, quoted := range map[string]bool{"/v1/resets": true, "/v1/android/resets": false, "/v1/ios/resets": false} {
+		body := send(t, s, "GET", path, "").Body.String()
+		if strings.Contains(body, "copied text") != quoted || !strings.Contains(body, a.URL) || !strings.Contains(body, `"author":"author"`) {
+			t.Errorf("%s: %s", path, body)
+		}
 	}
 }
 

@@ -230,6 +230,11 @@ private fun Source(reset: AnnouncedReset) {
             else listOf("Summary from ${reset.quoteFeed.ifEmpty { "a tracker" }}", author?.let { "about a post by $it" })
         Text((from + reset.publishedAt?.let { "posted ${resetTime(it)}" }).filterNotNull().joinToString(" · "), color = TextMuted, fontSize = 12.sp)
     }
+    else {
+        // The public app links the post instead of copying its text.
+        val by = "Announced by " + reset.author.takeIf { it.isNotEmpty() }?.let { "@$it" }.orEmpty().ifEmpty { "a public post" }
+        Text(listOfNotNull(by, reset.publishedAt?.let { "posted ${resetTime(it)}" }).joinToString(" · "), color = TextPrimary, fontSize = 13.sp)
+    }
     if (reset.feeds.isNotEmpty()) Text("Reported by ${reset.feeds.joinToString(", ")}", color = TextMuted, fontSize = 12.sp)
     for (link in reset.sourceUrls) Link("Data: ${link.removePrefix("https://").trimEnd('/')}", link)
 }

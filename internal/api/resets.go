@@ -150,6 +150,10 @@ func (s *Server) addAnnouncedResets(ctx context.Context, response *resetsRespons
 			Author: strings.TrimPrefix(a.Account, "@"), URL: httpsOnly(a.URL), Feeds: append([]string{}, a.Feeds...), SourceURLs: []string{},
 			PublishedAt: a.PublishedAt, ExpectedBy: a.WindowEnd, FirstSeenAt: record.FirstSeenAt,
 		}
+		if mobileScoped(ctx) {
+			// As in mobile alerts: link the post, but never copy its text.
+			item.Quote, item.QuoteFeed, item.QuoteOriginal = "", "", false
+		}
 		for _, source := range strings.Split(a.AttributionURLs, ",") {
 			if source = httpsOnly(strings.TrimSpace(source)); source != "" {
 				item.SourceURLs = append(item.SourceURLs, source)

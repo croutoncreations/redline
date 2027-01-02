@@ -10,6 +10,10 @@ final class AppModel {
     private(set) var service: (any MobileService)?
     private(set) var accountsModel: AccountsModel?
     private(set) var efficiencyModel: EfficiencyModel?
+    private(set) var resetsModel: ResetsModel?
+    /// The Resets sheet, and what it was opened on.
+    var resetsRequest: ResetsRequest?
+    func openResets(_ target: String) { if resetsModel != nil { resetsRequest = ResetsRequest(target: target) } }
     private(set) var pairing: PairingConfiguration?
     private(set) var isDemo = false
     private(set) var generation = UUID()
@@ -104,7 +108,7 @@ final class AppModel {
     var hostedDemoExpired: Bool { hostedLease.map { $0.expiresAt <= Date() } ?? false }
     func enterDemo() { attach(DemoService(), pairing: nil); isDemo = true; fresh = true }
     private func attach(_ service: any MobileService, pairing: PairingConfiguration?) {
-        accountsModel?.invalidate(); efficiencyModel?.invalidate()
+        accountsModel?.invalidate(); efficiencyModel?.invalidate(); resetsModel?.invalidate()
         inbox?.invalidate()
         if service is DemoService {
             inbox = InboxModel(service: DemoInbox())
@@ -122,6 +126,7 @@ final class AppModel {
         }
         // The hosted demo broker does not serve metrics; its screen explains that instead.
         efficiencyModel = !hostedSession ? (service as? any EfficiencyService).map { EfficiencyModel(service: $0) } : nil
+        resetsModel = !hostedSession ? (service as? any ResetsService).map { ResetsModel(service: $0, defaults: pairing == nil ? nil : .standard) } : nil
     }
     func pair(_ raw: String, hosted: Bool = false) async {
         guard !pairingBusy else { return }
@@ -200,6 +205,7 @@ final class AppModel {
         inbox?.invalidate(); inbox = nil
         accountsModel?.invalidate(); accountsModel = nil
         efficiencyModel?.invalidate(); efficiencyModel = nil
+        resetsModel?.invalidate(); resetsModel = nil; resetsRequest = nil
         let lease = hostedLease
         hostedLease = nil
         schedulingUnconfirmed = false
@@ -228,7 +234,14 @@ final class AppModel {
         guard !isDemo, let core = service as? CoreService, pairing != nil else { return }
         await PushState.shared.synchronize(with: core)
     }
-    func openNotification(kind: String?) {
+    func openNotification(kind: String?, resets: String? = nil) {
+        // Without the alert's details a reset still opens the page.
+        if let target = resets ?? (kind == "reset" ? "" : nil) {
+            tab = .usage
+            openResets(target)
+            return
+        }
+        resetsRequest = nil
         if kind == "followup", let inbox {
             inbox.filter = .open
             if inbox.supported { tab = .inbox }
@@ -262,7 +275,7 @@ final class AppModel {
         // A registration that failed while the Mac was unreachable is retried
         // once it answers again; an already-registered token is a no-op.
         if usageError == nil { await synchronizePush() }
-        if visibleTab == .usage { await refreshFiresales() }
+        if visibleTab == .usage { await refreshFiresales(); await refreshResets() }
         guard !Task.isCancelled, identity == generation, token == foregroundToken else { return }
         await withTaskGroup(of: Void.self) { group in
             if visibleTab != .inbox, let inbox {
@@ -323,7 +336,7 @@ final class AppModel {
         // A connected stream is not proof that a fresh snapshot has arrived.
         if snapshotStale || streamState != "live" { await refreshUsage() }
         if usageError == nil { await synchronizePush() }
-        if tab == .usage { await refreshFiresales() }
+        if tab == .usage { await refreshFiresales(); await refreshResets() }
         if tab == .queue { await refreshQueue() }
         if tab == .runs { await refreshRuns() }
         guard !Task.isCancelled, identity == generation, foreground == foregroundToken else { return }
@@ -505,6 +518,9 @@ final class AppModel {
             guard generation == identity else { return }
             tasksError = error.localizedDescription
         }
+    }
+    private func refreshResets() async {
+        if usageError == nil { await resetsModel?.refresh(for: usageData) }
     }
     func refreshFiresales() async {
         guard let service, !hostedSession else { return }
