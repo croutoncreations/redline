@@ -90,6 +90,19 @@ func TestPairedDeviceDoesNotSeeTransformedGrokBotSecret(t *testing.T) {
 	if !strings.Contains(plain, "plain summary") {
 		t.Fatalf("device lost a Grok Bot summary whose callback_store has no secret: %s", plain)
 	}
+
+	connection, err := db.GetRuntimeConnection(t.Context(), "grok-main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection.CallbackStore = ""
+	if err := db.UpdateRuntimeConnection(t.Context(), connection); err != nil {
+		t.Fatal(err)
+	}
+	cleared := readBody(t, grokOwnerRequest(t, server.URL, http.MethodGet, "/v1/runs/secret-run", nil, device))
+	if strings.Contains(cleared, transformed) || strings.Contains(cleared, secret) {
+		t.Fatalf("clearing callback_store exposed an earlier Grok Bot result: %s", cleared)
+	}
 }
 
 func TestOneGrokBotConnectionCannotFillTheCallbackPool(t *testing.T) {

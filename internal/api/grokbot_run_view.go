@@ -6,7 +6,6 @@ import (
 	"net/http"
 
 	"github.com/croutoncreations/redline/internal/domain"
-	"github.com/croutoncreations/redline/internal/grokbot"
 )
 
 // grokBotOwnerOnlyText replaces a remote Grok Bot identifier or summary when a
@@ -21,9 +20,8 @@ func (s *Server) runsForRequest(r *http.Request, runs []domain.Run) []domain.Run
 	}
 	out := make([]domain.Run, len(runs))
 	copy(out, runs)
-	hidden := map[string]bool{}
 	for i := range out {
-		if s.grokBotRemoteHidden(r.Context(), out[i], hidden) {
+		if s.grokBotRemoteHidden(r.Context(), out[i]) {
 			out[i] = hideGrokBotRemote(out[i])
 		}
 	}
@@ -31,7 +29,7 @@ func (s *Server) runsForRequest(r *http.Request, runs []domain.Run) []domain.Run
 }
 
 func (s *Server) runForRequest(r *http.Request, run domain.Run) domain.Run {
-	if isPairedDevice(r) && s.grokBotRemoteHidden(r.Context(), run, nil) {
+	if isPairedDevice(r) && s.grokBotRemoteHidden(r.Context(), run) {
 		return hideGrokBotRemote(run)
 	}
 	return run
@@ -49,7 +47,15 @@ func hideGrokBotRemote(run domain.Run) domain.Run {
 	return run
 }
 
-func (s *Server) grokBotRemoteHidden(ctx context.Context, run domain.Run, cache map[string]bool) bool {
+func (s *Server) grokBotRemoteHidden(ctx context.Context, run domain.Run) bool {
+	switch run.RemoteTextPolicy {
+	case domain.RemoteTextPolicyOwnerOnly:
+		return true
+	case domain.RemoteTextPolicyVisible:
+		return false
+	}
+	// A run with no snapshot cannot show that its callback_store held no
+	// secret. Hide it when the run is, or may be, a Grok Bot run.
 	connectionID := run.RuntimeConnectionID
 	if connectionID == "" {
 		connectionID = run.External.RuntimeConnectionID
@@ -57,40 +63,22 @@ func (s *Server) grokBotRemoteHidden(ctx context.Context, run domain.Run, cache 
 	if connectionID == "" {
 		return run.ActualProvider == "grok-bot"
 	}
-	if cache != nil {
-		if hidden, ok := cache[connectionID]; ok {
-			return hidden
-		}
-	}
-	hidden := s.grokBotConnectionHidesRemote(ctx, connectionID, run.ActualProvider)
-	if cache != nil {
-		cache[connectionID] = hidden
-	}
-	return hidden
-}
-
-func (s *Server) grokBotConnectionHidesRemote(ctx context.Context, connectionID, actualProvider string) bool {
 	connection, err := s.store.GetRuntimeConnection(ctx, connectionID)
 	if err != nil {
-		// A missing connection cannot show that the store held no secret.
-		// Keep a known non-Grok result visible, and hide the rest.
-		return actualProvider == "" || actualProvider == "grok-bot"
+		return run.ActualProvider == "" || run.ActualProvider == "grok-bot"
 	}
-	if connection.Runtime != "grok-bot" {
-		return false
-	}
-	return grokbot.CallbackStoreHasSecrets(connection.CallbackStore)
+	return connection.Runtime == "grok-bot"
 }
 
 func (s *Server) hideGrokBotLogs(r *http.Request, run domain.Run, stream string) bool {
 	if stream != "stdout" && stream != "stderr" {
 		return false
 	}
-	return isPairedDevice(r) && s.grokBotRemoteHidden(r.Context(), run, nil)
+	return isPairedDevice(r) && s.grokBotRemoteHidden(r.Context(), run)
 }
 
 func (s *Server) eventsForRequest(r *http.Request, run domain.Run, events []domain.RunEvent) []domain.RunEvent {
-	if !isPairedDevice(r) || !s.grokBotRemoteHidden(r.Context(), run, nil) {
+	if !isPairedDevice(r) || !s.grokBotRemoteHidden(r.Context(), run) {
 		return events
 	}
 	out := make([]domain.RunEvent, len(events))
@@ -107,14 +95,13 @@ func (s *Server) notificationsForRequest(r *http.Request, deliveries []domain.No
 	}
 	out := make([]domain.NotificationDelivery, len(deliveries))
 	copy(out, deliveries)
-	hidden := map[string]bool{}
 	for i := range out {
-		out[i].Payload = s.hideGrokBotNotification(r.Context(), out[i].Payload, hidden)
+		out[i].Payload = s.hideGrokBotNotification(r.Context(), out[i].Payload)
 	}
 	return out
 }
 
-func (s *Server) hideGrokBotNotification(ctx context.Context, payload json.RawMessage, cache map[string]bool) json.RawMessage {
+func (s *Server) hideGrokBotNotification(ctx context.Context, payload json.RawMessage) json.RawMessage {
 	var event domain.NotificationEvent
 	if json.Unmarshal(payload, &event) != nil || event.RunID == "" || event.Data == nil {
 		return payload
@@ -125,7 +112,7 @@ func (s *Server) hideGrokBotNotification(ctx context.Context, payload json.RawMe
 	run, err := s.store.GetRun(ctx, event.RunID)
 	hide := err != nil
 	if err == nil {
-		hide = s.grokBotRemoteHidden(ctx, run, cache)
+		hide = s.grokBotRemoteHidden(ctx, run)
 	}
 	if !hide {
 		return payload

@@ -897,6 +897,25 @@ CREATE UNIQUE INDEX IF NOT EXISTS manual_firesales_active ON manual_firesales(pr
 	if err := recordMigration(ctx, tx, 55, "grok-bot runtime callback fields"); err != nil {
 		return err
 	}
+	// Migration 56: each run records whether its Grok Bot callback_store held
+	// a secret when the run was admitted. Paired-device visibility follows
+	// that snapshot, so clearing the connection later cannot reveal earlier
+	// remote text. Runs that predate the column stay owner-only when they
+	// belong to a Grok Bot connection.
+	if err := addColumnIfMissing(ctx, tx, "runs", "remote_text_policy", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+UPDATE runs SET remote_text_policy = 2
+WHERE remote_text_policy = 0 AND (
+  actual_provider = 'grok-bot'
+  OR runtime_connection_id IN (SELECT id FROM runtime_connections WHERE runtime = 'grok-bot')
+)`); err != nil {
+		return fmt.Errorf("mark existing grok-bot remote text owner-only: %w", err)
+	}
+	if err := recordMigration(ctx, tx, 56, "grok-bot run remote text policy"); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit migration: %w", err)
 	}

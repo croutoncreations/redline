@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/croutoncreations/redline/internal/domain"
+	"github.com/croutoncreations/redline/internal/grokbot"
 )
 
 func (d *DB) ActiveRunCount(ctx context.Context, providerAccountID string) (int, error) {
@@ -180,12 +181,17 @@ WHERE id = ? AND state = 'queued' AND enabled = 1`, formatTime(now), formatTime(
 		RuntimeConnectionID: limits.RuntimeConnectionID, AgentContextID: limits.AgentContextID,
 		State: domain.RunPreparing, SourceRevision: sourceRevision, StartedAt: now.UTC(),
 	}
+	policy, err := remoteTextPolicyForConnection(ctx, tx, limits.RuntimeConnectionID)
+	if err != nil {
+		return domain.Run{}, err
+	}
+	run.RemoteTextPolicy = policy
 	_, err = tx.ExecContext(ctx, `INSERT INTO runs (
 id, task_id, provider_account_id, runtime_connection_id, agent_context_id,
-state, source_revision, started_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+state, source_revision, started_at, remote_text_policy
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		run.ID, run.TaskID, run.ProviderAccountID, run.RuntimeConnectionID, run.AgentContextID,
-		run.State, run.SourceRevision, formatTime(run.StartedAt))
+		run.State, run.SourceRevision, formatTime(run.StartedAt), run.RemoteTextPolicy)
 	if err != nil {
 		return domain.Run{}, fmt.Errorf("create run: %w", err)
 	}
@@ -200,6 +206,41 @@ run_id, provider_account_id, pool_key
 		return domain.Run{}, fmt.Errorf("commit run admission: %w", err)
 	}
 	return run, nil
+}
+
+func remoteTextPolicyForConnection(ctx context.Context, tx *sql.Tx, connectionID string) (int, error) {
+	if strings.TrimSpace(connectionID) == "" {
+		return domain.RemoteTextPolicyUnknown, nil
+	}
+	var runtime, callbackStore string
+	err := tx.QueryRowContext(ctx, `SELECT runtime, callback_store FROM runtime_connections WHERE id = ?`, connectionID).Scan(&runtime, &callbackStore)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.RemoteTextPolicyUnknown, nil
+	}
+	if err != nil {
+		return domain.RemoteTextPolicyUnknown, fmt.Errorf("read runtime connection for remote text policy: %w", err)
+	}
+	if runtime != "grok-bot" {
+		return domain.RemoteTextPolicyUnknown, nil
+	}
+	if grokbot.CallbackStoreHasSecrets(callbackStore) {
+		return domain.RemoteTextPolicyOwnerOnly, nil
+	}
+	return domain.RemoteTextPolicyVisible, nil
+}
+
+// MarkRunRemoteTextOwnerOnly records that a run was dispatched with a
+// secret-bearing Grok Bot callback_store. It never lowers an earlier snapshot.
+func (d *DB) MarkRunRemoteTextOwnerOnly(ctx context.Context, runID string) error {
+	result, err := d.db.ExecContext(ctx, `UPDATE runs SET remote_text_policy = ? WHERE id = ?`, domain.RemoteTextPolicyOwnerOnly, runID)
+	if err != nil {
+		return fmt.Errorf("mark run remote text owner-only: %w", err)
+	}
+	rows, _ := result.RowsAffected()
+	if rows != 1 {
+		return fmt.Errorf("%w: run %q", ErrNotFound, runID)
+	}
+	return nil
 }
 
 func normalizedPools(pools []string) []string {
@@ -677,7 +718,7 @@ workspace_directory, workspace_metadata, source_revision, started_at, completed_
 exit_code, output_file, error_file, error, finalize_state, finalize_error,
 runtime_connection_id, agent_context_id, external_run_id, external_session_id,
 activity_summary, activity_outcome, activity_artifacts_json, activity_warnings_json,
-actual_provider, actual_model, activity_read_at FROM runs`
+actual_provider, actual_model, activity_read_at, remote_text_policy FROM runs`
 
 func scanRun(row scanner) (domain.Run, error) {
 	var run domain.Run
@@ -691,7 +732,7 @@ func scanRun(row scanner) (domain.Run, error) {
 		&exitCode, &run.OutputFile, &run.ErrorFile, &run.Error, &run.FinalizeState, &run.FinalizeError,
 		&run.RuntimeConnectionID, &run.AgentContextID, &run.External.RunID, &run.External.SessionID,
 		&run.Summary, &run.Outcome, &artifactsJSON, &warningsJSON,
-		&run.ActualProvider, &run.ActualModel, &activityReadAt,
+		&run.ActualProvider, &run.ActualModel, &activityReadAt, &run.RemoteTextPolicy,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Run{}, ErrNotFound

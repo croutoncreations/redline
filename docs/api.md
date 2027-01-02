@@ -301,8 +301,9 @@ configured `run_artifacts_dir`; paths and symlinks that escape that root are rej
 Growth Bot received at dispatch. It does not use the Redline API token, and it skips the
 trusted-host gate so a temporary public tunnel can deliver the callback. One runtime
 connection may hold at most 15 of the 16 in-flight callback reads. When a Grok Bot
-`callback_store` holds a secret, paired devices see run state without the remote
-identifier, summary, failure text, logs, or event payloads. See
+run was dispatched with a `callback_store` secret, paired devices see run state
+without the remote identifier, summary, failure text, logs, or event payloads.
+That stays true if the connection's `callback_store` is cleared later. See
 [Grok Bot integration](grok-bot.md).
 
 ## Firesale task fields
