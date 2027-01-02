@@ -188,10 +188,11 @@ go run ./cmd/redline --config redline.yaml --api "$API" task dispatch grok-bot-s
    are stored in run history, including a capability token in a status URL path and
    JSON-escaped, percent-encoded, HTML-escaped, and base64 copies of those secrets.
    When `callback_store` holds such a secret, Redline records that on the run.
-   Paired devices do not receive that run's remote identifier, callback summary,
-   failure text, Grok Bot logs, or run-event payloads. Clearing or changing
-   `callback_store` later does not show an earlier owner-only result to a paired
-   device. The owner API still returns the stored values. A webhook HTTP 5xx or transport error keeps the run waiting,
+   Paired devices and MCP tools do not receive that run's remote identifier,
+   callback summary, failure text, Grok Bot logs, or run-event payloads.
+   Clearing or changing `callback_store` later does not show an earlier
+   owner-only result to a paired device or an MCP client. The owner API still
+   returns the stored values. A webhook HTTP 5xx or transport error keeps the run waiting,
    because Growth Bot may already have started the work.
    A local failure or timeout does not cancel that remote work. Check the remote job before
    dispatching the task again.

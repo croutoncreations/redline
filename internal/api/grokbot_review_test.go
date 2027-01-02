@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -15,10 +16,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/croutoncreations/redline/internal/apiclient"
 	"github.com/croutoncreations/redline/internal/domain"
 	"github.com/croutoncreations/redline/internal/grokbot"
+	"github.com/croutoncreations/redline/internal/mcpserver"
 	"github.com/croutoncreations/redline/internal/store"
 	"github.com/croutoncreations/redline/internal/store/storetest"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestPairedDeviceDoesNotSeeTransformedGrokBotSecret(t *testing.T) {
@@ -102,6 +106,71 @@ func TestPairedDeviceDoesNotSeeTransformedGrokBotSecret(t *testing.T) {
 	cleared := readBody(t, grokOwnerRequest(t, server.URL, http.MethodGet, "/v1/runs/secret-run", nil, device))
 	if strings.Contains(cleared, transformed) || strings.Contains(cleared, secret) {
 		t.Fatalf("clearing callback_store exposed an earlier Grok Bot result: %s", cleared)
+	}
+}
+
+func TestMCPDoesNotSeeTransformedGrokBotSecret(t *testing.T) {
+	const secret = "callback-store-secret"
+	transformed := hex.EncodeToString([]byte(secret))
+	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+	artifacts := t.TempDir()
+	cfg := grokBotTestConfig(t)
+	cfg.APIToken = "owner-secret"
+	cfg.RunArtifactsDir = artifacts
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "redline.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	server := httptest.NewServer(NewServer(cfg, db, func() time.Time { return now }))
+	t.Cleanup(server.Close)
+	if err := db.CreateRuntimeConnection(t.Context(), domain.RuntimeConnection{
+		ID: "grok-main", Runtime: "grok-bot", Transport: "webhook", URL: grokbot.DefaultWebhookURL,
+		CredentialSource: "environment", CredentialRef: "GROK_BOT_WEBHOOK_TOKEN",
+		CallbackBaseURL: "https://tunnel.example",
+		CallbackStore:   `{"kind":"http","status_url":"https://status.example/jobs/abc?token=` + secret + `"}`,
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	seedGrokBotRun(t, db, artifacts, now, "secret-run", "grok-main", transformed)
+
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	mcpServer := mcpserver.New(apiclient.Client{BaseURL: server.URL, Token: cfg.APIToken, HTTPClient: server.Client()})
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	go func() { _ = mcpServer.Run(ctx, serverTransport) }()
+	client := mcp.NewClient(&mcp.Implementation{Name: "redline-test", Version: "1"}, nil)
+	session, err := client.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+
+	for _, call := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"redline_run_get", map[string]any{"run_id": "secret-run"}},
+		{"redline_runs_list", map[string]any{}},
+		{"redline_run_events", map[string]any{"run_id": "secret-run"}},
+		{"redline_run_logs", map[string]any{"run_id": "secret-run", "stream": "stdout"}},
+		{"redline_overview", map[string]any{}},
+	} {
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: call.name, Arguments: call.args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded, err := json.Marshal(result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(encoded), transformed) || strings.Contains(string(encoded), secret) {
+			t.Fatalf("MCP %s exposed a callback_store secret: %s", call.name, encoded)
+		}
+	}
+	owner := readBody(t, grokOwnerRequest(t, server.URL, http.MethodGet, "/v1/runs/secret-run", nil, cfg.APIToken))
+	if !strings.Contains(owner, transformed) {
+		t.Fatalf("owner run hid the stored summary: %s", owner)
 	}
 }
 

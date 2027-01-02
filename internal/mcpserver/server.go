@@ -280,6 +280,7 @@ type runEventView struct {
 
 // New builds an MCP server backed entirely by the supplied Redline API client.
 func New(client apiclient.Client) *mcp.Server {
+	client.MCP = true
 	s := &server{client: client}
 	result := mcp.NewServer(&mcp.Implementation{
 		Name:    "redline",

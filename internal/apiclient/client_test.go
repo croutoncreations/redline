@@ -32,6 +32,21 @@ func TestClientEncodesRequestAndDecodesResponse(t *testing.T) {
 	}
 }
 
+func TestClientMarksMCPRequests(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get(apiclient.MCPHeader); got != "1" {
+			t.Errorf("mcp header = %q", got)
+		}
+		_, _ = fmt.Fprint(w, `{"status":"ok"}`)
+	}))
+	defer server.Close()
+	var output map[string]string
+	client := apiclient.Client{BaseURL: server.URL, HTTPClient: server.Client(), MCP: true}
+	if err := client.Do(context.Background(), http.MethodGet, "/test", nil, &output); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestClientReturnsStructuredAPIError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)

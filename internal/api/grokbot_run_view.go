@@ -5,17 +5,26 @@ import (
 	"encoding/json"
 	"net/http"
 
+	"github.com/croutoncreations/redline/internal/apiclient"
 	"github.com/croutoncreations/redline/internal/domain"
 )
 
 // grokBotOwnerOnlyText replaces a remote Grok Bot identifier or summary when a
-// paired device reads run history. A callback_store secret can come back as a
-// transform that redaction does not recognize, so that remote text stays with
-// the owner.
+// paired device or an MCP client reads run history. A callback_store secret can
+// come back as a transform that redaction does not recognize, so that remote
+// text stays with the owner API.
 const grokBotOwnerOnlyText = "Grok Bot result is visible to the owner."
 
+// hidesGrokBotRemoteText reports a reader that must not receive secret-bearing
+// Grok Bot remote text. Paired devices and the MCP server are both in that set.
+// The MCP process authenticates with the owner token, so the request header is
+// what distinguishes it from the owner CLI and dashboard.
+func hidesGrokBotRemoteText(r *http.Request) bool {
+	return isPairedDevice(r) || r.Header.Get(apiclient.MCPHeader) == "1"
+}
+
 func (s *Server) runsForRequest(r *http.Request, runs []domain.Run) []domain.Run {
-	if !isPairedDevice(r) || len(runs) == 0 {
+	if !hidesGrokBotRemoteText(r) || len(runs) == 0 {
 		return runs
 	}
 	out := make([]domain.Run, len(runs))
@@ -29,7 +38,7 @@ func (s *Server) runsForRequest(r *http.Request, runs []domain.Run) []domain.Run
 }
 
 func (s *Server) runForRequest(r *http.Request, run domain.Run) domain.Run {
-	if isPairedDevice(r) && s.grokBotRemoteHidden(r.Context(), run) {
+	if hidesGrokBotRemoteText(r) && s.grokBotRemoteHidden(r.Context(), run) {
 		return hideGrokBotRemote(run)
 	}
 	return run
@@ -74,11 +83,11 @@ func (s *Server) hideGrokBotLogs(r *http.Request, run domain.Run, stream string)
 	if stream != "stdout" && stream != "stderr" {
 		return false
 	}
-	return isPairedDevice(r) && s.grokBotRemoteHidden(r.Context(), run)
+	return hidesGrokBotRemoteText(r) && s.grokBotRemoteHidden(r.Context(), run)
 }
 
 func (s *Server) eventsForRequest(r *http.Request, run domain.Run, events []domain.RunEvent) []domain.RunEvent {
-	if !isPairedDevice(r) || !s.grokBotRemoteHidden(r.Context(), run) {
+	if !hidesGrokBotRemoteText(r) || !s.grokBotRemoteHidden(r.Context(), run) {
 		return events
 	}
 	out := make([]domain.RunEvent, len(events))
@@ -90,7 +99,7 @@ func (s *Server) eventsForRequest(r *http.Request, run domain.Run, events []doma
 }
 
 func (s *Server) notificationsForRequest(r *http.Request, deliveries []domain.NotificationDelivery) []domain.NotificationDelivery {
-	if !isPairedDevice(r) || len(deliveries) == 0 {
+	if !hidesGrokBotRemoteText(r) || len(deliveries) == 0 {
 		return deliveries
 	}
 	out := make([]domain.NotificationDelivery, len(deliveries))

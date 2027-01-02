@@ -148,6 +148,10 @@ protected JSON file path. Never pass a password or session token directly in an 
 List, get, create, and update results omit `callback_store`, because that object may contain a
 status URL or another completion secret. The owner API still returns the stored value.
 
+When a Grok Bot run was dispatched with a `callback_store` secret, MCP run, event, log, and
+overview tools omit that run's remote identifier, summary, failure text, logs, and event
+payloads. The owner API and CLI still return the stored values.
+
 Runtime discovery is compact by default: it returns profiles, projects, providers, and each
 provider's `model_count` without returning model identifiers or capability maps. Set
 `include_models` and optionally `profile` or `provider` to request a model page. `model_limit`
