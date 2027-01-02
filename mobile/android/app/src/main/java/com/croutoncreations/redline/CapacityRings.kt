@@ -1091,6 +1091,7 @@ private fun AccountDetail(
                             Text(pendingResetLine(reset, secondsLeft), color = TextPrimary, fontSize = 13.sp)
                             Text(pendingResetSourceLine(reset), color = TextMuted, fontSize = 12.sp)
                             ResetFeedLinks(reset)
+                            ResetDetailsLink()
                         }
                     }
                 }
