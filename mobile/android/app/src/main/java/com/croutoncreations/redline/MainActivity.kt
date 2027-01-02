@@ -130,7 +130,7 @@ class MainActivity : ComponentActivity() {
             val inDemo = demo != null || hosted != null
             if (!paired && !inDemo) {
                 // An alert from a demo or an old pairing has nothing to open here.
-                LaunchedEffect(Unit) { requestedResets = null }
+                LaunchedEffect(requestedResets) { requestedResets = null }
                 PairingScreen(state = pairingState, onExplore = pairingModel::explore,
                     onHosted = if (BuildConfig.HOSTED_DEMO) ({ pairingModel.connectHosted() }) else null,
                     onScanned = pairingModel::pair)

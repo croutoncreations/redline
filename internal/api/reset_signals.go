@@ -252,6 +252,10 @@ func (s *Server) pollResetSignals(ctx context.Context, provider string) error {
 	// Keep what became of each reset for the Resets page, whether or not it
 	// alerted: the live report forgets.
 	completion := resetsignal.SelectedCompletion(report)
+	if completion != nil && completionKey(*completion) != "" {
+		// A completion with its own post is stored as one, and can be withdrawn.
+		completion = nil
+	}
 	history, err := s.store.ResetAnnouncementHistory(ctx, resetHistoryLimit)
 	if err != nil {
 		pollErrors = append(pollErrors, err)

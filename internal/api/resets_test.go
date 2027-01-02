@@ -209,6 +209,31 @@ func TestResetSignalPollKeepsUnlinkedCompletion(t *testing.T) {
 	}
 }
 
+func TestResetsPageRestoresPromiseWhenItsCompletionIsWithdrawn(t *testing.T) {
+	s, _, _ := redemptionServer(t, "codex")
+	s.config.APIToken = ""
+	s.config.ResetSignals.Enabled = true
+	published, done, end := s.now().Add(-2*time.Hour), s.now().Add(-time.Hour), s.now().Add(time.Hour)
+	promise := resetsignal.Signal{Kind: resetsignal.KindPromised, Freshness: resetsignal.Fresh, AnnouncementID: "1", ClaimedOriginalURL: "https://x.com/a/status/1", PublishedAt: &published, Window: resetsignal.Window{End: &end, Certainty: resetsignal.WindowExplicitPrimary}}
+	completion := resetsignal.Signal{Kind: resetsignal.KindCompleted, Freshness: resetsignal.Fresh, AnnouncementID: "2", ClaimedOriginalURL: "https://x.com/a/status/2", PublishedAt: &done}
+	signal := promise
+	installResetSignalFixture(t, s, &signal)
+	for _, step := range []struct {
+		signal    resetsignal.Signal
+		corrected bool
+		pending   int
+	}{{promise, false, 1}, {completion, false, 0}, {completion, true, 1}} {
+		signal = step.signal
+		signal.Corrected = step.corrected
+		if err := s.pollResetSignals(t.Context(), ""); err != nil {
+			t.Fatal(err)
+		}
+		if got := readResets(t, s, "/v1/resets").Announced; len(got.Pending) != step.pending {
+			t.Fatalf("after %+v: %+v", step, got)
+		}
+	}
+}
+
 func TestResetSignalPollRecordsSilentWithdrawal(t *testing.T) {
 	s, _, _ := redemptionServer(t, "codex")
 	s.config.APIToken = ""
