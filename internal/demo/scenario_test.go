@@ -16,7 +16,7 @@ import (
 )
 
 func TestScenariosAreStableAndDocumented(t *testing.T) {
-	want := []string{"overview", "running", "attention", "empty", "decision-wait", "decision-run", "decision-run-near-expiry", "decision-unknown", "multi-account", "api-credits", "claude-credits"}
+	want := []string{"overview", "running", "attention", "empty", "decision-wait", "decision-run", "decision-run-near-expiry", "decision-unknown", "multi-account", "api-credits", "claude-credits", "resets"}
 	got := demo.Scenarios()
 	if len(got) != len(want) {
 		t.Fatalf("scenarios = %#v", got)

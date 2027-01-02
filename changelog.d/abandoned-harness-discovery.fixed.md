@@ -1,0 +1,1 @@
+- Closing or reloading the dashboard while it was looking for installed harnesses no longer leaves every harness showing an error for up to five minutes.

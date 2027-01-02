@@ -26,7 +26,9 @@ func (s *Server) profileOptions(w http.ResponseWriter, r *http.Request) {
 	if stale {
 		catalog = discoverer.Discover(r.Context())
 		s.catalogMu.Lock()
-		if s.catalogGeneration == generation {
+		// A caller that went away killed the discovery commands, so the
+		// catalog reports failures that are not the harnesses' own.
+		if s.catalogGeneration == generation && r.Context().Err() == nil {
 			s.catalog, s.catalogAt = catalog, s.now()
 		}
 		s.catalogMu.Unlock()

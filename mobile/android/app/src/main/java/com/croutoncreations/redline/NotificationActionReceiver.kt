@@ -36,7 +36,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 }
                 // An old PendingIntent must not resurrect a removed pairing's alert.
                 if (settings.isPaired && pairing == PushClient.identity(settings)) {
-                    PushNotifications(context).result(id, intent.getStringExtra("channel") ?: "firesale", intent.getStringExtra("title") ?: "Redline", text)
+                    PushNotifications(context).result(id, intent.getStringExtra("channel") ?: "firesale", intent.getStringExtra("title") ?: "Redline", text, intent.getStringExtra(EXTRA_RESETS))
                 }
             } catch (_: Exception) {
                 Log.w("RedlinePush", "Notification action could not access local settings")

@@ -62,6 +62,7 @@ struct RunsScreen: View {
             }
         }
         .sheet(isPresented: $showingTasks) { TaskManagerScreen(model: model) }
+        .onChange(of: model.closeSheets) { showingTasks = false }
         .simultaneousGesture(DragGesture().updating($dragging) { _, state, _ in state = true })
         // SwiftUI cancels this delay when navigating to a run or leaving this tab.
         .task(id: canRequestReview) {
