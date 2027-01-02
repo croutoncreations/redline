@@ -24,6 +24,8 @@ final class PushState {
     private var attempted: UUID?
     /// Each opened notification is a new event, so repeating the same kind still navigates.
     var opened: (kind: String?, id: UUID)?
+    /// Which reset the opened alert was about; set with `opened`.
+    var openedResets: String?
 
     init(defaults: UserDefaults = .standard,
          unregister: @escaping @MainActor () -> Void = { UIApplication.shared.unregisterForRemoteNotifications() }) {
@@ -133,7 +135,7 @@ final class PushState {
         defaults.removeObject(forKey: "lastNotificationActionResult")
         defaults.removeObject(forKey: "notificationActionClaims")
         lastActionResult = nil
-        opened = nil
+        opened = nil; openedResets = nil
     }
 
     func synchronize(with desktop: any PushRegistrationService) async {
@@ -251,7 +253,8 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
             return { await performAction(request, pairing: pairing) }
         }
         let kind = response.notification.request.content.userInfo["kind"] as? String
-        return { await MainActor.run { PushState.shared.opened = (kind, UUID()) } }
+        let resets = response.notification.request.content.userInfo["resets"] as? String
+        return { await MainActor.run { PushState.shared.openedResets = resets; PushState.shared.opened = (kind, UUID()) } }
     }
 
     nonisolated private static func performAction(_ request: NotificationActionRequest, pairing: PairingConfiguration) async {

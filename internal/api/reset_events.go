@@ -229,17 +229,29 @@ func (s *Server) providerResetEvents(ctx context.Context, providerID string, sna
 	if err != nil {
 		return nil, err
 	}
+	reset, at, shortens, err := s.nextBankedRedemption(ctx, providerID, provider, snapshot)
+	if err != nil {
+		return nil, err
+	}
+	if shortens {
+		events = append(events, decision.ResetEvent{Source: decision.ResetBankedReset, At: at, Clears: reset.Clears, Confidence: "high", Detail: reset.ID})
+	}
+	return events, nil
+}
+
+// nextBankedRedemption is the next reset Redline will redeem by itself, and
+// whether that refills the week early enough to shorten the horizon. provider
+// must carry the account's effective settings. An empty ID means none.
+func (s *Server) nextBankedRedemption(ctx context.Context, providerID string, provider config.Provider, snapshot decision.UsageSnapshot) (decision.BankedReset, time.Time, bool, error) {
 	if !s.automaticRedemptionEnabled(provider) {
-		return events, nil
+		return decision.BankedReset{}, time.Time{}, false, nil
 	}
 	name := strings.ToLower(strings.TrimSpace(provider.Provider))
 	state, err := s.automaticResetState(ctx, providerID, name, snapshot.BankedResetDetails, snapshot.ObservedAt)
 	if err != nil {
-		return nil, err
+		return decision.BankedReset{}, time.Time{}, false, err
 	}
 	reset, at := s.nextAutomaticBankedReset(provider, state, s.now())
-	if reset.ID != "" && reset.ExpiresAt != nil && at.Before(snapshot.Weekly.ResetsAt) && slices.Contains(reset.Clears, "weekly") {
-		events = append(events, decision.ResetEvent{Source: decision.ResetBankedReset, At: at, Clears: reset.Clears, Confidence: "high", Detail: reset.ID})
-	}
-	return events, nil
+	shortens := reset.ID != "" && reset.ExpiresAt != nil && at.Before(snapshot.Weekly.ResetsAt) && slices.Contains(reset.Clears, "weekly")
+	return reset, at, shortens, nil
 }
