@@ -676,7 +676,9 @@ func (s *Service) Status(ctx context.Context, provider string) (Status, error) {
 	case domain.PrimerReset:
 		slot := PlanReset(recent, snapshot, snapshotErr == nil, now)
 		status.NextPingAt = &slot.FireAt
-		var openUntil *time.Time
+		// Backing off after a failed ping, the slot is not the window's end,
+		// but a window the sample shows open still delays the next one.
+		openUntil := status.WindowOpenUntil
 		if slot.Kind == SlotReset {
 			openUntil = &slot.Target
 		}
