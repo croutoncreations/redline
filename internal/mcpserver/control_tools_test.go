@@ -121,3 +121,19 @@ func TestSchedulerToolsSurfaceAPIRefusals(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskAndProviderControlsSurfaceMissingTargets(t *testing.T) {
+	session := connect(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		fmt.Fprint(w, `{"error":"not found: missing target"}`)
+	}))
+	for name, args := range map[string]map[string]any{
+		"redline_task_control":     {"id": "missing", "control": "retry"},
+		"redline_provider_control": {"provider_account_id": "missing", "control": "pause"},
+	} {
+		result := callTool(t, session, name, args)
+		if !result.IsError || !strings.Contains(contentText(result), "missing target") {
+			t.Fatalf("%s: error=%v content=%s", name, result.IsError, contentText(result))
+		}
+	}
+}
