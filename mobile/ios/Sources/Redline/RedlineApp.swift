@@ -41,6 +41,9 @@ struct SessionView: View {
             if supported != true && model.tab == .inbox { model.tab = .usage }
         }
         .sheet(isPresented: $settings) { SettingsScreen(model: model) }
+        .sheet(item: $model.resetsRequest) { request in
+            if let resets = model.resetsModel { ResetsScreen(model: resets, target: request.target).id(request.id) }
+        }
         .alert("Redline", isPresented: Binding(get: { model.actionMessage != nil }, set: { if !$0 { model.actionMessage = nil } })) {
             Button("OK") { model.actionMessage = nil }
         } message: { Text(model.actionMessage ?? "") }
@@ -56,9 +59,10 @@ struct SessionView: View {
         // The notification delegate can receive a launch tap before this view exists.
         .onChange(of: push.opened?.id, initial: true) { _, id in
             guard let opened = push.opened, opened.id == id else { return }
-            push.opened = nil
+            let resets = push.openedResets
+            push.opened = nil; push.openedResets = nil
             settings = false
-            model.openNotification(kind: opened.kind)
+            model.openNotification(kind: opened.kind, resets: resets)
         }
     }
     private var settingsButton: some ToolbarContent {

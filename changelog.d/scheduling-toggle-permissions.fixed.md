@@ -1,0 +1,1 @@
+- Turning scheduling on or off no longer resets the config file's permissions to owner-only.

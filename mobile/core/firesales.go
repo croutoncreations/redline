@@ -31,6 +31,18 @@ func (c *Client) ListFiresales() (string, error) {
 	return string(payload), nil
 }
 
+// FetchResets returns the desktop's announced and banked resets unchanged. A
+// desktop without the page answers with a typed 404.
+func (c *Client) FetchResets() (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultTimeout)
+	defer cancel()
+	var payload json.RawMessage
+	if err := c.get(ctx, "/v1/resets", &payload); err != nil {
+		return "", err
+	}
+	return string(payload), nil
+}
+
 // StartFiresale starts an on-demand sale using the normal client deadline.
 func (c *Client) StartFiresale(account, until string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultTimeout)

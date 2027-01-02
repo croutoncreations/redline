@@ -48,6 +48,7 @@ struct QueueScreen: View {
         .frame(maxWidth: .infinity).background(Palette.background).navigationTitle("Queue")
         .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Manage tasks") { showingTasks = true }.accessibilityIdentifier("manage-tasks") } }
         .sheet(isPresented: $showingTasks) { TaskManagerScreen(model: model) }
+        .onChange(of: model.closeSheets) { showingTasks = false }
         .refreshable { await model.refreshUsage(); await model.refreshQueue() }
         .task(id: model.selectedAccount + model.tab.rawValue) { if model.tab == .queue { await model.refreshQueue() } }
         .confirmationDialog(model.isDemo ? "Simulate this run?" : "Run this task on your Mac?", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }), titleVisibility: .visible) {
