@@ -92,7 +92,7 @@ Read-only tools:
 | `redline_provider_capacity` | Learned token-capacity evidence and confidence |
 | `redline_tasks_list` / `redline_task_get` | Bounded queue and task inspection, including any selected Hermes job |
 | `redline_profiles_list` / `redline_profile_get` | Available harness/model/workspace profiles |
-| `redline_runtime_connections_list` / `redline_runtime_connection_get` | Remote runtime endpoints and credential references |
+| `redline_runtime_connections_list` / `redline_runtime_connection_get` | Remote runtime endpoints and credential references; `callback_store` is omitted |
 | `redline_agent_contexts_list` / `redline_agent_context_get` | Runtime profiles, projects, and working directories |
 | `redline_runs_list` / `redline_run_get` | Bounded run history and one run |
 | `redline_run_events` | Bounded lifecycle audit trail |
@@ -145,6 +145,8 @@ request.
 Runtime credentials are references, not inline secrets. `credential_source` may be
 `hermes_desktop`, `environment`, or `file`; `credential_ref` is the environment-variable name or
 protected JSON file path. Never pass a password or session token directly in an MCP tool argument.
+List, get, create, and update results omit `callback_store`, because that object may contain a
+status URL or another completion secret. The owner API still returns the stored value.
 
 Runtime discovery is compact by default: it returns profiles, projects, providers, and each
 provider's `model_count` without returning model identifiers or capability maps. Set

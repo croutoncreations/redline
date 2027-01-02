@@ -302,9 +302,9 @@ func New(client apiclient.Client) *mcp.Server {
 	mcp.AddTool(result, readTool("redline_profile_get", "Get execution profile",
 		"Get one execution profile, including harness, model, repository, workspace, and lifecycle hooks."), s.profileGet)
 	mcp.AddTool(result, readTool("redline_runtime_connections_list", "List runtime connections",
-		"List configured remote runtime connections with a bounded response, without exposing credential contents."), s.runtimeConnectionsList)
+		"List configured remote runtime connections with a bounded response, without exposing credential contents or callback_store."), s.runtimeConnectionsList)
 	mcp.AddTool(result, readTool("redline_runtime_connection_get", "Get runtime connection",
-		"Get one runtime connection and its credential reference, never the referenced secret."), s.runtimeConnectionGet)
+		"Get one runtime connection and its credential reference, never the referenced secret or callback_store."), s.runtimeConnectionGet)
 	mcp.AddTool(result, readTool("redline_agent_contexts_list", "List agent contexts",
 		"List configured runtime profiles, projects, and remote working directories with a bounded response."), s.agentContextsList)
 	mcp.AddTool(result, readTool("redline_agent_context_get", "Get agent context",
@@ -333,11 +333,11 @@ func New(client apiclient.Client) *mcp.Server {
 	mcp.AddTool(result, mutationTool("redline_profile_delete", "Delete execution profile",
 		"Delete an execution profile. The service rejects deletion while a task references it.", true, false, false), s.profileDelete)
 	createConnection := mutationTool("redline_runtime_connection_create", "Create runtime connection",
-		"Create a Hermes runtime connection using only a credential reference, never an inline secret.", false, false, true)
+		"Create a Hermes or Grok Bot runtime connection using only a credential reference, never an inline secret. The result omits callback_store.", false, false, true)
 	createConnection.InputSchema = runtimeConnectionSchema[runtimeConnectionCreateInput]()
 	mcp.AddTool(result, createConnection, s.runtimeConnectionCreate)
 	updateConnection := mutationTool("redline_runtime_connection_update", "Update runtime connection",
-		"Update a runtime endpoint, credential reference, or concurrency setting.", true, true, true)
+		"Update a runtime endpoint, credential reference, callback destination, or concurrency setting. The result omits callback_store.", true, true, true)
 	updateConnection.InputSchema = runtimeConnectionSchema[runtimeConnectionUpdateInput]()
 	mcp.AddTool(result, updateConnection, s.runtimeConnectionUpdate)
 	mcp.AddTool(result, mutationTool("redline_runtime_connection_delete", "Delete runtime connection",
@@ -653,6 +653,9 @@ func (s *server) runtimeConnectionsList(ctx context.Context, _ *mcp.CallToolRequ
 	if err := s.client.Do(ctx, http.MethodGet, "/v1/runtime-connections", nil, &items); err != nil {
 		return nil, Output{}, err
 	}
+	for i := range items {
+		items[i] = runtimeConnectionForMCP(items[i])
+	}
 	return listOutput("runtime connection", items, input.Limit)
 }
 
@@ -661,6 +664,7 @@ func (s *server) runtimeConnectionGet(ctx context.Context, _ *mcp.CallToolReques
 	if err := s.client.Do(ctx, http.MethodGet, "/v1/runtime-connections/"+url.PathEscape(input.ID), nil, &item); err != nil {
 		return nil, Output{}, err
 	}
+	item = runtimeConnectionForMCP(item)
 	return nil, Output{Summary: fmt.Sprintf("Loaded runtime connection %s.", item.ID), Data: item}, nil
 }
 
@@ -669,7 +673,16 @@ func (s *server) runtimeConnectionCreate(ctx context.Context, _ *mcp.CallToolReq
 	if err := s.client.Do(ctx, http.MethodPost, "/v1/runtime-connections", input, &item); err != nil {
 		return nil, Output{}, err
 	}
+	item = runtimeConnectionForMCP(item)
 	return nil, Output{Summary: fmt.Sprintf("Created runtime connection %s.", item.ID), Data: item}, nil
+}
+
+// runtimeConnectionForMCP drops callback_store from tool results. The owner API
+// still returns the stored value, and it may hold a status URL or another
+// completion secret that a connected model should not receive.
+func runtimeConnectionForMCP(item domain.RuntimeConnection) domain.RuntimeConnection {
+	item.CallbackStore = ""
+	return item
 }
 
 func (s *server) runtimeConnectionUpdate(ctx context.Context, _ *mcp.CallToolRequest, input runtimeConnectionUpdateInput) (*mcp.CallToolResult, Output, error) {
@@ -690,6 +703,7 @@ func (s *server) runtimeConnectionUpdate(ctx context.Context, _ *mcp.CallToolReq
 	if err := s.client.Do(ctx, http.MethodPatch, "/v1/runtime-connections/"+url.PathEscape(input.ID), body, &item); err != nil {
 		return nil, Output{}, err
 	}
+	item = runtimeConnectionForMCP(item)
 	return nil, Output{Summary: fmt.Sprintf("Updated runtime connection %s.", item.ID), Data: item}, nil
 }
 

@@ -209,6 +209,67 @@ func TestHermesRuntimeAndContextToolsUseServiceAPI(t *testing.T) {
 	}
 }
 
+func TestRuntimeConnectionToolsOmitCallbackStore(t *testing.T) {
+	const secret = "callback-store-secret"
+	connection := map[string]any{
+		"id": "grok-main", "runtime": "grok-bot", "transport": "webhook",
+		"url": "https://webhook.example/hook", "credential_source": "environment",
+		"credential_ref": "GROK_BOT_WEBHOOK_TOKEN", "callback_base_url": "https://tunnel.example",
+		"callback_store":      `{"kind":"http","status_url":"https://store.example/status?token=` + secret + `"}`,
+		"max_concurrent_runs": 1,
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/runtime-connections", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode([]map[string]any{connection})
+	})
+	mux.HandleFunc("GET /v1/runtime-connections/grok-main", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(connection)
+	})
+	mux.HandleFunc("POST /v1/runtime-connections", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(connection)
+	})
+	mux.HandleFunc("PATCH /v1/runtime-connections/grok-main", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(connection)
+	})
+	session := connect(t, mux)
+
+	calls := []struct {
+		name string
+		args map[string]any
+	}{
+		{"redline_runtime_connections_list", map[string]any{}},
+		{"redline_runtime_connection_get", map[string]any{"id": "grok-main"}},
+		{"redline_runtime_connection_create", map[string]any{
+			"id": "grok-main", "runtime": "grok-bot", "transport": "webhook",
+			"url": "https://webhook.example/hook", "credential_source": "environment",
+			"credential_ref": "GROK_BOT_WEBHOOK_TOKEN", "callback_base_url": "https://tunnel.example",
+			"callback_store": map[string]any{"kind": "http", "status_url": "https://store.example/status?token=" + secret},
+		}},
+		{"redline_runtime_connection_update", map[string]any{"id": "grok-main", "timeout_seconds": 30}},
+	}
+	for _, call := range calls {
+		t.Run(call.name, func(t *testing.T) {
+			result := callTool(t, session, call.name, call.args)
+			if result.IsError {
+				t.Fatalf("%s error: %s", call.name, contentText(result))
+			}
+			text := contentText(result)
+			structured, err := json.Marshal(result.StructuredContent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(text, secret) || strings.Contains(text, "callback_store") ||
+				strings.Contains(string(structured), secret) || strings.Contains(string(structured), "callback_store") {
+				t.Fatalf("%s exposed callback_store: text=%s structured=%s", call.name, text, structured)
+			}
+			if !strings.Contains(text, "GROK_BOT_WEBHOOK_TOKEN") && !strings.Contains(string(structured), "GROK_BOT_WEBHOOK_TOKEN") {
+				t.Fatalf("%s omitted the credential reference: text=%s structured=%s", call.name, text, structured)
+			}
+		})
+	}
+}
+
 func TestRuntimeConnectionCreateAcceptsObjectCallbackStore(t *testing.T) {
 	mux := http.NewServeMux()
 	var got map[string]any
