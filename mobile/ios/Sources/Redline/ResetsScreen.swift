@@ -64,10 +64,11 @@ struct ResetsScreen: View {
     let model: ResetsModel
     let target: String
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var banked: Bool
     @State private var open: Set<String>
     @State private var revealed = false
-    @State private var starting: AnnouncedReset?
+    @State private var confirming: AnnouncedReset?
 
     init(model: ResetsModel, target: String) {
         self.model = model; self.target = target
@@ -84,7 +85,12 @@ struct ResetsScreen: View {
                     ScrollViewReader { proxy in
                         ScrollView {
                             // Countdowns move while the page stays open.
-                            TimelineView(.periodic(from: .now, by: 60)) { context in content(now: context.date) }
+                            TimelineView(.periodic(from: .now, by: 60)) { context in
+                                content(now: context.date)
+                                    .onChange(of: context.date) { _, now in
+                                        if model.view?.outdated(now: now) == true { Task { await model.refresh() } }
+                                    }
+                            }
                                 .padding(.horizontal, 12).padding(.vertical, 8).frame(maxWidth: 700)
                         }
                         .frame(maxWidth: .infinity)
@@ -99,10 +105,17 @@ struct ResetsScreen: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .refreshable { await model.refresh() }
             .task { await model.refresh() }
-            .confirmationDialog("Start a firesale?", isPresented: Binding(get: { starting != nil }, set: { if !$0 { starting = nil } }),
-                                titleVisibility: .visible, presenting: starting) { reset in
-                Button("Start firesale") { Task { await model.firesale(reset, .start) } }
-            } message: { _ in Text("Queued jobs on the accounts this reset covers can start right away.") }
+            .confirmationDialog(confirming?.firesaleOperation == .stop ? "Stop this firesale?" : "Start a firesale?",
+                                isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
+                                titleVisibility: .visible, presenting: confirming) { reset in
+                if reset.firesaleOperation == .stop {
+                    Button("Stop firesale", role: .destructive) { Task { await model.firesale(reset, .stop) } }
+                } else {
+                    Button("Start firesale") { Task { await model.firesale(reset, .start) } }
+                }
+            } message: { reset in
+                Text(reset.firesaleOperation == .stop ? "Jobs already running will continue." : "Queued jobs on the accounts this reset covers can start right away.")
+            }
         }
     }
 
@@ -142,15 +155,15 @@ struct ResetsScreen: View {
     @ViewBuilder private func announcedSection(_ view: ResetsView, now: Date) -> some View {
         heading("Pending")
         if view.announced.pending.isEmpty {
-            if view.monitoring { note("No announced resets pending", "Public posts about resets for everyone will appear here.") }
-            else { note("Reset monitoring is off", "Turn on reset_signals in the config file on your Mac.") }
+            note(view.emptyPending.title, view.emptyPending.detail)
         }
         ForEach(view.announced.pending) { reset in
             DetailCard(border: reset.key == target ? Palette.usedByYouText : Palette.line) {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack { Text(reset.product).scaledFont(13).foregroundStyle(Palette.textMuted); Spacer(); StatusLabel(status: reset.status) }
-                    Text(reset.expectedBy == nil ? "No time given" : "Expected by \(resetTime(reset.expectedBy))").scaledFont(19, .semibold).foregroundStyle(Palette.textPrimary)
-                    Text(countdown(reset.expectedBy, now: now) + "not confirmed for your account").scaledFont(13).foregroundStyle(Palette.textMuted)
+                    let late = resetPassed(reset.expectedBy, now: now)
+                    Text(late ? "Deadline passed" : reset.expectedBy == nil ? "No time given" : "Expected by \(resetTime(reset.expectedBy))").scaledFont(19, .semibold).foregroundStyle(Palette.textPrimary)
+                    Text((late ? "It was due \(resetTime(reset.expectedBy)). Checking for an update · " : countdown(reset.expectedBy, now: now)) + "not confirmed for your account").scaledFont(13).foregroundStyle(Palette.textMuted)
                     source(reset)
                     effect(reset)
                 }
@@ -186,15 +199,16 @@ struct ResetsScreen: View {
     }
     @ViewBuilder private func effectText(_ effect: ResetEffect) -> some View {
         Divider().padding(.vertical, 4)
-        Text((effect.affectsSchedule ? "Changing the schedule" : "Not affecting scheduling") + (effect.at == nil ? "" : " · \(resetTime(effect.at))"))
+        Text(effect.affectsSchedule ? "Changing the schedule" : "Not affecting scheduling")
             .scaledFont(13, .semibold).foregroundStyle(Palette.textPrimary)
+        if effect.at != nil { Text("\(effect.atLabel ?? "At"): \(resetTime(effect.at))").scaledFont(13).foregroundStyle(Palette.textMuted) }
         if let detail = effect.detail, !detail.isEmpty { Text(detail).scaledFont(13).foregroundStyle(Palette.textMuted) }
     }
     @ViewBuilder private func effect(_ reset: AnnouncedReset) -> some View {
         effectText(reset.effect)
         if let operation = reset.firesaleOperation {
             Button(operation == .start ? "Start firesale" : "Stop firesale", role: operation == .stop ? .destructive : nil) {
-                if operation == .start { starting = reset } else { Task { await model.firesale(reset, .stop) } }
+                confirming = reset
             }
             .buttonStyle(.bordered).disabled(model.working).accessibilityIdentifier("reset-firesale")
         }
@@ -202,7 +216,10 @@ struct ResetsScreen: View {
 
     @ViewBuilder private func bankedSection(_ banked: BankedResets, now: Date) -> some View {
         heading("Available")
-        if banked.available.isEmpty { note("No banked resets available", "Resets granted to your accounts will appear here.") }
+        if banked.available.isEmpty {
+            if banked.limited == true { note("No banked resets to show", "Some accounts’ banked resets are only shown on your Mac.") }
+            else { note("No banked resets available", "Resets granted to your accounts will appear here.") }
+        }
         ForEach(banked.available) { account in
             DetailCard {
                 VStack(alignment: .leading, spacing: 6) {
@@ -217,6 +234,9 @@ struct ResetsScreen: View {
                 }
             }
         }
+        if banked.limited == true && !banked.available.isEmpty {
+            Text("Some accounts’ banked resets are only shown on your Mac.").scaledFont(13).foregroundStyle(Palette.textMuted)
+        }
         heading("Recent · 30 days")
         if banked.recent.isEmpty { noHistory }
         ForEach(banked.recent) { past in
@@ -226,7 +246,7 @@ struct ResetsScreen: View {
     private func line(_ entry: BankedResetEntry, now: Date) -> String {
         let lead = (entry.count > 1 ? "\(entry.count) × " : "") + (entry.kindLabel.map { "\($0) · " } ?? "")
         guard let date = DisplayTime.date(entry.expiresAt) else { return lead + "No expiry reported" }
-        return lead + "Expires \(resetTime(entry.expiresAt))" + (date > now ? " · in \(formatCountdown(Int(date.timeIntervalSince(now))))" : "")
+        return lead + (date > now ? "Expires" : "Expired") + " \(resetTime(entry.expiresAt))" + (date > now ? " · in \(formatCountdown(Int(date.timeIntervalSince(now))))" : "")
     }
 
     private func row(_ id: String, _ title: String, _ time: String, _ status: String, @ViewBuilder detail: @escaping () -> some View) -> some View {
@@ -234,12 +254,14 @@ struct ResetsScreen: View {
             DisclosureGroup(isExpanded: Binding(get: { open.contains(id) }, set: { if $0 { open.insert(id) } else { open.remove(id) } })) {
                 VStack(alignment: .leading, spacing: 6) { detail() }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
             } label: {
-                HStack {
+                // At large text sizes the name needs the whole line.
+                let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout())
+                layout {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title).scaledFont(14).foregroundStyle(Palette.textPrimary)
                         Text(time).scaledFont(12).foregroundStyle(Palette.textMuted)
                     }
-                    Spacer(minLength: 8)
+                    if !typeSize.isAccessibilitySize { Spacer(minLength: 8) }
                     StatusLabel(status: status)
                 }.accessibilityElement(children: .combine)
             }

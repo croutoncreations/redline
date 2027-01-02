@@ -204,6 +204,42 @@ func TestScopedResetsLinkPostsWithoutQuotingThem(t *testing.T) {
 	}
 }
 
+func TestResetsPageAdmitsFailedChecks(t *testing.T) {
+	s, _, _ := redemptionServer(t, "codex")
+	s.config.APIToken = ""
+	s.config.ResetSignals.Enabled = true
+	now := s.now()
+	s.now = func() time.Time { return now }
+	signal := resetsignal.Signal{}
+	installResetSignalFixture(t, s, &signal)
+	if err := s.pollResetSignals(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	checked := now
+	if got := readResets(t, s, "/v1/resets"); got.CheckFailed || got.LastCheckedAt == nil || !got.LastCheckedAt.Equal(checked) {
+		t.Fatalf("good check = %+v", got)
+	}
+	s.resetSignalSources[0].Endpoint = "http://127.0.0.1:1"
+	now = now.Add(time.Hour)
+	if err := s.pollResetSignals(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := readResets(t, s, "/v1/resets"); !got.CheckFailed || got.LastCheckedAt == nil || !got.LastCheckedAt.Equal(checked) {
+		t.Fatalf("failed check = %+v", got)
+	}
+}
+
+func TestPastBankedResetsCountsALaggingRedemptionOnce(t *testing.T) {
+	now := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
+	expires := now.Add(-time.Hour)
+	used, missing := expires.Add(-10*time.Minute), expires.Add(2*time.Minute)
+	past := pastBankedResets(map[string]store.ObservedBankedReset{"r": {Reset: decision.BankedReset{ID: "r", ExpiresAt: &expires}, LastSeenAt: expires.Add(-5 * time.Minute), MissingAt: &missing}},
+		[]store.BankedResetRedemption{{ID: 1, ResetID: "r", CompletedAt: &used}}, now, false)
+	if len(past) != 1 || past[0].Status != "redeemed" {
+		t.Fatalf("past = %+v", past)
+	}
+}
+
 func TestResetSignalPollKeepsUnlinkedCompletion(t *testing.T) {
 	s, _, _ := redemptionServer(t, "codex")
 	s.config.APIToken = ""

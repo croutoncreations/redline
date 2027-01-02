@@ -54,6 +54,40 @@ func TestResetOutcomesMigrationCarriesOverWithdrawals(t *testing.T) {
 	}
 }
 
+// The last reading of an hour may come from another collector, or say nothing
+// about resets; the rest of that hour still counts.
+func TestBankedResetHistoryReadsHoursWithoutUsableSample(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "redline.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	start := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	for i := range 6 {
+		for _, appServer := range []bool{true, false} {
+			at := start.Add(time.Duration(i) * time.Hour)
+			if !appServer {
+				at = at.Add(30 * time.Minute)
+			}
+			s := decision.UsageSnapshot{Account: "main", Provider: "codex", Source: "native", CodexAppServer: appServer, ObservedAt: at, Weekly: decision.UsageWindow{Remaining: .5, ResetsAt: at.Add(time.Hour)}}
+			if appServer && i < 3 {
+				s.ApplyBankedResets(&decision.BankedResets{Available: 1, Details: []decision.BankedReset{{ID: "held", ResetsLeft: 1}}})
+			} else if appServer {
+				s.ApplyBankedResets(&decision.BankedResets{})
+			}
+			if err := db.SaveSnapshot(t.Context(), s, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, scoped := range []bool{true, false} {
+		history, err := db.BankedResetHistory(t.Context(), "main", "codex", start, scoped)
+		if held := history["held"]; err != nil || held.MissingAt == nil || !held.MissingAt.Equal(start.Add(3*time.Hour)) {
+			t.Fatalf("scoped=%v history=%+v err=%v", scoped, history, err)
+		}
+	}
+}
+
 // History is sampled hourly, but must still time a change to the reading and
 // see a reset that came and went between two samples of a changed hour.
 func TestBankedResetHistoryFindsExactChangeBetweenSamples(t *testing.T) {

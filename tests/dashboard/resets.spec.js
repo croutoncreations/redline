@@ -68,6 +68,32 @@ test('an alert opens a reset the loaded page has not seen yet', async ({ page })
   await expect(page.locator('[data-reset="announcement:105"]')).toHaveAttribute('open', '');
 });
 
+test('an alert is not covered by an open dialog, and keeps its highlight through a redraw', async ({ page }) => {
+  await loadDashboard(page, { newLayout: true });
+  const resets = resetsFixture();
+  await serveResets(page, resets);
+  await page.evaluate(() => document.querySelector('#logs-dialog').showModal());
+  await go(page, '#Resets/' + encodeURIComponent(KEY));
+  const card = page.locator(`[data-reset="${KEY}"]`);
+  await expect(card).toHaveClass(/rs-target/);
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  // The deadline passes while the page is open: it must not look current.
+  await page.clock.fastForward('49:00:00');
+  await expect(card).toContainText('Deadline passed');
+  await expect(card).toHaveClass(/rs-target/);
+  await expect(card).not.toContainText('complete');
+});
+
+test('a failed check is not reported as nothing pending', async ({ page }) => {
+  const resets = resetsFixture();
+  resets.announced.pending = []; resets.check_failed = true;
+  await loadDashboard(page);
+  await serveResets(page, resets);
+  await go(page, '#Resets');
+  await expect(page.locator('#resets')).toContainText('Could not check for announcements');
+  await expect(page.locator('#resets')).not.toContainText('No announced resets pending');
+});
+
 test('mobile banner stays dismissed until the deadline changes', async ({ page }) => {
   const resets = resetsFixture();
   await loadMobileDashboard(page);

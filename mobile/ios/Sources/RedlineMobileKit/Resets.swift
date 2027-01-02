@@ -4,10 +4,29 @@ import Observation
 /// GET /v1/resets: announced and banked resets, pending and past.
 public struct ResetsView: Decodable, Sendable {
     public let monitoring: Bool
+    public let lastCheckedAt: String?
+    /// No tracker answered the last check, so an empty list may be out of date.
+    public let checkFailed: Bool?
     public let announced: AnnouncedResets
     public let banked: BankedResets
     public let notices: [ResetNotice]
+
+    /// A deadline went by since the page was read, so it needs rereading.
+    public func outdated(now: Date = Date()) -> Bool {
+        announced.pending.contains { resetPassed($0.expectedBy, now: now) }
+            || banked.available.contains { $0.resets.contains { resetPassed($0.expiresAt, now: now) } }
+    }
+    /// Why nothing is pending, and how current that is.
+    public var emptyPending: (title: String, detail: String) {
+        let checked = resetTime(lastCheckedAt)
+        if checkFailed == true {
+            return ("Could not check for announcements", checked.isEmpty ? "No check has succeeded yet." : "Last successful check: \(checked).")
+        }
+        if !monitoring { return ("Reset monitoring is off", "Turn on reset_signals in the config file on your Mac.") }
+        return ("No announced resets pending", checked.isEmpty ? "Waiting for the first check." : "Last checked \(checked).")
+    }
 }
+public func resetPassed(_ value: String?, now: Date) -> Bool { DisplayTime.date(value).map { $0 <= now } ?? false }
 public struct AnnouncedResets: Decodable, Sendable {
     public let pending: [AnnouncedReset]
     public let recent: [AnnouncedReset]
@@ -15,6 +34,8 @@ public struct AnnouncedResets: Decodable, Sendable {
 public struct BankedResets: Decodable, Sendable {
     public let available: [BankedResetAccount]
     public let recent: [PastBankedReset]
+    /// This phone is not shown every account's resets.
+    public let limited: Bool?
     public var held: Int { available.reduce(0) { $0 + $1.count } }
 }
 /// Whether a reset changes scheduling now, in the desktop's words.
@@ -22,6 +43,7 @@ public struct ResetEffect: Decodable, Sendable {
     public let affectsSchedule: Bool
     public let detail: String?
     public let at: String?
+    public let atLabel: String?
 }
 public struct AnnouncedReset: Decodable, Sendable, Identifiable {
     public let key: String
@@ -168,7 +190,10 @@ public final class ResetsModel {
     }
     /// Hides what is listed now. A new reset or a moved deadline has a new ID.
     public func dismissNotices() {
-        dismissed = Set((view?.notices ?? []).map(\.id))
+        // Earlier dismissals stay: a notice can drop out of one reading.
+        let current = Set((view?.notices ?? []).map(\.id))
+        dismissed.formUnion(current)
+        if dismissed.count > 200 { dismissed = current }
         defaults?.set(Array(dismissed), forKey: Self.key)
     }
 

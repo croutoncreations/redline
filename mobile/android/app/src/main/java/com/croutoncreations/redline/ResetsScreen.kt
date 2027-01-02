@@ -12,10 +12,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -38,10 +40,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -56,7 +62,7 @@ internal val LocalOpenResets = staticCompositionLocalOf<(() -> Unit)?> { null }
 internal fun ResetDetailsLink() {
     val open = LocalOpenResets.current ?: return
     Text("Reset details ›", color = UsedByYouText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.clickable(role = Role.Button, onClick = open).padding(vertical = 8.dp))
+        modifier = Modifier.clickable(role = Role.Button, onClick = open).heightIn(min = 48.dp).wrapContentHeight())
 }
 
 /** The dismissible row above Usage. */
@@ -73,7 +79,7 @@ internal fun ResetBanner(text: String, onOpen: () -> Unit, onDismiss: () -> Unit
                 Text(text, color = TextMuted, fontSize = 12.sp)
             }
             IconButton(onClick = onDismiss, modifier = Modifier.semantics { contentDescription = "Dismiss until something changes" }) {
-                Text("×", color = TextMuted, fontSize = 20.sp)
+                Text("×", color = TextMuted, fontSize = 20.sp, modifier = Modifier.clearAndSetSemantics {})
             }
         }
     }
@@ -85,55 +91,62 @@ internal fun ResetBanner(text: String, onOpen: () -> Unit, onDismiss: () -> Unit
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ResetsScreen(state: ResetsUiState, target: String, onClose: () -> Unit, onRefresh: () -> Unit, onFiresale: (String, String) -> Unit) {
+fun ResetsScreen(state: ResetsUiState, target: String, request: Int, onClose: () -> Unit, onRefresh: () -> Unit, onFiresale: (String, String) -> Unit) {
     BackHandler(onBack = onClose)
-    var tab by rememberSaveable(target) { mutableStateOf(if (target == "banked") ResetsTab.BANKED else ResetsTab.ANNOUNCED) }
-    var open by rememberSaveable(target) { mutableStateOf(listOf(target)) }
+    // Keyed by request: a second alert for the same reset starts over.
+    var tab by rememberSaveable(target, request) { mutableStateOf(if (target == "banked") ResetsTab.BANKED else ResetsTab.ANNOUNCED) }
+    var open by rememberSaveable(target, request) { mutableStateOf(listOf(target)) }
     var confirming by remember { mutableStateOf<AnnouncedReset?>(null) }
     val toggle = { id: String -> open = if (id in open) open - id else open + id }
-    val firesale = { reset: AnnouncedReset -> if (reset.effect.affectsSchedule) onFiresale(reset.key, "stop") else confirming = reset }
+    val firesale = { reset: AnnouncedReset -> confirming = reset }
     val list = rememberLazyListState()
     val view = state.view
     // Countdowns move while the page stays open.
-    MinuteTick().value
+    val minute = MinuteTick().value
+    LaunchedEffect(minute) { if (view?.outdated() == true) onRefresh() }
 
-    var revealed by rememberSaveable(target) { mutableStateOf(false) }
-    LaunchedEffect(target, view) {
+    var revealed by rememberSaveable(target, request) { mutableStateOf(false) }
+    LaunchedEffect(target, request, view, tab) {
         // The page on hand can predate the alert: keep looking until it is listed.
-        if (view == null || revealed) return@LaunchedEffect
+        if (view == null || revealed || tab != ResetsTab.ANNOUNCED) return@LaunchedEffect
         val past = view.announced.recent.indexOfFirst { it.key == target }
         // The list is: "Pending", its cards (or one empty note), "Recent", rows.
         val pending = view.announced.pending.indexOfFirst { it.key == target }
         revealed = past >= 0 || pending >= 0
         if (past >= 0) list.scrollToItem(past + 2 + view.announced.pending.size.coerceAtLeast(1))
-        else if (pending > 0) list.scrollToItem(pending + 1)
+        else if (pending >= 0) list.scrollToItem(if (pending == 0) 0 else pending + 1)
     }
 
     Surface(color = Background, modifier = Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().background(Panel).padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onClose) { Text("‹ Usage", color = Accent, fontSize = 14.sp) }
+                TextButton(onClick = onClose) { Text("‹ Usage", color = Accent, fontSize = 14.sp, modifier = Modifier.semantics { contentDescription = "Back to Usage" }) }
                 Text("Resets", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.semantics { heading() })
             }
             if (state.notSupported) {
                 Text("Update Redline on your computer to see resets here.", color = TextMuted, modifier = Modifier.padding(24.dp))
                 return@Column
             }
-            Row(Modifier.fillMaxWidth().padding(12.dp).background(Panel, RoundedCornerShape(10.dp)).padding(3.dp)) {
+            Row(Modifier.fillMaxWidth().padding(12.dp).background(Panel, RoundedCornerShape(10.dp)).padding(3.dp).selectableGroup()) {
                 val held = view?.banked?.available?.sumOf { it.count } ?: 0
                 TabButton("Announced", view?.announced?.pending?.size ?: 0, tab == ResetsTab.ANNOUNCED, Modifier.weight(1f)) { tab = ResetsTab.ANNOUNCED }
                 TabButton("Banked", held, tab == ResetsTab.BANKED, Modifier.weight(1f)) { tab = ResetsTab.BANKED }
             }
-            state.error?.let { Text(it, color = Warn, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
+            state.error?.let {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(it, color = Warn, fontSize = 13.sp, modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
+                    TextButton(onClick = onRefresh, enabled = !state.working) { Text("Try again", color = Accent) }
+                }
+            }
             PullToRefreshBox(isRefreshing = state.loading, onRefresh = onRefresh, modifier = Modifier.weight(1f).fillMaxWidth()) {
                 LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (view == null) return@LazyColumn
+                    if (view == null) {
+                        if (state.error == null) item { Text("Loading resets…", color = TextMuted, fontSize = 14.sp, modifier = Modifier.padding(16.dp)) }
+                        return@LazyColumn
+                    }
                     if (tab == ResetsTab.ANNOUNCED) {
                         item { Heading("Pending") }
-                        if (view.announced.pending.isEmpty()) item {
-                            if (view.monitoring) Empty("No announced resets pending", "Public posts about resets for everyone will appear here.")
-                            else Empty("Reset monitoring is off", "Turn on reset_signals in the config file on your computer.")
-                        }
+                        if (view.announced.pending.isEmpty()) item { view.emptyPending().let { (title, detail) -> Empty(title, detail) } }
                         items(view.announced.pending, key = { "pending:" + it.key }) { reset ->
                             PendingCard(reset, reset.key == target, state.working) { firesale(reset) }
                         }
@@ -142,8 +155,14 @@ fun ResetsScreen(state: ResetsUiState, target: String, onClose: () -> Unit, onRe
                         items(view.announced.recent, key = { it.key }) { reset -> PastAnnouncement(reset, reset.key in open, state.working, { firesale(reset) }) { toggle(reset.key) } }
                     } else {
                         item { Heading("Available") }
-                        if (view.banked.available.isEmpty()) item { Empty("No banked resets available", "Resets granted to your accounts will appear here.") }
+                        if (view.banked.available.isEmpty()) item {
+                            if (view.banked.limited) Empty("No banked resets to show", "Some accounts’ banked resets are only shown on your computer.")
+                            else Empty("No banked resets available", "Resets granted to your accounts will appear here.")
+                        }
                         items(view.banked.available, key = { "account:" + it.account }) { BankedCard(it) }
+                        if (view.banked.limited && view.banked.available.isNotEmpty()) item {
+                            Text("Some accounts’ banked resets are only shown on your computer.", color = TextMuted, fontSize = 13.sp)
+                        }
                         item { Heading("Recent · 30 days") }
                         if (view.banked.recent.isEmpty()) item { NoHistory() }
                         items(view.banked.recent, key = { it.id }) { past ->
@@ -158,11 +177,14 @@ fun ResetsScreen(state: ResetsUiState, target: String, onClose: () -> Unit, onRe
         }
     }
     confirming?.let { reset ->
+        val running = reset.effect.affectsSchedule
         AlertDialog(
             onDismissRequest = { confirming = null }, containerColor = PanelRaised,
-            title = { Text("Start a firesale?", color = TextPrimary) },
-            text = { Text("Queued jobs on the accounts this reset covers can start right away.", color = TextMuted) },
-            confirmButton = { TextButton(onClick = { confirming = null; onFiresale(reset.key, "start") }) { Text("Start", color = Accent) } },
+            title = { Text(if (running) "Stop this firesale?" else "Start a firesale?", color = TextPrimary) },
+            text = { Text(if (running) "Jobs already running will continue." else "Queued jobs on the accounts this reset covers can start right away.", color = TextMuted) },
+            confirmButton = {
+                TextButton(onClick = { confirming = null; onFiresale(reset.key, if (running) "stop" else "start") }) { Text(if (running) "Stop" else "Start", color = Accent) }
+            },
             dismissButton = { TextButton(onClick = { confirming = null }) { Text("Cancel", color = TextMuted) } },
         )
     }
@@ -216,8 +238,8 @@ private fun StatusTag(status: String) {
 
 @Composable
 private fun Effect(effect: ResetEffect) {
-    val at = effect.at?.let { " · ${resetTime(it)}" }.orEmpty()
-    Text((if (effect.affectsSchedule) "Changing the schedule" else "Not affecting scheduling") + at, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    Text(if (effect.affectsSchedule) "Changing the schedule" else "Not affecting scheduling", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    effect.at?.let { Text("${effect.atLabel.ifEmpty { "At" }}: ${resetTime(it)}", color = TextMuted, fontSize = 13.sp) }
     if (effect.detail.isNotEmpty()) Text(effect.detail, color = TextMuted, fontSize = 13.sp)
 }
 
@@ -245,14 +267,15 @@ private fun Link(text: String, url: String) {
     val handler = LocalUriHandler.current
     val context = LocalContext.current
     Text(text, color = UsedByYouText, fontSize = 13.sp,
-        modifier = Modifier.clickable(role = Role.Button) { openFeedLink(handler, context, url) }.padding(vertical = 8.dp))
+        modifier = Modifier.clickable(role = Role.Button) { openFeedLink(handler, context, url) }.heightIn(min = 48.dp).wrapContentHeight())
 }
 
 @Composable
 private fun PendingCard(reset: AnnouncedReset, highlighted: Boolean, working: Boolean, onFiresale: () -> Unit) = ResetCard(if (highlighted) UsedByYouText else Line) {
     Row { Text(reset.product, color = TextMuted, fontSize = 13.sp, modifier = Modifier.weight(1f)); StatusTag(reset.status) }
-    Text(reset.expectedBy?.let { "Expected by ${resetTime(it)}" } ?: "No time given", color = TextPrimary, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
-    Text(listOf(resetCountdown(reset.expectedBy), "not confirmed for your account").filter { it.isNotEmpty() }.joinToString(" · "), color = TextMuted, fontSize = 13.sp)
+    val late = hasPassed(reset.expectedBy)
+    Text(if (late) "Deadline passed" else reset.expectedBy?.let { "Expected by ${resetTime(it)}" } ?: "No time given", color = TextPrimary, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+    Text(listOf(if (late) "It was due ${resetTime(reset.expectedBy)}. Checking for an update" else resetCountdown(reset.expectedBy), "not confirmed for your account").filter { it.isNotEmpty() }.joinToString(" · "), color = TextMuted, fontSize = 13.sp)
     Source(reset)
     Effect(reset.effect)
     FiresaleButton(reset, working, onFiresale)
@@ -263,7 +286,7 @@ private fun PendingCard(reset: AnnouncedReset, highlighted: Boolean, working: Bo
 private fun FiresaleButton(reset: AnnouncedReset, working: Boolean, onClick: () -> Unit) {
     val running = reset.effect.affectsSchedule
     if (running || reset.canStartFiresale) Button(onClick = onClick, enabled = !working,
-        colors = ButtonDefaults.buttonColors(containerColor = if (running) Line else Accent, contentColor = TextPrimary)) {
+        colors = ButtonDefaults.buttonColors(containerColor = if (running) Line else Accent, contentColor = if (running) TextPrimary else Background)) {
         Text(if (running) "Stop firesale" else "Start firesale")
     }
 }
@@ -292,6 +315,8 @@ private fun PastAnnouncement(reset: AnnouncedReset, open: Boolean, working: Bool
 @Composable
 private fun PastRow(title: String, time: String, status: String, open: Boolean, onToggle: () -> Unit, content: @Composable () -> Unit) {
     Surface(color = Panel, shape = RoundedCornerShape(13.dp), border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth()) {
+        // At large text sizes the name needs the whole line.
+        val stacked = LocalDensity.current.fontScale >= 1.3f
         Column {
             Row(
                 Modifier.fillMaxWidth().clickable(onClick = onToggle).semantics { stateDescription = if (open) "Expanded" else "Collapsed" }.padding(14.dp),
@@ -300,9 +325,10 @@ private fun PastRow(title: String, time: String, status: String, open: Boolean, 
                 Column(Modifier.weight(1f)) {
                     Text(title, color = TextPrimary, fontSize = 14.sp)
                     Text(time, color = TextMuted, fontSize = 12.sp)
+                    if (stacked) StatusTag(status)
                 }
-                StatusTag(status)
-                Text(if (open) "⌄" else "›", color = TextMuted, fontSize = 16.sp)
+                if (!stacked) StatusTag(status)
+                Text(if (open) "⌄" else "›", color = TextMuted, fontSize = 16.sp, modifier = Modifier.clearAndSetSemantics {})
             }
             if (open) Column(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { content() }
         }
@@ -319,7 +345,7 @@ private fun BankedCard(account: BankedAccount) = ResetCard {
     Text(accountName(account.provider, account.label, account.account), color = TextMuted, fontSize = 13.sp)
     Text(account.title, color = TextPrimary, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
     for (entry in account.resets) {
-        val expiry = entry.expiresAt?.let { at -> listOf("Expires ${resetTime(at)}", resetCountdown(at)).filter { it.isNotEmpty() }.joinToString(" · ") } ?: "No expiry reported"
+        val expiry = entry.expiresAt?.let { at -> listOf("${if (hasPassed(at)) "Expired" else "Expires"} ${resetTime(at)}", resetCountdown(at)).filter { it.isNotEmpty() }.joinToString(" · ") } ?: "No expiry reported"
         Text(listOfNotNull("${entry.count} ×".takeIf { entry.count > 1 }, resetKinds[entry.kind]?.let { "$it ·" }, expiry).joinToString(" "), color = TextMuted, fontSize = 13.sp)
         if (entry.note.isNotEmpty()) Text(entry.note, color = Warn, fontSize = 12.sp)
     }

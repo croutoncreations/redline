@@ -164,6 +164,8 @@ class MainActivity : ComponentActivity() {
                         Toast.makeText(this@MainActivity, "Unpaired locally; registration removal failed. Revoke this device on the desktop.", Toast.LENGTH_LONG).show()
                     } finally {
                         pairingModel.forget()
+                        // Dismissals name accounts on that computer.
+                        DisplayPreferences(this@MainActivity).dismissedResets = emptySet()
                         pairingGeneration++
                         unpairing = false
                     }
@@ -280,6 +282,7 @@ class MainActivity : ComponentActivity() {
             val resetsState by resetsModel.state.collectAsState()
             // What the Resets page is open on, or null while it is closed.
             var resetsTarget by rememberSaveable { mutableStateOf<String?>(null) }
+            var resetsOpened by rememberSaveable { mutableIntStateOf(0) }
             // The accounts screen sits over the tabs; Back closes it.
             var accountsOpen by rememberSaveable { mutableStateOf(false) }
             // Which account each carousel shows, kept above the tabs so it
@@ -364,6 +367,7 @@ class MainActivity : ComponentActivity() {
                     firesaleSheetOpen = false
                     tab = Tab.CAPACITY
                     resetsTarget = it
+                    resetsOpened++
                     requestedResets = null
                     resetsModel.refresh()
                 }
@@ -401,6 +405,7 @@ class MainActivity : ComponentActivity() {
                 ResetsScreen(
                     state = resetsState,
                     target = target,
+                    request = resetsOpened,
                     onClose = { resetsTarget = null },
                     onRefresh = resetsModel::refresh,
                     onFiresale = resetsModel::firesale,
@@ -456,8 +461,7 @@ class MainActivity : ComponentActivity() {
                             resetBanner = visibleNotices(resetsState.view?.notices.orEmpty(), dismissedResets)
                                 .takeIf { it.isNotEmpty() }?.let { resetBannerText(it) },
                             onDismissResets = {
-                                // Only notices the desktop still lists need remembering.
-                                dismissedResets = resetsState.view?.notices.orEmpty().map { it.id }.toSet()
+                                dismissedResets = dismissNotices(dismissedResets, resetsState.view?.notices.orEmpty())
                                 if (!inDemo) display.dismissedResets = dismissedResets
                             },
                             onOpenResets = { resetsTarget = ""; resetsModel.refresh() },

@@ -25,6 +25,8 @@ const (
 	// laterCompletionWindow is how long after a promise another post's
 	// completion is taken to answer it.
 	laterCompletionWindow = 7 * 24 * time.Hour
+	// redemptionLag is how long a provider may still list a spent reset.
+	redemptionLag = time.Hour
 	// bankedResetNotice is how close an expiry must be to call it out.
 	bankedResetNotice = 72 * time.Hour
 )
@@ -35,6 +37,8 @@ type resetEffect struct {
 	AffectsSchedule bool       `json:"affects_schedule"`
 	Detail          string     `json:"detail,omitempty"`
 	At              *time.Time `json:"at,omitempty"`
+	// AtLabel says what happens at At, for example "Planned redemption".
+	AtLabel string `json:"at_label,omitempty"`
 }
 
 type announcedReset struct {
@@ -101,13 +105,19 @@ type resetsResponse struct {
 	GeneratedAt   time.Time  `json:"generated_at"`
 	Monitoring    bool       `json:"monitoring"`
 	LastCheckedAt *time.Time `json:"last_checked_at,omitempty"`
-	Announced     struct {
+	// CheckFailed means no tracker for some provider answered the last check,
+	// so an empty pending list may be out of date. LastCheckedAt is then that
+	// provider's last good check.
+	CheckFailed bool `json:"check_failed"`
+	Announced   struct {
 		Pending []announcedReset `json:"pending"`
 		Recent  []announcedReset `json:"recent"`
 	} `json:"announced"`
 	Banked struct {
 		Available []bankedResetAccount `json:"available"`
 		Recent    []pastBankedReset    `json:"recent"`
+		// Limited means this phone is not shown every account's resets.
+		Limited bool `json:"limited"`
 	} `json:"banked"`
 	Notices []resetNotice `json:"notices"`
 }
@@ -134,8 +144,14 @@ func (s *Server) addAnnouncedResets(ctx context.Context, response *resetsRespons
 	for _, provider := range resetsignal.Providers() {
 		state := s.providerResetSignalState(provider)
 		states[provider] = state
-		if state.Enabled && state.LastPollAt != nil && (response.LastCheckedAt == nil || state.LastPollAt.After(*response.LastCheckedAt)) {
-			response.LastCheckedAt = state.LastPollAt
+		if !state.Enabled || state.LastPollAt == nil {
+			continue
+		}
+		failed := state.LastSuccessAt == nil || state.LastSuccessAt.Before(*state.LastPollAt)
+		if failed && !response.CheckFailed {
+			response.CheckFailed, response.LastCheckedAt = true, state.LastSuccessAt
+		} else if failed == response.CheckFailed && state.LastSuccessAt != nil && (response.LastCheckedAt == nil || state.LastSuccessAt.After(*response.LastCheckedAt)) {
+			response.LastCheckedAt = state.LastSuccessAt
 		}
 	}
 	records, err := s.store.ResetAnnouncementHistory(ctx, 2*resetHistoryLimit)
@@ -172,7 +188,7 @@ func (s *Server) addAnnouncedResets(ctx context.Context, response *resetsRespons
 		}
 		switch {
 		case active:
-			item.Effect = resetEffect{AffectsSchedule: true, At: state.Firesale.Deadline, Detail: "A firesale is running so queued jobs can use the remaining allowance before the deadline."}
+			item.Effect = resetEffect{AffectsSchedule: true, At: state.Firesale.Deadline, AtLabel: "Firesale ends by", Detail: "A firesale is running so queued jobs can use the remaining allowance before the deadline."}
 		case item.CanStart:
 			item.Effect.Detail = "Start a firesale to use the remaining allowance before the reset."
 		}
@@ -286,6 +302,7 @@ func (s *Server) addBankedResets(ctx context.Context, response *resetsResponse) 
 		}
 		// Phones only see banked resets that Codex App Server reported.
 		if scoped && (!strings.EqualFold(provider.Provider, "codex") || !provider.CodexAppServer) {
+			response.Banked.Limited = true
 			continue
 		}
 		name := strings.ToLower(strings.TrimSpace(provider.Provider))
@@ -440,9 +457,9 @@ func (s *Server) bankedResetEffect(ctx context.Context, id string, provider conf
 			return resetEffect{Detail: "Automatic redemption is on, but none of these can be redeemed automatically before they expire."}, nil
 		}
 		if !shortens {
-			return resetEffect{At: &at, Detail: "Redline plans to redeem the next one then."}, nil
+			return resetEffect{At: &at, AtLabel: "Planned redemption", Detail: "Redline plans to redeem the next one then."}, nil
 		}
-		return resetEffect{AffectsSchedule: true, At: &at, Detail: "Redline plans to redeem the next one then, so jobs are paced to that time instead of the weekly reset."}, nil
+		return resetEffect{AffectsSchedule: true, At: &at, AtLabel: "Planned redemption", Detail: "Redline plans to redeem the next one then, so jobs are paced to that time instead of the weekly reset."}, nil
 	}
 	if !s.resetRemindersEnabled() {
 		return resetEffect{Detail: "Redline won’t redeem these, and reset reminders are off."}, nil
@@ -495,7 +512,7 @@ func pastBankedResets(history map[string]store.ObservedBankedReset, completed []
 			if !wasRedeemed {
 				past = append(past, pastBankedReset{ID: "reset:" + id, Status: "gone", At: *seen.MissingAt, Detail: "It disappeared before it expired. It may have been used outside Redline."})
 			}
-		case expires != nil && !expires.After(now) && !(wasRedeemed && !used.Before(seen.LastSeenAt)):
+		case expires != nil && !expires.After(now) && !(wasRedeemed && used.Add(redemptionLag).After(seen.LastSeenAt)):
 			past = append(past, pastBankedReset{ID: "reset:" + id, Status: "expired", At: *expires, Detail: "It expired with no redemption recorded by Redline."})
 		}
 	}

@@ -207,6 +207,13 @@ func (s *Server) pollResetSignals(ctx context.Context, provider string) error {
 			state.Errors = append(state.Errors, result.Error.Feed+": "+result.Error.Code+": "+result.Error.Message)
 		}
 	}
+	if len(state.Errors) < len(sources) {
+		state.LastSuccessAt = &now
+	} else {
+		s.resetSignalMu.Lock()
+		state.LastSuccessAt = s.resetSignalStateRef(provider).LastSuccessAt
+		s.resetSignalMu.Unlock()
+	}
 	var pollErrors []error
 	s.setResetSignalState(provider, state)
 	if err := s.reconcileResetSignalFiresales(ctx); err != nil {
@@ -256,7 +263,7 @@ func (s *Server) pollResetSignals(ctx context.Context, provider string) error {
 		// A completion with its own post is stored as one, and can be withdrawn.
 		completion = nil
 	}
-	history, err := s.store.ResetAnnouncementHistory(ctx, resetHistoryLimit)
+	history, err := s.store.ResetAnnouncementHistory(ctx, 2*resetHistoryLimit)
 	if err != nil {
 		pollErrors = append(pollErrors, err)
 	}

@@ -1591,7 +1591,7 @@ function closeRunDetail() {
 function switchTab(name) {
   activeTab = name;
   // Resets is a page under Usage, addressed by its hash.
-  if (name !== 'resets' && location.hash.startsWith('#Resets')) history.replaceState(null, '', location.pathname);
+  if (name !== 'resets' && location.hash.startsWith('#Resets')) history.replaceState(null, '', location.pathname + location.search);
   document.querySelectorAll('.m-tab').forEach(btn => {
     const active = btn.dataset.tab === (name === 'resets' ? 'usage' : name);
     btn.classList.toggle('active', active);
@@ -1626,7 +1626,7 @@ function switchTab(name) {
 // deadline moved, has a new ID and appears again.
 const DISMISSED_RESETS = 'redline.resets.dismissed';
 let dismissedResets = [];
-try { dismissedResets = JSON.parse(localStorage.getItem(DISMISSED_RESETS)) || []; } catch {}
+try { dismissedResets = [JSON.parse(localStorage.getItem(DISMISSED_RESETS)) || []].flat(); } catch {}
 let resetNotices = [];
 function renderResetBanner(data) {
   if (data) resetNotices = data.notices || [];
@@ -1644,12 +1644,21 @@ $('#m-resets-banner button').addEventListener('click', () => {
   renderResetBanner();
   $('#m-resets-link').focus();
 });
+// Notices lapse at their deadline, between reads.
+setInterval(() => { if (!document.hidden) renderResetBanner(); }, 30e3);
 const resets = window.createResets({ root: $('#m-resets'), relative, shortTime, onChange: renderResetBanner });
-function showResetsRoute() {
+function showResetsRoute(event) {
   if (location.hash.split('/')[0] === '#Resets') {
+    const entering = activeTab !== 'resets';
+    document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
     switchTab('resets');
+    // The link that led here is now hidden; move focus with the page.
+    if (event && entering) $('#m-resets-title').focus({preventScroll: true});
     resets.show(location.hash);
-  } else if (activeTab === 'resets') switchTab('usage');
+  } else if (activeTab === 'resets') {
+    switchTab('usage');
+    if (event) ($('#m-resets-banner').hidden ? $('#m-resets-link') : $('#m-resets-banner a')).focus({preventScroll: true});
+  }
 }
 window.addEventListener('hashchange', showResetsRoute);
 showResetsRoute();

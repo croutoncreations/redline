@@ -41,6 +41,15 @@ class ResetsTest {
         assertEquals("Codex reset expected by TIME · 1 more", resetBannerText(listOf(first, moved)) { "TIME" })
     }
 
+    @Test fun pageAdmitsWhatItDoesNotKnow() {
+        val now = Instant.parse("2026-07-20T12:00:00Z")
+        assertEquals("Could not check for announcements", ResetsView(monitoring = true, checkFailed = true).emptyPending().first)
+        assertEquals("Waiting for the first check.", ResetsView(monitoring = true).emptyPending().second)
+        val late = ResetsView(announced = AnnouncedResets(listOf(AnnouncedReset("k", expectedBy = "2026-07-20T11:59:00Z"))))
+        assertTrue(late.outdated(now))
+        assertEquals(setOf("a", "b"), dismissNotices(setOf("a"), listOf(ResetNotice("b", text = ""))))
+    }
+
     private class Source : ResetsSource {
         var fetchError: Exception? = null
         var actionError: Exception? = null

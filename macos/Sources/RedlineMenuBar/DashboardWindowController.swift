@@ -56,7 +56,8 @@ final class DashboardWindowController: NSWindowController, WKNavigationDelegate,
     /// `route` is a dashboard fragment such as "#Resets/banked".
     func showDashboard(route: String? = nil) {
         let target = route.flatMap { URL(string: $0, relativeTo: dashboardURL)?.absoluteURL }
-        if webView.url == nil || (route != nil && webView.url?.path != "/") {
+        // A page still loading has no listener yet, so give it the route itself.
+        if webView.url == nil || (route != nil && (webView.isLoading || webView.url?.path != "/")) {
             webView.load(URLRequest(url: target ?? dashboardURL))
         } else if let route {
             // Setting the fragment keeps the page, and any unsaved form, loaded.

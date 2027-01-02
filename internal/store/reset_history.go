@@ -132,12 +132,22 @@ WHERE provider_account_id=? AND provider=? AND observed_at>=? GROUP BY substr(ob
 	if err != nil {
 		return nil, err
 	}
+	filled, err := d.fillBankedHours(ctx, account, provider, since, appServerOnly, samples)
+	if err != nil {
+		return nil, err
+	}
+	samples = append(samples, filled...)
+	sort.SliceStable(samples, func(i, j int) bool { return samples[i].at.Before(samples[j].at) })
 	history := map[string]*ObservedBankedReset{}
 	sources := map[string]string{}
-	for i, sample := range samples {
-		if i > 0 && !sample.sameResets(samples[i-1]) {
+	// Two collectors can list different resets, so compare within a source.
+	last := map[string]bankedReading{}
+	for _, sample := range samples {
+		previous, seen := last[sample.source]
+		last[sample.source] = sample
+		if seen && !sample.sameResets(previous) {
 			between, err := d.bankedReadings(ctx, appServerOnly, `provider_account_id=? AND provider=? AND observed_at>? AND observed_at<?`,
-				account, provider, formatTime(maxTime(samples[i-1].at, sample.at.Add(-2*time.Hour))), formatTime(sample.at))
+				account, provider, formatTime(maxTime(previous.at, sample.at.Add(-2*time.Hour))), formatTime(sample.at))
 			if err != nil {
 				return nil, err
 			}
@@ -152,6 +162,47 @@ WHERE provider_account_id=? AND provider=? AND observed_at>=? GROUP BY substr(ob
 		result[id] = *entry
 	}
 	return result, nil
+}
+
+// fillBankedHours reads in full the hours whose last reading said nothing about
+// resets (or came from a collector this caller may not see), newest first and
+// bounded, so an account that never reports resets cannot cost a full scan.
+func (d *DB) fillBankedHours(ctx context.Context, account, provider string, since time.Time, appServerOnly bool, samples []bankedReading) ([]bankedReading, error) {
+	const maxHours = 48
+	sampled := make(map[string]bool, len(samples))
+	for _, sample := range samples {
+		sampled[formatTime(sample.at)[:13]] = true
+	}
+	rows, err := d.db.QueryContext(ctx, `SELECT DISTINCT substr(observed_at,1,13) FROM usage_snapshots
+WHERE provider_account_id=? AND provider=? AND observed_at>=? ORDER BY 1 DESC`, account, provider, formatTime(since))
+	if err != nil {
+		return nil, fmt.Errorf("list snapshot hours: %w", err)
+	}
+	defer rows.Close()
+	var missing []string
+	for rows.Next() && len(missing) < maxHours {
+		var hour string
+		if err := rows.Scan(&hour); err != nil {
+			return nil, err
+		}
+		if !sampled[hour] {
+			missing = append(missing, hour)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	var filled []bankedReading
+	for _, hour := range missing {
+		readings, err := d.bankedReadings(ctx, appServerOnly, `provider_account_id=? AND provider=? AND observed_at>=? AND observed_at<?`,
+			account, provider, max(hour, formatTime(since)), hour+";")
+		if err != nil {
+			return nil, err
+		}
+		filled = append(filled, readings...)
+	}
+	return filled, nil
 }
 
 func maxTime(a, b time.Time) time.Time {
@@ -215,7 +266,7 @@ func (r bankedReading) has(id string) bool {
 }
 
 func (r bankedReading) sameResets(other bankedReading) bool {
-	return r.source == other.source && len(r.resets) == len(other.resets) &&
+	return len(r.resets) == len(other.resets) &&
 		!slices.ContainsFunc(r.resets, func(reset decision.BankedReset) bool { return !other.has(reset.ID) })
 }
 

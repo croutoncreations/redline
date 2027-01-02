@@ -24,6 +24,8 @@ import kotlinx.serialization.Serializable
 data class ResetsView(
     val monitoring: Boolean = false,
     @SerialName("last_checked_at") val lastCheckedAt: String? = null,
+    /** No tracker answered the last check, so an empty list may be out of date. */
+    @SerialName("check_failed") val checkFailed: Boolean = false,
     val announced: AnnouncedResets = AnnouncedResets(),
     val banked: BankedResetsView = BankedResetsView(),
     val notices: List<ResetNotice> = emptyList(),
@@ -33,11 +35,11 @@ data class ResetsView(
 data class AnnouncedResets(val pending: List<AnnouncedReset> = emptyList(), val recent: List<AnnouncedReset> = emptyList())
 
 @Serializable
-data class BankedResetsView(val available: List<BankedAccount> = emptyList(), val recent: List<PastBankedReset> = emptyList())
+data class BankedResetsView(val available: List<BankedAccount> = emptyList(), val recent: List<PastBankedReset> = emptyList(), val limited: Boolean = false)
 
 /** Whether a reset changes scheduling now, in the desktop's words. */
 @Serializable
-data class ResetEffect(@SerialName("affects_schedule") val affectsSchedule: Boolean = false, val detail: String = "", val at: String? = null)
+data class ResetEffect(@SerialName("affects_schedule") val affectsSchedule: Boolean = false, val detail: String = "", val at: String? = null, @SerialName("at_label") val atLabel: String = "")
 
 @Serializable
 data class AnnouncedReset(
@@ -90,6 +92,12 @@ fun visibleNotices(notices: List<ResetNotice>, dismissed: Set<String>, now: Inst
         notice.id !in dismissed && (notice.at == null || runCatching { Instant.parse(notice.at).isAfter(now) }.getOrDefault(true))
     }
 
+/** Keeps earlier dismissals, since a notice can drop out of one reading. */
+fun dismissNotices(dismissed: Set<String>, notices: List<ResetNotice>): Set<String> {
+    val current = notices.map { it.id }.toSet()
+    return (dismissed + current).takeIf { it.size <= 200 } ?: current
+}
+
 fun resetBannerText(notices: List<ResetNotice>, time: (String) -> String = { resetTime(it) }): String {
     val first = notices.firstOrNull() ?: return ""
     return first.text + (first.at?.let { " ${time(it)}" } ?: "") + if (notices.size > 1) " · ${notices.size - 1} more" else ""
@@ -98,6 +106,24 @@ fun resetBannerText(notices: List<ResetNotice>, time: (String) -> String = { res
 /** "Dec 28, 2:40 PM", or "" when unreadable. Works for past times too. */
 fun resetTime(value: String?, zone: ZoneId = ZoneId.systemDefault()): String =
     runCatching { DateTimeFormatter.ofPattern("MMM d, h:mm a").format(Instant.parse(value).atZone(zone)) }.getOrDefault("")
+
+fun hasPassed(value: String?, now: Instant = Instant.now()): Boolean =
+    runCatching { !Instant.parse(value).isAfter(now) }.getOrDefault(false)
+
+/** A deadline went by since the page was read, so it needs rereading. */
+fun ResetsView.outdated(now: Instant = Instant.now()): Boolean =
+    announced.pending.any { hasPassed(it.expectedBy, now) } || banked.available.any { account -> account.resets.any { hasPassed(it.expiresAt, now) } }
+
+/** Why nothing is pending, and how current that is: title and detail. */
+fun ResetsView.emptyPending(): Pair<String, String> {
+    val checked = resetTime(lastCheckedAt)
+    return when {
+        checkFailed -> "Could not check for announcements" to if (checked.isEmpty()) "No check has succeeded yet." else "Last successful check: $checked."
+        !monitoring -> "Reset monitoring is off" to "Turn on reset_signals in the config file on your computer."
+        checked.isEmpty() -> "No announced resets pending" to "Waiting for the first check."
+        else -> "No announced resets pending" to "Last checked $checked."
+    }
+}
 
 /** "in 3h", or "" once past. */
 fun resetCountdown(value: String?, now: Instant = Instant.now()): String {

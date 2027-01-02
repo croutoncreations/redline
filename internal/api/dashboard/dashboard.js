@@ -3105,7 +3105,8 @@ function showResetsPage() {
   $(active ? '#nav-resets' : '#nav-control').setAttribute('aria-current', 'page');
   $(active ? '#nav-control' : '#nav-resets').removeAttribute('aria-current');
   if (!active) return;
-  if ($('#accountSheet')?.open) $('#accountSheet').close();
+  // An open dialog would cover the page an alert asked for.
+  document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
   resets.show(location.hash);
 }
 $('#reset-dialog').addEventListener('close', () => resets.load());

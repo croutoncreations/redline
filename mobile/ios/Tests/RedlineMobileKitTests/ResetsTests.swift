@@ -109,6 +109,16 @@ final class ResetsTests: XCTestCase {
         XCTAssertEqual(reads, 6)
     }
 
+    func testPageAdmitsWhatItDoesNotKnow() async throws {
+        let failed = #"{"monitoring":true,"check_failed":true,"announced":{"pending":[],"recent":[]},"banked":{"available":[],"recent":[],"limited":true},"notices":[]}"#
+        let view = try MobileJSON.decode(ResetsView.self, from: failed)
+        XCTAssertEqual(view.emptyPending.title, "Could not check for announcements")
+        XCTAssertEqual(view.banked.limited, true)
+        let pending = try MobileJSON.decode(ResetsView.self, from: page())
+        XCTAssertFalse(pending.outdated(now: try XCTUnwrap(DisplayTime.date("2026-07-22T11:00:00Z"))))
+        XCTAssertTrue(pending.outdated(now: try XCTUnwrap(DisplayTime.date("2026-07-22T12:00:01Z"))))
+    }
+
     func testDemoFiresaleStartsAndStops() async throws {
         let model = ResetsModel(service: DemoService())
         await model.refresh()

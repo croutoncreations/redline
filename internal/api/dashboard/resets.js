@@ -13,7 +13,7 @@ window.createResets = ({ root, relative, shortTime, openSettings = null, onChang
   const KINDS = { full: 'Full', weekly: 'Weekly', session: '5-hour', fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet' };
   const providerNames = { claude: 'Claude', codex: 'Codex' };
   const open = new Set();
-  let data = null, failure = '', target = '', settled = false, markup = '', request = 0, working = false;
+  let data = null, failure = '', target = '', marked = '', settled = false, shown = false, markup = '', request = 0, working = false;
   root.dataset.tab = 'announced';
 
   const tag = status => { const [text, tone] = STATUS[status] || [status, '']; return `<span class="rs-tag ${tone}">${esc(text)}</span>`; };
@@ -34,7 +34,7 @@ window.createResets = ({ root, relative, shortTime, openSettings = null, onChang
     return feeds || links.length ? `<p class="rs-sub">${feeds ? `Reported by ${esc(feeds)}` : ''}${links.length ? `${feeds ? ' · ' : ''}Data: ${links.join(', ')}` : ''}</p>` : '';
   }
   function effect(value) {
-    return `<div class="rs-effect"><b>${value.affects_schedule ? 'Changing the schedule' : 'Not affecting scheduling'}${value.at ? ` · ${esc(timed(value.at))}` : ''}</b>${esc(value.detail || '')}</div>`;
+    return `<div class="rs-effect"><b>${value.affects_schedule ? 'Changing the schedule' : 'Not affecting scheduling'}</b>${value.at ? `<span>${esc(`${value.at_label || 'At'}: ${timed(value.at)}`)}</span>` : ''}${esc(value.detail || '')}</div>`;
   }
 
   function firesaleButton(item) {
@@ -42,11 +42,14 @@ window.createResets = ({ root, relative, shortTime, openSettings = null, onChang
     return item.can_start_firesale || running
       ? `<button type="button" class="rs-button ${running ? '' : 'primary'}" data-firesale="${running ? 'stop' : 'start'}" data-key="${esc(item.key)}" ${working ? 'disabled' : ''}>${running ? 'Stop' : 'Start'} firesale</button>` : '';
   }
+  // Between reads a deadline can pass; never show it as still ahead.
+  const passed = at => at && new Date(at) <= Date.now();
   function pendingCard(item) {
+    const late = passed(item.expected_by);
     return `<article class="rs-card" data-reset="${esc(item.key)}" tabindex="-1">
       <div class="rs-top"><span>${esc(item.product)}</span>${tag(item.status)}</div>
-      <h4>${item.expected_by ? `Expected by ${esc(shortTime(item.expected_by))}` : 'No time given'}</h4>
-      <p class="rs-sub">${item.expected_by ? `${esc(relative(item.expected_by))} · ` : ''}not confirmed for your account</p>
+      <h4>${late ? 'Deadline passed' : item.expected_by ? `Expected by ${esc(shortTime(item.expected_by))}` : 'No time given'}</h4>
+      <p class="rs-sub">${late ? `It was due ${esc(shortTime(item.expected_by))}. Checking for an update` : item.expected_by ? esc(relative(item.expected_by)) : ''}${item.expected_by ? ' · ' : ''}not confirmed for your account</p>
       ${quote(item)}${sources(item)}${effect(item.effect)}
       <div class="rs-actions">${firesaleButton(item)}${link(item.url, 'Read original post ↗', 'rs-button')}</div></article>`;
   }
@@ -72,10 +75,10 @@ window.createResets = ({ root, relative, shortTime, openSettings = null, onChang
     const lines = item.resets.map(reset => {
       const many = reset.count > 1 ? `${reset.count} × ` : '';
       const kind = KINDS[reset.kind] ? `${KINDS[reset.kind]} · ` : '';
-      return `<li>${esc(`${many}${kind}${reset.expires_at ? `Expires ${shortTime(reset.expires_at)}` : 'No expiry reported'}`)}${reset.note ? `<small>${esc(reset.note)}</small>` : ''}</li>`;
+      return `<li>${esc(`${many}${kind}${reset.expires_at ? `${passed(reset.expires_at) ? 'Expired' : 'Expires'} ${shortTime(reset.expires_at)}` : 'No expiry reported'}`)}${reset.note ? `<small>${esc(reset.note)}</small>` : ''}</li>`;
     }).join('');
     return `<article class="rs-card" data-banked="${esc(item.account)}">
-      <div class="rs-top"><span>${esc(accountName(item))}</span>${next ? `<span class="rs-tag ${soon ? 'warn' : ''}">Expires ${esc(relative(next))}</span>` : ''}</div>
+      <div class="rs-top"><span>${esc(accountName(item))}</span>${next ? `<span class="rs-tag ${soon ? 'warn' : ''}">${passed(next) ? 'Expired' : 'Expires'} ${esc(relative(next))}</span>` : ''}</div>
       <h4>${esc(item.title)}</h4><ul>${lines}</ul>${item.stale ? '<p class="rs-sub">From an older usage reading</p>' : ''}${effect(item.effect)}
       ${openSettings ? `<div class="rs-actions"><button type="button" class="rs-button" data-settings="${esc(item.account)}">Change expiry action</button></div>` : ''}</article>`;
   }
@@ -88,14 +91,15 @@ window.createResets = ({ root, relative, shortTime, openSettings = null, onChang
     else {
       const { announced, banked } = data;
       const held = banked.available.reduce((sum, item) => sum + item.count, 0);
-      const none = data.monitoring
-        ? empty('No announced resets pending', data.last_checked_at ? `Last checked ${relative(data.last_checked_at)}.` : 'Waiting for the first check.')
+      const none = data.check_failed
+        ? empty('Could not check for announcements', data.last_checked_at ? `Last successful check ${relative(data.last_checked_at)}.` : 'No check has succeeded yet.')
+        : data.monitoring ? empty('No announced resets pending', data.last_checked_at ? `Last checked ${relative(data.last_checked_at)}.` : 'Waiting for the first check.')
         : empty('Reset monitoring is off', 'Turn on reset_signals in the config file to see announcements.');
       const tab = (id, label, count) => `<button type="button" data-tab-button="${id}" aria-pressed="${root.dataset.tab === id}">${label}${count ? ` · ${count}` : ''}</button>`;
       next = `${failure ? `<p class="rs-error" role="alert">${esc(failure)}</p>` : ''}
         <div class="rs-tabs" role="group" aria-label="Kind of reset">${tab('announced', 'Announced', announced.pending.length)}${tab('banked', 'Banked', held)}</div>
         <div class="rs-columns"><section data-section="announced" aria-labelledby="rs-announced"><h2 id="rs-announced">Announced resets</h2><p class="rs-sub">Public posts about resets for everyone</p>
-          <h3>Pending</h3>${announced.pending.map(pendingCard).join('') || none}<h3>Recent</h3>${list(announced.recent.map(pastAnnouncement))}</section>
+          <h3>Pending</h3>${announced.pending.map(pendingCard).join('') + (data.check_failed && announced.pending.length ? none : '') || none}<h3>Recent</h3>${list(announced.recent.map(pastAnnouncement))}</section>
         <section data-section="banked" aria-labelledby="rs-banked"><h2 id="rs-banked">Banked resets</h2><p class="rs-sub">One-time resets held by your accounts</p>
           <h3>Available</h3>${banked.available.map(bankedCard).join('') || empty('No banked resets available', 'Resets granted to your accounts will appear here.')}
           <h3>Recent · 30 days</h3>${list(banked.recent.map(item => row(item.id, accountName(item), shortTime(item.at), item.status, `<p>${esc(item.detail)}</p>`)))}</section></div>`;
@@ -106,8 +110,9 @@ window.createResets = ({ root, relative, shortTime, openSettings = null, onChang
       const owner = focused?.closest('[data-reset]')?.dataset.reset;
       const selector = focused?.dataset.tabButton ? `[data-tab-button="${focused.dataset.tabButton}"]`
         : focused?.dataset.settings ? `[data-settings="${CSS.escape(focused.dataset.settings)}"]`
-        : owner ? `[data-reset="${CSS.escape(owner)}"] ${focused.matches('summary') ? 'summary' : focused.matches('[data-firesale]') ? '[data-firesale]' : 'a'}` : '';
+        : owner ? `[data-reset="${CSS.escape(owner)}"]${focused.matches('summary') ? ' summary' : focused.matches('[data-firesale]') ? ' [data-firesale]' : focused.matches('a') ? ` a[href="${CSS.escape(focused.getAttribute('href'))}"]` : ''}` : '';
       root.innerHTML = markup = next;
+      mark();
       if (selector) root.querySelector(selector)?.focus({ preventScroll: true });
     }
     reveal();
@@ -117,9 +122,11 @@ window.createResets = ({ root, relative, shortTime, openSettings = null, onChang
   // the page can predate it, so the target is kept until a fresh read.
   function reveal() {
     if (!target || !data || root.closest('[hidden]')) return;
+    // While reads fail, reveal what is on hand once rather than at every redraw.
+    if (shown && !settled) return;
+    shown = true;
     const wanted = target;
     if (settled) target = '';
-    root.querySelectorAll('.rs-target').forEach(el => el.classList.remove('rs-target'));
     if (wanted === 'banked' || wanted === 'announced') {
       selectTab(wanted);
       // With one section at a time, switching already shows it from the top.
@@ -130,38 +137,47 @@ window.createResets = ({ root, relative, shortTime, openSettings = null, onChang
     const el = root.querySelector(`[data-section="announced"] [data-reset="${CSS.escape(wanted)}"]`);
     if (!el) return;
     if (el.tagName === 'DETAILS') { open.add(wanted); el.open = true; }
-    el.classList.add('rs-target');
+    marked = wanted; mark();
     el.scrollIntoView({ block: 'nearest' });
     (el.querySelector('summary') || el).focus({ preventScroll: true });
+  }
+  // A redraw replaces the element, so the highlight is kept by key.
+  function mark() {
+    root.querySelectorAll('.rs-target').forEach(el => el.classList.remove('rs-target'));
+    if (marked) root.querySelector(`[data-section="announced"] [data-reset="${CSS.escape(marked)}"]`)?.classList.add('rs-target');
   }
   function selectTab(name) {
     root.dataset.tab = name;
     root.querySelectorAll('[data-tab-button]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tabButton === name)));
   }
 
+  async function read(response) {
+    const body = await response.json().catch(() => null);
+    if (!response.ok || !body) throw new Error(body?.error || `HTTP ${response.status}`);
+    return body;
+  }
   async function load() {
     const id = ++request;
     try {
       const response = await fetch('/v1/resets', { headers: { Accept: 'application/json' } });
-      const body = await response.json();
-      if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+      const body = await read(response);
       if (id !== request) return;
-      data = body; failure = '';
+      data = body; failure = ''; settled = true;
     } catch (error) {
       if (id !== request) return;
       failure = `Could not refresh resets: ${error.message}`;
     }
-    settled = true;
     draw(); onChange(data);
   }
   async function firesale(button) {
+    if (working) return;
     const action = button.dataset.firesale;
     if (!window.confirm(action === 'start' ? 'Start a firesale? Queued jobs on the accounts this reset covers can start right away.' : 'Stop this firesale? Jobs already running will continue.')) return;
     working = true; button.disabled = true;
     let problem = '';
     try {
       const response = await fetch('/v1/reset-signals/firesale', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ announcement_key: button.dataset.key, action }) });
-      if (!response.ok) throw new Error((await response.json()).error || `HTTP ${response.status}`);
+      await read(response);
     } catch (error) { problem = `Could not ${action} the firesale: ${error.message}`; }
     working = false;
     await load();
@@ -185,7 +201,11 @@ window.createResets = ({ root, relative, shortTime, openSettings = null, onChang
   let pendingKeys = '';
   draw(); load();
   setInterval(() => { if (!document.hidden) load(); }, 5 * 60e3);
-  setInterval(() => { if (!document.hidden && !root.closest('[hidden]')) draw(); }, 30e3);
+  setInterval(() => {
+    if (document.hidden || root.closest('[hidden]')) return;
+    draw();
+    if (data?.announced.pending.some(item => passed(item.expected_by)) || data?.banked.available.some(item => item.resets.some(reset => passed(reset.expires_at)))) load();
+  }, 30e3);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
   return {
     load,
@@ -193,7 +213,8 @@ window.createResets = ({ root, relative, shortTime, openSettings = null, onChang
     show(hash) {
       const raw = hash.split('/').slice(1).join('/');
       try { target = decodeURIComponent(raw); } catch { target = ''; }
-      settled = false;
+      settled = shown = false; marked = '';
+      if (!target) selectTab('announced');
       draw(); load();
     },
     // Live dashboard updates are frequent; only a changed reset needs a read.
