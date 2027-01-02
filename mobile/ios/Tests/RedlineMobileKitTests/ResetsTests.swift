@@ -121,9 +121,12 @@ final class ResetsTests: XCTestCase {
         let model = ResetsModel(service: source)
         await model.refresh()
         let late = try XCTUnwrap(DisplayTime.date("2026-07-22T12:00:01Z"))
+        await source.fail(fetch: Refused())
+        await model.refreshIfOutdated(now: late)
+        await source.fail()
         for _ in 0..<3 { await model.refreshIfOutdated(now: late) }
         let reads = await source.reads
-        XCTAssertEqual(reads, 2)
+        XCTAssertEqual(reads, 3)
     }
 
     func testDemoFiresaleStartsAndStops() async throws {

@@ -35,7 +35,7 @@ type ResetAnnouncementRecord struct {
 func (d *DB) ResetAnnouncementHistory(ctx context.Context, limit int) ([]ResetAnnouncementRecord, error) {
 	rows, err := d.db.QueryContext(ctx, `SELECT kind, first_seen_at, last_seen_at, withdrawn_at, answered_at, payload_json FROM reset_announcements
 WHERE announcement_key IN (SELECT announcement_key FROM reset_announcements GROUP BY announcement_key ORDER BY MIN(first_seen_at) DESC LIMIT ?)
-ORDER BY announcement_key, kind=? DESC, last_seen_at DESC, `+rankSQL("kind")+` DESC`, limit, resetsignal.KindCompleted)
+ORDER BY announcement_key, withdrawn_at IS NOT NULL, kind=? DESC, last_seen_at DESC, `+rankSQL("kind")+` DESC`, limit, resetsignal.KindCompleted)
 	if err != nil {
 		return nil, fmt.Errorf("list reset announcements: %w", err)
 	}
@@ -61,7 +61,9 @@ ORDER BY announcement_key, kind=? DESC, last_seen_at DESC, `+rankSQL("kind")+` D
 		if err != nil {
 			return nil, err
 		}
-		if len(records) == 0 || records[len(records)-1].Announcement.Key != a.Key {
+		// Rows still standing come first, so the first row decides the outcome.
+		leads := len(records) == 0 || records[len(records)-1].Announcement.Key != a.Key
+		if leads {
 			records = append(records, ResetAnnouncementRecord{Announcement: a, FirstSeenAt: firstSeen, LastSeenAt: lastSeen})
 		}
 		r := &records[len(records)-1]
@@ -72,7 +74,9 @@ ORDER BY announcement_key, kind=? DESC, last_seen_at DESC, `+rankSQL("kind")+` D
 			r.LastSeenAt = lastSeen
 		}
 		if kind == resetsignal.KindCompleted {
-			r.CompletedAt = &firstSeen
+			if leads || !withdrawn.Valid {
+				r.CompletedAt = &firstSeen
+			}
 		} else if r.CompletedAt != nil {
 			r.PromisedFirst = r.PromisedFirst || firstSeen.Before(*r.CompletedAt)
 			if r.Announcement.WindowEnd == nil {
@@ -83,7 +87,7 @@ ORDER BY announcement_key, kind=? DESC, last_seen_at DESC, `+rankSQL("kind")+` D
 			raw sql.NullString
 			at  **time.Time
 		}{{withdrawn, &r.WithdrawnAt}, {answered, &r.AnsweredAt}} {
-			if outcome.raw.Valid {
+			if outcome.raw.Valid && (leads || outcome.at != &r.WithdrawnAt) {
 				at, err := parseStoredTime(outcome.raw.String)
 				if err != nil {
 					return nil, err
@@ -218,6 +222,24 @@ func maxTime(a, b time.Time) time.Time {
 		return a
 	}
 	return b
+}
+
+// BankedResetSeenNear finds a reset in the readings around a time. History is
+// sampled, so a reset granted and spent within an hour may not be in it.
+func (d *DB) BankedResetSeenNear(ctx context.Context, account, provider, resetID string, at time.Time, appServerOnly bool) (*ObservedBankedReset, error) {
+	readings, err := d.bankedReadings(ctx, appServerOnly, `provider_account_id=? AND provider=? AND observed_at>=? AND observed_at<=?`,
+		account, provider, formatTime(at.Add(-2*time.Hour)), formatTime(at.Add(10*time.Minute)))
+	if err != nil {
+		return nil, err
+	}
+	for i := len(readings) - 1; i >= 0; i-- {
+		for _, reset := range readings[i].resets {
+			if reset.ID == resetID {
+				return &ObservedBankedReset{Reset: reset, LastSeenAt: readings[i].at, MissingAt: &at}, nil
+			}
+		}
+	}
+	return nil, nil
 }
 
 // bankedReading is one usage reading that said which resets are held.

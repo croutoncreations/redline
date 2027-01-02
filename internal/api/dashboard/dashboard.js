@@ -443,7 +443,7 @@ async function considerFirstRun(data) {
   renderGettingStarted(data);
   if (onboardingEvaluated) return;
   onboardingEvaluated = true;
-  if (!recordRoute() && !data.tasks.length && !profiles.length && !onboardingStorage.get('dismissed') && !onboardingStorage.get('completed')) await openOnboarding(1);
+  if (!recordRoute() && !location.hash.startsWith('#Resets') && !data.tasks.length && !profiles.length && !onboardingStorage.get('dismissed') && !onboardingStorage.get('completed')) await openOnboarding(1);
 }
 // name is the window's accessible name when the visible label does not say
 // which window it is (a Duet balance such as "$5.00 left").
@@ -2842,7 +2842,7 @@ document.addEventListener('visibilitychange', connectLive);
 window.addEventListener('pagehide', disconnectLive);
 window.addEventListener('pageshow', connectLive);
 
-$('#refresh').addEventListener('click',() => refresh());
+$('#refresh').addEventListener('click',() => { refresh(); resets.load(); });
 $('#new-task').addEventListener('click',async () => {
   try {
     await loadProfiles(true);

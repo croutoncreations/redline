@@ -106,8 +106,12 @@ fun ResetsScreen(state: ResetsUiState, target: String, request: Int, onClose: ()
     var reread by remember { mutableStateOf(emptyList<String>()) }
     LaunchedEffect(minute) {
         val late = view?.outdated().orEmpty()
-        if (late.isNotEmpty() && late != reread) { reread = late; onRefresh() }
+        if (late.isNotEmpty() && late != reread) onRefresh()
     }
+    // Only an answer settles a passed deadline; a failed read is tried again.
+    val answersAtStart = remember { state.answers }
+    LaunchedEffect(state.answers) { if (state.answers != answersAtStart) reread = view?.outdated().orEmpty() }
+    LaunchedEffect(target, request) { if (target == "banked") list.scrollToItem(0) }
 
     var revealed by rememberSaveable(target, request) { mutableStateOf(false) }
     val openedAt = rememberSaveable(target, request) { state.answers }

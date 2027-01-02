@@ -231,12 +231,7 @@ func announcedResetStatus(record store.ResetAnnouncementRecord, all []store.Rese
 		return "withdrawn", state.LastPollAt, false
 	}
 	if a.Kind == resetsignal.KindCompleted {
-		at := record.CompletedAt
-		if a.PublishedAt != nil && !record.PromisedFirst {
-			// Nothing was promised first, so the post itself is the report.
-			at = a.PublishedAt
-		}
-		return "completed", at, false
+		return "completed", completedAt(record), false
 	}
 	if record.AnsweredAt != nil {
 		return "superseded", record.AnsweredAt, false
@@ -246,7 +241,10 @@ func announcedResetStatus(record store.ResetAnnouncementRecord, all []store.Rese
 		if b.Kind != resetsignal.KindCompleted || other.WithdrawnAt != nil || b.ProviderName() != a.ProviderName() {
 			continue
 		}
-		if at := announcedAt(other); answersReset(record, at, b.Pools) {
+		if state.Report != nil && resetsignal.AnnouncementRetracted(*state.Report, b) {
+			continue
+		}
+		if at := *completedAt(other); answersReset(record, at, b.Pools) {
 			return "superseded", &at, false
 		}
 	}
@@ -269,6 +267,18 @@ func answersReset(record store.ResetAnnouncementRecord, at time.Time, pools []st
 		until = *due
 	}
 	return samePools(record.Announcement.Pools, pools) && at.After(announced) && at.Before(until.Add(laterCompletionWindow))
+}
+
+// completedAt is when a completion was reported: the post's own time, unless
+// the same post promised the reset first and was later marked complete.
+func completedAt(record store.ResetAnnouncementRecord) *time.Time {
+	if at := record.Announcement.PublishedAt; at != nil && !record.PromisedFirst {
+		return at
+	}
+	if record.CompletedAt != nil {
+		return record.CompletedAt
+	}
+	return &record.LastSeenAt
 }
 
 func announcedAt(record store.ResetAnnouncementRecord) time.Time {
@@ -340,6 +350,18 @@ func (s *Server) addBankedResets(ctx context.Context, response *resetsResponse) 
 		if err != nil {
 			return err
 		}
+		for _, r := range completed {
+			if _, known := history[r.ResetID]; known || !scoped || r.CompletedAt == nil || now.Sub(*r.CompletedAt) > resetHistoryWindow {
+				continue
+			}
+			seen, err := s.store.BankedResetSeenNear(ctx, id, provider.Provider, r.ResetID, *r.CompletedAt, scoped)
+			if err != nil {
+				return err
+			}
+			if seen != nil {
+				history[r.ResetID] = *seen
+			}
+		}
 		for _, past := range pastBankedResets(history, completed, now, scoped) {
 			// Two accounts can share a login, and so a reset.
 			past.ID = id + ":" + past.ID
@@ -399,11 +421,18 @@ func (s *Server) availableBankedResets(ctx context.Context, id string, provider 
 	// The provider's count wins when its details do not add up to it.
 	if snapshot.BankedResets != nil && *snapshot.BankedResets != listed {
 		account.Resets, account.Count, held, kinds = []bankedResetEntry{}, *snapshot.BankedResets, 0, map[string]bool{}
-		if redeemedSince(completed, snapshot.ObservedAt) {
-			account.Count--
+		for _, r := range completed {
+			if redeemedSince([]store.BankedResetRedemption{r}, snapshot.ObservedAt) {
+				account.Count--
+			}
+		}
+		// The soonest deadline can belong to a reset the provider did not list.
+		expiries := snapshot.BankedResetsExpiries
+		if soonest := snapshot.BankedResetsExpireAt; soonest != nil && !slices.ContainsFunc(expiries, soonest.Equal) {
+			expiries = append([]time.Time{*soonest}, expiries...)
 		}
 		dated := 0
-		for _, at := range snapshot.BankedResetsExpiries {
+		for _, at := range expiries {
 			if !at.After(now) {
 				account.Count--
 				continue

@@ -1651,6 +1651,8 @@ function showResetsRoute(event) {
   if (location.hash.split('/')[0] === '#Resets') {
     const entering = activeTab !== 'resets';
     document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
+    actionSheetCloser?.();
+    if (openModal) closeRunConfirm();
     switchTab('resets');
     // The link that led here is now hidden; move focus with the page.
     if (event && entering) $('#m-resets-title').focus({preventScroll: true});

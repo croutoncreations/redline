@@ -229,6 +229,83 @@ func TestResetsPageAdmitsFailedChecks(t *testing.T) {
 	}
 }
 
+func TestBankedFallbackKeepsAggregateDeadlineAndCountsEveryRedemption(t *testing.T) {
+	s, _, _ := redemptionServer(t, "claude")
+	now := s.now()
+	soonest, count := now.Add(24*time.Hour), 3
+	snapshot := decision.UsageSnapshot{Account: "main", Provider: "claude", ObservedAt: now.Add(-time.Hour), BankedResets: &count, BankedResetsExpireAt: &soonest}
+	first, second := now.Add(-20*time.Minute), now.Add(-10*time.Minute)
+	completed := []store.BankedResetRedemption{{ResetID: "a", CompletedAt: &first}, {ResetID: "b", CompletedAt: &second}}
+	account, held, err := s.availableBankedResets(t.Context(), "main", s.config.Providers["main"], snapshot, completed, false)
+	if err != nil || !held || account.Count != 1 || len(account.Resets) != 1 || account.Resets[0].ExpiresAt == nil || !account.Resets[0].ExpiresAt.Equal(soonest) {
+		t.Fatalf("account=%+v held=%v err=%v", account, held, err)
+	}
+}
+
+func TestResetsPageKeepsCompletionWithdrawnWhenItsPromiseReturns(t *testing.T) {
+	s, db, _ := liveServer(t)
+	now := s.now()
+	published, due := now.Add(-5*time.Hour), now.Add(time.Hour)
+	a := resetsignal.Announcement{Key: "announcement:1", PublishedAt: &published}
+	observe := func(kind resetsignal.Kind, due *time.Time, at time.Time) {
+		t.Helper()
+		a.Kind, a.WindowEnd = kind, due
+		if _, err := db.ObserveResetAnnouncement(t.Context(), a, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	observe(resetsignal.KindPromised, &due, now.Add(-4*time.Hour))
+	// Completing a promise also answers another promise made after it.
+	other := a
+	later := now.Add(-3 * time.Hour)
+	other.Key, other.Kind, other.PublishedAt, other.WindowEnd = "announcement:2", resetsignal.KindPromised, &later, &due
+	if _, err := db.ObserveResetAnnouncement(t.Context(), other, later); err != nil {
+		t.Fatal(err)
+	}
+	observe(resetsignal.KindCompleted, nil, now.Add(-2*time.Hour))
+	if got := readResets(t, s, "/v1/resets").Announced; len(got.Pending) != 0 || len(got.Recent) != 2 {
+		t.Fatalf("after completion: %+v", got)
+	}
+	if err := db.MarkResetWithdrawn(t.Context(), a.Key, now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	observe(resetsignal.KindPromised, &due, now)
+	if got := readResets(t, s, "/v1/resets").Announced; len(got.Pending) != 2 {
+		t.Fatalf("after the promise returned: %+v", got)
+	}
+}
+
+func TestScopedResetsKeepBriefRedemptions(t *testing.T) {
+	s, db, _ := liveServer(t)
+	s.config.Providers["work"] = config.Provider{Provider: "codex", CodexAppServer: true}
+	hour := s.now().Add(-5 * time.Hour)
+	for _, reading := range []struct {
+		minute int
+		held   bool
+	}{{-5, false}, {10, true}, {15, false}, {55, false}} {
+		snapshot := decision.UsageSnapshot{Account: "work", Provider: "codex", Source: "native", CodexAppServer: true, ObservedAt: hour.Add(time.Duration(reading.minute) * time.Minute), Weekly: decision.UsageWindow{Remaining: .4, ResetsAt: s.now()}}
+		var details []decision.BankedReset
+		if reading.held {
+			details = []decision.BankedReset{{ID: "brief", ResetsLeft: 1}}
+		}
+		snapshot.ApplyBankedResets(&decision.BankedResets{Available: len(details), Details: details})
+		if err := db.SaveSnapshot(t.Context(), snapshot, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	used := hour.Add(12 * time.Minute)
+	attempt, err := db.BeginBankedResetRedemption(t.Context(), store.BankedResetRedemption{ProviderAccountID: "work", ResetID: "brief", RequestID: "r", Trigger: "manual", CreatedAt: used})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CompleteBankedResetRedemption(t.Context(), attempt.ID, "redeemed", "", "", used); err != nil {
+		t.Fatal(err)
+	}
+	if got := readResets(t, s, "/v1/ios/resets").Banked.Recent; len(got) != 1 || got[0].Status != "redeemed" {
+		t.Fatalf("recent = %+v", got)
+	}
+}
+
 func TestPastBankedResetsCountsALaggingRedemptionOnce(t *testing.T) {
 	now := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
 	expires := now.Add(-time.Hour)

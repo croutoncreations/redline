@@ -147,6 +147,7 @@ func (s *Server) pollResetSignals(ctx context.Context, provider string) error {
 	}
 	var allowed []resetsignal.Source
 	var results []resetsignal.SourceResult
+	answered := false
 	for _, source := range sources {
 		if next := s.resetNextRead[source.Name]; next.After(s.now()) {
 			deferred, failed := s.resetDeferred[source.Name]
@@ -164,6 +165,7 @@ func (s *Server) pollResetSignals(ctx context.Context, provider string) error {
 		fresh := resetsignal.FetchAll(ctx, s.resetSignalFetcher, allowed)
 		for i, result := range fresh {
 			if result.Error == nil {
+				answered = true
 				delete(s.resetDeferred, allowed[i].Name)
 				if interval := allowed[i].MinInterval; interval > 0 {
 					s.resetNextRead[allowed[i].Name] = s.now().Add(interval)
@@ -207,7 +209,8 @@ func (s *Server) pollResetSignals(ctx context.Context, provider string) error {
 			state.Errors = append(state.Errors, result.Error.Feed+": "+result.Error.Code+": "+result.Error.Message)
 		}
 	}
-	if len(state.Errors) < len(sources) {
+	// With nothing failing, every tracker not asked was read recently enough.
+	if answered || len(state.Errors) == 0 {
 		state.LastSuccessAt = &now
 	} else {
 		s.resetSignalMu.Lock()

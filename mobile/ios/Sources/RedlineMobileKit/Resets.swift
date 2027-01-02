@@ -205,7 +205,9 @@ public final class ResetsModel {
     /// Called with every usage reading, which is often: resets change rarely,
     /// so reread only when usage names a different one or the page is old.
     public func refresh(for usage: UsageView?, now: Date = Date()) async {
-        let current = (usage?.providers ?? []).compactMap { account in account.pendingReset.map { "\(account.id) \($0.expectedBy)" } }
+        let current = (usage?.providers ?? []).map { account in
+            ([account.id, account.pendingReset?.expectedBy ?? "", "\(account.resetCredits?.available ?? 0)"] + (account.resetCredits?.expiries ?? [])).joined(separator: " ")
+        }
         if current == signature, let loadedAt, now.timeIntervalSince(loadedAt) < 300 { return }
         // Only an answer settles it, so a failed read is retried at the next poll.
         guard active, !working else { return }
@@ -214,9 +216,9 @@ public final class ResetsModel {
     /// Rereads once as a deadline passes, not at every tick after it.
     public func refreshIfOutdated(now: Date) async {
         let late = view?.outdated(now: now) ?? []
-        guard !late.isEmpty, late != reread else { return }
-        reread = late
-        await refresh()
+        guard !late.isEmpty, late != reread, active, !working else { return }
+        // Only an answer settles it, so a failed read is tried again.
+        if await load() { reread = view?.outdated(now: now) ?? [] }
     }
     public func firesale(_ reset: AnnouncedReset, _ operation: NotificationOperation) async {
         guard active, !working, operation != .queue else { return }

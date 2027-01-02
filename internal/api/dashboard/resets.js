@@ -151,6 +151,7 @@ window.createResets = ({ root, relative, shortTime, openSettings = null, onChang
     root.querySelectorAll('[data-tab-button]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tabButton === name)));
   }
 
+  const late = () => JSON.stringify([...(data?.announced.pending || []).map(item => item.expected_by), ...(data?.banked.available || []).flatMap(item => item.resets.map(reset => reset.expires_at))].filter(passed));
   async function read(response) {
     const body = await response.json().catch(() => null);
     if (!response.ok || !body) throw new Error(body?.error || `HTTP ${response.status}`);
@@ -162,7 +163,7 @@ window.createResets = ({ root, relative, shortTime, openSettings = null, onChang
       const response = await fetch('/v1/resets', { headers: { Accept: 'application/json' } });
       const body = await read(response);
       if (id !== request) return;
-      data = body; failure = ''; settled = true;
+      data = body; failure = ''; settled = true; reread = late();
     } catch (error) {
       if (id !== request) return;
       failure = `Could not refresh resets: ${error.message}`;
@@ -206,9 +207,9 @@ window.createResets = ({ root, relative, shortTime, openSettings = null, onChang
   setInterval(() => {
     if (document.hidden || root.closest('[hidden]')) return;
     draw();
-    // Reread once as each deadline passes, not on every tick after it.
-    const late = JSON.stringify([...(data?.announced.pending || []).map(item => item.expected_by), ...(data?.banked.available || []).flatMap(item => item.resets.map(reset => reset.expires_at))].filter(passed));
-    if (late !== '[]' && late !== reread) { reread = late; load(); }
+    // Reread until an answer covers each passed deadline, not on every tick after.
+    const now = late();
+    if (now !== '[]' && now !== reread) load();
   }, 30e3);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
   return {
@@ -223,7 +224,7 @@ window.createResets = ({ root, relative, shortTime, openSettings = null, onChang
     },
     // Live dashboard updates are frequent; only a changed reset needs a read.
     dashboard(latest) {
-      const keys = JSON.stringify((latest.providers || []).map(p => [p.id, p.pending_reset?.announcement_key, p.pending_reset?.expected_by, p.pending_reset?.firesale, p.snapshot?.banked_resets]));
+      const keys = JSON.stringify((latest.providers || []).map(p => [p.id, p.pending_reset?.announcement_key, p.pending_reset?.expected_by, p.pending_reset?.firesale, p.snapshot?.banked_resets, p.snapshot?.banked_resets_expire_at]));
       if (pendingKeys && keys !== pendingKeys) load();
       pendingKeys = keys;
     },

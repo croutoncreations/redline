@@ -372,8 +372,8 @@ class MainActivity : ComponentActivity() {
                     resetsModel.refresh()
                 }
             }
-            // Live usage names a new or changed announcement before a resume does.
-            LaunchedEffect(providers.map { listOf(it.id, it.pendingReset?.expectedBy, it.pendingReset?.firesale) }) {
+            // Live usage names a new or changed announcement or banked reset before a resume does.
+            LaunchedEffect(providers.map { listOf(it.id, it.pendingReset?.expectedBy, it.pendingReset?.firesale, it.resetCredits?.available, it.resetCredits?.expiries) }) {
                 if (usageState.view != null) resetsModel.refresh()
             }
 
@@ -458,8 +458,12 @@ class MainActivity : ComponentActivity() {
                                 accountsOpen = true
                             }),
                             accountSelection = accountSelection,
-                            resetBanner = visibleNotices(resetsState.view?.notices.orEmpty(), dismissedResets)
-                                .takeIf { it.isNotEmpty() }?.let { resetBannerText(it) },
+                            resetBanner = run {
+                                // A notice lapses at its deadline even when nothing else changes.
+                                MinuteTick().value
+                                visibleNotices(resetsState.view?.notices.orEmpty(), dismissedResets)
+                                    .takeIf { it.isNotEmpty() }?.let { resetBannerText(it) }
+                            },
                             onDismissResets = {
                                 dismissedResets = dismissNotices(dismissedResets, resetsState.view?.notices.orEmpty())
                                 if (!inDemo) display.dismissedResets = dismissedResets

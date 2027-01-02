@@ -85,7 +85,9 @@ final class AppModel {
             // UI tests cannot deliver a push; this stands in for tapping one.
             if arguments.contains("--demo-reset-alert") {
                 Task { @MainActor in
-                    try? await Task.sleep(for: .seconds(12))
+                    // The task list loads when its sheet opens, so the alert always finds it up.
+                    while taskData == nil { try? await Task.sleep(for: .milliseconds(200)) }
+                    try? await Task.sleep(for: .seconds(2))
                     PushState.shared.openedResets = "demo-missed"; PushState.shared.opened = ("reset", UUID())
                 }
             }
