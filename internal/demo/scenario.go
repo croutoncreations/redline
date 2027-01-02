@@ -162,6 +162,7 @@ func Scenarios() []Scenario {
 		{"multi-account", "Three synthetic Claude accounts (one stale) and Codex, for the accounts carousel"},
 		{"api-credits", "Claude and Codex plus a synthetic OpenAI API credits account two days from expiry"},
 		{"claude-credits", "Claude and Codex plus a synthetic Claude API credits account two days from expiry"},
+		{"resets", "Pending and past announced resets, and banked resets close to expiry"},
 	}
 }
 
@@ -271,6 +272,11 @@ func fixtureConfig(root, scenario, provider string) config.Config {
 			WindowWeeklyCost: .05, Policy: "standard",
 			APICredits: &config.APICredits{OrganizationID: "00000000-0000-4000-8000-00000000c1a0"}}
 	}
+	if scenario == "resets" {
+		claude := providers["claude-main"]
+		claude.BankedResets = config.BankedResets{OnExpiry: "redeem", RedeemLead: "1h"}
+		providers["claude-main"] = claude
+	}
 	managed := make(map[string]bool, len(providers))
 	for id := range providers {
 		managed[id] = true
@@ -282,6 +288,8 @@ func fixtureConfig(root, scenario, provider string) config.Config {
 		ActivePolicy: "standard", MaxSnapshotAge: "15m", DemoScenario: label,
 		Scheduler:    config.Scheduler{Enabled: true, PollInterval: "5m"},
 		UsageMonitor: config.UsageMonitor{Enabled: false},
+		// Demo servers never start the polling loop, so this contacts nothing.
+		ResetSignals: config.ResetSignals{Enabled: scenario == "resets"},
 		Providers:    providers,
 		Policies: map[string]config.Policy{
 			"standard": standardPolicy(scenario, &pace, &firesale),
@@ -406,6 +414,11 @@ func fixtureSnapshots(now time.Time) map[string]decision.UsageSnapshot {
 }
 
 func seed(ctx context.Context, env *Environment, scenario, provider string, now time.Time) error {
+	if scenario == "resets" {
+		if err := seedResets(ctx, env, now); err != nil {
+			return err
+		}
+	}
 	for account, snapshot := range env.Snapshots {
 		// Usage is stored per account; the map key is the account id.
 		snapshot.Account = account
