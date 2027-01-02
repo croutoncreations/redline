@@ -117,7 +117,7 @@ func (t *RelayTransport) Wake(ctx context.Context, wake Wake) error {
 		}
 		for _, candidate := range []string{body.Code, code, nested.Code} {
 			// Only a code listed here is repeated; other response text is not.
-			if remedy, known := relayCodeRemedies[candidate]; known {
+			if remedy, known := relayCodeRemedy(wake.Provider, candidate); known {
 				detail = fmt.Sprintf("HTTP %d (%s): %s", response.StatusCode, candidate, remedy)
 				break
 			}
@@ -158,14 +158,33 @@ func (t *RelayTransport) backOff(provider string, status int) error {
 	return err
 }
 
+// relayCodeRemedy explains a code for the provider that was being woken: the
+// bundled relay reports FCM and APNs failures with the same upstream codes.
+func relayCodeRemedy(provider, code string) (string, bool) {
+	if strings.HasPrefix(provider, "apns") {
+		if remedy, known := apnsCodeRemedies[code]; known {
+			return remedy, true
+		}
+	}
+	remedy, known := relayCodeRemedies[code]
+	return remedy, known
+}
+
 // relayCodeRemedies covers the fixed error codes of the bundled relay.
 var relayCodeRemedies = map[string]string{
 	"unauthorized":              "the relay rejected the shared secret; check that the SHA-256 digest of the secret in push.auth_token_file is listed in the relay's PUSH_AUTH_TOKENS (restart Redline after changing the file)",
 	"invalid_request":           "the relay rejected the wake payload; check that the relay and Redline versions are compatible",
-	"unsupported_provider":      "the relay does not support this registration's provider (the bundled relay accepts only fcm)",
+	"unsupported_provider":      "the relay does not support this registration's provider; update the relay to a version that accepts fcm, apns and apns_sandbox",
 	"push_upstream_auth":        "the relay could not authenticate to FCM; check its FCM_SERVICE_ACCOUNT_JSON and FCM_PROJECT_ID secrets",
 	"push_upstream_unavailable": "FCM is unreachable or rate limiting the relay; this wake is not retried",
 	"push_upstream_error":       "the relay got an unexpected answer from FCM; check its FCM_PROJECT_ID secret and its logs",
+}
+
+// apnsCodeRemedies replaces the FCM wording above for APNs wakes.
+var apnsCodeRemedies = map[string]string{
+	"push_upstream_auth":        "APNs refused the relay's credentials; check its APNS_AUTH_KEY_P8, APNS_KEY_ID and APNS_TEAM_ID secrets",
+	"push_upstream_unavailable": "APNs is unavailable or rate limiting the relay; this wake is not retried",
+	"push_upstream_error":       "the relay could not send through APNs; check that the relay can reach APNs, its APNS_AUTH_KEY_P8 and APNS_TOPIC secrets, that the token matches the APNs environment, and the relay logs",
 }
 
 // statusRemedy applies when the response carries no code listed above.
