@@ -224,6 +224,36 @@ func TestCursorMonthlyPoolKeepsAReserve(t *testing.T) {
 	assertCursorRejection(t, result, "opus-task", "model:other_models:monthly reserve is protected")
 }
 
+// The floor is not released before the reset as a 5-hour reserve is: going past
+// a monthly pool is billed.
+func TestCursorMonthlyPoolKeepsItsReserveJustBeforeTheReset(t *testing.T) {
+	server, db := newCursorServer(t, cursorLimitsCard(5, 95, 5, time.Minute))
+	createCursorCandidate(t, db, "cursor-opus", "claude-opus-5-5-high", "opus-task", 100)
+
+	result := postJSON[cursorEvaluation](t, server.URL+"/v1/scheduler/evaluate", map[string]any{"provider_account_id": "cursor-main"})
+	if result.SelectedTask != nil || result.Result.ReserveReleased != "" {
+		t.Fatalf("selected %#v, released %q", result.SelectedTask, result.Result.ReserveReleased)
+	}
+	assertCursorRejection(t, result, "opus-task", "model:other_models:monthly reserve is protected")
+}
+
+// Nor is what is left of a month used up: a pool above its floor but ahead of
+// pace still waits.
+func TestCursorMonthlyPoolIsNotUsedUpBeforeTheReset(t *testing.T) {
+	server, db := newCursorServer(t, cursorLimitsCard(70, 70, 70, time.Minute))
+	createCursorCandidate(t, db, "cursor-opus", "claude-opus-5-5-high", "opus-task", 100)
+
+	result := postJSON[cursorEvaluation](t, server.URL+"/v1/scheduler/evaluate", map[string]any{"provider_account_id": "cursor-main"})
+	if strings.Contains(result.Result.Reason, "using what is left") || result.Result.ReserveReleased != "" {
+		t.Fatalf("result = %#v", result.Result)
+	}
+	for _, pool := range result.Result.PoolResults {
+		if strings.Contains(pool.Reason, "using what is left") {
+			t.Fatalf("pool = %+v", pool)
+		}
+	}
+}
+
 // A manual firesale overrides pacing for the account's monthly pools too: a
 // pool that is only ahead of pace releases its work. Its reserve still holds.
 func TestCursorManualFiresaleOverridesMonthlyPoolPace(t *testing.T) {

@@ -68,7 +68,7 @@ and [Claude Duet on macOS](profiles-and-tasks.md#claude-duet-on-macos).
 and `redline account edit <id>` accept
 `--weekly-policy session_only` and `--session-reserve 0.50` for Claude seats without
 a reported weekly cap. The reserve protects that fraction of every 5-hour window
-(`[0,1)`, default 0.50); it requires `session_only`. Other policy values are rejected;
+(`[0,1)`, default 0.50), also just before a reset; it requires `session_only`. Other policy values are rejected;
 `--weekly-policy ''` restores the default hold and clears a saved session reserve.
 Account changes apply to the running service immediately; no restart is needed.
 
@@ -273,7 +273,9 @@ redline later --tier expiring --json "sweep the docs for stale flags"
 `later` accepts `--tier firesale` and the optional `--firesale-interval` flag, like `task add`.
 It queues free text as a one-off task using `--profile auto` resolution. It never dispatches
 and never bypasses limits: the task starts in a fresh harness session only when the provider is
-behind pace (or near expiry for `--tier expiring`) and above its reserve. A task created with
+behind pace (or near expiry for `--tier expiring`) and above its reserve
+([released shortly before a reset](scheduling.md#releasing-the-reserve-before-a-reset)), or just before the
+weekly reset when something is left. A task created with
 `--tier firesale` waits for the policy's firesale trigger, not the standard surplus threshold.
 If no profile matches, it fails closed unless `--default-profile ID --allow-default-profile` is
 passed explicitly; the text output warns that the fallback may target another repository. Hooks should pass untrusted

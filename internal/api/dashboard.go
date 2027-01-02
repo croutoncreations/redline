@@ -180,10 +180,14 @@ func accountStatus(item dashboardProvider) string {
 }
 
 type dashboardScheduling struct {
-	RollingReserve float64                  `json:"rolling_reserve"`
-	TriggerMargin  float64                  `json:"trigger_margin"`
-	PaceGapTrigger *float64                 `json:"pace_gap_trigger,omitempty"`
-	PaceThresholds []dashboardPaceThreshold `json:"pace_thresholds"`
+	// RollingReserve is the reserve in force now, which every client draws as
+	// the line Redline stops at: zero while it is released. ReserveReleased
+	// says why. The configured value stays in the policy catalog.
+	RollingReserve  float64                  `json:"rolling_reserve"`
+	ReserveReleased decision.ReserveRelease  `json:"reserve_released,omitempty"`
+	TriggerMargin   float64                  `json:"trigger_margin"`
+	PaceGapTrigger  *float64                 `json:"pace_gap_trigger,omitempty"`
+	PaceThresholds  []dashboardPaceThreshold `json:"pace_thresholds"`
 }
 
 // dashboardPaceThreshold carries the duration as seconds: a Go duration string
@@ -194,15 +198,16 @@ type dashboardPaceThreshold struct {
 }
 
 type dashboardDecision struct {
-	Decision            decision.Decision   `json:"decision"`
-	Mode                decision.Mode       `json:"mode"`
-	Reason              string              `json:"reason"`
-	Overflow            float64             `json:"overflow"`
-	RollingDispatchable float64             `json:"rolling_dispatchable"`
-	PaceGap             float64             `json:"pace_gap"`
-	UnlockedTier        domain.DispatchTier `json:"unlocked_tier,omitempty"`
-	ProjectedTriggerAt  *time.Time          `json:"projected_trigger_at,omitempty"`
-	ProjectionBasis     string              `json:"projection_basis,omitempty"`
+	Decision            decision.Decision       `json:"decision"`
+	Mode                decision.Mode           `json:"mode"`
+	Reason              string                  `json:"reason"`
+	Overflow            float64                 `json:"overflow"`
+	RollingDispatchable float64                 `json:"rolling_dispatchable"`
+	ReserveReleased     decision.ReserveRelease `json:"reserve_released,omitempty"`
+	PaceGap             float64                 `json:"pace_gap"`
+	UnlockedTier        domain.DispatchTier     `json:"unlocked_tier,omitempty"`
+	ProjectedTriggerAt  *time.Time              `json:"projected_trigger_at,omitempty"`
+	ProjectionBasis     string                  `json:"projection_basis,omitempty"`
 }
 
 // dashboardTask intentionally excludes prompts and harness commands. The dashboard is
@@ -725,6 +730,11 @@ func (s *Server) buildDashboard(ctx context.Context, fields map[string]bool) (da
 					item.Error = "Codex App Server did not confirm available usage. Check the active workspace and limits."
 				}
 			}
+			// Old numbers release nothing, as in the scheduler.
+			if leads, leadsErr := selection.Definition.DecisionReleaseLeads(); leadsErr == nil && item.Scheduling != nil && !item.SnapshotStale {
+				reserve := leads.AccountReserve(snapshot, s.now(), item.Scheduling.RollingReserve)
+				item.Scheduling.RollingReserve, item.Scheduling.ReserveReleased = reserve.Effective, reserve.Released
+			}
 		}
 		if !scoped && primer.Supported(s.primer.Kind(id)) {
 			// The primer is optional; a problem reading it must not blank
@@ -758,7 +768,8 @@ func (s *Server) buildDashboard(ctx context.Context, fields map[string]bool) (da
 				item.LatestDecision = &dashboardDecision{
 					Decision: latest.Result.Decision, Mode: latest.Result.Mode, Reason: latest.Result.Reason,
 					Overflow: latest.Result.Overflow, RollingDispatchable: latest.Result.RollingDispatchable,
-					PaceGap: latest.Result.PaceGap, UnlockedTier: latest.Result.UnlockedTier,
+					ReserveReleased: latest.Result.ReserveReleased,
+					PaceGap:         latest.Result.PaceGap, UnlockedTier: latest.Result.UnlockedTier,
 				}
 				if !item.SnapshotStale {
 					projected, projectionErr := s.projectedTrigger(ctx, id, snapshot, selection)

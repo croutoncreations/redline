@@ -635,6 +635,7 @@ type Input struct {
 	WeeklyOnlyPaceThresholds []PaceThreshold
 	Now                      time.Time
 	MaxSnapshotAge           time.Duration
+	ReleaseLeads
 }
 
 type Slot struct {
@@ -673,6 +674,7 @@ type Result struct {
 	MaximumConsumable      float64              `json:"maximum_consumable"`
 	Overflow               float64              `json:"overflow"`
 	RollingDispatchable    float64              `json:"rolling_dispatchable"`
+	ReserveReleased        ReserveRelease       `json:"reserve_released,omitempty"`
 	MatchedPaceThreshold   *PaceThreshold       `json:"matched_pace_threshold,omitempty"`
 	WindowWeeklyCost       float64              `json:"window_weekly_cost,omitempty"`
 	WindowWeeklyCostSource string               `json:"window_weekly_cost_source,omitempty"`
@@ -725,15 +727,19 @@ func Evaluate(in Input) Result {
 	if in.Snapshot.ShortWindowUnavailable {
 		return unknown("five-hour window is active but its reset time is unavailable; dispatch holds until it is readable")
 	}
+	// Both need the real weekly reset, which the effective one replaces below.
+	reserve := in.AccountReserve(in.Snapshot, in.Now, in.RollingReserve)
+	week, _ := in.Snapshot.accountWeek()
+	useUpWeek := in.weekEnding(week, in.Now) && !keepsWeekRemainder(in.Snapshot.Provider) && week.Remaining >= minWeeklyLeftover-remainingTolerance
 	reset := effectiveReset(in)
 	in.Snapshot.Weekly.ResetsAt = reset.At
 	var result Result
 	if in.Snapshot.Short == nil {
-		result = evaluatePace(in)
+		result = evaluatePace(in, useUpWeek)
 	} else if !in.Snapshot.Short.ResetsAt.After(in.Now) {
 		result = unknown("short-window reset is not in the future")
 	} else {
-		result = evaluateSlots(in)
+		result = evaluateSlots(in, reserve, useUpWeek)
 	}
 	// Forcing overrides pacing only. An empty weekly allowance (or no rolling
 	// room in the 5-hour window) still blocks: there is nothing left to spend.
@@ -864,10 +870,28 @@ const (
 // window held dispatch. Stored dispatch attempts keep the reason, so this
 // also classifies history.
 func IsShortWindowBlock(reason string) bool {
-	return reason == ReasonShortReserveProtected || reason == ReasonSessionReserveProtected
+	return reason == ReasonShortReserveProtected || reason == ReasonSessionReserveProtected || reason == ReasonShortNearlyEmpty
 }
 
-func evaluateSlots(in Input) Result {
+// useUpWeekResult admits whatever is left of a week that is about to reset:
+// pacing no longer matters, because the remainder is lost either way.
+func useUpWeekResult(in Input, result Result) Result {
+	result.Decision = Admit
+	result.Reason = weeklyReleaseReason(in.ReleaseBeforeWeeklyReset)
+	result.UnlockedTier = domain.DispatchExpiring
+	return result
+}
+
+func evaluateSlots(in Input, reserve Reserve, useUpWeek bool) Result {
+	result := evaluateSlotRules(in, reserve, useUpWeek)
+	// Say so when only the release let this run.
+	if result.Decision == Admit && reserve.Released == ReleaseShortReset && in.Snapshot.Short.Remaining <= in.RollingReserve {
+		result.Reason = shortReleaseReason(in.ReleaseBeforeShortReset)
+	}
+	return result
+}
+
+func evaluateSlotRules(in Input, reserve Reserve, useUpWeek bool) Result {
 	slots := buildSlots(in.Now, *in.Snapshot.Short, in.Snapshot.Weekly.ResetsAt)
 	maximumConsumable := 0.0
 	currentCapacity := 0.0
@@ -883,7 +907,7 @@ func evaluateSlots(in Input) Result {
 	}
 	maximumConsumable = math.Min(1, maximumConsumable)
 	overflow := in.Snapshot.Weekly.Remaining - maximumConsumable
-	dispatchable := in.Snapshot.Short.Remaining - in.RollingReserve
+	dispatchable := reserve.Dispatchable(in.Snapshot.Short.Remaining)
 	paceGap := weeklyPaceGap(in.Snapshot.Weekly, in.Now)
 	result := Result{
 		Mode:                   ModeSlots,
@@ -893,6 +917,7 @@ func evaluateSlots(in Input) Result {
 		MaximumConsumable:      maximumConsumable,
 		Overflow:               overflow,
 		RollingDispatchable:    dispatchable,
+		ReserveReleased:        reserve.Released,
 		WindowWeeklyCost:       in.WindowWeeklyCost,
 		WindowWeeklyCostSource: in.WindowWeeklyCostSource,
 		CalibrationConfidence:  in.CalibrationConfidence,
@@ -901,7 +926,13 @@ func evaluateSlots(in Input) Result {
 	if dispatchable <= 0 {
 		result.Decision = Wait
 		result.Reason = ReasonShortReserveProtected
+		if reserve.Released != "" {
+			result.Reason = ReasonShortNearlyEmpty
+		}
 		return result
+	}
+	if useUpWeek && in.Snapshot.Short.Remaining >= MinReleasedShortRemaining-remainingTolerance {
+		return useUpWeekResult(in, result)
 	}
 	if overflow > in.TriggerMargin {
 		result.Decision = Admit
@@ -927,12 +958,15 @@ func evaluateSlots(in Input) Result {
 	return result
 }
 
-func evaluatePace(in Input) Result {
+func evaluatePace(in Input, useUpWeek bool) Result {
+	paceGap := weeklyPaceGap(in.Snapshot.Weekly, in.Now)
+	result := Result{Mode: ModePace, PaceGap: paceGap}
+	if useUpWeek {
+		return useUpWeekResult(in, result)
+	}
 	if len(in.PaceThresholds) == 0 && len(in.WeeklyOnlyPaceThresholds) == 0 && in.PaceGapTrigger == nil && !in.ForceFiresale {
 		return unknown("unrestricted provider has no pace thresholds")
 	}
-	paceGap := weeklyPaceGap(in.Snapshot.Weekly, in.Now)
-	result := Result{Mode: ModePace, PaceGap: paceGap}
 	if in.PaceGapTrigger != nil && paceGap >= *in.PaceGapTrigger {
 		result.Decision = Admit
 		result.Reason = "weekly remaining is well behind pace"
@@ -1032,6 +1066,9 @@ func validateInput(in Input) error {
 	}
 	if err := unitFraction("rolling reserve", in.RollingReserve); err != nil {
 		return err
+	}
+	if in.ReleaseBeforeShortReset < 0 || in.ReleaseBeforeWeeklyReset < 0 {
+		return fmt.Errorf("reserve release leads cannot be negative")
 	}
 	if in.FiresaleTrigger != nil {
 		if err := unitFraction("firesale trigger", *in.FiresaleTrigger); err != nil {

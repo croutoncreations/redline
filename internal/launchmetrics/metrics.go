@@ -131,7 +131,7 @@ type providerAccumulator struct {
 func Build(in Input) Report {
 	report := Report{Since: in.Since.UTC(), Until: in.Until.UTC(), Methodology: []string{
 		"Decision rates include automatic scheduler checks only; manual evaluations and executions are excluded.",
-		"Short-window block rate is the share of decided automatic checks that waited because the 5-hour window was at its protected reserve.",
+		"Short-window block rate is the share of decided automatic checks that waited because the 5-hour window was at its protected reserve, or nearly empty after that reserve was released before a reset.",
 		"short_windows counts each distinct 5-hour window read in the range (identified by its reset time) and how many were read at or under 1% left; minutes_exhausted runs from the first such reading to the reset. Short-limit failures are runs Antigravity stopped with its 5-hour limit error.",
 		"Allowance conversion uses run-scoped token evidence and the empirical weekly bucket calibration; unavailable evidence is never imputed.",
 		"Capacity reclaimed includes completed jobs admitted by the discrete window-slots overflow rule. It is measured managed usage, not a counterfactual claim that all usage would otherwise have expired.",

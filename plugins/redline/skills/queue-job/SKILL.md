@@ -49,8 +49,8 @@ dashboard.
    `redline_task_control` for enable/disable/retry).
 4. Summarize queue state with `redline_tasks_list` / `redline_task_get`. Remind
    the user that Redline spends spare allowance; it does not bypass limits, and
-   a configured reserve stays held for interactive work until near-expiry policy
-   releases it.
+   a configured reserve stays held for interactive work until shortly before a
+   reset (an hour by default).
 
 ## Tier reminder (from Redline scheduling)
 

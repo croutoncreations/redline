@@ -3396,9 +3396,21 @@ func (s *Server) evaluateCandidateBudget(
 	if sessionOnly && base.Decision != decision.Admit {
 		return decorateBudgetResult(base, profile.Model, routing, required, triggering, poolResults), false, base.Reason
 	}
-	if !sessionOnly && snapshot.Short != nil && snapshot.Short.Remaining <= policy.RollingReserve {
-		return decorateBudgetResult(base, profile.Model, routing, required, triggering, poolResults), false,
-			"shared session reserve is protected"
+	// The same rule the account's own decision used, so the two cannot disagree
+	// about whether the reserve is still held.
+	leads, err := policy.DecisionReleaseLeads()
+	if err != nil {
+		return base, false, "reserve release settings are invalid"
+	}
+	if !sessionOnly && snapshot.Short != nil {
+		reserve := leads.AccountReserve(snapshot, s.now(), policy.RollingReserve)
+		if reserve.Dispatchable(snapshot.Short.Remaining) <= 0 {
+			hold := "shared session reserve is protected"
+			if reserve.Released != "" {
+				hold = decision.ReasonShortNearlyEmpty
+			}
+			return decorateBudgetResult(base, profile.Model, routing, required, triggering, poolResults), false, hold
+		}
 	}
 	if !sessionOnly && snapshot.Weekly.Remaining <= 0 {
 		return decorateBudgetResult(base, profile.Model, routing, required, triggering, poolResults), false,
@@ -3426,17 +3438,31 @@ func (s *Server) evaluateCandidateBudget(
 			required = append(required, shortKey)
 			shortDecision := decision.Admit
 			shortReason := "model short reserve available"
-			if short.Remaining <= policy.RollingReserve {
+			shortHold := shortKey + " reserve is protected"
+			// This window resets on its own clock, and its own week may end
+			// before the account's.
+			var modelWeeks []decision.AllowanceWindow
+			if week, ok := snapshot.Allowance("model:" + group + ":weekly"); ok {
+				modelWeeks = append(modelWeeks, week)
+			}
+			reserve := leads.ReserveFor(snapshot, s.now(), policy.RollingReserve, short, modelWeeks...)
+			if reserve.Released != "" {
+				shortReason = "model short reserve released near a reset"
+			}
+			if reserve.Dispatchable(short.Remaining) <= 0 {
 				shortDecision = decision.Wait
 				shortReason = "model short reserve is protected"
+				if reserve.Released != "" {
+					shortReason = "model short window is nearly empty"
+					shortHold = shortKey + " is nearly empty"
+				}
 			}
 			poolResults = append(poolResults, decision.PoolResult{
 				Pool: shortKey, Decision: shortDecision, Mode: decision.ModeSlots,
 				Reason: shortReason, Remaining: short.Remaining,
 			})
 			if shortDecision == decision.Wait {
-				return decorateBudgetResult(base, profile.Model, routing, required, triggering, poolResults), false,
-					shortKey + " reserve is protected"
+				return decorateBudgetResult(base, profile.Model, routing, required, triggering, poolResults), false, shortHold
 			}
 		}
 
@@ -3497,6 +3523,9 @@ func (s *Server) evaluateCandidateBudget(
 			// overrides pacing for its pools too; the monthly reserve above,
 			// exhaustion and freshness checks still apply.
 			forced := base.FiresaleTrigger != "" // set only by a forced firesale
+			// No release leads here: the run also spends the account's windows,
+			// so a pool about to reset must not start work the account holds.
+			// When the account's own week is ending, base already admits it.
 			poolDecision := decision.Evaluate(decision.Input{
 				Snapshot: poolSnapshot, WindowWeeklyCost: configured.WindowWeeklyCost,
 				TriggerMargin: policy.TriggerMargin, RollingReserve: policy.RollingReserve,
@@ -4089,6 +4118,10 @@ func (s *Server) providerDecisionInputWithCalibration(
 	if err != nil {
 		return decision.Input{}, err
 	}
+	leads, err := selection.Definition.DecisionReleaseLeads()
+	if err != nil {
+		return decision.Input{}, err
+	}
 	maxAge, err := s.cfg().SnapshotAge()
 	if err != nil {
 		return decision.Input{}, err
@@ -4114,7 +4147,7 @@ func (s *Server) providerDecisionInputWithCalibration(
 		SessionOnly: configured.WeeklyPolicy == "session_only", SessionReserve: configured.EffectiveSessionReserve(),
 		Snapshot: snapshot, WindowWeeklyCost: estimate.EffectiveCost,
 		WindowWeeklyCostSource: string(estimate.Source), CalibrationConfidence: string(estimate.Confidence),
-		TriggerMargin: selection.Definition.TriggerMargin, RollingReserve: selection.Definition.RollingReserve,
+		TriggerMargin: selection.Definition.TriggerMargin, RollingReserve: selection.Definition.RollingReserve, ReleaseLeads: leads,
 		PaceGapTrigger: selection.Definition.PaceGapTrigger, FiresaleTrigger: selection.Definition.FiresaleTrigger,
 		ForceFiresale:        manual || s.hasResetAnnouncementEvent(events),
 		ForceFiresaleTrigger: forcedTrigger,

@@ -93,7 +93,8 @@ exists (the allowance that cannot be consumed even if every remaining window is 
 Omitting `firesale_trigger` disables firesale for that policy. Bundled defaults: `early` 0.35,
 `standard` 0.45, `late` omitted.
 
-Firesale never bypasses safety: the five-hour rolling reserve, UNKNOWN fail-closed, pause state,
+Firesale never bypasses safety: the five-hour rolling reserve while it is held (it is
+[released shortly before a real reset](../scheduling.md#releasing-the-reserve-before-a-reset)), UNKNOWN fail-closed, pause state,
 pool limits, repository-change gates, and enable state all still apply.
 
 While firesale is active for a provider:

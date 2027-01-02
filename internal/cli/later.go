@@ -150,7 +150,7 @@ func runTaskAddFlags(client apiclient.Client, args []string, stdin io.Reader, st
 
 // runLater queues free text as a one-off task for the repository in the
 // current directory. It never dispatches: the scheduler admits the task only
-// when the provider is behind pace and above its reserve.
+// when the provider is behind pace and above its reserve, or its week is about to reset.
 func runLater(client apiclient.Client, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("later", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -228,7 +228,7 @@ func runLater(client apiclient.Client, args []string, stdin io.Reader, stdout, s
 	}
 	fmt.Fprintf(stdout, "Queued Redline task %s (tier %s, profile %s).\n",
 		result.Task.ID, result.Task.DispatchTier, result.Task.ExecutionProfileID)
-	fmt.Fprintln(stdout, "It runs only when usage is behind pace and above your reserve. It is never forced.")
+	fmt.Fprintln(stdout, "It runs only when usage is behind pace and above your reserve (released shortly before a reset),\nor just before the weekly reset when something is left. It is never forced.")
 	return 0
 }
 

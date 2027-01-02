@@ -304,6 +304,12 @@ both intervals as integer nanoseconds. Decision results expose `firesale`, `effe
 and `effective_reset_source`; automatic scheduler records also retain `provider_firesale` when
 provider usage was evaluated, independently of model-pool tier unlocks.
 
+`reserve_released` appears on decision results, and on `latest_decision` and `scheduling` in
+dashboard providers, while the five-hour reserve is
+[released before a reset](scheduling.md#releasing-the-reserve-before-a-reset). Its value is
+`5h_reset` or `weekly_reset`. Dashboard `scheduling.rolling_reserve` is the reserve in force now, so it
+is `0` while released; `policies` keeps the configured value.
+
 ## Banked reset settings
 
 `GET /v1/providers/{id}/banked-resets/settings` returns what applies to a Claude or Codex account
@@ -429,7 +435,7 @@ Owner and paired-device principals may use all three routes; unauthenticated cal
 - `GET /v1/firesales` returns `{"manual":[{"account":"claude-main","started_at":"2026-10-27T12:00:00Z","deadline":"2026-10-27T12:15:00Z","started_by":"owner"}],"eligible":[{"account":"claude-main","label":"claude-main","provider":"claude","weekly_resets_at":null,"reason_unavailable":"weekly usage not reported"}]}`.
   All configured accounts are listed, including paused accounts. Seats without a reported
   weekly cap are unavailable unless they opt into `weekly_policy: session_only`; these
-  seats can start duration-based firesales, never spend the session reserve, and still
+  seats can start duration-based firesales, never spend the session reserve (it is not released before a reset), and still
   have a null `weekly_resets_at`. `weekly_resets_at` and
   `reason_unavailable` are nullable. Reasons include `weekly usage not reported`,
   `weekly allowance used up`, and `provider paused`; these warnings do not prevent a start,

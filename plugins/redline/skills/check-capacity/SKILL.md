@@ -8,7 +8,7 @@ description: Check Redline allowance, pace gap, and why the scheduler is waiting
 Redline is a **local, budget-aware job dispatcher**. It watches Codex and Claude
 5-hour and weekly subscription **allowance** windows and decides when queued jobs
 may spend **spare** capacity — without burning the reserve kept for interactive
-work.
+work, which is released only shortly before a reset.
 
 ## Preconditions
 
