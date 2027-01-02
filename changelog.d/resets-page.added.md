@@ -1,0 +1,1 @@
+- Add a Resets page to the dashboard, `/m` and the Android and iPhone apps. It shows pending and past announced resets with the original post, and banked resets with their expiry and effect on scheduling. Reset alerts on Mac, Android and iPhone now open it, and the upcoming-reset row on phones can be dismissed.
