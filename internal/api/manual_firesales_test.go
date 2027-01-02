@@ -491,6 +491,31 @@ func TestManualFiresaleNoticeKeepsKindClaimedBeforeAccountRemoval(t *testing.T) 
 	}
 }
 
+// An account disabled mid-reconciliation keeps the kind detected with it.
+func TestManualFiresaleReconcileKeepsKindDetectedBeforeDisable(t *testing.T) {
+	s, db, snapshot := redemptionServer(t, "claude")
+	s.config.Providers["cursor"] = s.config.Providers["main"]
+	n := &redemptionNotifier{}
+	s.notifier, snapshot.Account = n, "cursor"
+	if _, _, err := db.StartManualFiresale(t.Context(), "cursor", s.now(), s.now().Add(time.Hour), "owner", &snapshot.Weekly.ResetsAt); err != nil {
+		t.Fatal(err)
+	}
+	now, calls := s.now().Add(time.Minute), 0
+	snapshot.ObservedAt, snapshot.Weekly.ResetsAt = now, snapshot.Weekly.ResetsAt.Add(time.Hour)
+	if err := db.SaveSnapshot(t.Context(), snapshot, nil); err != nil {
+		t.Fatal(err)
+	}
+	s.now = func() time.Time { // disable "cursor" after the configuration is read
+		if calls++; calls > 1 {
+			s.live.Store(&config.Config{Providers: map[string]config.Provider{"main": s.config.Providers["main"]}})
+		}
+		return now
+	}
+	if err := s.reconcileManualFiresales(t.Context()); err != nil || len(n.events) != 1 || !strings.Contains(n.events[0].Message, "the weekly window reset") {
+		t.Errorf("err=%v events=%+v, want the weekly window reset", err, n.events)
+	}
+}
+
 // A phone may not see some accounts' readings. A sale that runs until the
 // weekly reset would hand it that reset time as the deadline, so the phone has
 // to name a duration instead; the computer still can use the reset.

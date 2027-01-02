@@ -112,6 +112,8 @@ func (s *Server) reconcileManualFiresalesLocked(ctx context.Context) ([]manualFi
 	if err != nil {
 		return nil, err
 	}
+	// Accounts can change meanwhile; name the kind completion was detected with.
+	providers := s.cfg().Providers
 	var notices []manualFiresaleNotice
 	var errs []error
 	for _, sale := range sales {
@@ -121,7 +123,7 @@ func (s *Server) reconcileManualFiresalesLocked(ctx context.Context) ([]manualFi
 		} else if sale.BaselineWeeklyResetsAt != nil && sale.BaselineWeeklyResetsAt.After(sale.StartedAt) {
 			// A baseline already past at the start came from an out-of-date
 			// snapshot: the window that follows it is no reset during the sale.
-			provider, ok := s.cfg().Providers[sale.ProviderAccountID]
+			provider, ok := providers[sale.ProviderAccountID]
 			if ok {
 				snapshot, _, err := s.store.LatestSnapshot(ctx, sale.ProviderAccountID, provider.Provider)
 				if err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -140,7 +142,7 @@ func (s *Server) reconcileManualFiresalesLocked(ctx context.Context) ([]manualFi
 		if err != nil {
 			errs = append(errs, err)
 		} else if claimed {
-			notices = append(notices, s.newManualFiresaleNotice(sale, reason))
+			notices = append(notices, manualFiresaleNotice{sale: sale, reason: reason, provider: providers[sale.ProviderAccountID].Provider})
 		}
 	}
 	return notices, errors.Join(errs...)
