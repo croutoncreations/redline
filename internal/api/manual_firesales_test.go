@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -450,5 +451,130 @@ func TestManualFiresaleSurvivesResetThatPredatesIt(t *testing.T) {
 	}
 	if !active {
 		t.Fatalf("firesale ended by a reset from before it started: events=%+v", n.events)
+	}
+}
+
+// Manual notices are titled with the account label, so the window period
+// must come from the provider kind: a labeled Cursor account is monthly.
+func TestManualFiresaleNoticeNamesCursorsMonthlyWindowByKind(t *testing.T) {
+	for kind, want := range map[string]string{"cursor": "the monthly window reset", "claude": "the weekly window reset"} {
+		s, _, _ := redemptionServer(t, kind)
+		p := s.config.Providers["main"]
+		p.Label = map[string]string{"cursor": "Work", "claude": "Cursor"}[kind]
+		s.config.Providers["main"] = p
+		n := &redemptionNotifier{}
+		s.notifier = n
+		notice := s.newManualFiresaleNotice(store.ManualFiresale{ProviderAccountID: "main", Deadline: s.now()}, "completed")
+		if err := s.deliverManualFiresaleNotices(t.Context(), []manualFiresaleNotice{notice}); err != nil {
+			t.Fatal(err)
+		}
+		if len(n.events) != 1 || !strings.Contains(n.events[0].Message, want) || !strings.HasPrefix(n.events[0].Title, p.Label+" ") {
+			t.Errorf("%s: events=%+v, want %q", kind, n.events, want)
+		}
+	}
+}
+
+// The kind is captured with the claim: an account disabled before delivery
+// keeps its period even when its ID names another provider.
+func TestManualFiresaleNoticeKeepsKindClaimedBeforeAccountRemoval(t *testing.T) {
+	s, _, _ := redemptionServer(t, "claude")
+	s.config.Providers["cursor"] = s.config.Providers["main"]
+	n := &redemptionNotifier{}
+	s.notifier = n
+	notice := s.newManualFiresaleNotice(store.ManualFiresale{ProviderAccountID: "cursor", Deadline: s.now()}, "completed")
+	delete(s.config.Providers, "cursor")
+	if err := s.deliverManualFiresaleNotices(t.Context(), []manualFiresaleNotice{notice}); err != nil {
+		t.Fatal(err)
+	}
+	if len(n.events) != 1 || !strings.Contains(n.events[0].Message, "the weekly window reset") {
+		t.Errorf("events=%+v, want the weekly window reset", n.events)
+	}
+}
+
+// An account disabled mid-reconciliation keeps the kind detected with it.
+func TestManualFiresaleReconcileKeepsKindDetectedBeforeDisable(t *testing.T) {
+	s, db, snapshot := redemptionServer(t, "claude")
+	s.config.Providers["cursor"] = s.config.Providers["main"]
+	n := &redemptionNotifier{}
+	s.notifier, snapshot.Account = n, "cursor"
+	if _, _, err := db.StartManualFiresale(t.Context(), "cursor", s.now(), s.now().Add(time.Hour), "owner", &snapshot.Weekly.ResetsAt); err != nil {
+		t.Fatal(err)
+	}
+	now, calls := s.now().Add(time.Minute), 0
+	snapshot.ObservedAt, snapshot.Weekly.ResetsAt = now, snapshot.Weekly.ResetsAt.Add(time.Hour)
+	if err := db.SaveSnapshot(t.Context(), snapshot, nil); err != nil {
+		t.Fatal(err)
+	}
+	s.now = func() time.Time { // disable "cursor" after the configuration is read
+		if calls++; calls > 1 {
+			s.live.Store(&config.Config{Providers: map[string]config.Provider{"main": s.config.Providers["main"]}})
+		}
+		return now
+	}
+	if err := s.reconcileManualFiresales(t.Context()); err != nil || len(n.events) != 1 || !strings.Contains(n.events[0].Message, "the weekly window reset") {
+		t.Errorf("err=%v events=%+v, want the weekly window reset", err, n.events)
+	}
+}
+
+// A phone may not see some accounts' readings. A sale that runs until the
+// weekly reset would hand it that reset time as the deadline, so the phone has
+// to name a duration instead; the computer still can use the reset.
+func TestManualFiresaleUntilWeeklyResetNeedsAReadingThePhoneMaySee(t *testing.T) {
+	for name, tc := range map[string]struct {
+		provider  string
+		appServer bool
+		withheld  bool
+	}{
+		"claude":                 {provider: "claude", withheld: true},
+		"codex legacy collector": {provider: "codex", withheld: true},
+		"codex app server":       {provider: "codex", appServer: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, db, snapshot := redemptionServer(t, tc.provider)
+			if tc.appServer {
+				provider := s.config.Providers["main"]
+				provider.CodexAppServer = true
+				s.config.Providers["main"] = provider
+				snapshot.CodexAppServer = true
+				snapshot.ObservedAt = snapshot.ObservedAt.Add(time.Second)
+				if err := db.SaveSnapshot(t.Context(), snapshot, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			start := func(path, until string, want int) string {
+				t.Helper()
+				w := manualAction(s, "POST", path, `{"account":"main","until":"`+until+`"}`, "secret")
+				if w.Code != want {
+					t.Fatalf("%s until %s: %d %s", path, until, w.Code, w.Body.String())
+				}
+				return w.Body.String()
+			}
+			deadline := func(want time.Time) {
+				t.Helper()
+				sale, err := db.ActiveManualFiresaleFor(t.Context(), "main")
+				if err != nil || !sale.Deadline.Equal(want) {
+					t.Fatalf("sale=%+v err=%v, want deadline %s", sale, err, want)
+				}
+			}
+			reset := snapshot.Weekly.ResetsAt
+
+			if !tc.withheld {
+				start("/v1/android/firesales", "weekly_reset", http.StatusCreated)
+				deadline(reset)
+				return
+			}
+			if body := start("/v1/android/firesales", "weekly_reset", http.StatusConflict); !strings.Contains(body, "choose a duration on mobile") {
+				t.Fatalf("refusal: %s", body)
+			}
+			if _, err := db.ActiveManualFiresaleFor(t.Context(), "main"); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("refused request started a sale: %v", err)
+			}
+			start("/v1/android/firesales", "15m", http.StatusCreated)
+			// Nor may the phone stretch a running sale out to the reset.
+			start("/v1/android/firesales", "weekly_reset", http.StatusConflict)
+			deadline(s.now().Add(15 * time.Minute))
+			start("/v1/firesales", "weekly_reset", http.StatusOK)
+			deadline(reset)
+		})
 	}
 }

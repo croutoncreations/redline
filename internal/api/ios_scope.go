@@ -47,7 +47,7 @@ func (s *Server) serveIOS(w http.ResponseWriter, r *http.Request) {
 	// handlers for its jobs, runs, settings and notification actions.
 	switch pattern {
 	case "POST /v1/scheduler/enable", "POST /v1/scheduler/disable",
-		"GET /v1/dashboard", "GET /v1/dashboard/events", "GET /v1/metrics/efficiency",
+		"GET /v1/dashboard", "GET /v1/dashboard/events", "GET /v1/metrics/efficiency", "GET /v1/resets",
 		"GET /v1/accounts", "POST /v1/accounts", "PATCH /v1/accounts/{account}", "DELETE /v1/accounts/{account}",
 		"GET /v1/tasks", "POST /v1/tasks/{task}/{control}", "POST /v1/tasks/{task}/dispatch",
 		"GET /v1/runs", "GET /v1/runs/{run}/events", "GET /v1/runs/{run}/logs", "POST /v1/runs/{run}/read", "POST /v1/runs/read-all",
