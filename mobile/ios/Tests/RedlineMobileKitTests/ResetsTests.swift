@@ -115,8 +115,15 @@ final class ResetsTests: XCTestCase {
         XCTAssertEqual(view.emptyPending.title, "Could not check for announcements")
         XCTAssertEqual(view.banked.limited, true)
         let pending = try MobileJSON.decode(ResetsView.self, from: page())
-        XCTAssertFalse(pending.outdated(now: try XCTUnwrap(DisplayTime.date("2026-07-22T11:00:00Z"))))
-        XCTAssertTrue(pending.outdated(now: try XCTUnwrap(DisplayTime.date("2026-07-22T12:00:01Z"))))
+        XCTAssertTrue(pending.outdated(now: try XCTUnwrap(DisplayTime.date("2026-07-22T11:00:00Z"))).isEmpty)
+        // A passed deadline is reread once, however often the clock ticks.
+        let source = ResetsSource(page())
+        let model = ResetsModel(service: source)
+        await model.refresh()
+        let late = try XCTUnwrap(DisplayTime.date("2026-07-22T12:00:01Z"))
+        for _ in 0..<3 { await model.refreshIfOutdated(now: late) }
+        let reads = await source.reads
+        XCTAssertEqual(reads, 2)
     }
 
     func testDemoFiresaleStartsAndStops() async throws {

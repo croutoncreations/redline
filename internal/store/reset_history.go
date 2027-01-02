@@ -128,7 +128,7 @@ type ObservedBankedReset struct {
 // sampled hourly and read in full only just before each sample whose list changed.
 func (d *DB) BankedResetHistory(ctx context.Context, account, provider string, since time.Time, appServerOnly bool) (map[string]ObservedBankedReset, error) {
 	samples, err := d.bankedReadings(ctx, appServerOnly, `id IN (SELECT MAX(id) FROM usage_snapshots
-WHERE provider_account_id=? AND provider=? AND observed_at>=? GROUP BY substr(observed_at,1,13))`, account, provider, formatTime(since))
+WHERE provider_account_id=? AND provider=? AND observed_at>=? GROUP BY substr(observed_at,1,13), source)`, account, provider, formatTime(since))
 	if err != nil {
 		return nil, err
 	}
@@ -146,8 +146,8 @@ WHERE provider_account_id=? AND provider=? AND observed_at>=? GROUP BY substr(ob
 		previous, seen := last[sample.source]
 		last[sample.source] = sample
 		if seen && !sample.sameResets(previous) {
-			between, err := d.bankedReadings(ctx, appServerOnly, `provider_account_id=? AND provider=? AND observed_at>? AND observed_at<?`,
-				account, provider, formatTime(maxTime(previous.at, sample.at.Add(-2*time.Hour))), formatTime(sample.at))
+			between, err := d.bankedReadings(ctx, appServerOnly, `provider_account_id=? AND provider=? AND source=? AND observed_at>? AND observed_at<?`,
+				account, provider, sample.source, formatTime(maxTime(previous.at, sample.at.Add(-2*time.Hour))), formatTime(sample.at))
 			if err != nil {
 				return nil, err
 			}
@@ -164,45 +164,48 @@ WHERE provider_account_id=? AND provider=? AND observed_at>=? GROUP BY substr(ob
 	return result, nil
 }
 
-// fillBankedHours reads in full the hours whose last reading said nothing about
-// resets (or came from a collector this caller may not see), newest first and
-// bounded, so an account that never reports resets cannot cost a full scan.
+// fillBankedHours finds a usable reading for each hour and source whose last
+// one said nothing about resets, or came from a collector this caller may not
+// see. Only those hours are read, since each row is wide.
 func (d *DB) fillBankedHours(ctx context.Context, account, provider string, since time.Time, appServerOnly bool, samples []bankedReading) ([]bankedReading, error) {
-	const maxHours = 48
 	sampled := make(map[string]bool, len(samples))
 	for _, sample := range samples {
-		sampled[formatTime(sample.at)[:13]] = true
+		sampled[formatTime(sample.at)[:13]+sample.source] = true
 	}
-	rows, err := d.db.QueryContext(ctx, `SELECT DISTINCT substr(observed_at,1,13) FROM usage_snapshots
-WHERE provider_account_id=? AND provider=? AND observed_at>=? ORDER BY 1 DESC`, account, provider, formatTime(since))
+	rows, err := d.db.QueryContext(ctx, `SELECT DISTINCT substr(observed_at,1,13), source FROM usage_snapshots
+WHERE provider_account_id=? AND provider=? AND observed_at>=?`, account, provider, formatTime(since))
 	if err != nil {
 		return nil, fmt.Errorf("list snapshot hours: %w", err)
 	}
 	defer rows.Close()
-	var missing []string
-	for rows.Next() && len(missing) < maxHours {
-		var hour string
-		if err := rows.Scan(&hour); err != nil {
+	type gap struct{ Hour, Source string }
+	var missing []gap
+	for rows.Next() {
+		var g gap
+		if err := rows.Scan(&g.Hour, &g.Source); err != nil {
 			return nil, err
 		}
-		if !sampled[hour] {
-			missing = append(missing, hour)
+		if !sampled[g.Hour+g.Source] {
+			missing = append(missing, g)
 		}
 	}
-	if err := rows.Err(); err != nil {
+	if err := rows.Err(); err != nil || len(missing) == 0 {
 		return nil, err
 	}
 	rows.Close()
-	var filled []bankedReading
-	for _, hour := range missing {
-		readings, err := d.bankedReadings(ctx, appServerOnly, `provider_account_id=? AND provider=? AND observed_at>=? AND observed_at<?`,
-			account, provider, max(hour, formatTime(since)), hour+";")
-		if err != nil {
-			return nil, err
-		}
-		filled = append(filled, readings...)
+	gaps, err := json.Marshal(missing)
+	if err != nil {
+		return nil, err
 	}
-	return filled, nil
+	usable := `s.banked_resets IS NOT NULL AND (s.banked_reset_details IS NOT NULL OR s.banked_resets=0)`
+	if appServerOnly {
+		usable += ` AND s.codex_app_server=1`
+	}
+	// The hour's range, not substr, so the index finds each hour's rows.
+	return d.bankedReadings(ctx, appServerOnly, `id IN (SELECT MAX(s.id) FROM json_each(?) AS gap CROSS JOIN usage_snapshots AS s
+WHERE s.provider_account_id=? AND s.provider=? AND s.observed_at>=max(?, json_extract(gap.value,'$.Hour'))
+AND s.observed_at<json_extract(gap.value,'$.Hour')||';' AND s.source=json_extract(gap.value,'$.Source') AND `+usable+`
+GROUP BY gap.key)`, string(gaps), account, provider, formatTime(since))
 }
 
 func maxTime(a, b time.Time) time.Time {

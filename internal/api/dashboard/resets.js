@@ -13,7 +13,7 @@ window.createResets = ({ root, relative, shortTime, openSettings = null, onChang
   const KINDS = { full: 'Full', weekly: 'Weekly', session: '5-hour', fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet' };
   const providerNames = { claude: 'Claude', codex: 'Codex' };
   const open = new Set();
-  let data = null, failure = '', target = '', marked = '', settled = false, shown = false, markup = '', request = 0, working = false;
+  let data = null, failure = '', target = '', marked = '', reread = '', settled = false, shown = false, markup = '', request = 0, working = false;
   root.dataset.tab = 'announced';
 
   const tag = status => { const [text, tone] = STATUS[status] || [status, '']; return `<span class="rs-tag ${tone}">${esc(text)}</span>`; };
@@ -112,9 +112,9 @@ window.createResets = ({ root, relative, shortTime, openSettings = null, onChang
         : focused?.dataset.settings ? `[data-settings="${CSS.escape(focused.dataset.settings)}"]`
         : owner ? `[data-reset="${CSS.escape(owner)}"]${focused.matches('summary') ? ' summary' : focused.matches('[data-firesale]') ? ' [data-firesale]' : focused.matches('a') ? ` a[href="${CSS.escape(focused.getAttribute('href'))}"]` : ''}` : '';
       root.innerHTML = markup = next;
-      mark();
       if (selector) root.querySelector(selector)?.focus({ preventScroll: true });
     }
+    mark();
     reveal();
   }
 
@@ -186,9 +186,11 @@ window.createResets = ({ root, relative, shortTime, openSettings = null, onChang
   }
 
   root.addEventListener('click', event => {
+    if (event.target.closest('summary')) target = '';
     const button = event.target.closest('button');
     if (!button) return;
-    if (button.dataset.tabButton) selectTab(button.dataset.tabButton);
+    // Once the reader moves on, a late answer must not pull them back.
+    if (button.dataset.tabButton) { target = ''; selectTab(button.dataset.tabButton); }
     else if (button.dataset.firesale) firesale(button);
     else if (button.dataset.settings) openSettings(button.dataset.settings);
   });
@@ -204,7 +206,9 @@ window.createResets = ({ root, relative, shortTime, openSettings = null, onChang
   setInterval(() => {
     if (document.hidden || root.closest('[hidden]')) return;
     draw();
-    if (data?.announced.pending.some(item => passed(item.expected_by)) || data?.banked.available.some(item => item.resets.some(reset => passed(reset.expires_at)))) load();
+    // Reread once as each deadline passes, not on every tick after it.
+    const late = JSON.stringify([...(data?.announced.pending || []).map(item => item.expected_by), ...(data?.banked.available || []).flatMap(item => item.resets.map(reset => reset.expires_at))].filter(passed));
+    if (late !== '[]' && late !== reread) { reread = late; load(); }
   }, 30e3);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
   return {

@@ -69,6 +69,8 @@ struct ResetsScreen: View {
     @State private var open: Set<String>
     @State private var revealed = false
     @State private var confirming: AnnouncedReset?
+    /// Fixed, so that redrawing does not restart the clock.
+    @State private var opened = Date()
 
     init(model: ResetsModel, target: String) {
         self.model = model; self.target = target
@@ -85,10 +87,10 @@ struct ResetsScreen: View {
                     ScrollViewReader { proxy in
                         ScrollView {
                             // Countdowns move while the page stays open.
-                            TimelineView(.periodic(from: .now, by: 60)) { context in
+                            TimelineView(.periodic(from: opened, by: 60)) { context in
                                 content(now: context.date)
                                     .onChange(of: context.date) { _, now in
-                                        if model.view?.outdated(now: now) == true { Task { await model.refresh() } }
+                                        Task { await model.refreshIfOutdated(now: now) }
                                     }
                             }
                                 .padding(.horizontal, 12).padding(.vertical, 8).frame(maxWidth: 700)
@@ -169,6 +171,7 @@ struct ResetsScreen: View {
                 }
             }.id(reset.key)
         }
+        if view.checkFailed == true && !view.announced.pending.isEmpty { note(view.emptyPending.title, view.emptyPending.detail) }
         heading("Recent")
         if view.announced.recent.isEmpty { noHistory }
         ForEach(view.announced.recent) { reset in

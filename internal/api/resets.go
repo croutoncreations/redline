@@ -148,10 +148,20 @@ func (s *Server) addAnnouncedResets(ctx context.Context, response *resetsRespons
 			continue
 		}
 		failed := state.LastSuccessAt == nil || state.LastSuccessAt.Before(*state.LastPollAt)
-		if failed && !response.CheckFailed {
-			response.CheckFailed, response.LastCheckedAt = true, state.LastSuccessAt
-		} else if failed == response.CheckFailed && state.LastSuccessAt != nil && (response.LastCheckedAt == nil || state.LastSuccessAt.After(*response.LastCheckedAt)) {
-			response.LastCheckedAt = state.LastSuccessAt
+		switch at := state.LastSuccessAt; {
+		case failed && !response.CheckFailed:
+			response.CheckFailed, response.LastCheckedAt = true, at
+		case failed != response.CheckFailed:
+			// A working provider says nothing about the failing one.
+		case at == nil || response.LastCheckedAt == nil:
+			// Of two failing, one never answered: there is no good check.
+			if failed {
+				at = nil
+			}
+			response.LastCheckedAt = at
+		case at.Before(*response.LastCheckedAt):
+			// The page is only as current as its older check.
+			response.LastCheckedAt = at
 		}
 	}
 	records, err := s.store.ResetAnnouncementHistory(ctx, 2*resetHistoryLimit)

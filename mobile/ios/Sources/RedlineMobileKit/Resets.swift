@@ -11,10 +11,10 @@ public struct ResetsView: Decodable, Sendable {
     public let banked: BankedResets
     public let notices: [ResetNotice]
 
-    /// A deadline went by since the page was read, so it needs rereading.
-    public func outdated(now: Date = Date()) -> Bool {
-        announced.pending.contains { resetPassed($0.expectedBy, now: now) }
-            || banked.available.contains { $0.resets.contains { resetPassed($0.expiresAt, now: now) } }
+    /// Deadlines that went by since the page was read. Each new one is worth one reread.
+    public func outdated(now: Date = Date()) -> [String] {
+        (announced.pending.map(\.expectedBy) + banked.available.flatMap { $0.resets.map(\.expiresAt) })
+            .compactMap { $0 }.filter { resetPassed($0, now: now) }
     }
     /// Why nothing is pending, and how current that is.
     public var emptyPending: (title: String, detail: String) {
@@ -165,6 +165,7 @@ public final class ResetsModel {
     private var active = true
     private var loadedAt: Date?
     private var signature: [String]?
+    private var reread: [String] = []
     private static let key = "dismissedResets"
 
     /// defaults is nil in the demo, whose dismissals are forgotten.
@@ -209,6 +210,13 @@ public final class ResetsModel {
         // Only an answer settles it, so a failed read is retried at the next poll.
         guard active, !working else { return }
         if await load() { signature = current }
+    }
+    /// Rereads once as a deadline passes, not at every tick after it.
+    public func refreshIfOutdated(now: Date) async {
+        let late = view?.outdated(now: now) ?? []
+        guard !late.isEmpty, late != reread else { return }
+        reread = late
+        await refresh()
     }
     public func firesale(_ reset: AnnouncedReset, _ operation: NotificationOperation) async {
         guard active, !working, operation != .queue else { return }

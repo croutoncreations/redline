@@ -96,24 +96,31 @@ fun ResetsScreen(state: ResetsUiState, target: String, request: Int, onClose: ()
     // Keyed by request: a second alert for the same reset starts over.
     var tab by rememberSaveable(target, request) { mutableStateOf(if (target == "banked") ResetsTab.BANKED else ResetsTab.ANNOUNCED) }
     var open by rememberSaveable(target, request) { mutableStateOf(listOf(target)) }
-    var confirming by remember { mutableStateOf<AnnouncedReset?>(null) }
+    var confirming by remember(target, request) { mutableStateOf<AnnouncedReset?>(null) }
     val toggle = { id: String -> open = if (id in open) open - id else open + id }
     val firesale = { reset: AnnouncedReset -> confirming = reset }
     val list = rememberLazyListState()
     val view = state.view
     // Countdowns move while the page stays open.
     val minute = MinuteTick().value
-    LaunchedEffect(minute) { if (view?.outdated() == true) onRefresh() }
+    var reread by remember { mutableStateOf(emptyList<String>()) }
+    LaunchedEffect(minute) {
+        val late = view?.outdated().orEmpty()
+        if (late.isNotEmpty() && late != reread) { reread = late; onRefresh() }
+    }
 
     var revealed by rememberSaveable(target, request) { mutableStateOf(false) }
+    val openedAt = rememberSaveable(target, request) { state.answers }
     LaunchedEffect(target, request, view, tab) {
         // The page on hand can predate the alert: keep looking until it is listed.
         if (view == null || revealed || tab != ResetsTab.ANNOUNCED) return@LaunchedEffect
         val past = view.announced.recent.indexOfFirst { it.key == target }
         // The list is: "Pending", its cards (or one empty note), "Recent", rows.
         val pending = view.announced.pending.indexOfFirst { it.key == target }
-        revealed = past >= 0 || pending >= 0
-        if (past >= 0) list.scrollToItem(past + 2 + view.announced.pending.size.coerceAtLeast(1))
+        // The reset can move from Pending to Recent in the answer still to come.
+        revealed = state.answers != openedAt && (past >= 0 || pending >= 0)
+        val notes = if (view.checkFailed && view.announced.pending.isNotEmpty()) 1 else 0
+        if (past >= 0) list.scrollToItem(past + 2 + notes + view.announced.pending.size.coerceAtLeast(1))
         else if (pending >= 0) list.scrollToItem(if (pending == 0) 0 else pending + 1)
     }
 
@@ -150,6 +157,7 @@ fun ResetsScreen(state: ResetsUiState, target: String, request: Int, onClose: ()
                         items(view.announced.pending, key = { "pending:" + it.key }) { reset ->
                             PendingCard(reset, reset.key == target, state.working) { firesale(reset) }
                         }
+                        if (view.checkFailed && view.announced.pending.isNotEmpty()) item { view.emptyPending().let { (title, detail) -> Empty(title, detail) } }
                         item { Heading("Recent") }
                         if (view.announced.recent.isEmpty()) item { NoHistory() }
                         items(view.announced.recent, key = { it.key }) { reset -> PastAnnouncement(reset, reset.key in open, state.working, { firesale(reset) }) { toggle(reset.key) } }

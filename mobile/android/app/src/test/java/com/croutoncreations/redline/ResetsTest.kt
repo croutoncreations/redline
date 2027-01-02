@@ -46,7 +46,8 @@ class ResetsTest {
         assertEquals("Could not check for announcements", ResetsView(monitoring = true, checkFailed = true).emptyPending().first)
         assertEquals("Waiting for the first check.", ResetsView(monitoring = true).emptyPending().second)
         val late = ResetsView(announced = AnnouncedResets(listOf(AnnouncedReset("k", expectedBy = "2026-07-20T11:59:00Z"))))
-        assertTrue(late.outdated(now))
+        assertEquals(listOf("2026-07-20T11:59:00Z"), late.outdated(now))
+        assertTrue(late.outdated(now.minusSeconds(120)).isEmpty())
         assertEquals(setOf("a", "b"), dismissNotices(setOf("a"), listOf(ResetNotice("b", text = ""))))
     }
 

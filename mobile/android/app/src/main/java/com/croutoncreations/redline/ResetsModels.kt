@@ -110,9 +110,10 @@ fun resetTime(value: String?, zone: ZoneId = ZoneId.systemDefault()): String =
 fun hasPassed(value: String?, now: Instant = Instant.now()): Boolean =
     runCatching { !Instant.parse(value).isAfter(now) }.getOrDefault(false)
 
-/** A deadline went by since the page was read, so it needs rereading. */
-fun ResetsView.outdated(now: Instant = Instant.now()): Boolean =
-    announced.pending.any { hasPassed(it.expectedBy, now) } || banked.available.any { account -> account.resets.any { hasPassed(it.expiresAt, now) } }
+/** Deadlines that went by since the page was read. Each new one is worth one reread. */
+fun ResetsView.outdated(now: Instant = Instant.now()): List<String> =
+    (announced.pending.map { it.expectedBy } + banked.available.flatMap { account -> account.resets.map { it.expiresAt } })
+        .filterNotNull().filter { hasPassed(it, now) }
 
 /** Why nothing is pending, and how current that is: title and detail. */
 fun ResetsView.emptyPending(): Pair<String, String> {
@@ -140,6 +141,8 @@ data class ResetsUiState(
     val error: String? = null,
     /** The desktop predates this page (404). */
     val notSupported: Boolean = false,
+    /** Counts answers, so the screen can tell a fresh page from the one on hand. */
+    val answers: Int = 0,
 )
 
 interface ResetsSource {
@@ -179,7 +182,7 @@ class ResetsViewModel(private val source: ResetsSource, private val ioDispatcher
             val missing = result.exceptionOrNull()?.let(source::isNotFound) == true
             val error = (actionError ?: result.exceptionOrNull())?.takeUnless { missing }
             mutableState.update {
-                it.copy(view = result.getOrNull() ?: it.view, loading = false, working = false, notSupported = missing,
+                it.copy(answers = it.answers + if (result.isSuccess) 1 else 0, view = result.getOrNull() ?: it.view, loading = false, working = false, notSupported = missing,
                     error = error?.let { e -> e.message ?: "Couldn't reach your computer" })
             }
         }

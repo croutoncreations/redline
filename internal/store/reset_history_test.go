@@ -63,7 +63,8 @@ func TestBankedResetHistoryReadsHoursWithoutUsableSample(t *testing.T) {
 	}
 	defer db.Close()
 	start := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
-	for i := range 6 {
+	// Longer than any short window the fill might be bounded to.
+	for i := range 96 {
 		for _, appServer := range []bool{true, false} {
 			at := start.Add(time.Duration(i) * time.Hour)
 			if !appServer {
@@ -85,6 +86,38 @@ func TestBankedResetHistoryReadsHoursWithoutUsableSample(t *testing.T) {
 		if held := history["held"]; err != nil || held.MissingAt == nil || !held.MissingAt.Equal(start.Add(3*time.Hour)) {
 			t.Fatalf("scoped=%v history=%+v err=%v", scoped, history, err)
 		}
+	}
+}
+
+// A second collector that always reports later must neither hide the first
+// one's resets nor make them look gone.
+func TestBankedResetHistoryKeepsCollectorsApart(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "redline.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	start := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	for i := range 6 {
+		for j, source := range []string{"native", "openusage"} {
+			at := start.Add(time.Duration(i)*time.Hour + time.Duration(j)*time.Minute)
+			s := decision.UsageSnapshot{Account: "main", Provider: "codex", Source: source, ObservedAt: at, Weekly: decision.UsageWindow{Remaining: .5, ResetsAt: at.Add(time.Hour)}}
+			details := []decision.BankedReset{{ID: source, ResetsLeft: 1}}
+			if source == "native" && i >= 4 {
+				details = nil
+			}
+			s.ApplyBankedResets(&decision.BankedResets{Available: len(details), Details: details})
+			if err := db.SaveSnapshot(t.Context(), s, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	history, err := db.BankedResetHistory(t.Context(), "main", "codex", start, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if native := history["native"]; native.MissingAt == nil || !native.MissingAt.Equal(start.Add(4*time.Hour)) || history["openusage"].MissingAt != nil {
+		t.Fatalf("history = %+v", history)
 	}
 }
 
