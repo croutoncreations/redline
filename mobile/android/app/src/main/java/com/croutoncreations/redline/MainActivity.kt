@@ -24,6 +24,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -121,7 +122,11 @@ class MainActivity : ComponentActivity() {
                 return
             }
 
-            val pairedStore = remember(pairingGeneration, demo, hosted) { PairedViewModelStore() }
+            // Switching the view starts over with new view models, so neither
+            // view keeps the other's accounts or its live stream.
+            val display = remember { DisplayPreferences(this) }
+            var fullView by remember { mutableStateOf(display.fullView) }
+            val pairedStore = remember(pairingGeneration, demo, hosted, fullView) { PairedViewModelStore() }
             DisposableEffect(pairedStore) { onDispose { pairedStore.viewModelStore.clear() } }
 
             LaunchedEffect(hosted) {
@@ -166,7 +171,16 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                    PairedContent(settings, hosted?.holder ?: holder, push, demo, hosted?.controls, pairingState.isPaired, unpair, settingsOpen) { settingsOpen = it }
+                    key(fullView) {
+                        PairedContent(settings, hosted?.holder ?: holder, push, demo, hosted?.controls, pairingState.isPaired, unpair,
+                            fullView = fullView,
+                            onFullView = if (BuildConfig.FULL_VIEW && !inDemo) ({
+                                display.fullView = it
+                                settingsOpen = false
+                                fullView = it
+                            }) else null,
+                            settingsOpen = settingsOpen) { settingsOpen = it }
+                    }
                 }
             }
     }
@@ -180,6 +194,8 @@ class MainActivity : ComponentActivity() {
         hostedControls: DemoControls?,
         isPaired: Boolean,
         unpair: () -> Unit,
+        fullView: Boolean,
+        onFullView: ((Boolean) -> Unit)?,
         settingsOpen: Boolean,
         setSettingsOpen: (Boolean) -> Unit,
     ) {
@@ -268,6 +284,8 @@ class MainActivity : ComponentActivity() {
                 onDisableScheduling = { usageModel.setScheduling(false) },
                 ringsLayout = ringsLayout,
                 onRingsLayout = { ringsLayout = it; if (!inDemo) display.ringsLayout = it },
+                fullView = fullView,
+                onFullView = onFullView,
                 host = android.net.Uri.parse(settings.baseUrl).host ?: "Paired computer (relay-only)",
                 connection = when {
                     usageState.failure != null -> "Unavailable · last route ${if (usageState.transport == Transport.Relay) "relay" else "direct"}"

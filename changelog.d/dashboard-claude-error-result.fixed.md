@@ -1,0 +1,1 @@
+- The dashboard's formatted run log now shows why a Claude Code run ended in an error, instead of only the error's type.

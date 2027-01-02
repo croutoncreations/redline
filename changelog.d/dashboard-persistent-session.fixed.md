@@ -1,0 +1,1 @@
+- Saving a Hermes profile from the dashboard no longer fails when its agent context uses a persistent session.
