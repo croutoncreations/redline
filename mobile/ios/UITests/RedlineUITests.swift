@@ -22,6 +22,49 @@ final class RedlineUITests: XCTestCase {
     }
 
     @MainActor
+    func testResetsPageFromBannerAndAfterDismissal() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--demo", "-usageLayout", "rings"]
+        app.launch()
+        let banner = app.buttons["resets-banner"]
+        XCTAssertTrue(banner.waitForExistence(timeout: 10))
+        saveScreenshot("resets-banner")
+        banner.tap()
+        let firesale = app.buttons["reset-firesale"]
+        XCTAssertTrue(firesale.waitForExistence(timeout: 5))
+        saveScreenshot("resets-announced")
+        firesale.tap()
+        app.sheets.buttons["Start firesale"].tap()
+        XCTAssertTrue(app.buttons["Stop firesale"].waitForExistence(timeout: 5))
+        app.segmentedControls["resets-section"].buttons.element(boundBy: 1).tap()
+        XCTAssertTrue(app.staticTexts["3 resets"].waitForExistence(timeout: 5))
+        saveScreenshot("resets-banked")
+        app.navigationBars["Resets"].buttons["Done"].tap()
+        app.buttons["resets-dismiss"].tap()
+        let link = app.buttons["resets-link"]
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        XCTAssertFalse(banner.exists)
+        saveScreenshot("resets-dismissed")
+        link.tap()
+        XCTAssertTrue(firesale.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testResetAlertReplacesAnOpenSheet() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--demo", "--demo-reset-alert"]
+        app.launch()
+        app.tabBars.buttons["Queue"].tap()
+        let manage = app.buttons["Manage tasks"].firstMatch
+        XCTAssertTrue(manage.waitForExistence(timeout: 5))
+        manage.tap()
+        XCTAssertTrue(app.navigationBars["Resets"].waitForExistence(timeout: 20))
+        // The reset the alert named is expanded.
+        XCTAssertTrue(app.staticTexts["The deadline passed without a completion report."].waitForExistence(timeout: 5))
+        saveScreenshot("resets-from-alert")
+    }
+
+    @MainActor
     func testPrivacyPolicyAccessibleBeforeAndAfterPairing() {
         let app = XCUIApplication()
         app.launchArguments = ["--unpaired"]

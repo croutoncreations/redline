@@ -8,6 +8,7 @@ function createDashboardLayout() {
   const icons = {
     Queue: "M3 6h18M3 12h18M3 18h12",
     Usage: "M4 19V9m8 10V4m8 15v-7",
+    Resets: "M20 11a8 8 0 1 0-2 6m2-12v6h-6",
     Activity: "M2 12h5l3-9 4 18 3-9h5",
     Decisions: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2",
     Efficiency: "M3 17l7-7 4 4 7-9m-6 0h6v6",
@@ -16,7 +17,7 @@ function createDashboardLayout() {
   };
   const icon = (k) =>
     `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${icons[k]}"/></svg>`;
-  const pages = ["Queue", "Usage", "Activity", "Decisions", "Efficiency"];
+  const pages = ["Queue", "Usage", "Resets", "Activity", "Decisions", "Efficiency"];
   const eff = location.pathname === "/efficiency";
   add(
     "body",
@@ -82,7 +83,7 @@ function createDashboardLayout() {
   function navigate() {
     view = eff
       ? "Efficiency"
-      : pages.slice(0, 4).find((p) => location.hash === "#" + p) || "Queue";
+      : pages.slice(0, -1).find((p) => location.hash.split("/")[0] === "#" + p) || "Queue";
     $("#pageTitle").textContent = view;
     document.title = view + " · Redline";
     all("a[data-view]").forEach((el) => {

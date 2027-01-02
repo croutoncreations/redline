@@ -19,7 +19,7 @@ final class NativeNotificationController {
     private var deliveryTracker: DeliveryNotificationTracker
     private var polling = false
 
-    init(client: RedlineAPIClient, defaults: UserDefaults = .standard, onOpenRun: @escaping @MainActor (String) -> Void, onOpenDashboard: @escaping @MainActor () -> Void) {
+    init(client: RedlineAPIClient, defaults: UserDefaults = .standard, onOpenRun: @escaping @MainActor (String) -> Void, onOpenDashboard: @escaping @MainActor (String?) -> Void) {
         self.client = client
         self.defaults = defaults
         preferences = NotificationPreferences(defaults: defaults)
@@ -93,6 +93,7 @@ final class NativeNotificationController {
         content.body = event.localizedMessage()
         content.sound = event.hasSound ? .default : nil
         content.userInfo = ["open_dashboard": true]
+        if let route = event.dashboardRoute { content.userInfo["dashboard_route"] = route }
         let identifier = event.identifier
         let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
         // Call from the main actor inside the continuation: the async add overload
@@ -158,9 +159,9 @@ final class NativeNotificationController {
 
 private final class NotificationResponseDelegate: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
     private let onOpenRun: @MainActor (String) -> Void
-    private let onOpenDashboard: @MainActor () -> Void
+    private let onOpenDashboard: @MainActor (String?) -> Void
 
-    init(onOpenRun: @escaping @MainActor (String) -> Void, onOpenDashboard: @escaping @MainActor () -> Void) {
+    init(onOpenRun: @escaping @MainActor (String) -> Void, onOpenDashboard: @escaping @MainActor (String?) -> Void) {
         self.onOpenRun = onOpenRun
         self.onOpenDashboard = onOpenDashboard
     }
@@ -171,7 +172,7 @@ private final class NotificationResponseDelegate: NSObject, UNUserNotificationCe
     ) async {
         let info = response.notification.request.content.userInfo
         if info["open_dashboard"] as? Bool == true {
-            await onOpenDashboard()
+            await onOpenDashboard(info["dashboard_route"] as? String)
         } else if let runID = info["run_id"] as? String {
             await onOpenRun(runID)
         }

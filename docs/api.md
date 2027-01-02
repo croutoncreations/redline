@@ -475,6 +475,16 @@ real manual sale.
 
 ## Reset signals and firesales
 
+- `GET /v1/resets` is the Resets page: `announced` (`pending`, `recent`), `banked` (`available`,
+  `recent`) and `notices`. It only reads stored data. An announcement's `status` is `promised`,
+  `scheduled`, `completed`, `superseded` (a later post reported a completed reset), `unconfirmed` or
+  `withdrawn`; a passed deadline is never reported as completed. Past banked resets cover 30 days and
+  are `redeemed`, `expired` or `gone` (disappeared early, for example used outside Redline).
+  `check_failed` means no tracker answered the last check, so an empty `pending` may be out of date;
+  `last_checked_at` is the last good one. `banked.limited` means a phone is not shown every account.
+  `effect.affects_schedule` says whether a reset changes scheduling now. Clients hide dismissed
+  `notices` by `id`, which changes when the deadline does. The scoped Android and iOS routes
+  show banked resets only from Codex App Server readings, and link a post without quoting it.
 - `GET /v1/reset-signals` reads the cached report, viable announcement, errors, and last poll
   time without fetching trackers. It adds `firesale: {active, mode, announcement_key, deadline,
   started_at, providers}`; times are RFC3339 UTC or null when inactive. Dashboard JSON includes

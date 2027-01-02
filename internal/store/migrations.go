@@ -879,12 +879,34 @@ CREATE UNIQUE INDEX IF NOT EXISTS manual_firesales_active ON manual_firesales(pr
 	if err := recordMigration(ctx, tx, 54, "Codex snapshot collector"); err != nil {
 		return err
 	}
-	// Migration 55: grok-bot webhook runtime connections carry a public
+	// Migration 55: the Resets page's own record of what became of an
+	// announcement. retracted_at and notified_at belong to alert delivery.
+	// Columns are ensured on every start. A database from this branch may
+	// already have stamped 55 for the Grok Bot callback fields, so the
+	// withdrawn carry-over runs when withdrawn_at is first added.
+	hadWithdrawn, err := columnExists(ctx, tx, "reset_announcements", "withdrawn_at")
+	if err != nil {
+		return err
+	}
+	for _, column := range []string{"withdrawn_at", "answered_at"} {
+		if err := addColumnIfMissing(ctx, tx, "reset_announcements", column, "TEXT"); err != nil {
+			return err
+		}
+	}
+	if !hadWithdrawn {
+		if _, err := tx.ExecContext(ctx, `UPDATE reset_announcements SET withdrawn_at=retracted_at WHERE withdrawn_at IS NULL AND retracted_at IS NOT NULL
+AND NOT EXISTS (SELECT 1 FROM reset_announcements AS later WHERE later.announcement_key=reset_announcements.announcement_key AND later.last_seen_at>reset_announcements.retracted_at)`); err != nil {
+			return fmt.Errorf("carry over withdrawn resets: %w", err)
+		}
+	}
+	if err := recordMigration(ctx, tx, 55, "reset announcement outcomes"); err != nil {
+		return err
+	}
+	// Migration 56: grok-bot webhook runtime connections carry a public
 	// callback origin, wait timeout, and opaque callback_store JSON.
 	// Columns are ensured on every start so a database that previously
-	// recorded these fields as 52, 53, or 54 still has them after those
-	// versions were assigned to banked reset settings, per-device push
-	// categories, and the Codex snapshot collector.
+	// recorded these fields as 52, 53, 54, or 55 still has them after those
+	// versions were assigned to other shipped or branch migrations.
 	if err := addColumnIfMissing(ctx, tx, "runtime_connections", "callback_base_url", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
@@ -894,10 +916,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS manual_firesales_active ON manual_firesales(pr
 	if err := addColumnIfMissing(ctx, tx, "runtime_connections", "callback_store", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
-	if err := recordMigration(ctx, tx, 55, "grok-bot runtime callback fields"); err != nil {
+	if err := recordMigration(ctx, tx, 56, "grok-bot runtime callback fields"); err != nil {
 		return err
 	}
-	// Migration 56: each run records whether its Grok Bot callback_store held
+	// Migration 57: each run records whether its Grok Bot callback_store held
 	// a secret when the run was admitted. Paired-device visibility follows
 	// that snapshot, so clearing the connection later cannot reveal earlier
 	// remote text. Runs that predate the column stay owner-only when they
@@ -913,7 +935,7 @@ WHERE remote_text_policy = 0 AND (
 )`); err != nil {
 		return fmt.Errorf("mark existing grok-bot remote text owner-only: %w", err)
 	}
-	if err := recordMigration(ctx, tx, 56, "grok-bot run remote text policy"); err != nil {
+	if err := recordMigration(ctx, tx, 57, "grok-bot run remote text policy"); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -1346,6 +1368,28 @@ func tableExists(ctx context.Context, tx *sql.Tx, name string) (bool, error) {
 		return false, fmt.Errorf("inspect schema: %w", err)
 	}
 	return count > 0, nil
+}
+
+func columnExists(ctx context.Context, tx *sql.Tx, table, column string) (bool, error) {
+	hasTable, err := tableExists(ctx, tx, table)
+	if err != nil || !hasTable {
+		return false, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT name FROM pragma_table_info(?)`, table)
+	if err != nil {
+		return false, fmt.Errorf("inspect %s columns: %w", table, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return false, fmt.Errorf("scan %s column: %w", table, err)
+		}
+		if name == column {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 func addColumnIfMissing(ctx context.Context, tx *sql.Tx, table, column, definition string) error {

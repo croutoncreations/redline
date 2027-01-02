@@ -443,7 +443,7 @@ async function considerFirstRun(data) {
   renderGettingStarted(data);
   if (onboardingEvaluated) return;
   onboardingEvaluated = true;
-  if (!recordRoute() && !data.tasks.length && !profiles.length && !onboardingStorage.get('dismissed') && !onboardingStorage.get('completed')) await openOnboarding(1);
+  if (!recordRoute() && !location.hash.startsWith('#Resets') && !data.tasks.length && !profiles.length && !onboardingStorage.get('dismissed') && !onboardingStorage.get('completed')) await openOnboarding(1);
 }
 // name is the window's accessible name when the visible label does not say
 // which window it is (a Duet balance such as "$5.00 left").
@@ -552,7 +552,8 @@ function pendingResetDetail(item) {
   const who = p.source ? `@${p.source}` : 'a public post';
   // Tracker data is untrusted: only an https link is ever made clickable.
   const link = /^https:\/\//i.test(p.url || '') ? ` · <a href="${escapeHTML(p.url)}" target="_blank" rel="noopener noreferrer" aria-label="View the announcement by ${escapeHTML(who)} (opens in a new tab)">view post</a>` : '';
-  return `<div class="pending-reset-detail" data-testid="pending-reset-detail"><div class="meter-head"><span>Announced reset</span><b>unconfirmed</b></div><div class="reset">${p.kind === 'SCHEDULED' ? 'Scheduled' : 'Promised'} to land by ${escapeHTML(shortTime(p.expected_by))} (${escapeHTML(relative(p.expected_by))})${p.firesale ? ' · firesale running' : ''}</div><div class="reset">Announced by ${escapeHTML(who)}${link} · not confirmed for this account</div></div>`;
+  const details = p.announcement_key ? ` · <a href="/#Resets/${encodeURIComponent(p.announcement_key)}">details</a>` : '';
+  return `<div class="pending-reset-detail" data-testid="pending-reset-detail"><div class="meter-head"><span>Announced reset</span><b>unconfirmed</b></div><div class="reset">${p.kind === 'SCHEDULED' ? 'Scheduled' : 'Promised'} to land by ${escapeHTML(shortTime(p.expected_by))} (${escapeHTML(relative(p.expected_by))})${p.firesale ? ' · firesale running' : ''}</div><div class="reset">Announced by ${escapeHTML(who)}${link}${details} · not confirmed for this account</div></div>`;
 }
 function bankedResets(snap) {
   const count = snap?.banked_resets;
@@ -1435,6 +1436,7 @@ function draw(data) {
   const editing = layout?.beforeRender(data);
 	 document.body.dataset.updatedAt = data.generated_at;
   latestDashboard = data;
+  resets.dashboard(data);
   document.body.classList.toggle('demo-mode', Boolean(data.demo?.synthetic));
   const demoPill = $('#demo-pill');
   demoPill.hidden = !data.demo?.synthetic;
@@ -2881,7 +2883,7 @@ document.addEventListener('visibilitychange', connectLive);
 window.addEventListener('pagehide', disconnectLive);
 window.addEventListener('pageshow', connectLive);
 
-$('#refresh').addEventListener('click',() => refresh());
+$('#refresh').addEventListener('click',() => { refresh(); resets.load(); });
 $('#new-task').addEventListener('click',async () => {
   try {
     await loadProfiles(true);
@@ -3124,4 +3126,31 @@ labelHelpIcons();
 new MutationObserver(() => labelHelpIcons()).observe(document.body, { childList: true, subtree: true });
 
 window.addEventListener('hashchange', applyDashboardRoute);
+
+// Resets is a page in both layouts, at #Resets or #Resets/<announcement key>.
+const onEfficiency = location.pathname === '/efficiency';
+const resets = window.createResets({
+  root: $('#resets'), relative, shortTime, openSettings: openResetSettings,
+  onChange(data) {
+    const count = data?.announced.pending.length || 0;
+    const tab = $('a[data-view=Resets]');
+    if (tab) tab.dataset.unread = count ? String(count) : '';
+    for (const nav of [tab, $('#nav-resets')]) nav?.setAttribute('aria-label', count ? `Resets, ${count} pending` : 'Resets');
+  },
+});
+function showResetsPage() {
+  const active = !onEfficiency && location.hash.split('/')[0] === '#Resets';
+  $('#resets-view').hidden = !active;
+  if (onEfficiency) return;
+  $('#control-view').hidden = active;
+  $(active ? '#nav-resets' : '#nav-control').setAttribute('aria-current', 'page');
+  $(active ? '#nav-control' : '#nav-resets').removeAttribute('aria-current');
+  if (!active) return;
+  // An open dialog would cover the page an alert asked for.
+  document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
+  resets.show(location.hash);
+}
+$('#reset-dialog').addEventListener('close', () => resets.load());
+window.addEventListener('hashchange', showResetsPage);
+showResetsPage();
 refresh(); connectLive();

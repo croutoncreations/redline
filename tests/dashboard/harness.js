@@ -6,6 +6,8 @@ const dashboardRoot = path.join(__dirname, '..', '..', 'internal', 'api', 'dashb
 const assets = {
   '/assets/blend.js': [fs.readFileSync(path.join(dashboardRoot, 'blend.js')), 'text/javascript'],
   '/assets/capacity.js': [fs.readFileSync(path.join(dashboardRoot, 'capacity.js')), 'text/javascript'],
+  '/assets/resets.js': [fs.readFileSync(path.join(dashboardRoot, 'resets.js')), 'text/javascript'],
+  '/assets/resets.css': [fs.readFileSync(path.join(dashboardRoot, 'resets.css')), 'text/css'],
   '/assets/blend.css': [fs.readFileSync(path.join(dashboardRoot, 'blend.css')), 'text/css'],
   '/': [fs.readFileSync(path.join(dashboardRoot, 'index.html')), 'text/html'],
   '/efficiency': [fs.readFileSync(path.join(dashboardRoot, 'index.html')), 'text/html'],

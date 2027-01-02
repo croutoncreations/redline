@@ -11,6 +11,9 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import java.time.ZoneId
 
+/** Set on an alert's intent when it should open the Resets page; see [PushDelivery.resetsTarget]. */
+internal const val EXTRA_RESETS = "resets"
+
 class PushNotifications(private val context: Context) {
     private val manager = context.getSystemService(NotificationManager::class.java)
 
@@ -23,11 +26,11 @@ class PushNotifications(private val context: Context) {
 
     fun post(delivery: PushDelivery, pairingIdentity: String) {
         val message = delivery.localizedMessage(ZoneId.systemDefault(), DateFormat.is24HourFormat(context))
-        val builder = builder(delivery.id, delivery.channel, delivery.displayTitle, message)
+        val builder = builder(delivery.id, delivery.channel, delivery.displayTitle, message, delivery.resetsTarget)
         val action = delivery.firesaleAction
         // The policy's ordering is shared with the JVM tests and the renderer.
         for (label in delivery.actionLabels) {
-            val intent = if (label == "Open") open(delivery.id) else {
+            val intent = if (label == "Open") open(delivery.id, delivery.resetsTarget) else {
                 checkNotNull(action)
                 val intent = Intent(context, NotificationActionReceiver::class.java).apply {
                     data = uri(delivery.id, action.action)
@@ -39,6 +42,7 @@ class PushNotifications(private val context: Context) {
                     putExtra("until", action.until)
                     putExtra("action", action.action)
                     putExtra("pairing", pairingIdentity)
+                    putExtra(EXTRA_RESETS, delivery.resetsTarget)
                 }
                 PendingIntent.getBroadcast(context, requestCode(delivery.id, action.action), intent, flags)
             }
@@ -47,18 +51,18 @@ class PushNotifications(private val context: Context) {
         notify(delivery.id, builder)
     }
 
-    fun result(id: Long, channel: String, title: String, text: String) {
-        notify(id, builder(id, channel, title, text).addAction(0, "Open", open(id)))
+    fun result(id: Long, channel: String, title: String, text: String, resetsTarget: String? = null) {
+        notify(id, builder(id, channel, title, text, resetsTarget).addAction(0, "Open", open(id, resetsTarget)))
     }
 
-    private fun builder(id: Long, channel: String, title: String, text: String): NotificationCompat.Builder {
+    private fun builder(id: Long, channel: String, title: String, text: String, resetsTarget: String?): NotificationCompat.Builder {
         channels()
         return NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.redline_mark)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setContentIntent(open(id))
+            .setContentIntent(open(id, resetsTarget))
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
     }
@@ -69,9 +73,10 @@ class PushNotifications(private val context: Context) {
         }
     }
 
-    private fun open(id: Long): PendingIntent {
+    private fun open(id: Long, resetsTarget: String?): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
             data = uri(id, "open")
+            putExtra(EXTRA_RESETS, resetsTarget)
             flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
         return PendingIntent.getActivity(context, requestCode(id, "open"), intent, flags)

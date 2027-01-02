@@ -228,14 +228,15 @@ test('an announced Codex reset is noted on the card and in its details, and a pa
   await expect(detail).toContainText('Promised to land by');
   await expect(detail).toContainText('Announced by @thsottiaux');
   await expect(detail).toContainText('not confirmed for this account');
-  await expect(detail.locator('a')).toHaveAttribute('href', 'https://x.com/thsottiaux/status/1');
+  await expect(detail.getByRole('link', { name: /^View the announcement/ })).toHaveAttribute('href', 'https://x.com/thsottiaux/status/1');
+  await expect(detail.getByRole('link', { name: 'details' })).toHaveAttribute('href', '/#Resets/announcement%3A1');
 
   // Feed data is untrusted: a non-https link is never made clickable.
   codex.pending_reset.url = 'javascript:alert(1)';
   await loadDashboard(page, { dashboard });
   await page.getByRole('button', { name: /Show Codex usage details/ }).click();
   await expect(page.locator('[data-provider-id="codex-main"] [data-testid="pending-reset-detail"]')).toContainText('Announced by @thsottiaux');
-  await expect(page.locator('[data-provider-id="codex-main"] [data-testid="pending-reset-detail"] a')).toHaveCount(0);
+  await expect(page.locator('[data-provider-id="codex-main"] [data-testid="pending-reset-detail"] a:not([href^="/#Resets/"])')).toHaveCount(0);
 
   codex.pending_reset.expected_by = '2026-07-20T18:00:00Z';
   await loadDashboard(page, { dashboard });
