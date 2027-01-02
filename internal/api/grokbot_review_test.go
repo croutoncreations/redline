@@ -57,8 +57,10 @@ func TestPairedDeviceDoesNotSeeTransformedGrokBotSecret(t *testing.T) {
 	}, now); err != nil {
 		t.Fatal(err)
 	}
+	const bearer = "webhook-bearer-secret"
+	bearerHex := hex.EncodeToString([]byte(bearer))
 	seedGrokBotRun(t, db, artifacts, now, "secret-run", "grok-main", transformed)
-	seedGrokBotRun(t, db, artifacts, now, "plain-run", "grok-plain", "plain summary")
+	seedGrokBotRun(t, db, artifacts, now, "plain-run", "grok-plain", bearerHex)
 
 	payload, err := json.Marshal(domain.NotificationEvent{
 		Version: 1, Type: domain.EventRunFailed, RunID: "secret-run",
@@ -91,8 +93,15 @@ func TestPairedDeviceDoesNotSeeTransformedGrokBotSecret(t *testing.T) {
 		t.Fatalf("owner run hid the stored summary: %s", owner)
 	}
 	plain := readBody(t, grokOwnerRequest(t, server.URL, http.MethodGet, "/v1/runs/plain-run", nil, device))
-	if !strings.Contains(plain, "plain summary") {
-		t.Fatalf("device lost a Grok Bot summary whose callback_store has no secret: %s", plain)
+	if strings.Contains(plain, bearerHex) || strings.Contains(plain, bearer) {
+		t.Fatalf("device saw a transformed webhook bearer on a run whose callback_store is empty: %s", plain)
+	}
+	ownerPlain := readBody(t, grokOwnerRequest(t, server.URL, http.MethodGet, "/v1/runs/plain-run", nil, cfg.APIToken))
+	if !strings.Contains(ownerPlain, bearerHex) {
+		t.Fatalf("owner run hid the stored webhook-bearer transform: %s", ownerPlain)
+	}
+	if !(&Server{}).grokBotRemoteHidden(t.Context(), domain.Run{RemoteTextPolicy: domain.RemoteTextPolicyVisible}) {
+		t.Fatal("a visible Grok Bot snapshot was treated as safe to show")
 	}
 
 	connection, err := db.GetRuntimeConnection(t.Context(), "grok-main")
@@ -132,7 +141,17 @@ func TestMCPDoesNotSeeTransformedGrokBotSecret(t *testing.T) {
 	}, now); err != nil {
 		t.Fatal(err)
 	}
+	if err := db.CreateRuntimeConnection(t.Context(), domain.RuntimeConnection{
+		ID: "grok-plain", Runtime: "grok-bot", Transport: "webhook", URL: grokbot.DefaultWebhookURL,
+		CredentialSource: "environment", CredentialRef: "GROK_BOT_WEBHOOK_TOKEN",
+		CallbackBaseURL: "https://tunnel.example",
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	const bearer = "webhook-bearer-secret"
+	bearerHex := hex.EncodeToString([]byte(bearer))
 	seedGrokBotRun(t, db, artifacts, now, "secret-run", "grok-main", transformed)
+	seedGrokBotRun(t, db, artifacts, now, "bearer-run", "grok-plain", bearerHex)
 
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
 	mcpServer := mcpserver.New(apiclient.Client{BaseURL: server.URL, Token: cfg.APIToken, HTTPClient: server.Client()})
@@ -154,6 +173,9 @@ func TestMCPDoesNotSeeTransformedGrokBotSecret(t *testing.T) {
 		{"redline_runs_list", map[string]any{}},
 		{"redline_run_events", map[string]any{"run_id": "secret-run"}},
 		{"redline_run_logs", map[string]any{"run_id": "secret-run", "stream": "stdout"}},
+		{"redline_run_get", map[string]any{"run_id": "bearer-run"}},
+		{"redline_run_events", map[string]any{"run_id": "bearer-run"}},
+		{"redline_run_logs", map[string]any{"run_id": "bearer-run", "stream": "stdout"}},
 		{"redline_overview", map[string]any{}},
 	} {
 		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: call.name, Arguments: call.args})
@@ -164,13 +186,19 @@ func TestMCPDoesNotSeeTransformedGrokBotSecret(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(string(encoded), transformed) || strings.Contains(string(encoded), secret) {
-			t.Fatalf("MCP %s exposed a callback_store secret: %s", call.name, encoded)
+		got := string(encoded)
+		if strings.Contains(got, transformed) || strings.Contains(got, secret) ||
+			strings.Contains(got, bearerHex) || strings.Contains(got, bearer) {
+			t.Fatalf("MCP %s exposed Grok Bot remote text: %s", call.name, encoded)
 		}
 	}
 	owner := readBody(t, grokOwnerRequest(t, server.URL, http.MethodGet, "/v1/runs/secret-run", nil, cfg.APIToken))
 	if !strings.Contains(owner, transformed) {
 		t.Fatalf("owner run hid the stored summary: %s", owner)
+	}
+	ownerBearer := readBody(t, grokOwnerRequest(t, server.URL, http.MethodGet, "/v1/runs/bearer-run", nil, cfg.APIToken))
+	if !strings.Contains(ownerBearer, bearerHex) {
+		t.Fatalf("owner run hid the stored webhook-bearer transform: %s", ownerBearer)
 	}
 }
 

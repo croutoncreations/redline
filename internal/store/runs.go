@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/croutoncreations/redline/internal/domain"
-	"github.com/croutoncreations/redline/internal/grokbot"
 )
 
 func (d *DB) ActiveRunCount(ctx context.Context, providerAccountID string) (int, error) {
@@ -212,8 +211,8 @@ func remoteTextPolicyForConnection(ctx context.Context, tx *sql.Tx, connectionID
 	if strings.TrimSpace(connectionID) == "" {
 		return domain.RemoteTextPolicyUnknown, nil
 	}
-	var runtime, callbackStore string
-	err := tx.QueryRowContext(ctx, `SELECT runtime, callback_store FROM runtime_connections WHERE id = ?`, connectionID).Scan(&runtime, &callbackStore)
+	var runtime string
+	err := tx.QueryRowContext(ctx, `SELECT runtime FROM runtime_connections WHERE id = ?`, connectionID).Scan(&runtime)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.RemoteTextPolicyUnknown, nil
 	}
@@ -223,14 +222,14 @@ func remoteTextPolicyForConnection(ctx context.Context, tx *sql.Tx, connectionID
 	if runtime != "grok-bot" {
 		return domain.RemoteTextPolicyUnknown, nil
 	}
-	if grokbot.CallbackStoreHasSecrets(callbackStore) {
-		return domain.RemoteTextPolicyOwnerOnly, nil
-	}
-	return domain.RemoteTextPolicyVisible, nil
+	// Every dispatch sends the long-lived webhook bearer. A remote result can
+	// echo a transform that redaction does not recognize, even when
+	// callback_store is empty.
+	return domain.RemoteTextPolicyOwnerOnly, nil
 }
 
-// MarkRunRemoteTextOwnerOnly records that a run was dispatched with a
-// secret-bearing Grok Bot callback_store. It never lowers an earlier snapshot.
+// MarkRunRemoteTextOwnerOnly records that a Grok Bot dispatch sent the webhook
+// bearer. It never lowers an earlier snapshot.
 func (d *DB) MarkRunRemoteTextOwnerOnly(ctx context.Context, runID string) error {
 	result, err := d.db.ExecContext(ctx, `UPDATE runs SET remote_text_policy = ? WHERE id = ?`, domain.RemoteTextPolicyOwnerOnly, runID)
 	if err != nil {

@@ -12,7 +12,7 @@ import (
 )
 
 // MCPHeader marks a request from the stdio MCP server. The API then hides
-// secret-bearing Grok Bot remote text the same way it does for a paired device.
+// Grok Bot remote text the same way it does for a paired device.
 const MCPHeader = "X-Redline-MCP"
 
 type Client struct {

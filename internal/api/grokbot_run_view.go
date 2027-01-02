@@ -10,13 +10,13 @@ import (
 )
 
 // grokBotOwnerOnlyText replaces a remote Grok Bot identifier or summary when a
-// paired device or an MCP client reads run history. A callback_store secret can
-// come back as a transform that redaction does not recognize, so that remote
-// text stays with the owner API.
+// paired device or an MCP client reads run history. Every dispatch sends the
+// webhook bearer, and a remote result can echo a transform that redaction does
+// not recognize, so that remote text stays with the owner API.
 const grokBotOwnerOnlyText = "Grok Bot result is visible to the owner."
 
-// hidesGrokBotRemoteText reports a reader that must not receive secret-bearing
-// Grok Bot remote text. Paired devices and the MCP server are both in that set.
+// hidesGrokBotRemoteText reports a reader that must not receive Grok Bot remote
+// text. Paired devices and the MCP server are both in that set.
 // The MCP process authenticates with the owner token, so the request header is
 // what distinguishes it from the owner CLI and dashboard.
 func hidesGrokBotRemoteText(r *http.Request) bool {
@@ -58,13 +58,14 @@ func hideGrokBotRemote(run domain.Run) domain.Run {
 
 func (s *Server) grokBotRemoteHidden(ctx context.Context, run domain.Run) bool {
 	switch run.RemoteTextPolicy {
-	case domain.RemoteTextPolicyOwnerOnly:
+	case domain.RemoteTextPolicyOwnerOnly, domain.RemoteTextPolicyVisible:
+		// Visible was recorded for a Grok Bot run whose callback_store held no
+		// secret. The webhook bearer still went to the remote, so that text
+		// stays with the owner.
 		return true
-	case domain.RemoteTextPolicyVisible:
-		return false
 	}
-	// A run with no snapshot cannot show that its callback_store held no
-	// secret. Hide it when the run is, or may be, a Grok Bot run.
+	// A run with no snapshot cannot show that its remote text is safe to
+	// share. Hide it when the run is, or may be, a Grok Bot run.
 	connectionID := run.RuntimeConnectionID
 	if connectionID == "" {
 		connectionID = run.External.RuntimeConnectionID

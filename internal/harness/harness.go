@@ -467,16 +467,14 @@ func (a Adapter) runGrokBot(
 	if request.RuntimeConnectionID != "" && connection.ID != request.RuntimeConnectionID {
 		return result, fmt.Errorf("agent context %q is no longer bound to runtime connection %q", agentContext.ID, request.RuntimeConnectionID)
 	}
-	if grokbot.CallbackStoreHasSecrets(connection.CallbackStore) {
-		marker, ok := a.Contexts.(interface {
-			MarkRunRemoteTextOwnerOnly(context.Context, string) error
-		})
-		if !ok {
-			return result, fmt.Errorf("grok-bot harness cannot record owner-only remote text")
-		}
-		if err := marker.MarkRunRemoteTextOwnerOnly(ctx, request.RunID); err != nil {
-			return result, fmt.Errorf("record grok-bot remote text policy: %w", err)
-		}
+	marker, ok := a.Contexts.(interface {
+		MarkRunRemoteTextOwnerOnly(context.Context, string) error
+	})
+	if !ok {
+		return result, fmt.Errorf("grok-bot harness cannot record owner-only remote text")
+	}
+	if err := marker.MarkRunRemoteTextOwnerOnly(ctx, request.RunID); err != nil {
+		return result, fmt.Errorf("record grok-bot remote text policy: %w", err)
 	}
 	runResult, err := a.GrokBot.Run(ctx, grokbot.RunRequest{
 		RunID: request.RunID, Prompt: prompt, Connection: connection, Context: agentContext,

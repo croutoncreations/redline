@@ -938,6 +938,20 @@ WHERE remote_text_policy = 0 AND (
 	if err := recordMigration(ctx, tx, 57, "grok-bot run remote text policy"); err != nil {
 		return err
 	}
+	// Migration 58: every Grok Bot dispatch sends the webhook bearer. Runs
+	// recorded as visible because callback_store was empty can still hold a
+	// transform of that bearer, so their remote text stays with the owner.
+	if _, err := tx.ExecContext(ctx, `
+UPDATE runs SET remote_text_policy = 2
+WHERE remote_text_policy = 1 AND (
+  actual_provider = 'grok-bot'
+  OR runtime_connection_id IN (SELECT id FROM runtime_connections WHERE runtime = 'grok-bot')
+)`); err != nil {
+		return fmt.Errorf("mark visible grok-bot remote text owner-only: %w", err)
+	}
+	if err := recordMigration(ctx, tx, 58, "grok-bot remote text owner-only"); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit migration: %w", err)
 	}

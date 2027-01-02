@@ -594,6 +594,10 @@ func (f fakeContexts) GetRuntimeConnection(context.Context, string) (domain.Runt
 	return f.connection, nil
 }
 
+func (f fakeContexts) MarkRunRemoteTextOwnerOnly(context.Context, string) error {
+	return nil
+}
+
 type fakeGrokBotRunner struct {
 	request grokbot.RunRequest
 	result  grokbot.RunResult

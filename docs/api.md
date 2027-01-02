@@ -300,11 +300,11 @@ configured `run_artifacts_dir`; paths and symlinks that escape that root are rej
 `POST /v1/external/grok-bot/callback` is authenticated only by the per-job `callback_token`
 Growth Bot received at dispatch. It does not use the Redline API token, and it skips the
 trusted-host gate so a temporary public tunnel can deliver the callback. One runtime
-connection may hold at most 15 of the 16 in-flight callback reads. When a Grok Bot
-run was dispatched with a `callback_store` secret, paired devices and MCP
-requests see run state without the remote identifier, summary, failure text,
-logs, or event payloads. That stays true if the connection's `callback_store`
-is cleared later. The owner API still returns the stored values. See
+connection may hold at most 15 of the 16 in-flight callback reads. Every Grok Bot
+dispatch sends the webhook bearer, so paired devices and MCP requests see run
+state without the remote identifier, summary, failure text, logs, or event
+payloads. That stays true if the connection's `callback_store` is cleared later.
+The owner API still returns the stored values. See
 [Grok Bot integration](grok-bot.md).
 
 ## Firesale task fields

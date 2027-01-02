@@ -321,15 +321,17 @@ type Run struct {
 	ActualProvider      string        `json:"actual_provider,omitempty"`
 	ActualModel         string        `json:"actual_model,omitempty"`
 	ActivityReadAt      *time.Time    `json:"activity_read_at,omitempty"`
-	// RemoteTextPolicy records whether this run's remote text was dispatched
-	// with a secret-bearing Grok Bot callback_store. It is not part of the API.
+	// RemoteTextPolicy records whether this run's Grok Bot remote text stays
+	// with the owner. It is not part of the API.
 	RemoteTextPolicy int `json:"-"`
 }
 
 const (
 	// RemoteTextPolicyUnknown is a run whose Grok Bot sensitivity was not recorded.
 	RemoteTextPolicyUnknown = 0
-	// RemoteTextPolicyVisible is a Grok Bot run whose callback_store held no secret.
+	// RemoteTextPolicyVisible is an earlier Grok Bot snapshot that treated an
+	// empty callback_store as safe to show. New runs are owner-only because
+	// every dispatch sends the webhook bearer.
 	RemoteTextPolicyVisible = 1
 	// RemoteTextPolicyOwnerOnly is a Grok Bot run whose remote text stays with the owner.
 	RemoteTextPolicyOwnerOnly = 2

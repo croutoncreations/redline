@@ -187,9 +187,9 @@ go run ./cmd/redline --config redline.yaml --api "$API" task dispatch grok-bot-s
    identifiers and callback summaries have `callback_store` secrets removed before they
    are stored in run history, including a capability token in a status URL path and
    JSON-escaped, percent-encoded, HTML-escaped, and base64 copies of those secrets.
-   When `callback_store` holds such a secret, Redline records that on the run.
-   Paired devices and MCP tools do not receive that run's remote identifier,
-   callback summary, failure text, Grok Bot logs, or run-event payloads.
+   Every dispatch sends the webhook bearer. Paired devices and MCP tools do not
+   receive that run's remote identifier, callback summary, failure text, Grok Bot
+   logs, or run-event payloads, including when `callback_store` is empty.
    Clearing or changing `callback_store` later does not show an earlier
    owner-only result to a paired device or an MCP client. The owner API still
    returns the stored values. A webhook HTTP 5xx or transport error keeps the run waiting,
