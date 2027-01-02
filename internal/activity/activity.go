@@ -156,10 +156,10 @@ func outputDetails(path string) (string, []domain.RunArtifact) {
 				continue
 			}
 			if text := summaryFromJSON(value); text != "" {
-				// A "user" record is what the agent was given (tool output or
-				// the echoed prompt), so it is searched for links but is
-				// never the summary.
-				if !isUserRecord(value) {
+				// What the agent was given (tool output, the echoed prompt, a
+				// system prompt) is searched for links but is never the
+				// summary.
+				if !isAgentInput(value) {
 					last = text
 				}
 				for _, artifact := range publicationLinks(text) {
@@ -201,9 +201,20 @@ func isCodeChangePublished(value any) bool {
 	return object["subtype"] == "code_change_published"
 }
 
-func isUserRecord(value any) bool {
+// isAgentInput reports a record holding what the agent was given. Claude Code
+// and Cursor say so in the record type; pi writes every message as a
+// "message_end" or similar record and names the author in message.role.
+func isAgentInput(value any) bool {
 	object, ok := value.(map[string]any)
-	return ok && object["type"] == "user"
+	if !ok {
+		return false
+	}
+	if object["type"] == "user" {
+		return true
+	}
+	message, _ := object["message"].(map[string]any)
+	role, ok := message["role"].(string)
+	return ok && role != "assistant"
 }
 
 func summaryFromJSON(value any) string {

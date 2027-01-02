@@ -1,0 +1,1 @@
+- A failed or interrupted pi run is no longer summarized with its own prompt or a tool's output; the run's error is shown when pi said nothing.
