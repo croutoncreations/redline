@@ -114,6 +114,41 @@ func TestDispatchErrorBodyRedactsBase64CallbackStoreSecret(t *testing.T) {
 	}
 }
 
+func TestRemoteRunResultRedactsStatusURLPathSecret(t *testing.T) {
+	const secret = "capability-secret-123"
+	statusURL := "https://status.example/jobs/" + secret
+	secrets := callbackStoreSecrets(`{"kind":"http","status_url":"` + statusURL + `"}`)
+	if !strings.Contains(strings.Join(secrets, "\n"), secret) {
+		t.Fatalf("path secret was not collected: %q", secrets)
+	}
+	result, err := resultFromPayload("run-path-summary", CallbackPayload{
+		JobID: "run-path-summary", Status: StatusCompleted, Summary: "done " + secret,
+	}, secrets...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(result.Summary, secret) {
+		t.Fatalf("path secret leaked in summary: %q", result.Summary)
+	}
+	client := Client{HTTP: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		_, _ = io.Copy(io.Discard, req.Body)
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(`{"success":true,"runUuid":"` + secret + `"}`)),
+			Header:     make(http.Header),
+		}, nil
+	})}}
+	runUUID, err := client.dispatch(context.Background(), "https://webhook.example/hook", "webhook-secret", DispatchRequest{
+		JobID: "run-path-uuid", CallbackStore: map[string]any{"kind": "http", "status_url": statusURL},
+	}, secrets...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(runUUID, secret) {
+		t.Fatalf("path secret leaked in runUuid: %q", runUUID)
+	}
+}
+
 func TestCallbackSummaryRedactsBase64CallbackStoreSecret(t *testing.T) {
 	const secret = "callback-store-secret"
 	secrets := callbackStoreSecrets(`{"kind":"http","status_url":"https://status.example/job?token=` + secret + `"}`)

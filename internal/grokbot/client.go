@@ -591,6 +591,13 @@ func addURLSecrets(value string, add func(string)) {
 			add(password)
 		}
 	}
+	// A capability token can sit in the path. The full URL is already a secret,
+	// but a webhook can echo only that path segment as runUuid or a summary.
+	addURLPathSecrets(parsed.Path, add)
+	if parsed.RawPath != "" && parsed.RawPath != parsed.Path {
+		addURLPathSecrets(parsed.RawPath, add)
+	}
+	add(parsed.Fragment)
 	// Query() decodes percent escapes, so token=abc%26def is stored as abc&def.
 	// Keep the raw query value too: an echoed body can repeat abc%26def.
 	for _, part := range strings.Split(parsed.RawQuery, "&") {
@@ -606,6 +613,24 @@ func addURLSecrets(value string, add func(string)) {
 	for _, values := range parsed.Query() {
 		for _, item := range values {
 			add(item)
+		}
+	}
+}
+
+func addURLPathSecrets(path string, add func(string)) {
+	path = strings.TrimSpace(path)
+	if path == "" || path == "/" {
+		return
+	}
+	add(path)
+	add(strings.TrimPrefix(path, "/"))
+	for _, segment := range strings.Split(path, "/") {
+		if segment == "" || len(segment) < 8 {
+			continue
+		}
+		add(segment)
+		if decoded, err := url.PathUnescape(segment); err == nil && decoded != segment && len(decoded) >= 8 {
+			add(decoded)
 		}
 	}
 }
