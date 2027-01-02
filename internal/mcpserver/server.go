@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strconv"
 	"time"
 	"unicode/utf8"
@@ -19,6 +20,7 @@ import (
 	"github.com/croutoncreations/redline/internal/decision"
 	"github.com/croutoncreations/redline/internal/domain"
 	"github.com/croutoncreations/redline/internal/hermes"
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -171,25 +173,31 @@ type profileUpdateInput struct {
 }
 
 type runtimeConnectionCreateInput struct {
-	ID                string `json:"id" jsonschema:"stable runtime connection ID"`
-	Runtime           string `json:"runtime" jsonschema:"runtime type; currently hermes"`
-	Transport         string `json:"transport" jsonschema:"gateway or local"`
-	URL               string `json:"url,omitempty" jsonschema:"Hermes Gateway base URL"`
-	CredentialSource  string `json:"credential_source,omitempty" jsonschema:"hermes_desktop, environment, file, or empty for an ungated endpoint"`
-	CredentialRef     string `json:"credential_ref,omitempty" jsonschema:"environment variable name or credential JSON file path; never the secret itself"`
-	DesktopConfigPath string `json:"desktop_config_path,omitempty" jsonschema:"optional Hermes Desktop connection.json path"`
-	MaxConcurrentRuns int    `json:"max_concurrent_runs,omitempty" jsonschema:"maximum simultaneous runs through this connection; defaults to 1"`
+	ID                string          `json:"id" jsonschema:"stable runtime connection ID"`
+	Runtime           string          `json:"runtime" jsonschema:"runtime type; hermes or grok-bot"`
+	Transport         string          `json:"transport" jsonschema:"gateway or local for hermes; webhook for grok-bot"`
+	URL               string          `json:"url,omitempty" jsonschema:"Hermes Gateway base URL or Grok Bot webhook URL"`
+	CredentialSource  string          `json:"credential_source,omitempty" jsonschema:"hermes_desktop, environment, file, or empty for an ungated Hermes endpoint"`
+	CredentialRef     string          `json:"credential_ref,omitempty" jsonschema:"environment variable name or credential JSON file path; never the secret itself"`
+	DesktopConfigPath string          `json:"desktop_config_path,omitempty" jsonschema:"optional Hermes Desktop connection.json path"`
+	CallbackBaseURL   string          `json:"callback_base_url,omitempty" jsonschema:"public origin for Grok Bot completion callbacks"`
+	TimeoutSeconds    int             `json:"timeout_seconds,omitempty" jsonschema:"Grok Bot callback wait timeout in seconds"`
+	CallbackStore     json.RawMessage `json:"callback_store,omitempty" jsonschema:"opaque JSON forwarded to Growth Bot as callback_store"`
+	MaxConcurrentRuns int             `json:"max_concurrent_runs,omitempty" jsonschema:"maximum simultaneous runs through this connection; defaults to 1"`
 }
 
 type runtimeConnectionUpdateInput struct {
-	ID                string  `json:"id" jsonschema:"runtime connection ID"`
-	Runtime           *string `json:"runtime,omitempty" jsonschema:"new runtime type"`
-	Transport         *string `json:"transport,omitempty" jsonschema:"new transport"`
-	URL               *string `json:"url,omitempty" jsonschema:"new Gateway base URL"`
-	CredentialSource  *string `json:"credential_source,omitempty" jsonschema:"new credential source"`
-	CredentialRef     *string `json:"credential_ref,omitempty" jsonschema:"new environment variable name or credential file path"`
-	DesktopConfigPath *string `json:"desktop_config_path,omitempty" jsonschema:"new Hermes Desktop config path"`
-	MaxConcurrentRuns *int    `json:"max_concurrent_runs,omitempty" jsonschema:"new concurrency limit"`
+	ID                string          `json:"id" jsonschema:"runtime connection ID"`
+	Runtime           *string         `json:"runtime,omitempty" jsonschema:"new runtime type"`
+	Transport         *string         `json:"transport,omitempty" jsonschema:"new transport"`
+	URL               *string         `json:"url,omitempty" jsonschema:"new Gateway or webhook URL"`
+	CredentialSource  *string         `json:"credential_source,omitempty" jsonschema:"new credential source"`
+	CredentialRef     *string         `json:"credential_ref,omitempty" jsonschema:"new environment variable name or credential file path"`
+	DesktopConfigPath *string         `json:"desktop_config_path,omitempty" jsonschema:"new Hermes Desktop config path"`
+	CallbackBaseURL   *string         `json:"callback_base_url,omitempty" jsonschema:"new public callback origin for Grok Bot"`
+	TimeoutSeconds    *int            `json:"timeout_seconds,omitempty" jsonschema:"new Grok Bot callback timeout"`
+	CallbackStore     json.RawMessage `json:"callback_store,omitempty" jsonschema:"new opaque callback_store JSON"`
+	MaxConcurrentRuns *int            `json:"max_concurrent_runs,omitempty" jsonschema:"new concurrency limit"`
 }
 
 type runtimeConnectionDiscoverInput struct {
@@ -272,6 +280,7 @@ type runEventView struct {
 
 // New builds an MCP server backed entirely by the supplied Redline API client.
 func New(client apiclient.Client) *mcp.Server {
+	client.MCP = true
 	s := &server{client: client}
 	result := mcp.NewServer(&mcp.Implementation{
 		Name:    "redline",
@@ -294,9 +303,9 @@ func New(client apiclient.Client) *mcp.Server {
 	mcp.AddTool(result, readTool("redline_profile_get", "Get execution profile",
 		"Get one execution profile, including harness, model, repository, workspace, and lifecycle hooks."), s.profileGet)
 	mcp.AddTool(result, readTool("redline_runtime_connections_list", "List runtime connections",
-		"List configured remote runtime connections with a bounded response, without exposing credential contents."), s.runtimeConnectionsList)
+		"List configured remote runtime connections with a bounded response, without exposing credential contents or callback_store."), s.runtimeConnectionsList)
 	mcp.AddTool(result, readTool("redline_runtime_connection_get", "Get runtime connection",
-		"Get one runtime connection and its credential reference, never the referenced secret."), s.runtimeConnectionGet)
+		"Get one runtime connection and its credential reference, never the referenced secret or callback_store."), s.runtimeConnectionGet)
 	mcp.AddTool(result, readTool("redline_agent_contexts_list", "List agent contexts",
 		"List configured runtime profiles, projects, and remote working directories with a bounded response."), s.agentContextsList)
 	mcp.AddTool(result, readTool("redline_agent_context_get", "Get agent context",
@@ -324,10 +333,14 @@ func New(client apiclient.Client) *mcp.Server {
 		"Update harness, model, workspace, repository, or lifecycle-hook fields on an execution profile.", true, true, false), s.profileUpdate)
 	mcp.AddTool(result, mutationTool("redline_profile_delete", "Delete execution profile",
 		"Delete an execution profile. The service rejects deletion while a task references it.", true, false, false), s.profileDelete)
-	mcp.AddTool(result, mutationTool("redline_runtime_connection_create", "Create runtime connection",
-		"Create a Hermes runtime connection using only a credential reference, never an inline secret.", false, false, true), s.runtimeConnectionCreate)
-	mcp.AddTool(result, mutationTool("redline_runtime_connection_update", "Update runtime connection",
-		"Update a runtime endpoint, credential reference, or concurrency setting.", true, true, true), s.runtimeConnectionUpdate)
+	createConnection := mutationTool("redline_runtime_connection_create", "Create runtime connection",
+		"Create a Hermes or Grok Bot runtime connection using only a credential reference, never an inline secret. The result omits callback_store.", false, false, true)
+	createConnection.InputSchema = runtimeConnectionSchema[runtimeConnectionCreateInput]()
+	mcp.AddTool(result, createConnection, s.runtimeConnectionCreate)
+	updateConnection := mutationTool("redline_runtime_connection_update", "Update runtime connection",
+		"Update a runtime endpoint, credential reference, callback destination, or concurrency setting. The result omits callback_store.", true, true, true)
+	updateConnection.InputSchema = runtimeConnectionSchema[runtimeConnectionUpdateInput]()
+	mcp.AddTool(result, updateConnection, s.runtimeConnectionUpdate)
 	mcp.AddTool(result, mutationTool("redline_runtime_connection_delete", "Delete runtime connection",
 		"Delete an unreferenced runtime connection.", true, false, false), s.runtimeConnectionDelete)
 	mcp.AddTool(result, mutationTool("redline_runtime_connection_discover", "Discover runtime options",
@@ -641,6 +654,9 @@ func (s *server) runtimeConnectionsList(ctx context.Context, _ *mcp.CallToolRequ
 	if err := s.client.Do(ctx, http.MethodGet, "/v1/runtime-connections", nil, &items); err != nil {
 		return nil, Output{}, err
 	}
+	for i := range items {
+		items[i] = runtimeConnectionForMCP(items[i])
+	}
 	return listOutput("runtime connection", items, input.Limit)
 }
 
@@ -649,6 +665,7 @@ func (s *server) runtimeConnectionGet(ctx context.Context, _ *mcp.CallToolReques
 	if err := s.client.Do(ctx, http.MethodGet, "/v1/runtime-connections/"+url.PathEscape(input.ID), nil, &item); err != nil {
 		return nil, Output{}, err
 	}
+	item = runtimeConnectionForMCP(item)
 	return nil, Output{Summary: fmt.Sprintf("Loaded runtime connection %s.", item.ID), Data: item}, nil
 }
 
@@ -657,7 +674,16 @@ func (s *server) runtimeConnectionCreate(ctx context.Context, _ *mcp.CallToolReq
 	if err := s.client.Do(ctx, http.MethodPost, "/v1/runtime-connections", input, &item); err != nil {
 		return nil, Output{}, err
 	}
+	item = runtimeConnectionForMCP(item)
 	return nil, Output{Summary: fmt.Sprintf("Created runtime connection %s.", item.ID), Data: item}, nil
+}
+
+// runtimeConnectionForMCP drops callback_store from tool results. The owner API
+// still returns the stored value, and it may hold a status URL or another
+// completion secret that a connected model should not receive.
+func runtimeConnectionForMCP(item domain.RuntimeConnection) domain.RuntimeConnection {
+	item.CallbackStore = ""
+	return item
 }
 
 func (s *server) runtimeConnectionUpdate(ctx context.Context, _ *mcp.CallToolRequest, input runtimeConnectionUpdateInput) (*mcp.CallToolResult, Output, error) {
@@ -668,11 +694,17 @@ func (s *server) runtimeConnectionUpdate(ctx context.Context, _ *mcp.CallToolReq
 	putOptional(body, "credential_source", input.CredentialSource)
 	putOptional(body, "credential_ref", input.CredentialRef)
 	putOptional(body, "desktop_config_path", input.DesktopConfigPath)
+	putOptional(body, "callback_base_url", input.CallbackBaseURL)
+	putOptional(body, "timeout_seconds", input.TimeoutSeconds)
+	if len(input.CallbackStore) > 0 && string(input.CallbackStore) != "null" {
+		body["callback_store"] = input.CallbackStore
+	}
 	putOptional(body, "max_concurrent_runs", input.MaxConcurrentRuns)
 	var item domain.RuntimeConnection
 	if err := s.client.Do(ctx, http.MethodPatch, "/v1/runtime-connections/"+url.PathEscape(input.ID), body, &item); err != nil {
 		return nil, Output{}, err
 	}
+	item = runtimeConnectionForMCP(item)
 	return nil, Output{Summary: fmt.Sprintf("Updated runtime connection %s.", item.ID), Data: item}, nil
 }
 
@@ -834,6 +866,22 @@ func readTool(name, title, description string) *mcp.Tool {
 	return &mcp.Tool{Name: name, Title: title, Description: description, Annotations: &mcp.ToolAnnotations{
 		Title: title, ReadOnlyHint: true, DestructiveHint: &destructive, OpenWorldHint: &openWorld,
 	}}
+}
+
+// runtimeConnectionSchema keeps callback_store as raw JSON for numeric
+// precision, while advertising that the field accepts any JSON value. The
+// default schema for json.RawMessage is an integer array, which rejects the
+// object Growth Bot expects.
+func runtimeConnectionSchema[T any]() *jsonschema.Schema {
+	schema, err := jsonschema.For[T](&jsonschema.ForOptions{
+		TypeSchemas: map[reflect.Type]*jsonschema.Schema{
+			reflect.TypeFor[json.RawMessage](): {},
+		},
+	})
+	if err != nil {
+		panic(err)
+	}
+	return schema
 }
 
 func mutationTool(name, title, description string, destructive, idempotent, openWorld bool) *mcp.Tool {

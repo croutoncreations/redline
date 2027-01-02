@@ -1,0 +1,9 @@
+# Grok Bot webhook harness. Pair with a runtime connection + agent context first
+# (see docs/grok-bot.md). Repository is only a local label for runtime-owned work.
+id: grok-bot-research
+provider_account_id: cursor-main
+agent_context_id: grok-default
+harness_type: grok-bot
+workspace_provider: runtime-owned
+repository: /tmp/redline-grok-bot
+cleanup_policy: retain

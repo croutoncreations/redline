@@ -92,7 +92,7 @@ Read-only tools:
 | `redline_provider_capacity` | Learned token-capacity evidence and confidence |
 | `redline_tasks_list` / `redline_task_get` | Bounded queue and task inspection, including any selected Hermes job |
 | `redline_profiles_list` / `redline_profile_get` | Available harness/model/workspace profiles |
-| `redline_runtime_connections_list` / `redline_runtime_connection_get` | Remote runtime endpoints and credential references |
+| `redline_runtime_connections_list` / `redline_runtime_connection_get` | Remote runtime endpoints and credential references; `callback_store` is omitted |
 | `redline_agent_contexts_list` / `redline_agent_context_get` | Runtime profiles, projects, and working directories |
 | `redline_runs_list` / `redline_run_get` | Bounded run history and one run |
 | `redline_run_events` | Bounded lifecycle audit trail |
@@ -112,7 +112,7 @@ State-changing tools:
 | `redline_profile_create` | Create a harness/model/workspace execution profile |
 | `redline_profile_update` | Change profile routing, commands, or lifecycle hooks |
 | `redline_profile_delete` | Delete an unreferenced execution profile |
-| `redline_runtime_connection_create` / `redline_runtime_connection_update` | Configure a Hermes endpoint using a credential reference |
+| `redline_runtime_connection_create` / `redline_runtime_connection_update` | Configure a Hermes or Grok Bot endpoint using a credential reference |
 | `redline_runtime_connection_delete` | Delete a runtime connection with no agent contexts |
 | `redline_runtime_connection_discover` | Discover remote profiles, projects, and providers; optionally filter and page models |
 | `redline_agent_context_create` / `redline_agent_context_update` | Configure a selected remote execution context |
@@ -145,6 +145,12 @@ request.
 Runtime credentials are references, not inline secrets. `credential_source` may be
 `hermes_desktop`, `environment`, or `file`; `credential_ref` is the environment-variable name or
 protected JSON file path. Never pass a password or session token directly in an MCP tool argument.
+List, get, create, and update results omit `callback_store`, because that object may contain a
+status URL or another completion secret. The owner API still returns the stored value.
+
+Every Grok Bot dispatch sends the webhook bearer. MCP run, event, log, and overview tools
+omit that run's remote identifier, summary, failure text, logs, and event payloads. The
+owner API and CLI still return the stored values.
 
 Runtime discovery is compact by default: it returns profiles, projects, providers, and each
 provider's `model_count` without returning model identifiers or capability maps. Set

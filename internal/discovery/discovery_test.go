@@ -97,8 +97,12 @@ func TestCatalogDiscoversInstalledHarnessVersionsAndModels(t *testing.T) {
 	}
 
 	catalog := service.Discover(t.Context())
-	if len(catalog.Harnesses) != 7 {
+	if len(catalog.Harnesses) != 8 {
 		t.Fatalf("harnesses = %#v", catalog.Harnesses)
+	}
+	grokBot := findHarness(t, catalog, "grok-bot")
+	if !grokBot.Installed || grokBot.Label != "Grok Bot" {
+		t.Fatalf("grok-bot = %#v", grokBot)
 	}
 	assertHarness(t, catalog, "antigravity", true, "1.5.30", "antigravity", "gemini-4-hydrogen-low")
 	assertHarness(t, catalog, "antigravity", true, "1.5.30", "antigravity", "claude-opus-5-5-high")

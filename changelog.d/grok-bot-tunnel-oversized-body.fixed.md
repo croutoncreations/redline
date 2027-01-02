@@ -1,0 +1,1 @@
+- A refused Grok Bot tunnel request keeps its in-flight slot until the request body is closed, so an oversized unfinished body cannot hold the connection after that slot is released.

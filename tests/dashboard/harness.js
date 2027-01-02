@@ -422,8 +422,10 @@ async function loadDashboard(page, options = {}) {
     const contextMatch = url.pathname.match(/^\/v1\/agent-contexts\/([^/]+)$/);
     if (contextMatch && method === 'PATCH') {
       const body = request.postDataJSON(); state.requests.push({ method, path: url.pathname, body });
-      Object.assign(state.agentContexts.find(item => item.id === decodeURIComponent(contextMatch[1])), body);
-      return json(200, body);
+      if (Object.hasOwn(body, 'id')) return json(400, { error: 'invalid JSON: json: unknown field "id"' });
+      const item = state.agentContexts.find(context => context.id === decodeURIComponent(contextMatch[1]));
+      Object.assign(item, body);
+      return json(200, item);
     }
     if (contextMatch && method === 'DELETE') {
       state.requests.push({ method, path: url.pathname });

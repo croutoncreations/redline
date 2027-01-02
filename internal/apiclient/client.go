@@ -11,10 +11,16 @@ import (
 	"time"
 )
 
+// MCPHeader marks a request from the stdio MCP server. The API then hides
+// Grok Bot remote text the same way it does for a paired device.
+const MCPHeader = "X-Redline-MCP"
+
 type Client struct {
 	BaseURL    string
 	Token      string
 	HTTPClient *http.Client
+	// MCP asks the API for the restricted run view used by MCP tools.
+	MCP bool
 }
 
 // StatusError is a non-2xx API response.
@@ -48,6 +54,9 @@ func (c Client) Do(ctx context.Context, method, path string, body, output any) e
 	}
 	if c.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+	if c.MCP {
+		req.Header.Set(MCPHeader, "1")
 	}
 	client := c.HTTPClient
 	if client == nil {

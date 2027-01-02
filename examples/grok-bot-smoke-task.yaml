@@ -1,0 +1,10 @@
+id: grok-bot-smoke
+name: Grok Bot smoke test
+prompt: >
+  Redline smoke test. Reply with exactly: GROK_BOT_SMOKE_OK
+  Do not edit files. Keep the summary short.
+priority: 100
+execution_profile_id: grok-bot-research
+type: one_off
+dispatch_tier: behind
+enabled: true

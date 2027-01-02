@@ -340,6 +340,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	result.Runs = s.runsForRequest(r, result.Runs)
 	if fields != nil {
 		writeJSON(w, http.StatusOK, s.dashboardFieldsFor(r, result, fields))
 		return
@@ -492,6 +493,7 @@ func (s *Server) dashboardEvents(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		result.Runs = s.runsForRequest(r, result.Runs)
 		var body any = result
 		if fields != nil {
 			body = s.dashboardFieldsFor(r, result, fields)

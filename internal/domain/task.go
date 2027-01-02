@@ -106,13 +106,25 @@ type ExecutionProfile struct {
 }
 
 type RuntimeConnection struct {
-	ID                string    `json:"id"`
-	Runtime           string    `json:"runtime"`
-	Transport         string    `json:"transport"`
-	URL               string    `json:"url,omitempty"`
-	CredentialSource  string    `json:"credential_source,omitempty"`
-	CredentialRef     string    `json:"credential_ref,omitempty"`
-	DesktopConfigPath string    `json:"desktop_config_path,omitempty"`
+	ID                string `json:"id"`
+	Runtime           string `json:"runtime"`
+	Transport         string `json:"transport"`
+	URL               string `json:"url,omitempty"`
+	CredentialSource  string `json:"credential_source,omitempty"`
+	CredentialRef     string `json:"credential_ref,omitempty"`
+	DesktopConfigPath string `json:"desktop_config_path,omitempty"`
+	// CallbackBaseURL is the internet-reachable origin Growth Bot should POST
+	// completion callbacks to (for example a cloudflared quick tunnel URL).
+	// Redline appends /v1/external/grok-bot/callback. A grok-bot connection
+	// needs this origin or an http callback_store status_url so the remote
+	// result can reach Redline.
+	CallbackBaseURL string `json:"callback_base_url,omitempty"`
+	// TimeoutSeconds bounds how long a grok-bot harness waits for a callback
+	// (default 3600). Zero means use the package default.
+	TimeoutSeconds int `json:"timeout_seconds,omitempty"`
+	// CallbackStore is opaque JSON forwarded as callback_store on dispatch.
+	// When it includes kind=http and status_url, Redline also polls that URL.
+	CallbackStore     string    `json:"callback_store,omitempty"`
 	MaxConcurrentRuns int       `json:"max_concurrent_runs"`
 	CreatedAt         time.Time `json:"created_at"`
 }
@@ -309,7 +321,21 @@ type Run struct {
 	ActualProvider      string        `json:"actual_provider,omitempty"`
 	ActualModel         string        `json:"actual_model,omitempty"`
 	ActivityReadAt      *time.Time    `json:"activity_read_at,omitempty"`
+	// RemoteTextPolicy records whether this run's Grok Bot remote text stays
+	// with the owner. It is not part of the API.
+	RemoteTextPolicy int `json:"-"`
 }
+
+const (
+	// RemoteTextPolicyUnknown is a run whose Grok Bot sensitivity was not recorded.
+	RemoteTextPolicyUnknown = 0
+	// RemoteTextPolicyVisible is an earlier Grok Bot snapshot that treated an
+	// empty callback_store as safe to show. New runs are owner-only because
+	// every dispatch sends the webhook bearer.
+	RemoteTextPolicyVisible = 1
+	// RemoteTextPolicyOwnerOnly is a Grok Bot run whose remote text stays with the owner.
+	RemoteTextPolicyOwnerOnly = 2
+)
 
 type RunArtifact struct {
 	Type  string `json:"type"`
