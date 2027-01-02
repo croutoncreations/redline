@@ -164,7 +164,7 @@ func pendingReset(p *pendingResetPayload, now time.Time) *PendingReset {
 		return nil
 	}
 	return &PendingReset{
-		Kind: p.Kind, ExpectedBy: p.ExpectedBy, ExpectedInSeconds: int64(p.ExpectedBy.Sub(now).Seconds()),
+		Kind: p.Kind, ExpectedBy: p.ExpectedBy.UTC(), ExpectedInSeconds: int64(p.ExpectedBy.Sub(now).Seconds()),
 		Source: p.Source, Feeds: p.Feeds, URL: p.URL, Firesale: p.Firesale,
 	}
 }
@@ -396,12 +396,16 @@ func sampledAgeSeconds(payload dashboardPayload, now time.Time) int {
 
 // renderUsage turns a dashboard payload into the capacity screen.
 //
+// Normalize desktop timestamps to UTC. Older Android versions need the Z
+// suffix for Instant.parse, including the generated_at comparison that
+// keeps an older refresh from replacing a newer live frame.
+//
 // Shared by the polling and streaming paths so a live update and a manual
 // refresh cannot render differently.
 func renderUsage(payload dashboardPayload, now time.Time) UsageView {
 	view := UsageView{
 		SchedulingEnabled: payload.Scheduler.Enabled,
-		GeneratedAt:       payload.GeneratedAt,
+		GeneratedAt:       payload.GeneratedAt.UTC(),
 		SampledAgeSeconds: sampledAgeSeconds(payload, now),
 		Providers:         make([]ProviderUsage, 0, len(payload.Providers)),
 	}
@@ -524,7 +528,7 @@ func renderUsage(payload dashboardPayload, now time.Time) UsageView {
 				// A credits balance is not spent down by flat usage, so the
 				// projection says nothing; the reason says why it waits.
 				if provider.Credits == nil {
-					scheduling.ProjectedTriggerAt = item.LatestDecision.ProjectedTriggerAt
+					scheduling.ProjectedTriggerAt = item.LatestDecision.ProjectedTriggerAt.UTC()
 				}
 			}
 			provider.Scheduling = scheduling
@@ -837,7 +841,7 @@ func newWindow(remaining float64, resetsAt time.Time, period time.Duration, infe
 	return &Window{
 		RemainingPercent: percent(remaining),
 		ResetsInSeconds:  secondsUntil(resetsAt, now),
-		ResetsAt:         resetsAt,
+		ResetsAt:         resetsAt.UTC(),
 		ResetInferred:    inferred,
 		ElapsedPercent:   elapsedPercent(resetsAt, period, now),
 	}

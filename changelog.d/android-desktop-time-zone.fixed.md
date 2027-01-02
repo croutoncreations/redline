@@ -1,0 +1,1 @@
+- Older Android devices can read job start forecasts and reset times when the paired computer uses a different time zone.
