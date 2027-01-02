@@ -69,6 +69,9 @@ func TestExistingDirectoryRequireCleanIgnoresInheritedGitEnvironment(t *testing.
 	initRepo := func() string {
 		dir := t.TempDir()
 		gitWorkspaceTest(t, dir, "init")
+		// HOME does not cover the system config, and the check drops
+		// GIT_CONFIG_NOSYSTEM, so pin the setting in the repository itself.
+		gitWorkspaceTest(t, dir, "config", "status.showUntrackedFiles", "normal")
 		return dir
 	}
 	dirty, clean := initRepo(), initRepo()
