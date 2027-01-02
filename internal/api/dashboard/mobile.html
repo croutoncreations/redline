@@ -13,6 +13,7 @@
   <link rel="manifest" href="/assets/mobile/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/assets/mobile/icon-192.png">
   <link rel="stylesheet" href="/assets/mobile/mobile.css">
+  <link rel="stylesheet" href="/assets/resets.css">
 </head>
 <body>
 
@@ -55,7 +56,11 @@
   <section id="m-usage-panel" class="m-panel active" role="tabpanel" aria-labelledby="m-tab-usage">
     <div class="m-section">
       <p class="m-eyebrow">PROVIDER USAGE</p>
-      <h1 class="m-heading">Capacity</h1>
+      <div class="m-capacity-head"><h1 class="m-heading">Capacity</h1><a id="m-resets-link" href="#Resets">Resets ›</a></div>
+      <div id="m-resets-banner" class="m-resets-banner" role="region" aria-label="Upcoming resets" hidden>
+        <a href="#Resets">Resets<small></small></a>
+        <button type="button" aria-label="Dismiss until something changes">×</button>
+      </div>
       <div id="m-scheduler-warning" role="status" hidden>
         <strong>Scheduling is off</strong>
         <p>Queued jobs won’t start automatically, even when capacity is available.</p>
@@ -74,6 +79,12 @@
         </div>
       </div>
     </div>
+  </section>
+
+  <!-- ── Resets page, opened from Usage ── -->
+  <section id="m-resets-panel" class="m-panel" aria-labelledby="m-resets-title" hidden>
+    <div class="m-resets-head"><a href="#" aria-label="Back to usage">←</a><h1 id="m-resets-title" tabindex="-1">Resets</h1></div>
+    <div id="m-resets" class="resets m-resets"></div>
   </section>
 
   <!-- ── Queue panel ── -->
@@ -166,6 +177,7 @@
     </div>
   </div>
 
+  <script src="/assets/resets.js" defer></script>
   <script src="/assets/mobile/mobile.js" defer></script>
 </body>
 </html>

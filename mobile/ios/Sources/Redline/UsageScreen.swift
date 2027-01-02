@@ -27,7 +27,9 @@ struct UsageScreen: View {
         .navigationTitle("Capacity").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Accounts") { showingAccounts = true }.accessibilityIdentifier("manage-accounts") } }
         .sheet(isPresented: $showingAccounts) { AccountsScreen(model: model.accountsModel) }
-        .refreshable { await model.refreshUsage(); await model.refreshFiresales() }
+        // A sheet already up would keep an alert from opening Resets.
+        .onChange(of: model.closeSheets) { showingAccounts = false }
+        .refreshable { await model.refreshUsage(); await model.refreshFiresales(); await model.resetsModel?.refresh() }
     }
     private func stack(now: Date) -> some View {
         VStack(alignment: .leading, spacing: 10) { content(now: now) }
@@ -48,6 +50,7 @@ struct UsageScreen: View {
                     .accessibilityLabel("Demo. All data and actions are simulated").accessibilityIdentifier("demo-banner")
             }
         }
+        ResetsEntry(model: model, now: now)
         SchedulingBanner(model: model)
         if let error = model.usageError { ErrorNotice(message: error) { Task { await model.refreshUsage() } } }
         if model.usageData == nil {
@@ -510,6 +513,7 @@ struct AccountDetail: View {
                         Link(tracker.label, destination: tracker.url)
                             .scaledFont(13).frame(minHeight: 44)
                     }
+                    if model.resetsModel != nil { Button("Reset details") { model.openResets("") }.scaledFont(13, .semibold).frame(minHeight: 44) }
                 }
             }
             if let credits = account.credits { CreditsCard(credits: credits, old: old, now: now) }

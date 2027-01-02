@@ -879,6 +879,22 @@ CREATE UNIQUE INDEX IF NOT EXISTS manual_firesales_active ON manual_firesales(pr
 	if err := recordMigration(ctx, tx, 54, "Codex snapshot collector"); err != nil {
 		return err
 	}
+	// Migration 55: the Resets page's own record of what became of an
+	// announcement. retracted_at and notified_at belong to alert delivery.
+	for _, column := range []string{"withdrawn_at", "answered_at"} {
+		if err := addColumnIfMissing(ctx, tx, "reset_announcements", column, "TEXT"); err != nil {
+			return err
+		}
+	}
+	if version < 55 {
+		if _, err := tx.ExecContext(ctx, `UPDATE reset_announcements SET withdrawn_at=retracted_at WHERE withdrawn_at IS NULL AND retracted_at IS NOT NULL
+AND NOT EXISTS (SELECT 1 FROM reset_announcements AS later WHERE later.announcement_key=reset_announcements.announcement_key AND later.last_seen_at>reset_announcements.retracted_at)`); err != nil {
+			return fmt.Errorf("carry over withdrawn resets: %w", err)
+		}
+	}
+	if err := recordMigration(ctx, tx, 55, "reset announcement outcomes"); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit migration: %w", err)
 	}

@@ -47,6 +47,9 @@ public actor DemoService: MobileService, SchedulingService, AccountService, Effi
     private var disabledTasks: Set<String> = ["tests"]
     private var readRuns: Set<String> = []
     private var sales: [String: Date] = [:]
+    // For the Resets page (Resets.swift).
+    let started = Date()
+    var announcementSale = false
     public init(scenario: Scenario = .overview) { self.scenario = scenario }
     public static func fixture(_ name: String) throws -> String {
         guard let url = Bundle.module.url(forResource: name, withExtension: "json") else {

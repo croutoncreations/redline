@@ -132,6 +132,12 @@ paste the full pairing URL to test that path in the simulator instead.
   shows an "update Redline on your Mac" message. The offline demo uses
   synthetic history; the hosted demo broker does not serve metrics, so the
   tab says efficiency is unavailable there.
+- **Usage → Resets** lists announced resets (pending and past, with a link to the
+  original post) and banked resets with their expiry and effect on scheduling. The
+  banner above Usage can be dismissed; it returns for a new reset or a moved
+  deadline. Reset alerts open the page on the reset they name. Post text is not
+  copied to the phone, and only X posts and known trackers are linked. The expiry
+  action is set on the Mac. The hosted demo does not include the page.
 - **Settings → Appearance → Classic** switches Usage to provider cards with
   horizontal allowance meters. Swipe between a provider's accounts or use Next
   account; Details and View queue retain the ordinary controls. Accessibility
@@ -162,6 +168,7 @@ to review firesale UI and an ordinarily paired desktop for real scheduling.
 | Account discovery and editing | Implemented; staged on the paired Mac |
 | Classic layout option | Implemented; Rings remains the default |
 | Ring layout (summary strip, tiles, sections, Grok tiles, account detail) | Implemented; iOS navigation bar instead of the Android app bar |
+| Resets page, dismissible banner and alert links | Implemented; opening from a real APNs alert needs device verification |
 | Efficiency tab (ranges, early resets, account detail charts) | Implemented; hosted demo shows it as unavailable |
 | Notification firesale actions | Implemented; real APNs/device verification remains |
 | Camera, VPN/cellular, locked-device APNs, TestFlight | Device/account verification remains |
