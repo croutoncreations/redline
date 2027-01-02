@@ -7,6 +7,7 @@ import (
 
 	"github.com/croutoncreations/redline/internal/decision"
 	"github.com/croutoncreations/redline/internal/launchmetrics"
+	"github.com/croutoncreations/redline/internal/store"
 )
 
 func TestRolloverMetricsReportLeftoverWeeklyAllowance(t *testing.T) {
@@ -41,7 +42,7 @@ func TestRolloverMetricsReportLeftoverWeeklyAllowance(t *testing.T) {
 	}
 	codex := report.Accounts[1]
 	if len(codex.Rollovers) != 1 || codex.Rollovers[0].FinalRemaining != 0.25 ||
-		codex.Rollovers[0].Kind != launchmetrics.RolloverScheduled ||
+		codex.Rollovers[0].Kind != store.RolloverScheduled ||
 		codex.Rollovers[0].ObservationGapSeconds != 600 || codex.Summary.AverageFinalPercent != 25 {
 		t.Fatalf("codex = %#v", codex)
 	}
@@ -67,14 +68,14 @@ func TestRolloverMetricsReportLeftoverWeeklyAllowance(t *testing.T) {
 	}
 	var withEarly launchmetrics.RolloverReport
 	getJSON(t, server.URL+"/v1/metrics/rollovers?provider=codex-main&days=7", &withEarly)
-	if rollovers := withEarly.Accounts[0].Rollovers; len(rollovers) != 2 || rollovers[1].Kind != launchmetrics.RolloverEarly ||
+	if rollovers := withEarly.Accounts[0].Rollovers; len(rollovers) != 2 || rollovers[1].Kind != store.RolloverEarly ||
 		rollovers[1].FinalRemaining != 0.6 || withEarly.Accounts[0].Summary.EarlyRollovers != 1 ||
 		withEarly.Accounts[0].Summary.AverageFinalPercent != 42.5 || withEarly.ExcludeEarly {
 		t.Fatalf("with early = %#v", withEarly)
 	}
 	var withoutEarly launchmetrics.RolloverReport
 	getJSON(t, server.URL+"/v1/metrics/rollovers?provider=codex-main&days=7&exclude_early=true", &withoutEarly)
-	if rollovers := withoutEarly.Accounts[0].Rollovers; len(rollovers) != 1 || rollovers[0].Kind != launchmetrics.RolloverScheduled ||
+	if rollovers := withoutEarly.Accounts[0].Rollovers; len(rollovers) != 1 || rollovers[0].Kind != store.RolloverScheduled ||
 		withoutEarly.Accounts[0].Summary.Rollovers != 1 || withoutEarly.Accounts[0].Summary.AverageFinalPercent != 25 ||
 		!withoutEarly.ExcludeEarly {
 		t.Fatalf("without early = %#v", withoutEarly)

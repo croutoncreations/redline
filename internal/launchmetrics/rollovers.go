@@ -1,28 +1,13 @@
 package launchmetrics
 
+// This file reports on rollovers. The store.Rollover model and its detection
+// (store.DetectRollovers) live in store, which keeps a summary table of them.
+
 import (
 	"time"
 
 	"github.com/croutoncreations/redline/internal/store"
 )
-
-// The rollover model and its detection live in store, which keeps a summary
-// table of them; these names keep the metrics API unchanged.
-type (
-	Rollover     = store.Rollover
-	RolloverKind = store.RolloverKind
-)
-
-const (
-	RolloverScheduled = store.RolloverScheduled
-	RolloverEarly     = store.RolloverEarly
-)
-
-// DetectRollovers finds rollovers in one account's readings, oldest first,
-// whose new window was first observed in [since, until).
-func DetectRollovers(observations []store.WeeklyObservation, since, until time.Time) []Rollover {
-	return store.DetectRollovers(observations, since, until)
-}
 
 type RolloverSummary struct {
 	Rollovers          int `json:"rollovers"`
@@ -40,10 +25,10 @@ type RolloverSummary struct {
 }
 
 type AccountRollovers struct {
-	ProviderAccountID string          `json:"provider_account_id"`
-	Provider          string          `json:"provider"`
-	Summary           RolloverSummary `json:"summary"`
-	Rollovers         []Rollover      `json:"rollovers"`
+	ProviderAccountID string           `json:"provider_account_id"`
+	Provider          string           `json:"provider"`
+	Summary           RolloverSummary  `json:"summary"`
+	Rollovers         []store.Rollover `json:"rollovers"`
 }
 
 type RolloverReport struct {
@@ -57,10 +42,10 @@ type RolloverReport struct {
 }
 
 // WithoutEarly returns only the scheduled rollovers.
-func WithoutEarly(rollovers []Rollover) []Rollover {
-	scheduled := make([]Rollover, 0, len(rollovers))
+func WithoutEarly(rollovers []store.Rollover) []store.Rollover {
+	scheduled := make([]store.Rollover, 0, len(rollovers))
 	for _, rollover := range rollovers {
-		if rollover.Kind == RolloverScheduled {
+		if rollover.Kind == store.RolloverScheduled {
 			scheduled = append(scheduled, rollover)
 		}
 	}
@@ -78,10 +63,10 @@ var RolloverMethodology = []string{
 
 // SummarizeRollovers aggregates the leftover allowance of every rollover
 // given, scheduled and early alike.
-func SummarizeRollovers(rollovers []Rollover) RolloverSummary {
+func SummarizeRollovers(rollovers []store.Rollover) RolloverSummary {
 	summary := RolloverSummary{Rollovers: len(rollovers)}
 	for index, rollover := range rollovers {
-		if rollover.Kind == RolloverEarly {
+		if rollover.Kind == store.RolloverEarly {
 			summary.EarlyRollovers++
 		} else {
 			summary.ScheduledRollovers++

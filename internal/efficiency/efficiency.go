@@ -109,11 +109,11 @@ type Input struct {
 }
 
 type Window struct {
-	StartedAt time.Time                  `json:"started_at"`
-	EndedAt   time.Time                  `json:"ended_at"`
-	Kind      launchmetrics.RolloverKind `json:"kind"`
-	Used      float64                    `json:"used"`
-	Lost      float64                    `json:"lost"`
+	StartedAt time.Time          `json:"started_at"`
+	EndedAt   time.Time          `json:"ended_at"`
+	Kind      store.RolloverKind `json:"kind"`
+	Used      float64            `json:"used"`
+	Lost      float64            `json:"lost"`
 	// Redline is the fraction of this window's allowance that Redline runs
 	// used, capped at Used; nil when it cannot be priced.
 	Redline     *float64 `json:"redline"`
@@ -210,7 +210,7 @@ func Build(in Input) Report {
 		unknownRedline := false
 		for _, window := range windows {
 			accountReport.Lost += window.Lost
-			if window.Kind == launchmetrics.RolloverEarly {
+			if window.Kind == store.RolloverEarly {
 				accountReport.EarlyWindows++
 			}
 			if window.Redline != nil {
@@ -268,7 +268,7 @@ func accountWindows(rollovers []store.Rollover, now, since time.Time, excludeEar
 			continue
 		}
 		ended := rollover.WindowEndedAt
-		if rollover.Kind == launchmetrics.RolloverEarly {
+		if rollover.Kind == store.RolloverEarly {
 			ended = rollover.NewWindowObservedAt
 		}
 		accountPeriod = defaultPeriod
@@ -284,7 +284,7 @@ func accountWindows(rollovers []store.Rollover, now, since time.Time, excludeEar
 		// contiguous, so a run completing while polling was paused across a
 		// reset still lands in one of them.
 		previousStart = ended
-		if ended.Before(since) || (excludeEarly && rollover.Kind == launchmetrics.RolloverEarly) {
+		if ended.Before(since) || (excludeEarly && rollover.Kind == store.RolloverEarly) {
 			continue
 		}
 		windows = append(windows, Window{

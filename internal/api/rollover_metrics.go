@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/croutoncreations/redline/internal/launchmetrics"
+	"github.com/croutoncreations/redline/internal/store"
 )
 
 // rolloverMetrics reports how much weekly allowance each account had left
@@ -77,7 +78,7 @@ func (s *Server) rolloverMetrics(w http.ResponseWriter, r *http.Request) {
 			writeError(w, err)
 			return
 		}
-		rollovers := make([]launchmetrics.Rollover, 0, len(stored))
+		rollovers := make([]store.Rollover, 0, len(stored))
 		for _, rollover := range stored {
 			if !rollover.NewWindowObservedAt.Before(since) && rollover.NewWindowObservedAt.Before(until) {
 				rollovers = append(rollovers, rollover)
