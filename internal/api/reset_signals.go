@@ -147,6 +147,7 @@ func (s *Server) pollResetSignals(ctx context.Context, provider string) error {
 	}
 	var allowed []resetsignal.Source
 	var results []resetsignal.SourceResult
+	answered := false
 	for _, source := range sources {
 		if next := s.resetNextRead[source.Name]; next.After(s.now()) {
 			deferred, failed := s.resetDeferred[source.Name]
@@ -164,6 +165,7 @@ func (s *Server) pollResetSignals(ctx context.Context, provider string) error {
 		fresh := resetsignal.FetchAll(ctx, s.resetSignalFetcher, allowed)
 		for i, result := range fresh {
 			if result.Error == nil {
+				answered = true
 				delete(s.resetDeferred, allowed[i].Name)
 				if interval := allowed[i].MinInterval; interval > 0 {
 					s.resetNextRead[allowed[i].Name] = s.now().Add(interval)
@@ -207,6 +209,14 @@ func (s *Server) pollResetSignals(ctx context.Context, provider string) error {
 			state.Errors = append(state.Errors, result.Error.Feed+": "+result.Error.Code+": "+result.Error.Message)
 		}
 	}
+	// With nothing failing, every tracker not asked was read recently enough.
+	if answered || len(state.Errors) == 0 {
+		state.LastSuccessAt = &now
+	} else {
+		s.resetSignalMu.Lock()
+		state.LastSuccessAt = s.resetSignalStateRef(provider).LastSuccessAt
+		s.resetSignalMu.Unlock()
+	}
 	var pollErrors []error
 	s.setResetSignalState(provider, state)
 	if err := s.reconcileResetSignalFiresales(ctx); err != nil {
@@ -246,6 +256,32 @@ func (s *Server) pollResetSignals(ctx context.Context, provider string) error {
 				if err := s.notifier.Notify(ctx, s.resetRetractionNotification(a, now)); err != nil {
 					pollErrors = append(pollErrors, err)
 				}
+			}
+		}
+	}
+	// Keep what became of each reset for the Resets page, whether or not it
+	// alerted: the live report forgets.
+	completion := resetsignal.SelectedCompletion(report)
+	if completion != nil && completionKey(*completion) != "" {
+		// A completion with its own post is stored as one, and can be withdrawn.
+		completion = nil
+	}
+	history, err := s.store.ResetAnnouncementHistory(ctx, 2*resetHistoryLimit)
+	if err != nil {
+		pollErrors = append(pollErrors, err)
+	}
+	for _, record := range history {
+		a := record.Announcement
+		if a.ProviderName() != provider || record.WithdrawnAt != nil {
+			continue
+		}
+		if resetsignal.AnnouncementRetracted(report, a) {
+			if err := s.store.MarkResetWithdrawn(ctx, a.Key, now); err != nil {
+				pollErrors = append(pollErrors, err)
+			}
+		} else if completion != nil && record.AnsweredAt == nil && a.Kind != resetsignal.KindCompleted && answersReset(record, *completion.PublishedAt, completion.Pools) {
+			if err := s.store.MarkResetAnswered(ctx, a.Key, *completion.PublishedAt); err != nil {
+				pollErrors = append(pollErrors, err)
 			}
 		}
 	}

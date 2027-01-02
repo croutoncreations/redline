@@ -41,7 +41,7 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
                 let current = try KeychainPairingStore().load()
                 guard !Task.isCancelled, current == configuration,
                       let delivery = NotificationPolicy.matching(id, in: deliveries) else { self?.finish(generation: generation); return }
-                self?.finish(generation: generation, title: delivery.displayTitle, message: delivery.localizedMessage(), topic: delivery.topic,
+                self?.finish(generation: generation, title: delivery.displayTitle, message: delivery.localizedMessage(), topic: delivery.topic, resets: delivery.resetsTarget,
                              action: NotificationPolicy.isFresh(delivery) ? delivery.operation : nil,
                              binding: NotificationPolicy.pairingBinding(configuration))
             } catch { self?.finish(generation: generation) }
@@ -53,7 +53,7 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
         if !active { timer.cancel(); task.cancel() }
     }
     override func serviceExtensionTimeWillExpire() { finish() }
-    private func finish(generation expected: UUID? = nil, title: String? = nil, message: String? = nil, topic: NotificationTopic? = nil,
+    private func finish(generation expected: UUID? = nil, title: String? = nil, message: String? = nil, topic: NotificationTopic? = nil, resets: String? = nil,
                         action: NotificationOperation? = nil, binding: String? = nil) {
         lock.lock()
         // An earlier request may finish after cancellation. It must never consume
@@ -66,6 +66,7 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
         if let title, !title.isEmpty { content.title = title }
         if let message, !message.isEmpty { content.body = message }
         if let topic { content.threadIdentifier = "redline." + topic.rawValue }
+        if let resets { content.userInfo["resets"] = resets }
         if topic == .followups {
             content.categoryIdentifier = NotificationPolicy.inboxCategory
             content.userInfo["kind"] = "followup"
