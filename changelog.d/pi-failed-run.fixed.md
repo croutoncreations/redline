@@ -1,1 +1,0 @@
-- A Pi job whose model request failed (for example a rejected API key or a provider outage) is now recorded as failed instead of completed.

@@ -1,1 +1,0 @@
-- Connect Android through the hosted or self-hosted relay from Windows and Linux, using Windows Credential Manager or Linux Secret Service for hosted credentials.

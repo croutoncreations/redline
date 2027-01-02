@@ -1,1 +1,0 @@
-- Creating an agent context without a session mode now answers with the saved `isolated` mode instead of an empty one.

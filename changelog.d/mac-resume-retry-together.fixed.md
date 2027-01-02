@@ -1,1 +1,0 @@
-- The Mac app now resumes a paused account and retries its failed job in one step, or changes nothing. It follows a job that moved to another account, and the button says **Resume & retry** when it will resume scheduling.

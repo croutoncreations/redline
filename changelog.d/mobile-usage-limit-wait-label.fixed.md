@@ -1,1 +1,0 @@
-- The phone apps no longer call a job that is waiting for a usage limit to reset a "cooldown" in the queue.

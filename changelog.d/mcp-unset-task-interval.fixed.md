@@ -1,1 +1,0 @@
-- MCP task tools report an unset `min_interval` or `firesale_min_interval` as `""` instead of `"0s"`, so task values can be passed back to create or update a task.

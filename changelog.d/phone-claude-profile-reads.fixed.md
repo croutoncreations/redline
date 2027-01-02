@@ -1,1 +1,0 @@
-- The phone's Accounts screen no longer says a Claude Code profile account reads the computer's default Claude login.

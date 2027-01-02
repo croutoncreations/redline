@@ -1,1 +1,0 @@
-- The window primer forecast no longer drops the window about to open during the minute between a scheduled time and its ping.

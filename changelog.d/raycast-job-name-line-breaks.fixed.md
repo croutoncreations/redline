@@ -1,1 +1,0 @@
-- Raycast extension: a job queued without a name now takes only the first line of instructions with Windows or old Mac line endings, instead of keeping a stray carriage return or running into the following lines.

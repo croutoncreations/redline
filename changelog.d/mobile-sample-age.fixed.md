@@ -1,1 +1,0 @@
-- Android: the Usage header's "sampled … ago" no longer counts accounts already marked out of date, unless no account is current.

@@ -1,1 +1,0 @@
-- A run that stopped before its final answer, for example on a timeout or a turn limit, is no longer summarized with raw tool output or its own prompt.
