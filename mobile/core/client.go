@@ -50,7 +50,20 @@ func IsAndroidUpgradeRequired(err error) bool { return errors.Is(err, errAndroid
 
 // EnableAndroidScope must be called before making requests.
 func (c *Client) EnableAndroidScope() { c.androidScope = true }
+
+// EnableAndroidFullView shows every desktop account, for personal and internal
+// builds. Alerts stay on the Android route: the desktop sends wakes only for
+// those, so any others would pile up unseen and then all post at once.
+// It must be called before making requests, instead of EnableAndroidScope.
+func (c *Client) EnableAndroidFullView() { c.androidFullView = true }
+
 func (c *Client) scopedPath(path string) string {
+	if c.androidFullView {
+		if endpoint, _, _ := strings.Cut(path, "?"); endpoint == "/v1/notifications" {
+			return "/v1/android/" + strings.TrimPrefix(path, "/v1/")
+		}
+		return path
+	}
 	if c.androidScope {
 		endpoint, _, _ := strings.Cut(path, "?")
 		if endpoint == "/v1/accounts" || strings.HasPrefix(endpoint, "/v1/accounts/") ||
@@ -76,13 +89,14 @@ func (c *Client) scopedPath(path string) string {
 // struct literal and holds no exported fields: gomobile binds methods, not
 // struct internals.
 type Client struct {
-	androidScope   bool
-	iosScope       bool
-	baseURL        string
-	token          string
-	httpClient     *http.Client
-	writeTransport *http.Transport
-	clock          func() time.Time
+	androidScope    bool
+	androidFullView bool
+	iosScope        bool
+	baseURL         string
+	token           string
+	httpClient      *http.Client
+	writeTransport  *http.Transport
+	clock           func() time.Time
 	// relay carries requests when the direct route is unreachable. Nil means
 	// direct only, which is every desktop paired before relays existed.
 	relay RelayFallback

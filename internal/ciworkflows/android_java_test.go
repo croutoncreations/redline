@@ -42,6 +42,10 @@ func TestAndroidReleasePushConfig(t *testing.T) {
 		if step.Env["REDLINE_GOOGLE_SERVICES_B64"] != "${{ secrets.REDLINE_GOOGLE_SERVICES_B64 }}" || !strings.Contains(step.Run, "REDLINE_GOOGLE_SERVICES_B64:?") || !strings.Contains(step.Run, "export REDLINE_GOOGLE_SERVICES_JSON") || !strings.Contains(step.Run, "trap ") {
 			t.Fatal("missing guarded Firebase configuration")
 		}
+		// A fixed value here could put the full view in a production build.
+		if step.Env["REDLINE_ANDROID_FULL_VIEW"] != "${{ steps.version.outputs.full_view }}" || !strings.Contains(step.Run, `"FULL_VIEW = ${REDLINE_ANDROID_FULL_VIEW};"`) {
+			t.Fatal("the full view must follow the release tag")
+		}
 		return
 	}
 	t.Fatal("missing bundle step")

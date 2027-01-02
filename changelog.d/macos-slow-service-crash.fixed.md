@@ -1,0 +1,1 @@
+- Keep the Mac menu-bar app from crashing when the service it launches is still starting after the app stops waiting; it now reports that the service did not answer in time.

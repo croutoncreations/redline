@@ -31,7 +31,8 @@ import kotlinx.coroutines.launch
 internal fun PushSettings(push: PushClient, newlyPaired: Boolean, open: Boolean, host: String, connection: String,
                  schedulingEnabled: Boolean?, onDisableScheduling: () -> Unit,
                  onUnpair: () -> Unit, onClose: () -> Unit,
-                 controls: DemoControls? = null, ringsLayout: Boolean = false, onRingsLayout: ((Boolean) -> Unit)? = null) {
+                 controls: DemoControls? = null, ringsLayout: Boolean = false, onRingsLayout: ((Boolean) -> Unit)? = null,
+                 fullView: Boolean = false, onFullView: ((Boolean) -> Unit)? = null) {
     val demo = controls != null
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -122,6 +123,23 @@ internal fun PushSettings(push: PushClient, newlyPaired: Boolean, open: Boolean,
                         // One focus stop for TalkBack: the row is the switch.
                         modifier = Modifier.toggleable(value = ringsLayout, role = Role.Switch, onValueChange = set),
                     )
+                    onFullView?.let { setFullView ->
+                        ListItem(
+                            headlineContent = { Text("Show all accounts", color = TextPrimary, fontSize = 14.sp) },
+                            supportingContent = {
+                                Text(
+                                    if (fullView) "On · everything your computer tracks" else "Off · same view as the public app",
+                                    color = TextMuted, fontSize = 12.sp,
+                                )
+                            },
+                            trailingContent = {
+                                Switch(checked = fullView, onCheckedChange = null,
+                                    colors = SwitchDefaults.colors(checkedThumbColor = TextPrimary, checkedTrackColor = Accent, uncheckedThumbColor = TextMuted, uncheckedTrackColor = Line))
+                            },
+                            colors = ListItemDefaults.colors(containerColor = PanelRaised),
+                            modifier = Modifier.toggleable(value = fullView, role = Role.Switch, onValueChange = setFullView),
+                        )
+                    }
                     HorizontalDivider(color = Line)
                 }
                 HelpLinks()
