@@ -81,6 +81,24 @@ final class SessionIsolationTests: XCTestCase {
         XCTAssertEqual(model.tab, .usage)
     }
 
+    func testResetAlertOpensItsResetAndUnpairClosesIt() {
+        let model = AppModel(service: DemoService())
+        model.tab = .runs
+        model.openNotification(kind: "reset", resets: "announcement:1")
+        XCTAssertEqual(model.tab, .usage)
+        XCTAssertEqual(model.resetsRequest?.target, "announcement:1")
+        let first = model.resetsRequest
+        model.openNotification(kind: "reset", resets: nil)
+        XCTAssertEqual(model.resetsRequest?.target, "")
+        XCTAssertNotEqual(model.resetsRequest, first)
+        model.openNotification(kind: "job")
+        XCTAssertNil(model.resetsRequest)
+        model.openNotification(kind: "firesale", resets: "announcement:1")
+        model.unpair()
+        XCTAssertNil(model.resetsRequest)
+        XCTAssertNil(model.resetsModel)
+    }
+
     func testCancelledRefreshCannotSupersedeAnActiveRead() async throws {
         let source = ControlledService()
         let model = AppModel(service: source)

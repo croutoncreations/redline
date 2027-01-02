@@ -507,7 +507,7 @@ func allowedDemoRoute(r *http.Request) bool {
 	}
 	if r.Method == "GET" {
 		switch path {
-		case "/v1/dashboard", "/v1/health", "/v1/tasks", "/v1/runs", "/v1/notifications", "/v1/firesales":
+		case "/v1/dashboard", "/v1/health", "/v1/tasks", "/v1/runs", "/v1/notifications", "/v1/firesales", "/v1/resets":
 			return true
 		}
 		parts := strings.Split(strings.Trim(path, "/"), "/")

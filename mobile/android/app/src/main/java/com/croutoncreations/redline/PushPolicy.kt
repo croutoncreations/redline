@@ -74,6 +74,14 @@ data class PushDelivery(
         return message
     }
 
+    /** What the Resets page opens on: an announcement key, "banked", or "" for the page; null for other alerts. */
+    val resetsTarget: String? get() = when {
+        eventType == "reset.announced" -> data["key"].orEmpty()
+        eventType.startsWith("reset.") -> "banked"
+        eventType.startsWith("firesale.") -> data["announcement_key"]?.takeIf { it.isNotBlank() }
+        else -> null
+    }
+
     val firesaleAction: PushAction? get() = when {
         eventType == "firesale.started" && data["trigger"] == "manual" ->
             data["account"]?.takeIf { it.isNotBlank() }?.let { PushAction("stop", it, "Stop firesale", "manual") }

@@ -23,7 +23,13 @@ class DisplayPreferences(context: Context) {
         get() = BuildConfig.FULL_VIEW && prefs.getBoolean(KEY_FULL_VIEW, true)
         set(value) { prefs.edit().putBoolean(KEY_FULL_VIEW, value).apply() }
 
+    /** Reset notices closed on Usage. A changed deadline is a new notice. */
+    var dismissedResets: Set<String>
+        get() = prefs.getStringSet(KEY_RESETS, emptySet()).orEmpty().toSet()
+        set(value) { prefs.edit().putStringSet(KEY_RESETS, value).apply() }
+
     private companion object {
+        const val KEY_RESETS = "dismissed_resets"
         const val KEY_FULL_VIEW = "full_view"
         const val KEY_RINGS = "capacity_rings_layout"
     }
