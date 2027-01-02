@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Redline Resets mockup</title>
+<style>
+:root { --bg:#0d0f12; --panel:#15191d; --panel2:#1a1f24; --line:#2a3036; --text:#f2f0ed; --muted:#a4adb6; --accent:#f0524d; --soft:#3b2021; --amber:#efbd62; --green:#72d9a4; --info:#8ec5ff; color-scheme:dark; }
+* { box-sizing:border-box; }
+[hidden] { display:none !important; }
+body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 Inter,ui-sans-serif,-apple-system,"Segoe UI",sans-serif; -webkit-font-smoothing:antialiased; }
+button { font:inherit; color:inherit; cursor:pointer; }
+a { color:var(--info); }
+:focus-visible { outline:2px solid var(--info); outline-offset:2px; }
+.controls { display:flex; flex-wrap:wrap; gap:8px 18px; align-items:center; padding:9px 18px; background:#20262c; font-size:12px; color:var(--muted); }
+.controls div, .seg { display:flex; gap:3px; }
+.controls button, .seg button { border:0; background:none; border-radius:8px; padding:7px 12px; color:var(--muted); }
+.controls button[aria-pressed=true], .seg button[aria-pressed=true] { background:#343c44; color:var(--text); }
+.desktop { display:grid; grid-template-columns:208px 1fr; min-height:calc(100vh - 50px); }
+.side { background:var(--panel); border-right:1px solid var(--line); padding:28px 14px; }
+.brand { padding:0 12px 26px; font-weight:700; letter-spacing:.06em; }
+.brand small { display:block; color:var(--muted); font-size:10px; font-weight:400; }
+.side span.nav { display:flex; justify-content:space-between; padding:12px 14px; border-radius:9px; color:var(--muted); font-weight:550; }
+.side .active { background:var(--soft); color:#ff8b83 !important; }
+.badge { background:var(--info); color:#0d1b29; border-radius:20px; padding:0 7px; font-size:11px; font-weight:700; line-height:20px; }
+.page { padding:28px 34px 50px; width:100%; max-width:1180px; margin:0 auto; align-self:start; }
+h1 { font-size:32px; letter-spacing:-.04em; margin:0 0 22px; }
+h2 { font-size:20px; letter-spacing:-.03em; margin:0; }
+h3 { font-size:12px; color:var(--muted); font-weight:600; margin:20px 0 8px; }
+.columns { display:grid; grid-template-columns:1fr 1fr; gap:36px; }
+.sub { color:var(--muted); margin:3px 0 0; font-size:13px; }
+.card { border:1px solid var(--line); border-radius:13px; background:var(--panel); padding:16px; margin-bottom:10px; }
+.card.target { border-color:#4b7192; box-shadow:0 0 0 3px #8ec5ff18; }
+.top { display:flex; justify-content:space-between; gap:12px; align-items:baseline; color:var(--muted); font-size:13px; }
+.tag { color:var(--muted); font-size:12px; font-weight:600; white-space:nowrap; }
+.tag.info { color:var(--info); } .tag.warn { color:var(--amber); } .tag.good { color:var(--green); }
+.when { font-size:20px; font-weight:650; letter-spacing:-.025em; margin:5px 0 2px; }
+blockquote { margin:12px 0; padding:11px 13px; background:var(--panel2); border-radius:9px; font-size:14px; }
+blockquote small { display:block; color:var(--muted); margin-top:5px; font-size:12px; }
+.effect { border-top:1px solid var(--line); margin-top:13px; padding-top:11px; font-size:13px; color:var(--muted); }
+.effect b { color:var(--text); font-weight:600; display:block; }
+.actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:13px; }
+.btn { border:1px solid #3a434b; background:none; border-radius:9px; padding:9px 13px; font-weight:600; font-size:13px; min-height:40px; }
+.btn.primary { background:#ff736b; border-color:#ff736b; color:#230b09; }
+.rows { border:1px solid var(--line); border-radius:13px; overflow:hidden; }
+details + details { border-top:1px solid var(--line); }
+summary { list-style:none; cursor:pointer; padding:12px 14px; display:grid; grid-template-columns:1fr auto 12px; gap:10px; align-items:center; }
+summary::-webkit-details-marker { display:none; }
+summary::after { content:"›"; color:var(--muted); font-size:18px; }
+details[open] summary::after { transform:rotate(90deg); }
+summary small { display:block; color:var(--muted); font-size:12px; }
+.more { padding:0 14px 14px; color:var(--muted); font-size:13px; }
+.more blockquote { color:var(--text); margin-top:0; }
+.empty { border:1px dashed #3a434b; border-radius:13px; padding:20px 16px; color:var(--muted); }
+.empty b { display:block; color:var(--text); }
+.phones { display:flex; flex-wrap:wrap; gap:34px; justify-content:center; padding:28px; }
+.phoneWrap { width:375px; max-width:100%; }
+.phoneWrap > p { color:var(--muted); text-align:center; margin:0 0 10px; }
+.phone { border:1px solid #3a434b; border-radius:30px; overflow:hidden; background:var(--bg); height:820px; display:flex; flex-direction:column; }
+.bar { padding:18px 18px 12px; font-size:20px; font-weight:650; display:flex; gap:13px; border-bottom:1px solid var(--line); }
+.screen { padding:14px; overflow:auto; flex:1; }
+.phone .seg { background:var(--panel); border-radius:10px; padding:3px; margin-bottom:16px; }
+.phone .seg button { flex:1; min-height:42px; }
+.tabs { display:flex; border-top:1px solid var(--line); background:var(--panel); }
+.tabs span { flex:1; text-align:center; padding:17px 0; font-size:12px; color:var(--muted); }
+.tabs .on { color:#ff8b83; font-weight:600; }
+.entry { width:100%; display:flex; justify-content:space-between; align-items:center; text-align:left; border:1px solid #3f5d77; background:#17212a; border-radius:13px; padding:13px 15px; margin-bottom:12px; }
+.entry.quiet { border-color:var(--line); background:var(--panel); }
+.entry small { display:block; color:var(--muted); }
+.meter { height:7px; border-radius:6px; background:#2a3036; margin:7px 0 13px; } .meter i { display:block; height:100%; border-radius:6px; background:var(--green); }
+@media (max-width:950px) { .columns { grid-template-columns:1fr; } }
+@media (max-width:650px) { .desktop { grid-template-columns:1fr; } .side { display:none; } .page { padding:22px 16px; } .phones { padding:18px 8px; } }
+</style>
+</head>
+<body>
+<div class="controls"><strong>Mockup · sample data</strong><div id="views"></div><div id="states"></div></div>
+<main id="app"></main>
+<script>
+const params = new URLSearchParams(location.search);
+let view = params.get('view') || 'desktop', state = params.get('state') || 'pending', tab = 'announced';
+const row = (title, sub, tag, tone, body) => `<details><summary><span>${title}<small>${sub}</small></span><span class="tag ${tone}">${tag}</span></summary><div class="more">${body}</div></details>`;
+const post = '<a href="#" data-sample>Read original post ↗</a>';
+function announced() {
+  const pending = state === 'pending' ? `<article class="card target">
+    <div class="top"><span>Codex</span><span class="tag info">Promised</span></div>
+    <div class="when">Expected by 4:00 PM today</div><div class="sub">In 3 hours · not confirmed for your account</div>
+    <blockquote>“We’re resetting Codex limits for everyone this afternoon. Should be done by 4pm PT.”<small>@sample_author · posted today, 11:02 AM</small></blockquote>
+    <div class="sub">Reported by willreset and codex-reset</div>
+    <div class="effect"><b>Not affecting scheduling</b>Start a firesale to use remaining allowance before the deadline.</div>
+    <div class="actions"><button class="btn primary" data-sample>Start firesale</button><button class="btn" data-sample>Read original post ↗</button></div>
+  </article>` : `<div class="empty"><b>No announced resets pending</b>Last checked 4 minutes ago.</div>`;
+  return `<h3>Pending</h3>${pending}<h3>Recent</h3><div class="rows">
+    ${row('Codex', 'Dec 28, 2:40 PM', 'Reported complete', 'good', `<blockquote>“Limits have been reset for all plans.”<small>@sample_author · Dec 28, 2:31 PM</small></blockquote>Promised at 11:15 AM, then reported complete at 2:40 PM.<br>${post}`)}
+    ${row('Codex', 'Due Dec 21, 5:00 PM', 'Not confirmed', 'warn', `<blockquote>Tracker summary: reset expected by the end of the day.<small>codex-reset · original wording unavailable</small></blockquote>The deadline passed without a completion report.<br>${post}`)}
+    ${row('Antigravity · Gemini', 'Dec 19, 9:20 AM', 'Withdrawn', '', `The announcement was corrected before its deadline.<br>${post}`)}</div>`;
+}
+function banked() {
+  const upcoming = state === 'pending' ? `<article class="card">
+    <div class="top"><span>Claude · claude-main</span><span class="tag warn">Expires tomorrow</span></div>
+    <div class="when">1 full reset</div><div class="sub">Expires Sat, Jan 2 at 6:00 PM</div>
+    <div class="effect"><b>Changing the schedule</b>Redline plans to redeem it Saturday at 5:00 PM, so jobs are paced to that time instead of Monday’s weekly reset.</div>
+    <div class="actions"><button class="btn" data-sample>Change expiry action</button></div>
+  </article><article class="card">
+    <div class="top"><span>Codex · codex-main</span><span class="tag">Expires in 8 days</span></div>
+    <div class="when">2 resets</div><div class="sub">Jan 9 at 10:00 AM · Jan 20 at 10:00 AM</div>
+    <div class="effect"><b>Not affecting scheduling</b>Redline will remind you 24 hours before each one expires.</div>
+    <div class="actions"><button class="btn" data-sample>Change expiry action</button></div>
+  </article>` : `<div class="empty"><b>No banked resets available</b>Resets granted to your accounts will appear here.</div>`;
+  return `<h3>Available</h3>${upcoming}<h3>Recent</h3><div class="rows">
+    ${row('Claude · claude-main', 'Dec 26, 5:00 PM', 'Redeemed', 'good', 'Redline redeemed 1 full reset one hour before it expired. Weekly and 5-hour limits were refilled.')}
+    ${row('Codex · codex-main', 'Dec 23, 10:00 AM', 'Expired', 'warn', '1 reset expired with no redemption recorded by Redline. It did not change scheduling.')}</div>`;
+}
+const headA = '<h2>Announced resets</h2><p class="sub">Public posts about resets for everyone</p>';
+const headB = '<h2>Banked resets</h2><p class="sub">One-time resets held by your accounts</p>';
+const phone = (caption, title, content, back = true) => `<div class="phoneWrap"><p>${caption}</p><section class="phone"><div class="bar">${back ? '<span>←</span>' : ''}${title}</div><div class="screen">${content}</div><div class="tabs"><span class="on">Usage</span><span>Efficiency</span><span>Queue</span><span>Runs</span></div></section></div>`;
+const segment = current => `<div class="seg"><button data-tab="announced" aria-pressed="${current === 'announced'}">Announced${state === 'pending' ? ' · 1' : ''}</button><button data-tab="banked" aria-pressed="${current === 'banked'}">Banked${state === 'pending' ? ' · 3' : ''}</button></div>`;
+const resetScreen = current => segment(current) + (current === 'announced' ? '<p class="sub">Public posts about resets for everyone</p>' + announced() : '<p class="sub">One-time resets held by your accounts</p>' + banked());
+function usage() {
+  return `<button class="entry ${state === 'quiet' ? 'quiet' : ''}" data-tab="announced"><span><strong>Resets</strong><small>${state === 'pending' ? 'Codex expected by 4:00 PM · 1 expires tomorrow' : 'None pending · see recent resets'}</small></span><span>›</span></button>
+  ${[['Claude', 'claude-main', 62, 41], ['Codex', 'codex-main', 78, 55]].map(([name, id, week, five]) => `<article class="card"><strong>${name}</strong><p class="sub">${id}</p><br><div class="top"><span>Weekly</span><span>${week}% left</span></div><div class="meter"><i style="width:${week}%"></i></div>${name === 'Claude' ? `<div class="top"><span>5-hour</span><span>${five}% left</span></div><div class="meter"><i style="width:${five}%"></i></div>` : ''}</article>`).join('')}`;
+}
+function render() {
+  const choices = (id, key, value, items) => document.getElementById(id).innerHTML = items.map(([v, label]) => `<button data-${key}="${v}" aria-pressed="${v === value}">${label}</button>`).join('');
+  choices('views', 'view', view, [['desktop', 'Desktop'], ['phone', 'Phone']]);
+  choices('states', 'state', state, [['pending', 'Resets pending'], ['quiet', 'Nothing pending']]);
+  document.getElementById('app').innerHTML = view === 'desktop' ? `<div class="desktop"><aside class="side"><div class="brand">REDLINE<small>control room</small></div>${['Queue', 'Usage', 'Resets', 'Activity', 'Decisions', 'Efficiency'].map(n => `<span class="nav ${n === 'Resets' ? 'active' : ''}">${n}${n === 'Resets' && state === 'pending' ? '<b class="badge">1</b>' : ''}</span>`).join('')}</aside><div class="page"><h1>Resets</h1><div class="columns"><section>${headA}${announced()}</section><section>${headB}${banked()}</section></div></div></div>`
+    : `<div class="phones">${phone('Usage: the way in', 'Usage', usage(), false)}${phone('Resets: where a notification tap lands', 'Resets', `<div id="live">${resetScreen(tab)}</div>`)}${phone('Resets: Banked selected', 'Resets', resetScreen('banked'))}</div>`;
+}
+document.addEventListener('click', event => {
+  const target = event.target.closest('button,a');
+  if (!target) return;
+  if ('sample' in target.dataset) { event.preventDefault(); return; }
+  if (target.dataset.view) view = target.dataset.view;
+  else if (target.dataset.state) state = target.dataset.state;
+  else if (target.dataset.tab) { tab = target.dataset.tab; document.getElementById('live').innerHTML = resetScreen(tab); return; }
+  render();
+});
+render();
+</script>
+</body>
+</html>

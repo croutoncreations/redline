@@ -6,7 +6,7 @@ import kotlinx.serialization.encodeToString
 
 /** One offline desktop. View models call these sources from separate IO coroutines. */
 internal class DemoSession(val hostUnavailable: Boolean = false, private val now: () -> Instant = Instant::now) :
-    UsageSource, QueueSource, RunsSource, AccountsSource, FiresaleSource, EfficiencySource {
+    UsageSource, QueueSource, RunsSource, AccountsSource, FiresaleSource, EfficiencySource, ResetsSource {
 
     private fun fixture(name: String) = checkNotNull(javaClass.getResourceAsStream("/$name.json"))
         .bufferedReader().use { it.readText() }
@@ -132,6 +132,34 @@ internal class DemoSession(val hostUnavailable: Boolean = false, private val now
     }
 
     @Synchronized override fun stop(account: String) { sales.remove(account) }
+
+    @Synchronized override fun fetchResetsJson(): String {
+        fun at(hours: Long) = origin.plusSeconds(hours * 3600).toString()
+        val running = sales["studio"]?.let { Instant.parse(it.deadline) > now() } == true
+        fun post(key: String, status: String, quote: String, posted: Long, due: Long?, resolved: Long? = null) =
+            AnnouncedReset(key, "Codex", status, quote, quoteOriginal = true, author = "sample_author", feeds = listOf("sample-tracker"),
+                publishedAt = at(posted), expectedBy = due?.let(::at), firstSeenAt = at(posted), resolvedAt = resolved?.let(::at))
+        val pending = post("demo-reset", "promised", "We’re resetting limits for everyone later today.", -2, 20).copy(
+            canStartFiresale = !running,
+            effect = if (running) ResetEffect(true, "A firesale is running so queued jobs can use the remaining allowance.")
+                else ResetEffect(detail = "Start a firesale to use the remaining allowance before the reset."))
+        return redlineJson.encodeToString(ResetsView(
+            monitoring = true,
+            announced = AnnouncedResets(listOf(pending), listOf(
+                post("demo-done", "completed", "Limits have been reset for all plans.", -100, -97, -96),
+                post("demo-missed", "unconfirmed", "A reset is coming by the end of the day.", -250, -240))),
+            banked = BankedResetsView(
+                listOf(BankedAccount("studio", "Studio", "codex", "3 resets", 3, resets = listOf(BankedEntry(expiresAt = origin.plusSeconds(71940).toString()), BankedEntry(2, expiresAt = at(192))),
+                    effect = ResetEffect(detail = "Redline will remind you before these expire."))),
+                listOf(PastBankedReset("demo-used", "studio", "Studio", "codex", "redeemed", at(-190), "Redeemed from Redline."))),
+            notices = listOf(ResetNotice("demo-reset", "announced", "Codex reset expected by", at(20)),
+                ResetNotice("demo-banked", "banked", "Studio banked reset expires", origin.plusSeconds(71940).toString())),
+        ))
+    }
+
+    override fun announcementFiresale(key: String, action: String) {
+        check(applyDemoAlert(action == "start")) { "Check the sample account, scheduling and active firesales in Usage." }
+    }
 
     @Synchronized override fun fetchQueueJson(providerAccountId: String): String {
         val account = accounts[providerAccountId]

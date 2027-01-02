@@ -60,6 +60,20 @@ public struct NotificationDelivery: Decodable, Sendable {
         return message
     }
 
+    /// The dashboard page that explains this alert, or nil for the dashboard.
+    /// Resets open on their announcement, or on banked resets.
+    public var dashboardRoute: String? {
+        func route(_ target: String) -> String {
+            let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+            return "#Resets/" + (target.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")
+        }
+        let data = payload.data ?? [:]
+        if eventType == "reset.announced" { return route(data["key"] ?? "") }
+        if eventType.hasPrefix("reset.") { return route("banked") }
+        if eventType.hasPrefix("firesale."), let key = data["announcement_key"], !key.isEmpty { return route(key) }
+        return nil
+    }
+
     public var identifier: String { "redline-event-\(id)" }
     public var category: NotificationCategory? { NotificationCategory(deliveryEventType: eventType) }
     public var hasSound: Bool {
