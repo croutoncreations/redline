@@ -46,6 +46,10 @@ final class ResetsTests: XCTestCase {
         let relaunched = ResetsModel(service: source, defaults: defaults)
         await relaunched.refresh()
         XCTAssertNil(relaunched.bannerText())
+        relaunched.forgetDismissals()
+        XCTAssertNotNil(relaunched.bannerText())
+        XCTAssertNil(defaults.stringArray(forKey: "dismissedResets"))
+        relaunched.dismissNotices()
         await source.set(raw: page(notice: "a:2"))
         await relaunched.refresh()
         XCTAssertNotNil(relaunched.bannerText())
@@ -92,9 +96,17 @@ final class ResetsTests: XCTestCase {
         await model.refresh(for: try usage("2026-07-23T12:00:00Z"))
         reads = await source.reads
         XCTAssertEqual(reads, 2)
+        // A failed read must not count as having seen the change.
+        await source.fail(fetch: Refused())
+        await model.refresh(for: try usage("2026-07-24T12:00:00Z"))
+        await source.fail()
+        await model.refresh(for: try usage("2026-07-24T12:00:00Z"))
+        reads = await source.reads
+        XCTAssertEqual(reads, 4)
+        await model.refresh(for: try usage("2026-07-23T12:00:00Z"))
         await model.refresh(for: try usage("2026-07-23T12:00:00Z"), now: Date().addingTimeInterval(301))
         reads = await source.reads
-        XCTAssertEqual(reads, 3)
+        XCTAssertEqual(reads, 6)
     }
 
     func testDemoFiresaleStartsAndStops() async throws {

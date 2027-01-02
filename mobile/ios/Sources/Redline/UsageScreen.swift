@@ -28,7 +28,7 @@ struct UsageScreen: View {
         .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Accounts") { showingAccounts = true }.accessibilityIdentifier("manage-accounts") } }
         .sheet(isPresented: $showingAccounts) { AccountsScreen(model: model.accountsModel) }
         // A sheet already up would keep an alert from opening Resets.
-        .onChange(of: model.resetsRequest) { _, request in if request != nil { showingAccounts = false } }
+        .onChange(of: model.closeSheets) { showingAccounts = false }
         .refreshable { await model.refreshUsage(); await model.refreshFiresales(); await model.resetsModel?.refresh() }
     }
     private func stack(now: Date) -> some View {

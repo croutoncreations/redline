@@ -50,6 +50,21 @@ final class RedlineUITests: XCTestCase {
     }
 
     @MainActor
+    func testResetAlertReplacesAnOpenSheet() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--demo", "--demo-reset-alert"]
+        app.launch()
+        app.tabBars.buttons["Queue"].tap()
+        let manage = app.buttons["Manage tasks"].firstMatch
+        XCTAssertTrue(manage.waitForExistence(timeout: 5))
+        manage.tap()
+        XCTAssertTrue(app.navigationBars["Resets"].waitForExistence(timeout: 20))
+        // The reset the alert named is expanded.
+        XCTAssertTrue(app.staticTexts["The deadline passed without a completion report."].waitForExistence(timeout: 5))
+        saveScreenshot("resets-from-alert")
+    }
+
+    @MainActor
     func testPrivacyPolicyAccessibleBeforeAndAfterPairing() {
         let app = XCUIApplication()
         app.launchArguments = ["--unpaired"]

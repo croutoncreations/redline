@@ -35,6 +35,7 @@ struct FiresaleControls: View {
                 }
             }
             .sheet(isPresented: $presentingStart) { FiresaleSheet(model: model, account: account) }
+            .onChange(of: model.closeSheets) { presentingStart = false }
             .confirmationDialog("Stop this firesale?", isPresented: $confirmingStop, titleVisibility: .visible) {
                 Button("Stop firesale", role: .destructive) { Task { await model.stopFiresale(account: account) } }
             } message: { Text("Stops firesale scheduling for this account. A job already running may still finish.") }

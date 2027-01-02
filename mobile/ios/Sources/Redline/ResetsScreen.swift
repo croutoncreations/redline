@@ -154,7 +154,7 @@ struct ResetsScreen: View {
                     source(reset)
                     effect(reset)
                 }
-            }.id(reset.key).accessibilityIdentifier("reset-\(reset.key)")
+            }.id(reset.key)
         }
         heading("Recent")
         if view.announced.recent.isEmpty { noHistory }
@@ -242,7 +242,7 @@ struct ResetsScreen: View {
                     Spacer(minLength: 8)
                     StatusLabel(status: status)
                 }.accessibilityElement(children: .combine)
-            }.accessibilityIdentifier("reset-\(id)")
+            }
         }.id(id)
     }
 }

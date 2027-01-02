@@ -13,6 +13,9 @@ final class AppModel {
     private(set) var resetsModel: ResetsModel?
     /// The Resets sheet, and what it was opened on.
     var resetsRequest: ResetsRequest?
+    /// Bumped when an alert navigates: an open sheet would hold Resets back.
+    /// Follow-up review ignores it, so an unsent draft is never dropped.
+    private(set) var closeSheets = 0
     func openResets(_ target: String) { if resetsModel != nil { resetsRequest = ResetsRequest(target: target) } }
     private(set) var pairing: PairingConfiguration?
     private(set) var isDemo = false
@@ -79,6 +82,13 @@ final class AppModel {
             let arguments = ProcessInfo.processInfo.arguments
             let scenario: DemoService.Scenario = arguments.contains("--demo-empty") ? .empty : arguments.contains("--demo-attention") ? .attention : arguments.contains("--demo-fleet") ? .fleet : .overview
             attach(DemoService(scenario: scenario), pairing: nil); isDemo = true; fresh = true
+            // UI tests cannot deliver a push; this stands in for tapping one.
+            if arguments.contains("--demo-reset-alert") {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(12))
+                    PushState.shared.openedResets = "demo-missed"; PushState.shared.opened = ("reset", UUID())
+                }
+            }
             return
         }
         if ProcessInfo.processInfo.arguments.contains("--unpaired") { return }
@@ -194,6 +204,7 @@ final class AppModel {
         let realPairing = !isDemo && pairing != nil
         let unregister = realPairing && PushState.shared.needsRemoteRemoval
         if realPairing {
+            resetsModel?.forgetDismissals()
             reviewPrompt.forgetHistory()
             beginNextReviewSession()
             PushState.shared.forgetPairing()
@@ -237,6 +248,7 @@ final class AppModel {
     func openNotification(kind: String?, resets: String? = nil) {
         // Without the alert's details a reset still opens the page.
         if let target = resets ?? (kind == "reset" ? "" : nil) {
+            closeSheets += 1
             tab = .usage
             openResets(target)
             return

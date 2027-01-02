@@ -152,6 +152,9 @@ public final class ResetsModel {
     }
     public func invalidate() { active = false; request = UUID(); view = nil; error = nil; loading = false; working = false }
 
+    /// Dismissals name accounts on this Mac, so unpairing removes them.
+    public func forgetDismissals() { dismissed = []; defaults?.removeObject(forKey: Self.key) }
+
     /// Notices not dismissed and not already past.
     public func notices(now: Date = Date()) -> [ResetNotice] {
         (view?.notices ?? []).filter { notice in
@@ -178,8 +181,9 @@ public final class ResetsModel {
     public func refresh(for usage: UsageView?, now: Date = Date()) async {
         let current = (usage?.providers ?? []).compactMap { account in account.pendingReset.map { "\(account.id) \($0.expectedBy)" } }
         if current == signature, let loadedAt, now.timeIntervalSince(loadedAt) < 300 { return }
-        signature = current
-        await refresh()
+        // Only an answer settles it, so a failed read is retried at the next poll.
+        guard active, !working else { return }
+        if await load() { signature = current }
     }
     public func firesale(_ reset: AnnouncedReset, _ operation: NotificationOperation) async {
         guard active, !working, operation != .queue else { return }
@@ -193,18 +197,22 @@ public final class ResetsModel {
         working = false
         if let failure { error = failure.localizedDescription }
     }
-    private func load() async {
+    /// Whether the desktop answered this read.
+    @discardableResult private func load() async -> Bool {
         let current = UUID()
         request = current; loading = true
         let result: Result<ResetsView?, any Error>
         do { result = .success(try await service.resets()) } catch { result = .failure(error) }
-        guard active, current == request else { return }
+        guard active, current == request else { return false }
         loading = false
         switch result {
         case .success(let fetched?): view = fetched; error = nil; notSupported = false; loadedAt = Date()
         case .success(nil): notSupported = true; error = nil; loadedAt = Date()
-        case .failure(let failure): if !(failure is CancellationError) { error = failure.localizedDescription }
+        case .failure(let failure): 
+            if !(failure is CancellationError) { error = failure.localizedDescription }
+            return false
         }
+        return true
     }
 }
 
