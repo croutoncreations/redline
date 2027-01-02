@@ -164,7 +164,7 @@ func TestGitWorktreeSkipsIgnoreFileInSymlinkDirectory(t *testing.T) {
 }
 
 func TestGitWorktreeWorkspaceUsesIsolatedBranch(t *testing.T) {
-	repo := t.TempDir()
+	repo := physicalTempDir(t)
 	runner := &fakeRunner{run: func(command redprocess.Command) (int, error) {
 		if command.Name != "git" || strings.Join(command.Args, " ") != "-C "+repo+" worktree add -b redline/run-1 "+filepath.Join(repo, ".redline", "worktrees", "run-1")+" main" {
 			t.Fatalf("command = %#v", command)
@@ -570,7 +570,7 @@ func TestCleanupPoliciesControlWorkspaceRemoval(t *testing.T) {
 }
 
 func TestGitWorktreeCleanupRemovesOnlyManagedWorktrees(t *testing.T) {
-	repo := t.TempDir()
+	repo := physicalTempDir(t)
 	root := filepath.Join(repo, ".redline", "worktrees")
 	managed := filepath.Join(root, "run-1")
 	tests := []struct {
@@ -667,6 +667,17 @@ func TestCleanupRejectsUnknownPolicyAndProvider(t *testing.T) {
 	}
 }
 
+// physicalTempDir is t.TempDir without symlinks: macOS keeps it under /var, a
+// link to /private/var, and git-worktree workspaces use physical paths.
+func physicalTempDir(t *testing.T) string {
+	t.Helper()
+	directory, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return directory
+}
+
 type fakeRunner struct {
 	run func(redprocess.Command) (int, error)
 }
@@ -685,7 +696,7 @@ func (f *fakeRunner) Run(_ context.Context, command redprocess.Command) (int, er
 // They override -C, so a worktree add would land in the wrong repository.
 func TestGitWorktreeIgnoresInheritedGitEnvironment(t *testing.T) {
 	initRepo := func() string {
-		dir := t.TempDir()
+		dir := physicalTempDir(t)
 		gitWorkspaceTest(t, dir, "init", "-b", "main")
 		gitWorkspaceTest(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-m", "init")
 		return dir

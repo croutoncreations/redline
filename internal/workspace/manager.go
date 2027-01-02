@@ -84,6 +84,13 @@ func (m Manager) RunUsageLimitHook(ctx context.Context, request UsageLimitReques
 		return err
 	}
 	defer closeArtifacts()
+	repository := request.Profile.Repository
+	if request.Profile.WorkspaceProvider == "git-worktree" && repository != "" {
+		// Match Prepare: the hook runs in the worktree, not the service's directory.
+		if repository, err = physicalPath(repository); err != nil {
+			return fmt.Errorf("resolve repository %s: %w", request.Profile.Repository, err)
+		}
+	}
 	shellName, shellArgs := redprocess.ShellCommand(request.Profile.OnUsageLimitCommand)
 	exitCode, err := m.runner().Run(ctx, redprocess.Command{
 		Name: shellName, Args: shellArgs, Dir: request.Workspace.Directory,
@@ -94,7 +101,7 @@ func (m Manager) RunUsageLimitHook(ctx context.Context, request UsageLimitReques
 			"REDLINE_PROVIDER_ACCOUNT_ID="+request.ProviderAccountID,
 			"REDLINE_HARNESS="+request.Profile.HarnessType,
 			"REDLINE_MODEL="+request.Profile.Model,
-			"REDLINE_REPO="+request.Profile.Repository,
+			"REDLINE_REPO="+repository,
 			"REDLINE_BASE_BRANCH="+request.Profile.BaseBranch,
 			"REDLINE_WORKSPACE_DIR="+request.Workspace.Directory,
 			"REDLINE_WORKSPACE_BRANCH="+request.Workspace.Branch,
@@ -147,6 +154,15 @@ func (m Manager) Prepare(
 	}
 	if profile.Repository == "" {
 		return domain.Workspace{}, fmt.Errorf("workspace_provider %q requires repository to be set, got empty value", profile.WorkspaceProvider)
+	}
+	if profile.WorkspaceProvider == "git-worktree" {
+		// git -C resolves a relative worktree path inside the repository, and
+		// hooks run in the worktree, so neither may see a relative repository.
+		absolute, err := physicalPath(profile.Repository)
+		if err != nil {
+			return domain.Workspace{}, fmt.Errorf("resolve repository %s: %w", profile.Repository, err)
+		}
+		profile.Repository = absolute
 	}
 	if err := statDirectory(profile.Repository); err != nil {
 		return domain.Workspace{}, fmt.Errorf("workspace_provider %q repository: %w", profile.WorkspaceProvider, err)
@@ -227,6 +243,7 @@ func (m Manager) Cleanup(ctx context.Context, request CleanupRequest) error {
 	}
 	var command redprocess.Command
 	var stderr bytes.Buffer
+	missing := false
 	switch request.Profile.WorkspaceProvider {
 	case "devx":
 		if request.Workspace.SessionID == "" {
@@ -238,13 +255,38 @@ func (m Manager) Cleanup(ctx context.Context, request CleanupRequest) error {
 			Env: redprocess.ServiceEnvironment(),
 		}
 	case "git-worktree":
-		root := filepath.Join(request.Profile.Repository, ".redline", "worktrees")
-		relative, err := filepath.Rel(root, request.Workspace.Directory)
+		// Both may be relative to the service's working directory, while git
+		// -C would read the workspace path relative to the repository. Compare
+		// physical paths so a symlinked workspace cannot point outside the root.
+		repository, err := physicalPath(request.Profile.Repository)
+		if err != nil {
+			return fmt.Errorf("resolve repository %s: %w", request.Profile.Repository, err)
+		}
+		// A missing directory still goes to git, which drops its stale
+		// worktree registration.
+		if _, err := os.Stat(request.Workspace.Directory); errors.Is(err, fs.ErrNotExist) {
+			missing = true
+		} else if err != nil {
+			return fmt.Errorf("inspect workspace %s: %w", request.Workspace.Directory, err)
+		}
+		directory, err := physicalPathAllowingMissing(request.Workspace.Directory)
+		if err != nil {
+			return fmt.Errorf("resolve workspace %s: %w", request.Workspace.Directory, err)
+		}
+		// .redline or .redline/worktrees may itself be a symlink.
+		root, err := physicalPathAllowingMissing(filepath.Join(repository, ".redline", "worktrees"))
+		if err != nil {
+			return fmt.Errorf("resolve managed worktree root in %s: %w", repository, err)
+		}
+		relative, err := filepath.Rel(root, directory)
 		if err != nil || relative == "." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) || relative == ".." {
+			if missing {
+				return fmt.Errorf("refusing to clean workspace %s: directory does not exist", request.Workspace.Directory)
+			}
 			return fmt.Errorf("refusing to clean workspace %s: outside managed worktree root %s", request.Workspace.Directory, root)
 		}
 		command = redprocess.Command{
-			Name: "git", Args: []string{"-C", request.Profile.Repository, "worktree", "remove", "--force", request.Workspace.Directory},
+			Name: "git", Args: []string{"-C", repository, "worktree", "remove", "--force", directory},
 			Env:    withoutGitEnvironment(),
 			Stdout: io.Discard, Stderr: &stderr,
 		}
@@ -258,6 +300,10 @@ func (m Manager) Cleanup(ctx context.Context, request CleanupRequest) error {
 		return fmt.Errorf("clean %s workspace %s: %w", request.Profile.WorkspaceProvider, request.Workspace.Directory, err)
 	}
 	if exitCode != 0 {
+		if missing {
+			return fmt.Errorf("clean %s workspace %s: directory does not exist; git exited with code %d: %s",
+				request.Profile.WorkspaceProvider, request.Workspace.Directory, exitCode, strings.TrimSpace(stderr.String()))
+		}
 		return fmt.Errorf("clean %s workspace %s exited with code %d: %s",
 			request.Profile.WorkspaceProvider, request.Workspace.Directory, exitCode, strings.TrimSpace(stderr.String()))
 	}
@@ -589,4 +635,33 @@ func safeName(value string) string {
 		return "run"
 	}
 	return clean
+}
+
+// physicalPath makes path absolute after resolving its symlinks, so ".." after
+// a symlink names the same directory git -C would. A path that does not exist
+// yet is only made absolute.
+func physicalPath(path string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return filepath.Abs(path)
+	}
+	if err != nil {
+		return "", err
+	}
+	return filepath.Abs(resolved)
+}
+
+// physicalPathAllowingMissing is physicalPath, except that a missing path is
+// resolved through its nearest existing parent, so it stays comparable with
+// paths that do exist.
+func physicalPathAllowingMissing(path string) (string, error) {
+	parent := filepath.Dir(path)
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) || parent == path {
+		return physicalPath(path)
+	}
+	resolved, err := physicalPathAllowingMissing(parent)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(resolved, filepath.Base(path)), nil
 }
